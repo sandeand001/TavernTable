@@ -43,6 +43,17 @@ test('the published native-token command and result pass unchanged through the a
   expect(submitted).not.toHaveProperty('actorTokenId');
 });
 
+test('public actor size accepts finite positive scaling and rejects invalid dimensions', () => {
+  const state = JSON.parse(JSON.stringify(wire.observerState));
+  const actor = state.publicScene.actors[0];
+  actor.sizeMultiplier = 0.5;
+  expect(validatePlayerState(state)).toBe(state);
+  for (const multiplier of [0, -1, Infinity, '2']) {
+    actor.sizeMultiplier = multiplier;
+    expect(() => validatePlayerState(state)).toThrow();
+  }
+});
+
 test.each(Object.entries(wire.denials))(
   'published %s denial is preserved without private state or invented aliases',
   async (_name, { status, body }) => {

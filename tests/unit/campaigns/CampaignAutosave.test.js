@@ -314,7 +314,7 @@ test('multiplayer regression: DM autosave sends the actual safe route separately
   ]);
 });
 
-test('DM movement presentations face the direction of each checkpoint segment', async () => {
+test('DM checkpoint capture preserves the controller facing at a route corner', async () => {
   const { autosave, begin, finish, writes, actor, adapter } = await fixture({
     shared: true,
   });
@@ -327,7 +327,9 @@ test('DM movement presentations face the direction of each checkpoint segment', 
   finish();
   await autosave.flush();
   const route = writes.mock.calls[0][1].presentations[0].motion.route;
-  expect(route[0].facingAngle).toBeCloseTo(-Math.PI / 2);
+  expect(route[0].facingAngle).toBe(0);
+  expect(actor.facingAngle).toBe(0);
+  expect(adapter.getStablePlacement(actor).facingAngle).toBe(0);
 });
 
 test('multiplayer regression: an atomic character-and-scene commit carries pending DM movement too', async () => {

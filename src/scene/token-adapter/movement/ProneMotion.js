@@ -1,6 +1,6 @@
 import { getTokenConditions } from '../../../entities/creatures/TokenMovement.js';
 import { PRONE_ANIMATION_KEYS } from '../../../config/token-adapter/MannequinConfig.js';
-import { cloneHumanoidRig } from '../HumanoidRig.js';
+import { cloneHumanoidRig, rotateClipHeading } from '../HumanoidRig.js';
 
 // -- Persistent pose and voluntary recovery --
 function syncProneState(token) {
@@ -118,20 +118,6 @@ function clipBodyHeading(template, clip, time, rootName, three) {
     throw new Error(`The prone clip has no usable horizontal heading: ${clip.name}`);
   }
   return Math.atan2(direction.x, direction.z);
-}
-
-function rotateClipHeading(clip, rootName, radians, three) {
-  const track = clip.tracks.find((entry) => entry.name === `${rootName}.quaternion`);
-  if (!track) throw new Error(`The prone clip has no hip rotation track: ${clip.name}`);
-  const rotation = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), radians);
-  const sample = new three.Quaternion();
-  for (let frame = 0; frame < track.values.length; frame += 4) {
-    sample
-      .fromArray(track.values, frame)
-      .premultiply(rotation)
-      .normalize()
-      .toArray(track.values, frame);
-  }
 }
 
 function _neutralizeProneRoot(token, roots) {

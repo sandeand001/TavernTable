@@ -1,3 +1,4 @@
+import { Quaternion, Vector3 } from 'three';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -22,6 +23,123 @@ beforeAll(() => {
   restoreFiles = installHumanoidAssetFiles();
 });
 afterAll(() => restoreFiles());
+
+test('a resized approved sprite faces its actual segment before adopting the endpoint turn', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    f.token.publicSizeMultiplier = 2;
+    f.adapter._syncTokenSize(f.token);
+    const hips = f.adapter._rootBones.get(f.token)[0].bone;
+    const localForward = new Vector3(0, 0, 1)
+      .transformDirection(f.mesh.matrixWorld)
+      .applyQuaternion(hips.getWorldQuaternion(new Quaternion()).invert());
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const route = [
+      {
+        ...from,
+        gridX: 7,
+        facingAngle: -Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 7.5, y: 0, z: 4.5 } },
+      },
+      {
+        ...from,
+        gridX: 7,
+        gridY: 6,
+        facingAngle: -Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 7.5, y: 0, z: 6.5 } },
+      },
+    ];
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000704',
+      from,
+      route,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    let minimumAlignment = 1;
+    for (let frame = 0; frame < 1200 && f.adapter.isMovementInProgress(f.token); frame++) {
+      const previous = { ...f.token.world };
+      const index = f.adapter._approvedMovements.get(f.token)?.index;
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+      const direction = new Vector3(f.token.world.x - previous.x, 0, f.token.world.z - previous.z);
+      if (direction.length() > 1e-6 && f.adapter._approvedMovements.get(f.token)?.index === index) {
+        const rendered = localForward
+          .clone()
+          .applyQuaternion(hips.getWorldQuaternion(new Quaternion()));
+        rendered.y = 0;
+        minimumAlignment = Math.min(
+          minimumAlignment,
+          rendered.normalize().dot(direction.normalize())
+        );
+      }
+    }
+    await finished;
+    expect(minimumAlignment).toBeGreaterThan(0.9);
+    expect(f.token.world).toEqual(route[1].pose.world);
+    expect(f.token.facingAngle).toBeCloseTo(route[1].facingAngle);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('approved walking keeps size-aware cadence across waypoints and live size updates without resetting the clip', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    f.token.publicSizeMultiplier = 2;
+    f.adapter._syncTokenSize(f.token);
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const route = [1, 2].map((distance) => ({
+      ...from,
+      gridX: from.gridX + distance,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + distance } },
+    }));
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000703',
+      from,
+      route,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    const action = f.data.actions.walk;
+    expect(action.getEffectiveTimeScale()).toBe(0.5);
+    f.adapter.advanceApprovedMovement(0.1);
+    stepHumanoid(f, 0.1);
+    const time = action.time;
+    f.token.publicSizeMultiplier = 0.5;
+    f.adapter._syncTokenSize(f.token);
+    expect(action.time).toBe(time);
+    expect(action.getEffectiveTimeScale()).toBe(2);
+    for (let frame = 0; frame < 300 && f.token.world.x < route[0].pose.world.x; frame++) {
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+    }
+    expect(action.getEffectiveTimeScale()).toBe(2);
+    f.token.publicSizeMultiplier = 1;
+    f.adapter._syncTokenSize(f.token);
+    expect(action.getEffectiveTimeScale()).toBe(1);
+    for (let frame = 0; frame < 600 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+    }
+    await finished;
+    expect(f.token.world).toEqual(route[1].pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
 
 test('approved visible cosmetics animate a projected floor creature without granting off-map manual control', async () => {
   const f = await createHumanoidFixture({ height: 0 });

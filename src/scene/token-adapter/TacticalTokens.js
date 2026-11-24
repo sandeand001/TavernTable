@@ -135,7 +135,7 @@ function _syncTacticalTokens() {
     if (!this._tacticalView) continue;
     const world = this.getTokenViewPosition(token);
     visual.mesh.position.set(world.x, world.y + tile * 0.12, world.z);
-    visual.mesh.scale.setScalar(tile);
+    visual.mesh.scale.setScalar(tile * this._getTokenSizeMultiplier(token));
     visual.mesh.material.depthTest = !overview && !this.gameManager.publicPlayerPresentation;
     visual.mesh.renderOrder = overview ? 1000 : 0;
     camera.getWorldQuaternion(visual.mesh.quaternion);

@@ -100,6 +100,69 @@ describe.each([
     };
   });
 
+  test.each([
+    ['enlarge', 2],
+    ['reduce', 0.5],
+  ])(
+    '%s changes only the selected sprite, survives reload and restores on Undo or ending',
+    (variant, multiplier) => {
+      const id = addSpell(ruleset === '2014' ? 'spell:enlarge-reduce' : 'spell:enlargereduce');
+      const before = library.get(recipient.characterSheetId);
+      const firstCast = use(id, { targets: [{ tokenId: recipient.id, count: 1 }] }, { variant });
+      expect(firstCast.targetingSelection.variant).toBe(variant);
+      expect(session.sizeMultiplier(recipient)).toBe(multiplier);
+      expect(session.sizeMultiplier(duplicate)).toBe(1);
+      expect(library.get(recipient.characterSheetId)).toEqual(before);
+      session.undoLastUse(caster);
+      expect(session.sizeMultiplier(recipient)).toBe(1);
+      const cast = use(id, { targets: [{ tokenId: recipient.id, count: 1 }] }, { variant });
+      const saved = session.snapshot();
+      session.restore(saved, tokens);
+      expect(session.sizeMultiplier(recipient)).toBe(multiplier);
+      session.endEffect(cast.sequence);
+      expect(session.sizeMultiplier(recipient)).toBe(1);
+      expect(library.get(caster.characterSheetId).concentration).toBe('');
+    }
+  );
+
+  test('Enlarge expires after ten later caster turns and concentration loss restores the sprite', async () => {
+    const id = addSpell(ruleset === '2014' ? 'spell:enlarge-reduce' : 'spell:enlargereduce');
+    session.startTurn(caster);
+    use(id, { targets: [{ tokenId: recipient.id, count: 1 }] });
+    for (let turn = 1; turn <= 10; turn++) {
+      await nextTurn();
+      expect(session.sizeMultiplier(recipient)).toBe(turn < 10 ? 2 : 1);
+    }
+    expect(library.get(caster.characterSheetId).concentration).toBe('');
+    use(id, { targets: [{ tokenId: recipient.id, count: 1 }] });
+    library.endConcentration(caster.characterSheetId);
+    expect(session.sizeMultiplier(recipient)).toBe(1);
+  });
+
+  test('custom size abilities use their explicit profile without changing shared character traits', () => {
+    const customId = library.actions.upsert(caster.characterSheetId, {
+      name: 'Quarter size',
+      cost: 'bonus',
+      note: 'The chosen creature shrinks to one quarter of its normal dimensions.',
+    });
+    const id = `custom:${customId}`;
+    library.actions.setTargetingProfile(caster.characterSheetId, id, {
+      version: 1,
+      kind: 'tokens',
+      rangeFeet: 30,
+      durationTarget: 'targets',
+      indefiniteDuration: true,
+      durationLabel: 'Until ended manually',
+      sizeChange: { multiplier: 0.25 },
+    });
+    const cast = use(id, { targets: [{ tokenId: recipient.id, count: 1 }] });
+    expect(session.sizeMultiplier(recipient)).toBe(0.25);
+    expect(session.sizeMultiplier(duplicate)).toBe(1);
+    expect(library.get(caster.characterSheetId).slotsUsed.every((used) => used === 0)).toBe(true);
+    session.removeEffectRecipient(cast.sequence, recipient.id);
+    expect(session.sizeMultiplier(recipient)).toBe(1);
+  });
+
   test('Moonbeam moves from its old origin, spends one action, preserves its slot/duration and undoes cleanly', async () => {
     const id = addSpell('spell:moonbeam');
     session.startTurn(caster);

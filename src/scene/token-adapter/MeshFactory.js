@@ -32,6 +32,7 @@ function _ensureTokenMesh(tokenEntry, scene) {
       this._positionMesh(mesh, tokenEntry);
       scene.add(mesh);
       tokenEntry.__threeMesh = mesh;
+      this._syncTokenSize(tokenEntry);
       return Promise.resolve(mesh);
     } catch (_) {
       return Promise.resolve(null);
@@ -77,6 +78,7 @@ async function _createBillboardToken(tokenEntry, scene) {
     this._positionMesh(mesh, tokenEntry);
     scene.add(mesh);
     tokenEntry.__threeMesh = mesh;
+    this._syncTokenSize(tokenEntry);
     this.updateTokenOrientation(tokenEntry);
     this._refreshVisualState(tokenEntry);
     return mesh;
@@ -146,6 +148,7 @@ async function _create3DToken(tokenEntry, scene, config) {
     this._positionMesh(container, tokenEntry);
     scene.add(container);
     tokenEntry.__threeMesh = container;
+    this._syncTokenSize(tokenEntry);
     this.updateTokenOrientation(tokenEntry);
     this._refreshVisualState(tokenEntry);
 
@@ -378,6 +381,31 @@ async function _cloneTemplate(template) {
 
 // ── Metadata, Tinting & Positioning ──────────────────────────────
 
+function _getTokenSizeMultiplier(tokenEntry) {
+  return (
+    tokenEntry.publicSizeMultiplier ??
+    this.gameManager.characterServices?.combat?.sizeMultiplier?.(tokenEntry) ??
+    1
+  );
+}
+
+function _syncTokenSize(tokenEntry) {
+  const mesh = tokenEntry.__threeMesh;
+  if (!mesh) return;
+  const multiplier = this._getTokenSizeMultiplier(tokenEntry);
+  const previous = mesh.userData?.__ttSizeMultiplier ?? 1;
+  if (previous === multiplier) return;
+  const ratio = multiplier / previous;
+  mesh.scale.x *= ratio;
+  mesh.scale.y *= ratio;
+  mesh.scale.z *= ratio;
+  mesh.userData ||= {};
+  mesh.userData.__ttSizeMultiplier = multiplier;
+  this._refreshLocomotionTimeScales(tokenEntry);
+  mesh.updateMatrixWorld?.(true);
+  this._updateSelectionIndicatorTransform(tokenEntry);
+}
+
 function _applyCommonMetadata(mesh, tokenEntry, options = {}) {
   const type = tokenEntry?.type || tokenEntry?.creature?.type || 'unk';
   mesh.name = mesh.name || `Token3D:${tokenEntry?.id || type}`;
@@ -527,6 +555,8 @@ function _positionMesh(mesh, tokenEntry) {
 // ── Installer ───────────────────────────────────────────────────
 
 export function installMeshFactoryMethods(prototype) {
+  prototype._getTokenSizeMultiplier = _getTokenSizeMultiplier;
+  prototype._syncTokenSize = _syncTokenSize;
   prototype._ensureTokenMesh = _ensureTokenMesh;
   prototype._attachPromise = _attachPromise;
   prototype._createBillboardToken = _createBillboardToken;

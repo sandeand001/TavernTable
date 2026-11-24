@@ -83,6 +83,295 @@ test.afterAll(async () => {
   if (dataDirectory) await fs.rm(dataDirectory, { recursive: true, force: true });
 });
 
+test('Enlarge and Reduce resize the actual creature model and restore it after reload and ending', async ({
+  page,
+}) => {
+  const campaignName = 'Playwright creature sizing';
+  await page.goto(hostURL);
+  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
+  await login.getByLabel('Host access key').fill(hostKey);
+  await login.getByRole('button', { name: 'Sign in as host' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
+  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
+  await picker.getByLabel('Campaign ruleset').selectOption('2014');
+  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  const sharedStatus = page.getByLabel('Shared session status');
+  await expect(sharedStatus).toContainText('up to date');
+  const characters = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const library = gm.characterServices.library;
+    const casterId = await library.create('Size caster');
+    await library.edit(casterId, { classId: 'wizard', level: 10 });
+    const spellId = await library.add(casterId, 'spell:enlarge-reduce');
+    await library.prepare(casterId, spellId, true);
+    const recipientId = await library.create('Size recipient');
+    await library.flush();
+    return { casterId, recipientId, actionId: `spell:${spellId}` };
+  });
+  await expect(sharedStatus).toContainText('up to date');
+  const casterId = await page.evaluate(async (id) => {
+    const gm = window.gameManager;
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    const { token: caster } = await placeSavedCharacter(gm, id, 2, 2, {
+      appearance: 'mannequin',
+    });
+    await gm.sceneAutosave.flush();
+    return caster.id;
+  }, characters.casterId);
+  await expect(sharedStatus).toContainText('up to date');
+  const fixture = await page.evaluate(
+    async ({ id, casterId, actionId }) => {
+      const gm = window.gameManager;
+      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+      const { token: recipient } = await placeSavedCharacter(gm, id, 3, 2, {
+        appearance: 'mannequin',
+      });
+      await gm.sceneAutosave.flush();
+      const bounds = new gm.threeSceneManager.three.Box3().setFromObject(recipient.__threeMesh);
+      return {
+        casterId,
+        recipientId: recipient.id,
+        actionId,
+        baseScale: recipient.__threeMesh.scale.toArray(),
+        baseHeight: bounds.max.y - bounds.min.y,
+      };
+    },
+    { id: characters.recipientId, casterId, actionId: characters.actionId }
+  );
+  await expect(sharedStatus).toContainText('up to date');
+  const modelScale = () =>
+    page.evaluate(
+      (id) =>
+        window.gameManager.placedTokens
+          .find((token) => token.id === id)
+          ?.__threeMesh?.scale.toArray(),
+      fixture.recipientId
+    );
+  const failedMutations = [];
+  page.on('response', (response) => {
+    if (new URL(response.url()).pathname === '/api/campaigns' && response.status() >= 400)
+      failedMutations.push(response.status());
+  });
+  for (const [variant, multiplier] of [
+    ['enlarge', 2],
+    ['reduce', 0.5],
+  ]) {
+    await page.evaluate(async ({ casterId, actionId }) => {
+      const { performPlayAction } = await import('/src/ui/characters/playActions.js');
+      const gm = window.gameManager;
+      const caster = gm.placedTokens.find((token) => token.id === casterId);
+      window.sizeCastPromise = performPlayAction(
+        {
+          token: caster,
+          characterId: caster.characterSheetId,
+          gameManager: gm,
+          services: gm.characterServices,
+          rollStatus: document.createElement('p'),
+          disposed: false,
+          _run: (callback) => callback(),
+          _failure: (error) => {
+            throw error;
+          },
+        },
+        actionId,
+        { slotLevel: 2 }
+      );
+    }, fixture);
+    const targeting = page.getByRole('dialog', { name: 'Choose targets' });
+    await targeting.locator(`[data-target-variant="${variant}"]`).click();
+    await targeting.locator(`[data-target-token="${fixture.recipientId}"]`).click();
+    await targeting.locator('[data-target-action="confirm"]').click();
+    expect(await page.evaluate(() => window.sizeCastPromise)).toBeTruthy();
+    const expectedScale = fixture.baseScale.map((value) => value * multiplier);
+    await expect.poll(modelScale).toEqual(expectedScale);
+    const height = await page.evaluate((id) => {
+      const gm = window.gameManager;
+      const model = gm.placedTokens.find((token) => token.id === id).__threeMesh;
+      const bounds = new gm.threeSceneManager.three.Box3().setFromObject(model);
+      return bounds.max.y - bounds.min.y;
+    }, fixture.recipientId);
+    expect(height / fixture.baseHeight).toBeCloseTo(multiplier, 1);
+    if (variant === 'enlarge') {
+      await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+      await page.reload();
+      await page
+        .getByRole('dialog', { name: 'Choose your campaign' })
+        .locator('article', { hasText: campaignName })
+        .getByRole('button', { name: 'Open' })
+        .click();
+      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+      await expect.poll(modelScale).toEqual(expectedScale);
+    }
+    await expect(sharedStatus).toContainText('up to date');
+    await page.evaluate(async (id) => {
+      const { setTokenMovementSettings } = await import('/src/entities/creatures/TokenMovement.js');
+      const gm = window.gameManager;
+      const token = gm.placedTokens.find((token) => token.id === id);
+      setTokenMovementSettings(token, { mode: 'run' });
+      gm.sceneAutosave.changed('test running pace');
+      await gm.sceneAutosave.flush();
+    }, fixture.recipientId);
+    await expect(sharedStatus).toContainText('up to date');
+    await page.waitForFunction((id) => {
+      const gm = window.gameManager;
+      const token = gm.placedTokens.find((token) => token.id === id);
+      return (
+        gm.token3DAdapter._tokenAnimationData.get(token).actions.idle.getEffectiveWeight() > 0.999
+      );
+    }, fixture.recipientId);
+    await page.evaluate((id) => {
+      const gm = window.gameManager,
+        adapter = gm.token3DAdapter,
+        three = gm.threeSceneManager.three;
+      const token = gm.placedTokens.find((token) => token.id === id);
+      const data = adapter._tokenAnimationData.get(token),
+        hips = adapter._rootBones.get(token)[0].bone;
+      const localForward = new three.Vector3(0, 0, 1)
+        .transformDirection(token.__threeMesh.matrixWorld)
+        .applyQuaternion(hips.getWorldQuaternion(new three.Quaternion()).invert());
+      const trace = {
+        frames: 0,
+        headings: [],
+        gaitResets: [],
+        minimumPoseWeight: 1,
+        previous: null,
+      };
+      trace.frame = () => {
+        trace.frames++;
+        token.__threeMesh.updateMatrixWorld(true);
+        const state = adapter._movementStates.get(token),
+          goal = state?.pathGoal?.world;
+        const action = data.actions.run,
+          previous = trace.previous;
+        if (
+          previous &&
+          goal &&
+          Math.hypot(token.world.x - previous.x, token.world.z - previous.z) > 1e-6
+        ) {
+          const direction = new three.Vector3(goal.x - token.world.x, 0, goal.z - token.world.z);
+          if (direction.length() > 1e-4) {
+            const rendered = localForward
+              .clone()
+              .applyQuaternion(hips.getWorldQuaternion(new three.Quaternion()));
+            rendered.y = 0;
+            const alignment = rendered.normalize().dot(direction.normalize());
+            if (alignment < 0.9 && trace.headings.length < 3) trace.headings.push(alignment);
+          }
+        }
+        if (previous && previous.animation === 'run' && data.current === 'run') {
+          const duration = action.getClip().duration;
+          const elapsed =
+            action.time - previous.clipTime + (action.time < previous.clipTime ? duration : 0);
+          const expected = (data.mixer.time - previous.mixerTime) * previous.rate;
+          if (Math.abs(elapsed - expected) > 1e-4 && trace.gaitResets.length < 3)
+            trace.gaitResets.push({ elapsed, expected });
+        }
+        if (['idle', 'run'].includes(data.current))
+          trace.minimumPoseWeight = Math.min(
+            trace.minimumPoseWeight,
+            action.getEffectiveWeight() + data.actions.idle.getEffectiveWeight()
+          );
+        trace.previous = {
+          x: token.world.x,
+          z: token.world.z,
+          animation: data.current,
+          clipTime: action.time,
+          mixerTime: data.mixer.time,
+          rate: action.getEffectiveTimeScale(),
+        };
+      };
+      window.sizeMovementTrace = trace;
+      gm.threeSceneManager.addAnimationCallback(trace.frame);
+    }, fixture.recipientId);
+    for (const [gridX, gridY] of [
+      [7, 4],
+      [3, 4],
+      [3, 2],
+    ]) {
+      const redirect = gridX === 7 && gridY === 4;
+      expect(
+        await page.evaluate(
+          ({ id, gridX, gridY }) => {
+            const gm = window.gameManager;
+            const token = gm.placedTokens.find((token) => token.id === id);
+            return !!gm.token3DAdapter.requestMoveToGrid(token, gridX, gridY);
+          },
+          { id: fixture.recipientId, gridX: gridX + (redirect ? 1 : 0), gridY }
+        )
+      ).toBe(true);
+      await page.waitForFunction((id) => {
+        const gm = window.gameManager;
+        const token = gm.placedTokens.find((token) => token.id === id);
+        return gm.token3DAdapter._tokenAnimationData.get(token)?.current === 'run';
+      }, fixture.recipientId);
+      const cadence = await page.evaluate((id) => {
+        const gm = window.gameManager;
+        const token = gm.placedTokens.find((token) => token.id === id);
+        return gm.token3DAdapter._tokenAnimationData.get(token).actions.run.getEffectiveTimeScale();
+      }, fixture.recipientId);
+      expect(cadence).toBeCloseTo(1 / multiplier, 6);
+      if (redirect) {
+        await page.waitForFunction((id) => {
+          const token = window.gameManager.placedTokens.find((token) => token.id === id);
+          return token.world.x > 3.7;
+        }, fixture.recipientId);
+        expect(
+          await page.evaluate(
+            ({ id, gridX, gridY }) => {
+              const gm = window.gameManager;
+              const token = gm.placedTokens.find((token) => token.id === id);
+              return gm.token3DAdapter.requestMoveToGrid(token, gridX, gridY)?.queued === true;
+            },
+            { id: fixture.recipientId, gridX, gridY }
+          )
+        ).toBe(true);
+      }
+      await page.waitForFunction((id) => {
+        const gm = window.gameManager;
+        const token = gm.placedTokens.find((token) => token.id === id);
+        return (
+          !gm.token3DAdapter.isMovementInProgress(token) &&
+          !gm.sceneAutosave.liveTask &&
+          gm.sceneAutosave.livePresentations.length === 0
+        );
+      }, fixture.recipientId);
+    }
+    await page.waitForFunction((id) => {
+      const gm = window.gameManager;
+      const token = gm.placedTokens.find((token) => token.id === id);
+      return (
+        gm.token3DAdapter._tokenAnimationData.get(token).actions.idle.getEffectiveWeight() > 0.999
+      );
+    }, fixture.recipientId);
+    const trace = await page.evaluate(() => {
+      const trace = window.sizeMovementTrace;
+      window.gameManager.threeSceneManager.removeAnimationCallback(trace.frame);
+      delete window.sizeMovementTrace;
+      return {
+        frames: trace.frames,
+        headings: trace.headings,
+        gaitResets: trace.gaitResets,
+        minimumPoseWeight: trace.minimumPoseWeight,
+      };
+    });
+    expect(trace.frames).toBeGreaterThan(30);
+    expect(trace.headings).toEqual([]);
+    expect(trace.gaitResets).toEqual([]);
+    expect(trace.minimumPoseWeight).toBeGreaterThan(0.995);
+    await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+    expect(failedMutations).toEqual([]);
+    await page.evaluate(async (id) => {
+      const combat = window.gameManager.characterServices.combat;
+      const effect = combat.effects.find(
+        (entry) => entry.sizeChange && entry.targetTokenIds.includes(id)
+      );
+      await combat.endEffect(effect.id);
+    }, fixture.recipientId);
+    await expect.poll(modelScale).toEqual(fixture.baseScale);
+  }
+});
+
 test('browser WebCrypto renders protected models for owner and player providers and rejects tampering', async ({
   page,
 }) => {

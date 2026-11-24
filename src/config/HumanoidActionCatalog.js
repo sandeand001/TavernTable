@@ -20,7 +20,7 @@ const LOCOMOTION_ANIMATIONS = {
   walk: clip('Walking'),
   walkBackward: clip('Walk Backward'),
   run: clip('running'),
-  runBackward: clip('Run Backward'),
+  runBackward: clip('Run Backward', 'repeat', { headingOffset: Math.PI }),
   sprint: clip('Sprint'),
   runStop: clip('run to stop', 'once'),
   hover: clip('Floating', 'repeat', { lazy: true, retarget: true }),

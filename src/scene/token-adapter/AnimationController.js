@@ -21,10 +21,24 @@ import {
 } from '../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
-import { cloneHumanoidRig, retargetHumanoidClip } from './HumanoidRig.js';
+import { cloneHumanoidRig, retargetHumanoidClip, rotateClipHeading } from './HumanoidRig.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
+const GROUND_LOCOMOTION_KEYS = new Set([
+  'walk',
+  'walkBackward',
+  'run',
+  'runBackward',
+  'sprint',
+  'drunkWalk',
+  'drunkWalkBackward',
+  'drunkRunForward',
+  'drunkRunBackward',
+  'crawl',
+  'crawlBackward',
+]);
+const GROUND_TRANSITION_KEYS = new Set([...GROUND_LOCOMOTION_KEYS, 'idle', 'runStop']);
 
 // ── Animation Setup & Clip Resolution ────────────────────────────
 
@@ -171,8 +185,16 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
   }
 
   if (descriptor?.path) {
-    const clip = await this._loadAnimationClip(descriptor.path, mergedOptions);
-    return clip || this._cloneClip(fallbackClip);
+    const clip =
+      (await this._loadAnimationClip(descriptor.path, mergedOptions)) ||
+      this._cloneClip(fallbackClip);
+    if (descriptor.headingOffset !== undefined) {
+      const root = mergedOptions.targetRig?.skeleton.bones.find((bone) => !bone.parent?.isBone);
+      if (!root || !Number.isFinite(descriptor.headingOffset))
+        throw new Error('Animation heading correction requires a humanoid root and finite angle');
+      rotateClipHeading(clip, root.name, descriptor.headingOffset, await this._getThree());
+    }
+    return clip;
   }
 
   return this._cloneClip(fallbackClip);
@@ -453,6 +475,25 @@ function _extractClipDuration(action) {
 
 // ── Playback ─────────────────────────────────────────────────────
 
+function _setAnimationTimeScale(tokenEntry, key, timeScale = 1) {
+  const data = this._tokenAnimationData.get(tokenEntry);
+  const action = data?.actions?.[key];
+  if (!action) return;
+  data.baseTimeScales ||= {};
+  data.baseTimeScales[key] = timeScale;
+  const size = GROUND_LOCOMOTION_KEYS.has(key) ? this._getTokenSizeMultiplier(tokenEntry) : 1;
+  action.setEffectiveTimeScale?.(timeScale / size);
+}
+
+function _refreshLocomotionTimeScales(tokenEntry) {
+  const data = this._tokenAnimationData.get(tokenEntry);
+  if (!data) return;
+  for (const key of Object.keys(data.actions)) {
+    if (GROUND_LOCOMOTION_KEYS.has(key))
+      this._setAnimationTimeScale(tokenEntry, key, data.baseTimeScales?.[key] ?? 1);
+  }
+}
+
 function _setAnimation(tokenEntry, key, options = {}) {
   if (key === 'idle' && getTokenConditions(tokenEntry).includes('prone')) key = 'prone';
   const data = this._tokenAnimationData.get(tokenEntry);
@@ -475,15 +516,20 @@ function _setAnimation(tokenEntry, key, options = {}) {
 
   let fadeIn = options.immediate ? 0 : (options.fadeIn ?? 0.2);
   let fadeOut = options.immediate ? 0 : (options.fadeOut ?? 0.2);
+  const proneTransition = PRONE_ANIMATION_KEYS.has(data.current) || PRONE_ANIMATION_KEYS.has(key);
   if (
     !options.immediate &&
     !isManualOverride &&
     data.current !== key &&
     data.actions[data.current] &&
-    (PRONE_ANIMATION_KEYS.has(data.current) || PRONE_ANIMATION_KEYS.has(key))
+    (proneTransition ||
+      (GROUND_TRANSITION_KEYS.has(data.current) && GROUND_TRANSITION_KEYS.has(key)))
   ) {
-    const minimum =
-      data.current === 'fallLoop' ? PRONE_IMPACT_BLEND_SECONDS : PRONE_TRANSITION_BLEND_SECONDS;
+    const minimum = proneTransition
+      ? data.current === 'fallLoop'
+        ? PRONE_IMPACT_BLEND_SECONDS
+        : PRONE_TRANSITION_BLEND_SECONDS
+      : 0;
     const duration = Math.max(fadeIn, fadeOut, minimum);
     fadeIn = duration;
     fadeOut = duration;
@@ -506,7 +552,7 @@ function _setAnimation(tokenEntry, key, options = {}) {
 
   const next = data.actions[key];
   try {
-    next.setEffectiveTimeScale?.(timeScale);
+    this._setAnimationTimeScale(tokenEntry, key, timeScale);
     next.reset();
     if (options.immediate || fadeIn <= 0) {
       next.setEffectiveWeight?.(1);
@@ -836,6 +882,8 @@ export function installAnimationMethods(prototype) {
   prototype._configureAction = _configureAction;
   prototype._buildMovementProfile = _buildMovementProfile;
   prototype._extractClipDuration = _extractClipDuration;
+  prototype._setAnimationTimeScale = _setAnimationTimeScale;
+  prototype._refreshLocomotionTimeScales = _refreshLocomotionTimeScales;
   prototype._setAnimation = _setAnimation;
   prototype.hasAnimation = hasAnimation;
   prototype.playTokenAction = playTokenAction;

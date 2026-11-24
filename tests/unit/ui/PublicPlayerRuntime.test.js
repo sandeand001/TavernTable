@@ -112,6 +112,27 @@ function fixture() {
   return { library, ownedId, gameManager, runtime, state };
 }
 
+test('public size updates resize a visible foreign creature and restore its model without exposing its sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  try {
+    state.publicScene.actors[1].sizeMultiplier = 2;
+    await runtime.update(state);
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    const mesh = foreign.__threeMesh;
+    expect(mesh.scale.toArray()).toEqual([2, 2, 2]);
+    expect(foreign.characterSheetId).toBeFalsy();
+    delete state.publicScene.actors[1].sizeMultiplier;
+    state.sceneRevision++;
+    await runtime.update(state);
+    gameManager.token3DAdapter.syncAll();
+    expect(foreign.__threeMesh).toBe(mesh);
+    expect(mesh.scale.toArray()).toEqual([1, 1, 1]);
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
 test('a visible moving DM sprite remains selectable without becoming player-authoritative', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
   await runtime.update(state);

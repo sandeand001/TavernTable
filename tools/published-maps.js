@@ -114,6 +114,9 @@ class PublishedMaps {
     const { emptyPlayerScene } = await import(
       pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href
     );
+    const { sizeEffectMultiplier } = await import(
+      pathToFileURL(path.join(this.root, 'src', 'rules', 'targeting', 'size.js')).href
+    );
     if (presentationVersion !== null && presentationVersion !== 1)
       throw Object.assign(new Error('Unsupported player presentation version'), {
         status: 400,
@@ -281,9 +284,16 @@ class PublishedMaps {
         this.cache.set(key, terrain);
       }
     }
+    const sizeEffects = (scene.combat?.effects || []).filter(
+      (effect) =>
+        effect.sizeChange &&
+        (!effect.concentrationSpellId ||
+          library.get(effect.characterId).concentration === effect.concentrationSpellId)
+    );
     const tokens = visibility.visible.map((token) => {
       const projection = world.projectCreature(token.id, selected.id);
       const character = token.characterId ? library.get(token.characterId) : null;
+      const sizeMultiplier = sizeEffectMultiplier(token, sizeEffects);
       return {
         id: token.id,
         name: token.name,
@@ -304,6 +314,7 @@ class PublishedMaps {
           pose: JSON.parse(JSON.stringify(token.pose)),
         },
         portraitImage: character?.portraitImage || null,
+        ...(sizeMultiplier !== 1 ? { sizeMultiplier } : {}),
         movement: { mode: token.movement.mode, type: token.movement.type },
         flags: {
           prone: (character?.conditions || token.conditions || []).includes('prone'),
@@ -346,6 +357,7 @@ class PublishedMaps {
           pose: token.placement.pose,
           facingAngle: token.placement.facingAngle,
           portraitImage: token.portraitImage,
+          ...(token.sizeMultiplier !== undefined ? { sizeMultiplier: token.sizeMultiplier } : {}),
           movement: token.movement,
           flags: token.flags,
         })),

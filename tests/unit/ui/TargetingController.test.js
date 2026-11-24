@@ -285,6 +285,23 @@ test('spell-effect tickets ignore property order but reject meaningful state cha
   await choosing;
 });
 
+test('choosing Reduce changes the confirmed creature effect without spending during preview', async () => {
+  const id = addSpell('spell:enlargereduce');
+  session.startTurn(caster);
+  const casting = performPlayAction(context, id);
+  await settle();
+  controller.root.querySelector('[data-target-variant="reduce"]').click();
+  expect(session.sizeMultiplier(target)).toBe(1);
+  expect(session.status(caster).actions).toBe(1);
+  controller.root.querySelector('[data-target-token="target"]').click();
+  confirm();
+  const cast = await casting;
+  expect(cast.targetingSelection.variant).toBe('reduce');
+  expect(session.sizeMultiplier(target)).toBe(0.5);
+  expect(session.sizeMultiplier(caster)).toBe(1);
+  expect(library.get(caster.characterSheetId).slotsUsed[1]).toBe(1);
+});
+
 test('wall-template buttons preview a ring without changing the original reservation or spending early', async () => {
   const id = addSpell('spell:wall-of-fire');
   session.startTurn(caster);

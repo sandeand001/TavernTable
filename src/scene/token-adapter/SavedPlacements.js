@@ -348,14 +348,6 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
     ...clone(previous.placement),
   };
   const next = { mapId: checkpoint.mapId, ...clone(checkpoint.placement) };
-  const dx = next.pose.world.x - from.pose.world.x;
-  const dz = next.pose.world.z - from.pose.world.z;
-  if (Math.hypot(dx, dz) > 1e-6 && (adapter._movementRoutes?.has(token) || previous.job)) {
-    next.facingAngle = facingAngleFromDirection(dx, dz);
-    checkpoint.placement.facingAngle = next.facingAngle;
-    token.facingAngle = next.facingAngle;
-    adapter._applyOrientationImmediate(token, next.facingAngle);
-  }
   if (samePlacement(from, next)) return;
   adapter._sharedMovementPresentations ??= new Map();
   let pending = adapter._sharedMovementPresentations.get(token);
@@ -420,6 +412,18 @@ function canPublishSharedMovement(adapter) {
   );
 }
 
+function liveMovementOrigin(adapter, token, placement) {
+  const origin = clone(placement);
+  const previous = adapter._sharedMovementPresentations
+    ?.get(token)
+    ?.motion.route.findLast((point) => samePlacement(point, origin));
+  const pending = adapter._sharedActorPatches?.get(token)?.from;
+  // An unsaved in-place turn must not replace the host's last known facing.
+  const source = previous || (pending && samePlacement(pending, origin) ? pending : null);
+  if (source) origin.facingAngle = source.facingAngle;
+  return origin;
+}
+
 function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId = null } = {}) {
   if (
     !canPublishSharedMovement(this) ||
@@ -431,18 +435,26 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
   if (!saved?.placement) return false;
   this._liveMovementJourneys ??= new Map();
   let journey = this._liveMovementJourneys.get(token);
-  const origin = journey?.endpoint || {
-    mapId: saved.mapId ?? token.mapId ?? this.gameManager.campaignMapId ?? 'map-main',
-    ...clone(saved.placement),
-  };
+  const origin =
+    journey?.endpoint ||
+    liveMovementOrigin(this, token, {
+      mapId: saved.mapId ?? token.mapId ?? this.gameManager.campaignMapId ?? 'map-main',
+      ...clone(saved.placement),
+    });
+  // Keep live lookahead within the next safe redirection point.
+  const checkpoint =
+    kind === 'ground'
+      ? this._nextGroundMovementCheckpoint(token, origin.pose.world, { advance: true })
+      : null;
+  const target = checkpoint?.flat ? checkpoint : goal;
   const destination = {
-    mapId: goal.mapId ?? token.mapId ?? this.gameManager.campaignMapId ?? 'map-main',
-    gridX: goal.gridX,
-    gridY: goal.gridY,
+    mapId: target.mapId ?? token.mapId ?? this.gameManager.campaignMapId ?? 'map-main',
+    gridX: target.gridX,
+    gridY: target.gridY,
     facingAngle: origin.facingAngle,
     pose: {
       kind,
-      world: { ...goal.world },
+      world: { ...target.world },
       ...(surfaceId ? { surfaceId } : {}),
     },
   };
@@ -454,6 +466,11 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
     journey = { commandId: globalThis.crypto.randomUUID(), endpoint: origin };
     this._liveMovementJourneys.set(token, journey);
   }
+  const current = { mapId: saved.mapId, ...clone(saved.placement) };
+  const turn =
+    samePlacement(origin, current) && Math.abs(origin.facingAngle - current.facingAngle) > 1e-6
+      ? [{ ...clone(origin), facingAngle: current.facingAngle }]
+      : [];
   const presentation = {
     commandId: journey.commandId,
     tokenId: token.id,
@@ -463,13 +480,33 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
       completed: false,
       continuing: true,
       from: clone(origin),
-      route: [clone(destination)],
+      route: [...turn, clone(destination)],
     },
   };
   journey.planned = true;
   journey.endpoint = clone(destination);
   this.gameManager.sceneAutosave.publishLivePresentation(presentation);
   return true;
+}
+
+function advanceSharedMovementForecast(adapter, state) {
+  const token = state.token;
+  const journey = adapter._liveMovementJourneys?.get(token);
+  const job = adapter._movementRoutes.get(token);
+  if (!journey?.planned || !state.pathActive || !state.pathGoal?.world || job?.redirect) return;
+  const world = token.world;
+  const goal = state.pathGoal.world;
+  while (journey.planned) {
+    const endpoint = journey.endpoint.pose.world;
+    const dx = goal.x - endpoint.x;
+    const dz = goal.z - endpoint.z;
+    if (
+      Math.hypot(dx, dz) <= 1e-6 ||
+      (world.x - endpoint.x) * dx + (world.z - endpoint.z) * dz < -1e-8
+    )
+      return;
+    if (!adapter.publishPlannedSharedMovement(token, state.pathGoal)) return;
+  }
 }
 
 function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') {
@@ -486,7 +523,7 @@ function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') 
       commandId:
         adapter._sharedMovementPresentations?.get(token)?.commandId ||
         globalThis.crypto.randomUUID(),
-      endpoint: clone(from),
+      endpoint: liveMovementOrigin(adapter, token, from),
     };
     adapter._liveMovementJourneys.set(token, journey);
   }
@@ -894,6 +931,7 @@ export function installSavedPlacementMethods(prototype) {
   };
   prototype.recordGroundCheckpoint = function (state) {
     if (state.groundTransition || state.wallMotion || state.traversal) return;
+    advanceSharedMovementForecast(this, state);
     const saved = this._savedPlacements?.get(state.token)?.placement;
     const world = state.token.world;
     const previous = saved?.pose.world;

@@ -18,6 +18,7 @@ import {
 import { movementSpeed } from '../../rules/flight.js';
 import { getTokenTravelMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
+import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import {
   actionTargetingEffect,
   advanceTargetingEffects,
@@ -519,6 +520,8 @@ export default class CombatSession {
       const { character, action, attackCount } = this._currentAction(ticket);
       if (action.targeting?.flightGrant && !this.targeting)
         throw new Error('Fly requires confirmed targets from the board targeting service');
+      if (action.targeting?.sizeChange && !this.targeting)
+        throw new Error('Size changes require confirmed targets from the board targeting service');
       this.targeting?.beginQuery();
       if (!this._available(ticket.token, action, true))
         throw new Error('The action cost is no longer available');
@@ -1144,6 +1147,19 @@ export default class CombatSession {
     } finally {
       if (!managed) this._releasePersistence(ticket);
     }
+  }
+
+  sizeMultiplier(token) {
+    return sizeEffectMultiplier(
+      token,
+      this.effects.filter(
+        (effect) =>
+          effect.sizeChange &&
+          effect.targetTokenIds.includes(token.id) &&
+          (!effect.concentrationSpellId ||
+            this.library.get(effect.characterId).concentration === effect.concentrationSpellId)
+      )
+    );
   }
 
   movementCharacter(token, character) {

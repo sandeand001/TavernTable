@@ -224,6 +224,7 @@ export default class PublicPlayerRuntime {
           movementSettings: { ...actor.movement },
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
+          publicSizeMultiplier: actor.sizeMultiplier ?? 1,
           owned: actor.owned,
         });
         if (actor.owned && actor.characterId)
@@ -245,6 +246,7 @@ export default class PublicPlayerRuntime {
         movementSettings: { ...actor.movement },
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
+        publicSizeMultiplier: actor.sizeMultiplier ?? 1,
         owned: actor.owned,
       });
       if (actor.owned && actor.characterId)

@@ -1,4 +1,8 @@
-import { TARGET_AREA_SHAPES, TARGETING_LIMITS } from '../../config/targeting/SpellProfiles.js';
+import {
+  TARGET_AREA_SHAPES,
+  TARGET_CREATURE_SIZES,
+  TARGETING_LIMITS,
+} from '../../config/targeting/SpellProfiles.js';
 import { validateTargetingProfile } from '../../rules/targeting/profiles.js';
 import { escapeHtml as escape } from './escapeHtml.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
@@ -23,6 +27,10 @@ export default class TargetingProfileEditor {
       if (action === 'reset') void this.save(true);
     });
     this.root.addEventListener('change', (event) => {
+      if (['kind', 'sizeEffect'].includes(event.target.name)) {
+        this.updateSizeFields();
+        return;
+      }
       if (event.target.name !== 'attackMode') return;
       const mode = this.base.modes?.find((entry) => entry.id === event.target.value);
       if (!mode) return;
@@ -107,8 +115,35 @@ export default class TargetingProfileEditor {
       ${number('Area height (feet)', 'heightFeet', profile.heightFeet, TARGETING_LIMITS.areaFeet, 'any')}
       ${number('Minimum origin height above caster (feet)', 'minOriginHeightFeet', profile.minOriginHeightFeet, TARGETING_LIMITS.areaFeet)}
       ${number('Lingering duration (caster turns)', 'lingerTurns', profile.lingerTurns, TARGETING_LIMITS.durationTurns)}
-      ${!profile.flightGrant ? '<p>Tracked durations are visual reminders only; they do not apply conditions, statistics or movement abilities.</p>' : ''}
+      ${!profile.flightGrant ? '<p>Durations track reminders and configured sprite size changes, not conditions, statistics or movement abilities.</p>' : ''}
       <label><input type="checkbox" name="indefiniteDuration" ${checked(profile.indefiniteDuration)} ${profile.flightGrant ? 'disabled' : ''}> Duration ends manually / until dispelled</label>
+      ${
+        !profile.flightGrant && !action.roll?.attack
+          ? `<fieldset><legend>Creature sprite size</legend>
+          <p>Match the ability description explicitly. Set a duration above or choose manual ending. This does not change grid footprint or statistics.</p>
+          <label>Size effect<select name="sizeEffect" aria-label="Size effect">
+            ${[
+              ['none', 'No size change'],
+              ['multiplier', 'Multiply normal dimensions'],
+              ['size', 'Become a specific size'],
+              ['minimumSize', 'Grow to at least a specific size'],
+            ]
+              .map(
+                ([value, label]) =>
+                  `<option value="${value}" ${value === (profile.sizeChange ? Object.keys(profile.sizeChange)[0] : 'none') ? 'selected' : ''}>${label}</option>`
+              )
+              .join('')}
+          </select></label>
+          <label>Size multiplier<input type="number" name="sizeMultiplier" aria-label="Size multiplier"
+            min="0.015625" max="64" step="any" value="${profile.sizeChange?.multiplier ?? 2}"></label>
+          <label>Resulting creature size<select name="targetCreatureSize" aria-label="Resulting creature size">
+            ${TARGET_CREATURE_SIZES.map(
+              (size) =>
+                `<option value="${size}" ${size === (profile.sizeChange?.size || profile.sizeChange?.minimumSize || 'large') ? 'selected' : ''}>${size}</option>`
+            ).join('')}
+          </select></label></fieldset>`
+          : ''
+      }
       <label><input type="checkbox" name="ignoreOriginCover" ${checked(profile.ignoreOriginCover)}> Ignore origin total cover (sight requirements still apply)</label>
       <label>Expires at caster turn<select name="expiry" aria-label="Area expiry phase"><option value="start" ${profile.expiry === 'start' ? 'selected' : ''}>Start</option><option value="end" ${profile.expiry === 'end' ? 'selected' : ''}>End</option></select></label>
       <label><input type="checkbox" name="followCaster" ${checked(profile.followCaster)}> Area follows caster</label>
@@ -120,10 +155,22 @@ export default class TargetingProfileEditor {
       <button type="submit">Save targeting profile</button>
       <button type="button" data-profile-action="reset">Use reviewed defaults</button>
       <button type="button" data-profile-action="cancel">Cancel</button></form>`;
+    this.updateSizeFields();
     this.root.hidden = false;
     return new Promise((resolve) => {
       this.pending = resolve;
     });
+  }
+
+  updateSizeFields() {
+    const form = this.root.querySelector('form');
+    const mode = form.elements.namedItem('sizeEffect');
+    if (!mode) return;
+    mode.disabled = !['tokens', 'self'].includes(form.elements.namedItem('kind').value);
+    form.elements.namedItem('sizeMultiplier').disabled =
+      mode.disabled || mode.value !== 'multiplier';
+    form.elements.namedItem('targetCreatureSize').disabled =
+      mode.disabled || !['size', 'minimumSize'].includes(mode.value);
   }
 
   async save(reset = false) {
@@ -140,6 +187,15 @@ export default class TargetingProfileEditor {
         const anchor = at('anchor').value;
         const indefiniteDuration = !this.base.flightGrant && at('indefiniteDuration').checked;
         const lingerTurns = indefiniteDuration ? 0 : at('lingerTurns').valueAsNumber;
+        const sizeMode = ['tokens', 'self'].includes(kind) ? at('sizeEffect')?.value : 'none';
+        const sizeChange =
+          sizeMode === 'multiplier'
+            ? { multiplier: at('sizeMultiplier').valueAsNumber }
+            : ['size', 'minimumSize'].includes(sizeMode)
+              ? { [sizeMode]: at('targetCreatureSize').value }
+              : null;
+        if (sizeChange && !(lingerTurns > 0 || indefiniteDuration))
+          throw new Error('Size changes need a duration or explicit manual ending');
         const durationTarget = this.base.flightGrant
           ? null
           : area
@@ -202,6 +258,7 @@ export default class TargetingProfileEditor {
               ? `${lingerTurns} caster turns`
               : '',
           durationTarget,
+          sizeChange,
           movement:
             ['area', 'point'].includes(kind) &&
             (lingerTurns > 0 || indefiniteDuration) &&

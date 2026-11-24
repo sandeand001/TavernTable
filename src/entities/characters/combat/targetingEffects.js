@@ -4,6 +4,7 @@ import {
   validateTargetingProfile,
 } from '../../../rules/targeting/profiles.js';
 import { TARGET_AREA_SHAPES, TARGETING_LIMITS } from '../../../config/targeting/SpellProfiles.js';
+import { validateSizeChange } from '../../../rules/targeting/size.js';
 
 const id = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
@@ -27,7 +28,7 @@ const LIFETIME_FIELDS = [
   'locationId',
 ];
 
-// -- Source-owned visual areas and temporary flight --
+// -- Source-owned visual areas, size changes and temporary flight --
 export function actionTargetingEffect(session, token, action, selection, sequence) {
   const profile = action.targeting;
   if (!profile || !(profile.lingerTurns > 0 || profile.indefiniteDuration)) return null;
@@ -73,7 +74,12 @@ export function actionTargetingEffect(session, token, action, selection, sequenc
         ? [token.id]
         : (selection.targets || []).map((target) => target.tokenId);
     if (!targetTokenIds.length) return null;
-    return validateRecipientEffect({ ...lifetime, kind: 'targets', targetTokenIds });
+    return validateRecipientEffect({
+      ...lifetime,
+      kind: 'targets',
+      targetTokenIds,
+      ...(profile.sizeChange ? { sizeChange: clone(profile.sizeChange) } : {}),
+    });
   }
   if (profile.durationTarget === 'point') {
     return validatePointEffect({
@@ -126,6 +132,7 @@ function validateLifetime(effect) {
 
 export function validateRecipientEffect(effect) {
   validateLifetime(effect);
+  if (effect.sizeChange !== undefined) validateSizeChange(effect.sizeChange);
   if (
     effect.kind !== 'targets' ||
     !Array.isArray(effect.targetTokenIds) ||
@@ -134,7 +141,9 @@ export function validateRecipientEffect(effect) {
     new Set(effect.targetTokenIds).size !== effect.targetTokenIds.length ||
     effect.targetTokenIds.some((tokenId) => !id(tokenId)) ||
     effect.movement !== undefined ||
-    Object.keys(effect).some((key) => ![...LIFETIME_FIELDS, 'kind', 'targetTokenIds'].includes(key))
+    Object.keys(effect).some(
+      (key) => ![...LIFETIME_FIELDS, 'kind', 'targetTokenIds', 'sizeChange'].includes(key)
+    )
   )
     throw new Error('Saved spell reminder has invalid recipients');
   return clone(effect);
@@ -279,6 +288,16 @@ export function restoreTargetingEffects(effects, turn, library, tokens) {
     }
     if (effect.kind === 'targets' && effect.targetTokenIds.some((tokenId) => !tokens.has(tokenId)))
       throw new Error('Saved spell reminder has missing recipients');
+    if (effect.sizeChange && effect.concentrationSpellId) {
+      const character = library.get(effect.characterId);
+      if (
+        character.concentration !== effect.concentrationSpellId ||
+        !character.spells.some(
+          (spell) => spell.id === effect.concentrationSpellId && spell.entryId === effect.sourceId
+        )
+      )
+        throw new Error('Saved size effect has stale caster concentration');
+    }
     if (effect.movement) {
       const caster = tokens.get(effect.casterTokenId);
       if (

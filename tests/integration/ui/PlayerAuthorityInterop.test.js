@@ -22,6 +22,7 @@ import { connectCharacterServices } from '../../../src/ui/characters/characterSe
 import { attachHostSessionUpdates } from '../../../src/ui/sessions/HostSessionUpdates.js';
 import { disposeConnectedTravelBoard } from '../../helpers/connectedTravelBoard.js';
 import { validateAuthoritativeRoll } from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
+import { setTokenMovementSettings } from '../../../src/entities/creatures/TokenMovement.js';
 
 const WAIT_TIMEOUT_MS = 10000;
 
@@ -1496,6 +1497,115 @@ test.each(['private restore fields', 'invalid flight-control visibility'])(
       await table.close();
       document.body.replaceChildren();
       delete document.body.dataset.sessionRole;
+    }
+  },
+  30000
+);
+
+test.each([
+  { name: 'committed checkpoints', pendingCheckpoints: false, redirect: false },
+  { name: 'pending checkpoints', pendingCheckpoints: true, redirect: false },
+  { name: 'mid-run redirects', pendingCheckpoints: true, redirect: true },
+])(
+  'DM run turns preserve facing and live poses with $name',
+  async ({ pendingCheckpoints, redirect }) => {
+    const table = await createPlayerAuthorityTable({ activeTurn: false });
+    const restoreFiles = installHumanoidAssetFiles();
+    let milliseconds = 0;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => milliseconds);
+    let gm;
+    const failures = [];
+    let published = 0;
+    try {
+      const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+      const store = {
+        identity: table.dm.identity,
+        storageInfo: { kind: 'host' },
+        readCharacters: (id) => table.dm.connection.call('readCharacters', [id]),
+        commitCharacters: (id, changes) =>
+          table.dm.connection.call('commitCharacters', [id, changes]),
+        commitScene: (id, changes) => table.dm.connection.call('commitScene', [id, changes]),
+        publishLivePresentations: async (id, packet) => {
+          try {
+            const result = await table.dm.connection.call('publishLivePresentations', [id, packet]);
+            published++;
+            return result;
+          } catch (error) {
+            failures.push({ message: error.message, code: error.code, packet });
+            throw error;
+          }
+        },
+      };
+      const library = new CampaignCharacters({ ...state, store, catalog: table.catalog });
+      gm = createCampaignBoard(library);
+      delete gm.__threeTestDouble;
+      gm.characterServices = null;
+      connectCharacterServices(gm, { library, catalog: new CompendiumCatalog(table.catalog) });
+      const adapter = gm.token3DAdapter;
+      adapter.attach();
+      const autosave = new CampaignAutosave({
+        gameManager: gm,
+        library,
+        combat: gm.characterServices.combat,
+      });
+      await autosave.start(decodeScene(state.scene, { ruleset: library.ruleset, library }));
+      gm.advanceFrame();
+      const token = gm.placedTokens[0];
+      token.publicSizeMultiplier = 2;
+      setTokenMovementSettings(token, { mode: 'run' });
+      autosave.changed('run test');
+      await autosave.flush();
+
+      for (const [gridX, gridY] of [
+        [3, 1],
+        [3, 3],
+        [1, 3],
+        [1, 1],
+      ]) {
+        if (pendingCheckpoints) {
+          token.facingAngle += 0.4;
+          adapter.updateTokenOrientation(token);
+        }
+        const initialX = gridX + (redirect ? Math.sign(gridX - token.gridX) : 0);
+        const initialY = gridY + (redirect ? Math.sign(gridY - token.gridY) : 0);
+        expect(adapter.requestMoveToGrid(token, initialX, initialY)).toBeTruthy();
+        for (let frame = 0; frame < 1200 && adapter.isMovementInProgress(token); frame++) {
+          const previous = { ...token.world };
+          if (redirect && frame === 60)
+            expect(adapter.requestMoveToGrid(token, gridX, gridY)).toMatchObject({ queued: true });
+          milliseconds += 1000 / 120;
+          gm.advanceFrame();
+          const dx = token.world.x - previous.x;
+          const dz = token.world.z - previous.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance > 0.001 && adapter._movementStates.get(token)?.phase === 'walk') {
+            const direction = new gm.threeSceneManager.three.Vector3(0, 0, 1).applyQuaternion(
+              token.__threeMesh.quaternion
+            );
+            const dot =
+              (direction.x * dx + direction.z * dz) /
+              (Math.hypot(direction.x, direction.z) * distance);
+            expect(dot).toBeGreaterThan(0.995);
+          }
+          await Promise.resolve();
+          if (frame % 30 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        expect(adapter.isMovementInProgress(token)).toBe(false);
+        await waitForCondition(() => !autosave.liveTask, 'Live run publications did not settle');
+        expect(failures).toEqual([]);
+        if (!pendingCheckpoints) await autosave.flush();
+      }
+      await autosave.flush();
+      expect(published).toBeGreaterThan(0);
+      expect(token.world).toEqual({ x: 1.5, y: 0, z: 1.5 });
+    } finally {
+      try {
+        if (gm) disposeConnectedTravelBoard(gm);
+      } finally {
+        clock.mockRestore();
+        restoreFiles();
+        await table.close();
+      }
     }
   },
   30000

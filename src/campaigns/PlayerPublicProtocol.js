@@ -566,6 +566,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'owned',
         'characterId',
         'portraitImage',
+        'sizeMultiplier',
         'movement',
         'flags',
         'visualCommand',
@@ -577,6 +578,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       typeof actor.owned !== 'boolean' ||
       (actor.owned ? !id(actor.characterId) : actor.characterId !== null) ||
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
+      (actor.sizeMultiplier !== undefined &&
+        (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
       !only(actor.movement, ['mode', 'type']) ||
       !['walk', 'run'].includes(actor.movement.mode) ||
       !['default', 'drunk'].includes(actor.movement.type) ||

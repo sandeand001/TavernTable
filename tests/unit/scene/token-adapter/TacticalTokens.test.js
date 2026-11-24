@@ -98,6 +98,28 @@ test('settled normal-camera frames skip tactical token membership scans', () => 
   expect(projectionCheck).not.toHaveBeenCalled();
 });
 
+test('active size changes persist across normal and overhead views without compounding', () => {
+  const { gm, token, model, manager, adapter, frame } = fixture({ tile: 2 });
+  let multiplier = 2;
+  gm.characterServices = { combat: { sizeMultiplier: () => multiplier } };
+  frame();
+  expect(model.scale.toArray()).toEqual([2, 2, 2]);
+  manager.setTopDownView(true);
+  frame();
+  expect(adapter.getTokenVisual(token).scale.toArray()).toEqual([4, 4, 4]);
+  multiplier = 0.5;
+  frame();
+  expect(adapter.getTokenVisual(token).scale.toArray()).toEqual([1, 1, 1]);
+  manager.setTopDownView(false);
+  frame();
+  expect(adapter.getTokenVisual(token)).toBe(model);
+  expect(model.scale.toArray()).toEqual([0.5, 0.5, 0.5]);
+  multiplier = 1;
+  frame();
+  expect(model.scale.toArray()).toEqual([1, 1, 1]);
+  adapter.disposeTacticalTokens();
+});
+
 function addOverviewMaps(gm) {
   const main = { id: 'main', name: 'Town', grid: { cols: 5, rows: 5, tileWorldSize: 1 } };
   const upper = {

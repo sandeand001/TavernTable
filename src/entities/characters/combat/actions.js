@@ -1,4 +1,5 @@
 import { targetingProfile } from '../../../rules/targeting/profiles.js';
+import { sizeChangeLabel } from '../../../rules/targeting/size.js';
 
 const signed = (value) => `${value >= 0 ? '+' : ''}${value}`;
 
@@ -255,7 +256,9 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
             note: `${action.note} ${
               targeting?.flightGrant
                 ? `Fly automatically grants ${targeting.flightGrant.flySpeed}-foot flying speed${targeting.flightGrant.hover ? ' and Hover' : ''} to confirmed willing targets. Take flight is a separate movement choice.`
-                : 'Resolve damage, saves and mechanical effects manually.'
+                : targeting?.sizeChange
+                  ? `Automatically resizes selected creature sprites: ${sizeChangeLabel(targeting.sizeChange)}. Resolve saves, statistics and grid footprint manually.`
+                  : 'Resolve damage, saves and mechanical effects manually.'
             }`,
           }
         : {}),

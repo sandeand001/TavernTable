@@ -98,3 +98,17 @@ export function retargetHumanoidClip(clip, sourceRig, targetRig, three, skeleton
   }
   return converted;
 }
+
+export function rotateClipHeading(clip, rootName, radians, three) {
+  const track = clip.tracks.find((entry) => entry.name === `${rootName}.quaternion`);
+  if (!track) throw new Error(`The humanoid clip has no hip rotation track: ${clip.name}`);
+  const rotation = new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), radians);
+  const sample = new three.Quaternion();
+  for (let frame = 0; frame < track.values.length; frame += 4) {
+    sample
+      .fromArray(track.values, frame)
+      .premultiply(rotation)
+      .normalize()
+      .toArray(track.values, frame);
+  }
+}

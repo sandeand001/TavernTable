@@ -587,6 +587,63 @@ test('an approved player route faces each segment in the direction of travel', a
   }
 }, 30000);
 
+test.each([
+  ['2014', 'spell:enlarge-reduce', 'enlarge', 2],
+  ['2024', 'spell:enlargereduce', 'reduce', 0.5],
+])(
+  '%s %s projects the %s recipient size without exposing its private character',
+  async (ruleset, entryId, variant, multiplier) => {
+    const { campaignId, player } = await table(ruleset, {
+      characterUpdates: { classId: 'wizard', level: 5 },
+      spells: [entryId],
+    });
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    const own = JSON.parse(
+      before.body.result.records.find((row) => row.key.startsWith('taverntable.character.v1.'))
+        .value
+    );
+    const cast = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `spell:${own.spells[0].id}`,
+          choice: { slotLevel: 2, variant },
+          targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      },
+    ]);
+    expect(cast.body.error).toBeUndefined();
+    expect(cast.status).toBe(200);
+    const after = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(validatePlayerState(after.body.result)).toBe(after.body.result);
+    expect(
+      after.body.result.publicScene.actors.find((actor) => actor.id === 'token-2')
+    ).toMatchObject({
+      characterId: null,
+      sizeMultiplier: multiplier,
+    });
+    expect(JSON.stringify(after.body.result)).not.toContain('DM SECRET NOTES');
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(canonical.combat.effects[0]).toMatchObject({
+      targetTokenIds: ['token-2'],
+      sizeChange: { multiplier },
+    });
+    expect(canonical.combat.states[0].budget.actions).toBe(0);
+  },
+  30000
+);
+
 test.each(['2014', '2024'])(
   'multiplayer regression: DM switching to freeplay enables assigned movement with a fresh per-route budget (%s)',
   async (ruleset) => {

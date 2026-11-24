@@ -139,9 +139,16 @@ function beginSegment(adapter, job) {
   if (!Number.isFinite(job.duration)) throw new Error('The approved movement duration is invalid');
   const timeScale = duration / job.duration;
   token.flightActive = flying || job.falling;
-  if (data.current === key) data.actions[key].setEffectiveTimeScale(timeScale);
+  if (data.current === key) adapter._setAnimationTimeScale(token, key, timeScale);
   else adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
-  adapter._applyOrientationImmediate(token, target.facingAngle);
+  const groundFacing =
+    job.kind === 'walk' &&
+    job.sourceKind === 'ground' &&
+    target.pose.kind === 'ground' &&
+    Math.hypot(dx, dz) > 1e-6
+      ? facingAngleFromDirection(dx, dz) + (direction < 0 ? Math.PI : 0)
+      : target.facingAngle;
+  adapter._applyOrientationImmediate(token, groundFacing);
   job.start = start;
   job.target = { ...endpoint };
   job.elapsed = 0;

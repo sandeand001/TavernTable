@@ -179,6 +179,7 @@ export function validateTargetSelection(board, actor, value, selection) {
       area: null,
       profile,
       ...(profile.requiresWilling ? { willingConfirmed: true } : {}),
+      ...(profile.variant !== null ? { variant: profile.variant } : {}),
     };
   }
   if (profile.kind === 'area' || profile.kind === 'point') {
@@ -293,5 +294,6 @@ export function validateTargetSelection(board, actor, value, selection) {
     mode: selection.mode || null,
     profile,
     ...(profile.requiresWilling ? { willingConfirmed: true } : {}),
+    ...(profile.variant !== null ? { variant: profile.variant } : {}),
   };
 }

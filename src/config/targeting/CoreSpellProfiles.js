@@ -76,6 +76,28 @@ const move = (distanceFeet, cost, options = {}) => ({
   laterTurnsOnly: false,
   ...options,
 });
+const enlargeReduce = {
+  kind: 'tokens',
+  rangeFeet: 'spell',
+  requiresSight: true,
+  durationFromSpell: true,
+  durationTarget: 'targets',
+  variants: [
+    { id: 'enlarge', label: 'Enlarge (double size)', sizeChange: { multiplier: 2 } },
+    { id: 'reduce', label: 'Reduce (half size)', sizeChange: { multiplier: 0.5 } },
+    {
+      id: 'object',
+      label: 'Object (manual)',
+      kind: 'point',
+      durationTarget: 'point',
+      sizeChange: null,
+      coverageNote:
+        'Choose an eligible object at this point and resolve its size manually. The marker tracks duration only.',
+    },
+  ],
+  coverageNote:
+    'The selected creature sprite changes size for the duration. Resolve unwilling saves before confirming, or remove a successful-save recipient afterward. Space limits, grid footprint, Strength rolls and damage adjustments remain manual.',
+};
 
 const CORE = {
   ...group(
@@ -414,9 +436,7 @@ const CORE = {
   'spell:dream': manual(
     'Dream targets a known sleeping creature beyond ordinary board range; identity, sleep, messages and the dream encounter remain manual.'
   ),
-  'spell:enlarge-reduce': manual(
-    'Enlarge/Reduce can target a creature or an object. Choose and adjudicate the eligible target manually until mixed target controls are available.'
-  ),
+  'spell:enlarge-reduce': enlargeReduce,
   'spell:plane-shift': manual(
     'Plane Shift has a willing-travelers mode and an unwilling melee-attack mode, with an off-plane destination. Choose and resolve that mode manually.'
   ),
@@ -862,9 +882,7 @@ export const CORE_SPELL_PROFILES_2024 = Object.freeze({
   'spell:tsunami': manual(
     'Tsunami is a moving, shrinking wall with per-round geometry changes. Its placement, drift and shrinking height remain manual until staged-area controls are available.'
   ),
-  'spell:enlargereduce': manual(
-    'Enlarge/Reduce can target a creature or an object. Choose and adjudicate the eligible target manually until mixed target controls are available.'
-  ),
+  'spell:enlargereduce': enlargeReduce,
   'spell:hex': {
     kind: 'tokens',
     rangeFeet: 'spell',

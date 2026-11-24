@@ -835,6 +835,10 @@
   the old untraveled reservation is refunded. An unreachable destination chooses
   the closest legal reachable point. Redirects retain one free-play journey's
   allowance and the existing combat turn budget, never resetting movement.
+  Ground redirects retain the playing gait's phase. Checkpoint capture preserves
+  navigation's facing rather than steering from a possibly corner-spanning delta.
+  Live flat-ground previews advance one safe step ahead so a redirect can replace the
+  remaining route without publishing an abandoned destination.
   Pending destinations are session-local and are not replayed from checkpoints.
 - **Manual combat turn**: a scene-memory owner and action/bonus/reaction/attack
   ledger. Start/End Turn is explicit, not initiative ordering. Starting a turn
@@ -1004,11 +1008,12 @@
   persistent and turn costs. Cancelled/stale/failed uses spend nothing; each completed
   projectile retains its own single-use roll context even when the use is canceled.
   Hits, damage and saves remain manual. Reviewed Fly automatically applies its
-  temporary flight grant; other spell mechanical effects remain manual.
+  temporary flight grant. Reviewed Enlarge/Reduce and explicit size profiles
+  resize creature visuals; other spell mechanical effects remain manual.
 - **Targeting profile**: an edition-local reviewed definition or an explicit static
   override in the action companion. All 319 classic and 339 revised core spells
-  have an explicit initial-casting definition: 297/313 structured profiles and
-  22/26 specific manual cases at base level. Complex or unsupported modes require
+  have an explicit initial-casting definition: 298/314 structured profiles and
+  21/25 specific manual cases at base level. Complex or unsupported modes require
   explicit manual confirmation rather than guessed rules.
   Profiles describe range, minimum/maximum allocations, repeated projectiles,
   creature restrictions, sight, area shape/origin and visual duration. Weapon modes
@@ -1028,6 +1033,16 @@
   not humanoid appearance IDs. Defaults are Neutral/Humanoid/Medium. Friendly/Hostile
   are relative sides; neutral tokens are not automatically hostile. Heavy weapons
   use the selected edition's size/attribute rule.
+- **Creature size effect**: source-owned recipient sizing, not a base-model or
+  character edit. Enlarge/Reduce offers double/half creature dimensions in both
+  editions; its object mode remains a manual-sized point reminder. Explicit custom
+  profiles can multiply dimensions, become a size or grow to a minimum size,
+  relative to the token's base size tag. Recasts of one source do not compound.
+  Models, selection colliders, overhead tokens and public player views share the
+  scale; end, expiry, concentration loss and Undo restore surviving sources.
+  Ground-locomotion cadence compensates for scale without changing world speed
+  or rules costs; live size updates preserve the playing clip's phase.
+  Saves, space limits, grid footprint, size tags, bonuses and damage remain manual.
 - **Combat controls**: Action/Bonus/Reaction choices are separate from free skill
   checks. Combat omits duplicate Search/Study cards while keeping their domain
   definitions and action costs; a DM correction can account for a declared check

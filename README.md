@@ -1636,6 +1636,17 @@ larger; their edition-specific contest/save and outcomes remain manual.
   An airborne recipient falls through the normal damage/Prone rules unless another
   active flight source can keep it aloft. Natural flight and other casters' Fly
   grants remain intact. Undo restores a replaced concentration grant or area.
+- **Creature size:** Enlarge/Reduce offers **Enlarge (double size)** and
+  **Reduce (half size)** in either edition. Confirmation resizes only the selected
+  creature's model, selection collider and overhead token, including player views.
+  Walking/running animation cadence follows the visible stride length: larger
+  creatures take slower cycles and smaller creatures faster cycles at the same
+  world speed and movement cost, including remote player playback.
+  Ending/replacing concentration, expiry, **End spell**, **Remove target** and Undo
+  restore its size without changing its base model or another token sharing its
+  character. Resolve saves and space limits manually; the **Object (manual)**
+  option only places a duration marker. Grid footprint, size tags, Strength rolls
+  and damage are not automated.
 - Areas, remaining durations, tags and completed target/roll records survive
   campaign checkpoints and campaign backups. A fixed area may survive caster-token
   removal; use End area when its caster no longer has a token to take turns.
@@ -1646,8 +1657,8 @@ manual explanation. This pass does not expand optional third-party spell packs.
 | Core coverage at base spell level | 2014 | 2024 |
 | --------------------------------- | ---: | ---: |
 | Catalog spells                    |  319 |  339 |
-| Structured initial targeting      |  297 |  313 |
-| Explicit complex/manual cases     |   22 |   26 |
+| Structured initial targeting      |  298 |  314 |
+| Explicit complex/manual cases     |   21 |   25 |
 
 Manual cases include chained targets (Chain Lightning, conditional Chromatic Orb),
 multiple independent origins (Meteor Swarm, Dancing Lights), connected cube layouts
@@ -1672,6 +1683,12 @@ counts, sight, shape/dimensions, origin, exclusions and duration/expiry. Weapon
 mode edits retain other modes; feature overrides can ignore close-quarters or
 long-range disadvantage. Reset returns to the campaign's reviewed rules. Static
 overrides do not infer future upcasting or subclass/feat mechanics.
+For size-changing skills and custom abilities, explicitly configure **Creature
+sprite size** to match the description: multiply normal dimensions (for example
+`2` or `0.5`), become a specific size, or grow to at least a size without shrinking
+larger creatures. Set a caster-turn duration or select manual ending. Fixed sizes
+use one doubling/halving per category relative to the token's base size tag;
+repeated uses of the same source do not compound. Descriptions are not guessed.
 Manual/complex spell profiles have a small targeting **gear** on their play cards; ordinary
 weapon and reviewed-spell cards do not carry large configuration buttons.
 
@@ -1880,6 +1897,9 @@ refunded before the replacement route is reserved. Repeated redirects are one
 continuous free-play move, not fresh allowances; combat continues using the same
 turn budget. Jumps and falls finish safely before turning, and any landing
 damage/conditions are applied before the new route is planned.
+Grounded Walk/Run redirects keep the current animation cycle instead of briefly
+switching to Idle. Turns face the new segment immediately, and arriving blends
+to Idle without a bind-pose pop, including enlarged/reduced sprites.
 
 **Flight:** a creature with an active flying speed gets **Take flight** in its
 radial menu. This rises **5 feet** and spends **5 feet** of flying movement.
@@ -1987,9 +2007,9 @@ retain their normal grid cost. Vertical feet use the same world scale as the
 Click inside the outlined area to move. Out-of-range clicks do nothing and keep the
 creature selected. Empty background outside the rendered board is also ignored,
 rather than redirecting the creature to an edge tile. Visible creature parts near
-the board edge remain selectable. Each accepted click gets a fresh allowance; new movement
-clicks for that creature are ignored until its current move finishes. The outline
-hides while it moves and returns at its new position afterward.
+the board edge remain selectable. Each new free-play journey gets a fresh allowance;
+redirects replace the remaining route without refilling that allowance. The outline
+hides while the creature moves and returns at its new position afterward.
 
 Click a reachable wall point to stop partway up or down. Destinations prefer
 nearby **5-foot height intervals**, but the creature moves continuously to that

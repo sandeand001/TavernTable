@@ -173,6 +173,7 @@ export class Token3DAdapter {
           }
 
           try {
+            for (const token of gmRef.placedTokens || []) this._syncTokenSize(token);
             void this.requestMapProjectionSync().catch((error) => {
               GameErrors.rendering(error, {
                 component: 'MapProjections',
@@ -224,7 +225,10 @@ export class Token3DAdapter {
     const scene = gm.threeSceneManager?.scene;
     if (!scene) return;
     const tokens = gm.placedTokens || [];
-    for (const t of tokens) this._ensureTokenMesh(t, scene);
+    for (const t of tokens) {
+      this._ensureTokenMesh(t, scene);
+      this._syncTokenSize(t);
+    }
   }
 
   onTokenAdded(tokenEntry, checkpoint = null) {
