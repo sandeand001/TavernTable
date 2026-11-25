@@ -17,3 +17,20 @@ export function sameJsonValue(left, right) {
   if (leftKeys.length !== rightKeys.length) return false;
   return leftKeys.every((key) => Object.hasOwn(right, key) && sameJsonValue(left[key], right[key]));
 }
+
+export function sameJsonMultiset(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  const canonical = (value) =>
+    JSON.stringify(value, (_key, entry) =>
+      entry && typeof entry === 'object' && !Array.isArray(entry)
+        ? Object.fromEntries(
+            Object.keys(entry)
+              .sort()
+              .map((key) => [key, entry[key]])
+          )
+        : entry
+    );
+  const first = left.map(canonical).sort();
+  const second = right.map(canonical).sort();
+  return first.every((value, index) => value === second[index]);
+}

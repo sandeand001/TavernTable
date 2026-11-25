@@ -27,6 +27,25 @@ const only = (value, names) =>
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
 
+export function pickedGroundSurface(surface, tileWorldSize) {
+  if (surface?.kind !== 'floor' || surface.surfaceId == null) return {};
+  if (
+    !identifier(surface.surfaceId) ||
+    !['x', 'y', 'z'].every((axis) => Number.isFinite(surface.point?.[axis])) ||
+    !Number.isFinite(tileWorldSize) ||
+    tileWorldSize <= 0
+  )
+    throw new Error('Choose a valid supported floor surface');
+  return {
+    surface: {
+      id: surface.surfaceId,
+      x: (surface.point.x * 5) / tileWorldSize,
+      y: (surface.point.y * 5) / tileWorldSize,
+      z: (surface.point.z * 5) / tileWorldSize,
+    },
+  };
+}
+
 export function validatePlayerCommand(command) {
   const invalid = () => {
     throw Object.assign(new Error('Invalid player gameplay command'), {
@@ -77,9 +96,15 @@ export function validatePlayerCommand(command) {
       (command.payload.useSlowFall !== undefined &&
         typeof command.payload.useSlowFall !== 'boolean') ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
-      !only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet']) ||
+      !only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet', 'surface']) ||
       (command.payload.target.elevationFeet !== undefined &&
         !Number.isFinite(command.payload.target.elevationFeet)) ||
+      (command.payload.target.surface !== undefined &&
+        (!only(command.payload.target.surface, ['id', 'x', 'y', 'z']) ||
+          !identifier(command.payload.target.surface.id) ||
+          !['x', 'y', 'z'].every((axis) => Number.isFinite(command.payload.target.surface[axis])) ||
+          command.payload.target.elevationFeet !== undefined ||
+          command.payload.closest === true)) ||
       !identifier(command.payload.target.mapId) ||
       !Number.isSafeInteger(command.payload.target.gridX) ||
       !Number.isSafeInteger(command.payload.target.gridY))

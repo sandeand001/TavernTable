@@ -3,11 +3,26 @@ const { pathToFileURL } = require('node:url');
 const { createHash } = require('node:crypto');
 const three = require('three');
 
+const attributeBuffer = (attribute) =>
+  Buffer.from(attribute.array.buffer, attribute.array.byteOffset, attribute.array.byteLength);
+const encode = (attribute) => attributeBuffer(attribute).toString('base64');
+
+const conditionsFor = (token, library) =>
+  token.characterId ? library.get(token.characterId).conditions : token.conditions || [];
+const complexSight = () =>
+  Object.assign(new Error('Interior sight is too complex; close passages or simplify the layout'), {
+    status: 409,
+    code: 'interior-sight-too-complex',
+  });
+
 class PublishedMaps {
-  constructor(root, snapshotWorld = null, graphics = new Map()) {
+  constructor(root, snapshotWorld = null, graphics = new Map(), sceneryModels = null) {
+    if (sceneryModels !== null && typeof sceneryModels?.get !== 'function')
+      throw new Error('Connected scenery requires a host model provider');
     this.root = root;
     this.snapshotWorld = snapshotWorld;
     this.graphics = graphics;
+    this.sceneryModels = sceneryModels;
     this.cache = new Map();
     this.worlds = new Map();
   }
@@ -38,6 +53,7 @@ class PublishedMaps {
           locations: scene?.locations || [],
           connections: scene?.connections || [],
           logicalPassages: scene?.logicalPassages || [],
+          interiorLayouts: scene?.interiorLayouts || [],
         })
       )
       .digest('hex');
@@ -96,6 +112,418 @@ class PublishedMaps {
       this.graphics.set(key, graphic);
     }
     return { version: 1, assetKey: publicKey, assets: publicKey === assetKey ? null : assets };
+  }
+
+  async logicalGlimpses(world, observer, creatures, sourceObstacles, library, sizeMultiplier) {
+    const [
+      { logicalPassageSight },
+      {
+        buildLogicalPassageTerrainView,
+        isLogicalPassageOpeningVisible,
+        logicalPassageViewTransforms,
+      },
+      { default: TerrainSightMask },
+      {
+        MAX_LOGICAL_GLIMPSES,
+        MAX_LOGICAL_GLIMPSE_ACTORS,
+        MAX_LOGICAL_GLIMPSE_SCENERY,
+        MAX_LOGICAL_GLIMPSE_CHARS,
+        MAX_SCENERY_MASK_TRIANGLES,
+      },
+      {
+        resolvePlaceableAppearance,
+        preparePlaceableMaterials,
+        disposePlaceableMaterials,
+        compensateCrystalOpacity,
+      },
+      { buildSceneryVisibilityMask, hasVisibleScenerySurface },
+      { isCaveFormationModel },
+      { openingHoldVisualClip },
+      { isSightPlaceable },
+    ] = await Promise.all([
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'campaigns', 'LogicalPassageSight.js')).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'scene', 'terrain', 'PlayerTerrainView.js')).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'scene', 'terrain', 'TerrainSightMask.js')).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href
+      ),
+      import(
+        pathToFileURL(
+          path.join(this.root, 'src', 'scene', 'terrain', 'materials', 'placeable-appearance.js')
+        ).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'scene', 'terrain', 'SceneryVisibilityMask.js'))
+          .href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'config', 'assets', 'PurePolyAssets.js')).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CampaignOpeningClimb.js')).href
+      ),
+      import(pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
+    ]);
+    const pending = logicalPassageSight(world, observer, creatures, { sourceObstacles });
+    const groups = new Map();
+    const attributes = [
+      ['positions', 'position'],
+      ['colors', 'color'],
+      ['normals', 'normal'],
+      ['constructionMaterials', 'constructionMaterial'],
+    ];
+    let encodedLength = 0;
+    const mask = new TerrainSightMask({
+      three,
+      observerFeet: world.toCampaignPosition(observer.mapId, observer.pose.world),
+      obstacles: [],
+    });
+    const geometryCache = new Map();
+    const physicalConnections = new Map(world.getConnections().map((entry) => [entry.id, entry]));
+    try {
+      for (let index = 0; index < pending.length; index++) {
+        if (pending.length > 4096) throw complexSight();
+        const sight = pending[index];
+        const geometry = buildLogicalPassageTerrainView({
+          world,
+          observer,
+          sight,
+          three,
+          mask,
+          geometryCache,
+        });
+        try {
+          const actors = sight.creatures
+            .filter((token) => !conditionsFor(token, library).includes('invisible'))
+            .map((token) => {
+              const position = sight.targetToVirtual(
+                world.toCampaignPosition(token.mapId, token.pose.world)
+              );
+              let hold;
+              if (token.pose.kind === 'wall') {
+                const { clip, loopClock, wallDuration } = token.pose.wall;
+                hold = {
+                  clip,
+                  time:
+                    clip === 'ledgeHang'
+                      ? 0
+                      : ((loopClock % wallDuration) + wallDuration) % wallDuration,
+                };
+              } else if (token.pose.kind === 'ledge') {
+                hold = {
+                  clip: openingHoldVisualClip(
+                    world,
+                    physicalConnections.get(token.pose.openingId),
+                    token.mapId,
+                    token.pose.world,
+                    { mapId: token.mapId, geometry: world.getMapGeometry(token.mapId) }
+                  ),
+                  time: 0,
+                };
+              } else if (token.pose.kind === 'grip') hold = { clip: 'climbWall', time: 0 };
+              return {
+                id: token.id,
+                name: token.name,
+                type: token.type,
+                allegiance: token.allegiance || 'neutral',
+                world: world.toMapPosition(observer.mapId, position),
+                facingAngle: token.facingAngle,
+                poseKind: token.pose.kind,
+                prone: conditionsFor(token, library).includes('prone'),
+                sizeMultiplier: sizeMultiplier(token),
+                ...(hold ? { hold } : {}),
+              };
+            });
+          const target = world.getMapSnapshot(sight.targetMapId);
+          const { toCampaign, toView } = logicalPassageViewTransforms({
+            world,
+            observer,
+            sight,
+            three,
+          });
+          const transformBounds = (bounds, transform, expand = true) => {
+            const box = new three.Box3(
+              new three.Vector3(bounds.min.x, bounds.min.y, bounds.min.z),
+              new three.Vector3(bounds.max.x, bounds.max.y, bounds.max.z)
+            ).applyMatrix4(transform);
+            for (const axis of ['x', 'y', 'z'])
+              if (expand && box.max[axis] - box.min[axis] < 1e-4) {
+                box.min[axis] -= 1e-4;
+                box.max[axis] += 1e-4;
+              }
+            return {
+              min: { x: box.min.x, y: box.min.y, z: box.min.z },
+              max: { x: box.max.x, y: box.max.y, z: box.max.z },
+            };
+          };
+          const sameBounds = (first, second) =>
+            ['min', 'max'].every((side) =>
+              ['x', 'y', 'z'].every(
+                (axis) => Math.abs(first[side][axis] - second[side][axis]) < 1e-4
+              )
+            );
+          const models = new Map(
+            (target.terrain.sceneryVisibility?.models || []).map((model) => [model.modelKey, model])
+          );
+          const owners = new Map(
+            target.terrain.sceneryVisibility?.version === 2
+              ? target.terrain.sceneryVisibility.sightOwners.map((owner, index) => [owner, index])
+              : []
+          );
+          const scenery = [];
+          for (const [placementIndex, placement] of target.terrain.placeables.entries()) {
+            const model = models.get(placement.modelKey);
+            if (!model || placement.metricsOnly || !placement.modelKey) continue;
+            if (placement.angleRadians !== undefined && !Number.isFinite(placement.angleRadians))
+              throw new Error('A connected-room scenery orientation is invalid');
+            const scale = placement.persistedScale;
+            const position = new three.Vector3(
+              (placement.gridX + 0.5 + (placement.gridOffsetX || 0)) * target.grid.tileWorldSize,
+              target.terrain.heights[placement.gridY][placement.gridX] *
+                target.terrain.worldElevationUnit +
+                (placement.heightOffset || 0) -
+                model.supportMinY * scale.y,
+              (placement.gridY + 0.5 + (placement.gridOffsetY || 0)) * target.grid.tileWorldSize
+            );
+            const rotation = new three.Quaternion().setFromAxisAngle(
+              new three.Vector3(0, 1, 0),
+              placement.angleRadians || 0
+            );
+            const instance = new three.Matrix4().compose(
+              position,
+              rotation,
+              new three.Vector3(scale.x, scale.y, scale.z)
+            );
+            instance.fromArray(new Float32Array(instance.elements));
+            const placedBounds = transformBounds(model.bounds, instance);
+            const bounds = transformBounds(placedBounds, toCampaign);
+            const placedSight =
+              model.sightBounds && isSightPlaceable(placement)
+                ? transformBounds(model.sightBounds, instance, false)
+                : null;
+            const recordedSight = target.terrain.sightBounds?.[owners.get(placementIndex)];
+            const self =
+              placedSight && recordedSight && sameBounds(recordedSight, placedSight)
+                ? transformBounds(recordedSight, toCampaign, false)
+                : null;
+            const ignoreSolid = self
+              ? sight.obstacles.find((solid) => !solid.planes && sameBounds(solid, self))
+              : null;
+            const biomeKey = placement.biomeKey ?? target.terrain.biome;
+            const appearance =
+              placement.modelKey === 'source-dungeon-torch'
+                ? null
+                : resolvePlaceableAppearance(biomeKey, placement);
+            const matrix = toView.clone().multiply(instance);
+            let viewBounds = transformBounds(placedBounds, toView);
+            let visibilityMask;
+            const fullyVisible = mask.isBoxFullyVisible(bounds, {
+              clipPlanes: sight.clipPlanes,
+              ignoreSolid,
+            });
+            if (!fullyVisible) {
+              if (
+                !this.sceneryModels ||
+                !mask.maySeeBox(bounds, { clipPlanes: sight.clipPlanes, ignoreSolid })
+              )
+                continue;
+            }
+            if (this.sceneryModels) {
+              const loaded = await this.sceneryModels.get(placement.modelKey);
+              if (!loaded.geometry.boundingBox) loaded.geometry.computeBoundingBox();
+              if (
+                !loaded.geometry.boundingBox ||
+                !sameBounds(loaded.geometry.boundingBox, model.bounds)
+              )
+                throw new Error('A connected-room scenery model changed; reopen and save its room');
+              const materials = preparePlaceableMaterials(three, loaded.material, appearance);
+              try {
+                if (
+                  appearance?.biomeKey === 'crystalSpires' &&
+                  isCaveFormationModel(placement.modelKey)
+                )
+                  compensateCrystalOpacity(three, materials);
+                const transform = toCampaign.clone().multiply(instance);
+                if (fullyVisible) {
+                  if (
+                    !hasVisibleScenerySurface({
+                      three,
+                      geometry: loaded.geometry,
+                      material: materials,
+                      sight: mask,
+                      toCampaign: transform,
+                    })
+                  )
+                    continue;
+                } else {
+                  const visible = await buildSceneryVisibilityMask({
+                    three,
+                    geometry: loaded.geometry,
+                    material: materials,
+                    sight: mask,
+                    toCampaign: transform,
+                    clipPlanes: sight.clipPlanes,
+                    ignoreSolid,
+                  });
+                  if (!visible) continue;
+                  visibilityMask = visible.mask;
+                  viewBounds = transformBounds(visible.bounds, matrix);
+                }
+              } finally {
+                disposePlaceableMaterials(materials);
+              }
+            }
+            scenery.push({
+              placementIndex,
+              value: {
+                type: placement.type,
+                modelKey: placement.modelKey,
+                ...(placement.variantKey ? { variantKey: placement.variantKey } : {}),
+                ...(placement.placeableId ? { placeableId: placement.placeableId } : {}),
+                biomeKey,
+                ...(appearance ? { appearanceVariant: appearance.variant } : {}),
+                matrix: matrix.toArray(),
+                bounds: viewBounds,
+                ...(visibilityMask ? { mask: visibilityMask } : {}),
+              },
+            });
+          }
+          const hasContent =
+            geometry.getAttribute('position').count > 0 || actors.length > 0 || scenery.length > 0;
+          if (
+            !hasContent &&
+            !isLogicalPassageOpeningVisible({ world, observer, sight, three, mask })
+          )
+            continue;
+          if (hasContent) {
+            // Equivalent portal paths can accumulate sub-microfoot roundoff.
+            const key = JSON.stringify([
+              sight.targetMapId,
+              ...['x', 'y', 'z'].map((axis) => Math.round(sight.virtualOrigin[axis] * 1e6)),
+            ]);
+            let group = groups.get(key);
+            if (!group) {
+              group = {
+                buffers: attributes.map(() => []),
+                sizes: attributes.map(() => 0),
+                actors: new Map(),
+                scenery: new Map(),
+              };
+              groups.set(key, group);
+              if (groups.size > MAX_LOGICAL_GLIMPSES) throw complexSight();
+            }
+            for (const [part, [, name]] of attributes.entries()) {
+              const buffer = attributeBuffer(geometry.getAttribute(name));
+              const before = group.sizes[part];
+              group.sizes[part] += buffer.length;
+              encodedLength += 4 * (Math.ceil(group.sizes[part] / 3) - Math.ceil(before / 3));
+              if (encodedLength > MAX_LOGICAL_GLIMPSE_CHARS) throw complexSight();
+              group.buffers[part].push(buffer);
+            }
+            for (const actor of actors) {
+              const previous = group.actors.get(actor.id);
+              if (previous) encodedLength -= JSON.stringify(previous).length;
+              encodedLength += JSON.stringify(actor).length;
+              if (encodedLength > MAX_LOGICAL_GLIMPSE_CHARS) throw complexSight();
+              group.actors.set(actor.id, actor);
+            }
+            for (const { placementIndex, value } of scenery) {
+              const previous = group.scenery.get(placementIndex);
+              if (previous && !previous.mask) continue;
+              let next = value;
+              if (previous?.mask && value.mask) {
+                if (previous.mask.geometryKey !== value.mask.geometryKey)
+                  throw new Error('A connected-room scenery model changed while calculating sight');
+                if (
+                  (Buffer.byteLength(previous.mask.triangles, 'base64') +
+                    Buffer.byteLength(value.mask.triangles, 'base64')) /
+                    4 >
+                  MAX_SCENERY_MASK_TRIANGLES
+                )
+                  throw complexSight();
+                const join = (first, second) =>
+                  Buffer.concat([
+                    Buffer.from(first, 'base64'),
+                    Buffer.from(second, 'base64'),
+                  ]).toString('base64');
+                next = {
+                  ...previous,
+                  bounds: {
+                    min: Object.fromEntries(
+                      ['x', 'y', 'z'].map((axis) => [
+                        axis,
+                        Math.min(previous.bounds.min[axis], value.bounds.min[axis]),
+                      ])
+                    ),
+                    max: Object.fromEntries(
+                      ['x', 'y', 'z'].map((axis) => [
+                        axis,
+                        Math.max(previous.bounds.max[axis], value.bounds.max[axis]),
+                      ])
+                    ),
+                  },
+                  mask: {
+                    geometryKey: previous.mask.geometryKey,
+                    triangles: join(previous.mask.triangles, value.mask.triangles),
+                    materials: join(previous.mask.materials, value.mask.materials),
+                    barycentric: join(previous.mask.barycentric, value.mask.barycentric),
+                  },
+                };
+              }
+              encodedLength +=
+                JSON.stringify(next).length - (previous ? JSON.stringify(previous).length : 0);
+              if (encodedLength > MAX_LOGICAL_GLIMPSE_CHARS) throw complexSight();
+              group.scenery.set(placementIndex, next);
+            }
+          }
+        } finally {
+          geometry.dispose();
+        }
+        pending.push(...logicalPassageSight(world, observer, creatures, { fromSight: sight }));
+      }
+      const glimpses = [];
+      for (const group of groups.values()) {
+        const actors = [...group.actors.values()];
+        const scenery = [...group.scenery.values()];
+        const chunks = Math.max(
+          1,
+          Math.ceil(actors.length / MAX_LOGICAL_GLIMPSE_ACTORS),
+          Math.ceil(scenery.length / MAX_LOGICAL_GLIMPSE_SCENERY)
+        );
+        for (let index = 0; index < chunks; index++) {
+          if (glimpses.length >= MAX_LOGICAL_GLIMPSES) throw complexSight();
+          glimpses.push({
+            ...Object.fromEntries(
+              attributes.map(([key], part) => [
+                key,
+                index === 0 ? Buffer.concat(group.buffers[part]).toString('base64') : '',
+              ])
+            ),
+            actors: actors.slice(
+              index * MAX_LOGICAL_GLIMPSE_ACTORS,
+              (index + 1) * MAX_LOGICAL_GLIMPSE_ACTORS
+            ),
+            ...(scenery.length
+              ? {
+                  scenery: scenery.slice(
+                    index * MAX_LOGICAL_GLIMPSE_SCENERY,
+                    (index + 1) * MAX_LOGICAL_GLIMPSE_SCENERY
+                  ),
+                }
+              : {}),
+          });
+        }
+      }
+      return glimpses;
+    } finally {
+      for (const geometry of geometryCache.values()) geometry.dispose();
+    }
   }
 
   async view({
@@ -266,12 +694,6 @@ class PublishedMaps {
           obstacles: visibility.sightGeometry.obstacles,
           three,
         });
-        const encode = (attribute) =>
-          Buffer.from(
-            attribute.array.buffer,
-            attribute.array.byteOffset,
-            attribute.array.byteLength
-          ).toString('base64');
         terrain = {
           encoding: 'float32',
           positions: encode(geometry.getAttribute('position')),
@@ -325,6 +747,19 @@ class PublishedMaps {
     const { nearbyDoors } = await import(
       pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CampaignDoors.js')).href
     );
+    const glimpses =
+      presentationVersion === 1 &&
+      selected.id === visibility.observer.mapId &&
+      !conditionsFor(visibility.observer, library).includes('blinded')
+        ? await this.logicalGlimpses(
+            world,
+            visibility.observer,
+            creatures,
+            visibility.sightGeometry.obstacles,
+            library,
+            (token) => sizeEffectMultiplier(token, sizeEffects)
+          )
+        : [];
     return {
       maps: allowed.map(({ id, name }) => ({ id, name })),
       observers,
@@ -362,6 +797,7 @@ class PublishedMaps {
           flags: token.flags,
         })),
         updates: [],
+        ...(glimpses.length ? { glimpses } : {}),
       },
       view: {
         id: selected.id,

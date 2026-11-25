@@ -10,6 +10,7 @@ import { reconcileCavernScene } from '../../../src/campaigns/CavernAssembly.js';
 import {
   captureCampaignScene,
   changeCampaignView,
+  reconcileCampaignScene,
   restoreCampaignScene,
 } from '../../../src/campaigns/SceneWorld.js';
 import {
@@ -27,6 +28,7 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { CAVERN_SIDES } from '../../../src/terrain/generation/CavernInteriors.js';
 import { createLogicalCavernNetwork } from '../../../src/campaigns/CampaignLogicalPassages.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import { changeCampaignDoor } from '../../../src/campaigns/CampaignDoorActions.js';
 
 let restoreFiles;
 beforeAll(() => {
@@ -617,6 +619,47 @@ test('a creature traverses a logical chamber passage and returns without changin
     });
     expect(actor.id).toBe(linked.creatures[0].id);
     expect(gm.campaignWorld.getLogicalPassages()).toEqual(linked.logicalPassages);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('local and shared logical-door changes refresh markers without rebuilding terrain', async () => {
+  const gm = await fixture('cavern', { occupied: false });
+  try {
+    const library = gm.characterServices.library;
+    const scene = gm.campaignWorld.save();
+    scene.maps = [scene.maps[0]];
+    scene.connections = [];
+    const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
+    const remote = world.getMap('map-main');
+    remote.id = 'remote-map';
+    remote.name = 'Remote';
+    delete remote.cavern;
+    world.addLocation({ id: 'remote-location', name: 'Remote', map: remote });
+    world.addLogicalPassage({
+      version: 2,
+      id: 'door',
+      kind: 'door',
+      open: false,
+      locked: false,
+      ends: [
+        { mapId: 'map-main', side: 'east', offsetFeet: 0 },
+        { mapId: 'remote-map', side: 'west', offsetFeet: 0 },
+      ],
+    });
+    await restoreCampaignScene(gm, world.save(), library, gm.characterServices.combat);
+    const refresh = jest.fn();
+    gm.terrainRebuilder = { refreshLogicalPassageMarkers: refresh, request: jest.fn() };
+    library.flush = jest.fn(async () => {});
+    library.saveScene = jest.fn(async (capture) => capture(library));
+    await changeCampaignDoor(gm, 'door', { open: true });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    const shared = gm.campaignWorld.save();
+    shared.logicalPassages[0].open = false;
+    await reconcileCampaignScene(gm, shared, library, gm.characterServices.combat);
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(gm.terrainRebuilder.request).not.toHaveBeenCalled();
   } finally {
     disposeConnectedTravelBoard(gm);
   }

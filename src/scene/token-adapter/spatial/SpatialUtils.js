@@ -137,8 +137,13 @@ function getTokenGroundPosition(tokenEntry) {
       gm.campaignWorld.toCampaignPosition(tokenEntry.mapId, world),
       { mapId: gm.campaignMapId, geometry: gm.terrainEngine?.geometry }
     );
+    if (!support && gm.publicPlayerPresentation) return null;
     if (!support) throw new Error('A creature ground projection needs physical support');
-    return gm.campaignWorld.toMapPosition(gm.campaignMapId, support.positionFeet);
+    const position =
+      tokenEntry.mapId === gm.campaignMapId
+        ? support.sourcePositionFeet || support.positionFeet
+        : support.positionFeet;
+    return gm.campaignWorld.toMapPosition(gm.campaignMapId, position);
   }
   const y = this._sampleWorldHeight(world.x, world.z, world.y);
   if (!Number.isFinite(y)) throw new Error('A creature ground projection needs a valid height');

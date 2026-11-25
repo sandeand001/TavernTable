@@ -492,6 +492,10 @@ function _updateSelectionColliderHeight(container) {
 }
 
 function _positionMesh(mesh, tokenEntry) {
+  if (tokenEntry?.presentationOnly === true) {
+    this._applyMeshWorldPosition(mesh, tokenEntry.world);
+    return true;
+  }
   if (this.isTokenProjection(tokenEntry)) {
     this._applyMeshWorldPosition(mesh, this.getTokenViewPosition(tokenEntry));
     return true;

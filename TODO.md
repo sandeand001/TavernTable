@@ -16,9 +16,9 @@ parallel general-purpose task lists.
 
 Current audit (2026-11-23):
 
-- **59 active backlog items** are tracked below. This includes deferred later
-  work, the additional physical dice models awaiting downloaded assets, and the
-  five remaining cloud release gates.
+- **Active backlog items** include deferred later work, the additional physical
+  dice models awaiting downloaded assets, and the five remaining cloud release
+  gates.
 - **5 cloud release gates** are tracked below as Cloud M5-06 and M5-08 through
   M5-11. The archived checklist is evidence only.
 - The codebase audit's C-items are not a second backlog. Resolved findings stay
@@ -47,11 +47,12 @@ Current audit (2026-11-23):
       width and height in every biome-generation review, including already
       generated maps. Honor the chosen size rather than silently expanding it;
       if a recipe cannot fit, ask the DM to adjust the size or options.
-      After warning and confirmation, unless the DM has disabled warnings in
-      this browser, clear the active map's
-      terrain, structures, placeables and creature tokens before every
-      generation, even when its dimensions do not change. Preserve character
-      sheets and other maps, their contents and creatures. Keep valid links to
+      When generating over an existing area, offer replacement or addition.
+      For replacement, after warning and confirmation, clear the affected
+      terrain, structures, placeables and creature tokens, even when dimensions
+      do not change. For addition, preserve existing content except where the
+      DM explicitly chooses otherwise. Preserve character sheets and unrelated
+      maps, their contents and creatures. Keep valid links to
       separate cavern areas; if an existing dependent area or connection cannot
       remain valid, ask the DM rather than silently deleting it. Make clearing,
       resizing and generation atomic so a failure restores the prior scene.
@@ -284,10 +285,19 @@ Current audit (2026-11-23):
       footprint. Generate a hollow exterior and separate floor grids from that
       outline. Complete when the endpoints meet; support preview/cancellation
       and an atomic build without partial structures or maps.
-- [ ] **Magical portal transfers (later)** - Floating circular gates/vortices
-      transport creatures between locations. No seeing or targeting through
-      the portal. Keep this separate from physical doorway/stair connections;
-      implement the two-floor physical travel/sight slice first.
+- [x] **Portal connections and transfers** - Add a portal with an entrance and
+      exit at arbitrary locations: on the same floor, across floors, outside,
+      or on a separate map in the same campaign. Unlike physical connectors,
+      portal endpoints do not require aligned walls, floors or a physical route.
+      Support creation, editing and removal from the planner, safe authorized
+      travel and landings, persistence and existing campaigns. Snap endpoints
+      to the five-foot grid, allow one-way or bidirectional travel per portal
+      with no additional movement cost, and keep portals opaque: no seeing or
+      targeting through them.
+      Implemented: the planner supports same-room, cross-floor, outside and
+      existing-map portals, one-way in either direction or bidirectional, with
+      editable endpoints and safe saves. DM viewing needs no creature; player
+      travel is host-authorized and does not expose the hidden destination.
 - [ ] **Later builder extensions** - Add curved outline/circle authoring
       and further shape editing after the basic
       workflow. Direct parametric footprint/diameter/storey resizing, windows,
@@ -378,6 +388,9 @@ grid/reset work also underpins independent chamber generation.
       passable grass or pebbles. Across 20 supported variants, staged scenery
       density increased from sparse to dense in 120 sampled
       seed/size cases; these are not full visual or structure-enabled coverage.
+- [ ] **Remove Scree Slope pebbles** - Stop scattering pebbles when generating
+      Scree Slope; the user found them unnecessary and visually unsuitable.
+      Preserve existing saved placements unless the map is explicitly regenerated.
 - [ ] **Role- and context-aware biome asset planning** - Build on the audited
       catalog and suitability matrix to select registered, reviewed assets by
       their intended role, biome, support surface, footprint, clearance,
@@ -699,6 +712,11 @@ grid/reset work also underpins independent chamber generation.
       their correct order as the camera moves, while retaining their translucent
       colors. Grounding, clear entrances, player rendering and save/reopen are
       covered; user visual review is deferred.
+- [ ] **Revisit crystal biome variants and palettes** - Crystal Fields and
+      Crystal Spires look very similar; decide whether both variants are needed
+      or should be combined. Consider a generation-time crystal color selector:
+      warm (orange, red and yellow), cool (blue and purple), bright (white),
+      and dead (black, gray and colorless). Preserve existing saved maps and recipes.
 - [ ] **Add Dungeon as an Underground variant** - Add `Dungeon` to the
       Underground biome family and distinguish it from natural Cavern:
       deliberate rooms, corridors, dressed masonry, cells, storage, stairs,
@@ -734,9 +752,262 @@ grid/reset work also underpins independent chamber generation.
       genuinely different wall layouts while retaining grid size and room count,
       even with seed lock on. The replacement warning can be skipped and restored
       per browser; ordinary locked generation remains repeatable.
-- [ ] **Connected underground areas and line of sight** - Evaluate separate
-      Dungeon room areas connected by doors against an equivalent single-map
-      visibility approach. Reuse existing building-area, door, sight and travel
+- [ ] **Shared interior layout planning** - For caves/caverns, mines, castles,
+      Dungeons and other multi-room or multi-level interiors, offer the usual size
+      and density choices plus Generate or Build manually, a floor count and
+      room/chamber counts per floor. Hide room counts in manual mode and open
+      the DM top-down planner before generating maps. Draw, move and resize room
+      areas on a five-foot grid; select floors and show the previous floor in a
+      lighter, distinct color for alignment. Connect opposite-facing walls by
+      right-clicking one wall and then its counterpart. Gaps are diagram spacing;
+      the links are logical, and hallways or tunnels can be drawn as separate
+      areas. Allow multiple links where wall space permits. Designate
+      biome- and structure-appropriate between-floor links such as stairs,
+      spiral stairs, ladders, rope shafts, ramps or trap doors; stairs may also
+      occur in caverns and mines. Require the entire room/floor network to be
+      connected before generating the planned maps; a single room is allowed
+      when connected outside. Allow safe editing after generation. Preserve
+      existing scenes and leave canceled or invalid plans unapplied. Mines do
+      not yet exist and are deferred; connector availability needs clarification.
+      Progress: generation review integrates automatic and manual planning for
+      Underground, Castle and Settlement variants. The planner supports floor
+      ghosts, explicit hallways/tunnels, positioned wall links and vertical
+      connections; deterministic multi-floor plans generate separate rooms,
+      including five-foot constructed and natural-cavern rooms. The DM overview
+      reopens saved layouts for safe edits; unchanged generated scenery can be
+      rebuilt while edited content and occupied rooms are protected. Natural
+      chambers use biome scenery and available protected models, while constructed
+      rooms use density-controlled torches. Transactions, save/reopen, player
+      travel and the core browser workflows have focused coverage.
+      The preview can replace an unlinked map or a whole planned interior after
+      explicit confirmation, or add a separate named location. It preserves
+      unrelated maps and character sheets, refuses untracked external links,
+      shared areas and active area effects, and rejects stale confirmations.
+      Building and castle exteriors are deferred while the interior workflow is
+      tested.
+      Floor links use paid access points with up/down controls. New ladders and ropes
+      have lower-floor fixtures, upper-floor openings, safe shaft landings and
+      clipped two-way sight; new trap doors have guarded physical hatches and
+      openings. New straight and spiral stairs and ramps have walkable surfaces,
+      upper openings and landing markers; their fit is checked on both floors.
+      Existing fixtures stay unchanged.
+      Controlled flight descent supports partial checkpoints, safe landings and
+      rollback. Cloud player views follow authorized floor changes and recover
+      after reconnecting when an observer has moved. Changing an existing floor's
+      elevation or name, or destructively editing occupied or authored rooms,
+      is not supported.
+      New floor connections use aligned single-point placement and directional
+      stairs and ramps; saved offset stairways remain valid.
+- [ ] **Hide rendering outside irregular room footprints** - In joined,
+      nonrectangular and circular rooms, render the actual room shape rather
+      than showing the surrounding unused grid or terrain. A ring of joined
+      boxes must retain its empty center. Keep authorized views through open
+      connections; preserve player visibility and safe movement.
+      Progress: DM and player terrain, grid and overview now follow the saved
+      footprint, including partial circular cells and holes. Focused geometry,
+      visibility and browser checks pass; awaiting user review.
+- [ ] **Fix one-sided interior door access** - Reproduce the reported doorway
+      from Room 1 to Room 2 that does nothing when clicked, although it works
+      from the opposite side. Ensure both directions work while retaining DM
+      and player access rules.
+      Progress: wall openings have an invisible doorway-sized click target,
+      including inset walls; real browser clicks work in both directions and
+      nearby obstructions still block picking. Awaiting user review.
+- [ ] **Investigate flat cavern generation** - Compare the current planned
+      cavern floors and walls with the earlier cavern generator and determine
+      whether the natural variation changed. Report the comparison before
+      deciding on changes; preserve navigation, connectors and existing saves.
+      Confirmed: shaped planned caverns explicitly flatten the floor and use
+      uniform-height shaped walls. In the user's current 24-by-19 room, all
+      456 floor cells have the same height; the earlier generator for the same
+      seed and dimensions produces three floor heights and varied rock ridges.
+      The user chose uneven physical floors and natural rock walls, with usable
+      routes and landings, and wants existing generated rooms updated as well.
+      Progress: new shaped caverns use seeded physical floor variation and
+      rock-textured walls, reserving walkable routes and connector landings.
+      A guarded overview action upgrades unchanged, unoccupied older rooms;
+      recent generated scenery is preserved when it can be supported safely,
+      and legacy terrain remains reproducible.
+      The current test campaign was backed up and its eligible rooms upgraded
+      without changing the layout or other room. User feedback: the new walls
+      protrude inward as isolated blocks and the grid appears to float above
+      the floor; this does not match the earlier cavern appearance. The
+      correction removes the extra rock cells and keeps grid heights aligned
+      with physical floor support. The current rooms were backed up and
+      corrected without moving their generated scenery; awaiting user review.
+      Follow-up: the user prefers Area 2's continuous, thick rock boundaries
+      and wants similar walls on shaped rooms outside the drawn footprint, so
+      the planned walkable floor remains clear. Preserve openings, connected
+      views, floor support, existing room layouts and player visibility.
+      Progress: shaped caverns now generate physical exterior rock with varied
+      tops, doorway cutaways and privacy-safe player views. An isolated copy of
+      the current layout retained its rooms, passages, floors and scenery.
+      The current test campaign was backed up and its eligible rooms updated
+      with all scenery and connections preserved; awaiting user review.
+      User review: the shaped walls still look flat and manufactured, and the
+      circular room appears to have two stacked wall tiers. Restore a natural
+      cavern appearance comparable to the earlier biome while keeping the
+      planned floor clear, walls physical and connections usable.
+      Progress: the two wall shells now meet as one continuous boundary, with
+      physical rock facets, smoother uneven crowns and a mottled biome-colored
+      surface. The current campaign was backed up and updated after an isolated
+      verification preserved its layout, floor heights, connections and
+      scenery; awaiting user review.
+      User reports possible lag and inconsistent cavern generation after the
+      wall changes. Measure the earlier and current room geometry and isolate
+      the slow operation before deciding how to restore consistent performance.
+      An isolated comparison of the same circular room measured switches at
+      roughly 0.6-1.1 seconds with the current walls versus 0.16-0.22 seconds
+      before them. The current wall mesh and saved collision geometry are much
+      larger; profiling identified scene copying and curved-mesh rebuilding as
+      major costs. Camera cutaway CPU time was similar in this test; GPU and
+      interactive camera lag have not been independently confirmed.
+- [ ] **Clarify Location and Map navigation** - Review the confusing Location
+      and Map controls in the Map & Focus menu. The user expects the connected
+      rooms of one interior to belong to one map, with a separate site such as
+      an added castle represented as a new location. Group rooms and floors in
+      one site/map while retaining existing room-to-room transitions and
+      separate physical spaces internally.
+      Progress: the DM controls and overview group planned rooms and floors into
+      one location, while separate sites remain separate through portals.
+      Area switching and save/reopen pass focused tests; awaiting user review.
+- [x] **DM use of interior access points without a creature** - Let the DM use
+      doors, stairs, ladders and other access points without selecting a
+      creature. This moves only the DM's view, not creatures or other viewers.
+      The DM can view through a closed or locked door without changing its
+      state. Players still require a character and authorized travel; preserve
+      normal creature travel when a creature is selected.
+      Implemented: the access popup offers DM-only view navigation for physical
+      and logical connections; closed doors stay closed. Unit and browser tests
+      verify player restrictions and unchanged creature positions.
+- [x] **Replace an existing planned interior with a new biome** - Reproduce the
+      reported attempt to generate a multi-room, multi-floor cavern over a
+      multi-room, multi-floor Dungeon that left the Dungeon unchanged. The
+      earlier preview rejected linked interiors; identify the actual failure,
+      report it clearly and offer **Replace** or **Add** when generating over an
+      existing area. For replacement, replace the entire existing interior after
+      an explicit warning. A confirmed replacement may remove its room contents,
+      placed creatures and edits; preserve unrelated maps and character sheets,
+      handle affected external links safely, and make failure/cancellation atomic.
+      Implemented: a confirmed replacement removes the whole planned interior
+      and retains outside maps, unrelated maps and sheets; unsupported external
+      links, shared rooms and remaining area effects are refused explicitly.
+      A two-floor Dungeon-to-Cavern browser test covers cancel, replacement,
+      save/reopen and independent addition; a connected player whose room is
+      removed loses the old viewpoint. Classic generation also offers a named
+      addition or explicit whole-interior replacement, with cancel and reopen tests.
+- [x] **Add multiple generated maps to one campaign** - When the DM generates
+      another area over an existing one, offer to add it rather than replace
+      existing content. Support adding a separate full map/location in the
+      same campaign and make maps easy for the DM to name, access and switch
+      between. Preserve existing maps, creatures, links and character sheets;
+      respect campaign limits and atomic save/cancel. Independent locations and
+      map browsing already exist.
+      Implemented: planned and classic generation can add a named separate
+      location, preserving existing content and switching the DM to the new map.
+      Replacing a planned interior requires explicit whole-interior confirmation;
+      cancel, save/reopen, stale confirmations and failed saves are covered.
+- [ ] **Mixed-biome connected interiors** - Allow an addition to an existing
+      interior to use a different biome or variant for a chamber or floor,
+      such as distinct cavern types in different chambers or a Dungeon level
+      below several cave levels. Each area remains a separately rendered map
+      or grid; this is not multiple biomes overlaid on one visual grid. Support
+      an editor selector for area/floor biomes that defaults to the originally
+      chosen biome, appropriate connections and safe generation/editing without
+      altering unaffected areas.
+      Progress: floor defaults and room overrides are supported in the planner
+      and saved-layout editor. New rooms inherit their floor biome, existing
+      rooms retain overrides, and protected scenery remains limited to supported
+      caverns while constructed rooms use built-in dressing. Browser tests cover
+      mixed generation, adding a chamber, editing, reopening and authorized player
+      sight across different room biomes; broader visual acceptance remains open.
+- [ ] **DM group or party transfers (later)** - Add explicit controls to move
+      selected creatures or a party between areas or independent campaign
+      locations. Keep this separate from DM-only view navigation. Preserve
+      creature identities, character state and player-following views; validate
+      arrivals and combat behavior and commit transfers atomically.
+- [x] **Restrict access-point markers and add a DM legend** - Remove the large
+      access-point circles from normal map views and from all player views.
+      Show indicators only to the DM in top-down view, with a small,
+      minimizable legend visible only in that mode. Keep doors, stairs,
+      ladders and other connections usable without exposing hidden player data;
+      decouple interaction hit targets from the visible circles.
+      Implemented: indicators appear only in the DM's top-down view, with a
+      minimizable legend; actual doors and hatches remain visible. Player ramp
+      traversal, door navigation, terrain picking and view changes have focused
+      unit and browser coverage.
+- [ ] **Make planned stairs visually continuous** - Stairs viewed from an upper
+      floor should read as a descending staircase, not just a hole; lower-floor
+      stairs should look supported rather than like floating steps. Preserve
+      real openings, walkable geometry, sight, safe landings and saved layouts.
+      Check straight and spiral stairs from both floors and multiple angles.
+      Progress: new directional flights physically align beneath their upper
+      openings, use their actual lower landings, and add supported straight or
+      central-column spiral treads. The DM sees clipped lower-floor geometry
+      through the opening, with the grid cut around holes. The existing opening
+      now contains a depth-compressed, render-only 3D stair relief with visible
+      tread edges for the DM and players; physical movement and sight stay
+      unchanged, and the player data does not expose the lower map. Visual
+      acceptance remains open.
+- [x] **Correct the previous-floor planner ghost** - The second floor correctly
+      shows the first, but the third reportedly also shows the first. Show the
+      appropriate immediately previous floor, e.g. floor 2 behind floor 3, in
+      its lighter distinct color. Verify selecting, adding and removing floors
+      and changing between nonadjacent floors.
+      Implemented: the ghost is derived from the next lower floor rather than
+      the last floor visited; unit and browser tests cover skipped floor choices.
+- [x] **Per-floor dimensions in interior generation and planning** - In manual
+      mode remove, rather than disable, each floor's room/chamber-count field.
+      Label width and height as **Floor size**, with a choice between one size
+      for all floors and individual sizes. Let the DM adjust each floor's size
+      in the planner as well. Keep five-foot grid alignment, validate each
+      floor separately, and do not silently clip or delete existing rooms.
+      Implemented: manual mode removes room-count inputs and preserves prior
+      automatic counts. Shared or individual floor sizes flow through review,
+      generation, planner editing and save/reopen; shrinking cannot clip rooms.
+      A larger lower-floor ghost remains visible beyond the active floor.
+- [x] **Fit the interior planner to the window** - Keep the planning workspace
+      and controls usable without scrolling the whole page up and down while
+      designing; support a readable fit and navigation for larger grids. Move
+      floor selection into a selectable sidebar list where Connections is now,
+      with Add floor and Remove floor beneath it, while retaining discoverable
+      connection selection and management.
+      Implemented: the floor list and connection controls are in the sidebar;
+      the grid fits with zoom, fit and Shift-/middle-drag pan. Responsive browser
+      checks include windows as small as 720 x 600.
+- [x] **Single-point vertical connector placement** - Select one point on an
+      upper floor and automatically connect to the nearest lower floor with an
+      eligible room at that position; show an error when none exists and warn
+      when intermediate floors are skipped. Prompt for the downward direction
+      of stairs, ramps and other directional connectors, and keep physical
+      fit/clearance validation. Apply alignment to all new physical connectors,
+      replacing the previous offset-stair option; preserve existing saved
+      connections.
+      Implemented: the planner selects the nearest room below, reports missing
+      landings and skipped floors, and applies the chosen descent direction to
+      physical stairs and ramps. Automatic planning no longer creates offset
+      flights when aligned placement fails. Existing offset layouts remain
+      editable; directional generation and save/reopen have browser coverage.
+- [x] **Nonrectangular and joined interior areas** - Support L-shaped,
+      circular and other room/hallway shapes, including composing boxes.
+      Areas sharing an edge on a floor join into one room with the shared wall
+      removed; corner-only contact stays separate. A visual gap also keeps
+      areas separate and may require a connection. Circular walls should be
+      smooth, with size and position snapped to five feet. Preserve logical
+      connectivity, safe editing, physical movement/sight and saves.
+      Implemented: touching or overlapping boxes form one physical room;
+      circles, mixed pieces, exposed notch/curved wall links, per-piece edits,
+      safe regeneration, scenery clearance and cutaways are covered by focused
+      unit and browser tests. Inadequate curved overlaps are refused.
+- [x] **Edit and remove interior connections** - Make it clear how to select,
+      edit and remove wall, floor and portal connections in the planner and
+      saved layouts. Validate the resulting network and preserve occupants, authored
+      content and atomic save/cancel behavior.
+      Implemented: wall, outside, floor and portal connections can be selected,
+      edited, moved or removed while retaining identities and save guards.
+- [ ] **Connected underground areas and line of sight** - Generate Dungeons as
+      separate room areas connected by logical doorways rather than one walled
+      map. Reuse existing building-area, door, sight and travel
       mechanisms where applicable, and adapt cavern links for unaligned areas.
       In both Dungeons and caves/caverns, players see what their active character
       has line of sight to, including visible parts of adjoining areas through
@@ -748,16 +1019,45 @@ grid/reset work also underpins independent chamber generation.
       do not silently remodel existing saved Dungeons.
       Progress: player passage travel now preserves canonical focus and camera
       history when the DM follows that character, while an unfocused DM stays
-      on their own map. Connected-area sight and privacy policy remain open.
+      on their own map. Versioned logical passages support multiple positioned
+      wall openings and logical doors with authorized interaction and travel.
+      Open planned doorways, passages and new physical ladder/rope openings now
+      publish host-clipped terrain, scenery and authorized
+      creatures across multiple rooms and floors, including views from outside entrances, without
+      exposing destination map data, obstructed creatures or invisible creatures.
+      Closed doors and blinded observers publish no view beyond them. Local,
+      cloud-projection and browser tests cover the privacy boundary, cycles,
+      mixed door/shaft paths, 128 connected floors and long or parallel sightlines.
+      Creatures use native models, including flying and climbing poses, and can
+      be selected for host-validated targeted actions. Scenery uses
+      authorized local assets and host-checked, clipped model surfaces, including
+      partially visible encrypted models and transparent textures. Protected
+      models are processed only in host memory; player snapshots contain masks,
+      not raw model geometry. Older rooms need reopening and saving to capture
+      visibility metadata. Players
+      can zoom out to frame authorized areas while retaining character-follow.
+      Area effects can reach connected rooms through open, straight passages
+      without exposing unseen recipients. Effects can originate on visible
+      connected-room floors, and lasting effects can move between visible floors
+      with host-verified terrain, range, location and Undo. Corner spreading,
+      movement paths, triggered effects and visual acceptance remain open.
 - [ ] **Multiple depths for underground networks** - Allow Dungeons and
       caves/caverns to contain connected rooms or chambers at multiple depths.
       Define how the DM creates levels and connects them, how players travel
       between depths, and how the DM-only overview displays those links.
-      Constructed Dungeons may use stairs or ladders; natural caves/caverns use
-      ramps or naturally sloping tunnels instead, not stairs or ladders. Support
-      travel in both directions. Preserve line-of-sight visibility, supported
+      Choose connectors appropriate to the biome and structure: natural caves
+      may use ramps or sloping tunnels, and stairs or spiral stairs may also
+      occur in caverns and mines. Support travel in both directions. Preserve
+      line-of-sight visibility, supported
       arrivals, split-party state, movement and combat continuity, and existing
       maps; verify generation, traversal and save/reopen.
+      Progress: planned floors use host-authorized, bidirectional logical links
+      for stairs, spiral stairs, ladders, ropes, ramps and lockable trap doors;
+      travel preserves movement costs and landing safety. New ladder and rope
+      links add physical lower-floor fixtures and upper-floor openings without
+      blocking narrow routes, with clipped sight and guarded cross-floor falls.
+      New trap doors have physical, state-dependent hatches and openings; new
+      stairs and ramps have walkable physical geometry and upper openings.
 - [ ] **Surface cave entrances must be terrain openings** - Replace the
       occasional surface “moon base” cave landmark seen in Plains/Hills/Mountain
       contexts with a readable hillside or ground entrance: sculpt a dark mouth,
@@ -913,12 +1213,13 @@ do not equate passing physical tests with satisfying the artistic requirement.
       Acceptance: locations persist within one campaign, but cannot accidentally
       share sight, attacks, occupancy, support, flight or falling. Normal
       building floors/windows/balconies keep their existing physical alignment.
-- [ ] **S5b - DM location management and creature transfers** - After S5a, add a
-      usable workflow to create, name, open and revisit locations, then send
-      selected creatures or the party to a chosen destination/arrival area.
+- [ ] **S5b - DM location management and individual creature transfers** - After
+      S5a, add a usable workflow to create, name, open and revisit locations,
+      then send a selected creature to a chosen destination/arrival area.
       Support a split party in different independent locations. Keep separate
-      controls for browsing a location as DM and moving selected characters or
-      the whole party: DM browsing never moves characters or other viewers.
+      controls for browsing a location as DM and moving a selected character:
+      DM browsing never moves characters or other viewers. Group and party
+      transfers are tracked separately above.
       Move the actual character/sprite, then move the controlling player's view
       with that character; do not merely switch access while leaving the actor
       in another location. A player with assigned characters in different
@@ -931,7 +1232,7 @@ do not equate passing physical tests with satisfying the artistic requirement.
       resetting turns or movement.
       Implemented: create/save separate empty locations and browse their internal
       areas through Maps & focus, without moving or recreating actors. Explicit
-      selected-character/party transfer controls and combat-travel policy remain.
+      selected-character transfer controls and combat-travel policy remain.
 - [x] **S5c - Character-driven location and area access** - Replace the initial
       per-grid publishing policy with access derived from the player's selected
       assigned character's location. Connected rooms, floors, cellars and other
@@ -954,8 +1255,8 @@ do not equate passing physical tests with satisfying the artistic requirement.
       doors and passages visible. Multi-level buildings and underground areas
       show distinct levels and recognizable, appropriately labeled symbols
       linking stairs, ladders, ramps or sloping tunnels to their destination
-      levels. Natural caves use ramps or sloping tunnels rather than stairs
-      or ladders.
+      levels. Use biome- and structure-appropriate connections, including
+      natural ramps or sloping tunnels and stairs where appropriate.
       Include differently sized, rotated or independently generated areas. Treat
       logically linked cavern chambers as one network for this overview even
       when they are stored as separate technical locations; do not include

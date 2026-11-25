@@ -24,6 +24,8 @@ const {
 } = require('../../src/campaigns/CloudCampaignClientStore.js');
 const { default: CampaignCharacters } = require('../../src/campaigns/CampaignCharacters.js');
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
+const { prepareDungeonInteriorScene } = require('../../src/campaigns/InteriorDungeonAssembly.js');
+const { interiorStairLayout } = require('../../src/campaigns/InteriorStairGeometry.js');
 const { encodeScene } = require('../../src/campaigns/CampaignScene.js');
 const { gameplayRuntime, playerGameplayState } = require('../../src/campaigns/ServerGameplay.js');
 const {
@@ -3292,6 +3294,860 @@ test(
     );
     assert.equal((await events.next()).value.code, 'live-session-paused');
     await observation.done;
+  }
+);
+
+test(
+  'cloud players walk a selected physical ramp surface and traverse its private upper floor',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await f.library.edit(f.hero, { speed: 80 });
+    const original = structuredClone(f.scene);
+    const creatures = original.creatures;
+    original.creatures = [];
+    original.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [
+        { id: 'lower', elevationFeet: 0 },
+        { id: 'upper', elevationFeet: 10 },
+      ],
+      areas: [
+        { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 25 },
+        {
+          id: 'b',
+          name: 'SECRET UPPER FLOOR',
+          floorId: 'upper',
+          xFeet: 100,
+          zFeet: 0,
+          widthFeet: 30,
+          depthFeet: 25,
+        },
+      ],
+      connections: [
+        {
+          id: 'ramp',
+          kind: 'ramp',
+          ends: [
+            { areaId: 'a', xFeet: 0, zFeet: 5 },
+            { areaId: 'b', xFeet: 25, zFeet: 5 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(original, f.validation, plan, {
+      mapId: 'map-main',
+      seed: 1,
+    });
+    const upperId = prepared.areas[1].mapId;
+    const passageId = prepared.connections[0].passageId;
+    Object.assign(creatures[0], {
+      mapId: 'map-main',
+      gridX: 0,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 1.5 } },
+    });
+    Object.assign(creatures[1], {
+      mapId: upperId,
+      gridX: 4,
+      gridY: 4,
+      pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 4.5 } },
+    });
+    prepared.scene.creatures = creatures;
+    const flight = interiorStairLayout(plan, plan.connections[0]);
+    const top = flight.lowerPath.at(-2);
+    const geometry = CampaignWorld.fromScene(prepared.scene, f.validation).getMapGeometry(
+      'map-main'
+    );
+    const surface = {
+      id: geometry.findSupport(top.x, top.z, { belowFeet: top.y + 1e-5 }).id,
+      ...top,
+    };
+    const existing = await f.owner.client.readCharacters(f.campaign.id);
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: existing.sceneRevision,
+      charactersRevision: existing.revision,
+      scene: encodeScene(prepared.scene, f.validation),
+    });
+    const view = {
+      sessionId: f.live.sessionId,
+      observerTokenId: 'token-1',
+      mapId: 'map-main',
+      assetKey: null,
+    };
+    const before = await f.member.client.readParticipantSnapshot(
+      f.campaign.id,
+      view,
+      f.grant.access
+    );
+    assert.ok(!JSON.stringify(before).includes(upperId));
+    assert.ok(!JSON.stringify(before).includes('SECRET UPPER FLOOR'));
+    const moved = await publishPlayer(
+      f,
+      playerMove(f, before, {
+        mapId: 'map-main',
+        gridX: Math.floor(top.x / 5),
+        gridY: Math.floor(top.z / 5),
+        surface,
+      })
+    );
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const saved = await f.owner.client.readCharacters(f.campaign.id);
+    const actor = JSON.parse(saved.scene).creatures.find(({ id }) => id === 'token-1');
+    assert.ok(Math.abs(actor.pose.world.y * 5 - top.y) < 1e-5);
+    const onRamp = await f.member.client.readParticipantSnapshot(
+      f.campaign.id,
+      view,
+      f.grant.access
+    );
+    const travelled = await publishPlayer(f, {
+      sessionId: f.live.sessionId,
+      command: {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: onRamp.state.sceneRevision,
+        charactersRevision: onRamp.state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: passageId },
+        view: { mapId: 'map-main', assetKey: onRamp.state.publicScene.assetKey },
+      },
+    });
+    assert.equal(travelled.status, 200, JSON.stringify(travelled.body));
+    const arrived = JSON.parse((await f.owner.client.readCharacters(f.campaign.id)).scene);
+    assert.equal(arrived.creatures.find(({ id }) => id === 'token-1').mapId, upperId);
+  }
+);
+
+test(
+  'cloud shaft drops reject hidden occupied landings and persist an authorized clear descent',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await f.library.edit(f.hero, { fallTraits: { flySpeed: 60, hover: true, featherFall: true } });
+    await f.library.edit(f.npc, { conditions: ['invisible'] });
+    const original = structuredClone(f.scene);
+    const creatures = original.creatures;
+    original.creatures = [];
+    original.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [
+        { id: 'lower', elevationFeet: 0 },
+        { id: 'upper', elevationFeet: 10 },
+      ],
+      areas: [
+        {
+          id: 'lower',
+          name: 'SECRET LOWER FLOOR',
+          floorId: 'lower',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 15,
+          depthFeet: 15,
+        },
+        { id: 'upper', floorId: 'upper', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+      ],
+      connections: [
+        {
+          id: 'shaft',
+          kind: 'rope',
+          ends: ['lower', 'upper'].map((areaId) => ({ areaId, xFeet: 5, zFeet: 5 })),
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(original, f.validation, plan, {
+      mapId: 'map-main',
+      seed: 42,
+    });
+    const upperId = prepared.areas[1].mapId;
+    const upper = prepared.scene.maps.find(({ id }) => id === upperId);
+    const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
+    const x = (hole.bounds.min.x + hole.bounds.max.x) / 10;
+    const z = (hole.bounds.min.z + hole.bounds.max.z) / 10;
+    Object.assign(creatures[0], {
+      mapId: upperId,
+      gridX: 1,
+      gridY: 1,
+      pose: { kind: 'flight', world: { x, y: 1, z } },
+    });
+    Object.assign(creatures[1], {
+      mapId: 'map-main',
+      gridX: 1,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x, y: 0, z } },
+    });
+    prepared.scene.creatures = creatures;
+    const existing = await f.owner.client.readCharacters(f.campaign.id);
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: existing.sceneRevision,
+      charactersRevision: existing.revision,
+      scene: encodeScene(prepared.scene, f.validation),
+    });
+    const view = {
+      sessionId: f.live.sessionId,
+      observerTokenId: 'token-1',
+      mapId: upperId,
+      assetKey: null,
+    };
+    let current = await f.member.client.readParticipantSnapshot(
+      f.campaign.id,
+      view,
+      f.grant.access
+    );
+    assert.equal(current.state.gameplay.ownedTokens[0].availability['flight.drop'].allowed, false);
+    assert.ok(!JSON.stringify(current).includes('"map-main"'));
+    assert.ok(!JSON.stringify(current).includes('SECRET LOWER FLOOR'));
+    assert.ok(!JSON.stringify(current).includes('Visible guide'));
+    const request = (state) => ({
+      sessionId: f.live.sessionId,
+      command: {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'flight.drop',
+        payload: { useSlowFall: false },
+        view: { mapId: upperId, assetKey: state.publicScene.assetKey },
+      },
+    });
+    const before = await f.owner.client.readCharacters(f.campaign.id);
+    const denied = await publishPlayer(f, request(current.state));
+    assert.equal(denied.status, 422);
+    assert.equal(denied.body.code, 'landing-unavailable');
+    assert.ok(!JSON.stringify(denied.body).includes('Visible guide'));
+    assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), before);
+
+    const cleared = JSON.parse(before.scene);
+    Object.assign(cleared.creatures[1], {
+      gridX: 2,
+      gridY: 2,
+      pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 2.5 } },
+    });
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: before.sceneRevision,
+      charactersRevision: before.revision,
+      scene: encodeScene(cleared, f.validation),
+    });
+    current = await f.member.client.readParticipantSnapshot(f.campaign.id, view, f.grant.access);
+    assert.equal(current.state.gameplay.ownedTokens[0].availability['flight.drop'].allowed, true);
+    const accepted = await publishPlayer(f, request(current.state));
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    const saved = await f.owner.client.readCharacters(f.campaign.id);
+    const landed = JSON.parse(saved.scene).creatures.find(({ id }) => id === 'token-1');
+    assert.equal(landed.mapId, 'map-main');
+    assert.equal(landed.pose.kind, 'ground');
+    const character = new CampaignCharacters({ ...saved, catalog: f.catalog }).get(f.hero);
+    assert.equal(character.lastFall.distanceFeet, 15);
+    assert.equal(character.lastFall.damage, 0);
+  }
+);
+
+test(
+  'cloud connected-room targeting commits a visible recipient without publishing its room',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await f.library.edit(f.hero, { classId: 'wizard', level: 5 });
+    const spellId = await f.library.add(f.hero, 'spell:fly');
+    await f.library.prepare(f.hero, spellId, true);
+    const original = structuredClone(f.scene);
+    const creatures = original.creatures;
+    original.creatures = [];
+    original.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [{ id: 'floor', elevationFeet: 0 }],
+      areas: [
+        { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+        {
+          id: 'private',
+          name: 'SECRET SPELL ROOM',
+          floorId: 'floor',
+          xFeet: 35,
+          zFeet: 0,
+          widthFeet: 20,
+          depthFeet: 20,
+        },
+      ],
+      connections: [
+        {
+          id: 'door',
+          kind: 'door',
+          ends: [
+            { areaId: 'entry', side: 'east', offsetFeet: 5 },
+            { areaId: 'private', side: 'west', offsetFeet: 5 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(original, f.validation, plan, {
+      mapId: 'map-main',
+      seed: 42,
+    });
+    const roomId = prepared.areas[1].mapId;
+    const doorId = prepared.connections[0].passageId;
+    Object.assign(creatures[0], {
+      mapId: 'map-main',
+      gridX: 3,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+    });
+    Object.assign(creatures[1], {
+      mapId: roomId,
+      gridX: 0,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 1.5 } },
+    });
+    prepared.scene.creatures = creatures;
+    const world = CampaignWorld.fromScene(prepared.scene, f.validation);
+    world.setDoorState(doorId, { open: true });
+    const previous = await f.owner.client.readCharacters(f.campaign.id);
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: previous.sceneRevision,
+      charactersRevision: previous.revision,
+      scene: encodeScene(world.save(), f.validation),
+    });
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    assert.ok(
+      connection.state.gameplay.ownedTokens[0].availableActions.some(
+        ({ id }) => id === `spell:${spellId}`
+      )
+    );
+    assert.ok(!JSON.stringify(connection.state).includes(roomId));
+    assert.ok(!JSON.stringify(connection.state).includes('SECRET SPELL ROOM'));
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      kind: 'action.use',
+      payload: {
+        actionId: `spell:${spellId}`,
+        choice: { slotLevel: 3 },
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+      sceneRevision: connection.state.sceneRevision,
+      charactersRevision: connection.state.revision,
+      tokenId: 'token-1',
+      observerTokenId: 'token-1',
+      view: {
+        mapId: connection.state.publicScene.presentation.mapId,
+        assetKey: connection.state.publicScene.assetKey,
+      },
+    };
+    const accepted = await connection.call('playerCommand', [f.campaign.id, command]);
+    assert.equal(accepted.receipt.kind, 'action.use');
+    const saved = JSON.parse((await f.owner.client.readCharacters(f.campaign.id)).scene);
+    assert.ok(
+      saved.combat.effects.some(
+        (effect) => effect.kind === 'flight' && effect.targetTokenIds.includes('token-2')
+      )
+    );
+    assert.equal(saved.creatures.find(({ id }) => id === 'token-2').mapId, roomId);
+    await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: false,
+      },
+    ]);
+    assert.ok(!JSON.stringify(connection.state).includes('Visible guide'));
+    assert.ok(!JSON.stringify(connection.state).includes(roomId));
+  }
+);
+
+test(
+  'cloud physical hatches publish live open and closed views without disclosing the lower floor',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await f.library.edit(f.hero, { fallTraits: { flySpeed: 60, hover: true, featherFall: true } });
+    const original = structuredClone(f.scene);
+    const creatures = original.creatures;
+    original.creatures = [];
+    original.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [
+        { id: 'lower', elevationFeet: 0 },
+        { id: 'upper', elevationFeet: 10 },
+      ],
+      areas: [
+        {
+          id: 'lower',
+          name: 'SECRET HATCH FLOOR',
+          floorId: 'lower',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 15,
+          depthFeet: 15,
+        },
+        { id: 'upper', floorId: 'upper', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+      ],
+      connections: [
+        {
+          id: 'hatch',
+          kind: 'trap-door',
+          ends: ['lower', 'upper'].map((areaId) => ({ areaId, xFeet: 5, zFeet: 5 })),
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(original, f.validation, plan, {
+      mapId: 'map-main',
+      seed: 42,
+    });
+    const upperId = prepared.areas[1].mapId;
+    const hatchId = prepared.connections[0].passageId;
+    const upper = prepared.scene.maps.find(({ id }) => id === upperId);
+    const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
+    const x = (hole.bounds.min.x + hole.bounds.max.x) / 10;
+    const z = (hole.bounds.min.z + hole.bounds.max.z) / 10;
+    Object.assign(creatures[0], {
+      mapId: upperId,
+      gridX: 1,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+    });
+    Object.assign(creatures[1], {
+      mapId: 'map-main',
+      gridX: 1,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x, y: 0, z } },
+    });
+    prepared.scene.creatures = creatures;
+    const existing = await f.owner.client.readCharacters(f.campaign.id);
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: existing.sceneRevision,
+      charactersRevision: existing.revision,
+      scene: encodeScene(prepared.scene, f.validation),
+    });
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: upperId });
+    const peer = await f.account();
+    const peerInvite = await f.owner.client.createInvitation(f.campaign.id, {
+      name: 'Lower observer',
+    });
+    await peer.client.redeemInvitation(peerInvite);
+    const joined = await peer.client.getParticipantAccess(f.campaign.id);
+    await f.owner.client.assignCharacter(f.campaign.id, {
+      seatId: joined.access.seatId,
+      characterId: f.npc,
+      assigned: true,
+      accessGeneration: joined.access.accessGeneration,
+    });
+    const peerGrant = await peer.client.getParticipantAccess(f.campaign.id);
+    const peerConnection = f.track(
+      new CloudPlayerSessionConnection({
+        store: peer.client,
+        campaignId: f.campaign.id,
+        access: peerGrant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await peerConnection.open({ observerTokenId: 'token-2', mapId: 'map-main' });
+    assert.deepEqual(connection.state.doors, [
+      { id: hatchId, name: 'Trap door', open: false, locked: false },
+    ]);
+    assert.equal(connection.state.publicScene.assets.doorPanels.length, 1);
+    assert.ok(!JSON.stringify(connection.state).includes('Visible guide'));
+    const closedRevision = connection.state.sceneRevision;
+    await connection.call('doorState', [
+      f.campaign.id,
+      { doorId: hatchId, observerTokenId: 'token-1', sceneRevision: closedRevision, open: true },
+    ]);
+    assert.equal(connection.state.publicScene.assets.doorPanels.length, 0);
+    assert.deepEqual(
+      connection.state.publicScene.glimpses.flatMap(({ actors }) => actors.map(({ id }) => id)),
+      ['token-2']
+    );
+    assert.ok(!JSON.stringify(connection.state).includes('"map-main"'));
+    assert.ok(!JSON.stringify(connection.state).includes('SECRET HATCH FLOOR'));
+    await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId: hatchId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: false,
+      },
+    ]);
+    assert.equal(connection.state.publicScene.assets.doorPanels.length, 1);
+    assert.ok(!JSON.stringify(connection.state).includes('Visible guide'));
+    let saved = await f.owner.client.readCharacters(f.campaign.id);
+    const beneath = JSON.parse(saved.scene);
+    assert.equal(beneath.logicalPassages.find(({ id }) => id === hatchId).open, false);
+    beneath.creatures[0].pose = { kind: 'flight', world: { x, y: -1.1, z } };
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: saved.sceneRevision,
+      charactersRevision: saved.revision,
+      scene: encodeScene(beneath, f.validation),
+    });
+    await connection.call('playerState', [{ observerTokenId: 'token-1', mapId: upperId }]);
+    assert.equal(
+      connection.state.gameplay.ownedTokens[0].availability['flight.drop'].allowed,
+      false
+    );
+    assert.deepEqual(
+      connection.state.publicScene.glimpses.flatMap(({ actors }) => actors.map(({ id }) => id)),
+      ['token-2']
+    );
+    saved = await f.owner.client.readCharacters(f.campaign.id);
+    const clear = JSON.parse(saved.scene);
+    Object.assign(clear.creatures[1], {
+      gridX: 2,
+      gridY: 2,
+      pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 2.5 } },
+    });
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: saved.sceneRevision,
+      charactersRevision: saved.revision,
+      scene: encodeScene(clear, f.validation),
+    });
+    await connection.call('playerState', [{ observerTokenId: 'token-1', mapId: upperId }]);
+    assert.equal(
+      connection.state.gameplay.ownedTokens[0].availability['flight.drop'].allowed,
+      true
+    );
+    let timer;
+    let landed;
+    try {
+      landed = await Promise.race([
+        connection.call('playerCommand', [
+          f.campaign.id,
+          {
+            version: 1,
+            commandId: randomUUID(),
+            sceneRevision: connection.state.sceneRevision,
+            charactersRevision: connection.state.revision,
+            observerTokenId: 'token-1',
+            tokenId: 'token-1',
+            kind: 'flight.drop',
+            payload: { useSlowFall: false },
+            view: { mapId: upperId, assetKey: connection.state.publicScene.assetKey },
+          },
+        ]),
+        new Promise((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error('The player view did not follow the landing')),
+            10000
+          );
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    assert.equal(landed.state.publicScene.presentation.mapId, 'map-main');
+    const landedScene = JSON.parse((await f.owner.client.readCharacters(f.campaign.id)).scene);
+    assert.equal(landedScene.creatures[0].mapId, 'map-main');
+    assert.equal(landedScene.creatures[0].pose.kind, 'ground');
+    let stopReconnect;
+    let reconnectTimer;
+    const reconnected = new Promise((resolve, reject) => {
+      reconnectTimer = setTimeout(
+        () => reject(new Error('The moved player did not reconnect')),
+        10000
+      );
+      stopReconnect = connection.subscribe((event) => {
+        if (event.type === 'live-status' && event.status.phase === 'ready') resolve();
+        if (event.type === 'access-ended') reject(new Error('The moved player lost access'));
+      });
+    });
+    try {
+      connection.observation.reconnect();
+      await reconnected;
+      assert.equal(connection.state.publicScene.presentation.mapId, 'map-main');
+    } finally {
+      clearTimeout(reconnectTimer);
+      stopReconnect?.();
+    }
+    await assert.rejects(
+      f.member.client.readParticipantSnapshot(
+        f.campaign.id,
+        { sessionId: f.live.sessionId, observerTokenId: 'token-1', mapId: upperId, assetKey: null },
+        f.grant.access
+      ),
+      { code: 'participant-view-forbidden' }
+    );
+    await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId: hatchId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: true,
+      },
+    ]);
+    assert.equal(connection.state.publicScene.presentation.mapId, 'map-main');
+    assert.equal(connection.state.doors[0].open, true);
+    let stopFollowing;
+    let followTimer;
+    const following = new Promise((resolve, reject) => {
+      followTimer = setTimeout(
+        () => reject(new Error('The player view did not follow the host')),
+        10000
+      );
+      stopFollowing = connection.subscribe((event) => {
+        if (event.type === 'state' && event.state.publicScene.presentation.mapId === upperId)
+          resolve(event.state);
+      });
+    });
+    try {
+      saved = await f.owner.client.readCharacters(f.campaign.id);
+      const returned = JSON.parse(saved.scene);
+      Object.assign(returned.creatures[0], {
+        mapId: upperId,
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+      });
+      await f.owner.client.commitScene(f.campaign.id, {
+        ruleset: f.library.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: encodeScene(returned, f.validation),
+      });
+      const followed = await following;
+      assert.equal(followed.publicScene.presentation.mapId, upperId);
+      assert.ok(!JSON.stringify(followed).includes('"map-main"'));
+    } finally {
+      clearTimeout(followTimer);
+      stopFollowing?.();
+    }
+    await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId: hatchId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: false,
+      },
+    ]);
+    assert.equal(connection.state.publicScene.assets.doorPanels.length, 1);
+    await peerConnection._until(
+      (snapshot) => snapshot.state.sceneRevision >= connection.state.sceneRevision
+    );
+    assert.equal(peerConnection.phase, 'ready');
+    assert.equal(peerConnection.state.publicScene.presentation.mapId, 'map-main');
+    const openEvents = f.member.client.openEvents;
+    let startReconnect;
+    let releaseReconnect;
+    const startedReconnect = new Promise((resolve) => (startReconnect = resolve));
+    const reconnectGate = new Promise((resolve) => (releaseReconnect = resolve));
+    let blockNext = true;
+    f.member.client.openEvents = async (...args) => {
+      if (blockNext) {
+        blockNext = false;
+        startReconnect();
+        await reconnectGate;
+      }
+      return openEvents.apply(f.member.client, args);
+    };
+    let stopOfflineFollow;
+    let offlineTimer;
+    const followedAfterOffline = new Promise((resolve, reject) => {
+      offlineTimer = setTimeout(
+        () => reject(new Error('The offline player did not follow')),
+        15000
+      );
+      stopOfflineFollow = connection.subscribe((event) => {
+        if (
+          event.type === 'live-status' &&
+          event.status.phase === 'ready' &&
+          connection.state?.publicScene.presentation.mapId === 'map-main'
+        )
+          resolve();
+        if (event.type === 'access-ended') reject(new Error('The offline player lost access'));
+      });
+    });
+    try {
+      connection.observation.reconnect();
+      await startedReconnect;
+      saved = await f.owner.client.readCharacters(f.campaign.id);
+      const movedOffline = JSON.parse(saved.scene);
+      Object.assign(movedOffline.creatures[0], {
+        mapId: 'map-main',
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+      });
+      await f.owner.client.commitScene(f.campaign.id, {
+        ruleset: f.library.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: encodeScene(movedOffline, f.validation),
+      });
+      releaseReconnect();
+      await followedAfterOffline;
+      assert.equal(connection.state.publicScene.presentation.mapId, 'map-main');
+      assert.ok(!JSON.stringify(connection.state).includes(upperId));
+    } finally {
+      releaseReconnect();
+      clearTimeout(offlineTimer);
+      stopOfflineFollow?.();
+      f.member.client.openEvents = openEvents;
+    }
+    await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId: hatchId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: true,
+      },
+    ]);
+    assert.equal(connection.state.doors[0].open, true);
+  }
+);
+
+test(
+  'cloud logical doors require authorized opening without exposing the unvisited chamber',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    const original = structuredClone(f.scene);
+    const creatures = original.creatures;
+    original.creatures = [];
+    original.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [{ id: 'floor', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'entry',
+          name: 'Entry',
+          floorId: 'floor',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 25,
+          depthFeet: 25,
+        },
+        {
+          id: 'hidden',
+          name: 'SECRET CHAMBER',
+          floorId: 'floor',
+          xFeet: 30,
+          zFeet: 0,
+          widthFeet: 25,
+          depthFeet: 25,
+        },
+      ],
+      connections: [
+        {
+          id: 'door',
+          kind: 'door',
+          ends: [
+            { areaId: 'entry', side: 'east', offsetFeet: 0 },
+            { areaId: 'hidden', side: 'west', offsetFeet: 15 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(original, f.validation, plan, {
+      mapId: 'map-main',
+      seed: 42,
+    });
+    const scene = prepared.scene;
+    const doorId = prepared.connections[0].passageId;
+    const hiddenId = prepared.areas[1].mapId;
+    scene.creatures = creatures;
+    Object.assign(
+      scene.creatures.find(({ id }) => id === 'token-1'),
+      {
+        gridX: 4,
+        gridY: 0,
+        pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 0.5 } },
+      }
+    );
+    const existing = await f.owner.client.readCharacters(f.campaign.id);
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: f.library.ruleset,
+      revision: existing.sceneRevision,
+      charactersRevision: existing.revision,
+      scene: encodeScene(scene, f.validation),
+    });
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    assert.deepEqual(connection.state.doors, [
+      { id: doorId, name: 'Door', open: false, locked: false },
+    ]);
+    assert.ok(!JSON.stringify(connection.state).includes(hiddenId));
+    assert.ok(!JSON.stringify(connection.state).includes('SECRET'));
+    const oldAssetKey = connection.state.publicScene.assetKey;
+    const changed = await connection.call('doorState', [
+      f.campaign.id,
+      {
+        doorId,
+        observerTokenId: 'token-1',
+        sceneRevision: connection.state.sceneRevision,
+        open: true,
+      },
+    ]);
+    assert.equal(changed.door.open, true);
+    assert.equal(connection.state.doors[0].open, true);
+    assert.notEqual(connection.state.publicScene.assetKey, oldAssetKey);
+    assert.equal(connection.state.publicScene.assets.logicalPassages[0].open, true);
+    assert.equal(connection.state.publicScene.glimpses.length, 1);
+    assert.ok(connection.state.publicScene.glimpses[0].positions.length > 0);
+    assert.ok(!JSON.stringify(connection.state).includes(hiddenId));
+    assert.ok(!JSON.stringify(connection.state).includes('SECRET'));
+    const moved = await publishPlayer(f, {
+      sessionId: f.live.sessionId,
+      command: {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: connection.state.sceneRevision,
+        charactersRevision: connection.state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: doorId },
+        view: { mapId: 'map-main', assetKey: connection.state.publicScene.assetKey },
+      },
+    });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const saved = JSON.parse((await f.owner.client.readCharacters(f.campaign.id)).scene);
+    assert.deepEqual(
+      {
+        mapId: saved.creatures[0].mapId,
+        gridX: saved.creatures[0].gridX,
+        gridY: saved.creatures[0].gridY,
+      },
+      { mapId: hiddenId, gridX: 0, gridY: 3 }
+    );
   }
 );
 

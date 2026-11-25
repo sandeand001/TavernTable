@@ -26,18 +26,28 @@ const LIFETIME_FIELDS = [
   'sourceSpellId',
   'movement',
   'locationId',
+  'mapId',
 ];
 
 // -- Source-owned visual areas, size changes and temporary flight --
-export function actionTargetingEffect(session, token, action, selection, sequence) {
+export function actionTargetingEffect(
+  session,
+  token,
+  action,
+  selection,
+  sequence,
+  placement = null
+) {
   const profile = action.targeting;
   if (!profile || !(profile.lingerTurns > 0 || profile.indefiniteDuration)) return null;
-  const locationId = session.getLocationId?.(token);
+  const spatial = !['targets', 'caster'].includes(profile.durationTarget) && !profile.flightGrant;
+  const locationId = (spatial && placement?.locationId) || session.getLocationId?.(token);
   const lifetime = {
     version: 1,
     id: sequence,
     casterTokenId: token.id,
     ...(locationId ? { locationId } : {}),
+    ...(spatial && placement?.mapId ? { mapId: placement.mapId } : {}),
     characterId: token.characterSheetId,
     label: action.label,
     sourceId: action.spellEntryId || action.customId || action.id,
@@ -85,13 +95,13 @@ export function actionTargetingEffect(session, token, action, selection, sequenc
     return validatePointEffect({
       ...lifetime,
       kind: 'point',
-      origin: clone(selection.origin),
+      origin: clone(placement?.origin ?? selection.origin),
     });
   }
   if (!selection?.area) return null;
   return validateAreaEffect({
     ...lifetime,
-    area: clone(selection.area),
+    area: clone(placement?.area ?? selection.area),
     followCaster: profile.followCaster,
     exclusions: [...(selection.exclusions || [])],
   });
@@ -106,6 +116,7 @@ function validateLifetime(effect) {
     !id(effect.characterId) ||
     !id(effect.sourceId) ||
     (effect.locationId !== undefined && !id(effect.locationId)) ||
+    (effect.mapId !== undefined && !id(effect.mapId)) ||
     typeof effect.label !== 'string' ||
     !effect.label.trim() ||
     effect.label.length > 500 ||
@@ -141,6 +152,7 @@ export function validateRecipientEffect(effect) {
     new Set(effect.targetTokenIds).size !== effect.targetTokenIds.length ||
     effect.targetTokenIds.some((tokenId) => !id(tokenId)) ||
     effect.movement !== undefined ||
+    effect.mapId !== undefined ||
     Object.keys(effect).some(
       (key) => ![...LIFETIME_FIELDS, 'kind', 'targetTokenIds', 'sizeChange'].includes(key)
     )
@@ -219,6 +231,7 @@ export function validateAreaEffect(effect) {
         !Number.isFinite(effect.area[key]) || effect.area[key] <= 0 || effect.area[key] > 100000
     ) ||
     typeof effect.followCaster !== 'boolean' ||
+    (effect.followCaster && effect.mapId !== undefined) ||
     (effect.movement !== undefined && effect.followCaster) ||
     !Array.isArray(effect.exclusions) ||
     effect.exclusions.some((tokenId) => !id(tokenId)) ||
@@ -237,6 +250,7 @@ export function validateFlightEffect(effect) {
     effect.kind !== 'flight' ||
     effect.remainingTurns === null ||
     effect.movement !== undefined ||
+    effect.mapId !== undefined ||
     effect.sourceId !== 'spell:fly' ||
     !id(effect.concentrationSpellId) ||
     !Array.isArray(effect.targetTokenIds) ||

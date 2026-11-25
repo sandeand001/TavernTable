@@ -89,7 +89,23 @@ test('the native player area picker converts an authorized map-local destination
     expect(action).toBeDefined();
     picker = new PlayerTargetingController({ gameManager, getState: () => app.state });
     const choosing = picker.choose(token, action, { slotLevel: 3 });
-    picker.placeOrigin('map-main', { x: 2.5, y: 0, z: 1.5 });
+    expect(picker.root.textContent).toContain(
+      'Area effects can reach connected rooms along straight paths'
+    );
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    gameManager.threeSceneManager.canvas = canvas;
+    gameManager.pickingService = {
+      pickAreaGroundSync: jest.fn(() => ({
+        world: { x: 2.5, y: 0, z: 1.5 },
+        grid: { gx: 2, gy: 1 },
+        surface: { kind: 'floor' },
+      })),
+    };
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    );
+    expect(picker.active.placed).toBe(true);
     document.querySelector('[data-target-action="confirm"]').click();
     const intent = await choosing;
     expect(intent.targeting.origin).toEqual({ x: 12.5, y: 0, z: 7.5 });
@@ -99,6 +115,113 @@ test('the native player area picker converts an authorized map-local destination
     expect(
       gameManager.threeSceneManager.scene.getObjectByName('TargetingAndSpellAreas').children.length
     ).toBeGreaterThan(0);
+    gameManager.pickingService.pickAreaGroundSync.mockReturnValue({
+      world: { x: 2.5, y: 1, z: 1.5 },
+      grid: { gx: 2, gy: 1 },
+      surface: { kind: 'wall' },
+    });
+    const invalid = picker.choose(token, action, { slotLevel: 3 });
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    );
+    expect(picker.active.placed).toBe(false);
+    expect(picker.root.textContent).toContain('Choose a supported native floor destination');
+    picker.cancel();
+    await invalid;
+    gameManager.pickingService.pickAreaGroundSync.mockReturnValue({
+      world: { x: 4.5, y: 0, z: 1.5 },
+      connectedOrigin: true,
+      surface: { kind: 'floor' },
+    });
+    const remote = picker.choose(token, action, { slotLevel: 3 });
+    canvas.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 })
+    );
+    document.querySelector('[data-target-action="confirm"]').click();
+    expect((await remote).targeting).toEqual({
+      origin: { x: 22.5, y: 0, z: 7.5 },
+      connectedOrigin: true,
+    });
+  } finally {
+    picker?.destroy();
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('a player can select a host-visible connected-room target without receiving its map', async () => {
+  const table = await createPlayerAuthorityTable({
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:fly'],
+    visibleNPC: true,
+  });
+  let app;
+  let picker;
+  try {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    document.body.innerHTML = new DOMParser().parseFromString(
+      readFileSync(path.join(root, 'index.html'), 'utf8'),
+      'text/html'
+    ).body.innerHTML;
+    const gameManager = createCampaignBoard(null);
+    app = await preparePlayerApplication({
+      gameManager,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const state = structuredClone(app.state);
+    state.publicScene.glimpses = [
+      {
+        actors: [{ id: 'connected-target', name: 'Lookout', world: { x: 5.5, y: 0, z: 1.5 } }],
+      },
+    ];
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    gameManager.threeSceneManager.canvas = canvas;
+    gameManager.pickingService = {
+      pickLogicalTargetSync: jest.fn(() => 'connected-target'),
+      pickGroundSync: jest.fn(),
+    };
+    const own = gameManager.placedTokens.find(({ id }) => id === 'token-1');
+    const action = state.gameplay.ownedTokens[0].availableActions.find(
+      (entry) => entry.targeting?.requiresWilling
+    );
+    picker = new PlayerTargetingController({ gameManager, getState: () => state });
+    const choosing = picker.choose(own, action, { slotLevel: 3 });
+    expect(document.querySelector('[data-target-token="connected-target"]')?.textContent).toContain(
+      'Lookout'
+    );
+    const pointerDown = new MouseEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+    });
+    canvas.dispatchEvent(pointerDown);
+    expect(pointerDown.defaultPrevented).toBe(false);
+    const mouseDown = new MouseEvent('mousedown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      clientX: 10,
+      clientY: 10,
+    });
+    canvas.dispatchEvent(mouseDown);
+    expect(mouseDown.defaultPrevented).toBe(true);
+    document.querySelector('[data-target-action="confirm"]').click();
+    expect((await choosing).targeting.targets).toEqual([{ tokenId: 'connected-target', count: 1 }]);
+    expect(gameManager.pickingService.pickGroundSync).not.toHaveBeenCalled();
+    expect(gameManager.placedTokens.some(({ id }) => id === 'connected-target')).toBe(false);
+    state.publicScene.glimpses = [];
+    const cancelled = picker.choose(own, action, { slotLevel: 3 });
+    expect(document.querySelector('[data-target-token="connected-target"]')).toBeNull();
+    picker.cancel();
+    await cancelled;
   } finally {
     picker?.destroy();
     if (app) await app.destroy();

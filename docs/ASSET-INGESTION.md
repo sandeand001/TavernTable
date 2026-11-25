@@ -80,6 +80,11 @@ scenery is disabled, and no plaintext fallback is used. Local servers already
 running before this change must be restarted to load keys and enforce the latest
 static-file restrictions.
 
+For connected-room sight, the host also decrypts authorized models in memory
+to calculate visible surfaces. The cloud image includes encrypted envelopes and
+the permitted built-in scenery files; it does not include keys or source packs.
+Player snapshots contain visibility masks, not raw protected model geometry.
+
 For example, start a separate local development host from PowerShell:
 
 ```powershell

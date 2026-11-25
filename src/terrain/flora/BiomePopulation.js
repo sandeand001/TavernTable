@@ -14,8 +14,8 @@ import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { structureBounds } from '../ConstructionBlueprints.js';
 import {
-  cavernEntranceCells,
-  naturalCavernRoutes,
+  cavernRecipeEntrances,
+  cavernSceneryRouteCells,
   CAVERN_FLOOR_LEVEL,
 } from '../generation/CavernInteriors.js';
 import { requiresCavernRouteClearance } from '../PlaceableCollision.js';
@@ -100,21 +100,25 @@ export function planBiomePopulation(c, biomeKey, seed) {
   const cavernEngine =
     c.gameManager.terrainEngine?.cavern?.version >= 2 ? c.gameManager.terrainEngine : null;
   const settlementScenery = biomeKey !== 'town' && SETTLEMENT_BIOME_KEYS.includes(biomeKey);
+  if (c.cavernRouteCells !== undefined && !cavernEngine)
+    throw new Error('Cavern scenery requires valid reserved route cells');
   const cavernRoutes = new Set(
     cavernEngine
-      ? naturalCavernRoutes({
-          cols: cavernEngine.cols,
-          rows: cavernEngine.rows,
-          getHeight: (x, z) => cavernEngine.getHeightAt(x, z),
-          exits: cavernEngine.cavern.exits,
-          seed: cavernEngine.cavern.seed ?? seed,
-        }).flatMap(({ cells }) => cells.map(({ x, z }) => `${x}:${z}`))
+      ? cavernSceneryRouteCells(
+          cavernEngine.cavern,
+          cavernEngine.cols,
+          cavernEngine.rows,
+          (x, z) => cavernEngine.getHeightAt(x, z),
+          c.cavernRouteCells
+        ).map(({ x, z }) => `${x}:${z}`)
       : []
   );
   const cavernEntrances = new Set(
-    cavernEngine?.cavern.exits.flatMap((side) =>
-      cavernEntranceCells(side, cavernEngine.cols, cavernEngine.rows).map(({ x, z }) => `${x}:${z}`)
-    ) || []
+    cavernEngine
+      ? cavernRecipeEntrances(cavernEngine.cavern, cavernEngine.cols, cavernEngine.rows).map(
+          ({ x, z }) => `${x}:${z}`
+        )
+      : []
   );
   if (cavernEngine)
     c = {
@@ -129,7 +133,7 @@ export function planBiomePopulation(c, biomeKey, seed) {
       .volumes.filter(
         (volume) =>
           volume.source === 'generated' &&
-          [
+          ([
             'street',
             'plaza',
             'market',
@@ -138,10 +142,28 @@ export function planBiomePopulation(c, biomeKey, seed) {
             'mountain',
             'excavation',
             'approach',
-          ].includes(volume.layerId)
+            'stairs',
+          ].includes(volume.layerId) ||
+            (volume.throughTerrain && volume.id.includes(':stairs:opening:')))
       )
       .map((volume) => volume.bounds) ?? [];
-  const excluded = [...structures, ...reserved];
+  if (
+    c.reservedSceneryBounds !== undefined &&
+    (!Array.isArray(c.reservedSceneryBounds) ||
+      c.reservedSceneryBounds.some(
+        (bounds) =>
+          !bounds?.min ||
+          !bounds?.max ||
+          ['x', 'z'].some(
+            (axis) =>
+              !Number.isFinite(bounds.min[axis]) ||
+              !Number.isFinite(bounds.max[axis]) ||
+              bounds.min[axis] > bounds.max[axis]
+          )
+      ))
+  )
+    throw new Error('Biome scenery requires valid reserved bounds');
+  const excluded = [...structures, ...reserved, ...(c.reservedSceneryBounds || [])];
   const isExcluded = (gridX, gridY, footprint = 2.5) => {
     const x = (gridX + 0.5) * 5,
       z = (gridY + 0.5) * 5;

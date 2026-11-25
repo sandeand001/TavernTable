@@ -414,7 +414,8 @@ export class ThreeSceneManager {
               const step = Math.exp(0.2); // ~1.22 per wheel notch
               // Inverted semantics: larger this._zoom => closer (smaller frustum via 1/zoom)
               let next = this._targetZoom * (dy > 0 ? 1 / step : step);
-              if (next < this._minZoom) next = this._minZoom;
+              const minimum = this.getMinimumZoom?.() ?? this._minZoom;
+              if (next < minimum) next = minimum;
               if (next > this._maxZoom) next = this._maxZoom;
               this._targetZoom = next;
               if (this._zoomEase === 0) {

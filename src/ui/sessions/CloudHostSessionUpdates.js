@@ -4,6 +4,7 @@ import { isCloudAccessScope, isCloudUUID } from '../../campaigns/CloudProtocol.j
 import { validatePlayerMotion } from '../../campaigns/PlayerPublicProtocol.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
 
 const copy = (value) => structuredClone(value);
 
@@ -61,7 +62,14 @@ export default class CloudHostSessionUpdates {
         tokenId: token.id,
         observerTokenId: token.id,
         kind: 'move',
-        payload: { target: { mapId, gridX: target.gridX, gridY: target.gridY } },
+        payload: {
+          target: {
+            mapId,
+            gridX: target.gridX,
+            gridY: target.gridY,
+            ...pickedGroundSurface(target.wallSurface, gameManager.spatial?.tileWorldSize),
+          },
+        },
       });
     };
     const releaseMovement = () => {

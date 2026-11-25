@@ -1,7 +1,9 @@
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ThreeSceneManager } from '../../scene/ThreeSceneManager.js';
 import { configureConstructionMaterial } from '../../scene/terrain/ConstructionMaterials.js';
+import { CONSTRUCTION_MATERIALS } from '../../config/biome/ConstructionPalettes.js';
 
+const constructionMaterials = new Set(Object.values(CONSTRUCTION_MATERIALS));
 function floats(encoded) {
   const bytes = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
   if (bytes.byteLength % 4) throw new Error('The published terrain buffer is invalid');
@@ -94,7 +96,8 @@ export default class PublishedMapViewer {
         [positions, colors, normals, styles].some(
           (values) => values && !values.every(Number.isFinite)
         ) ||
-        (styles && !styles.every((value) => Number.isInteger(value) && value >= 0 && value <= 9))
+        (styles &&
+          !styles.every((value) => Number.isInteger(value) && constructionMaterials.has(value)))
       )
         throw new Error('The published terrain attributes do not match');
       const geometry = new three.BufferGeometry();

@@ -8,6 +8,8 @@ import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { reconcileCavernScene } from '../../../src/campaigns/CavernAssembly.js';
 import { reconcileBuildingScene } from '../../../src/campaigns/BuildingAssembly.js';
+import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
+import { addBlankLocationMap } from '../../../src/campaigns/CampaignLocations.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 let gm, controls;
@@ -56,7 +58,7 @@ afterEach(() => {
 
 test('the map selector browses the actual interior without moving or copying any creature', async () => {
   const actors = [...gm.placedTokens];
-  const selector = controls.root.querySelector('[aria-label="Viewed map"]');
+  const selector = controls.root.querySelector('[aria-label="Viewed area"]');
   expect([...selector.options].map((option) => option.textContent)).toEqual([
     'Main map',
     'Interior',
@@ -70,6 +72,217 @@ test('the map selector browses the actual interior without moving or copying any
   expect(gm.placedTokens[1]).toBe(actors[1]);
   expect(controls.root.querySelector('[aria-label="Map view status"]').textContent).toContain(
     'Interior'
+  );
+});
+
+test('one site groups planned rooms and floors while a separate castle stays a separate location', async () => {
+  const library = gm.characterServices.library;
+  const context = { ruleset: '2014', library };
+  const original = sceneState();
+  original.creatures = [];
+  original.selection = null;
+  original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
+  const scene = CampaignWorld.fromScene(original, context).save();
+  const plan = {
+    version: 1,
+    floors: [
+      { id: 'ground', elevationFeet: 0 },
+      { id: 'upper', elevationFeet: 10 },
+    ],
+    areas: [
+      {
+        id: 'entry',
+        name: 'Entry',
+        floorId: 'ground',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 20,
+        depthFeet: 20,
+      },
+      {
+        id: 'vault',
+        name: 'Vault',
+        floorId: 'ground',
+        xFeet: 35,
+        zFeet: 0,
+        widthFeet: 20,
+        depthFeet: 20,
+      },
+      {
+        id: 'loft',
+        name: 'Loft',
+        floorId: 'upper',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 20,
+        depthFeet: 20,
+      },
+    ],
+    connections: [
+      {
+        id: 'door',
+        kind: 'door',
+        ends: [
+          { areaId: 'entry', side: 'east', offsetFeet: 5 },
+          { areaId: 'vault', side: 'west', offsetFeet: 5 },
+        ],
+      },
+      {
+        id: 'ladder',
+        kind: 'ladder',
+        ends: ['entry', 'loft'].map((areaId) => ({ areaId, xFeet: 5, zFeet: 5 })),
+      },
+    ],
+  };
+  const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+    mapId: 'map-main',
+    seed: 42,
+  });
+  const castleId = addBlankLocationMap(prepared.scene, prepared.scene.maps[0], 'Castle');
+  const castleLocation = prepared.scene.maps.find(({ id }) => id === castleId).locationId;
+  const loftId = prepared.areas.find(({ areaId }) => areaId === 'loft').mapId;
+  prepared.scene.logicalPassages.push({
+    version: 4,
+    id: 'castle-portal',
+    kind: 'portal',
+    bidirectional: true,
+    ends: [
+      { mapId: loftId, xFeet: 0, zFeet: 0 },
+      { mapId: castleId, xFeet: 10, zFeet: 10 },
+    ],
+  });
+  await restoreCampaignScene(gm, prepared.scene, library, gm.characterServices.combat);
+  controls.render();
+  const location = controls.root.querySelector('[aria-label="Viewed location"]');
+  expect([...location.options].map((option) => option.textContent)).toEqual([
+    'Main location',
+    'Castle',
+  ]);
+  expect([...controls.map.options].map((option) => option.textContent)).toEqual([
+    'Entry - Floor 1',
+    'Vault - Floor 1',
+    'Loft - Floor 2',
+  ]);
+  const vaultId = prepared.areas.find(({ areaId }) => areaId === 'vault').mapId;
+  controls.map.value = vaultId;
+  controls.map.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(gm.campaignMapId).toBe(vaultId);
+  expect(location.value).toBe('location-main');
+  expect(controls.map.options).toHaveLength(3);
+  await controls.openOverview();
+  expect([...controls.overview.location.options].map((option) => option.textContent)).toEqual([
+    'Main location',
+    'Castle',
+  ]);
+  controls.overview.close();
+  location.value = castleLocation;
+  location.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  expect(gm.campaignMapId).toBe(castleId);
+  expect([...controls.map.options].map((option) => option.textContent)).toEqual(['Castle']);
+});
+
+test('the DM passage controls identify the direction from the actual floor landings', () => {
+  const world = gm.campaignWorld;
+  world.addLocation({
+    id: 'upper-location',
+    name: 'Upper location',
+    map: {
+      ...world.getMap('map-main'),
+      id: 'upper-map',
+      name: 'Upper room',
+      originFeet: { x: 0, y: 10, z: 0 },
+    },
+  });
+  world.addLogicalPassage({
+    version: 3,
+    id: 'ladder',
+    kind: 'ladder',
+    ends: [
+      { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+      { mapId: 'upper-map', xFeet: 5, zFeet: 5 },
+    ],
+  });
+  controls.render();
+  const label = () => controls.root.querySelector('[data-logical-passage="ladder"]').textContent;
+  expect(label()).toBe('Use ladder up (5, 5 ft)');
+
+  const changed = world.save();
+  changed.maps.find(({ id }) => id === 'upper-map').terrain.heights[1][1] = -10;
+  world.acceptCheckpoint(changed);
+  controls.render();
+  expect(label()).toBe('Use ladder down (5, 5 ft)');
+});
+
+test('the access legend is minimizable and visible only to a DM in top-down mode', () => {
+  const world = gm.campaignWorld;
+  world.addLocation({
+    id: 'upper-location',
+    name: 'Upper location',
+    map: {
+      ...world.getMap('map-main'),
+      id: 'upper-map',
+      name: 'Upper room',
+      originFeet: { x: 0, y: 10, z: 0 },
+    },
+  });
+  world.addLogicalPassage({
+    version: 3,
+    id: 'ladder',
+    kind: 'ladder',
+    ends: [
+      { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+      { mapId: 'upper-map', xFeet: 5, zFeet: 5 },
+    ],
+  });
+  gm.threeSceneManager._topDownView = false;
+  controls.render();
+  expect(controls.legend.hidden).toBe(true);
+  gm.threeSceneManager._topDownView = true;
+  window.dispatchEvent(new CustomEvent('viewmode:changed', { detail: { mode: 'topdown' } }));
+  expect(controls.legend.hidden).toBe(false);
+  expect(controls.legend.textContent).toMatch(/ladder/i);
+  controls.legend.open = false;
+  gm.threeSceneManager._topDownView = false;
+  window.dispatchEvent(new CustomEvent('viewmode:changed', { detail: { mode: 'isometric' } }));
+  expect(controls.legend.hidden).toBe(true);
+  gm.threeSceneManager._topDownView = true;
+  window.dispatchEvent(new CustomEvent('viewmode:changed', { detail: { mode: 'topdown' } }));
+  expect(controls.legend.open).toBe(false);
+  gm.playerInput = {};
+  controls.render();
+  expect(controls.legend.hidden).toBe(true);
+});
+
+test('the DM passage list identifies the actual lower stair landing', () => {
+  const world = gm.campaignWorld;
+  world.addLocation({
+    id: 'upper-location',
+    name: 'Upper location',
+    map: {
+      ...world.getMap('map-main'),
+      id: 'upper-map',
+      name: 'Upper room',
+      originFeet: { x: 0, y: 10, z: 0 },
+    },
+  });
+  world.addLogicalPassage({
+    version: 3,
+    id: 'stairs',
+    kind: 'stairs',
+    ends: [
+      { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+      { mapId: 'upper-map', xFeet: 5, zFeet: 5 },
+    ],
+  });
+  jest.spyOn(world, 'getPlannedStairLayout').mockReturnValue({
+    lowerMapId: 'map-main',
+    lowerPath: [{ x: 12.5, y: 0, z: 7.5 }],
+  });
+  controls.render();
+  expect(controls.root.querySelector('[data-logical-passage="stairs"]').textContent).toBe(
+    'Use stairs up (10, 5 ft)'
   );
 });
 
@@ -246,7 +459,7 @@ test('a failed map change reports its error and restores the map selector', asyn
     },
   });
   try {
-    const selector = controls.root.querySelector('[aria-label="Viewed map"]');
+    const selector = controls.root.querySelector('[aria-label="Viewed area"]');
     selector.value = 'inside';
     selector.dispatchEvent(new Event('change', { bubbles: true }));
     await settle();

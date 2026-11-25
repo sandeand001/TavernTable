@@ -58,6 +58,17 @@ describe('Available token radial actions', () => {
     ).toEqual(['Actions', 'Character Sheet', 'Drop', 'Emotes', 'Lower', 'Raise']);
   });
 
+  test('a flyer with hidden support reports that ground height is unavailable', () => {
+    menu.show({
+      token: { id: 'token-1', name: 'Mannequin 1' },
+      screenX: 400,
+      screenY: 300,
+      getFlightStatus: () => ({ flying: true, heightFeet: null, speed: 60, remaining: 55 }),
+    });
+    expect(menu.root.textContent).toContain('Ground height unavailable');
+    expect(menu.root.textContent).toContain('Fly 60 ft | 55 ft remaining');
+  });
+
   test.each(['raise', 'lower'])(
     '%s exposes exactly 5, 10, 15 and 20 feet with unaffordable choices disabled',
     (kind) => {

@@ -3,6 +3,7 @@ import { CHARACTER_DEFINITIONS, getCharacterDefinition } from '../../config/Char
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { reconcileContent } from '../characters/reconcileContent.js';
+import { interiorConnectionLabel } from '../campaigns/InteriorConnectionLabels.js';
 
 function setOptions(select, rows, value) {
   const signature = JSON.stringify(rows);
@@ -82,7 +83,8 @@ export default class PlayerControls {
       <output aria-label="Current location"></output>
       <label>Area<select aria-label="Location area"></select></label>
       <p data-player-observer-notice></p>
-      <p data-player-passage-notice hidden>Gold circles mark passages. Select your creature and click one to travel.</p>
+      <p data-player-passage-notice hidden>Use a doorway, stair or other access point, or the controls below, to travel with your active character.</p>
+      <p data-player-sight-notice hidden>Zoom out to view authorized connected areas.</p>
       <div aria-label="Cavern passages" data-player-passages></div>
       <div aria-label="Nearby doors" data-player-doors></div>
       <div class="player-session-actions">
@@ -243,6 +245,8 @@ export default class PlayerControls {
       !state.observerTokenId ||
       !this.gameManager?.campaignWorld?.getLogicalPassages?.(this.gameManager.campaignMapId)
         ?.length;
+    this.root.querySelector('[data-player-sight-notice]').hidden =
+      !state.observerTokenId || !(state.publicScene?.glimpses?.length > 0);
     this.updateRoster();
     this.status.textContent = this.commandPending
       ? 'Waiting for the host command and its visual checkpoint...'
@@ -264,10 +268,10 @@ export default class PlayerControls {
       !this.state?.observerTokenId ||
       !this.onPassage;
     const markup = passages
-      .map(
-        (passage) =>
-          `<button type="button" data-player-passage="${escape(passage.id)}" ${disabled ? 'disabled' : ''}>Use ${escape(passage.side)} passage</button>`
-      )
+      .map((passage) => {
+        const label = interiorConnectionLabel(passage);
+        return `<button type="button" data-player-passage="${escape(passage.id)}" ${disabled ? 'disabled' : ''}>${escape(label)}</button>`;
+      })
       .join('');
     reconcileContent(
       this.passages,
@@ -368,6 +372,8 @@ export default class PlayerControls {
     this.area.disabled = true;
     this.root.querySelector('[data-player-observer-notice]').textContent =
       'Character viewpoints are unavailable until you reconnect.';
+    this.root.querySelector('[data-player-passage-notice]').hidden = true;
+    this.root.querySelector('[data-player-sight-notice]').hidden = true;
     this.updateDiceControls();
     this.updateRoster();
     this.doors.replaceChildren();

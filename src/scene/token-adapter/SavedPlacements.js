@@ -37,12 +37,18 @@ const NUMBER_KEYS = [
 
 export class SceneNotReadyError extends Error {}
 
-export function campaignLandingForSupport(world, token, support) {
-  if (!world || !support || support.mapId === token.mapId) return null;
+export function campaignLandingForSupport(
+  world,
+  token,
+  support,
+  { includeCurrentMap = false } = {}
+) {
+  if (!world || !support || (!includeCurrentMap && support.mapId === token.mapId)) return null;
   const map = world.getMap(support.mapId),
     source = world.getMap(token.mapId);
   return {
     mapId: support.mapId,
+    ...(support.shaftColumns ? { shaftColumns: support.shaftColumns } : {}),
     placement: {
       gridX: Math.floor(support.world.x / map.grid.tileWorldSize),
       gridY: Math.floor(support.world.z / map.grid.tileWorldSize),
@@ -202,10 +208,15 @@ function currentPlacement(adapter, token) {
     : gm.terrainEngine?.geometry;
   if (!token.flightActive && !motion?.holding && geometry?.hasVolumes) {
     const scale = 5 / (sourceMap?.grid.tileWorldSize ?? gm.spatial.tileWorldSize);
-    const support = geometry.findSupport(world.x * scale, world.z * scale, {
-      belowFeet: world.y * scale + 1e-5,
-      clearanceFeet: 5,
-    });
+    const support = gm.campaignWorld
+      ? gm.campaignWorld.findLocalSupport(token.mapId, world, {
+          ...(sourceMap ? {} : { geometry }),
+          clearanceFeet: 5,
+        })
+      : geometry.findSupport(world.x * scale, world.z * scale, {
+          belowFeet: world.y * scale + 1e-5,
+          clearanceFeet: 5,
+        });
     if (!support || Math.abs(support.heightFeet - world.y * scale) > 1e-4) {
       throw new SceneNotReadyError('Waiting for the creature to reach a supported floor');
     }
@@ -249,6 +260,7 @@ function checkpointCost(adapter, token, placement) {
 }
 
 function recordStablePlacement(token) {
+  if (token?.presentationOnly === true) return false;
   const state = this._movementStates.get(token);
   if (
     this._isManualMotionInProgress(token) ||
@@ -654,7 +666,10 @@ function getStablePlacement(token) {
         throw new SceneNotReadyError('Waiting for safe wall support on the creature grid');
     } else if (placement.pose.kind === 'flight') {
       const ground = flightGround(this, token, placement.pose.world);
-      if (!Number.isFinite(ground) || placement.pose.world.y <= ground + 1e-7)
+      if (
+        !(ground === null && gm.publicPlayerPresentation) &&
+        (!Number.isFinite(ground) || placement.pose.world.y <= ground + 1e-7)
+      )
         throw new SceneNotReadyError('Waiting for clear air above physical campaign support');
     } else {
       const support = gm.campaignWorld.findLocalSupport(token.mapId, placement.pose.world, {
@@ -695,6 +710,8 @@ function getStablePlacement(token) {
   } else if (saved.placement.pose.kind === 'flight') {
     const placement = saved.placement;
     const ground = flightGround(this, token, placement.pose.world);
+    // The host validates flight even when the supporting map is private to the player.
+    if (ground === null && gm.publicPlayerPresentation) return clone(placement);
     if (!Number.isFinite(ground)) {
       throw new SceneNotReadyError('Waiting for clear air above a valid floor');
     }
@@ -706,11 +723,17 @@ function getStablePlacement(token) {
     const scale = 5 / this.gameManager.spatial.tileWorldSize;
     const geometry = this.gameManager.terrainEngine?.geometry;
     const support = geometry?.hasVolumes
-      ? geometry.findSupport(placement.pose.world.x * scale, placement.pose.world.z * scale, {
-          belowFeet: placement.pose.world.y * scale + 1e-5,
-          surfaceId: placement.pose.surfaceId ?? null,
-          clearanceFeet: 5,
-        })
+      ? gm.campaignWorld
+        ? gm.campaignWorld.findLocalSupport(token.mapId, placement.pose.world, {
+            geometry,
+            surfaceId: placement.pose.surfaceId ?? null,
+            clearanceFeet: 5,
+          })
+        : geometry.findSupport(placement.pose.world.x * scale, placement.pose.world.z * scale, {
+            belowFeet: placement.pose.world.y * scale + 1e-5,
+            surfaceId: placement.pose.surfaceId ?? null,
+            clearanceFeet: 5,
+          })
       : null;
     const height = geometry?.hasVolumes
       ? support?.heightFeet / scale

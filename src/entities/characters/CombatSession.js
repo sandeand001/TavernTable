@@ -536,7 +536,15 @@ export default class CombatSession {
       const state = this._state(ticket.token);
       const before = this._actionSnapshot(state);
       const sequence = globalThis.crypto.randomUUID();
-      const plannedEffect = actionTargetingEffect(this, ticket.token, action, selected, sequence);
+      const placement = this.targeting?.effectPlacement?.() ?? null;
+      const plannedEffect = actionTargetingEffect(
+        this,
+        ticket.token,
+        action,
+        selected,
+        sequence,
+        placement
+      );
       const replacesConcentration = action.kind === 'spell' && action.spellConcentration;
       const replaces = (effect) =>
         (replacesConcentration &&
@@ -612,9 +620,20 @@ export default class CombatSession {
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {
             if (effect.id !== action.spellEffectId) return effect;
+            const destination = placement
+              ? { locationId: placement.locationId, mapId: placement.mapId }
+              : {};
             return effect.kind === 'point'
-              ? { ...effect, origin: JSON.parse(JSON.stringify(selected.origin)) }
-              : { ...effect, area: JSON.parse(JSON.stringify(selected.area)) };
+              ? {
+                  ...effect,
+                  ...destination,
+                  origin: JSON.parse(JSON.stringify(placement?.origin ?? selected.origin)),
+                }
+              : {
+                  ...effect,
+                  ...destination,
+                  area: JSON.parse(JSON.stringify(placement?.area ?? selected.area)),
+                };
           });
         } else if (plannedEffect) session.effects = [...session.effects, plannedEffect];
         if (!session.histories.has(character.id)) session.histories.set(character.id, []);

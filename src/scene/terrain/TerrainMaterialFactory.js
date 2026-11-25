@@ -65,20 +65,40 @@ export function getTerrainMaterialStyle(span, floorAppearance, biomeKey) {
   return CONSTRUCTION_MATERIALS[style];
 }
 
+export function getNaturalCavernColor(x, z, height, span, biomeKey, cavernStyle) {
+  const shapedWall =
+    span.source === 'generated' &&
+    span.materialRole === 'rock' &&
+    typeof span.id === 'string' &&
+    span.id.endsWith(':shape:wall');
+  if (
+    !cavernStyle ||
+    !CAVERN_BIOME_KEYS.includes(biomeKey) ||
+    (span.id !== 'terrain' && !shapedWall)
+  )
+    return null;
+  return getCavernSurfaceColor(x, z, height, {
+    materialColor: shapedWall
+      ? (span.materialColor ?? cavernRockColor(biomeKey))
+      : cavernRockColor(biomeKey),
+  });
+}
+
 export function getMapTerrainAppearance(world, map) {
   const floor = getBuildingFloorAppearance(world, map.id);
   const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
   return {
     getStyle: (_x, _z, _y, span) => getTerrainMaterialStyle(span, floor, map.terrain.biome),
     getColor: (x, z, height, span) => {
-      if (
-        (map.terrain.cavern?.version >= 2 || map.terrain.renderStyle === 'cavern') &&
-        span.id === 'terrain' &&
-        CAVERN_BIOME_KEYS.includes(map.terrain.biome)
-      )
-        return getCavernSurfaceColor(x, z, height, {
-          materialColor: cavernRockColor(map.terrain.biome),
-        });
+      const natural = getNaturalCavernColor(
+        x,
+        z,
+        height,
+        span,
+        map.terrain.biome,
+        map.terrain.cavern?.version >= 2 || map.terrain.renderStyle === 'cavern'
+      );
+      if (natural !== null) return natural;
       return span.materialColor !== undefined
         ? getTerrainLayerColor(
             span.layerId,

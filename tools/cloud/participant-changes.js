@@ -280,6 +280,10 @@ class ParticipantChanges {
         group.frame?.head.generation ?? 0
       );
       let next;
+      const previousObserverMapId =
+        viewer.previous?.state?.publicScene?.actors.find(
+          (actor) => actor.id === viewer.command.observerTokenId && actor.owned
+        )?.mapId ?? null;
       try {
         if (viewer.scope.seatId === null && !viewer.ownerWorld) {
           const owner = await this.store._ownerLiveHead(
@@ -317,7 +321,8 @@ class ParticipantChanges {
                 assetKey: viewer.previous?.state.publicScene.assetKey ?? null,
               },
               viewer.scope,
-              (head) => this._load(group, head, knownGeneration)
+              (head) => this._load(group, head, knownGeneration),
+              { previousObserverMapId }
             );
         if (viewer.previous && next.generation < viewer.previous.generation)
           throw new CloudError(
@@ -451,6 +456,16 @@ class ParticipantChanges {
         event = { kind: 'delta', delta };
       }
       if (viewer.closed || group.closed) return;
+      const nextObserver = next.state.publicScene.actors.find(
+        (actor) => actor.id === viewer.command.observerTokenId && actor.owned
+      );
+      if (
+        previousObserverMapId !== null &&
+        nextObserver &&
+        nextObserver.mapId !== previousObserverMapId &&
+        viewer.command.placementGrantId === undefined
+      )
+        viewer.command.mapId = next.state.publicScene.presentation.mapId;
       viewer.previous = next;
       if (next.state.publicScene.assets) viewer.cachedAssets = next.state.publicScene.assets;
       if (next.state.publicScene.assetKey === null) viewer.cachedAssets = null;

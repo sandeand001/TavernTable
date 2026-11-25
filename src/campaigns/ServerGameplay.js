@@ -38,6 +38,10 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import {
+  logicalPassageLandingOccupied,
+  requiresLogicalLandingClearance,
+} from './CampaignLogicalPassageTravel.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -167,7 +171,13 @@ export function playerGameplayState(
           library,
           actor,
           ownedIds,
-          visibleIds: observerSight?.tokenId === actor.id ? observerSight.tokenIds : undefined,
+          visibleIds: observerSight?.tokenIds,
+          connectedActors: observerSight
+            ? observerSight.tokenId === actor.id
+              ? observerSight.connectedActors
+              : []
+            : undefined,
+          connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
         const movement = playerMovementBudget(runtime.combat, actor);
@@ -213,6 +223,14 @@ export function playerGameplayState(
               mapId: actor.mapId,
             })
           : null;
+        const clearLanding =
+          landing &&
+          (!requiresLogicalLandingClearance(landing) ||
+            !logicalPassageLandingOccupied(
+              runtime.world,
+              landing,
+              runtime.actors.filter((entry) => entry !== actor)
+            ));
         const supportedPose = saved.pose.kind === 'ground' || (flying && flight.allowed);
         const canMove =
           permittedTurn &&
@@ -220,6 +238,7 @@ export function playerGameplayState(
           !status.downed &&
           movement.remaining > 0 &&
           supportedPose;
+        const canTraverse = permittedTurn && !status.busy && !status.downed && supportedPose;
         const moveCode = canMove
           ? 'allowed'
           : !permittedTurn
@@ -275,18 +294,18 @@ export function playerGameplayState(
             'flight.lower': { ...elevationAvailability },
             'flight.drop': {
               visible: flying,
-              allowed: flying && !!landing,
+              allowed: flying && !!clearLanding,
               code:
-                flying && landing
+                flying && clearLanding
                   ? 'allowed'
                   : flying
                     ? 'landing-unavailable'
                     : 'flight-unavailable',
               reason:
-                flying && landing
+                flying && clearLanding
                   ? null
                   : flying
-                    ? 'There is no supported landing below'
+                    ? 'There is no clear landing below'
                     : 'Only an airborne creature can drop',
               costFeet: 0,
             },
@@ -310,11 +329,9 @@ export function playerGameplayState(
                       : 'No movement is available',
             },
             traverse: {
-              allowed: canMove,
-              code: moveCode,
-              reason: canMove
-                ? null
-                : 'Choose a supported actor pose with available movement on an eligible turn',
+              allowed: canTraverse,
+              code: canTraverse ? 'allowed' : moveCode,
+              reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
               allowed: status.isTurn && !status.busy,
@@ -346,7 +363,9 @@ export function playerGameplayState(
             attacksAvailable: status.attacksAvailable,
             bonusAttacksRemaining: status.bonusAttacksRemaining,
           },
-          availableActions: copy(availableActions),
+          availableActions: copy(
+            availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
+          ),
           canUndo: status.canUndo,
           movement: {
             spentFeet: movement.spent,
@@ -387,6 +406,11 @@ export async function movePlayerActor(
     throw gameplayError('Choose a valid destination on this actor map', 'invalid-destination');
   if (groundBatch && (runtime.combat.active || saved.pose.kind !== 'ground'))
     throw gameplayError('This route requires a separate world command', 'ground-batch-unavailable');
+  if (saved.pose.kind === 'flight' && target.surface !== undefined)
+    throw gameplayError(
+      'Choose a flying elevation rather than a ground surface',
+      'invalid-destination'
+    );
   if (saved.pose.kind === 'flight')
     return moveFlyingActor(scene, library, runtime, actor, target, { closest });
   if (target.elevationFeet !== undefined)
@@ -396,6 +420,14 @@ export async function movePlayerActor(
     );
   if (saved.pose.kind !== 'ground')
     throw gameplayError('This movement pose is not supported yet', 'unsupported-movement');
+  const selectedSurface = target.surface;
+  if (
+    selectedSurface &&
+    (typeof selectedSurface.id !== 'string' ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(selectedSurface[axis])) ||
+      closest)
+  )
+    throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   const map = runtime.world.getMap(actor.mapId);
   const occupied = [];
   const unit = map.grid.tileWorldSize / 5;
@@ -450,6 +482,31 @@ export async function movePlayerActor(
           other.heightFeet + 5 > height + 1e-7
       ),
   });
+  if (selectedSurface) {
+    const { x, y, z, id } = selectedSurface;
+    if (
+      target.gridX < 0 ||
+      target.gridY < 0 ||
+      target.gridX >= map.grid.cols ||
+      target.gridY >= map.grid.rows ||
+      x < 0 ||
+      x >= map.grid.cols * 5 ||
+      z < 0 ||
+      z >= map.grid.rows * 5 ||
+      x < target.gridX * 5 - 1e-6 ||
+      x > (target.gridX + 1) * 5 + 1e-6 ||
+      z < target.gridY * 5 - 1e-6 ||
+      z > (target.gridY + 1) * 5 + 1e-6
+    )
+      throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
+    const support = range.geometry.findSupport(x, z, {
+      belowFeet: y + 1e-5,
+      clearanceFeet: 5,
+      surfaceId: id,
+    });
+    if (!support || Math.abs(support.heightFeet - y) > 1e-4)
+      throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
+  }
   const goal = closest
     ? closestMovementCandidate(
         [...range.tiles.values()].map((cell) => ({
@@ -477,10 +534,17 @@ export async function movePlayerActor(
           surfaceId: goal.surfaceId,
           heightFeet: goal.heightFeet,
         }
-      : {}
+      : selectedSurface
+        ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
+        : {}
   );
   if (!route?.length)
     throw gameplayError('That destination is blocked or beyond your movement', 'unreachable');
+  if (
+    selectedSurface &&
+    Math.abs(route.at(-1).heightFeet - selectedSurface.y) > MAX_STEP_HEIGHT_FEET + 1e-5
+  )
+    throw gameplayError('That supported floor is blocked or beyond your movement', 'unreachable');
   let height = actor.world.y / unit;
   let last = route.at(-1);
   let distanceFeet = 0;
@@ -956,9 +1020,6 @@ export function validatePlayerArrival(scene, library, characterId, destination) 
 
 export function playerDoorState(scene, library, ownedIds, command) {
   const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
-  const door = world.getConnections().find((entry) => entry.id === command.doorId);
-  if (!door || door.kind !== 'door')
-    throw gameplayError('The requested door is not available', 'door-unavailable', 403);
   const visibility = playerCreatureVisibility({
     world,
     creatures: scene.creatures,
@@ -966,6 +1027,14 @@ export function playerDoorState(scene, library, ownedIds, command) {
     publishedIds: world.listMaps().map(({ id }) => id),
     observerTokenId: command.observerTokenId,
   });
+  const door =
+    world.getConnections().find((entry) => entry.id === command.doorId) ||
+    (visibility.observer &&
+      world
+        .getLogicalPassages(visibility.observer.mapId)
+        .find((entry) => entry.id === command.doorId));
+  if (!door || !['door', 'trap-door'].includes(door.kind))
+    throw gameplayError('The requested door is not available', 'door-unavailable', 403);
   if (
     !visibility.observer ||
     !nearbyDoors(
@@ -1194,7 +1263,16 @@ export async function executePlayerCommand(
       throw gameplayError('Only an airborne creature can drop', 'flight-unavailable');
     const from = runtime.world.getCampaignPosition(actor.id);
     const landing = runtime.world.findSupportBelow(from, { mapId: actor.mapId });
-    if (!landing) throw gameplayError('There is no supported landing below', 'landing-unavailable');
+    if (
+      !landing ||
+      (requiresLogicalLandingClearance(landing) &&
+        logicalPassageLandingOccupied(
+          runtime.world,
+          landing,
+          runtime.actors.filter((entry) => entry !== actor)
+        ))
+    )
+      throw gameplayError('There is no clear landing below', 'landing-unavailable');
     const distanceFeet = Math.max(0, from.y - landing.positionFeet.y);
     const fall = await applyPlayerFall(
       runtime,
@@ -1277,15 +1355,26 @@ export async function executePlayerCommand(
     const unit = map.grid.tileWorldSize / 5;
     const costFeet = takeoff ? FLIGHT_TAKEOFF_FEET : command.payload.feet;
     const position = { ...actor.world, y: actor.world.y + (lower ? -costFeet : costFeet) * unit };
-    const support = lower
-      ? runtime.world.findSupportBelow(runtime.world.toCampaignPosition(actor.mapId, actor.world), {
+    const fromFeet = runtime.world.toCampaignPosition(actor.mapId, actor.world);
+    const targetFeet = runtime.world.toCampaignPosition(actor.mapId, position);
+    const support = !takeoff
+      ? runtime.world.findSupportBelow(fromFeet.y >= targetFeet.y ? fromFeet : targetFeet, {
           mapId: actor.mapId,
         })
       : null;
-    const targetFeet = runtime.world.toCampaignPosition(actor.mapId, position);
-    if (support && targetFeet.y < support.positionFeet.y - 1e-6)
+    if (lower && support && targetFeet.y < support.positionFeet.y - 1e-6)
       throw gameplayError('That descent would go below the supported floor', 'flight-blocked');
-    const landed = support && Math.abs(targetFeet.y - support.positionFeet.y) <= 1e-6;
+    const landed = lower && support && Math.abs(targetFeet.y - support.positionFeet.y) <= 1e-6;
+    if (
+      (support?.sourcePositionFeet || (landed && requiresLogicalLandingClearance(support))) &&
+      logicalPassageLandingOccupied(
+        runtime.world,
+        support,
+        runtime.actors.filter((entry) => entry !== actor),
+        Math.min(fromFeet.y, targetFeet.y)
+      )
+    )
+      throw gameplayError('There is no clear shaft path or landing', 'landing-unavailable');
     const body = runtime.world.toCampaignBounds(actor.mapId, {
       min: {
         x: actor.world.x - 0.5 * unit,

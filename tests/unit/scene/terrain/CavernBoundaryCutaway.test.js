@@ -2,12 +2,79 @@ import * as three from 'three';
 import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { TerrainVolumeMeshBuilder } from '../../../../src/scene/terrain/TerrainVolumeMeshBuilder.js';
-import { BoundaryWallCutaway } from '../../../../src/scene/terrain/BoundaryWallCutaway.js';
+import {
+  BoundaryWallCutaway,
+  dungeonBoundaryWalls,
+} from '../../../../src/scene/terrain/BoundaryWallCutaway.js';
+import { createPlannedCavernInterior } from '../../../../src/terrain/generation/CavernInteriors.js';
 
 const cols = 9;
 const rows = 9;
 const floor = -8;
 const elevationUnit = 0.3;
+
+test('a narrow planned cavern cuts away its rock boundary without closing the entrance', () => {
+  const generated = createPlannedCavernInterior({
+    biomeKey: 'cavern',
+    seed: 42,
+    cols: 3,
+    rows: 4,
+    openings: [{ side: 'west', offsetFeet: 5 }],
+    landings: [],
+    recipeVersion: 9,
+    feetPerLevel: 1.5,
+  });
+  const reference = new TerrainGeometry({
+    widthFeet: 15,
+    depthFeet: 20,
+    getTerrainHeightFeet: () => -12,
+  });
+  reference.load(generated.geometry);
+  const boundary = dungeonBoundaryWalls({
+    geometry: reference,
+    cols: 3,
+    rows: 4,
+    tileWorldSize: 1,
+    plannedInterior: true,
+  });
+  const cutaway = new BoundaryWallCutaway({
+    cols: 3,
+    rows: 4,
+    getHeight: () => -8,
+    tileWorldSize: 1,
+    elevationUnit,
+    three,
+    boundary,
+  });
+  const geometry = new TerrainVolumeMeshBuilder().build({
+    geometry: reference,
+    three,
+    worldUnitsPerFoot: 0.2,
+    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
+    getDungeonLintelBounds: boundary.lintelBoundsFor,
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(geometry, material);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  camera.position.set(1.5, 25, 2);
+  camera.lookAt(1.5, -2.4, 2);
+  camera.updateProjectionMatrix();
+  cutaway.attach(mesh);
+  const overhead = (z) =>
+    new three.Raycaster(new three.Vector3(0.1, 25, z), new three.Vector3(0, -1, 0)).intersectObject(
+      mesh
+    )[0].point.y;
+  try {
+    expect(overhead(1.5)).toBeCloseTo(-0.4);
+    cutaway.update(camera);
+    expect(overhead(1.5)).toBeCloseTo(-2.4);
+    expect(overhead(2.5)).toBeCloseTo(-0.4);
+    expect(reference.save()).toEqual(generated.geometry);
+  } finally {
+    geometry.dispose();
+    material.dispose();
+  }
+});
 
 function fixture({
   interior = false,

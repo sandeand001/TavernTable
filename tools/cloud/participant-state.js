@@ -37,13 +37,14 @@ function reuseParticipantGeometry(state, previous) {
     });
 }
 
-function projectionSource(state, catalog, campaign) {
+function projectionSource(state, catalog, campaign, sceneryModels = null) {
   const fingerprint = stableStringify(state);
   const cached = sources.get(state);
   if (
     cached?.fingerprint === fingerprint &&
     cached.catalog === catalog &&
-    cached.ruleset === campaign.ruleset
+    cached.ruleset === campaign.ruleset &&
+    cached.sceneryModels === sceneryModels
   )
     return cached;
   const library = new CampaignCharacters({ ...state, catalog });
@@ -73,7 +74,13 @@ function projectionSource(state, catalog, campaign) {
     scene,
     world,
     graphics,
-    published: new PublishedMaps(path.resolve(__dirname, '..', '..'), world, graphics),
+    sceneryModels,
+    published: new PublishedMaps(
+      path.resolve(__dirname, '..', '..'),
+      world,
+      graphics,
+      sceneryModels
+    ),
     views: new Map(),
   };
   predecessors.delete(state);
@@ -101,8 +108,14 @@ async function projectParticipantState({
   undo,
   placementGrants = [],
   visitedRoomIds = [],
+  sceneryModels = null,
 }) {
-  const { library, scene, world, published, views } = projectionSource(state, catalog, campaign);
+  const { library, scene, world, published, views } = projectionSource(
+    state,
+    catalog,
+    campaign,
+    sceneryModels
+  );
   const known = new Set(library.list().map((character) => character.id));
   if (characterIds.some((id) => !known.has(id)))
     throw new CloudError(
@@ -161,7 +174,20 @@ async function projectParticipantState({
       if (views.get(viewKey) === pendingView) views.delete(viewKey);
     });
   }
-  const view = await pendingView;
+  let view;
+  try {
+    view = await pendingView;
+  } catch (error) {
+    if (error?.code === 'interior-sight-too-complex')
+      throw new CloudError(error.status, error.code, error.message);
+    if (error?.status === 403)
+      throw new CloudError(
+        403,
+        'participant-view-forbidden',
+        'This area is not available to the active character'
+      );
+    throw error;
+  }
   const render = arrival
     ? {
         version: 1,
@@ -210,7 +236,11 @@ async function projectParticipantState({
     world: world ?? undefined,
     observerSight: {
       tokenId: view.observerTokenId,
-      tokenIds: new Set(actors.map((actor) => actor.id)),
+      tokenIds: new Set([
+        ...actors.map((actor) => actor.id),
+        ...(view.publicScene.glimpses || []).flatMap(({ actors }) => actors.map(({ id }) => id)),
+      ]),
+      connectedActors: (view.publicScene.glimpses || []).flatMap(({ actors }) => actors),
     },
   });
   gameplay.ownedTokens = gameplay.ownedTokens.filter((actor) => visible.has(actor.tokenId));
@@ -276,6 +306,7 @@ function participantDelta(previous, current, { cachedAssets = null, movementBatc
     previous.viewKey === current.viewKey &&
     previous.state.publicScene.assetKey === current.state.publicScene.assetKey &&
     same(previous.state.publicScene.presentation, current.state.publicScene.presentation) &&
+    same(previous.state.publicScene.glimpses ?? [], current.state.publicScene.glimpses ?? []) &&
     same(previous.state.characterIds, current.state.characterIds) &&
     same(previous.state.maps, current.state.maps) &&
     same(previous.state.location, current.state.location) &&

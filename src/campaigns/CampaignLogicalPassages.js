@@ -1,5 +1,11 @@
-import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
+import {
+  addBlankLocationMap,
+  ensureCampaignLocations,
+  mapLocationId,
+} from './CampaignLocations.js';
 import { CAVERN_SIDES, oppositeCavernSide } from '../terrain/generation/CavernInteriors.js';
+import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
+import { interiorWallSlotSuffix, validInteriorWallCoordinate } from './InteriorAreaShape.js';
 
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
@@ -7,6 +13,19 @@ const record = (value) => value !== null && typeof value === 'object' && !Array.
 const only = (value, keys) =>
   record(value) && Object.keys(value).every((key) => keys.includes(key));
 const copy = (value) => JSON.parse(JSON.stringify(value));
+
+export function portalPassageId(id, index) {
+  return `${id}:portal:${index}`;
+}
+
+export function portalPassageEntries(passage) {
+  if (passage.kind !== 'portal') return [];
+  return [0, ...(passage.bidirectional ? [1] : [])].map((index) => ({
+    ...passage,
+    id: portalPassageId(passage.id, index),
+    ends: index === 0 ? passage.ends : [passage.ends[1], passage.ends[0]],
+  }));
+}
 
 export function validateLogicalPassages(passages, maps, connections = []) {
   if (passages === undefined) return;
@@ -16,7 +35,13 @@ export function validateLogicalPassages(passages, maps, connections = []) {
   if (!Array.isArray(passages) || passages.length > 2000) invalid();
   const byId = new Map(maps.map((map) => [map.id, map]));
   const ids = new Set((connections || []).map((connection) => connection.id));
-  const used = new Set();
+  const wholeSides = new Set();
+  const usedSlots = new Map();
+  const usedSides = new Set();
+  const addSlot = (side, offset) => {
+    if (!usedSlots.has(side)) usedSlots.set(side, new Set());
+    usedSlots.get(side).add(offset);
+  };
   for (const connection of connections || []) {
     if (!connection.cavern) continue;
     for (const end of connection.ends) {
@@ -24,32 +49,113 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         connection.cavern.parentMapId === end.mapId
           ? connection.cavern.side
           : oppositeCavernSide(connection.cavern.side);
-      used.add(`${end.mapId}:${side}`);
+      const axis = ['north', 'south'].includes(side) ? 'x' : 'z';
+      const key = `${end.mapId}:${side}`;
+      usedSides.add(key);
+      addSlot(key, Math.floor(end.positionFeet[axis] / 5) * 5);
     }
   }
   for (const passage of passages) {
+    const vertical = passage?.version === 3;
+    const portal = passage?.version === 4;
+    const door = ['door', 'trap-door'].includes(passage?.kind);
     if (
-      !only(passage, ['version', 'id', 'kind', 'ends']) ||
-      passage.version !== 1 ||
+      !only(
+        passage,
+        portal
+          ? ['version', 'id', 'kind', 'ends', 'bidirectional']
+          : door
+            ? ['version', 'id', 'kind', 'ends', 'open', 'locked']
+            : ['version', 'id', 'kind', 'ends']
+      ) ||
+      ![1, 2, 3, 4].includes(passage.version) ||
       !identifier(passage.id) ||
       ids.has(passage.id) ||
-      !['chamber', 'outside'].includes(passage.kind) ||
+      !(portal
+        ? passage.kind === 'portal' && typeof passage.bidirectional === 'boolean'
+        : vertical
+          ? INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage.kind)
+          : ['chamber', 'outside', 'door'].includes(passage.kind)) ||
+      (portal &&
+        [0, 1].some((index) => {
+          const alias = portalPassageId(passage.id, index);
+          return !identifier(alias) || ids.has(alias);
+        })) ||
+      (door &&
+        ((passage.kind === 'door' ? passage.version !== 2 : passage.version !== 3) ||
+          typeof passage.open !== 'boolean' ||
+          typeof passage.locked !== 'boolean' ||
+          (passage.open && passage.locked))) ||
       !Array.isArray(passage.ends) ||
       passage.ends.length !== 2 ||
-      passage.ends.some(
-        (end) =>
-          !only(end, ['mapId', 'side']) || !byId.has(end.mapId) || !CAVERN_SIDES.includes(end.side)
-      ) ||
-      passage.ends[0].mapId === passage.ends[1].mapId ||
-      mapLocationId(byId.get(passage.ends[0].mapId)) ===
-        mapLocationId(byId.get(passage.ends[1].mapId))
+      passage.ends.some((end) => {
+        if (!byId.has(end?.mapId)) return true;
+        const map = byId.get(end.mapId);
+        if (vertical || portal)
+          return (
+            !only(end, ['mapId', 'xFeet', 'zFeet']) ||
+            !Number.isSafeInteger(end.xFeet) ||
+            !Number.isSafeInteger(end.zFeet) ||
+            end.xFeet < 0 ||
+            end.zFeet < 0 ||
+            end.xFeet % 5 !== 0 ||
+            end.zFeet % 5 !== 0 ||
+            end.xFeet >= map.grid.cols * 5 ||
+            end.zFeet >= map.grid.rows * 5
+          );
+        return (
+          !only(
+            end,
+            passage.version === 1 ? ['mapId', 'side'] : ['mapId', 'side', 'offsetFeet', 'wallFeet']
+          ) ||
+          !CAVERN_SIDES.includes(end.side) ||
+          !validInteriorWallCoordinate(
+            { widthFeet: map.grid.cols * 5, depthFeet: map.grid.rows * 5 },
+            end
+          ) ||
+          (passage.version === 2 &&
+            (!Number.isSafeInteger(end.offsetFeet) ||
+              end.offsetFeet < 0 ||
+              end.offsetFeet % 5 !== 0 ||
+              end.offsetFeet >=
+                5 * (['north', 'south'].includes(end.side) ? map.grid.cols : map.grid.rows)))
+        );
+      }) ||
+      (portal
+        ? passage.ends[0].mapId === passage.ends[1].mapId &&
+          passage.ends[0].xFeet === passage.ends[1].xFeet &&
+          passage.ends[0].zFeet === passage.ends[1].zFeet
+        : passage.ends[0].mapId === passage.ends[1].mapId ||
+          mapLocationId(byId.get(passage.ends[0].mapId)) ===
+            mapLocationId(byId.get(passage.ends[1].mapId))) ||
+      (passage.version === 2 &&
+        oppositeCavernSide(passage.ends[0].side) !== passage.ends[1].side) ||
+      (vertical &&
+        byId.get(passage.ends[0].mapId).originFeet.y ===
+          byId.get(passage.ends[1].mapId).originFeet.y)
     )
       invalid();
     ids.add(passage.id);
+    if (portal) for (const index of [0, 1]) ids.add(portalPassageId(passage.id, index));
+    if (vertical || portal) continue;
     for (const end of passage.ends) {
       const key = `${end.mapId}:${end.side}`;
-      if (used.has(key)) invalid();
-      used.add(key);
+      if (wholeSides.has(key)) invalid();
+      if (passage.version === 1) {
+        if (usedSides.has(key)) invalid();
+        wholeSides.add(key);
+      } else {
+        const map = byId.get(end.mapId);
+        const slot =
+          key +
+          interiorWallSlotSuffix(
+            { widthFeet: map.grid.cols * 5, depthFeet: map.grid.rows * 5 },
+            end
+          );
+        if (usedSlots.get(slot)?.has(end.offsetFeet)) invalid();
+        usedSides.add(key);
+        addSlot(slot, end.offsetFeet);
+      }
     }
   }
 }
@@ -59,7 +165,9 @@ export function connectedCavernMapIds(scene, mapId) {
     throw new Error('The cavern map is no longer available');
   const pairs = [
     ...(scene.connections || []).filter((connection) => connection.cavern),
-    ...(scene.logicalPassages || []).filter((passage) => passage.kind === 'chamber'),
+    ...(scene.logicalPassages || []).filter((passage) =>
+      ['chamber', 'door', ...INTERIOR_VERTICAL_CONNECTION_KINDS].includes(passage.kind)
+    ),
   ].map((connection) => connection.ends.map((end) => end.mapId));
   const visited = new Set([mapId]);
   const pending = [mapId];
@@ -86,7 +194,7 @@ export function occupiedCavernSides(scene, mapId) {
   }
   for (const passage of scene.logicalPassages || []) {
     const end = passage.ends.find((entry) => entry.mapId === mapId);
-    if (end) sides.add(end.side);
+    if (end?.side) sides.add(end.side);
   }
   return sides;
 }
@@ -103,41 +211,6 @@ export function cavernNetworkDefaults(scene, mapId) {
     outsideSides: outside.map((passage) => passage.ends.find((end) => end.mapId === mapId).side),
     outsideMode: outside.length > 1 && destinations.size === 1 ? 'shared' : 'separate',
   };
-}
-
-function ensureLocations(scene) {
-  if (scene.locations) return;
-  scene.locations = [{ id: DEFAULT_LOCATION_ID, name: 'Main location' }];
-  for (const map of scene.maps) map.locationId = DEFAULT_LOCATION_ID;
-  for (const effect of scene.combat.effects || [])
-    if (effect.locationId === undefined) effect.locationId = DEFAULT_LOCATION_ID;
-}
-
-function addBlankMap(scene, source, label) {
-  const locationId = `location:${crypto.randomUUID()}`;
-  const id = `map:${crypto.randomUUID()}`;
-  scene.locations.push({ id: locationId, name: label });
-  scene.maps.push({
-    id,
-    locationId,
-    name: label,
-    originFeet: { x: 0, y: 0, z: 0 },
-    quarterTurns: 0,
-    base: 'ground',
-    grid: { ...source.grid },
-    terrain: {
-      heights: Array.from({ length: source.grid.rows }, () => Array(source.grid.cols).fill(0)),
-      biome: null,
-      seed: source.terrain.seed,
-      elevationScale: source.terrain.elevationScale,
-      worldElevationUnit: source.terrain.worldElevationUnit,
-      treeDensity: 0,
-      richShading: {},
-      placeables: [],
-      sightBounds: [],
-    },
-  });
-  return id;
 }
 
 export function addLogicalCavernArea(
@@ -158,6 +231,8 @@ export function addLogicalCavernArea(
   const source = scene.maps.find((map) => map.id === mapId);
   if (!source?.terrain.cavern || source.building || !source.terrain.cavern.exits.includes(side))
     throw new Error('Choose an existing main entrance on a natural cavern map');
+  if (source.terrain.cavern.version >= 8)
+    throw new Error('Edit this planned cavern using its interior layout');
   if (occupiedCavernSides(scene, mapId).has(side))
     throw new Error('This cavern entrance is already connected');
   if (
@@ -169,13 +244,13 @@ export function addLogicalCavernArea(
     throw new Error('Choose an existing outside destination');
   if (outsideMapId === null && (scene.maps.length >= 128 || (scene.locations?.length ?? 1) >= 128))
     throw new Error('The campaign has reached its map limit');
-  ensureLocations(scene);
+  ensureCampaignLocations(scene);
   const label =
     name.trim() ||
     (kind === 'chamber'
       ? `Cavern chamber ${connectedCavernMapIds(scene, mapId).length + 1}`
       : 'Outside area');
-  const target = outsideMapId ?? addBlankMap(scene, source, label);
+  const target = outsideMapId ?? addBlankLocationMap(scene, source, label);
   if (mapLocationId(source) === mapLocationId(scene.maps.find((map) => map.id === target)))
     throw new Error('A logical passage requires a separate destination location');
   const occupied = occupiedCavernSides(scene, target);
@@ -217,6 +292,8 @@ export function createLogicalCavernNetwork(
   const root = scene.maps.find((map) => map.id === mapId);
   if (!root?.terrain.cavern || root.building)
     throw new Error('Generate a natural cavern before creating its chamber network');
+  if (root.terrain.cavern.version >= 8)
+    throw new Error('Edit this planned cavern using its interior layout');
   const connected = connectedCavernMapIds(scene, mapId);
   if (totalChambers < connected.length)
     throw new Error(
@@ -257,14 +334,14 @@ export function createLogicalCavernNetwork(
   if (scene.maps.length + newMaps > 128 || (scene.locations?.length ?? 1) + newMaps > 128)
     throw new Error('The requested chambers and outside areas exceed the campaign map limit');
   if (!newMaps && !newOutsideSides.length) return scene;
-  ensureLocations(scene);
+  ensureCampaignLocations(scene);
   scene.logicalPassages ||= [];
   let sharedOutside = outsideMode === 'shared' ? [...oldTargets][0] : null;
   for (const side of newOutsideSides) {
     const target =
       outsideMode === 'shared'
-        ? (sharedOutside ||= addBlankMap(scene, root, 'Outside area'))
-        : addBlankMap(scene, root, 'Outside area');
+        ? (sharedOutside ||= addBlankLocationMap(scene, root, 'Outside area'))
+        : addBlankLocationMap(scene, root, 'Outside area');
     const targetSide = CAVERN_SIDES.find(
       (candidate) => !occupiedCavernSides(scene, target).has(candidate)
     );
@@ -296,7 +373,7 @@ export function createLogicalCavernNetwork(
       throw new Error(
         'No unused cavern entrance remains; add an entrance before creating chambers'
       );
-    const target = addBlankMap(scene, root, `Cavern chamber ${connected.length + 1}`);
+    const target = addBlankLocationMap(scene, root, `Cavern chamber ${connected.length + 1}`);
     scene.logicalPassages.push({
       version: 1,
       id: `passage:${crypto.randomUUID()}`,

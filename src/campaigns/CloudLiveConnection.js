@@ -153,11 +153,17 @@ export default class CloudLiveConnection {
     if (this.stopped) return;
     this.current = next;
     this.failures = 0;
-    if (this.scope.role === 'member')
+    if (this.scope.role === 'member') {
+      if (
+        this.view.placementGrantId === undefined &&
+        next.state.observerTokenId === this.view.observerTokenId
+      )
+        this.view.mapId = next.state.publicScene.presentation.mapId;
       this.assets =
         next.state.publicScene.assetKey === null
           ? null
           : next.state.publicScene.assets || this.assets;
+    }
     this._status('ready');
     if (!this.settled) {
       this.settled = true;
@@ -281,6 +287,17 @@ export default class CloudLiveConnection {
           if (this.stopped) break;
           if (this.rotating) {
             this._status('reconnecting', 'identity-renewal');
+          } else if (
+            error.code === 'participant-view-forbidden' &&
+            this.scope.role === 'member' &&
+            this.current &&
+            this.view.observerTokenId !== null &&
+            this.view.mapId !== null &&
+            this.view.placementGrantId === undefined
+          ) {
+            this.view.mapId = null;
+            this._status('reconnecting', 'observer-view-changed');
+            retry = true;
           } else if (
             !retryable.has(error.code) &&
             !(error.code === 'invalid-identity' && this.refreshIdentity)

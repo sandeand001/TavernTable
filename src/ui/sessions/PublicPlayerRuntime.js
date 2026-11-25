@@ -4,8 +4,14 @@ import {
   unlinkTokenCharacter,
 } from '../../entities/creatures/TokenMovement.js';
 import PublicPlayerLocation from './PublicPlayerLocation.js';
-import { validatePlayerState, validatePlayerAssets } from '../../campaigns/PlayerPublicProtocol.js';
+import {
+  decodePlayerTerrainBuffer,
+  validatePlayerState,
+  validatePlayerAssets,
+} from '../../campaigns/PlayerPublicProtocol.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
+import { configureConstructionMaterial } from '../../scene/terrain/ConstructionMaterials.js';
+import { PlaceableMeshPool } from '../../scene/terrain/PlaceableMeshPool.js';
 
 export default class PublicPlayerRuntime {
   constructor({ gameManager }) {
@@ -16,6 +22,7 @@ export default class PublicPlayerRuntime {
     this.requestedRevision = -1;
     this.generation = 0;
     this.pending = Promise.resolve();
+    this.logicalActors = new Map();
   }
 
   async update(state, { movement = null, placementGrantId = null, scopedRoutes = false } = {}) {
@@ -280,6 +287,11 @@ export default class PublicPlayerRuntime {
     this.observerId = snapshot.presentation.focusTokenId;
     await gm.token3DAdapter.syncMapProjections();
     if (!current()) return superseded;
+    this._setLogicalGlimpses(snapshot.glimpses || [], map);
+    await this._syncLogicalActors(snapshot.glimpses || [], map, generation);
+    if (!current()) return superseded;
+    await this._syncLogicalScenery(snapshot.glimpses || [], map, generation);
+    if (!current()) return superseded;
     this.revision = state.sceneRevision;
     gm.threeSceneManager.scene.visible = true;
     return {
@@ -354,12 +366,363 @@ export default class PublicPlayerRuntime {
     return this.visibleIds?.has(id) === true;
   }
 
+  _removeLogicalActor(entry) {
+    const mesh = entry.token.__threeMesh;
+    this.gameManager.token3DAdapter.releaseTokenVisual(entry.token);
+    mesh?.removeFromParent();
+  }
+
+  _clearLogicalActors() {
+    for (const entry of this.logicalActors.values()) this._removeLogicalActor(entry);
+    this.logicalActors.clear();
+    this.logicalActorRoot?.removeFromParent();
+    this.logicalActorRoot = null;
+  }
+
+  _clearLogicalScenery() {
+    if (!this.logicalScenery) return;
+    for (const fragment of this.logicalScenery.fragments) fragment.geometry.dispose();
+    this.logicalScenery.pool.dispose();
+    this.logicalScenery.root.removeFromParent();
+    this.logicalScenery = null;
+  }
+
+  async _syncLogicalScenery(glimpses, map, generation) {
+    const entries = glimpses.flatMap((glimpse) => glimpse.scenery || []);
+    const signature = JSON.stringify([map.grid.tileWorldSize, entries]);
+    if (this.logicalScenery?.signature === signature) return;
+    if (!entries.length) {
+      this._clearLogicalScenery();
+      return;
+    }
+    const gm = this.gameManager;
+    if (typeof gm.modelAssetCache?.getModel !== 'function')
+      throw new Error('The authorized connected-room scenery asset provider is unavailable');
+    const three = gm.threeSceneManager.three;
+    const root = new three.Group();
+    root.name = 'AuthorizedLogicalScenery';
+    root.userData.renderOnly = true;
+    const manager = {
+      is3DModeActive: () => true,
+      terrainEngine: { biomeKey: null, biomeSeed: 0 },
+      modelAssetCache: {
+        async getModel(key) {
+          const model = await gm.modelAssetCache.getModel(key);
+          if (model) await gm.modelAssetCache.whenModelReady?.(key);
+          return model;
+        },
+      },
+      getTerrainHeight: () => 0,
+      spatial: {
+        tileWorldSize: map.grid.tileWorldSize,
+        elevationUnit: 1,
+        gridToWorld: () => ({ x: 0, y: 0, z: 0 }),
+      },
+      threeSceneManager: { scene: root, camera: gm.threeSceneManager.camera },
+    };
+    const pool = new PlaceableMeshPool({
+      gameManager: manager,
+      maxCapacity: Math.max(4096, entries.length),
+      publishMetrics: false,
+    });
+    const fragments = [];
+    let installed = false;
+    try {
+      const results = await Promise.allSettled(
+        entries.map(async (entry) => {
+          const handle = await pool.addPlaceable(
+            {
+              type: entry.type,
+              modelKey: entry.modelKey,
+              variantKey: entry.variantKey,
+              placeableId: entry.placeableId,
+              biomeKey: entry.biomeKey,
+              appearanceVariant: entry.appearanceVariant,
+              gridX: 0,
+              gridY: 0,
+              persistedScale: { x: 1, y: 1, z: 1 },
+            },
+            { strict: true }
+          );
+          const matrix = new three.Matrix4().fromArray(entry.matrix);
+          if (entry.mask) {
+            const fragment = await pool.createMaskedProjection(
+              handle,
+              matrix,
+              entry.bounds,
+              entry.mask
+            );
+            fragments.push(fragment);
+            root.add(fragment.root);
+          } else pool.setProjectionMatrix(handle, matrix, entry.bounds);
+        })
+      );
+      const failure = results.find((result) => result.status === 'rejected');
+      if (generation !== this.generation) return;
+      if (failure) throw failure.reason;
+      this._clearLogicalScenery();
+      gm.threeSceneManager.scene.add(root);
+      this.logicalScenery = { root, pool, fragments, signature };
+      installed = true;
+    } finally {
+      if (!installed) {
+        for (const fragment of fragments) fragment.geometry.dispose();
+        pool.dispose();
+        root.removeFromParent();
+      }
+    }
+  }
+
+  async _syncLogicalActors(glimpses, map, generation) {
+    const gm = this.gameManager;
+    const adapter = gm.token3DAdapter;
+    const desired = new Map();
+    for (const [index, glimpse] of glimpses.entries())
+      for (const actor of glimpse.actors)
+        if (
+          (['ground', 'flight'].includes(actor.poseKind) ||
+            (['wall', 'ledge', 'grip'].includes(actor.poseKind) && actor.hold)) &&
+          Number.isFinite(actor.facingAngle) &&
+          typeof actor.prone === 'boolean' &&
+          Number.isFinite(actor.sizeMultiplier) &&
+          !this.visibleIds.has(actor.id)
+        )
+          desired.set(`${index}:${actor.id}:${actor.type}:${actor.sizeMultiplier}`, actor);
+    for (const [key, entry] of this.logicalActors)
+      if (!desired.has(key)) {
+        this._removeLogicalActor(entry);
+        this.logicalActors.delete(key);
+      }
+    if (!desired.size) {
+      this.logicalActorRoot?.removeFromParent();
+      this.logicalActorRoot = null;
+      return;
+    }
+    if (!this.logicalActorRoot) {
+      this.logicalActorRoot = new gm.threeSceneManager.three.Group();
+      this.logicalActorRoot.name = 'AuthorizedLogicalActors';
+      this.logicalActorRoot.userData.renderOnly = true;
+      gm.threeSceneManager.scene.add(this.logicalActorRoot);
+    }
+    const root = this.logicalActorRoot;
+    const pending = [...desired].map(async ([key, actor]) => {
+      const signature = JSON.stringify([
+        map.id,
+        actor.world,
+        actor.facingAngle,
+        actor.poseKind,
+        actor.prone,
+        actor.hold,
+      ]);
+      let entry = this.logicalActors.get(key);
+      if (!entry) {
+        const creature = gm.tokenManager.createCreatureByType(actor.type);
+        if (!creature) throw new Error('A visible connected-room creature model is unavailable');
+        const token = {
+          id: actor.id,
+          name: actor.name,
+          type: actor.type,
+          creature,
+          mapId: map.id,
+          gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
+          gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
+          world: { ...actor.world },
+          facingAngle: actor.facingAngle,
+          movementSettings: { mode: 'walk', type: 'default' },
+          conditions: actor.prone ? ['prone'] : [],
+          publicSizeMultiplier: actor.sizeMultiplier,
+          presentationOnly: true,
+        };
+        entry = { token, signature: null };
+        this.logicalActors.set(key, entry);
+        const mesh = await adapter.onTokenAdded(token, {}, { parent: root });
+        if (!mesh || !token.__threeMesh)
+          throw new Error('A visible connected-room creature model did not load');
+        if (generation !== this.generation || this.logicalActors.get(key) !== entry) {
+          this._removeLogicalActor(entry);
+          return;
+        }
+        mesh.userData.logicalTargetId = actor.id;
+      }
+      if (entry.signature === signature) return;
+      Object.assign(entry.token, {
+        mapId: map.id,
+        name: actor.name,
+        gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
+        gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
+      });
+      await adapter.updatePresentationToken(entry.token, {
+        world: actor.world,
+        facingAngle: actor.facingAngle,
+        poseKind: actor.poseKind,
+        prone: actor.prone,
+        hold: actor.hold,
+      });
+      entry.signature = signature;
+    });
+    const settled = await Promise.allSettled(pending);
+    const failure = settled.find((result) => result.status === 'rejected');
+    if (failure || generation !== this.generation) {
+      this._clearLogicalActors();
+      if (generation === this.generation && failure) throw failure.reason;
+    }
+  }
+
+  _clearLogicalGlimpses({ resetSight = true } = {}) {
+    if (this.logicalGlimpses) {
+      this.logicalGlimpses.traverse((object) => {
+        object.geometry?.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) {
+          material?.map?.dispose();
+          material?.dispose();
+        }
+      });
+      this.logicalGlimpses.removeFromParent();
+      this.logicalGlimpses = null;
+    }
+    if (resetSight) this.gameManager.threeSceneManager.setPlayerSightBounds?.(null);
+  }
+
+  _setLogicalGlimpses(glimpses, map) {
+    this._clearLogicalGlimpses({ resetSight: false });
+    const manager = this.gameManager.threeSceneManager;
+    if (!glimpses.length) {
+      manager.setPlayerSightBounds?.(null);
+      return;
+    }
+    const three = manager.three;
+    const tile = map.grid.tileWorldSize;
+    const bounds = new three.Box3();
+    const group = new three.Group();
+    group.name = 'AuthorizedLogicalSight';
+    group.userData.renderOnly = true;
+    this.logicalGlimpses = group;
+    try {
+      for (const glimpse of glimpses) {
+        const geometry = new three.BufferGeometry();
+        geometry.setAttribute(
+          'position',
+          new three.Float32BufferAttribute(decodePlayerTerrainBuffer(glimpse.positions), 3)
+        );
+        geometry.setAttribute(
+          'color',
+          new three.Float32BufferAttribute(decodePlayerTerrainBuffer(glimpse.colors), 3)
+        );
+        geometry.setAttribute(
+          'normal',
+          new three.Float32BufferAttribute(decodePlayerTerrainBuffer(glimpse.normals), 3)
+        );
+        geometry.setAttribute(
+          'constructionMaterial',
+          new three.Float32BufferAttribute(
+            decodePlayerTerrainBuffer(glimpse.constructionMaterials),
+            1
+          )
+        );
+        geometry.computeBoundingSphere();
+        if (geometry.getAttribute('position').count) {
+          geometry.computeBoundingBox();
+          bounds.union(geometry.boundingBox);
+        }
+        const material = new three.MeshLambertMaterial({
+          vertexColors: true,
+          side: three.DoubleSide,
+        });
+        configureConstructionMaterial(material, tile / 5);
+        const terrain = new three.Mesh(geometry, material);
+        terrain.userData.authorizedLogicalTerrain = true;
+        terrain.raycast = () => {};
+        group.add(terrain);
+        for (const actor of glimpse.actors) {
+          const radius = tile * 2 * (actor.sizeMultiplier ?? 1);
+          if (!Number.isFinite(radius))
+            throw new Error('A connected-room creature is too large to frame safely');
+          bounds.expandByPoint(
+            new three.Vector3(
+              actor.world.x - radius,
+              actor.world.y - radius,
+              actor.world.z - radius
+            )
+          );
+          bounds.expandByPoint(
+            new three.Vector3(
+              actor.world.x + radius,
+              actor.world.y + radius,
+              actor.world.z + radius
+            )
+          );
+          const marker = new three.Mesh(
+            new three.CylinderGeometry(tile * 0.22, tile * 0.22, tile * 0.1, 16),
+            new three.MeshBasicMaterial({
+              color:
+                actor.allegiance === 'hostile'
+                  ? 0xfb7185
+                  : actor.allegiance === 'friendly'
+                    ? 0x34d399
+                    : 0x94a3b8,
+              depthTest: false,
+            })
+          );
+          marker.position.set(actor.world.x, actor.world.y + tile * 0.08, actor.world.z);
+          marker.userData.logicalTargetId = actor.id;
+          marker.renderOrder = 10;
+          group.add(marker);
+          const canvas = document.createElement('canvas');
+          canvas.width = 256;
+          canvas.height = 48;
+          const context = canvas.getContext('2d');
+          if (!context) throw new Error('Adjoining creature labels require a canvas context');
+          context.fillStyle = '#111827';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.fillStyle = '#ffffff';
+          context.font = '22px sans-serif';
+          context.textAlign = 'center';
+          context.fillText(actor.name, 128, 31, 246);
+          const texture = new three.CanvasTexture(canvas);
+          texture.colorSpace = three.SRGBColorSpace;
+          const label = new three.Sprite(
+            new three.SpriteMaterial({ map: texture, depthTest: false })
+          );
+          label.position.set(actor.world.x, actor.world.y + tile * 0.65, actor.world.z);
+          label.scale.set(tile * 1.1, tile * 0.21, 1);
+          label.raycast = () => {};
+          label.renderOrder = 11;
+          group.add(label);
+        }
+        for (const entry of glimpse.scenery || []) {
+          bounds.expandByPoint(
+            new three.Vector3(entry.bounds.min.x, entry.bounds.min.y, entry.bounds.min.z)
+          );
+          bounds.expandByPoint(
+            new three.Vector3(entry.bounds.max.x, entry.bounds.max.y, entry.bounds.max.z)
+          );
+        }
+      }
+      manager.scene.add(group);
+      manager.setPlayerSightBounds?.(
+        bounds.isEmpty()
+          ? null
+          : {
+              min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
+              max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
+            }
+      );
+    } catch (error) {
+      this._clearLogicalGlimpses();
+      throw error;
+    }
+  }
+
   async clear({ invalidate = true } = {}) {
     if (invalidate) this.generation++;
     const gm = this.gameManager;
     gm.threeSceneManager.scene.visible = false;
     gm.playerVisibleMapIds = new Set();
     gm.playerSightObstacles = [];
+    this._clearLogicalGlimpses();
+    this._clearLogicalActors();
+    this._clearLogicalScenery();
     this.visibleIds = new Set();
     const release = async () => {
       for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);

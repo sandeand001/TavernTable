@@ -122,6 +122,7 @@ export class TerrainGeometry {
       materialColor,
       materialStyle,
       source,
+      throughTerrain,
     },
     operation
   ) {
@@ -163,6 +164,11 @@ export class TerrainGeometry {
       (source !== undefined && !['manual', 'generated'].includes(source))
     )
       throw new Error('Map volume appearance or ownership metadata is invalid');
+    if (
+      throughTerrain !== undefined &&
+      (throughTerrain !== true || operation !== 'subtract' || shape !== undefined || structureId)
+    )
+      throw new Error('A through-terrain opening must be an unstructured rectangular cut');
     const volume = {
       id,
       layerId,
@@ -174,6 +180,7 @@ export class TerrainGeometry {
       ...(materialColor !== undefined ? { materialColor } : {}),
       ...(materialStyle !== undefined ? { materialStyle } : {}),
       ...(source !== undefined ? { source } : {}),
+      ...(throughTerrain === true ? { throughTerrain: true } : {}),
     };
     const cell = volumeCell(volume);
     this._operations.set(id, volume);
@@ -201,7 +208,8 @@ export class TerrainGeometry {
     for (const volume of volumes) {
       const interval = volumeIntervalAt(volume, this._cells.get(volume.id), x, z);
       if (interval) {
-        const { bottom, top } = interval;
+        const { top } = interval;
+        const bottom = volume.throughTerrain ? -Infinity : interval.bottom;
         if (volume.operation === 'add') {
           spans = mergeSpans([
             ...spans,
@@ -238,7 +246,7 @@ export class TerrainGeometry {
         }
       }
     }
-    return spans;
+    return spans.filter((span) => span.top - span.bottom > 1e-7);
   }
 
   getSurfacesAt(x, z) {
@@ -556,7 +564,18 @@ export class TerrainGeometry {
         if (cell) cells.push(cell);
       }
     for (const volume of this._operations.values()) {
-      const cell = this._cells.get(volume.id);
+      let cell = this._cells.get(volume.id);
+      if (volume.throughTerrain) {
+        let bottom = Math.min(floorFeet, volume.bounds.min.y);
+        for (const solid of cells) bottom = Math.min(bottom, solid.bounds.min.y);
+        cell = volumeCell({
+          ...volume,
+          bounds: {
+            min: { ...volume.bounds.min, y: bottom },
+            max: volume.bounds.max,
+          },
+        });
+      }
       if (!cell) continue;
       // Disjoint cells keep overlapping additions from rendering coplanar faces twice.
       const remaining = [];
@@ -595,7 +614,13 @@ export class TerrainGeometry {
 
   save() {
     return {
-      version: this._structures.size ? 3 : this.hasCurves ? 2 : 1,
+      version: [...this._operations.values()].some((volume) => volume.throughTerrain)
+        ? 4
+        : this._structures.size
+          ? 3
+          : this.hasCurves
+            ? 2
+            : 1,
       ...(this._structures.size ? { structures: this.getStructures() } : {}),
       volumes: [...this._operations.values()].map(volumeSnapshot),
     };
@@ -603,7 +628,7 @@ export class TerrainGeometry {
 
   load(snapshot) {
     if (
-      ![1, 2, 3].includes(snapshot?.version) ||
+      ![1, 2, 3, 4].includes(snapshot?.version) ||
       !Array.isArray(snapshot.volumes) ||
       snapshot.volumes.length > 2000
     ) {
@@ -617,7 +642,7 @@ export class TerrainGeometry {
     });
     if (snapshot.structures !== undefined) {
       if (
-        snapshot.version !== 3 ||
+        ![3, 4].includes(snapshot.version) ||
         !Array.isArray(snapshot.structures) ||
         snapshot.structures.length > 256
       )
@@ -635,6 +660,8 @@ export class TerrainGeometry {
       }
       if (snapshot.version === 1 && volume.shape !== undefined)
         throw new Error('Curved volumes require a version-2 geometry snapshot');
+      if (snapshot.version !== 4 && volume.throughTerrain !== undefined)
+        throw new Error('Through-terrain openings require a version-4 geometry snapshot');
       restored._addOperation(volume, volume.operation);
     }
     for (const spec of restored._structures.values())

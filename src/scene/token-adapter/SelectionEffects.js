@@ -397,6 +397,11 @@ function _updateSelectionIndicatorTransform(tokenEntry) {
   const motion = state?.wallMotion;
   if (tokenEntry.flightActive) {
     const ground = this.getTokenGroundPosition(tokenEntry);
+    if (ground === null) {
+      marker.position.set(0, baseY, 0);
+      marker.rotation.set(-Math.PI / 2, 0, 0);
+      return;
+    }
     const position = (marker.userData.__ttFlightProjection ||= marker.position.clone());
     position.set(ground.x, ground.y + this.gameManager.spatial.tileWorldSize * 0.015, ground.z);
     mesh.updateWorldMatrix(true, false);

@@ -2,6 +2,7 @@ import SidebarController from '../../../src/ui/SidebarController.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { validateConstructionEdit } from '../../../src/campaigns/CampaignConstruction.js';
 import * as campaignGeneration from '../../../src/campaigns/CampaignBiomeGeneration.js';
+import * as sceneWorld from '../../../src/campaigns/SceneWorld.js';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 import { BIOME_REPLACEMENT_WARNING_KEY } from '../../../src/ui/terrain/BiomeReplacementConfirmation.js';
 
@@ -115,6 +116,60 @@ test('confirmation passes the chosen dimensions to the atomic replacement', asyn
     cols: 18,
     rows: 13,
   });
+});
+
+test('canceling a manual Dungeon plan leaves the map untouched', async () => {
+  const { gm, controller, engine } = fixture();
+  gm.characterServices = { library: { saveScene: jest.fn() }, combat: {} };
+  controller.selectBiome('dungeon');
+  const before = engine.save();
+  const replace = jest.spyOn(campaignGeneration, 'replaceCampaignDungeonInterior');
+  document.getElementById('generate-map').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const review = document.querySelector('[data-biome-generation-review]');
+  const mode = review.querySelector('[name="interiorMode"]');
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  review.querySelector('form').requestSubmit();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(document.querySelector('[aria-label="Interior layout planner"]')).not.toBeNull();
+  document.querySelector('[aria-label="Cancel interior plan"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(replace).not.toHaveBeenCalled();
+  expect(engine.save()).toEqual(before);
+  expect(document.getElementById('biome-generation-status').textContent).toMatch(/cancelled/i);
+});
+
+test('automatic connected Dungeon planning passes a complete plan to the atomic generator', async () => {
+  const { gm, controller } = fixture();
+  gm.characterServices = { library: { saveScene: jest.fn() }, combat: {} };
+  controller.selectBiome('dungeon');
+  const expectedScene = { version: 3 };
+  jest.spyOn(sceneWorld, 'captureCampaignScene').mockResolvedValue(expectedScene);
+  const replace = jest
+    .spyOn(campaignGeneration, 'replaceCampaignDungeonInterior')
+    .mockResolvedValue(true);
+  document.getElementById('generate-map').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const review = document.querySelector('[data-biome-generation-review]');
+  const mode = review.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  review.querySelector('[name="interiorRoomCount"]').value = '2';
+  review.querySelector('form').requestSubmit();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  document.querySelector('[data-biome-replacement-confirmation] [data-replace]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(replace).toHaveBeenCalledWith(
+    gm,
+    expect.objectContaining({
+      floors: [expect.objectContaining({ id: 'floor-1' })],
+      areas: expect.any(Array),
+      connections: expect.any(Array),
+    }),
+    { seed: expect.any(Number), biomeKey: 'dungeon', densityMultiplier: 1, expectedScene }
+  );
+  expect(replace.mock.calls[0][1].areas.filter(({ kind }) => kind === 'room')).toHaveLength(2);
 });
 
 test('the palette can still be applied without generating terrain', () => {

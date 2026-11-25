@@ -301,6 +301,7 @@ class CloudCampaignStore {
     objects = null,
     resources = null,
     assets = null,
+    sceneryModels = null,
     backupObjects = null,
     now = Date.now,
   }) {
@@ -324,6 +325,9 @@ class CloudCampaignStore {
       throw new Error('Cloud saves require the pinned resource catalog interface');
     this.objects = objects;
     this.resources = resources;
+    if (sceneryModels !== null && typeof sceneryModels?.get !== 'function')
+      throw new Error('Cloud player sight requires the host scenery model provider');
+    this.sceneryModels = sceneryModels;
     if (assets !== null && ['stage', 'read'].some((method) => typeof assets[method] !== 'function'))
       throw new Error('Cloud assets require the explicit immutable private asset interface');
     this.assets = assets;
@@ -4664,7 +4668,14 @@ class CloudCampaignStore {
     );
   }
 
-  async _participantSnapshot(principal, id, command, expected, loadSnapshot) {
+  async _participantSnapshot(
+    principal,
+    id,
+    command,
+    expected,
+    loadSnapshot,
+    { previousObserverMapId = null } = {}
+  ) {
     const scope = this._accessExpectation(expected);
     if (scope === null || scope.seatId === null || !isCloudParticipantRequest(command))
       throw new CloudError(
@@ -4704,7 +4715,28 @@ class CloudCampaignStore {
     );
     if (pending) await pending.promise;
     const saved = await loadSnapshot(captured.head);
-    const currentRooms = playerRoomVisits(saved.scene === null ? null : JSON.parse(saved.scene));
+    const savedScene = saved.scene === null ? null : JSON.parse(saved.scene);
+    if (
+      previousObserverMapId !== null &&
+      input.observerTokenId !== null &&
+      input.placementGrantId === undefined
+    ) {
+      const observer = savedScene?.creatures.find(
+        (actor) =>
+          actor.id === input.observerTokenId &&
+          captured.participant.characterIds.includes(actor.characterId)
+      );
+      const observerMapId = observer
+        ? savedScene.version === 3
+          ? observer.mapId
+          : 'map-main'
+        : null;
+      if (observerMapId && observerMapId !== previousObserverMapId) {
+        input.mapId = observerMapId;
+        input.assetKey = null;
+      }
+    }
+    const currentRooms = playerRoomVisits(savedScene);
     const visitedRoomIds = [
       ...new Set([
         ...captured.visitedRoomIds,
@@ -4722,6 +4754,7 @@ class CloudCampaignStore {
       options: input,
       placementGrants: captured.placementGrants,
       visitedRoomIds,
+      sceneryModels: this.sceneryModels,
       images: this._imageEntries(saved.records),
       undo: playerUndoFor(
         this.worldUndoSessions,
@@ -4892,7 +4925,12 @@ class CloudCampaignStore {
     const saved = await frame.promise;
     const catalog = await this.resources.catalog(saved.campaign);
     const { participantProjectionSource } = require('./participant-state.js');
-    const { library, scene, world } = participantProjectionSource(saved, catalog, saved.campaign);
+    const { library, scene, world } = participantProjectionSource(
+      saved,
+      catalog,
+      saved.campaign,
+      this.sceneryModels
+    );
     const presentations = await visibleMovementPresentations({
       root: path.resolve(__dirname, '..', '..'),
       scene,

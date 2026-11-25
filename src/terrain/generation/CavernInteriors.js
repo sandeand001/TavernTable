@@ -3,10 +3,20 @@ import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
 import { createSeededRNG, hash32 } from '../../utils/SeededRNG.js';
 import { createStructure, structureVolumes } from '../ConstructionBlueprints.js';
 import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
+import { GRID_CONFIG } from '../../config/GameConstants.js';
+import { TerrainGeometry } from '../TerrainGeometry.js';
 
 export const CAVERN_SIDES = ['north', 'east', 'south', 'west'];
 export const CAVERN_FLOOR_LEVEL = -8;
 export const CAVERN_FLOOR_MAX_LEVEL = -5;
+export const SHAPED_CAVERN_FLOOR_VERSION = 11;
+export const SHAPED_CAVERN_EXTERIOR_VERSION = 12;
+export const SHAPED_CAVERN_NATURAL_WALL_VERSION = 13;
+export const SHAPED_CAVERN_RECIPE_VERSION = SHAPED_CAVERN_NATURAL_WALL_VERSION;
+const cavernFloorElevation = (x, z, seed) =>
+  CAVERN_FLOOR_LEVEL + Math.round(Math.sin(x * 0.19 + seed) * Math.cos(z * 0.17 - seed) * 0.7);
+export const cavernRidgeElevation = (x, z, seed) =>
+  8 + Math.round(Math.sin(x * 0.37 + seed) + Math.cos(z * 0.29 - seed));
 const CAVERN_LAYOUTS = {
   cavern: {
     exits: ['north', 'east'],
@@ -75,12 +85,43 @@ export function defaultCavernExits(biomeKey, seed) {
 // -- Saved recipes --
 
 export function normalizeCavernRecipe(value) {
+  const planned = [
+    8,
+    9,
+    10,
+    SHAPED_CAVERN_FLOOR_VERSION,
+    SHAPED_CAVERN_EXTERIOR_VERSION,
+    SHAPED_CAVERN_RECIPE_VERSION,
+  ].includes(value?.version);
+  const validFeet = (feet) =>
+    Number.isSafeInteger(feet) && feet >= 0 && feet < 500 && feet % 5 === 0;
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    Object.keys(value).some((key) => !['version', 'kind', 'seed', 'exits'].includes(key)) ||
-    ![1, 2, 3, 4, 5, 6, 7].includes(value.version) ||
+    Object.keys(value).some(
+      (key) =>
+        !(
+          planned
+            ? ['version', 'kind', 'seed', 'exits', 'openings', 'landings']
+            : ['version', 'kind', 'seed', 'exits']
+        ).includes(key)
+    ) ||
+    ![
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      SHAPED_CAVERN_FLOOR_VERSION,
+      SHAPED_CAVERN_EXTERIOR_VERSION,
+      SHAPED_CAVERN_RECIPE_VERSION,
+    ].includes(value.version) ||
     !['main', 'chamber', 'tunnel'].includes(value.kind) ||
     !Number.isInteger(value.seed) ||
     value.seed < 0 ||
@@ -88,10 +129,48 @@ export function normalizeCavernRecipe(value) {
     !Array.isArray(value.exits) ||
     value.exits.length > 4 ||
     new Set(value.exits).size !== value.exits.length ||
-    value.exits.some((side) => !CAVERN_SIDES.includes(side))
+    value.exits.some((side) => !CAVERN_SIDES.includes(side)) ||
+    (planned &&
+      (!Array.isArray(value.openings) ||
+        value.openings.length > 400 ||
+        value.openings.some(
+          (entry) =>
+            !entry ||
+            typeof entry !== 'object' ||
+            Object.keys(entry).some((key) => !['side', 'offsetFeet'].includes(key)) ||
+            !CAVERN_SIDES.includes(entry.side) ||
+            !validFeet(entry.offsetFeet)
+        ) ||
+        new Set(value.openings.map((entry) => `${entry.side}:${entry.offsetFeet}`)).size !==
+          value.openings.length ||
+        !Array.isArray(value.landings) ||
+        value.landings.length > 2000 ||
+        value.landings.some(
+          (entry) =>
+            !entry ||
+            typeof entry !== 'object' ||
+            Object.keys(entry).some((key) => !['xFeet', 'zFeet'].includes(key)) ||
+            !validFeet(entry.xFeet) ||
+            !validFeet(entry.zFeet)
+        ) ||
+        new Set(value.landings.map((entry) => `${entry.xFeet}:${entry.zFeet}`)).size !==
+          value.landings.length ||
+        JSON.stringify(value.exits) !==
+          JSON.stringify([...new Set(value.openings.map(({ side }) => side))])))
   )
     throw new Error('The saved cavern interior recipe is invalid');
-  return { version: value.version, kind: value.kind, seed: value.seed, exits: [...value.exits] };
+  return {
+    version: value.version,
+    kind: value.kind,
+    seed: value.seed,
+    exits: [...value.exits],
+    ...(planned
+      ? {
+          openings: value.openings.map((entry) => ({ ...entry })),
+          landings: value.landings.map((entry) => ({ ...entry })),
+        }
+      : {}),
+  };
 }
 
 export function oppositeCavernSide(side) {
@@ -172,10 +251,8 @@ export function createCavernInterior({
         );
         distance += Math.sin(x * 0.57 + z * 0.31 + seed) * 0.045;
       }
-      const floor =
-        CAVERN_FLOOR_LEVEL +
-        Math.round(Math.sin(x * 0.19 + seed) * Math.cos(z * 0.17 - seed) * 0.7);
-      const ridge = 8 + Math.round(Math.sin(x * 0.37 + seed) + Math.cos(z * 0.29 - seed));
+      const floor = cavernFloorElevation(x, z, seed);
+      const ridge = cavernRidgeElevation(x, z, seed);
       const level =
         x === 0 || z === 0 || x === cols - 1 || z === rows - 1
           ? ridge
@@ -292,6 +369,121 @@ export function createCavernInterior({
   };
 }
 
+export function createPlannedCavernInterior({
+  biomeKey,
+  seed,
+  cols,
+  rows,
+  kind = 'chamber',
+  openings = [],
+  landings = [],
+  recipeVersion = 8,
+  feetPerLevel = 1.5,
+}) {
+  if (
+    !CAVERN_BIOME_KEYS.includes(biomeKey) ||
+    !Number.isInteger(cols) ||
+    !Number.isInteger(rows) ||
+    cols < 1 ||
+    rows < 1 ||
+    cols > GRID_CONFIG.MAX_COLS ||
+    rows > GRID_CONFIG.MAX_ROWS ||
+    !Array.isArray(openings) ||
+    !Array.isArray(landings) ||
+    ![
+      8,
+      9,
+      10,
+      SHAPED_CAVERN_FLOOR_VERSION,
+      SHAPED_CAVERN_EXTERIOR_VERSION,
+      SHAPED_CAVERN_RECIPE_VERSION,
+    ].includes(recipeVersion) ||
+    !Number.isFinite(feetPerLevel) ||
+    feetPerLevel < 0
+  )
+    throw new Error('Choose a valid planned cavern grid and biome');
+  const cavern = normalizeCavernRecipe({
+    version: recipeVersion,
+    kind,
+    seed,
+    exits: [...new Set(openings.map(({ side }) => side))],
+    openings,
+    landings,
+  });
+  if (
+    cavern.openings.some(
+      ({ side, offsetFeet }) => offsetFeet >= 5 * (['north', 'south'].includes(side) ? cols : rows)
+    ) ||
+    cavern.landings.some(({ xFeet, zFeet }) => xFeet >= cols * 5 || zFeet >= rows * 5)
+  )
+    throw new Error('A planned cavern connection lies outside its room');
+  const base =
+    cols >= 5 && rows >= 5
+      ? createCavernInterior({ biomeKey, seed, cols, rows, kind, exits: [], recipeVersion: 7 })
+      : {
+          heights: Array.from({ length: rows }, () => Array(cols).fill(CAVERN_FLOOR_LEVEL)),
+          geometry: { version: 1, volumes: [] },
+        };
+  const heights = base.heights.map((row) => [...row]);
+  const centerX = Math.floor(cols / 2);
+  const centerZ = Math.floor(rows / 2);
+  heights[centerZ][centerX] = CAVERN_FLOOR_LEVEL;
+  const carve = (startX, startZ, key) => {
+    let x = startX;
+    let z = startZ;
+    const random = createSeededRNG(hash32(`${seed}:${key}`), 947);
+    while (x !== centerX || z !== centerZ) {
+      heights[z][x] = CAVERN_FLOOR_LEVEL;
+      if (x !== centerX && (z === centerZ || random() < 0.5)) x += Math.sign(centerX - x);
+      else z += Math.sign(centerZ - z);
+    }
+  };
+  for (const opening of cavern.openings) {
+    const cells = cavernEntranceCells(opening.side, cols, rows, opening.offsetFeet);
+    for (const { x, z } of cells) heights[z][x] = CAVERN_FLOOR_LEVEL;
+    const start = cells.at(-1);
+    carve(start.x, start.z, `${opening.side}:${opening.offsetFeet}`);
+  }
+  for (const landing of cavern.landings)
+    carve(landing.xFeet / 5, landing.zFeet / 5, `landing:${landing.xFeet}:${landing.zFeet}`);
+  if (recipeVersion >= 9 && (cols < 5 || rows < 5)) {
+    const width = cols * 5;
+    const depth = rows * 5;
+    const floor = CAVERN_FLOOR_LEVEL * feetPerLevel;
+    const geometry = new TerrainGeometry({
+      widthFeet: width,
+      depthFeet: depth,
+      getTerrainHeightFeet: () => floor,
+    });
+    const bounds = (side, start, end, top) => {
+      const horizontal = ['north', 'south'].includes(side);
+      const normal = ['north', 'west'].includes(side) ? 0 : (horizontal ? depth : width) - 1;
+      return horizontal
+        ? { min: { x: start, y: floor, z: normal }, max: { x: end, y: top, z: normal + 1 } }
+        : { min: { x: normal, y: floor, z: start }, max: { x: normal + 1, y: top, z: end } };
+    };
+    for (const side of CAVERN_SIDES)
+      geometry.addSolid({
+        id: `planned-cavern:wall:${side}`,
+        layerId: 'ground',
+        bounds: bounds(side, 0, ['north', 'south'].includes(side) ? width : depth, floor + 10),
+        materialRole: 'rock',
+        materialColor: cavernRockColor(biomeKey),
+        materialStyle: 'rock',
+        source: 'generated',
+      });
+    for (const [index, opening] of cavern.openings.entries())
+      geometry.carve({
+        id: `planned-cavern:opening:${index + 1}`,
+        layerId: 'ground',
+        bounds: bounds(opening.side, opening.offsetFeet, opening.offsetFeet + 5, floor + 8),
+        source: 'generated',
+      });
+    base.geometry = geometry.save();
+  }
+  return { heights, cavern, geometry: base.geometry };
+}
+
 export function cavernPassageCells(side, cols, rows) {
   if (
     !CAVERN_SIDES.includes(side) ||
@@ -319,7 +511,29 @@ export function cavernPassageCells(side, cols, rows) {
   return cells;
 }
 
-export function cavernEntranceCells(side, cols, rows) {
+export function cavernEntranceCells(side, cols, rows, offsetFeet = undefined) {
+  if (offsetFeet !== undefined) {
+    const horizontal = ['north', 'south'].includes(side);
+    const length = horizontal ? cols : rows;
+    if (
+      !CAVERN_SIDES.includes(side) ||
+      !Number.isInteger(cols) ||
+      !Number.isInteger(rows) ||
+      cols < 1 ||
+      rows < 1 ||
+      !Number.isSafeInteger(offsetFeet) ||
+      offsetFeet < 0 ||
+      offsetFeet % 5 !== 0 ||
+      offsetFeet >= length * 5
+    )
+      throw new Error('Choose a valid positioned cavern entrance');
+    const slot = offsetFeet / 5;
+    const depth = horizontal ? rows : cols;
+    return Array.from({ length: Math.min(2, depth) }, (_, index) => {
+      const inward = ['north', 'west'].includes(side) ? index : depth - 1 - index;
+      return horizontal ? { x: slot, z: inward } : { x: inward, z: slot };
+    });
+  }
   const passage = cavernPassageCells(side, cols, rows);
   return passage.filter(({ x, z }) =>
     side === 'north'
@@ -332,16 +546,79 @@ export function cavernEntranceCells(side, cols, rows) {
   );
 }
 
-export function naturalCavernRoutes({ cols, rows, getHeight, exits, seed }) {
+export function cavernRecipeEntrances(cavern, cols, rows) {
+  return cavern.version >= 8
+    ? cavern.openings.flatMap(({ side, offsetFeet }) =>
+        cavernEntranceCells(side, cols, rows, offsetFeet)
+      )
+    : cavern.exits.flatMap((side) => cavernEntranceCells(side, cols, rows));
+}
+
+export function cavernRecipeRoutes(cavern, cols, rows, getHeight) {
+  return naturalCavernRoutes({
+    cols,
+    rows,
+    getHeight,
+    exits: cavern.exits,
+    seed: cavern.seed,
+    ...(cavern.version >= 8 ? { openings: cavern.openings, landings: cavern.landings } : {}),
+  });
+}
+
+export function cavernSceneryRouteCells(cavern, cols, rows, getHeight, supplied = undefined) {
+  if (supplied === undefined)
+    return cavernRecipeRoutes(cavern, cols, rows, getHeight).flatMap(({ cells }) => cells);
+  if (
+    !Array.isArray(supplied) ||
+    supplied.length > cols * rows ||
+    supplied.some(
+      (cell) =>
+        !cell ||
+        !Number.isInteger(cell.x) ||
+        !Number.isInteger(cell.z) ||
+        cell.x < 0 ||
+        cell.z < 0 ||
+        cell.x >= cols ||
+        cell.z >= rows
+    )
+  )
+    throw new Error('Cavern scenery requires valid reserved route cells');
+  return supplied.map(({ x, z }) => ({ x, z }));
+}
+
+export function naturalCavernRoutes({ cols, rows, getHeight, exits, openings, landings, seed }) {
+  const planned = openings !== undefined || landings !== undefined;
   if (
     !Number.isInteger(cols) ||
     !Number.isInteger(rows) ||
-    cols < 5 ||
-    rows < 5 ||
+    cols < (planned ? 1 : 5) ||
+    rows < (planned ? 1 : 5) ||
     typeof getHeight !== 'function' ||
     !Array.isArray(exits) ||
     exits.some((side) => !CAVERN_SIDES.includes(side)) ||
     new Set(exits).size !== exits.length ||
+    (planned &&
+      (!Array.isArray(openings) ||
+        !Array.isArray(landings) ||
+        openings.some(
+          (entry) =>
+            !CAVERN_SIDES.includes(entry?.side) ||
+            !Number.isSafeInteger(entry.offsetFeet) ||
+            entry.offsetFeet < 0 ||
+            entry.offsetFeet % 5 !== 0 ||
+            entry.offsetFeet >= 5 * (['north', 'south'].includes(entry.side) ? cols : rows)
+        ) ||
+        landings.some(
+          (entry) =>
+            !Number.isSafeInteger(entry?.xFeet) ||
+            !Number.isSafeInteger(entry?.zFeet) ||
+            entry.xFeet < 0 ||
+            entry.zFeet < 0 ||
+            entry.xFeet % 5 !== 0 ||
+            entry.zFeet % 5 !== 0 ||
+            entry.xFeet >= cols * 5 ||
+            entry.zFeet >= rows * 5
+        ))) ||
     !Number.isInteger(seed) ||
     seed < 0 ||
     seed > 0xffffffff
@@ -386,15 +663,31 @@ export function naturalCavernRoutes({ cols, rows, getHeight, exits, seed }) {
     }
     return parents;
   };
-  return exits.map((side) => {
-    const start = starts[side];
+  const endpoints = planned
+    ? [
+        ...openings.map((entry) => {
+          const cell = cavernEntranceCells(entry.side, cols, rows, entry.offsetFeet)[0];
+          return { ...entry, start: cell.z * cols + cell.x };
+        }),
+        ...landings.map((entry) => ({
+          ...entry,
+          start: (entry.zFeet / 5) * cols + entry.xFeet / 5,
+        })),
+      ]
+    : exits.map((side) => ({ side, start: starts[side] }));
+  return endpoints.map((endpoint) => {
+    const { side, start } = endpoint;
     if (
       getHeight(start % cols, Math.floor(start / cols)) !== CAVERN_FLOOR_LEVEL ||
       getHeight(centerX, centerZ) !== CAVERN_FLOOR_LEVEL
     )
       throw new Error('A cavern entrance has no level, supported route to its center');
     const random = createSeededRNG(
-      (seed ^ Math.imul(CAVERN_SIDES.indexOf(side) + 1, 0x9e3779b1)) >>> 0,
+      planned
+        ? hash32(
+            `${seed}:${side || 'landing'}:${endpoint.offsetFeet ?? endpoint.xFeet}:${endpoint.zFeet ?? ''}`
+          )
+        : (seed ^ Math.imul(CAVERN_SIDES.indexOf(side) + 1, 0x9e3779b1)) >>> 0,
       941
     );
     const fromStart = search(start, random);
@@ -429,7 +722,9 @@ export function naturalCavernRoutes({ cols, rows, getHeight, exits, seed }) {
       first.push(index);
     }
     return {
-      side,
+      ...(side ? { side } : {}),
+      ...(endpoint.offsetFeet === undefined ? {} : { offsetFeet: endpoint.offsetFeet }),
+      ...(endpoint.xFeet === undefined ? {} : { xFeet: endpoint.xFeet, zFeet: endpoint.zFeet }),
       cells: first.map((index) => ({ x: index % cols, z: Math.floor(index / cols) })),
     };
   });

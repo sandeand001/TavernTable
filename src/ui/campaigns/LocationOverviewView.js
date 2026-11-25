@@ -1,12 +1,24 @@
 import CampaignWorld from '../../campaigns/CampaignWorld.js';
+import { campaignSiteGroups } from '../../campaigns/CampaignLocations.js';
 import { captureCampaignScene } from '../../campaigns/SceneWorld.js';
 import { buildLocationOverview } from '../../campaigns/LocationOverview.js';
-import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
+import {
+  CAVERN_FLOOR_MAX_LEVEL,
+  SHAPED_CAVERN_RECIPE_VERSION,
+} from '../../terrain/generation/CavernInteriors.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { GRID_CONFIG } from '../../config/GameConstants.js';
+import { editCampaignDungeonInterior } from '../../campaigns/CampaignBiomeGeneration.js';
+import { openInteriorLayoutPlanner } from './InteriorLayoutPlanner.js';
+import { preserveLegacyInteriorBiomes } from '../../campaigns/InteriorLayoutPlan.js';
+import { interiorAreaBoundary, interiorAreaParts } from '../../campaigns/InteriorAreaShape.js';
+import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
+import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const PIXELS_PER_FOOT = 2;
 const SAMPLE_FEET = 2.5;
+let shapeClipId = 0;
 
 function element(name, attributes = {}) {
   const node = document.createElementNS(SVG, name);
@@ -22,7 +34,12 @@ function connectionType(kind) {
   return (
     {
       stairs: 'Stairs',
+      'spiral-stairs': 'Spiral stairs',
       ladder: 'Ladder',
+      rope: 'Rope shaft',
+      ramp: 'Ramp',
+      portal: 'Portal',
+      'trap-door': 'Trap door',
       door: 'Door',
       window: 'Window',
       opening: 'Opening',
@@ -111,15 +128,36 @@ function drawMap(svg, world, node, creatures, openArea) {
   const title = element('title');
   title.textContent = `${node.name} - ${levelName(node.level)}`;
   group.append(title);
-  group.append(element('rect', { width, height, class: 'overview-map-floor' }));
+  let surface = group;
+  if (node.plannedArea?.shape) {
+    const id = `overview-shape-${++shapeClipId}`;
+    const clip = element('clipPath', { id });
+    for (const part of interiorAreaParts(node.plannedArea)) {
+      const x = part.xFeet * PIXELS_PER_FOOT;
+      const y = part.zFeet * PIXELS_PER_FOOT;
+      const w = part.widthFeet * PIXELS_PER_FOOT;
+      const h = part.depthFeet * PIXELS_PER_FOOT;
+      clip.append(
+        part.kind === 'circle'
+          ? element('circle', { cx: x + w / 2, cy: y + h / 2, r: w / 2 })
+          : element('rect', { x, y, width: w, height: h })
+      );
+    }
+    const defs = element('defs');
+    defs.append(clip);
+    group.append(defs);
+    surface = element('g', { 'clip-path': `url(#${id})` });
+    group.append(surface);
+  }
+  surface.append(element('rect', { width, height, class: 'overview-map-floor' }));
   const paths = surfacePaths(world, map);
   for (const kind of ['void', 'rock', 'wall'])
     if (paths[kind])
-      group.append(element('path', { d: paths[kind], class: `overview-map-${kind}` }));
+      surface.append(element('path', { d: paths[kind], class: `overview-map-${kind}` }));
   let grid = '';
   for (let x = 1; x < map.grid.cols; x++) grid += `M${x * 10} 0v${height}`;
   for (let z = 1; z < map.grid.rows; z++) grid += `M0 ${z * 10}h${width}`;
-  if (grid) group.append(element('path', { d: grid, class: 'overview-map-grid' }));
+  if (grid) surface.append(element('path', { d: grid, class: 'overview-map-grid' }));
   for (const structure of map.terrain.geometry?.structures || []) {
     if (structure.kind !== 'wall' || !structure.opening) continue;
     const marker = element('circle', {
@@ -148,7 +186,20 @@ function drawMap(svg, world, node, creatures, openArea) {
     marker.append(label);
     group.append(marker);
   }
-  group.append(element('rect', { width, height, class: 'overview-map-outline' }));
+  if (node.plannedArea?.shape)
+    group.append(
+      element('path', {
+        d: interiorAreaBoundary(node.plannedArea)
+          .map(
+            ([x1, z1, x2, z2]) =>
+              `M${x1 * PIXELS_PER_FOOT} ${z1 * PIXELS_PER_FOOT}L${x2 * PIXELS_PER_FOOT} ${z2 * PIXELS_PER_FOOT}`
+          )
+          .join(''),
+        class: 'overview-map-outline',
+        'data-overview-shape-outline': node.id,
+      })
+    );
+  else group.append(element('rect', { width, height, class: 'overview-map-outline' }));
   group.addEventListener('click', () => void openArea(node.id));
   group.addEventListener('keydown', (event) => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
@@ -161,27 +212,42 @@ function drawMap(svg, world, node, creatures, openArea) {
   svg.append(label);
 }
 
-function connectionIcon(svg, point, connection, destination) {
+function connectionIcon(svg, point, connection, source, destination, openArea) {
   const group = element('g', {
     transform: `translate(${point.x} ${point.y})`,
     'data-overview-connection': connection.id,
     'data-kind': connection.kind,
     class: 'overview-connection-marker',
+    role: 'button',
+    tabindex: '0',
+    'aria-label': `Browse ${source.name}, ${levelName(source.level)} via ${connectionType(connection.kind)}`,
   });
   const label = element('title');
   label.textContent = `${connectionType(connection.kind)}: ${connection.name} to ${destination.name} (${levelName(destination.level)})`;
   group.append(label, element('circle', { r: 7 }));
   const shape =
-    connection.kind === 'stairs'
+    connection.kind === 'stairs' || connection.kind === 'spiral-stairs'
       ? 'M-4 4h3V1h3v-3h3'
       : connection.kind === 'ladder'
         ? 'M-3 -5v10M3 -5v10M-3 -3h6M-3 0h6M-3 3h6'
-        : connection.kind === 'door'
-          ? 'M-4 -5v10M-4 -4a8 8 0 0 1 8 8'
-          : connection.kind === 'window'
-            ? 'M-5 -3h10v6H-5zM0 -3v6'
-            : 'M-5 -3h10M-5 3h10';
+        : connection.kind === 'rope'
+          ? 'M0 -5c-3 2 3 3 0 5s3 3 0 5'
+          : connection.kind === 'ramp'
+            ? 'M-5 4L5 -4M-5 4h10'
+            : connection.kind === 'trap-door'
+              ? 'M-4 -4h8v8h-8zM-2 0h4'
+              : connection.kind === 'door'
+                ? 'M-4 -5v10M-4 -4a8 8 0 0 1 8 8'
+                : connection.kind === 'window'
+                  ? 'M-5 -3h10v6H-5zM0 -3v6'
+                  : 'M-5 -3h10M-5 3h10';
   group.append(element('path', { d: shape }));
+  group.addEventListener('click', () => void openArea(source.id));
+  group.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    void openArea(source.id);
+  });
   svg.append(group);
 }
 
@@ -191,6 +257,7 @@ export default class LocationOverviewView {
     this.onViewMap = onViewMap;
     this.generation = 0;
     this.browsing = false;
+    this.editing = false;
     this.zoom = 1;
     this.root = document.createElement('section');
     this.root.className = 'location-overview';
@@ -209,8 +276,11 @@ export default class LocationOverviewView {
         <button type="button" aria-label="Zoom in overview">+</button>
         <button type="button" aria-label="Fit overview">Fit</button>
         <button type="button" aria-label="Refresh overview">Refresh</button>
+        <button type="button" aria-label="Edit interior layout" hidden>Edit layout</button>
+        <button type="button" aria-label="Update cavern relief" hidden>Update cavern relief</button>
       </div>
       <p>Scroll to pan. Select an area to browse without moving creatures. Gold marks connections; refresh updates this snapshot.</p>
+      <p data-scenery-visibility hidden></p>
       <output role="status" aria-live="polite"></output>
       <div class="location-overview-content">
         <div class="location-overview-viewport" role="region" aria-label="Connected area map" tabindex="0"></div>
@@ -226,8 +296,11 @@ export default class LocationOverviewView {
     this.viewport = this.root.querySelector('[aria-label="Connected area map"]');
     this.areaList = this.root.querySelector('[data-overview-areas]');
     this.linkList = this.root.querySelector('[data-overview-links]');
+    this.sceneryVisibility = this.root.querySelector('[data-scenery-visibility]');
     this.status = this.root.querySelector('output');
     this.closeButton = this.root.querySelector('[aria-label="Close location overview"]');
+    this.editButton = this.root.querySelector('[aria-label="Edit interior layout"]');
+    this.upgradeButton = this.root.querySelector('[aria-label="Update cavern relief"]');
     this.closeButton.addEventListener('click', () => this.close());
     this.location.addEventListener('change', () => {
       try {
@@ -253,6 +326,8 @@ export default class LocationOverviewView {
     this.root
       .querySelector('[aria-label="Refresh overview"]')
       .addEventListener('click', () => void this.refresh());
+    this.editButton.addEventListener('click', () => void this.editLayout());
+    this.upgradeButton.addEventListener('click', () => void this.upgradeCavernRelief());
     this.root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -302,20 +377,80 @@ export default class LocationOverviewView {
   }
 
   populateLocations(selected) {
+    const sites = campaignSiteGroups(this.scene);
     this.location.replaceChildren(
-      ...this.world.listLocations().map(({ id, name }) => {
+      ...sites.map(({ id, name }) => {
         const option = document.createElement('option');
         option.value = id;
         option.textContent = name;
         return option;
       })
     );
-    this.location.value = selected;
+    const site = sites.find((entry) => entry.locations.includes(selected));
+    if (!site) throw new Error('The selected location is no longer available');
+    this.location.value = site.id;
   }
 
   render() {
     const overview = buildLocationOverview(this.scene, this.location.value);
     this.overview = overview;
+    this.layout = (this.scene.interiorLayouts || []).find((entry) =>
+      entry.areas.some(({ mapId }) => this.world.getLocationId(mapId) === this.location.value)
+    );
+    const gm = this.gameManager;
+    const player = gm.characterServices?.workspace?.store.identity?.role === 'player';
+    const sightMaps = new Set(
+      (this.scene.logicalPassages || [])
+        .filter(({ kind }) => kind !== 'portal')
+        .flatMap(({ ends }) => ends.map(({ mapId }) => mapId))
+    );
+    const missingScenery = player
+      ? []
+      : overview.nodes.filter(({ map }) => {
+          if (!sightMaps.has(map.id)) return false;
+          const models = new Set(
+            (map.terrain.sceneryVisibility?.models || []).map(({ modelKey }) => modelKey)
+          );
+          return map.terrain.placeables.some(
+            (entry) =>
+              entry.modelKey &&
+              entry.metricsOnly !== true &&
+              entry.renderProfile !== 'billboard' &&
+              entry.renderProfile !== 'ground' &&
+              (!models.has(entry.modelKey) ||
+                (map.terrain.sceneryVisibility?.version !== 2 && isSightPlaceable(entry)))
+          );
+        });
+    this.sceneryVisibility.hidden = !missingScenery.length;
+    this.sceneryVisibility.title = missingScenery.map(({ name }) => name).join(', ');
+    this.sceneryVisibility.textContent = missingScenery.length
+      ? `Reopen and save these areas to refresh adjoining-room scenery data: ${missingScenery
+          .slice(0, 3)
+          .map(({ name }) => name)
+          .join(', ')}${missingScenery.length > 3 ? ` and ${missingScenery.length - 3} more` : ''}.`
+      : '';
+    this.editButton.hidden = !this.layout || player || !gm.characterServices?.library?.saveScene;
+    this.editButton.disabled =
+      this.editing ||
+      !!gm.campaignViewBusy ||
+      !!gm.campaignMapFailure ||
+      !this.layout?.areas.some(({ mapId }) => mapId === gm.campaignMapId);
+    this.editButton.title = this.editButton.disabled
+      ? 'Browse a room in this interior and finish current actions before editing.'
+      : 'Edit the saved interior layout.';
+    const oldCavern = this.layout?.areas.some(({ areaId, mapId }) => {
+      const area = this.layout.plan.areas.find(({ id }) => id === areaId);
+      const map = this.scene.maps.find(({ id }) => id === mapId);
+      return (
+        area?.shape &&
+        CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
+        map.terrain.cavern?.version < SHAPED_CAVERN_RECIPE_VERSION
+      );
+    });
+    this.upgradeButton.hidden = !oldCavern || player || !gm.characterServices?.library?.saveScene;
+    this.upgradeButton.disabled = this.editButton.disabled;
+    this.upgradeButton.title =
+      'Update unchanged, empty shaped cavern rooms while protecting their generated scenery.';
     const svg = element('svg', {
       viewBox: `0 0 ${overview.width} ${overview.height}`,
       'aria-label': 'Top-down connected areas',
@@ -339,8 +474,9 @@ export default class LocationOverviewView {
     for (const node of overview.nodes)
       drawMap(svg, this.world, node, this.scene.creatures, (id) => this.browse(id));
     for (const edge of overview.edges) {
-      connectionIcon(svg, edge.points[0], edge, nodes.get(edge.ends[1].mapId));
-      connectionIcon(svg, edge.points[1], edge, nodes.get(edge.ends[0].mapId));
+      const [first, second] = edge.ends.map(({ mapId }) => nodes.get(mapId));
+      connectionIcon(svg, edge.points[0], edge, first, second, (id) => this.browse(id));
+      connectionIcon(svg, edge.points[1], edge, second, first, (id) => this.browse(id));
     }
     this.viewport.replaceChildren(svg);
     this.areaList.replaceChildren(
@@ -370,6 +506,89 @@ export default class LocationOverviewView {
     this.applyZoom();
   }
 
+  async editLayout() {
+    if (this.editing || !this.layout || this.editButton.disabled) return;
+    const generation = this.generation;
+    const expectedPlan = JSON.parse(JSON.stringify(this.layout.plan));
+    const layoutId = this.layout.id;
+    const cols = Math.max(
+      GRID_CONFIG.DEFAULT_COLS,
+      ...expectedPlan.areas.map((area) => Math.ceil((area.xFeet + area.widthFeet) / 5))
+    );
+    const rows = Math.max(
+      GRID_CONFIG.DEFAULT_ROWS,
+      ...expectedPlan.areas.map((area) => Math.ceil((area.zFeet + area.depthFeet) / 5))
+    );
+    this.editing = true;
+    this.editButton.disabled = true;
+    try {
+      const scene = this.gameManager.campaignWorld.save();
+      const areaMaps = new Set(this.layout.areas.map(({ mapId }) => mapId));
+      const plan = await openInteriorLayoutPlanner({
+        gridSize: { cols, rows },
+        initialPlan: preserveLegacyInteriorBiomes(expectedPlan, this.layout, scene.maps),
+        defaultBiome:
+          this.layout.defaultBiome ??
+          this.gameManager.campaignWorld.getMap(this.layout.areas[0].mapId).terrain.biome,
+        assetPack: this.layout.scenery?.assetPack ?? 'standard',
+        portalMaps: scene.maps
+          .filter((map) => !areaMaps.has(map.id))
+          .map((map) => ({ id: map.id, name: map.name, cols: map.grid.cols, rows: map.grid.rows })),
+        checkShaftOpenings: this.layout.connectorFixtureVersion >= 3,
+        checkStairLayouts: this.layout.connectorFixtureVersion >= 4,
+      });
+      if (generation !== this.generation || this.root.hidden) return;
+      if (!plan) {
+        this.status.textContent = 'Layout edit canceled; no maps were changed.';
+        return;
+      }
+      this.status.textContent = 'Saving the interior layout...';
+      await editCampaignDungeonInterior(this.gameManager, layoutId, plan, { expectedPlan });
+      if (await this.refresh()) this.status.textContent = 'Interior layout saved.';
+      else if (!this.root.hidden)
+        this.status.textContent = `Layout saved, but the overview could not refresh: ${this.status.textContent}`;
+    } catch (error) {
+      if (generation !== this.generation || this.root.hidden) return;
+      this.status.textContent = error.message;
+      GameErrors.input(error, { component: 'LocationOverviewView', operation: 'editLayout' });
+    } finally {
+      this.editing = false;
+      if (!this.root.hidden && this.scene) this.render();
+    }
+  }
+
+  async upgradeCavernRelief() {
+    if (this.editing || !this.layout || this.upgradeButton.disabled) return;
+    if (
+      !this.root.ownerDocument.defaultView.confirm(
+        'Update the generated shaped cavern rooms with natural relief? Existing scenery is preserved when it can safely fit; older rooms may refresh generated scenery. Occupied or authored rooms cannot be changed.'
+      )
+    )
+      return;
+    const generation = this.generation;
+    const expectedPlan = JSON.parse(JSON.stringify(this.layout.plan));
+    const layoutId = this.layout.id;
+    this.editing = true;
+    this.upgradeButton.disabled = true;
+    try {
+      this.status.textContent = 'Updating cavern relief...';
+      await editCampaignDungeonInterior(this.gameManager, layoutId, expectedPlan, {
+        expectedPlan,
+        upgradeShapedCaverns: true,
+      });
+      if (await this.refresh()) this.status.textContent = 'Cavern relief updated.';
+      else if (!this.root.hidden)
+        this.status.textContent = `Cavern relief was saved, but the overview could not refresh: ${this.status.textContent}`;
+    } catch (error) {
+      if (generation !== this.generation || this.root.hidden) return;
+      this.status.textContent = error.message;
+      GameErrors.input(error, { component: 'LocationOverviewView', operation: 'upgradeCavern' });
+    } finally {
+      this.editing = false;
+      if (!this.root.hidden && this.scene) this.render();
+    }
+  }
+
   async refresh() {
     const gm = this.gameManager;
     const library = gm.characterServices.library;
@@ -378,7 +597,7 @@ export default class LocationOverviewView {
     this.status.textContent = 'Refreshing overview...';
     try {
       const scene = await captureCampaignScene(gm, library);
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
       if (!world.listLocations().some((location) => location.id === selected))
         throw new Error('The selected location is no longer available');
@@ -387,10 +606,12 @@ export default class LocationOverviewView {
       this.populateLocations(selected);
       this.render();
       this.status.textContent = 'Overview updated.';
+      return true;
     } catch (error) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation) return false;
       this.status.textContent = error.message;
       GameErrors.input(error, { component: 'LocationOverviewView', operation: 'refresh' });
+      return false;
     }
   }
 

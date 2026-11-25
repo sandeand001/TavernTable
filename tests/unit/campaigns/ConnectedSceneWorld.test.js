@@ -16,6 +16,7 @@ import { testIndexedDB } from '../../helpers/indexedDB.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import classic from '../../../assets/data/resources/srd-2014-5.1-seed.1.json';
 import { createCampaignBoard as liveBoard } from '../../helpers/campaignBoard.js';
+import GameManager from '../../../src/core/GameManager.js';
 
 test('live campaign restore and capture retain inactive grids, exact local poses and turn costs', async () => {
   localStorage.clear();
@@ -96,6 +97,38 @@ test('live campaign restore and capture retain inactive grids, exact local poses
     expect(gm.token3DAdapter.getTokenVisual(gm.placedTokens[0])?.visible).toBe(true);
     expect(gm.token3DAdapter.getTokenVisual(gm.placedTokens[1])).toBeNull();
     expect(gm.token3DAdapter.getTokenMovementRange(gm.placedTokens[1])).toBeNull();
+  } finally {
+    for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
+    gm.token3DAdapter.disposeMovementRange();
+  }
+});
+
+test('a planned five-foot room restores, displays and captures its exact grid without clamping', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const scene = CampaignWorld.fromScene(sceneState(), { ruleset: '2014', library }).save();
+  Object.assign(scene.maps[0].grid, { cols: 1, rows: 1, plannedInterior: true });
+  scene.maps[0].terrain.heights = [[0]];
+  scene.creatures[0].gridX = 0;
+  scene.creatures[0].gridY = 0;
+  scene.creatures[0].pose = { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } };
+  const gm = liveBoard(library);
+  gm.terrainEngine.onResized(({ cols, rows }) => {
+    gm.cols = cols;
+    gm.rows = rows;
+  });
+  gm.stateCoordinator.validateTokenPositions = () =>
+    gm.tokenManager.validateTokenPositions(gm.cols, gm.rows);
+  gm.resizeGrid = GameManager.prototype.resizeGrid.bind(gm);
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    expect([gm.cols, gm.rows]).toEqual([1, 1]);
+    expect(gm.placedTokens).toHaveLength(1);
+    const captured = await captureCampaignScene(gm, library);
+    expect(captured.maps[0].grid).toMatchObject({ cols: 1, rows: 1, plannedInterior: true });
+    expect(captured.creatures[0]).toMatchObject({ gridX: 0, gridY: 0 });
+    gm.resizeGrid(1, 1);
+    expect([gm.cols, gm.rows]).toEqual([5, 5]);
   } finally {
     for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
     gm.token3DAdapter.disposeMovementRange();

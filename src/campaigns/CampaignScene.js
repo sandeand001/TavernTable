@@ -5,9 +5,12 @@ import { GRID_CONFIG } from '../config/GameConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { validateMovementEffects } from '../rules/falling.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
+import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { validateConnections } from './CampaignConnections.js';
 import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid } from './CampaignSurfaceClimb.js';
+import { validateInteriorLayouts } from './InteriorLayoutPersistence.js';
+import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
 import {
   buildingFloorId,
   buildingSignature,
@@ -74,10 +77,13 @@ function validateCamera(camera) {
 }
 
 function validateBoard(grid, terrain, version, base = 'ground', previousGeometry = null) {
+  const minimumCols = grid?.plannedInterior === true ? 1 : GRID_CONFIG.MIN_COLS;
+  const minimumRows = grid?.plannedInterior === true ? 1 : GRID_CONFIG.MIN_ROWS;
   if (
     !record(grid) ||
-    !integer(grid.cols, GRID_CONFIG.MIN_COLS, GRID_CONFIG.MAX_COLS) ||
-    !integer(grid.rows, GRID_CONFIG.MIN_ROWS, GRID_CONFIG.MAX_ROWS) ||
+    (grid.plannedInterior !== undefined && typeof grid.plannedInterior !== 'boolean') ||
+    !integer(grid.cols, minimumCols, GRID_CONFIG.MAX_COLS) ||
+    !integer(grid.rows, minimumRows, GRID_CONFIG.MAX_ROWS) ||
     !finite(grid.tileWorldSize, 0.001, 1000)
   )
     failure('grid dimensions');
@@ -107,7 +113,21 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     failure('terrain');
   let physical = null;
   if (terrain.cavern !== undefined) {
-    normalizeCavernRecipe(terrain.cavern);
+    const cavern = normalizeCavernRecipe(terrain.cavern);
+    if ((grid.cols < 5 || grid.rows < 5) && !(grid.plannedInterior === true && cavern.version >= 8))
+      failure('cavern grid dimensions');
+    if (
+      cavern.version >= 8 &&
+      (grid.plannedInterior !== true ||
+        cavern.openings.some(
+          ({ side, offsetFeet }) =>
+            offsetFeet >= 5 * (['north', 'south'].includes(side) ? grid.cols : grid.rows)
+        ) ||
+        cavern.landings.some(
+          ({ xFeet, zFeet }) => xFeet >= grid.cols * 5 || zFeet >= grid.rows * 5
+        ))
+    )
+      failure('planned cavern connections');
     if (terrain.cavern.version === 1 && !terrain.geometry) failure('cavern geometry');
   }
   const feetPerWorld = 5 / grid.tileWorldSize;
@@ -164,6 +184,57 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
         (!finite(placement.gridOffsetX, -0.5, 0.5) || !finite(placement.gridOffsetY, -0.5, 0.5)))
     )
       failure('placeable references');
+  }
+  if (terrain.sceneryVisibility !== undefined) {
+    const visibility = terrain.sceneryVisibility;
+    if (
+      !record(visibility) ||
+      Object.keys(visibility).some(
+        (key) =>
+          !(
+            visibility.version === 2 ? ['version', 'models', 'sightOwners'] : ['version', 'models']
+          ).includes(key)
+      ) ||
+      ![1, 2].includes(visibility.version) ||
+      !Array.isArray(visibility.models) ||
+      visibility.models.length > 50000 ||
+      (visibility.version === 2 &&
+        (!Array.isArray(visibility.sightOwners) ||
+          visibility.sightOwners.length !== (terrain.sightBounds?.length ?? 0) ||
+          new Set(visibility.sightOwners).size !== visibility.sightOwners.length ||
+          visibility.sightOwners.some(
+            (index) => !integer(index, 0, terrain.placeables.length - 1)
+          )))
+    )
+      failure('scenery visibility');
+    const modelKeys = new Set();
+    for (const model of visibility.models) {
+      if (
+        !record(model) ||
+        Object.keys(model).some(
+          (key) => !['modelKey', 'bounds', 'supportMinY', 'sightBounds'].includes(key)
+        ) ||
+        typeof model.modelKey !== 'string' ||
+        !model.modelKey.length ||
+        model.modelKey.length > 500 ||
+        /(?:^https?:|^data:|^blob:|\.\.)/i.test(model.modelKey) ||
+        modelKeys.has(model.modelKey) ||
+        !finite(model.supportMinY) ||
+        !record(model.bounds) ||
+        [model.bounds, model.sightBounds]
+          .filter((bounds) => bounds !== undefined)
+          .some(
+            (bounds) =>
+              !record(bounds) ||
+              Object.keys(bounds).some((key) => !['min', 'max'].includes(key)) ||
+              !vector(bounds.min) ||
+              !vector(bounds.max) ||
+              ['x', 'y', 'z'].some((axis) => bounds.min[axis] > bounds.max[axis])
+          )
+      )
+        failure('scenery visibility');
+      modelKeys.add(model.modelKey);
+    }
   }
   for (const key of ['coverBounds', 'sightBounds']) {
     if (
@@ -303,11 +374,41 @@ export function validateScene(scene, { ruleset, library }) {
     if (!record(scene.view) || !boards.has(scene.view.mapId)) failure('participant map view');
     validateConnections(scene.connections, scene.maps);
     validateLogicalPassages(scene.logicalPassages, scene.maps, scene.connections);
+    validateInteriorLayouts(scene.interiorLayouts, scene);
   } else {
     if (scene.logicalPassages !== undefined) failure('logical cavern passages');
+    if (scene.interiorLayouts !== undefined) failure('interior layouts');
     validateCampaignLocations(scene);
     legacyBoard = validateBoard(scene.grid, scene.terrain, scene.version);
   }
+  const shaftHoles = new Map();
+  for (const layout of scene.interiorLayouts || []) {
+    if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+    const areaMaps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
+    for (const connection of layout.plan.connections) {
+      const flight =
+        layout.connectorFixtureVersion >= 4 &&
+        ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind);
+      if (
+        !['ladder', 'rope'].includes(connection.kind) &&
+        !flight &&
+        !(layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door')
+      )
+        continue;
+      for (const end of connection.ends) {
+        const mapId = areaMaps.get(end.areaId);
+        const hole = boards
+          .get(mapId)
+          .geometry?.getVolume(
+            `${end.areaId}:${flight ? 'stairs' : 'shaft'}:opening:${connection.id}`
+          );
+        if (!hole?.throughTerrain) continue;
+        if (!shaftHoles.has(mapId)) shaftHoles.set(mapId, []);
+        shaftHoles.get(mapId).push(hole.bounds);
+      }
+    }
+  }
+  const hatches = plannedInteriorHatches(scene, (id) => boards.get(id)?.geometry);
   if (!Array.isArray(scene.creatures) || scene.creatures.length > 2000) failure('creature list');
   const ids = new Set();
   const placeholders = [];
@@ -392,23 +493,62 @@ export function validateScene(scene, { ruleset, library }) {
         z = world.z * feetPerWorld;
       const y = world.y * feetPerWorld;
       if (creature.pose.kind === 'ground') {
-        const support = geometry.findSupport(x, z, {
+        let support = geometry.findSupport(x, z, {
           belowFeet: y + 1e-5,
           clearanceFeet: 5,
           surfaceId: creature.pose.surfaceId ?? null,
         });
+        for (const hatch of hatches) {
+          if (hatch.mapId !== creature.mapId) continue;
+          const candidate = plannedHatchSupport(hatch, { grid, terrain }, geometry, world, {
+            surfaceId: creature.pose.surfaceId ?? null,
+            clearanceFeet: 5,
+          });
+          if (candidate && (!support || candidate.heightFeet > support.heightFeet + 1e-6))
+            support = candidate;
+        }
         if (!support || Math.abs(support.heightFeet - y) > 1e-4) failure('creature floor support');
       } else if (creature.pose.kind === 'flight') {
         const inset = 1e-5;
+        const square = {
+          min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
+          max: {
+            x: (creature.gridX + 1) * 5 - inset,
+            y: y + 5,
+            z: (creature.gridY + 1) * 5 - inset,
+          },
+        };
+        const inShaft = shaftHoles
+          .get(creature.mapId)
+          ?.some(
+            (hole) =>
+              x - 0.5 > hole.min.x + 1e-6 &&
+              x + 0.5 < hole.max.x - 1e-6 &&
+              z - 0.5 > hole.min.z + 1e-6 &&
+              z + 0.5 < hole.max.z - 1e-6
+          );
         if (
-          !geometry.isSpaceClear({
-            min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
-            max: {
-              x: (creature.gridX + 1) * 5 - inset,
-              y: y + 5,
-              z: (creature.gridY + 1) * 5 - inset,
-            },
-          })
+          !geometry.isSpaceClear(square) &&
+          (!inShaft ||
+            !geometry.isSpaceClear({
+              min: { x: x - 0.5, y, z: z - 0.5 },
+              max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+            }))
+        )
+          failure('flight clearance');
+        const body = inShaft
+          ? {
+              min: { x: x - 0.5, y, z: z - 0.5 },
+              max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+            }
+          : square;
+        if (
+          hatches.some(
+            (hatch) =>
+              hatch.mapId === creature.mapId &&
+              !hatch.open &&
+              boundsIntersectSolid(body, hatch.bounds, 1e-6)
+          )
         )
           failure('flight clearance');
       }
@@ -509,6 +649,17 @@ export function validateScene(scene, { ruleset, library }) {
       copyRollSummary(entry.rollResult);
   }
   restoreCombat(scene.combat, placeholders, library);
+  for (const effect of scene.combat.effects || [])
+    if (
+      effect.mapId !== undefined &&
+      (scene.version !== 3 ||
+        !scene.maps.some(
+          (map) =>
+            map.id === effect.mapId &&
+            (effect.locationId === undefined || mapLocationId(map) === effect.locationId)
+        ))
+    )
+      failure('spell effect map');
   if (scene.locations) {
     const locations = new Set(scene.locations.map((location) => location.id));
     for (const effect of scene.combat.effects || [])
@@ -539,5 +690,5 @@ export function decodeScene(text, context) {
   if (typeof text !== 'string' || text.length > 16000000) failure('scene data size');
   return validateScene(JSON.parse(text), context);
 }
-import { validateCampaignLocations } from './CampaignLocations.js';
+import { mapLocationId, validateCampaignLocations } from './CampaignLocations.js';
 import { validateLogicalPassages } from './CampaignLogicalPassages.js';

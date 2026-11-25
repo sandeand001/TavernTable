@@ -2,14 +2,19 @@ import { PlaceableMeshPool } from './PlaceableMeshPool.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { resolveCavernSceneryClearance } from './CavernSceneryClearance.js';
 import {
-  cavernEntranceCells,
-  naturalCavernRoutes,
+  cavernRecipeEntrances,
+  cavernSceneryRouteCells,
 } from '../../terrain/generation/CavernInteriors.js';
 
 export async function prepareBiomePlacements(
   gameManager,
   plan,
-  { elevationUnit, modelAssetCache = gameManager?.modelAssetCache, isTerrainSupported = null } = {}
+  {
+    elevationUnit,
+    modelAssetCache = gameManager?.modelAssetCache,
+    isTerrainSupported = null,
+    captureVisibility = false,
+  } = {}
 ) {
   const heights = plan?.heights;
   const rows = heights?.length;
@@ -26,6 +31,7 @@ export async function prepareBiomePlacements(
         !Array.isArray(row) || row.length !== cols || row.some((height) => !Number.isFinite(height))
     ) ||
     !Array.isArray(plan.placements) ||
+    typeof captureVisibility !== 'boolean' ||
     !Number.isFinite(spatial?.tileWorldSize) ||
     spatial.tileWorldSize <= 0 ||
     !Number.isFinite(worldElevationUnit) ||
@@ -53,7 +59,14 @@ export async function prepareBiomePlacements(
     typeof modelAssetCache?.getModel !== 'function'
   )
     throw new Error('The terrain model cache is unavailable');
-  if (!plan.placements.length) return { placements: [], sightBounds: [], coverBounds: [] };
+  if (!plan.placements.length)
+    return {
+      placements: [],
+      sightBounds: [],
+      coverBounds: [],
+      visibilityModels: [],
+      visibilityOwners: [],
+    };
 
   const { Scene } = await import('three');
   const stagedManager = {
@@ -80,7 +93,11 @@ export async function prepareBiomePlacements(
       return heights[y][x];
     },
   };
-  const pool = new PlaceableMeshPool({ gameManager: stagedManager, publishMetrics: false });
+  const pool = new PlaceableMeshPool({
+    gameManager: stagedManager,
+    publishMetrics: false,
+    captureVisibility,
+  });
   try {
     const results = await Promise.allSettled(
       plan.placements.map((placement) => pool.addPlaceable({ ...placement }, { strict: true }))
@@ -94,16 +111,14 @@ export async function prepareBiomePlacements(
       });
     }
     if (plan.cavern) {
-      const routeCells = naturalCavernRoutes({
+      const routeCells = cavernSceneryRouteCells(
+        plan.cavern,
         cols,
         rows,
-        getHeight: (x, z) => heights[z][x],
-        exits: plan.cavern.exits,
-        seed: plan.cavern.seed,
-      }).flatMap(({ cells }) => cells);
-      routeCells.push(
-        ...plan.cavern.exits.flatMap((side) => cavernEntranceCells(side, cols, rows))
+        (x, z) => heights[z][x],
+        plan.cavernRouteCells
       );
+      routeCells.push(...cavernRecipeEntrances(plan.cavern, cols, rows));
       resolveCavernSceneryClearance(pool, {
         routeCells,
         tileWorldSize: spatial.tileWorldSize,
@@ -115,6 +130,8 @@ export async function prepareBiomePlacements(
       placements: readPlaceablePlacements(pool),
       sightBounds: pool.sightBlockingBounds(),
       coverBounds: pool.targetingCoverBounds(),
+      visibilityModels: pool.snapshotVisibilityModels(),
+      visibilityOwners: captureVisibility ? pool.snapshotVisibilityOwners() : [],
     };
   } finally {
     pool.dispose();

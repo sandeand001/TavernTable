@@ -143,7 +143,13 @@ export function generateBiomeStructures({
         );
       }),
       geometry: {
-        version: allStructures.length ? 3 : volumes.some((volume) => volume.shape) ? 2 : 1,
+        version: volumes.some((volume) => volume.throughTerrain)
+          ? 4
+          : allStructures.length
+            ? 3
+            : volumes.some((volume) => volume.shape)
+              ? 2
+              : 1,
         ...(allStructures.length ? { structures: allStructures } : {}),
         volumes,
       },
@@ -185,8 +191,9 @@ export function generateBiomeStructures({
     const generatedIds = new Set(generatedStructures.map((spec) => spec.id));
     interior.geometry = {
       ...interior.geometry,
-      version:
-        preserved.length || generatedStructures.length
+      version: protectedVolumes.some((volume) => volume.throughTerrain)
+        ? 4
+        : preserved.length || generatedStructures.length
           ? 3
           : protectedVolumes.some((volume) => volume.shape)
             ? 2
@@ -504,7 +511,7 @@ export function generateBiomeStructures({
   if (generated.length > budget.volumes)
     throw new Error('Generated structures exceed the map geometry budget');
   let geometrySnapshot = {
-    version: 3,
+    version: protectedVolumes.some((volume) => volume.throughTerrain) ? 4 : 3,
     structures: [...preserved, ...structures],
     volumes: [...protectedVolumes, ...generated],
   };

@@ -53,6 +53,110 @@ function preparationFixture() {
 }
 
 describe('Instanced model transforms', () => {
+  test('planned torches retain their wall offsets through save and restore', async () => {
+    const { gameManager, model } = preparationFixture();
+    model.material.name = 'Fire';
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    gameManager.terrainEngine = { biomeKey: 'dungeon', biomeSeed: 42 };
+    const pool = new PlaceableMeshPool({ gameManager });
+    const torch = {
+      type: 'plant',
+      modelKey: 'source-dungeon-torch',
+      placeableId: 'source-dungeon-torch',
+      generatedBiome: true,
+      biomeKey: 'dungeon',
+      biomeSeed: 42,
+      gridX: 2,
+      gridY: 0,
+      gridOffsetX: 0,
+      gridOffsetY: -0.28,
+    };
+    try {
+      const handle = await pool.addPlaceable(torch, { strict: true });
+      const matrix = new three.Matrix4();
+      pool._groups.get(handle.key).instancedMesh.getMatrixAt(handle.index, matrix);
+      expect(matrix.elements[14]).toBeCloseTo(0.22);
+      const [saved] = await pool.snapshotPlacements();
+      expect(saved).toMatchObject({ gridOffsetX: 0, gridOffsetY: -0.28 });
+      await pool.restorePlacements([saved]);
+      const [restored] = await pool.snapshotPlacements();
+      expect(restored).toEqual(saved);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('saved scenery carries its actual transformed bounds for connected-room visibility', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 2;
+    gameManager.terrainEngine = { biomeKey: 'cavern', biomeSeed: 42 };
+    const pool = new PlaceableMeshPool({ gameManager, captureVisibility: true });
+    try {
+      await pool.addPlaceable(
+        { type: 'plant', modelKey: 'fixture-prop', gridX: 3, gridY: 3 },
+        { strict: true }
+      );
+      const handle = await pool.addPlaceable(
+        {
+          type: 'plant',
+          modelKey: 'source-cave-stalagmite',
+          placeableId: 'source-cave-stalagmite',
+          generatedBiome: true,
+          biomeKey: 'cavern',
+          biomeSeed: 42,
+          gridX: 1,
+          gridY: 2,
+        },
+        { strict: true }
+      );
+      await pool.addPlaceable(
+        {
+          type: 'plant',
+          modelKey: 'source-cave-stalagmite',
+          placeableId: 'source-cave-stalagmite',
+          generatedBiome: true,
+          biomeKey: 'cavern',
+          biomeSeed: 42,
+          gridX: 0,
+          gridY: 0,
+        },
+        { strict: true }
+      );
+      const saved = await pool.snapshotPlacements();
+      const models = pool.snapshotVisibilityModels();
+      const visibility = models.find(({ modelKey }) => modelKey === 'source-cave-stalagmite');
+      expect(models).toHaveLength(2);
+      expect(pool.snapshotVisibilityOwners()).toEqual([1, 2]);
+      expect(visibility.modelKey).toBe('source-cave-stalagmite');
+      const matrix = new three.Matrix4();
+      pool._groups.get(handle.key).instancedMesh.getMatrixAt(handle.index, matrix);
+      const bounds = new three.Box3(
+        new three.Vector3(...Object.values(visibility.bounds.min)),
+        new three.Vector3(...Object.values(visibility.bounds.max))
+      ).applyMatrix4(matrix);
+      expect(bounds.min.y).toBeCloseTo(1);
+      expect(bounds.max.y).toBeGreaterThan(1);
+      const sight = new three.Box3(
+        new three.Vector3(...Object.values(visibility.sightBounds.min)),
+        new three.Vector3(...Object.values(visibility.sightBounds.max))
+      ).applyMatrix4(matrix);
+      expect(sight.min.toArray()).toEqual(Object.values(pool.sightBlockingBounds()[0].min));
+      expect(sight.max.toArray()).toEqual(Object.values(pool.sightBlockingBounds()[0].max));
+      await pool.restorePlacements(saved);
+      expect(await pool.snapshotPlacements()).toEqual(saved);
+      expect(pool.snapshotVisibilityModels()).toEqual(models);
+      expect(pool.snapshotVisibilityOwners()).toEqual([1, 2]);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
   test.each(['cavern', 'crystalSpires'])(
     '%s formations vary substantially in size and have natural within-tile offsets',
     async (biomeKey) => {

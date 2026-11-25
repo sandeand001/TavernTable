@@ -15,6 +15,17 @@ import { isOpeningHoldValid } from '../../campaigns/CampaignOpeningClimb.js';
 import { isSurfaceGripValid } from '../../campaigns/CampaignSurfaceClimb.js';
 import { createBoxCell, clipCell, createConvexCell } from '../../terrain/ConvexGeometry.js';
 import { planConnection } from '../../campaigns/CampaignConnections.js';
+import { plannedHatchSupport } from '../../campaigns/InteriorShaftGeometry.js';
+import { interiorAreaFootprintPlanes } from '../../campaigns/InteriorAreaShape.js';
+import {
+  createExteriorCavernAreaWalls,
+  EXTERIOR_CAVERN_WALL_PADDING_FEET,
+  publicCavernLayout,
+} from '../../campaigns/InteriorDungeonWalls.js';
+import {
+  CAVERN_FLOOR_LEVEL,
+  SHAPED_CAVERN_EXTERIOR_VERSION,
+} from '../../terrain/generation/CavernInteriors.js';
 
 export default class PublicPlayerLocation {
   constructor(assets) {
@@ -24,6 +35,7 @@ export default class PublicPlayerLocation {
     this.logicalPassages = assets.logicalPassages || [];
     this.doorPanels = assets.doorPanels || [];
     this.geometries = new Map();
+    this.exteriorCavernWalls = new Map();
     this.obstacles = new Map();
     this.mapRevision = 0;
   }
@@ -105,6 +117,48 @@ export default class PublicPlayerLocation {
     return geometry;
   }
 
+  getExteriorCavernWalls(id) {
+    const map = this.getMap(id);
+    const exterior = map.terrain.exteriorCavern;
+    if (!exterior) return null;
+    if (this.exteriorCavernWalls.has(id)) return this.exteriorCavernWalls.get(id);
+    const plan = publicCavernLayout({
+      areaId: exterior.areaId,
+      shape: exterior.shape,
+      grid: map.grid,
+      openings: this.getLogicalPassages(id),
+    });
+    const area = plan.areas[0];
+    const paddingFeet = EXTERIOR_CAVERN_WALL_PADDING_FEET;
+    const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+    const floorFeet = CAVERN_FLOOR_LEVEL * feetPerLevel;
+    const geometry = new TerrainGeometry({
+      widthFeet: area.widthFeet + paddingFeet * 2,
+      depthFeet: area.depthFeet + paddingFeet * 2,
+      getTerrainHeightFeet: () => floorFeet - 100,
+    });
+    geometry.load(
+      createExteriorCavernAreaWalls(plan, area.id, {
+        biomeKey: map.terrain.biome,
+        seed: map.terrain.seed,
+        floorFeet,
+        feetPerLevel,
+        recipeVersion: exterior.version ?? SHAPED_CAVERN_EXTERIOR_VERSION,
+        requireComplete: false,
+      })
+    );
+    const value = {
+      geometry,
+      paddingFeet,
+      areaId: area.id,
+      shape: exterior.shape,
+      version: exterior.version ?? SHAPED_CAVERN_EXTERIOR_VERSION,
+      footprintPlanes: interiorAreaFootprintPlanes(area),
+    };
+    this.exteriorCavernWalls.set(id, value);
+    return value;
+  }
+
   getBuildingFloorRenderContext(id) {
     return this.getMap(id).floorContext ?? null;
   }
@@ -119,6 +173,10 @@ export default class PublicPlayerLocation {
   getLogicalPassages(mapId = null) {
     if (mapId !== null) this.getMap(mapId);
     return this.logicalPassages.filter((passage) => mapId === null || passage.mapId === mapId);
+  }
+
+  getPlannedStairNavigationPoints(mapId) {
+    return (this.getMap(mapId).stairNavigationPoints || []).map((point) => ({ ...point }));
   }
 
   planConnection(id, mapId, localWorld, options = {}) {
@@ -175,7 +233,8 @@ export default class PublicPlayerLocation {
         ...mapGeometryObstacles(
           map,
           id === mapId && geometry ? geometry : this.getMapGeometry(id),
-          this.obstacles
+          this.obstacles,
+          this.getExteriorCavernWalls(id)
         )
       );
       const cover =
@@ -185,15 +244,74 @@ export default class PublicPlayerLocation {
     return [...result, ...this.doorPanels.flatMap((door) => door.cells)];
   }
 
+  _hatchSupport(map, geometry, point, options) {
+    let best = null;
+    const scale = 5 / map.grid.tileWorldSize;
+    for (const passage of this.logicalPassages) {
+      if (passage.mapId !== map.id || passage.kind !== 'trap-door' || passage.open) continue;
+      const panel = this.doorPanels.find((entry) => entry.id === passage.id);
+      if (!panel?.mapIds.includes(map.id)) continue;
+      for (const cell of panel.cells) {
+        if (cell.planes) continue;
+        const a = campaignToLocalWorld(map, cell.min);
+        const b = campaignToLocalWorld(map, cell.max);
+        const bounds = {
+          min: Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, Math.min(a[axis], b[axis]) * scale])
+          ),
+          max: Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, Math.max(a[axis], b[axis]) * scale])
+          ),
+        };
+        const support = plannedHatchSupport(
+          { id: passage.id, open: false, bounds },
+          map,
+          geometry,
+          point,
+          options
+        );
+        if (support && (!best || support.heightFeet > best.heightFeet + 1e-6)) best = support;
+      }
+    }
+    return best;
+  }
+
   findLocalSupport(id, point, options = {}) {
-    return localMapSupport(this.getMap(id), this.getMapGeometry(id), point, options);
+    const map = this.getMap(id);
+    const geometry = options.geometry ?? this.getMapGeometry(id);
+    const ground = localMapSupport(map, geometry, point, options);
+    const hatch = this._hatchSupport(map, geometry, point, options);
+    return hatch && (!ground || hatch.heightFeet > ground.heightFeet + 1e-6) ? hatch : ground;
   }
 
   findSupportBelow(point, options = {}) {
     const maps = this.listLocationMaps(options.mapId || this.viewMapId).map(({ id }) =>
       this.getMap(id)
     );
-    return supportBelowMaps(maps, (id) => this.getMapGeometry(id), point, options);
+    let best = supportBelowMaps(maps, (id) => this.getMapGeometry(id), point, options);
+    for (const map of maps) {
+      const local = campaignToLocalWorld(map, point);
+      const x = Math.floor(local.x / map.grid.tileWorldSize);
+      const z = Math.floor(local.z / map.grid.tileWorldSize);
+      if (x < 0 || z < 0 || x >= map.grid.cols || z >= map.grid.rows) continue;
+      const geometry =
+        map.id === options.mapId && options.geometry
+          ? options.geometry
+          : this.getMapGeometry(map.id);
+      const support = this._hatchSupport(map, geometry, local, {});
+      if (!support) continue;
+      const world = { ...local, y: support.heightWorld };
+      const positionFeet = localWorldToCampaign(map, world);
+      if (best && positionFeet.y <= best.positionFeet.y + 1e-6) continue;
+      best = {
+        mapId: map.id,
+        world,
+        positionFeet,
+        surfaceId: support.id,
+        layerId: support.layerId,
+      };
+    }
+    return best;
   }
 
   hasLineOfSight(observer, target, options = {}) {

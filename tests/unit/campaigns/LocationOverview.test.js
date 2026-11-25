@@ -82,6 +82,157 @@ test('a requested location must exist', () => {
   );
 });
 
+test('overview links use each positioned opening rather than the center of the wall', () => {
+  const scene = {
+    maps: [map('a', 'one'), map('b', 'two')],
+    logicalPassages: [0, 15].map((offsetFeet) => ({
+      id: `link-${offsetFeet}`,
+      kind: 'chamber',
+      ends: [
+        { mapId: 'a', side: 'east', offsetFeet },
+        { mapId: 'b', side: 'west', offsetFeet },
+      ],
+    })),
+  };
+  const edges = buildLocationOverview(scene, 'one').edges;
+  expect(edges).toHaveLength(2);
+  expect(edges[1].points[0].y - edges[0].points[0].y).toBe(30);
+  expect(edges[1].points[1].y - edges[0].points[1].y).toBe(30);
+});
+
+test('a logical door includes its connected room and is identified as a door', () => {
+  const scene = {
+    maps: [map('a', 'one'), map('b', 'two')],
+    logicalPassages: [
+      {
+        id: 'door',
+        kind: 'door',
+        ends: [
+          { mapId: 'a', side: 'east', offsetFeet: 0 },
+          { mapId: 'b', side: 'west', offsetFeet: 0 },
+        ],
+      },
+    ],
+  };
+  const overview = buildLocationOverview(scene, 'one');
+  expect(overview.nodes.map(({ id }) => id)).toEqual(['a', 'b']);
+  expect(overview.edges).toEqual([expect.objectContaining({ id: 'door', kind: 'door' })]);
+});
+
+test('a vertical logical connection includes its destination on the correct level', () => {
+  const scene = {
+    maps: [map('lower', 'one'), map('upper', 'two', { y: 10 })],
+    logicalPassages: [
+      {
+        version: 3,
+        id: 'ladder',
+        kind: 'ladder',
+        ends: [
+          { mapId: 'lower', xFeet: 5, zFeet: 10 },
+          { mapId: 'upper', xFeet: 15, zFeet: 20 },
+        ],
+      },
+    ],
+  };
+  const overview = buildLocationOverview(scene, 'one');
+  expect(overview.nodes.map(({ id }) => id)).toEqual(['lower', 'upper']);
+  expect(overview.levels.map(({ level }) => level)).toEqual([10, 0]);
+  expect(overview.edges).toEqual([
+    expect.objectContaining({ id: 'ladder', kind: 'ladder', points: expect.any(Array) }),
+  ]);
+});
+
+test('a saved interior overview retains the deliberate plan positions and diagram gaps', () => {
+  const scene = {
+    maps: [map('a', 'one'), map('b', 'two'), map('c', 'three')],
+    logicalPassages: [
+      {
+        id: 'ab',
+        kind: 'chamber',
+        ends: [
+          { mapId: 'a', side: 'east', offsetFeet: 0 },
+          { mapId: 'b', side: 'west', offsetFeet: 0 },
+        ],
+      },
+      {
+        id: 'ac',
+        kind: 'door',
+        ends: [
+          { mapId: 'a', side: 'south', offsetFeet: 0 },
+          { mapId: 'c', side: 'north', offsetFeet: 0 },
+        ],
+      },
+    ],
+    interiorLayouts: [
+      {
+        areas: [
+          { areaId: 'room-a', mapId: 'a' },
+          { areaId: 'room-b', mapId: 'b' },
+          { areaId: 'room-c', mapId: 'c' },
+        ],
+        plan: {
+          areas: [
+            { id: 'room-a', xFeet: 0, zFeet: 0 },
+            { id: 'room-b', xFeet: 100, zFeet: 15 },
+            { id: 'room-c', xFeet: 10, zFeet: 75 },
+          ],
+        },
+      },
+    ],
+  };
+  const overview = buildLocationOverview(scene, 'one');
+  const a = overview.nodes.find(({ id }) => id === 'a');
+  const b = overview.nodes.find(({ id }) => id === 'b');
+  const c = overview.nodes.find(({ id }) => id === 'c');
+  expect([b.x - a.x, b.y - a.y]).toEqual([200, 30]);
+  expect([c.x - a.x, c.y - a.y]).toEqual([20, 150]);
+  expect(overview.edges.map(({ id }) => id)).toEqual(['ab', 'ac']);
+});
+
+test('portal links include external maps without disturbing planned room positions', () => {
+  const scene = {
+    maps: [map('a', 'one'), map('b', 'two'), map('outside', 'outside')],
+    logicalPassages: [
+      {
+        id: 'door',
+        kind: 'chamber',
+        ends: [
+          { mapId: 'a', side: 'east', offsetFeet: 0 },
+          { mapId: 'b', side: 'west', offsetFeet: 0 },
+        ],
+      },
+      {
+        id: 'portal',
+        kind: 'portal',
+        ends: [
+          { mapId: 'a', xFeet: 5, zFeet: 5 },
+          { mapId: 'outside', xFeet: 10, zFeet: 15 },
+        ],
+      },
+    ],
+    interiorLayouts: [
+      {
+        areas: [
+          { areaId: 'room-a', mapId: 'a' },
+          { areaId: 'room-b', mapId: 'b' },
+        ],
+        plan: {
+          areas: [
+            { id: 'room-a', xFeet: 0, zFeet: 0 },
+            { id: 'room-b', xFeet: 100, zFeet: 15 },
+          ],
+        },
+      },
+    ],
+  };
+  const overview = buildLocationOverview(scene, 'one');
+  const a = overview.nodes.find(({ id }) => id === 'a');
+  const b = overview.nodes.find(({ id }) => id === 'b');
+  expect([b.x - a.x, b.y - a.y]).toEqual([200, 30]);
+  expect(overview.nodes.some(({ id }) => id === 'outside')).toBe(true);
+  expect(overview.edges.find(({ id }) => id === 'portal').points).toHaveLength(2);
+});
+
 test('very different area sizes can be arranged without overlapping', () => {
   const scene = {
     maps: [

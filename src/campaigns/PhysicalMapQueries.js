@@ -3,7 +3,7 @@ import {
   campaignToLocalWorld,
   mapFeetToCampaign,
 } from './CampaignCoordinates.js';
-import { pointInsideSolid, segmentIntersectsSolid } from '../terrain/ConvexGeometry.js';
+import { clipCell, pointInsideSolid, segmentIntersectsSolid } from '../terrain/ConvexGeometry.js';
 
 const finitePoint = (point) =>
   point && ['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis]));
@@ -38,7 +38,45 @@ export function mapSolidToCampaign(map, cell) {
   };
 }
 
-export function mapGeometryObstacles(map, geometry, cache) {
+export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
+  if (exterior) {
+    let cached = cache.get(map.id);
+    if (
+      cached?.geometry !== geometry ||
+      cached.revision !== geometry.revision ||
+      cached.exterior !== exterior
+    ) {
+      const obstacles = [];
+      const wallId = `${exterior.areaId}:shape:wall`;
+      for (const cell of geometry.getSolidCells()) {
+        if (cell.id !== wallId) {
+          obstacles.push(mapSolidToCampaign(map, cell));
+          continue;
+        }
+        for (const planes of exterior.footprintPlanes) {
+          let clipped = cell;
+          for (const plane of planes) {
+            clipped = clipCell(clipped, plane);
+            if (!clipped) break;
+          }
+          if (clipped) obstacles.push(mapSolidToCampaign(map, clipped));
+        }
+      }
+      const owner = {
+        ...map,
+        originFeet: {
+          ...map.originFeet,
+          x: map.originFeet.x - exterior.paddingFeet,
+          z: map.originFeet.z - exterior.paddingFeet,
+        },
+      };
+      for (const cell of exterior.geometry.getSolidCells())
+        if (cell.materialRole === 'rock') obstacles.push(mapSolidToCampaign(owner, cell));
+      cached = { geometry, revision: geometry.revision, exterior, obstacles };
+      cache.set(map.id, cached);
+    }
+    return cached.obstacles;
+  }
   if (geometry.hasCurves) {
     const cells = geometry.getSolidCells();
     let cached = cache.get(map.id);
@@ -66,6 +104,7 @@ export function mapGeometryObstacles(map, geometry, cache) {
             max: { x: axes.x[x], y: span.top, z: axes.z[z] },
           }),
           ...(span.layerId ? { layerId: span.layerId } : {}),
+          ...(span.bottom === -Infinity ? { unboundedBelow: true } : {}),
         });
     }
   return result;

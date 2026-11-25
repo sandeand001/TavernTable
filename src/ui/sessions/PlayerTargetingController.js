@@ -22,6 +22,12 @@ export default class PlayerTargetingController {
     };
     this.down = (event) => this.capture(event, true);
     this.pointer = (event) => this.capture(event, false);
+    this.pointerDown = (event) => {
+      const canvas =
+        this.gameManager.getEventCanvas?.() || this.gameManager.threeSceneManager.canvas;
+      if (this.active && event.button === 0 && canvas && event.composedPath().includes(canvas))
+        event.stopImmediatePropagation();
+    };
     this.frame = () => {
       if (!this.active) return;
       const state = this.getState();
@@ -34,7 +40,8 @@ export default class PlayerTargetingController {
     };
     document.addEventListener('keydown', this.key, true);
     window.addEventListener('mousedown', this.down, true);
-    for (const type of ['pointerdown', 'pointerup', 'mouseup', 'click', 'dblclick'])
+    window.addEventListener('pointerdown', this.pointerDown, true);
+    for (const type of ['pointerup', 'mouseup', 'click', 'dblclick'])
       window.addEventListener(type, this.pointer, true);
   }
 
@@ -82,6 +89,7 @@ export default class PlayerTargetingController {
         resolve,
         error: '',
         origin: null,
+        connectedOrigin: false,
         placed: profile.anchor === 'caster',
         direction: null,
       };
@@ -91,11 +99,38 @@ export default class PlayerTargetingController {
     });
   }
 
+  targets() {
+    const active = this.active;
+    const snapshot = this.getState().publicScene;
+    const targets = new Map(snapshot.actors.map((actor) => [actor.id, actor]));
+    if (active.profile.kind !== 'tokens' || active.action.spellEffectId)
+      return [...targets.values()];
+    const observer = targets.get(active.token.id);
+    if (!observer) throw new Error('The active targeting observer is no longer available');
+    const distance = (point) =>
+      Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(point[axis] - observer.pose.world[axis])));
+    const connected = new Map();
+    for (const { actors } of snapshot.glimpses || [])
+      for (const actor of actors) {
+        if (targets.has(actor.id)) continue;
+        const previous = connected.get(actor.id);
+        if (!previous || distance(actor.world) < distance(previous.world))
+          connected.set(actor.id, actor);
+      }
+    for (const actor of connected.values())
+      targets.set(actor.id, {
+        ...actor,
+        mapId: snapshot.presentation.mapId,
+        pose: { world: actor.world },
+      });
+    return [...targets.values()];
+  }
+
   render() {
     const active = this.active;
     if (!active) return;
     const selected = new Map(active.targets.map((target) => [target.tokenId, target.count]));
-    const actors = this.getState().publicScene.actors.filter(
+    const actors = this.targets().filter(
       (actor) => active.profile.kind !== 'self' || actor.id === active.token.id
     );
     this.root.innerHTML = `<header><h3>${escape(active.action.label)}: choose targets</h3>
@@ -103,6 +138,8 @@ export default class PlayerTargetingController {
       <p>Only the active character's authorized visible creatures are shown. The host checks range, line of sight, eligibility and resource costs.</p>
       ${active.profile.requiresWilling ? '<p>The host assumes non-hostile creatures are willing; no owner or DM consent checkbox is required.</p>' : ''}
       ${['area', 'point'].includes(active.profile.kind) ? '<p>Click an authorized floor to place the destination. This is a target preview only; the host determines the affected creatures and costs.</p>' : ''}
+      ${active.profile.kind === 'area' ? '<p>Area effects can reach connected rooms along straight paths through open passages. Effects can originate on visible connected-room floors; spreading around corners requires manual resolution.</p>' : ''}
+      ${active.action.spellEffectId ? '<p>Move the effect to a visible floor within its allowed range. Resolve the movement path and triggered effects manually.</p>' : ''}
       <div class="targeting-targets">${actors
         .map(
           (actor) => `
@@ -122,7 +159,7 @@ export default class PlayerTargetingController {
 
   toggle(id, minus = false) {
     const active = this.active;
-    if (!active || !this.getState().publicScene.actors.some((actor) => actor.id === id))
+    if (!active || !this.targets().some((actor) => actor.id === id))
       throw new Error('The selected creature is not visible to this character');
     if (active.profile.kind === 'self' && id !== active.token.id)
       throw new Error('This action targets the caster only');
@@ -136,7 +173,7 @@ export default class PlayerTargetingController {
     this.renderOverlay();
   }
 
-  placeOrigin(mapId, point) {
+  placeOrigin(mapId, point, { connectedOrigin = false } = {}) {
     const active = this.active;
     if (!active || !['area', 'point'].includes(active.profile.kind))
       throw new Error('Choose an area or point action before placing a destination');
@@ -145,6 +182,7 @@ export default class PlayerTargetingController {
     const world = this.gameManager.campaignWorld;
     world.getMap(mapId);
     active.origin = world.toCampaignPosition(mapId, point);
+    active.connectedOrigin = connectedOrigin;
     active.placed = true;
     active.error = '';
     this.render();
@@ -184,6 +222,7 @@ export default class PlayerTargetingController {
               : ['area', 'point'].includes(active.profile.kind)
                 ? {
                     ...(active.origin ? { origin: { ...active.origin } } : {}),
+                    ...(active.connectedOrigin ? { connectedOrigin: true } : {}),
                     ...(active.direction ? { direction: { ...active.direction } } : {}),
                   }
                 : { targets: active.targets.map((target) => ({ ...target })) },
@@ -211,15 +250,40 @@ export default class PlayerTargetingController {
     event.stopImmediatePropagation();
     if (!select) return;
     try {
-      const picked = this.gameManager.pickingService.pickGroundSync(
-        event.clientX,
-        event.clientY,
-        canvas
-      );
+      if (this.active.profile.kind === 'tokens' && !this.active.action.spellEffectId) {
+        const target = this.gameManager.pickingService.pickLogicalTargetSync?.(
+          event.clientX,
+          event.clientY,
+          canvas
+        );
+        if (target) {
+          this.toggle(target);
+          return;
+        }
+      }
       if (['area', 'point'].includes(this.active.profile.kind)) {
-        if (!picked?.point) throw new Error('Choose a supported native floor destination');
-        this.placeOrigin(this.gameManager.campaignMapId, picked.point);
+        const picked = this.gameManager.pickingService.pickAreaGroundSync(
+          event.clientX,
+          event.clientY,
+          canvas
+        );
+        if (
+          !picked?.world ||
+          (!picked.grid && !picked.connectedOrigin) ||
+          (picked.surface && picked.surface.kind !== 'floor')
+        )
+          throw new Error('Choose a supported native floor destination');
+        if (picked.connectedOrigin && this.active.profile.anchor === 'caster')
+          throw new Error('This effect must originate at the caster');
+        this.placeOrigin(this.gameManager.campaignMapId, picked.world, {
+          connectedOrigin: picked.connectedOrigin === true,
+        });
       } else {
+        const picked = this.gameManager.pickingService.pickGroundSync(
+          event.clientX,
+          event.clientY,
+          canvas
+        );
         if (!picked?.token) throw new Error('Choose a visible creature on the map');
         this.toggle(picked.token.id);
       }
@@ -242,7 +306,12 @@ export default class PlayerTargetingController {
     if (!actor) throw new Error('The active targeting observer is no longer available');
     const origin = world.toCampaignPosition(actor.mapId, actor.pose.world);
     if (active.profile.rangeFeet > 0)
-      this.overlay.range(origin, active.profile.rangeFeet, 0x67e8f9);
+      this.overlay.range(
+        active.action.spellEffectId ? active.action.effectOrigin : origin,
+        active.profile.rangeFeet,
+        0x67e8f9
+      );
+    if (active.action.spellEffectId) this.overlay.ring(active.action.effectOrigin, 1, 0x67e8f9);
     const selected = new Set(active.targets.map((target) => target.tokenId));
     if (active.profile.kind === 'area' && (active.origin || active.profile.anchor === 'caster')) {
       const projectedActor = {
@@ -251,7 +320,15 @@ export default class PlayerTargetingController {
       };
       const selection = {
         ...(active.origin ? { origin: active.origin } : {}),
-        direction: active.direction || facingDirection(projectedActor.facingAngle),
+        ...(active.action.effectDirection && active.origin
+          ? {
+              aim: {
+                x: active.origin.x + active.action.effectDirection.x,
+                y: active.origin.y + active.action.effectDirection.y,
+                z: active.origin.z + active.action.effectDirection.z,
+              },
+            }
+          : { direction: active.direction || facingDirection(projectedActor.facingAngle) }),
       };
       this.overlay.area(
         areaPlacement(active.profile, projectedActor, selection, 5),
@@ -260,7 +337,7 @@ export default class PlayerTargetingController {
       );
     } else if (active.profile.kind === 'point' && active.origin)
       this.overlay.ring(active.origin, 1, 0xfbbf24);
-    for (const target of state.publicScene.actors)
+    for (const target of this.targets())
       if (active.profile.kind !== 'self' || target.id === actor.id)
         this.overlay.ring(
           world.toCampaignPosition(target.mapId, target.pose.world),
@@ -286,7 +363,8 @@ export default class PlayerTargetingController {
     this.cancel();
     document.removeEventListener('keydown', this.key, true);
     window.removeEventListener('mousedown', this.down, true);
-    for (const type of ['pointerdown', 'pointerup', 'mouseup', 'click', 'dblclick'])
+    window.removeEventListener('pointerdown', this.pointerDown, true);
+    for (const type of ['pointerup', 'mouseup', 'click', 'dblclick'])
       window.removeEventListener(type, this.pointer, true);
     this.frameManager?.removeAnimationCallback(this.frame);
     this.overlay?.dispose();

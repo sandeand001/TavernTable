@@ -14,7 +14,7 @@ test('the shared game layout retains dice, camera settings and player tabs while
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const id = library.create('Player scout');
   const controls = new PlayerControls({ identity: { role: 'player' }, library });
-  controls.update({
+  const state = {
     campaign: { id: 'table', name: 'Test table' },
     profile: { name: 'Player' },
     observerTokenId: 'real-scout',
@@ -23,7 +23,8 @@ test('the shared game layout retains dice, camera settings and player tabs while
     location: { id: 'location', name: 'Village' },
     publicScene: { presentation: { mapId: 'main' } },
     gameplay: { version: 1, commands: [], ownedTokens: [], turn: null },
-  });
+  };
+  controls.update(state);
   expect(document.querySelectorAll('[data-dice]')).toHaveLength(6);
   expect(document.querySelector('[data-tab="dice-log"]').hidden).toBe(false);
   expect(document.querySelector('[data-tab="compendium"]').hidden).toBe(false);
@@ -35,6 +36,17 @@ test('the shared game layout retains dice, camera settings and player tabs while
   expect(document.getElementById('saved-character-roster').textContent).toContain('Player scout');
   expect(document.querySelector('[aria-label="Active character"]').value).toBe('real-scout');
   expect(document.querySelector('[aria-label="Location area"]').value).toBe('main');
+  const notice = document.querySelector('[data-player-sight-notice]');
+  expect(notice.hidden).toBe(true);
+  state.publicScene.glimpses = [{}];
+  controls.update(state);
+  expect(notice.hidden).toBe(false);
+  expect(notice.textContent).toContain('Zoom out');
+  const passageNotice = document.querySelector('[data-player-passage-notice]');
+  passageNotice.hidden = false;
+  controls.endAccess();
+  expect(notice.hidden).toBe(true);
+  expect(passageNotice.hidden).toBe(true);
   controls.destroy();
 });
 
@@ -57,6 +69,49 @@ test('destroying player controls releases roster handlers and preserves the exis
   button.click();
   expect(opened).toEqual([]);
   expect(terrain.inert).toBe(true);
+});
+
+test('player controls distinguish positioned passages and closed doors on the same wall', () => {
+  const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const selected = [];
+  const controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: {
+      campaignMapId: 'main',
+      campaignWorld: {
+        getLogicalPassages: () => [
+          { id: 'one', side: 'east', offsetFeet: 0 },
+          { id: 'two', side: 'east', offsetFeet: 15, kind: 'door', open: false },
+          {
+            id: 'three',
+            kind: 'ladder',
+            xFeet: 5,
+            zFeet: 10,
+            floorDistanceFeet: 10,
+            direction: 'up',
+          },
+        ],
+      },
+    },
+    onPassage: (id) => selected.push(id),
+  });
+  controls.state = { observerTokenId: 'token-1' };
+  controls.updatePassageControls();
+  const notice = document.querySelector('[data-player-passage-notice]').textContent;
+  expect(notice).toContain('doorway');
+  expect(notice).not.toContain('circles');
+  const buttons = [...document.querySelectorAll('[data-player-passage]')];
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    'Use east passage (0 ft)',
+    'Use east door (15 ft) (closed)',
+    'Use ladder up (5, 10 ft)',
+  ]);
+  buttons[1].click();
+  expect(selected).toEqual(['two']);
+  controls.destroy();
 });
 
 test('DM-only hidden controls remain hidden under the real game styles in a player browser', () => {

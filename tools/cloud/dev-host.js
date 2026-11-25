@@ -13,6 +13,7 @@ const { HostResources } = require('../host-resources.js');
 const { resolvePublicFile } = require('../public-files.js');
 const { validateApplicationRuntime } = require('../../src/campaigns/CloudRuntime.js');
 const { loadProtectedAssetKeys } = require('./protected-assets.js');
+const { SceneryModels } = require('../scenery-models.js');
 
 const runtimeTag =
   /<script\b(?=[^>]*\bid="taverntable-runtime")(?=[^>]*\btype="application\/json")[^>]*>[\s\S]*?<\/script>/g;
@@ -47,12 +48,14 @@ async function createCloudDevHost({
     throw new Error('Choose an explicit valid loopback cloud development port');
   const runtime = await createEmulatorRuntime();
   let server;
+  let sceneryModels;
   try {
     root = await fs.realpath(root);
     const protectedAssetKeys = await loadProtectedAssetKeys(
       root,
       process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
     );
+    sceneryModels = new SceneryModels({ root, protectedAssetKeys });
     const index = await fs.readFile(path.join(root, 'index.html'), 'utf8');
     if ([...index.matchAll(runtimeTag)].length !== 1)
       throw new Error('The application shell requires exactly one JSON runtime tag');
@@ -71,6 +74,7 @@ async function createCloudDevHost({
       resources: new HostResources({ root, manifest }),
       objects: new ImmutableCloudObjects({ bucket: runtime.bucket }),
       assets: new PrivateCampaignAssets({ bucket: runtime.bucket }),
+      sceneryModels,
     });
     let api = null;
     let origin = null;
@@ -186,6 +190,7 @@ async function createCloudDevHost({
               errors.push(error);
             }
             try {
+              sceneryModels.dispose();
               await runtime.close();
             } catch (error) {
               errors.push(error);
@@ -204,6 +209,7 @@ async function createCloudDevHost({
       errors.push(cleanupError);
     }
     try {
+      sceneryModels?.dispose();
       await runtime.close();
     } catch (cleanupError) {
       errors.push(cleanupError);

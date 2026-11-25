@@ -14,6 +14,16 @@ const surface = `
 float constructionHash(vec2 p) {
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
+float constructionNoise(vec2 p) {
+  vec2 cell = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(constructionHash(cell), constructionHash(cell + vec2(1.0, 0.0)), f.x),
+    mix(constructionHash(cell + vec2(0.0, 1.0)), constructionHash(cell + vec2(1.0, 1.0)), f.x),
+    f.y
+  );
+}
 float constructionBlocks(vec2 p, vec2 size, float joint) {
   float row = floor(p.y / size.y);
   p.x += mod(row, 2.0) * size.x * 0.5;
@@ -44,10 +54,17 @@ vec3 constructionSurface(vec3 base) {
   }
   if (style < 7.5) return base*constructionBlocks(p.xz,vec2(1.4,1.1),0.045);
   if (style < 8.5) return base*(0.94+0.12*constructionHash(floor(p.xz*2.0)));
-  float broad = constructionHash(floor(uv*0.45));
-  float grain = constructionHash(floor(uv*9.0));
-  float vein = smoothstep(0.82,0.99,sin(uv.y*0.85+sin(uv.x*0.32)*1.8));
-  return base*(0.84+0.15*broad+0.06*grain+0.06*vein);
+  if (style < 9.5) {
+    float broad = constructionHash(floor(uv*0.45));
+    float grain = constructionHash(floor(uv*9.0));
+    float vein = smoothstep(0.82,0.99,sin(uv.y*0.85+sin(uv.x*0.32)*1.8));
+    return base*(0.84+0.15*broad+0.06*grain+0.06*vein);
+  }
+  vec2 warp = vec2(constructionNoise(uv*0.09), constructionNoise(uv*0.09+31.0));
+  vec2 natural = uv + (warp-0.5)*3.0;
+  float broad = constructionNoise(natural*0.15);
+  float grain = constructionNoise(natural*1.1);
+  return base*(0.80+0.36*broad+0.12*grain);
 }
 `;
 
@@ -99,7 +116,7 @@ ${surface}`
 diffuseColor.rgb=constructionSurface(diffuseColor.rgb);`
       );
   };
-  material.customProgramCacheKey = () => `${key}:construction-surfaces-v2`;
+  material.customProgramCacheKey = () => `${key}:construction-surfaces-v3`;
   material.needsUpdate = true;
   return material;
 }

@@ -237,9 +237,9 @@ export class TerrainEngine {
     this.cancelBrushStroke();
     if (cols === this.cols && rows === this.rows) return false;
     const geometry = this._createGeometry(cols, rows);
-    const volumes = this.geometry
-      .save()
-      .volumes.map((volume) => ({
+    const snapshot = this.geometry.save();
+    const volumes = snapshot.volumes
+      .map((volume) => ({
         ...volume,
         bounds: {
           min: { ...volume.bounds.min },
@@ -259,7 +259,7 @@ export class TerrainEngine {
     );
     const structures = this.geometry.getStructures().filter((spec) => remaining.has(spec.id));
     geometry.load({
-      version: 3,
+      version: Math.max(3, snapshot.version),
       volumes: volumes.filter((volume) => !volume.structureId || remaining.has(volume.structureId)),
       structures,
     });
@@ -941,7 +941,11 @@ export class TerrainEngine {
     }
     this.cancelBrushStroke();
     const before = this.geometry.save();
-    const after = { ...before, version: 3, volumes: [...before.volumes, ...volumes] };
+    const after = {
+      ...before,
+      version: volumes.some((volume) => volume.throughTerrain) ? 4 : Math.max(3, before.version),
+      volumes: [...before.volumes, ...volumes],
+    };
     return this._commitGeometry(
       after,
       volumes.length > 1
@@ -1084,7 +1088,7 @@ export class TerrainEngine {
       throw new Error('This structure ID is already on the map');
     return this._commitGeometry(
       {
-        version: 3,
+        version: Math.max(3, before.version),
         structures: [...this.geometry.getStructures(), spec],
         volumes: [...before.volumes, ...structureVolumes(spec)],
       },
@@ -1160,7 +1164,7 @@ export class TerrainEngine {
       throw new Error('Choose an editable structure on this map');
     return this._commitGeometry(
       {
-        version: 3,
+        version: Math.max(3, before.version),
         structures: structures.filter((spec) => spec.id !== id),
         volumes: before.volumes.filter((volume) => volume.structureId !== id),
       },

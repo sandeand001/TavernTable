@@ -4,22 +4,26 @@
 
 // Simplified: expressive/atlas modes removed. Use 2D biome palette directly.
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 import { getBiomeColorWithHydrology } from '../../config/biome/BiomePalettes.js';
 import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
+import { interiorFootprint, clipInteriorFootprint } from './InteriorFootprint.js';
+import { buildExteriorCavernWallGeometry } from './ExteriorCavernWallView.js';
 import { BoundaryWallCutaway, dungeonBoundaryWalls } from './BoundaryWallCutaway.js';
 import { syncWaterSurface } from './WaterSurface.js';
 import {
   getTerrainLayerColor,
   getBuildingFloorAppearance,
   getTerrainMaterialStyle,
+  getNaturalCavernColor,
 } from './TerrainMaterialFactory.js';
 import { createInteriorCutaway, clipFloorSurfaceOverlap } from './InteriorCutaway.js';
 import {
   cavernRockColor,
   getCavernSurfaceColor,
 } from '../../terrain/generation/CavernInteriors.js';
-import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
+import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../../config/biome/BiomeConstants.js';
 import {
   configureConstructionMaterial,
   hasConstructionMaterials,
@@ -27,6 +31,11 @@ import {
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { buildConstructionDetails } from './ConstructionDetails.js';
 import { updateLogicalPassageMarkers } from './LogicalPassageMarkers.js';
+import {
+  clipInteriorStairwellFace,
+  interiorStairwellOpenings,
+  updateInteriorStairPreview,
+} from './InteriorStairPreview.js';
 import {
   buildConstructionAssets,
   clipConstructionReplacementFace,
@@ -50,6 +59,16 @@ export class TerrainRebuilder {
   }
 
   // ── Debounce / Request ─────────────────────────────────────────────
+
+  refreshLogicalPassageMarkers() {
+    const gm = this.gameManager;
+    const mesh = gm?.threeSceneManager?.scene?.getObjectByName('TerrainMesh');
+    const three = gm?.threeSceneManager?.three;
+    if (mesh && three) {
+      updateLogicalPassageMarkers(mesh, gm, three);
+      updateInteriorStairPreview(mesh, gm, three);
+    }
+  }
 
   request(args = {}) {
     this._lastArgs = this._mergeArgs(this._lastArgs, args);
@@ -176,12 +195,15 @@ export class TerrainRebuilder {
     const activeMap =
       gm.campaignMapId && gm.campaignWorld ? gm.campaignWorld.getMap(gm.campaignMapId) : null;
     const geometry = gm.terrainEngine?.geometry;
+    const footprint = interiorFootprint(activeMap, geometry);
     const buildingInterior =
       !!activeMap?.building ||
       !!activeMap?.floorContext ||
       Number.isFinite(geometry?.terrainThicknessFeet);
     const dungeonBoundary =
-      gm.terrainEngine?.biomeKey === 'dungeon' &&
+      (gm.terrainEngine?.biomeKey === 'dungeon' ||
+        (activeMap?.grid.plannedInterior === true &&
+          PLANNED_INTERIOR_BIOMES.includes(gm.terrainEngine?.biomeKey))) &&
       geometry?.hasVolumes &&
       !buildingInterior &&
       gm.threeSceneManager.camera &&
@@ -191,6 +213,13 @@ export class TerrainRebuilder {
             cols,
             rows,
             tileWorldSize: gm.spatial.tileWorldSize,
+            plannedInterior: activeMap?.grid.plannedInterior === true,
+            exteriorCavern: activeMap
+              ? gm.campaignWorld?.getExteriorCavernWalls?.(activeMap.id)
+              : null,
+            ...(cavernStyle && footprint
+              ? { cavernRelief: { getHeight, elevationUnit: gm.spatial.elevationUnit } }
+              : {}),
           })
         : null;
     const boundaryCutaway =
@@ -226,14 +255,24 @@ export class TerrainRebuilder {
       modelAssetCache: gm.modelAssetCache,
     });
     const visualReplacements = assets?.userData.replacements ?? [];
-    const clipFace = visualReplacements.length
-      ? (source, points) =>
-          clipConstructionReplacementFace({
-            source,
-            points,
-            replacements: visualReplacements,
-          })
-      : null;
+    const stairOpenings = interiorStairwellOpenings(gm);
+    const clipFace =
+      visualReplacements.length || stairOpenings.length || footprint
+        ? (source, points) => {
+            const polygons = visualReplacements.length
+              ? clipConstructionReplacementFace({
+                  source,
+                  points,
+                  replacements: visualReplacements,
+                })
+              : [points];
+            return polygons
+              .flatMap((polygon) => clipInteriorStairwellFace(source, polygon, stairOpenings))
+              .flatMap((polygon) =>
+                footprint ? clipInteriorFootprint(footprint, polygon) : [polygon]
+              );
+          }
+        : null;
     let geo = gm.terrainEngine?.geometry.hasVolumes
       ? new TerrainVolumeMeshBuilder().build({
           geometry: cutaway
@@ -253,14 +292,15 @@ export class TerrainRebuilder {
           getStyle: (_x, _z, _y, span) =>
             getTerrainMaterialStyle(span, floorAppearance, gm.terrainEngine.biomeKey),
           getColor: (x, z, height, span) => {
-            if (
-              cavernStyle &&
-              span.id === 'terrain' &&
-              CAVERN_BIOME_KEYS.includes(gm.terrainEngine.biomeKey)
-            )
-              return getCavernSurfaceColor(x, z, height, {
-                materialColor: cavernRockColor(gm.terrainEngine.biomeKey),
-              });
+            const natural = getNaturalCavernColor(
+              x,
+              z,
+              height,
+              span,
+              gm.terrainEngine.biomeKey,
+              cavernStyle
+            );
+            if (natural !== null) return natural;
             if (span.materialColor !== undefined)
               return getTerrainLayerColor(
                 span.layerId,
@@ -315,6 +355,26 @@ export class TerrainRebuilder {
       });
       if (clipped !== geo) geo.dispose();
       geo = clipped;
+    }
+    if (activeMap) {
+      const exterior = buildExteriorCavernWallGeometry({
+        world: gm.campaignWorld,
+        map: activeMap,
+        three: threeNs,
+        getBoundaryWallCell,
+        includeLintelAttribute: !!dungeonBoundary,
+        visibleLayers: gm.terrainEngine.visibleLayers,
+      });
+      if (exterior) {
+        const merged = mergeGeometries([geo, exterior]);
+        exterior.dispose();
+        if (!merged) {
+          geo.dispose();
+          throw new Error('The cavern exterior walls could not be combined with the room');
+        }
+        geo.dispose();
+        geo = merged;
+      }
     }
     // Debug sample of first vertex color to help diagnose "all black" issues.
     try {
@@ -505,6 +565,7 @@ export class TerrainRebuilder {
     gm.threeSceneManager._boundaryWallCutaway = boundaryCutaway;
     boundaryCutaway?.update(gm.threeSceneManager.camera);
     updateLogicalPassageMarkers(mesh, gm, threeNs);
+    updateInteriorStairPreview(mesh, gm, threeNs);
     try {
       const currentOpacity = Number.isFinite(gm?.threeSceneManager?._terrainMeshOpacity)
         ? gm.threeSceneManager._terrainMeshOpacity

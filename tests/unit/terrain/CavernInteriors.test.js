@@ -6,10 +6,79 @@ import {
   cavernEntranceCells,
   cavernPassageCells,
   createCavernInterior,
+  createPlannedCavernInterior,
+  normalizeCavernRecipe,
   naturalCavernRoutes,
   sculptCavernPassage,
 } from '../../../src/terrain/generation/CavernInteriors.js';
 import { createStructure } from '../../../src/terrain/ConstructionBlueprints.js';
+import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
+
+test.each([
+  ...CAVERN_BIOME_KEYS.map((key) => [key, 1, 1]),
+  ...CAVERN_BIOME_KEYS.map((key) => [key, 3, 4]),
+  ...CAVERN_BIOME_KEYS.map((key) => [key, 12, 10]),
+])(
+  '%s planned %i x %i cavern keeps selected entrances and floor landings connected',
+  (biomeKey, cols, rows) => {
+    const openings = [
+      { side: 'east', offsetFeet: 0 },
+      ...(rows > 2 ? [{ side: 'east', offsetFeet: 10 }] : []),
+      { side: 'north', offsetFeet: 0 },
+    ];
+    const landings = [{ xFeet: (cols - 1) * 5, zFeet: (rows - 1) * 5 }];
+    const options = { biomeKey, seed: 42, cols, rows, kind: 'chamber', openings, landings };
+    const result = createPlannedCavernInterior(options);
+    expect(result.cavern.version).toBe(8);
+    expect(normalizeCavernRecipe(result.cavern)).toEqual(result.cavern);
+    expect(result.heights).toHaveLength(rows);
+    expect(result.heights.every((row) => row.length === cols)).toBe(true);
+    const routes = naturalCavernRoutes({
+      cols,
+      rows,
+      getHeight: (x, z) => result.heights[z][x],
+      exits: result.cavern.exits,
+      openings: result.cavern.openings,
+      landings: result.cavern.landings,
+      seed: 42,
+    });
+    expect(routes).toHaveLength(openings.length + landings.length);
+    expect(
+      routes.every(({ cells }) => cells.every(({ x, z }) => result.heights[z][x] === -8))
+    ).toBe(true);
+    expect(result.geometry.volumes).toEqual([]);
+    expect(createPlannedCavernInterior(options)).toEqual(result);
+  }
+);
+
+test('new narrow planned caverns have rocky walls and clear entrances without changing version-eight recipes', () => {
+  const options = {
+    biomeKey: 'cavern',
+    seed: 42,
+    cols: 3,
+    rows: 4,
+    openings: [{ side: 'west', offsetFeet: 5 }],
+    landings: [],
+    feetPerLevel: 1.5,
+  };
+  const legacy = createPlannedCavernInterior({ ...options, recipeVersion: 8 });
+  expect(legacy.cavern.version).toBe(8);
+  expect(legacy.geometry.volumes).toEqual([]);
+  const next = createPlannedCavernInterior({ ...options, recipeVersion: 9 });
+  expect(next.cavern.version).toBe(9);
+  const geometry = new TerrainGeometry({
+    widthFeet: 15,
+    depthFeet: 20,
+    getTerrainHeightFeet: () => -12,
+  });
+  geometry.load(next.geometry);
+  const aboveFloor = (x, z) =>
+    geometry.getSolidSpansAt(x, z).some(({ bottom, top }) => bottom < -7 && top > -12);
+  expect(aboveFloor(7.5, 0.5)).toBe(true);
+  expect(aboveFloor(0.5, 2.5)).toBe(true);
+  expect(aboveFloor(0.5, 7.5)).toBe(false);
+  expect(createPlannedCavernInterior({ ...options, recipeVersion: 9 })).toEqual(next);
+});
 
 test.each(CAVERN_BIOME_KEYS)(
   '%s keeps elevation-based cave floors and walls without procedural formations',

@@ -142,6 +142,17 @@ export function openingFrame(world, connection, options = {}, start = null) {
   };
 }
 
+export function openingHoldVisualClip(world, connection, mapId, localWorld, options = {}) {
+  if (!connection) throw new Error('The held opening no longer exists');
+  const frame = openingFrame(world, connection, options);
+  const physical = world.toCampaignPosition(mapId, localWorld);
+  const atEdge =
+    Math.abs(physical.y - frame.grip.y) < 1e-4 &&
+    physical[frame.wide] >= frame.bounds.min[frame.wide] - 1e-6 &&
+    physical[frame.wide] <= frame.bounds.max[frame.wide] + 1e-6;
+  return atEdge ? 'ledgeHang' : 'climbWall';
+}
+
 function assertClear(world, route, options) {
   const obstacles = world.getObstacles(options);
   for (const actor of options.occupants || []) {

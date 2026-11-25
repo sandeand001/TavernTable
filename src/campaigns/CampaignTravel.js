@@ -10,13 +10,43 @@ import {
   getTokenMovementSettings,
   getTokenTravelMode,
 } from '../entities/creatures/TokenMovement.js';
-import { logicalPassageEndpoint } from './CampaignLogicalPassageTravel.js';
+import {
+  logicalPassageEndpoint,
+  logicalStairLowerEntry,
+  logicalStairTopEntry,
+} from './CampaignLogicalPassageTravel.js';
+import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 
 function denied(message, code = 'unavailable', details = {}) {
   const error = new ConnectionUnavailableError(message);
   Object.assign(error, details);
   error.code = code;
   throw error;
+}
+
+export function isPlayerCampaignView(gm) {
+  const services = gm.characterServices;
+  return !!(
+    gm.playerInput ||
+    gm.publicPlayerPresentation ||
+    services?.sessionRole === 'player' ||
+    services?.library?.store?.identity?.role === 'player' ||
+    services?.workspace?.store?.identity?.role === 'player'
+  );
+}
+
+function viewWithoutCreature(gm, option, destination, action) {
+  if (isPlayerCampaignView(gm))
+    return { ...option, allowed: false, reason: 'Select a creature before using this entrance.' };
+  if (action !== 'cross') throw new Error('Viewing an area supports only crossing');
+  if (!destination) throw new Error('The destination area is unavailable');
+  return {
+    ...option,
+    actionLabel: 'View area',
+    allowed: true,
+    viewOnly: true,
+    targetMapId: destination.mapId,
+  };
 }
 
 function assertConnectionActor(gm, token, stationary = true, openingId = null) {
@@ -106,6 +136,7 @@ export function prepareConnectionTravel(gm, token, id, { action = 'cross' } = {}
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds() ?? null,
+    sourcePlaceables: gm.terrainManager?.placeables ?? null,
     occupants: gm.placedTokens.filter((actor) => actor !== token),
     travelMode,
     action,
@@ -164,26 +195,72 @@ function actionLabel(connection, token, mapId, action) {
 
 function logicalPassageOption(gm, token, passage, action) {
   const mapId = gm.campaignMapId;
-  const source = passage.ends?.find((end) => end.mapId === mapId) || passage;
-  const destination = passage.ends?.find((end) => end.mapId !== mapId);
+  const portal = passage.kind === 'portal';
+  const source =
+    (portal ? passage.ends?.[0] : passage.ends?.find((end) => end.mapId === mapId)) || passage;
+  const destination = portal ? passage.ends?.[1] : passage.ends?.find((end) => end.mapId !== mapId);
+  const vertical = INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage.kind);
+  const labels = {
+    stairs: ['stairs', 'Use'],
+    'spiral-stairs': ['spiral stairs', 'Use'],
+    ladder: ['ladder', 'Climb'],
+    rope: ['rope', 'Climb'],
+    ramp: ['ramp', 'Use'],
+    'trap-door': ['trap door', 'Use'],
+  };
+  const [name, label] = vertical
+    ? labels[passage.kind]
+    : portal
+      ? ['portal', 'Use']
+      : [passage.kind === 'door' ? 'door' : 'passage', 'Go through'];
   const option = {
-    name: 'passage',
+    name,
     kind: 'logical-passage',
     targetName: destination ? gm.campaignWorld.getMap(destination.mapId).name : 'another area',
-    actionLabel: 'Go through',
+    actionLabel: label,
   };
-  if (!token)
-    return { ...option, allowed: false, reason: 'Select a creature before using this entrance.' };
+  if (!token) {
+    const view = viewWithoutCreature(gm, option, destination, action);
+    return portal && view.allowed
+      ? {
+          ...view,
+          targetWorld: logicalPassageEndpoint(
+            gm.campaignWorld.getMap(destination.mapId),
+            destination
+          ).world,
+        }
+      : view;
+  }
+  if (['door', 'trap-door'].includes(passage.kind) && passage.open !== true)
+    return { ...option, allowed: false, reason: 'The door is closed.' };
   try {
     assertConnectionActor(gm, token, false, passage.id);
     if (action !== 'cross') denied('This passage supports only crossing');
     const map = gm.campaignWorld.getMap(mapId);
-    const entry = logicalPassageEndpoint(
+    let entry = logicalPassageEndpoint(
       map,
-      source.side,
+      source,
       (x, y) => gm.terrainEngine.getHeightAt(x, y),
       gm.spatial?.elevationUnit
     ).world;
+    const flight = gm.campaignWorld.getPlannedStairLayout?.(passage.id);
+    if (flight?.lowerMapId === mapId) entry = logicalStairLowerEntry(map, flight, entry.y).world;
+    else if (passage.stairEntry) {
+      entry.x = (passage.stairEntry.x * map.grid.tileWorldSize) / 5;
+      entry.z = (passage.stairEntry.z * map.grid.tileWorldSize) / 5;
+    }
+    const top =
+      passage.stairTop ||
+      (flight?.lowerMapId === mapId
+        ? {
+            ...flight.lowerPath.at(-2),
+            y: flight.lowerPath.at(-2).y + (entry.y * 5) / map.grid.tileWorldSize,
+          }
+        : null);
+    const topEntry =
+      !token.flightActive && top ? logicalStairTopEntry(map, token.world, top, entry.y) : null;
+    const fromTop = !!topEntry;
+    if (topEntry) entry = topEntry.world;
     if (token.flightActive) entry.y = token.world.y;
     const scale = 5 / map.grid.tileWorldSize;
     const distance = Math.max(
@@ -200,11 +277,26 @@ function logicalPassageOption(gm, token, passage, action) {
       const plan = prepareConnectionTravel(gm, token, passage.id, { action });
       return { ...option, allowed: true, costFeet: plan.costFeet };
     }
-    const baseCost = 5 + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
+    if (vertical && !Number.isSafeInteger(passage.floorDistanceFeet))
+      throw new Error('The floor connection movement cost is unavailable');
+    const crossing = portal
+      ? 0
+      : fromTop
+        ? 5
+        : vertical &&
+            getTokenTravelMode(token) === 'ground' &&
+            ['ladder', 'rope'].includes(passage.kind)
+          ? passage.floorDistanceFeet * 2
+          : vertical
+            ? (passage.travelCostFeet ?? passage.floorDistanceFeet)
+            : 5;
+    const baseCost = crossing + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
     const costFeet =
       getTokenTravelMode(token) === 'ground' && getTokenConditions(token).includes('prone')
         ? baseCost * 2
         : baseCost;
+    if (!Number.isSafeInteger(costFeet))
+      throw new Error('The floor connection movement cost is invalid');
     const allowanceFeet = gm.playerInput.movementBudget(token).remainingFeet;
     if (costFeet > allowanceFeet + 1e-6)
       denied('Not enough movement.', 'insufficient-movement', { costFeet, allowanceFeet });
@@ -237,8 +329,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
     targetName: gm.campaignWorld.getMap(destination.mapId).name,
     actionLabel: actionLabel(connection, token, source.mapId, action),
   };
-  if (!token)
-    return { ...option, allowed: false, reason: 'Select a creature before using this entrance.' };
+  if (!token) return viewWithoutCreature(gm, option, destination, action);
   try {
     assertConnectionActor(gm, token, false, id);
     if (connection.enabled === false) denied('This connection is unavailable');

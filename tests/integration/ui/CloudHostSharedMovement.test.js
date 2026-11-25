@@ -143,6 +143,34 @@ async function fixture({ coverWall = false } = {}) {
   };
 }
 
+test('a cloud owner sends the selected floor surface with a shared move', async () => {
+  const f = await fixture();
+  try {
+    f.cloud.crypto = { randomUUID: () => '22222222-2222-4222-8222-222222222222' };
+    f.cloud.commitWorldCommand = jest.fn().mockResolvedValue({});
+    const token = f.gm.placedTokens[0];
+    const result = await f.gm.requestCloudOwnerMove(token, {
+      gridX: 2,
+      gridY: 1,
+      wallSurface: {
+        kind: 'floor',
+        mapId: 'map-main',
+        surfaceId: 'stair-step',
+        point: { x: 2.5, y: 1.5, z: 1.5 },
+      },
+    });
+    expect(result).toBe(true);
+    expect(f.cloud.commitWorldCommand.mock.calls[0][1].command.payload.target).toEqual({
+      mapId: 'map-main',
+      gridX: 2,
+      gridY: 1,
+      surface: { id: 'stair-step', x: 12.5, y: 7.5, z: 7.5 },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('a cloud owner receiving consecutive native routes preserves the first step and renders the whole queue without spending movement', async () => {
   const f = await fixture();
   try {

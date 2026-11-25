@@ -67,6 +67,7 @@ export class Token3DAdapter {
     this._movementRangeDirty = true;
     this._movementRangeSpatialKey = null;
     this._movementRangeScene = null;
+    this._movementRangeWorld = null;
     this._rootBones = new Map();
     this._lastFrameTime = null;
     this._lastFacingRight = null;
@@ -231,14 +232,50 @@ export class Token3DAdapter {
     }
   }
 
-  onTokenAdded(tokenEntry, checkpoint = null) {
+  onTokenAdded(tokenEntry, checkpoint = null, { parent = null } = {}) {
     const gm = this.gameManager;
     if (!gm || !gm.is3DModeActive?.()) return;
-    const scene = gm.threeSceneManager?.scene;
+    const scene = parent || gm.threeSceneManager?.scene;
     if (!scene) return;
     if (gm.campaignWorld && tokenEntry.mapId !== gm.campaignMapId) return;
     if (!checkpoint) this.recordStablePlacement(tokenEntry);
     return this._ensureTokenMesh(tokenEntry, scene);
+  }
+
+  async updatePresentationToken(token, { world, facingAngle, poseKind, prone, hold = null }) {
+    const attached = ['wall', 'ledge', 'grip'].includes(poseKind);
+    if (
+      token?.presentationOnly !== true ||
+      !token.__threeMesh ||
+      !world ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(world[axis])) ||
+      !Number.isFinite(facingAngle) ||
+      !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(poseKind) ||
+      typeof prone !== 'boolean' ||
+      (!attached && hold !== null) ||
+      (attached &&
+        (!hold ||
+          !['climbWall', 'climbWallDown', 'ledgeHang'].includes(hold.clip) ||
+          !Number.isFinite(hold.time) ||
+          hold.time < 0))
+    )
+      throw new Error('A projected creature requires a valid render-only position and pose');
+    this.clearOpeningHoldVisual(token);
+    delete token.surfaceHold;
+    token.world = { ...world };
+    token.facingAngle = facingAngle;
+    token.flightActive = poseKind === 'flight';
+    token.conditions = prone ? ['prone'] : [];
+    this._applyMeshWorldPosition(token.__threeMesh, world);
+    this._applyOrientationImmediate(token, facingAngle);
+    if (attached) {
+      token.surfaceHold = { presentationOnly: true };
+      this.syncSurfaceGripVisual(token, hold.clip, hold.time);
+    } else {
+      if (token.flightActive) await this._ensureFlightAnimations(token);
+      this.syncProneState(token);
+    }
+    token.__threeMesh.updateMatrixWorld(true);
   }
 
   /** Teleport a token to a new grid cell immediately (used by token-drag in InteractionManager). */

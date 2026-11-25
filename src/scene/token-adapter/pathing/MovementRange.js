@@ -657,13 +657,23 @@ function _advancePlannedMovement(state) {
 function _updatePlannedMovements() {
   this._resumeLandingMovementRedirects();
   const gm = this.gameManager;
-  const spatialKey = [gm.cols, gm.rows, gm.spatial?.tileWorldSize, gm.spatial?.elevationUnit].join(
-    ':'
-  );
+  const spatialKey = [
+    gm.cols,
+    gm.rows,
+    gm.spatial?.tileWorldSize,
+    gm.spatial?.elevationUnit,
+    gm.campaignMapId,
+    gm.campaignWorld?.mapRevision,
+  ].join(':');
   const scene = gm.threeSceneManager?.scene;
-  if (this._movementRangeSpatialKey !== spatialKey || this._movementRangeScene !== scene) {
+  if (
+    this._movementRangeSpatialKey !== spatialKey ||
+    this._movementRangeScene !== scene ||
+    this._movementRangeWorld !== gm.campaignWorld
+  ) {
     this._movementRangeSpatialKey = spatialKey;
     this._movementRangeScene = scene;
+    this._movementRangeWorld = gm.campaignWorld;
     this._movementRangeDirty = true;
   }
   for (const [token, job] of this._movementRoutes) {
@@ -746,6 +756,7 @@ function disposeMovementRange() {
   for (const token of this._movementRoutes.keys()) this._finishPlannedMovement(token, true);
   this._movementRangeSpatialKey = null;
   this._movementRangeScene = null;
+  this._movementRangeWorld = null;
   this._movementRangeDirty = true;
 }
 

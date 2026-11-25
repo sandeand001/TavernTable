@@ -1,4 +1,5 @@
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
+import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 
 const PIXELS_PER_FOOT = 2;
 const GAP = 40;
@@ -8,13 +9,17 @@ const SIDES = ['north', 'east', 'south', 'west'];
 
 function localPoint(map, end) {
   if (end.positionFeet) return { x: end.positionFeet.x, z: end.positionFeet.z };
+  if (end.xFeet !== undefined && end.zFeet !== undefined)
+    return { x: end.xFeet + 2.5, z: end.zFeet + 2.5 };
   const width = map.grid.cols * 5;
   const depth = map.grid.rows * 5;
+  const x = end.offsetFeet === undefined ? width / 2 : end.offsetFeet + 2.5;
+  const z = end.offsetFeet === undefined ? depth / 2 : end.offsetFeet + 2.5;
   return {
-    north: { x: width / 2, z: 0 },
-    east: { x: width, z: depth / 2 },
-    south: { x: width / 2, z: depth },
-    west: { x: 0, z: depth / 2 },
+    north: { x, z: end.wallFeet ?? 0 },
+    east: { x: end.wallFeet ?? width, z },
+    south: { x, z: end.wallFeet ?? depth },
+    west: { x: end.wallFeet ?? 0, z },
   }[end.side];
 }
 
@@ -93,7 +98,9 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
   const includedLocations = new Set([locationId]);
   if (![...byId.values()].some((map) => mapLocationId(map) === locationId))
     throw new Error('The selected location has no maps');
-  const passages = (scene.logicalPassages || []).filter((passage) => passage.kind === 'chamber');
+  const passages = (scene.logicalPassages || []).filter((passage) =>
+    ['chamber', 'door', 'portal', ...INTERIOR_VERTICAL_CONNECTION_KINDS].includes(passage.kind)
+  );
   let changed = true;
   while (changed) {
     changed = false;
@@ -116,7 +123,13 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
     .filter((connection) => connection.ends.every((end) => included.has(end.mapId)))
     .map((connection) => ({
       id: connection.id,
-      name: connection.name || 'Cavern passage',
+      name:
+        connection.name ||
+        (connection.kind === 'door'
+          ? 'Door'
+          : connection.kind === 'chamber'
+            ? 'Cavern passage'
+            : connection.kind.replaceAll('-', ' ')),
       kind: connection.kind === 'chamber' ? 'passage' : connection.kind,
       ends: connection.ends,
     }))
@@ -160,33 +173,68 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
     })
     .sort((a, b) => a.id.localeCompare(b.id));
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
+  const layout = (scene.interiorLayouts || []).find((entry) =>
+    entry.areas.some(({ mapId }) => mapLocationId(byId.get(mapId)) === locationId)
+  );
+  const plannedAreas = new Map((layout?.plan.areas || []).map((area) => [area.id, area]));
+  const positions = new Map(
+    (layout?.areas || []).map(({ areaId, mapId }) => [mapId, plannedAreas.get(areaId)])
+  );
+  const shapedAreas = new Map(
+    (scene.interiorLayouts || []).flatMap((entry) => {
+      const areas = new Map(entry.plan.areas.map((area) => [area.id, area]));
+      return entry.areas
+        .map(({ areaId, mapId }) => [mapId, areas.get(areaId)])
+        .filter(([, area]) => area?.shape);
+    })
+  );
+  for (const node of nodes)
+    if (shapedAreas.has(node.id)) node.plannedArea = shapedAreas.get(node.id);
+  const usePlan =
+    !!layout && nodes.some((node) => positions.has(node.id) && positions.get(node.id));
   const levels = [...new Set(nodes.map((node) => node.level))].sort((a, b) => b - a);
   const levelLayouts = [];
   let yOffset = OUTER_MARGIN;
   let totalWidth = 0;
   for (const level of levels) {
     const members = nodes.filter((node) => node.level === level);
-    const unplaced = new Set(members.map((node) => node.id));
-    const placed = [];
-    while (unplaced.size) {
-      const first = members.find((node) => unplaced.has(node.id));
-      first.x = placed.length ? Math.max(...placed.map((node) => node.x + node.width)) + GAP : 0;
-      first.y = 0;
-      placed.push(first);
-      unplaced.delete(first.id);
-      const queue = [first];
-      for (let cursor = 0; cursor < queue.length; cursor++) {
-        const source = queue[cursor];
-        for (const connection of connections) {
-          const sourceEnd = connection.ends.find((end) => end.mapId === source.id);
-          const targetEnd = connection.ends.find((end) => end.mapId !== source.id);
-          if (!sourceEnd || !targetEnd || !unplaced.has(targetEnd.mapId)) continue;
-          const target = nodesById.get(targetEnd.mapId);
-          if (target.level !== level) continue;
-          Object.assign(target, placeBeside(source, target, sourceEnd, targetEnd, placed));
-          placed.push(target);
-          unplaced.delete(target.id);
-          queue.push(target);
+    const planned = usePlan ? members.filter((node) => positions.get(node.id)) : [];
+    if (planned.length) {
+      for (const node of planned) {
+        const area = positions.get(node.id);
+        node.x = area.xFeet * PIXELS_PER_FOOT;
+        node.y = area.zFeet * PIXELS_PER_FOOT;
+      }
+      let nextX = Math.max(...planned.map((node) => node.x + node.width)) + GAP;
+      const top = Math.min(...planned.map((node) => node.y));
+      for (const node of members.filter((entry) => !positions.get(entry.id))) {
+        node.x = nextX;
+        node.y = top;
+        nextX += node.width + GAP;
+      }
+    } else {
+      const unplaced = new Set(members.map((node) => node.id));
+      const placed = [];
+      while (unplaced.size) {
+        const first = members.find((node) => unplaced.has(node.id));
+        first.x = placed.length ? Math.max(...placed.map((node) => node.x + node.width)) + GAP : 0;
+        first.y = 0;
+        placed.push(first);
+        unplaced.delete(first.id);
+        const queue = [first];
+        for (let cursor = 0; cursor < queue.length; cursor++) {
+          const source = queue[cursor];
+          for (const connection of connections) {
+            const sourceEnd = connection.ends.find((end) => end.mapId === source.id);
+            const targetEnd = connection.ends.find((end) => end.mapId !== source.id);
+            if (!sourceEnd || !targetEnd || !unplaced.has(targetEnd.mapId)) continue;
+            const target = nodesById.get(targetEnd.mapId);
+            if (target.level !== level) continue;
+            Object.assign(target, placeBeside(source, target, sourceEnd, targetEnd, placed));
+            placed.push(target);
+            unplaced.delete(target.id);
+            queue.push(target);
+          }
         }
       }
     }

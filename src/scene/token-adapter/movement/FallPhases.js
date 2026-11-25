@@ -103,7 +103,7 @@ function _finishFallPhase(state) {
   const rootTransfer = this._extractRootMotionOffset(state);
   let landingOffset = null;
   if (rootTransfer) {
-    if (rootTransfer.offsetWorld) {
+    if (rootTransfer.offsetWorld && !step?.hatchLanding) {
       landingOffset = this._sanitizeLandingRootOffset(
         step,
         rootTransfer.offsetWorld,

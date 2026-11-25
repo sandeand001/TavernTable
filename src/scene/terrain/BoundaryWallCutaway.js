@@ -1,4 +1,6 @@
 import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
+import { SHAPED_CAVERN_NATURAL_WALL_VERSION } from '../../terrain/generation/CavernInteriors.js';
+import { interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
 
 const FLOOR_SAMPLES = [
   [0.02, 0.02],
@@ -10,37 +12,97 @@ const FLOOR_SAMPLES = [
 const EPSILON = 1e-8;
 const TOP_DOWN_DIRECTION_Y = -Math.sin((80 * Math.PI) / 180);
 
-export function dungeonBoundaryWalls({ geometry, cols, rows, tileWorldSize }) {
+export function dungeonBoundaryWalls({
+  geometry,
+  cols,
+  rows,
+  tileWorldSize,
+  plannedInterior = false,
+  cavernRelief = null,
+  exteriorCavern = null,
+}) {
   const cells = new Uint8Array(cols * rows);
   const tops = new Float64Array(cols * rows);
   const volumeIds = new Set();
   const structureIds = new Set();
   const lintels = new Map();
+  const plannedLintels = new Map();
+  const terrainCells = cavernRelief ? new Uint8Array(cols * rows) : null;
+  if (
+    cavernRelief &&
+    (typeof cavernRelief.getHeight !== 'function' ||
+      !Number.isFinite(cavernRelief.elevationUnit) ||
+      cavernRelief.elevationUnit <= 0)
+  )
+    throw new Error('Natural cavern cutaways require valid terrain heights and scale');
   const width = cols * 5;
   const depth = rows * 5;
   const volumes = geometry.save().volumes;
   const volumesById = new Map(volumes.map((volume) => [volume.id, volume]));
   for (const volume of volumes) {
+    const shaped = plannedInterior && /:shape:wall$/.test(volume.id);
+    const planned = shaped || (plannedInterior && /:wall:(north|east|south|west)$/.test(volume.id));
     if (
       volume.operation !== 'add' ||
       (volume.source !== undefined && volume.source !== 'generated') ||
-      !/^generated-dungeon-\d+-\d+-wall$/.test(volume.id)
+      (planned && volume.source !== 'generated') ||
+      (!planned && !/^generated-dungeon-\d+-\d+-wall$/.test(volume.id))
     )
       continue;
-    const id = volume.id.slice(0, -'-wall'.length);
-    const opening = volumesById.get(`${id}-door`);
-    if (opening?.operation === 'subtract' && opening.bounds.max.y < volume.bounds.max.y - EPSILON)
-      lintels.set(id, {
-        bounds: opening.bounds,
-        bottom: opening.bounds.max.y,
-        top: volume.bounds.max.y,
-      });
+    const id = planned ? volume.id : volume.id.slice(0, -'-wall'.length);
+    const openings = planned
+      ? volumes.filter(
+          (entry) =>
+            entry.operation === 'subtract' &&
+            entry.source === 'generated' &&
+            entry.id.startsWith(
+              `${volume.id.replace(/:(?:wall:(?:north|east|south|west)|shape:wall)$/, '')}:opening:`
+            ) &&
+            ['x', 'z'].every(
+              (axis) =>
+                entry.bounds.min[axis] < volume.bounds.max[axis] - EPSILON &&
+                entry.bounds.max[axis] > volume.bounds.min[axis] + EPSILON
+            )
+        )
+      : [volumesById.get(`${id}-door`)].filter(Boolean);
+    for (const opening of openings)
+      if (
+        opening.operation === 'subtract' &&
+        opening.bounds.max.y < volume.bounds.max.y - EPSILON
+      ) {
+        const lintel = {
+          bounds: opening.bounds,
+          bottom: opening.bounds.max.y,
+          top: volume.bounds.max.y,
+        };
+        lintels.set(planned ? `${id}:${opening.id}` : id, lintel);
+        if (planned) {
+          if (!plannedLintels.has(id)) plannedLintels.set(id, []);
+          plannedLintels.get(id).push(lintel);
+        }
+      }
     const { min, max } = volume.bounds;
+    if (shaped) {
+      volumeIds.add(volume.id);
+      for (let z = 0; z < rows; z++)
+        for (let x = 0; x < cols; x++) {
+          const wall = FLOOR_SAMPLES.some(([dx, dz]) =>
+            geometry
+              .getSolidSpansAt((x + dx) * 5, (z + dz) * 5)
+              .some((span) => span.id === volume.id && span.top > min.y + EPSILON)
+          );
+          if (!wall) continue;
+          const index = z * cols + x;
+          cells[index] = 1;
+          tops[index] = Math.max(tops[index], (max.y * tileWorldSize) / 5);
+        }
+      continue;
+    }
     const vertical = (min.x <= EPSILON || max.x >= width - EPSILON) && max.x - min.x <= 3;
     const horizontal = (min.z <= EPSILON || max.z >= depth - EPSILON) && max.z - min.z <= 3;
     if (!vertical && !horizontal) continue;
     volumeIds.add(volume.id);
-    structureIds.add(volume.structureId || volume.id.slice(0, -'-wall'.length));
+    if (!planned) structureIds.add(volume.structureId || volume.id.slice(0, -'-wall'.length));
     const firstX = Math.max(0, Math.floor((min.x + EPSILON) / 5));
     const lastX = Math.min(cols - 1, Math.floor((max.x - EPSILON) / 5));
     const firstZ = Math.max(0, Math.floor((min.z + EPSILON) / 5));
@@ -48,25 +110,91 @@ export function dungeonBoundaryWalls({ geometry, cols, rows, tileWorldSize }) {
     for (let z = firstZ; z <= lastZ; z++)
       for (let x = firstX; x <= lastX; x++) {
         const index = z * cols + x;
+        const top = (max.y * tileWorldSize) / 5;
+        tops[index] = cells[index] ? Math.max(tops[index], top) : top;
         cells[index] = 1;
-        tops[index] = Math.max(tops[index], (max.y * tileWorldSize) / 5);
+      }
+  }
+  if (cavernRelief)
+    for (let z = 0; z < rows; z++)
+      for (let x = 0; x < cols; x++) {
+        const height = cavernRelief.getHeight(x, z);
+        if (!Number.isFinite(height)) throw new Error('A cavern ridge height is invalid');
+        if (height <= CAVERN_FLOOR_MAX_LEVEL) continue;
+        const index = z * cols + x;
+        terrainCells[index] = 1;
+        cells[index] = 1;
+        tops[index] = Math.max(tops[index], height * cavernRelief.elevationUnit);
+      }
+  if (
+    plannedInterior &&
+    exteriorCavern?.version >= SHAPED_CAVERN_NATURAL_WALL_VERSION &&
+    exteriorCavern.shape
+  ) {
+    const area = { widthFeet: width, depthFeet: depth, shape: exteriorCavern.shape };
+    const wallTop = Math.max(
+      ...exteriorCavern.geometry
+        .save()
+        .volumes.filter((volume) => volume.operation === 'add' && volume.materialRole === 'rock')
+        .map((volume) => (volume.bounds.max.y * tileWorldSize) / 5)
+    );
+    const inside = (x, z) =>
+      x >= 0 &&
+      z >= 0 &&
+      x < cols &&
+      z < rows &&
+      interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5);
+    for (let z = 0; z < rows; z++)
+      for (let x = 0; x < cols; x++) {
+        if (
+          inside(x, z) &&
+          [
+            [1, 0],
+            [-1, 0],
+            [0, 1],
+            [0, -1],
+          ].every(([dx, dz]) => inside(x + dx, z + dz))
+        )
+          continue;
+        const index = z * cols + x;
+        cells[index] = 1;
+        tops[index] = Math.max(tops[index], wallTop);
       }
   }
   if (!volumeIds.size && !lintels.size) return null;
   return {
     cells,
     tops,
+    terrainCells,
     structureIds,
     lintels,
     includesSpan: (span) =>
-      !!span && (volumeIds.has(span.id) || structureIds.has(span.structureId)),
-    lintelBoundsFor(span) {
+      !!span &&
+      (volumeIds.has(span.id) ||
+        structureIds.has(span.structureId) ||
+        (!!terrainCells && span.id === 'terrain')),
+    lintelBoundsFor(span, polygon) {
       const id = span?.structureId || span?.id?.replace(/-wall$/, '');
-      const lintel = lintels.get(id);
       const bottom = span?.bounds?.min.y ?? span?.bottom;
-      return lintel && Number.isFinite(bottom) && bottom >= lintel.bottom - EPSILON
-        ? lintel.bounds
-        : null;
+      const candidates = plannedLintels.get(id) || [lintels.get(id)].filter(Boolean);
+      return (
+        candidates.find(
+          (lintel) =>
+            Number.isFinite(bottom) &&
+            bottom >= lintel.bottom - EPSILON &&
+            (!polygon ||
+              ['x', 'z'].every((axis) => {
+                const coordinate = axis === 'x' ? 0 : 2;
+                const values = polygon.map((point) =>
+                  Array.isArray(point) ? point[coordinate] : point[axis]
+                );
+                return (
+                  Math.max(...values) >= lintel.bounds.min[axis] - EPSILON &&
+                  Math.min(...values) <= lintel.bounds.max[axis] + EPSILON
+                );
+              }))
+        )?.bounds ?? null
+      );
     },
   };
 }
@@ -102,6 +230,7 @@ export class BoundaryWallCutaway {
     )
       throw new Error('The boundary wall provenance is invalid');
     this.includesSpan = boundary ? boundary.includesSpan : (span) => !span || span.id === 'terrain';
+    this.terrainCells = boundary?.terrainCells ?? null;
     this.lintels = boundary?.lintels ?? new Map();
     this.stopAtFloor = boundary
       ? (index) => !this.wallCells[index]
@@ -159,6 +288,7 @@ export class BoundaryWallCutaway {
   boundaryCell(x, z, span = null) {
     if (!this.includesSpan(span) || x < 0 || z < 0 || x >= this.cols || z >= this.rows) return 0;
     const index = z * this.cols + x;
+    if (span?.id === 'terrain' && this.terrainCells && !this.terrainCells[index]) return 0;
     return this.wallCells[index] ? index + 1 : 0;
   }
 

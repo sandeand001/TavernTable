@@ -45,6 +45,8 @@ export function addCavernArea(
   const parent = scene.maps.find((map) => map.id === mapId);
   if (!parent?.terrain.cavern || parent.building)
     throw new Error('Side tunnels and chambers can be added only from a cavern interior');
+  if (parent.terrain.cavern.version >= 8)
+    throw new Error('Edit this planned cavern using its interior layout');
   if (parent.terrain.cavern.version < 2)
     throw new Error('Generate the elevation-based cavern before adding new areas');
   if (scene.maps.length >= 128) throw new Error('The campaign has reached its 128-area limit');

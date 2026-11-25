@@ -15,7 +15,9 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
     placement.modelKey || placement.variantKey || '',
   ].join(':');
   const count = Math.max(profile.colors?.length || 0, profile.opacities.length);
-  const variant = hash32(identity) % count;
+  const variant = placement.appearanceVariant ?? hash32(identity) % count;
+  if (!Number.isInteger(variant) || variant < 0 || variant >= count)
+    throw new Error('The scenery appearance variant is invalid');
   return {
     key: `exotic:${biomeKey}:${variant}`,
     biomeKey,
@@ -59,6 +61,14 @@ export function preparePlaceableMaterials(three, source, appearance = null) {
 export function disposePlaceableMaterials(materials) {
   const list = Array.isArray(materials) ? materials : [materials];
   for (const material of list) material?.dispose?.();
+}
+
+export function compensateCrystalOpacity(three, materials) {
+  // Match the combined opacity of the original front and back passes.
+  for (const material of Array.isArray(materials) ? materials : [materials]) {
+    if (material.side === three.DoubleSide && !material.forceSinglePass)
+      material.opacity = 1 - (1 - material.opacity) ** 2;
+  }
 }
 
 // ── Texture Detail Preservation ───────────────────────────────────

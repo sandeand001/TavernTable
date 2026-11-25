@@ -58,6 +58,40 @@
   gap: 6px;
 }
 
+[data-interior-room-counts] {
+  display: grid;
+  gap: 8px;
+}
+
+[data-interior-room-counts] label {
+  display: grid;
+  gap: 6px;
+}
+
+[data-interior-room-counts] .is-disabled {
+  opacity: 0.5;
+}
+
+.biome-generation-field > [data-floor-size-toggle] {
+  display: flex;
+}
+
+[data-floor-size-toggle][hidden],
+[data-custom-floor-sizes][hidden],
+.biome-generation-field > [data-shared-floor-size][hidden] {
+  display: none;
+}
+
+[data-custom-floor-sizes] {
+  display: grid;
+  gap: 8px;
+}
+
+[data-custom-floor-sizes] fieldset label {
+  display: grid;
+  gap: 6px;
+}
+
 .biome-generation-field select,
 .biome-generation-field input[type='number'] {
   box-sizing: border-box;
@@ -302,6 +336,68 @@
     12px system-ui,
     sans-serif;
   transform: translateX(-50%);
+}
+
+.interior-access-legend {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 210px;
+  padding: 6px 8px;
+  color: #eee;
+  font-size: 12px;
+  background: rgb(25 27 34 / 92%);
+  border: 1px solid #596374;
+  border-radius: 5px;
+}
+
+.interior-access-legend[hidden] {
+  display: none;
+}
+
+.interior-access-legend summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.interior-access-legend ul {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.interior-access-legend li {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.interior-access-legend svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.interior-access-swatch {
+  fill: #70c9e8;
+}
+
+.interior-access-passage {
+  fill: #e7bd6a;
+}
+
+.interior-access-door,
+.interior-access-closed-hatch {
+  fill: #b5765f;
+}
+
+.interior-access-legend path {
+  fill: none;
+  stroke: #19323b;
+  stroke-width: 0.05;
 }
 
 .campaign-session-controls strong,
@@ -588,6 +684,239 @@
   text-align: left;
 }
 
+.interior-layout-planner .location-overview-viewport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.interior-layout-planner .location-overview-content {
+  position: relative;
+}
+
+.interior-plan-size-editor {
+  position: absolute;
+  top: 8px;
+  right: 242px;
+  z-index: 1;
+  display: grid;
+  gap: 8px;
+  width: 210px;
+  padding: 10px;
+  background: #343c4a;
+  border: 1px solid #596374;
+  border-radius: 4px;
+}
+
+.interior-plan-size-editor[hidden] {
+  display: none;
+}
+
+.interior-plan-size-editor label {
+  display: grid;
+  gap: 4px;
+}
+
+.interior-plan-size-editor input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.interior-plan-size-editor label.interior-plan-portal-one-way {
+  display: flex;
+  align-items: center;
+}
+
+.interior-plan-portal-one-way input {
+  width: auto;
+}
+
+.interior-plan-size-editor label[hidden] {
+  display: none;
+}
+
+.interior-plan-portal-editor [data-portal-map] {
+  display: grid;
+  gap: 5px;
+}
+
+.interior-plan-portal-editor [data-portal-map][hidden] {
+  display: none;
+}
+
+.interior-plan-portal-editor svg {
+  display: block;
+  width: 100%;
+  height: 80px;
+  background: #25272d;
+  touch-action: none;
+}
+
+.interior-plan-portal-editor .interior-plan-floor-actions label {
+  min-width: 0;
+  flex: 1;
+}
+
+.interior-layout-planner .location-overview-viewport svg {
+  display: block;
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  touch-action: none;
+}
+
+.interior-plan-header-actions,
+.interior-plan-zoom {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.interior-plan-help {
+  margin: 4px 0;
+}
+
+.interior-plan-help summary {
+  cursor: pointer;
+}
+
+.interior-layout-planner aside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.interior-layout-planner aside label,
+.interior-layout-planner aside select {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.interior-plan-floor-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.interior-plan-floor-actions button {
+  flex: 1;
+}
+
+.interior-layout-planner [aria-label='Connect floors'] {
+  min-width: 165px;
+}
+
+.interior-layout-planner footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.interior-layout-planner button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.interior-plan-background {
+  fill: #25272d;
+}
+
+.interior-plan-outside {
+  fill: #17191f;
+}
+
+.interior-plan-grid {
+  fill: none;
+  stroke: #505763;
+  stroke-width: 0.025;
+  pointer-events: none;
+}
+
+.interior-plan-room {
+  fill: #a48f67;
+  fill-opacity: 0.7;
+  stroke: #f0d091;
+  stroke-width: 0.09;
+  cursor: move;
+}
+
+.interior-plan-corridor {
+  fill: #80785f;
+  stroke: #c9b991;
+}
+
+.interior-plan-ghost {
+  fill: #9ac9da;
+  fill-opacity: 0.22;
+  stroke: #9ac9da;
+  stroke-opacity: 0.65;
+  stroke-width: 0.06;
+  stroke-dasharray: 0.2 0.15;
+  pointer-events: none;
+}
+
+.interior-plan-label {
+  fill: #fff;
+  font-size: 0.29px;
+  pointer-events: none;
+}
+
+.interior-plan-resize {
+  fill: #fff2c9;
+  stroke: #58492c;
+  stroke-width: 0.04;
+  cursor: nwse-resize;
+}
+
+.interior-plan-shape-fill {
+  stroke: none;
+}
+
+.interior-plan-shape-outline {
+  fill: none;
+  pointer-events: none;
+}
+
+.interior-plan-connection,
+.interior-plan-pending {
+  pointer-events: none;
+}
+
+.interior-plan-link {
+  fill: none;
+  stroke: #f6edbf;
+  stroke-width: 0.08;
+  stroke-dasharray: 0.18 0.12;
+}
+
+.interior-plan-connection.is-selected .interior-plan-link {
+  stroke: #77dcf0;
+  stroke-width: 0.14;
+}
+
+.interior-plan-connection.is-selected circle {
+  stroke: #fff;
+  stroke-width: 0.14;
+}
+
+.interior-plan-opening,
+.interior-plan-vertical,
+.interior-plan-pending {
+  fill: #fff0a5;
+  stroke: #392e12;
+  stroke-width: 0.07;
+}
+
+.interior-plan-vertical {
+  fill: #77dcf0;
+}
+
+.interior-plan-pending {
+  fill: #ff9a79;
+}
+
 .overview-map-floor {
   fill: #c6b99b;
 }
@@ -645,6 +974,10 @@
   stroke-width: 2;
 }
 
+.overview-connection-marker {
+  cursor: pointer;
+}
+
 .overview-connection-marker circle {
   fill: #e5c986;
   stroke: #29231a;
@@ -667,6 +1000,35 @@
 .overview-level-label {
   fill: #e5c986;
   font-weight: bold;
+}
+
+@media (height <= 700px) {
+  .interior-layout-planner .location-overview-dialog {
+    padding: 10px;
+  }
+
+  .interior-layout-planner .location-overview-dialog h2 {
+    margin-bottom: 4px;
+  }
+
+  .interior-layout-planner .location-overview-toolbar,
+  .interior-layout-planner aside {
+    gap: 4px;
+  }
+
+  .interior-layout-planner aside select[size] {
+    height: 60px;
+  }
+
+  .interior-layout-planner button,
+  .interior-layout-planner select {
+    padding: 4px 6px;
+  }
+
+  .interior-plan-floor-actions button {
+    min-width: 0;
+    font-size: 12px;
+  }
 }
 
 @media (width <= 720px) {
@@ -692,6 +1054,15 @@
   .location-overview-content {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) minmax(90px, 25%);
+  }
+
+  .interior-layout-planner .location-overview-content {
+    grid-template-columns: minmax(0, 1fr) minmax(160px, 200px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .interior-plan-size-editor {
+    right: 212px;
   }
 }
 

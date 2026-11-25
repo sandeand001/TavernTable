@@ -137,6 +137,77 @@ test('player camera follows the active assigned creature, ignores panning and pe
   expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
 });
 
+test.each([
+  { distance: 36, topDown: false },
+  { distance: 700, topDown: false },
+  { distance: 700, topDown: true },
+])(
+  'a player can frame an authorized room at $distance with top-down $topDown',
+  ({ distance, topDown }) => {
+    const camera = new CameraHarness({ cols: 4, rows: 4 });
+    const token = {
+      id: 'hero',
+      owned: true,
+      mapId: 'map-main',
+      world: { x: 3.5, y: 0, z: 1.5 },
+    };
+    camera.gameManager.playerInput = {};
+    camera.gameManager.placedTokens = [token];
+    camera.gameManager.campaignMapId = 'map-main';
+    camera.gameManager.campaignView = { focusTokenId: token.id };
+    camera.syncPlayerCameraFollow();
+    if (topDown) camera.setTopDownView(true);
+    if (!topDown) camera.camera.far = 3500;
+    camera.setPlayerSightBounds({
+      min: { x: distance - 1, y: 0, z: 1 },
+      max: { x: distance, y: 1, z: 2 },
+    });
+    expect(camera.getMinimumZoom()).toBeLessThan(0.35);
+    camera.setZoom(camera.getMinimumZoom());
+    camera._updateZoom(16);
+    const point = new three.Vector3(distance - 0.5, 0.5, 1.5).project(camera.camera);
+    expect(Math.abs(point.x)).toBeLessThan(1);
+    expect(Math.abs(point.y)).toBeLessThan(1);
+    expect(Math.abs(point.z)).toBeLessThan(1);
+    camera.setZoom(1);
+    camera._updateZoom(16);
+    camera.zoomAtScreenPoint(0.0001, 50, 50);
+    expect(camera.getZoom()).toBeCloseTo(camera.getMinimumZoom(), 6);
+    camera.panBy(120, -80);
+    expect(camera.getCameraTarget()).toEqual(token.world);
+    camera.setPlayerSightBounds(null);
+    expect(camera._targetZoom).toBe(0.35);
+    if (!topDown) expect(camera.camera.far).toBe(3500);
+    camera._updateZoom(16);
+  }
+);
+
+test('closing a distant player view restores perspective depth even from top-down mode', () => {
+  const camera = new CameraHarness({ cols: 4, rows: 4 });
+  const token = { id: 'hero', owned: true, mapId: 'map-main', world: { x: 2, y: 0, z: 2 } };
+  camera.gameManager.playerInput = {};
+  camera.gameManager.placedTokens = [token];
+  camera.gameManager.campaignMapId = 'map-main';
+  camera.gameManager.campaignView = { focusTokenId: token.id };
+  camera.syncPlayerCameraFollow();
+  camera.reframe();
+  expect(camera.camera.isPerspectiveCamera).toBe(true);
+  camera.camera.far = 3500;
+  camera.setPlayerSightBounds({
+    min: { x: 700, y: 0, z: 0 },
+    max: { x: 701, y: 1, z: 1 },
+  });
+  camera.setZoom(camera.getMinimumZoom());
+  camera._updateZoom(16);
+  expect(camera.camera.far).toBeGreaterThan(3500);
+  expect(camera._playerSightBaseFar).toBe(3500);
+  camera.setTopDownView(true);
+  camera.setPlayerSightBounds(null);
+  expect(camera._perspectiveCamera.far).toBe(3500);
+  camera.setTopDownView(false);
+  expect(camera.camera.far).toBe(3500);
+});
+
 function project(manager, point) {
   manager.camera.updateMatrixWorld(true);
   const ndc = point.clone().project(manager.camera);

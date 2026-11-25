@@ -117,6 +117,47 @@ describe('Visible board picking bounds', () => {
     expect(pick(2.5, 1.5)).toBeNull();
   });
 
+  test('area picking chooses visible connected terrain without clicking through nearer local floors', () => {
+    const { gm, scene, picking, point } = fixture();
+    const group = new three.Group();
+    const remote = new three.Mesh(
+      new three.PlaneGeometry(1, 1),
+      new three.MeshBasicMaterial({ side: three.DoubleSide })
+    );
+    remote.rotation.x = -Math.PI / 2;
+    remote.position.set(2, 1, 1.5);
+    remote.userData.authorizedLogicalTerrain = true;
+    remote.raycast = () => {};
+    group.add(remote);
+    scene.add(group);
+    gm.publicPlayerPresentation = { logicalGlimpses: group };
+    scene.updateMatrixWorld(true);
+    const pixel = point(2, 1.5);
+    const picked = () => picking.pickAreaGroundSync(pixel.x, pixel.y);
+    expect(picked()).toMatchObject({
+      connectedOrigin: true,
+      surface: { kind: 'floor' },
+      world: { x: 2, y: 1 },
+    });
+    expect(picked().world.z).toBeCloseTo(1.5);
+
+    const foreground = new three.Mesh(
+      new three.PlaneGeometry(1, 1),
+      new three.MeshBasicMaterial({ side: three.DoubleSide })
+    );
+    foreground.name = 'MapPhysicalFloors';
+    foreground.rotation.x = -Math.PI / 2;
+    foreground.position.set(2, 2, 1.5);
+    scene.add(foreground);
+    scene.updateMatrixWorld(true);
+    expect(picked().connectedOrigin).not.toBe(true);
+    expect(picked().world.y).toBeCloseTo(2);
+    foreground.visible = false;
+    group.visible = false;
+    expect(picked().connectedOrigin).not.toBe(true);
+    expect(picked().world.y).toBeCloseTo(0);
+  });
+
   test.each([0.5, 1, 2])('valid edge tiles remain clickable at tile size %s', (tileSize) => {
     const { pick } = fixture({ tileSize });
     expect(pick(0.001, 1.5).grid).toEqual({ gx: 0, gy: 1 });

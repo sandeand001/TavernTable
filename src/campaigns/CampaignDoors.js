@@ -1,10 +1,30 @@
 import { clipCell, createConvexCell } from '../terrain/ConvexGeometry.js';
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
+import { logicalPassageEndpoint } from './CampaignLogicalPassageTravel.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
 const dot = (a, b) => AXES.reduce((total, axis) => total + a[axis] * b[axis], 0);
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+function logicalDoorSurface(map, end) {
+  const scale = 5 / map.grid.tileWorldSize;
+  const entry = logicalPassageEndpoint(map, end).world;
+  return {
+    scale,
+    horizontal: ['north', 'south'].includes(end.side),
+    plane:
+      end.wallFeet ??
+      {
+        north: 0,
+        east: map.grid.cols * 5,
+        south: map.grid.rows * 5,
+        west: 0,
+      }[end.side],
+    floor: entry.y * scale,
+  };
+}
 
 export function doorLeafCells(world, connection, options = {}) {
   if (connection.kind !== 'door') throw new Error('Choose a door to change its state');
@@ -74,7 +94,8 @@ export function doorLeafCells(world, connection, options = {}) {
 export function nearbyDoors(world, observer, options = {}) {
   const position = world.toCampaignPosition(observer.mapId, observer.world);
   const eye = { ...position, y: position.y + 4 };
-  return world.getConnections().filter((connection) => {
+  const sight = { ...options, mapId: observer.mapId };
+  const physical = world.getConnections().filter((connection) => {
     if (
       connection.kind !== 'door' ||
       connection.enabled === false ||
@@ -97,7 +118,92 @@ export function nearbyDoors(world, observer, options = {}) {
       );
       if (Math.max(...AXES.map((axis) => Math.abs(nearest[axis] - eye[axis]))) > 5 + EPSILON)
         return false;
-      return world.hasSurfaceLineOfSight(position, nearest, options);
+      return world.hasSurfaceLineOfSight(position, nearest, sight);
     });
   });
+  const logical = (world.getLogicalPassages?.(observer.mapId) || [])
+    .filter((passage) => {
+      if (!['door', 'trap-door'].includes(passage.kind)) return false;
+      const map = world.getMapSnapshot(observer.mapId);
+      const end = passage.ends?.find((entry) => entry.mapId === observer.mapId) || passage;
+      if (passage.kind === 'trap-door') {
+        const entry = logicalPassageEndpoint(map, end).world;
+        const scale = 5 / map.grid.tileWorldSize;
+        const local = {
+          x: clamp(observer.world.x * scale, end.xFeet, end.xFeet + 5) / scale,
+          y: entry.y,
+          z: clamp(observer.world.z * scale, end.zFeet, end.zFeet + 5) / scale,
+        };
+        const target = world.toCampaignPosition(observer.mapId, local);
+        if (Math.max(...AXES.map((axis) => Math.abs(target[axis] - eye[axis]))) > 5 + EPSILON)
+          return false;
+        return world.hasSurfaceLineOfSight(position, { ...target, y: target.y + EPSILON }, sight);
+      }
+      const { scale, horizontal, plane, floor } = logicalDoorSurface(map, end);
+      const local = {
+        x: observer.world.x * scale,
+        y: observer.world.y * scale + 4,
+        z: observer.world.z * scale,
+      };
+      const normal = horizontal ? 'z' : 'x';
+      const along = horizontal ? 'x' : 'z';
+      local[normal] = plane;
+      local[along] = clamp(local[along], end.offsetFeet, end.offsetFeet + 5);
+      local.y = clamp(local.y, floor, floor + 8);
+      const target = world.toCampaignPosition(
+        observer.mapId,
+        Object.fromEntries(AXES.map((axis) => [axis, local[axis] / scale]))
+      );
+      if (Math.max(...AXES.map((axis) => Math.abs(target[axis] - eye[axis]))) > 5 + EPSILON)
+        return false;
+      return world.hasSurfaceLineOfSight(position, target, sight);
+    })
+    .map((passage) => ({ ...passage, name: passage.kind === 'trap-door' ? 'Trap door' : 'Door' }));
+  return [...physical, ...logical];
+}
+
+export function logicalDoorwayOccupied(world, door, creatures) {
+  for (const end of door.ends) {
+    const map = world.getMapSnapshot(end.mapId);
+    if (door.kind === 'trap-door') {
+      const scale = 5 / map.grid.tileWorldSize;
+      const floor = logicalPassageEndpoint(map, end).world.y * scale;
+      for (const creature of creatures) {
+        if (!world.sharesLocation(creature.mapId, end.mapId)) continue;
+        const campaign = world.toCampaignPosition(creature.mapId, creature.pose.world);
+        const local = world.toMapPosition(end.mapId, campaign);
+        const x = local.x * scale;
+        const y = local.y * scale;
+        const z = local.z * scale;
+        if (
+          x + 0.5 > end.xFeet + EPSILON &&
+          x - 0.5 < end.xFeet + 5 - EPSILON &&
+          z + 0.5 > end.zFeet + EPSILON &&
+          z - 0.5 < end.zFeet + 5 - EPSILON &&
+          y <= floor + EPSILON &&
+          y + 5 > floor + EPSILON
+        )
+          return true;
+      }
+      continue;
+    }
+    const { scale, horizontal, plane, floor } = logicalDoorSurface(map, end);
+    for (const creature of creatures) {
+      if (!world.sharesLocation(creature.mapId, end.mapId)) continue;
+      const campaign = world.toCampaignPosition(creature.mapId, creature.pose.world);
+      const local = world.toMapPosition(end.mapId, campaign);
+      const normal = (horizontal ? local.z : local.x) * scale;
+      const along = (horizontal ? local.x : local.z) * scale;
+      const height = local.y * scale;
+      if (
+        Math.abs(normal - plane) < 0.625 - EPSILON &&
+        along + 0.5 > end.offsetFeet + EPSILON &&
+        along - 0.5 < end.offsetFeet + 5 - EPSILON &&
+        height + 5 > floor + EPSILON &&
+        height < floor + 8 - EPSILON
+      )
+        return true;
+    }
+  }
+  return false;
 }

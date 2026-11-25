@@ -36,3 +36,34 @@ test('a shared update that also moves a creature is rejected instead of overwrit
     disposeConnectedTravelBoard(gm);
   }
 });
+
+test('shared logical door state updates retain the local view and reject topology changes', () => {
+  const scene = {
+    version: 3,
+    view: { mapId: 'local', camera: { target: { x: 0, y: 0, z: 0 } } },
+    creatures: [],
+    connections: [],
+    logicalPassages: [
+      {
+        version: 2,
+        id: 'door',
+        kind: 'door',
+        open: false,
+        locked: false,
+        ends: [
+          { mapId: 'local', side: 'east', offsetFeet: 0 },
+          { mapId: 'remote', side: 'west', offsetFeet: 0 },
+        ],
+      },
+    ],
+  };
+  const gm = { campaignWorld: { save: () => JSON.parse(JSON.stringify(scene)) } };
+  const incoming = JSON.parse(JSON.stringify(scene));
+  incoming.logicalPassages[0].open = true;
+  incoming.view.camera.target.x = 10;
+  const merged = prepareSharedDoorScene(gm, incoming);
+  expect(merged.logicalPassages[0].open).toBe(true);
+  expect(merged.view).toEqual(scene.view);
+  incoming.logicalPassages[0].ends[0].offsetFeet = 5;
+  expect(() => prepareSharedDoorScene(gm, incoming)).toThrow(/board changed/i);
+});

@@ -38,11 +38,13 @@ export async function changeCampaignDoor(gm, id, change) {
     });
     const context = { ruleset: library.ruleset, library };
     const world = CampaignWorld.fromScene(before, context);
+    const logical = world.getLogicalPassages().some((passage) => passage.id === id);
     const state = world.setDoorState(id, change);
     const scene = world.save();
     await library.saveScene(() => ({ scene, value: encodeScene(scene, context) }));
     committed = true;
     gm.campaignWorld.acceptCheckpoint(scene);
+    if (logical) gm.terrainRebuilder?.refreshLogicalPassageMarkers?.();
     await gm.token3DAdapter.syncMapProjections();
     return state;
   } catch (error) {
@@ -71,12 +73,18 @@ export function prepareSharedDoorScene(gm, incoming) {
       delete connection.open;
       delete connection.locked;
     }
+    for (const passage of value.logicalPassages || [])
+      if (['door', 'trap-door'].includes(passage.kind)) {
+        delete passage.open;
+        delete passage.locked;
+      }
     for (const creature of value.creatures) if (creature.characterId) delete creature.name;
     return JSON.stringify(value);
   };
   if (sharedState(before) !== sharedState(incoming))
     throw new Error('The board changed in another host window. Reopen it before further edits.');
   before.connections = incoming.connections;
+  if (before.logicalPassages !== undefined) before.logicalPassages = incoming.logicalPassages;
   const names = new Map(incoming.creatures.map((creature) => [creature.id, creature.name]));
   for (const creature of before.creatures)
     if (creature.characterId) creature.name = names.get(creature.id);

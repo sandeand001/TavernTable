@@ -19,6 +19,7 @@ import CampaignAutosave from '../../../src/campaigns/CampaignAutosave.js';
 import { decodeScene } from '../../../src/campaigns/CampaignScene.js';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { planCampaignBiomeReplacement } from '../../../src/campaigns/CampaignBiomePlan.js';
+import { replaceCampaignDungeonInterior } from '../../../src/campaigns/CampaignBiomeGeneration.js';
 import { testIndexedDB } from '../../helpers/indexedDB.js';
 import { TokenManager } from '../../../src/managers/TokenManager.js';
 import {
@@ -178,6 +179,26 @@ test('replacement refuses to remove a caster whose flight grant affects another 
         { cols: 5, rows: 5 }
       )
     ).rejects.toThrow(/flight.*another map/i);
+    library.saveScene = jest.fn();
+    await expect(
+      replaceCampaignDungeonInterior(
+        gm,
+        {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [{ id: 'room', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 5, depthFeet: 5 }],
+          connections: [
+            {
+              id: 'outside',
+              kind: 'outside',
+              ends: [{ areaId: 'room', side: 'west', offsetFeet: 0 }],
+            },
+          ],
+        },
+        { seed: 42 }
+      )
+    ).rejects.toThrow(/flight.*another map/i);
+    expect(library.saveScene).not.toHaveBeenCalled();
     expect(gm.placedTokens).toHaveLength(2);
     expect(gm.characterServices.combat.effects).toHaveLength(1);
   } finally {

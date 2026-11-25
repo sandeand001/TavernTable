@@ -22,6 +22,60 @@ function playerCameraFollowWorld(manager) {
   return token.world;
 }
 
+function playerSightRadius(manager) {
+  const center = playerCameraFollowWorld(manager);
+  const bounds = manager._playerSightBounds;
+  if (!center || !bounds) return 0;
+  const radius = Math.max(
+    ...[bounds.min.x, bounds.max.x].flatMap((x) =>
+      [bounds.min.y, bounds.max.y].flatMap((y) =>
+        [bounds.min.z, bounds.max.z].map((z) =>
+          Math.hypot(x - center.x, y - center.y, z - center.z)
+        )
+      )
+    )
+  );
+  if (!Number.isFinite(radius)) throw new Error('The connected view is too large to frame safely');
+  return radius;
+}
+
+function getMinimumZoom() {
+  const radius = playerSightRadius(this);
+  if (!(radius > 0)) return this._minZoom;
+  const { halfHeight, aspect, zoom } = this._getCameraFraming();
+  const viewportRatio = Math.min(1, aspect) * 0.9;
+  const fit = this._topDownView
+    ? (halfHeight * viewportRatio) / radius
+    : (this._getPerspectiveRadius(this._isoPitch, this._isoYaw) * zoom) /
+      (radius * (1 + 1 / (Math.tan((PERSPECTIVE_FOV * Math.PI) / 360) * viewportRatio)));
+  return Math.min(this._minZoom, Math.max(Number.EPSILON, fit));
+}
+
+function setPlayerSightBounds(bounds) {
+  if (
+    bounds !== null &&
+    (!bounds ||
+      !['min', 'max'].every((side) =>
+        ['x', 'y', 'z'].every((axis) => Number.isFinite(bounds[side]?.[axis]))
+      ) ||
+      ['x', 'y', 'z'].some((axis) => bounds.min[axis] > bounds.max[axis]))
+  )
+    throw new Error('Player sight framing requires finite visible bounds');
+  this._playerSightBounds = bounds ? { min: { ...bounds.min }, max: { ...bounds.max } } : null;
+  if (!bounds) {
+    if (this._targetZoom < this._minZoom) this._targetZoom = this._minZoom;
+    if (this._playerSightBaseFar !== undefined) {
+      const camera =
+        this._perspectiveCamera || (this.camera?.isPerspectiveCamera ? this.camera : null);
+      if (camera) {
+        camera.far = this._playerSightBaseFar;
+        camera.updateProjectionMatrix();
+      }
+      delete this._playerSightBaseFar;
+    }
+  }
+}
+
 function syncPlayerCameraFollow() {
   const world = playerCameraFollowWorld(this);
   if (!world) return;
@@ -592,6 +646,17 @@ function reframe() {
       this.camera.aspect = aspect;
       this.camera.fov = PERSPECTIVE_FOV;
       this.camera.zoom = 1;
+      const radius = playerSightRadius(this);
+      if (radius) {
+        this._playerSightBaseFar ??= this.camera.far;
+        this.camera.far = Math.max(
+          this._playerSightBaseFar,
+          radius + this._getPerspectiveRadius(this._isoPitch, this._isoYaw) + 1
+        );
+      } else if (this._playerSightBaseFar !== undefined) {
+        this.camera.far = this._playerSightBaseFar;
+        delete this._playerSightBaseFar;
+      }
     } else {
       this.camera.left = (-halfHeight * aspect) / zoom;
       this.camera.right = (halfHeight * aspect) / zoom;
@@ -632,7 +697,7 @@ function _updateZoom(dtMs) {
 function setZoom(z) {
   if (!Number.isFinite(z)) return;
   const maxZoom = this.gameManager?.playerInput ? PLAYER_MAX_ZOOM : this._maxZoom;
-  const clamped = Math.min(maxZoom, Math.max(this._minZoom, z));
+  const clamped = Math.min(maxZoom, Math.max(this.getMinimumZoom(), z));
   this._targetZoom = clamped;
 }
 function getZoom() {
@@ -767,7 +832,7 @@ function zoomAtScreenPoint(factor, mouseX, mouseY) {
   try {
     const before = this._screenToGround(mouseX, mouseY);
     const maxZoom = this.gameManager?.playerInput ? PLAYER_MAX_ZOOM : this._maxZoom;
-    const newZoom = Math.min(maxZoom, Math.max(this._minZoom, this._zoom * factor));
+    const newZoom = Math.min(maxZoom, Math.max(this.getMinimumZoom(), this._zoom * factor));
     this._zoom = newZoom;
     this._targetZoom = newZoom;
     this.reframe();
@@ -784,6 +849,8 @@ function zoomAtScreenPoint(factor, mouseX, mouseY) {
 // ── Mixin Installation ────────────────────────────────────────────
 
 export function installCameraMethods(prototype) {
+  prototype.getMinimumZoom = getMinimumZoom;
+  prototype.setPlayerSightBounds = setPlayerSightBounds;
   prototype.snapshotView = function () {
     return captureCameraView(this);
   };

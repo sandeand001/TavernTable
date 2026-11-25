@@ -2,6 +2,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { syntheticGlb } = require('../../tests/helpers/protectedModel.js');
+const syntheticProtectedModel = syntheticGlb().toString('base64');
 
 function docker(args) {
   const result = spawnSync('docker', args, {
@@ -20,7 +22,7 @@ const smoke = `
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
-const { createHash } = require('node:crypto');
+const { createHash, randomBytes } = require('node:crypto');
 const sharp = require('sharp');
 const { HostResources } = require('./tools/host-resources.js');
 const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
@@ -37,6 +39,59 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
   ]) assert.equal(fs.existsSync(name), false, name + ' must not be in the runtime image');
   assert.equal(fs.existsSync(os.homedir() + '/.config/gcloud/application_default_credentials.json'), false);
   assert.equal(process.env.GOOGLE_APPLICATION_CREDENTIALS, undefined);
+  assert.equal(fs.existsSync('assets/terrain/source-packs'), false);
+  assert.equal(fs.existsSync('assets/terrain/3d Assets/Tropical'), false);
+  const { isProtectedAssetFile } = require('./tools/public-files.js');
+  const protectedModels = fs.readdirSync('assets/protected', { withFileTypes: true });
+  assert.ok(protectedModels.length > 0);
+  for (const entry of protectedModels) {
+    const file = 'assets/protected/' + entry.name;
+    assert.ok(entry.isFile() && /^[a-z0-9][a-z0-9-]{0,79}\\.ttasset$/.test(entry.name));
+    assert.ok(await isProtectedAssetFile(file, fs.statSync(file).size));
+  }
+  const { SceneryModels } = require('./tools/scenery-models.js');
+  const { encryptProtectedAsset } = require('./tools/cloud/protected-assets.js');
+  const { default: ModelAssetCache } = require('./src/core/ModelAssetCache.js');
+  const { default: TerrainSightMask } = require('./src/scene/terrain/TerrainSightMask.js');
+  const { buildSceneryVisibilityMask } = require('./src/scene/terrain/SceneryVisibilityMask.js');
+  const three = require('three');
+  const key = randomBytes(32);
+  const encrypted = encryptProtectedAsset(Buffer.from('${syntheticProtectedModel}', 'base64'), {
+    key, keyId: 'fixture-pack-v1', assetId: 'container-fixture',
+  });
+  const registry = new ModelAssetCache();
+  registry._registry['container-fixture'] = {
+    path: 'assets/protected/container-fixture.ttasset',
+    format: 'GLB',
+    protectedKeyId: 'fixture-pack-v1',
+  };
+  const scenery = new SceneryModels({
+    root: process.cwd(), registry,
+    protectedAssetKeys: { get: id => id === 'fixture-pack-v1' ? key.toString('base64') : null },
+  });
+  const readAsset = scenery.readAsset.bind(scenery);
+  scenery.readAsset = file =>
+    file === 'assets/protected/container-fixture.ttasset' ? Promise.resolve(encrypted) : readAsset(file);
+  let nativeSceneryModels = 0;
+  try {
+    for (const id of [
+      'container-fixture', 'source-cave-stalagmite', 'source-dungeon-torch',
+      'mushroom-glow', 'rock-medium-1', 'source-medieval-wall-door',
+    ]) {
+      const model = await scenery.get(id);
+      assert.ok(model.geometry.getAttribute('position').count > 0);
+      const visible = await buildSceneryVisibilityMask({
+        three, geometry: model.geometry, material: model.material,
+        sight: new TerrainSightMask({ three, unrestricted: true }),
+      });
+      assert.ok(visible?.mask);
+      assert.equal(JSON.stringify(visible.mask).includes('positions'), false);
+      nativeSceneryModels++;
+    }
+  } finally {
+    scenery.dispose();
+    key.fill(0);
+  }
   assert.equal(fs.existsSync('/dev/nvidia0'), false);
   const port = Number(process.env.PORT);
   let ready = false;
@@ -104,9 +159,13 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     });
   assert.equal(rejectedEvents.status, 401);
   assert.equal((await rejectedEvents.json()).code, 'invalid-identity');
-  const files = await fetch('http://127.0.0.1:' + port + '/tools/cloud/account-access.js');
-  assert.equal(files.status, 404);
-  await files.arrayBuffer();
+  for (const resource of [
+    '/tools/cloud/account-access.js', '/assets/protected/pure-poly-stalagmite-01.ttasset',
+  ]) {
+    const files = await fetch('http://127.0.0.1:' + port + resource);
+    assert.equal(files.status, 404);
+    await files.arrayBuffer();
+  }
   const sockets = fs.readFileSync('/proc/net/tcp', 'utf8');
   assert.ok(sockets.includes('00000000:' + port.toString(16).toUpperCase().padStart(4, '0')));
   const manifest = JSON.parse(fs.readFileSync('assets/data/resources/manifest.json', 'utf8'));
@@ -237,6 +296,9 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     'tools/cloud/account-access.js', 'tools/player-undo-sessions.js',
     'tools/player-room-visits.js',
     'tools/assigned-character-change.js',
+    'tools/scenery-models.js', 'tools/scenery-model-worker.js', 'tools/public-files.js',
+    'src/core/ModelAssetCache.js', 'src/scene/terrain/SceneryVisibilityMask.js',
+    'src/scene/terrain/TerrainSightMask.js',
     'tools/published-maps.js', 'tools/cloud/participant-state.js',
     'tools/cloud/participant-changes.js', 'tools/cloud/free-roam-moves.js',
     'tools/cloud/event-stream.js',
@@ -249,6 +311,12 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     'src/campaigns/CampaignDoors.js', 'src/campaigns/CreatureVisibility.js',
     'src/campaigns/ServerTargeting.js',
     'src/campaigns/CampaignScene.js',
+    'src/campaigns/CampaignLocations.js',
+    'src/entities/characters/CombatSession.js',
+    'src/entities/characters/combat/persistence.js',
+    'src/entities/characters/combat/targetingEffects.js',
+    'src/scene/terrain/PlayerTerrainView.js',
+    'src/scene/terrain/InteriorFootprint.js',
     'src/terrain/TerrainGeometry.js', 'src/terrain/PlaceableCollision.js',
     'src/terrain/TerrainSupport.js',
     'src/campaigns/PlayerCommandProtocol.js', 'src/entities/creatures/TokenMovement.js',
@@ -266,7 +334,7 @@ const { PrivateCampaignAssets } = require('./tools/cloud/campaign-assets.js');
     anonymousOwnerWorld: 401, anonymousWorldCommands: 401,
     nativeD20Frames: nativeD20.frames.length, nativeD20Value: nativeD20.value,
     nativeD6Frames: nativeD6.frames.length, nativeD6Value: nativeD6.value, nativeCoverRulesets,
-    nativeFlightRulesets,
+    nativeFlightRulesets, nativeSceneryModels,
     forgedIdentity: 401, privateFiles: 404,
     resourcePacks: manifest.packs.length, resourceBytes, validatedImagePixels: 16000000,
     rssBytes: process.memoryUsage().rss, runtimeHashes,

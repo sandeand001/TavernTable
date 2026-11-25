@@ -7,8 +7,9 @@ import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 jest.mock('../../../src/ui/campaigns/CampaignMapControls.js', () =>
   jest.fn().mockImplementation(() => {
     const root = globalThis.document.createElement('details');
-    root.innerHTML = '<summary>Maps &amp; focus</summary>';
-    return { root };
+    root.innerHTML = '<summary>Locations, areas &amp; focus</summary>';
+    const legend = globalThis.document.createElement('details');
+    return { root, legend };
   })
 );
 jest.mock('../../../src/ui/campaigns/CampaignBackupPanel.js', () => ({
@@ -89,8 +90,11 @@ test('Settings contains campaign/session options while the floating region conta
 
   const floating = document.querySelector('.campaign-tools');
   expect(floating.getAttribute('aria-label')).toBe('DM map controls');
-  expect(floating.textContent).toBe('Maps & focus');
-  expect([...floating.children]).toEqual([CampaignMapControls.mock.results[0].value.root]);
+  expect(floating.textContent).toBe('Locations, areas & focus');
+  expect([...floating.children]).toEqual([
+    CampaignMapControls.mock.results[0].value.root,
+    CampaignMapControls.mock.results[0].value.legend,
+  ]);
   expect(floating.querySelector('output')).toBeNull();
 });
 
@@ -99,7 +103,7 @@ test.each(['player', 'unknown'])('%s does not receive floating Maps & focus cont
   mountCampaignControls(gm, services);
   expect(CampaignMapControls).not.toHaveBeenCalled();
   expect(document.querySelector('.campaign-tools')).toBeNull();
-  expect(document.querySelector('[aria-label="Viewed map"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Viewed area"]')).toBeNull();
 });
 
 test('explicit browser-only campaigns retain their local DM map controls', () => {

@@ -1,4 +1,4 @@
-import { openingFrame } from '../../campaigns/CampaignOpeningClimb.js';
+import { openingHoldVisualClip } from '../../campaigns/CampaignOpeningClimb.js';
 
 function clearOpeningHoldVisual(token) {
   if (token.__threeMesh) delete token.__threeMesh.userData.__ttOpeningGripOffset;
@@ -27,17 +27,10 @@ function syncOpeningHoldVisual(token) {
   const connection = gm.campaignWorld
     .getConnections()
     .find((entry) => entry.id === token.openingHold.openingId);
-  if (!connection) throw new Error('The held opening no longer exists');
-  const frame = openingFrame(gm.campaignWorld, connection, {
+  const clip = openingHoldVisualClip(gm.campaignWorld, connection, token.mapId, token.world, {
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
   });
-  const physical = gm.campaignWorld.toCampaignPosition(token.mapId, token.world);
-  const atEdge =
-    Math.abs(physical.y - frame.grip.y) < 1e-4 &&
-    physical[frame.wide] >= frame.bounds.min[frame.wide] - 1e-6 &&
-    physical[frame.wide] <= frame.bounds.max[frame.wide] + 1e-6;
-  const clip = atEdge ? 'ledgeHang' : 'climbWall';
   poseGrip.call(this, token, clip, 0);
   data.openingPoseKey = key;
   return true;

@@ -112,6 +112,21 @@ export const SETTLEMENT_BIOME_KEYS = Object.freeze(BIOME_GROUPS.Settlements.map(
 export const CAVERN_BIOME_KEYS = Object.freeze(
   BIOME_GROUPS.Underground.filter(({ key }) => key !== 'dungeon').map(({ key }) => key)
 );
+export const PLANNED_CONSTRUCTED_INTERIOR_BIOMES = Object.freeze([
+  'dungeon',
+  'town',
+  'city',
+  'ruinedTown',
+  'ruinedUrban',
+  'castle',
+  'cliffsideCastle',
+  'mountainCastle',
+  'ruinedCastle',
+]);
+export const PLANNED_INTERIOR_BIOMES = Object.freeze([
+  ...PLANNED_CONSTRUCTED_INTERIOR_BIOMES,
+  ...CAVERN_BIOME_KEYS,
+]);
 export const DUNGEON_ROOM_COUNT = Object.freeze({
   min: 1,
   max: 16,

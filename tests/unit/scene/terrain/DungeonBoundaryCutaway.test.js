@@ -1,6 +1,9 @@
 import * as three from 'three';
 import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 import { TerrainVolumeMeshBuilder } from '../../../../src/scene/terrain/TerrainVolumeMeshBuilder.js';
+import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
+import { createDungeonAreaWalls } from '../../../../src/campaigns/InteriorDungeonWalls.js';
+import { createInteriorAreaTerrain } from '../../../../src/campaigns/InteriorAreaTerrain.js';
 import {
   BoundaryWallCutaway,
   dungeonBoundaryWalls,
@@ -122,6 +125,312 @@ test('only visible exterior Dungeon wall portions are cut from physical render g
   } finally {
     geometry.dispose();
     baseline.dispose();
+    material.dispose();
+  }
+});
+
+test('legacy shaped-cavern ridges participate in foreground wall cutaways', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'floor', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'room',
+        floorId: 'floor',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 60,
+        depthFeet: 60,
+        shape: {
+          parts: [
+            { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
+            { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
+          ],
+        },
+      },
+    ],
+    connections: [
+      { id: 'outside', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, 'room', {
+    biomeKey: 'cavern',
+    seed: 42,
+    recipeVersion: 10,
+  });
+  const geometry = new TerrainGeometry({
+    widthFeet: 60,
+    depthFeet: 60,
+    getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
+  });
+  geometry.load(terrain.geometry);
+  const boundary = dungeonBoundaryWalls({
+    geometry,
+    cols: 12,
+    rows: 12,
+    tileWorldSize: 1,
+    plannedInterior: true,
+    cavernRelief: { getHeight: (x, z) => terrain.heights[z][x], elevationUnit: 0.3 },
+  });
+  const ridgeX = terrain.heights[0].findIndex(
+    (height, x) => height > -5 && x >= 3 && x <= 8 && terrain.heights[3][x] <= -5
+  );
+  expect(ridgeX).toBeGreaterThanOrEqual(0);
+  expect(boundary.includesSpan({ id: 'terrain' })).toBe(true);
+  expect(boundary.cells[ridgeX]).toBe(1);
+  expect(boundary.tops[ridgeX]).toBeCloseTo(terrain.heights[0][ridgeX] * 0.3);
+  const cutaway = new BoundaryWallCutaway({
+    cols: 12,
+    rows: 12,
+    getHeight: (x, z) => terrain.heights[z][x],
+    tileWorldSize: 1,
+    elevationUnit: 0.3,
+    three,
+    boundary,
+  });
+  const rendered = new TerrainVolumeMeshBuilder().build({
+    geometry,
+    three,
+    worldUnitsPerFoot: 0.2,
+    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(rendered, material);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  camera.position.set(ridgeX + 0.5, 2, -10);
+  camera.lookAt(ridgeX + 0.5, -2.4, 3.5);
+  camera.updateProjectionMatrix();
+  cutaway.attach(mesh);
+  try {
+    cutaway.update(camera);
+    expect(cutaway.hidden[ridgeX]).toBe(1);
+    expect(cutaway.boundaryCell(ridgeX, 3, { id: 'terrain' })).toBe(0);
+  } finally {
+    rendered.dispose();
+    material.dispose();
+  }
+});
+
+test('planned room walls cut away while multiple doorway lintels clear in overhead view', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'floor', elevationFeet: 0 }],
+    areas: [{ id: 'room', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 25 }],
+    connections: [
+      { id: 'first', kind: 'outside', ends: [{ areaId: 'room', side: 'south', offsetFeet: 5 }] },
+      { id: 'second', kind: 'outside', ends: [{ areaId: 'room', side: 'south', offsetFeet: 15 }] },
+    ],
+  };
+  const physical = createDungeonAreaWalls(plan, 'room');
+  const reference = new TerrainGeometry({
+    widthFeet: 25,
+    depthFeet: 25,
+    getTerrainHeightFeet: () => 0,
+  });
+  reference.load(physical);
+  const boundary = dungeonBoundaryWalls({
+    geometry: reference,
+    cols: 5,
+    rows: 5,
+    tileWorldSize: 1,
+    plannedInterior: true,
+  });
+  expect(boundary).not.toBeNull();
+  const cutaway = new BoundaryWallCutaway({
+    cols: 5,
+    rows: 5,
+    getHeight: () => 0,
+    tileWorldSize: 1,
+    elevationUnit: 0.3,
+    three,
+    boundary,
+  });
+  const geometry = new TerrainVolumeMeshBuilder().build({
+    geometry: reference,
+    three,
+    worldUnitsPerFoot: 0.2,
+    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
+    getDungeonLintelBounds: boundary.lintelBoundsFor,
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(geometry, material);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  camera.position.set(2.5, 30, 2.5);
+  camera.lookAt(2.5, 0, 2.5);
+  camera.updateProjectionMatrix();
+  cutaway.attach(mesh);
+  const overhead = (x) =>
+    new three.Raycaster(new three.Vector3(x, 30, 4.9), new three.Vector3(0, -1, 0)).intersectObject(
+      mesh
+    )[0].point.y;
+  try {
+    expect(overhead(1.5)).toBeGreaterThan(1.5);
+    expect(overhead(3.5)).toBeGreaterThan(1.5);
+    cutaway.update(camera);
+    expect(overhead(1.5)).toBeCloseTo(0);
+    expect(overhead(3.5)).toBeCloseTo(0);
+    expect(overhead(2.5)).toBeGreaterThan(1.5);
+    const target = new three.Vector3(2.5, 0, 3.5);
+    camera.position.set(2.5, 4, 10);
+    camera.lookAt(target);
+    cutaway.update(camera);
+    const projected = target.clone().project(camera);
+    const ray = new three.Raycaster();
+    ray.setFromCamera(new three.Vector2(projected.x, projected.y), camera);
+    expect(ray.intersectObject(mesh)[0].point.distanceTo(target)).toBeLessThan(1e-5);
+    expect(reference.save()).toEqual(physical);
+  } finally {
+    geometry.dispose();
+    material.dispose();
+  }
+});
+
+test('joined room walls cut away in isometric view without changing physical geometry', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'floor', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'room',
+        floorId: 'floor',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 30,
+        depthFeet: 30,
+        shape: {
+          parts: [
+            { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 10 },
+            { kind: 'rectangle', xFeet: 0, zFeet: 10, widthFeet: 10, depthFeet: 20 },
+          ],
+        },
+      },
+    ],
+    connections: [
+      { id: 'outside', kind: 'outside', ends: [{ areaId: 'room', side: 'west', offsetFeet: 0 }] },
+    ],
+  };
+  const physical = createDungeonAreaWalls(plan, 'room');
+  const reference = new TerrainGeometry({
+    widthFeet: 30,
+    depthFeet: 30,
+    getTerrainHeightFeet: () => 0,
+  });
+  reference.load(physical);
+  const boundary = dungeonBoundaryWalls({
+    geometry: reference,
+    cols: 6,
+    rows: 6,
+    tileWorldSize: 1,
+    plannedInterior: true,
+  });
+  expect(boundary).not.toBeNull();
+  const cutaway = new BoundaryWallCutaway({
+    cols: 6,
+    rows: 6,
+    getHeight: () => 0,
+    tileWorldSize: 1,
+    elevationUnit: 0.3,
+    three,
+    boundary,
+  });
+  const geometry = new TerrainVolumeMeshBuilder().build({
+    geometry: reference,
+    three,
+    worldUnitsPerFoot: 0.2,
+    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
+    getDungeonLintelBounds: boundary.lintelBoundsFor,
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(geometry, material);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  const target = new three.Vector3(1, 0, 3.5);
+  camera.position.set(1, 4, 12);
+  camera.lookAt(target);
+  camera.updateProjectionMatrix();
+  cutaway.attach(mesh);
+  try {
+    cutaway.update(camera);
+    const projected = target.clone().project(camera);
+    const ray = new three.Raycaster();
+    ray.setFromCamera(new three.Vector2(projected.x, projected.y), camera);
+    expect(ray.intersectObject(mesh)[0].point.distanceTo(target)).toBeLessThan(1e-5);
+    expect(reference.save()).toEqual(physical);
+  } finally {
+    geometry.dispose();
+    material.dispose();
+  }
+});
+
+test('circular room walls reveal their interior in an isometric view', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'floor', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'circle',
+        floorId: 'floor',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 25,
+        depthFeet: 25,
+        shape: { parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 25 }] },
+      },
+    ],
+    connections: [
+      {
+        id: 'outside',
+        kind: 'outside',
+        ends: [{ areaId: 'circle', side: 'north', offsetFeet: 10 }],
+      },
+    ],
+  };
+  const physical = createDungeonAreaWalls(plan, 'circle');
+  const reference = new TerrainGeometry({
+    widthFeet: 25,
+    depthFeet: 25,
+    getTerrainHeightFeet: () => 0,
+  });
+  reference.load(physical);
+  const boundary = dungeonBoundaryWalls({
+    geometry: reference,
+    cols: 5,
+    rows: 5,
+    tileWorldSize: 1,
+    plannedInterior: true,
+  });
+  const cutaway = new BoundaryWallCutaway({
+    cols: 5,
+    rows: 5,
+    getHeight: () => 0,
+    tileWorldSize: 1,
+    elevationUnit: 0.3,
+    three,
+    boundary,
+  });
+  const geometry = new TerrainVolumeMeshBuilder().build({
+    geometry: reference,
+    three,
+    worldUnitsPerFoot: 0.2,
+    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
+    getDungeonLintelBounds: boundary.lintelBoundsFor,
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(geometry, material);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  const target = new three.Vector3(2.5, 0, 2.5);
+  camera.position.set(2.5, 4, 12);
+  camera.lookAt(target);
+  camera.updateProjectionMatrix();
+  cutaway.attach(mesh);
+  try {
+    cutaway.update(camera);
+    const projected = target.clone().project(camera);
+    const ray = new three.Raycaster();
+    ray.setFromCamera(new three.Vector2(projected.x, projected.y), camera);
+    expect(ray.intersectObject(mesh)[0].point.distanceTo(target)).toBeLessThan(1e-5);
+    expect(reference.save()).toEqual(physical);
+  } finally {
+    geometry.dispose();
     material.dispose();
   }
 });

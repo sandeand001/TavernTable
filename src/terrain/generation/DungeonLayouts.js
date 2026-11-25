@@ -146,7 +146,7 @@ function allocateRooms(wings, total, random) {
   return wings.flatMap((wing, index) => partitionWing(wing, counts[index], random));
 }
 
-function sharedBoundary(a, b) {
+export function sharedRectangleBoundary(a, b) {
   if (a.x1 === b.x0 || b.x1 === a.x0) {
     const start = Math.max(a.z0, b.z0);
     const end = Math.min(a.z1, b.z1);
@@ -306,12 +306,14 @@ export function createDungeonLayout({
     return true;
   };
   const boundaries = [];
+  const corridorLinks = [];
   for (let a = 0; a < units.length; a++)
     for (let b = a + 1; b < units.length; b++) {
-      const boundary = sharedBoundary(units[a], units[b]);
+      const boundary = sharedRectangleBoundary(units[a], units[b]);
       if (!boundary) continue;
       if (units[a].kind === 'corridor' && units[b].kind === 'corridor') {
         join(a, b);
+        corridorLinks.push({ ...boundary, a, b });
         continue;
       }
       if (boundary.end - boundary.start < MIN_ROOM_CELLS)
@@ -430,5 +432,8 @@ export function createDungeonLayout({
     gridX: room.x0 + 1,
     gridY: room.z0,
   }));
-  return { structures, placements, rooms, corridors, corridorKind: plan.kind };
+  const links = [...corridorLinks, ...boundaries.filter(({ opening }) => opening)].map(
+    ({ a, b, axis, start, end }) => ({ a, b, axis, start, end })
+  );
+  return { structures, placements, rooms, corridors, corridorKind: plan.kind, links };
 }

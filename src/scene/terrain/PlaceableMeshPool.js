@@ -13,6 +13,7 @@ import {
 } from './PlaceablePoolLifecycle.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { createPlaceableModelGeometry } from './placeableModelGeometry.js';
+import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
 import { fitTreeScale } from './treeSupport.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
@@ -23,6 +24,7 @@ import {
   disposePlaceableMaterials,
   preparePlaceableMaterials,
   resolvePlaceableAppearance,
+  compensateCrystalOpacity,
 } from './materials/placeable-appearance.js';
 
 // PlaceableMeshPool.js - Phase 4 scaffold
@@ -37,9 +39,11 @@ export class PlaceableMeshPool {
     initialCapacity = 256,
     maxCapacity = 4096,
     publishMetrics = true,
+    captureVisibility = false,
   } = {}) {
     this.gameManager = gameManager;
     this._publishMetrics = publishMetrics;
+    this._captureVisibility = captureVisibility;
     this._groups = new Map(); // key -> { instancedMesh, capacity, count, freeIndices[] }
     this._pendingGroups = new Map();
     this._pendingPlacements = new Set();
@@ -115,6 +119,87 @@ export class PlaceableMeshPool {
       }
     }
     return result;
+  }
+
+  snapshotVisibilityModels() {
+    const models = new Map();
+    const gm = this.gameManager;
+    if (
+      !this._captureVisibility &&
+      !gm?.campaignWorld
+        ?.getLogicalPassages?.(gm.campaignMapId)
+        .some(({ kind }) => kind !== 'portal')
+    )
+      return [];
+    for (const [key, metadata] of this._metadata) {
+      const group = this._groups.get(key);
+      if (!group || group.profile !== 'model') continue;
+      const three = this._three;
+      const mesh = group.instancedMesh;
+      const entries = [...metadata.values()].filter(
+        (entry) => entry.source?.modelKey && !entry.source.metricsOnly
+      );
+      if (!entries.length) continue;
+      if (!three || !mesh?.geometry || !group.supportBounds)
+        throw new Error('A scenery model has no visibility geometry');
+      mesh.updateMatrixWorld(true);
+      const identity = new three.Matrix4().elements;
+      if (
+        mesh.matrixWorld.elements.some(
+          (value, index) => !Number.isFinite(value) || Math.abs(value - identity[index]) > 1e-8
+        )
+      )
+        throw new Error('A scenery model has an unsupported parent transform');
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const box = (bounds) => ({
+        min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
+        max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
+      });
+      const modelKey = entries[0].source.modelKey;
+      if (entries.some((entry) => entry.source.modelKey !== modelKey))
+        throw new Error('A scenery visibility group mixes different models');
+      const model = {
+        modelKey,
+        bounds: box(mesh.geometry.boundingBox),
+        supportMinY: group.supportBounds.min.y,
+        ...(group.sightBounds ? { sightBounds: box(group.sightBounds) } : {}),
+      };
+      if (
+        !Number.isFinite(model.supportMinY) ||
+        [model.bounds, model.sightBounds]
+          .filter(Boolean)
+          .some(
+            (value) =>
+              !['x', 'y', 'z'].every(
+                (axis) =>
+                  Number.isFinite(value.min[axis]) &&
+                  Number.isFinite(value.max[axis]) &&
+                  value.min[axis] <= value.max[axis]
+              )
+          )
+      )
+        throw new Error('A scenery model has invalid visibility bounds');
+      if (models.has(modelKey) && JSON.stringify(models.get(modelKey)) !== JSON.stringify(model))
+        throw new Error('A scenery model has inconsistent visibility geometry');
+      models.set(modelKey, model);
+    }
+    return [...models.values()].sort((first, second) =>
+      first.modelKey < second.modelKey ? -1 : first.modelKey > second.modelKey ? 1 : 0
+    );
+  }
+
+  snapshotVisibilityOwners() {
+    const owners = [];
+    let placementIndex = 0;
+    for (const [key, metadata] of this._metadata) {
+      const group = this._groups.get(key);
+      if (!group) throw new Error('A scenery visibility group is missing');
+      for (const entry of metadata.values()) {
+        if (group.sightBounds && isSightPlaceable(entry.source)) owners.push(placementIndex);
+        placementIndex++;
+      }
+    }
+    return owners;
   }
 
   async _ensureThree() {
@@ -237,6 +322,95 @@ export class PlaceableMeshPool {
     return readPlaceablePlacements(this);
   }
 
+  _projectionGroup(handle, matrix, bounds) {
+    const group = this._groups.get(handle?.key);
+    if (
+      this._publishMetrics ||
+      !group ||
+      group.profile !== 'model' ||
+      !Number.isInteger(handle.index) ||
+      !this._metadata.get(handle.key)?.has(handle.index) ||
+      !matrix?.isMatrix4 ||
+      !matrix.elements.every(Number.isFinite) ||
+      !['min', 'max'].every((side) =>
+        ['x', 'y', 'z'].every((axis) => Number.isFinite(bounds?.[side]?.[axis]))
+      ) ||
+      ['x', 'y', 'z'].some((axis) => bounds.min[axis] > bounds.max[axis])
+    )
+      throw new Error('A scenery projection requires a valid staged instance transform');
+    return group;
+  }
+
+  setProjectionMatrix(handle, matrix, bounds) {
+    const group = this._projectionGroup(handle, matrix, bounds);
+    const geometry = group.instancedMesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox || geometry.boundingBox.isEmpty())
+      throw new Error('A visible scenery model has no finite geometry bounds');
+    const actual = geometry.boundingBox.clone().applyMatrix4(matrix);
+    if (
+      ['x', 'y', 'z'].some(
+        (axis) =>
+          !Number.isFinite(actual.min[axis]) ||
+          !Number.isFinite(actual.max[axis]) ||
+          actual.min[axis] < bounds.min[axis] - 1e-4 ||
+          actual.max[axis] > bounds.max[axis] + 1e-4
+      )
+    )
+      throw new Error('A visible scenery model differs from its host-authorized bounds');
+    group.instancedMesh.setMatrixAt(handle.index, matrix);
+    group.instancedMesh.instanceMatrix.needsUpdate = true;
+    group.instancedMesh.raycast = () => {};
+    invalidatePlaceableBounds(group);
+  }
+
+  async createMaskedProjection(handle, matrix, bounds, mask) {
+    const group = this._projectionGroup(handle, matrix, bounds);
+    const geometry = await applySceneryVisibilityMask({
+      three: this._three,
+      geometry: group.instancedMesh.geometry,
+      material: group.instancedMesh.material,
+      mask,
+    });
+    try {
+      if (this._projectionGroup(handle, matrix, bounds) !== group)
+        throw new Error('A scenery projection changed while its visibility was prepared');
+      const actual = geometry.boundingBox.clone().applyMatrix4(matrix);
+      if (
+        ['x', 'y', 'z'].some(
+          (axis) =>
+            !Number.isFinite(actual.min[axis]) ||
+            !Number.isFinite(actual.max[axis]) ||
+            actual.min[axis] < bounds.min[axis] - 1e-4 ||
+            actual.max[axis] > bounds.max[axis] + 1e-4
+        )
+      )
+        throw new Error('A visible scenery fragment exceeds its host-authorized bounds');
+      const root = new this._three.Group();
+      root.matrix.copy(matrix);
+      root.matrixAutoUpdate = false;
+      root.userData.renderOnly = true;
+      const mesh = new this._three.Mesh(geometry, group.instancedMesh.material);
+      mesh.name = 'PartialLogicalScenery';
+      mesh.castShadow = group.instancedMesh.castShadow;
+      mesh.receiveShadow = group.instancedMesh.receiveShadow;
+      mesh.userData.renderOnly = true;
+      mesh.raycast = () => {};
+      root.add(mesh);
+      if (group.depthPrepass) {
+        const depth = new this._three.Mesh(geometry, group.depthPrepass.material);
+        depth.renderOrder = group.depthPrepass.renderOrder;
+        depth.raycast = () => {};
+        root.add(depth);
+      }
+      this.removePlaceable({ __meshPoolHandle: { ...handle } });
+      return { root, geometry };
+    } catch (error) {
+      geometry.dispose();
+      throw error;
+    }
+  }
+
   async restorePlacements(placements) {
     this.clearAll();
     const handles = await Promise.all(
@@ -271,6 +445,7 @@ export class PlaceableMeshPool {
             gridX: placeable?.gridX,
             gridY: placeable?.gridY,
             biomeSeed,
+            appearanceVariant: placeable?.appearanceVariant,
           });
     const three = await this._ensureThree();
     if (signal?.aborted) return null;
@@ -353,28 +528,32 @@ export class PlaceableMeshPool {
     let placementAngle = null;
     let offsetX = 0;
     let offsetZ = 0;
-    let hasFormationOffset = false;
-    if (profile === 'model' && isCaveFormationModel(modelKey)) {
-      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
-        throw new Error('Saved cave formation orientation is invalid');
-      const hasX = placeable.gridOffsetX !== undefined;
-      const hasZ = placeable.gridOffsetY !== undefined;
+    let hasGridOffset = false;
+    const formation = profile === 'model' && isCaveFormationModel(modelKey);
+    const torch =
+      profile === 'model' &&
+      modelKey === 'source-dungeon-torch' &&
+      placeable.generatedBiome === true;
+    const hasX = placeable.gridOffsetX !== undefined;
+    const hasZ = placeable.gridOffsetY !== undefined;
+    if ((formation || torch) && (hasX || hasZ)) {
       if (
         hasX !== hasZ ||
-        (hasX &&
-          (![placeable.gridOffsetX, placeable.gridOffsetY].every(Number.isFinite) ||
-            Math.abs(placeable.gridOffsetX) > 0.5 ||
-            Math.abs(placeable.gridOffsetY) > 0.5))
+        ![placeable.gridOffsetX, placeable.gridOffsetY].every(Number.isFinite) ||
+        Math.abs(placeable.gridOffsetX) > 0.5 ||
+        Math.abs(placeable.gridOffsetY) > 0.5
       )
-        throw new Error('Saved cave formation offsets are invalid');
+        throw new Error('Saved terrain model offsets are invalid');
+      offsetX = placeable.gridOffsetX;
+      offsetZ = placeable.gridOffsetY;
+      hasGridOffset = true;
+    }
+    if (formation) {
+      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
+        throw new Error('Saved cave formation orientation is invalid');
       const identity = `${modelKey}:${biomeKey}:${biomeSeed}:${placeable.gridX}:${placeable.gridY}`;
       placementAngle =
         placeable.angleRadians ?? ((hash32(`${identity}:rotation`) % 4) * Math.PI) / 2;
-      if (hasX) {
-        offsetX = placeable.gridOffsetX;
-        offsetZ = placeable.gridOffsetY;
-        hasFormationOffset = true;
-      }
       if (!placeable.persistedScale) {
         const tileSize = gm.spatial?.tileWorldSize;
         if (!Number.isFinite(tileSize) || tileSize <= 0)
@@ -385,11 +564,11 @@ export class PlaceableMeshPool {
         scale.y =
           tileSize *
           (biomeKey === 'crystalSpires' ? 0.65 + variation * 1.7 : 0.35 + variation * 1.5);
-        if (!hasFormationOffset) {
+        if (!hasGridOffset) {
           const margin = Math.min(0.18, Math.max(0, 0.48 - width * 0.74));
           offsetX = (2 * (hash32(`${identity}:offsetX`) / 0x100000000) - 1) * margin;
           offsetZ = (2 * (hash32(`${identity}:offsetZ`) / 0x100000000) - 1) * margin;
-          hasFormationOffset = true;
+          hasGridOffset = true;
         }
       }
     } else if (profile === 'model' && getPurePolyAsset(modelKey)?.kind === 'tree') {
@@ -545,7 +724,7 @@ export class PlaceableMeshPool {
     if (biomeKey !== undefined) source.biomeKey = biomeKey;
     if (biomeSeed !== undefined) source.biomeSeed = biomeSeed;
     if (placementAngle !== null) source.angleRadians = placementAngle;
-    if (hasFormationOffset) {
+    if (hasGridOffset) {
       source.gridOffsetX = offsetX;
       source.gridOffsetY = offsetZ;
     }
@@ -766,12 +945,7 @@ export class PlaceableMeshPool {
             let depthPrepass = null;
             if (appearance?.biomeKey === 'crystalSpires' && isCaveFormationModel(modelKey)) {
               // Resolve the nearest surface because transparent instances cannot be sorted.
-              for (const material of Array.isArray(modelMat) ? modelMat : [modelMat]) {
-                if (material.side === three.DoubleSide && !material.forceSinglePass) {
-                  // Preserve the combined opacity of the former front/back surface passes.
-                  material.opacity = 1 - (1 - material.opacity) ** 2;
-                }
-              }
+              compensateCrystalOpacity(three, modelMat);
               const depthMaterial = new three.MeshBasicMaterial({
                 transparent: true,
                 colorWrite: false,

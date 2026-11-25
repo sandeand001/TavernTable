@@ -4,10 +4,35 @@ import { validateConnections } from './CampaignConnections.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
+import { CAVERN_BIOME_KEYS } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
-import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
+import {
+  CAVERN_SIDES,
+  SHAPED_CAVERN_EXTERIOR_VERSION,
+  SHAPED_CAVERN_RECIPE_VERSION,
+} from '../terrain/generation/CavernInteriors.js';
+import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
+import {
+  INTERIOR_STAIR_RELIEF_DEPTH_FEET,
+  MAX_STAIR_RELIEF_COORDINATES,
+} from './InteriorStairGeometry.js';
+import {
+  interiorWallPosition,
+  interiorWallSlotSuffix,
+  validInteriorAreaShape,
+  validInteriorWallCoordinate,
+} from './InteriorAreaShape.js';
+import { EXOTIC_BIOME_APPEARANCES } from '../config/biome/ExoticBiomeAppearance.js';
 
 export const PLAYER_PUBLIC_VERSION = 1;
+export const MAX_LOGICAL_GLIMPSES = 2000;
+export const MAX_LOGICAL_GLIMPSE_ACTORS = 1000;
+export const MAX_LOGICAL_GLIMPSE_SCENERY = 1000;
+export const MAX_LOGICAL_GLIMPSE_CHARS = 8 * 1024 * 1024;
+export const MAX_SCENERY_MASK_TRIANGLES = 100000;
+const MAX_PUBLIC_STAIR_RELIEF_COORDINATES = 300000;
+/** @type {Set<number>} */
+const constructionMaterials = new Set(Object.values(CONSTRUCTION_MATERIALS));
 const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const only = (value, keys) =>
   object(value) && Object.keys(value).every((key) => keys.includes(key));
@@ -23,6 +48,45 @@ const invalid = (message = 'The host returned an invalid public player snapshot'
   throw Object.assign(new Error(message), { code: 'invalid-player-state' });
 };
 const sealedAssets = new WeakSet();
+
+function validStairRelief(relief, passage, map) {
+  if (
+    !only(relief, ['positions', 'colors', 'materials']) ||
+    !Array.isArray(relief.positions) ||
+    !relief.positions.length ||
+    relief.positions.length > MAX_STAIR_RELIEF_COORDINATES ||
+    relief.positions.length % 9 !== 0 ||
+    !Array.isArray(relief.colors) ||
+    relief.colors.length !== relief.positions.length ||
+    !Array.isArray(relief.materials) ||
+    relief.materials.length !== relief.positions.length / 3 ||
+    !relief.colors.every((value) => Number.isFinite(value) && value >= 0 && value <= 1) ||
+    !relief.materials.every((value) => Number.isInteger(value) && constructionMaterials.has(value))
+  )
+    return false;
+  const opening = map.terrain.geometry?.volumes.find(
+    (volume) => volume.id === passage.openingId && volume.throughTerrain
+  );
+  if (!opening) return false;
+  const scale = map.grid.tileWorldSize / 5;
+  const floor =
+    map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
+  const epsilon = 1e-4;
+  for (let index = 0; index < relief.positions.length; index += 3) {
+    const [x, y, z] = relief.positions.slice(index, index + 3);
+    if (
+      ![x, y, z].every(Number.isFinite) ||
+      x < opening.bounds.min.x * scale - epsilon ||
+      x > opening.bounds.max.x * scale + epsilon ||
+      z < opening.bounds.min.z * scale - epsilon ||
+      z > opening.bounds.max.z * scale + epsilon ||
+      y < floor - INTERIOR_STAIR_RELIEF_DEPTH_FEET * scale - epsilon ||
+      y > floor + epsilon
+    )
+      return false;
+  }
+  return true;
+}
 
 export function sealPlayerAssets(assets) {
   if (sealedAssets.has(assets)) return assets;
@@ -44,7 +108,7 @@ export function validatePlayerAssets(assets) {
     assets.maps.length > 256 ||
     !Array.isArray(assets.connections) ||
     (assets.logicalPassages !== undefined &&
-      (!Array.isArray(assets.logicalPassages) || assets.logicalPassages.length > 2000)) ||
+      (!Array.isArray(assets.logicalPassages) || assets.logicalPassages.length > 4000)) ||
     (assets.doorPanels !== undefined &&
       (!Array.isArray(assets.doorPanels) || assets.doorPanels.length > 2000))
   )
@@ -62,6 +126,7 @@ export function validatePlayerAssets(assets) {
         'grid',
         'terrain',
         'floorContext',
+        'stairNavigationPoints',
       ]) ||
       !id(map.id) ||
       maps.has(map.id) ||
@@ -84,14 +149,56 @@ export function validatePlayerAssets(assets) {
         'geometry',
         'placeables',
         'renderStyle',
+        'exteriorCavern',
       ])
     )
       invalid();
+    if (
+      map.stairNavigationPoints !== undefined &&
+      (!object(map.grid) ||
+        !Array.isArray(map.stairNavigationPoints) ||
+        map.stairNavigationPoints.length > 10000 ||
+        map.stairNavigationPoints.some(
+          (entry) =>
+            !point(entry) ||
+            entry.x < 0 ||
+            entry.z < 0 ||
+            entry.x >= map.grid.cols * 5 ||
+            entry.z >= map.grid.rows * 5 ||
+            Math.abs(entry.y) > 1000000
+        ))
+    )
+      invalid('The public stair navigation is invalid');
     const geometry = map.terrain.geometry;
-    if (geometry && (!only(geometry, ['version', 'volumes']) || ![1, 2].includes(geometry.version)))
+    if (
+      geometry &&
+      (!only(geometry, ['version', 'volumes']) || ![1, 2, 4].includes(geometry.version))
+    )
       invalid('The public geometry version or join data is not supported');
     if (map.terrain.renderStyle !== undefined && map.terrain.renderStyle !== 'cavern') invalid();
     validateMapBoard(map.grid, map.terrain, geometry ? 2 : 1, map.base);
+    const exterior = map.terrain.exteriorCavern;
+    if (
+      exterior !== undefined &&
+      (!only(exterior, ['areaId', 'shape', 'version']) ||
+        !id(exterior.areaId) ||
+        !exterior.shape ||
+        (exterior.version !== undefined &&
+          ![SHAPED_CAVERN_EXTERIOR_VERSION, SHAPED_CAVERN_RECIPE_VERSION].includes(
+            exterior.version
+          )) ||
+        map.grid.plannedInterior !== true ||
+        map.quarterTurns !== 0 ||
+        map.terrain.renderStyle !== 'cavern' ||
+        !CAVERN_BIOME_KEYS.includes(map.terrain.biome) ||
+        map.terrain.worldElevationUnit <= 0 ||
+        !validInteriorAreaShape({
+          widthFeet: map.grid.cols * 5,
+          depthFeet: map.grid.rows * 5,
+          shape: exterior.shape,
+        }))
+    )
+      invalid('The public exterior cavern is invalid');
     maps.set(map.id, map);
   }
   for (const map of maps.values())
@@ -178,19 +285,150 @@ export function validatePlayerAssets(assets) {
   validateConnections(assets.connections, assets.maps);
   const passageIds = new Set(assets.connections.map((connection) => connection.id));
   const passageSides = new Set();
+  const passageSlots = new Map();
+  const positionedSides = new Set();
+  let stairReliefCoordinates = 0;
   for (const passage of assets.logicalPassages || []) {
+    const vertical = INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage?.kind);
+    const portal = passage?.kind === 'portal';
     const side = `${passage?.mapId}:${passage?.side}`;
+    const map = maps.get(passage?.mapId);
+    const positioned = Object.hasOwn(passage || {}, 'offsetFeet');
+    const wallArea = map && {
+      widthFeet: map.grid.cols * 5,
+      depthFeet: map.grid.rows * 5,
+      ...(map.terrain.exteriorCavern ? { shape: map.terrain.exteriorCavern.shape } : {}),
+    };
+    const slot =
+      wallArea && CAVERN_SIDES.includes(passage?.side)
+        ? side + interiorWallSlotSuffix(wallArea, passage)
+        : side;
+    if (portal) {
+      if (
+        !only(passage, ['id', 'mapId', 'kind', 'xFeet', 'zFeet']) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        !map ||
+        !Number.isSafeInteger(passage.xFeet) ||
+        !Number.isSafeInteger(passage.zFeet) ||
+        passage.xFeet < 0 ||
+        passage.zFeet < 0 ||
+        passage.xFeet % 5 !== 0 ||
+        passage.zFeet % 5 !== 0 ||
+        passage.xFeet >= map.grid.cols * 5 ||
+        passage.zFeet >= map.grid.rows * 5
+      )
+        invalid('The public portal is invalid');
+      passageIds.add(passage.id);
+      continue;
+    }
+    if (vertical) {
+      if (
+        !only(passage, [
+          'id',
+          'mapId',
+          'kind',
+          'xFeet',
+          'zFeet',
+          'floorDistanceFeet',
+          'open',
+          'direction',
+          'openingId',
+          'travelCostFeet',
+          'stairEntry',
+          'stairTop',
+          'stairRelief',
+        ]) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        !map ||
+        !Number.isSafeInteger(passage.xFeet) ||
+        !Number.isSafeInteger(passage.zFeet) ||
+        passage.xFeet < 0 ||
+        passage.zFeet < 0 ||
+        passage.xFeet % 5 !== 0 ||
+        passage.zFeet % 5 !== 0 ||
+        passage.xFeet >= map.grid.cols * 5 ||
+        passage.zFeet >= map.grid.rows * 5 ||
+        !Number.isSafeInteger(passage.floorDistanceFeet) ||
+        passage.floorDistanceFeet < 5 ||
+        passage.floorDistanceFeet % 5 !== 0 ||
+        (passage.direction !== undefined && !['up', 'down'].includes(passage.direction)) ||
+        (passage.travelCostFeet !== undefined &&
+          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+            !Number.isSafeInteger(passage.travelCostFeet) ||
+            passage.travelCostFeet < 5 ||
+            passage.travelCostFeet % 5 !== 0)) ||
+        (passage.stairEntry !== undefined &&
+          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+            passage.direction !== 'up' ||
+            !only(passage.stairEntry, ['x', 'z']) ||
+            !['x', 'z'].every((axis) => Number.isFinite(passage.stairEntry[axis])) ||
+            passage.stairEntry.x < passage.xFeet ||
+            passage.stairEntry.z < passage.zFeet ||
+            passage.stairEntry.x >= passage.xFeet + 5 ||
+            passage.stairEntry.z >= passage.zFeet + 5)) ||
+        (passage.stairTop !== undefined &&
+          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+            passage.direction !== 'up' ||
+            !point(passage.stairTop) ||
+            passage.stairTop.x < 0 ||
+            passage.stairTop.z < 0 ||
+            passage.stairTop.x >= map.grid.cols * 5 ||
+            passage.stairTop.z >= map.grid.rows * 5)) ||
+        (passage.stairRelief !== undefined &&
+          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+            passage.direction !== 'down' ||
+            !validStairRelief(passage.stairRelief, passage, map))) ||
+        (passage.openingId !== undefined &&
+          (!id(passage.openingId) ||
+            passage.direction !== 'down' ||
+            !INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage.kind) ||
+            !map.terrain.geometry?.volumes.some(
+              (volume) => volume.id === passage.openingId && volume.throughTerrain
+            ))) ||
+        (passage.kind === 'trap-door'
+          ? typeof passage.open !== 'boolean'
+          : Object.hasOwn(passage, 'open'))
+      )
+        invalid('The public floor connection is invalid');
+      if (passage.stairRelief) {
+        stairReliefCoordinates += passage.stairRelief.positions.length;
+        if (stairReliefCoordinates > MAX_PUBLIC_STAIR_RELIEF_COORDINATES)
+          invalid('The public stairwell views are too complex');
+      }
+      passageIds.add(passage.id);
+      continue;
+    }
     if (
-      !only(passage, ['id', 'mapId', 'side']) ||
+      !only(passage, ['id', 'mapId', 'side', 'offsetFeet', 'wallFeet', 'kind', 'open']) ||
       !id(passage.id) ||
       passageIds.has(passage.id) ||
-      !maps.has(passage.mapId) ||
+      !map ||
       !CAVERN_SIDES.includes(passage.side) ||
-      passageSides.has(side)
+      passageSides.has(side) ||
+      ((Object.hasOwn(passage, 'kind') || Object.hasOwn(passage, 'open')) &&
+        (passage.kind !== 'door' || typeof passage.open !== 'boolean' || !positioned)) ||
+      (passage.wallFeet !== undefined &&
+        (!positioned || !validInteriorWallCoordinate(wallArea, passage))) ||
+      (map.terrain.exteriorCavern &&
+        (!positioned || interiorWallPosition(wallArea, passage) === null)) ||
+      (positioned &&
+        (!Number.isSafeInteger(passage.offsetFeet) ||
+          passage.offsetFeet < 0 ||
+          passage.offsetFeet % 5 !== 0 ||
+          passage.offsetFeet >=
+            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
+          passageSlots.get(slot)?.has(passage.offsetFeet))) ||
+      (!positioned && positionedSides.has(side))
     )
       invalid('The public cavern entrance is invalid');
     passageIds.add(passage.id);
-    passageSides.add(side);
+    if (positioned) {
+      positionedSides.add(side);
+      if (!passageSlots.has(slot)) passageSlots.set(slot, new Set());
+      passageSlots.get(slot).add(passage.offsetFeet);
+    } else passageSides.add(side);
   }
   return assets;
 }
@@ -471,6 +709,192 @@ export function validatePlayerVisual(entry, maps = null) {
   return entry;
 }
 
+export function decodePlayerTerrainBuffer(encoded) {
+  if (
+    typeof encoded !== 'string' ||
+    encoded.length > 8 * 1024 * 1024 ||
+    encoded.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+  )
+    invalid('The public terrain buffer is invalid');
+  let binary;
+  try {
+    binary = atob(encoded);
+  } catch (error) {
+    throw Object.assign(new Error('The public terrain buffer is invalid', { cause: error }), {
+      code: 'invalid-player-state',
+    });
+  }
+  if (binary.length % 4 !== 0) invalid('The public terrain buffer is invalid');
+  const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const result = new Float32Array(bytes.buffer);
+  if (!result.every(Number.isFinite)) invalid('The public terrain buffer is invalid');
+  return result;
+}
+
+function validateLogicalGlimpses(glimpses) {
+  if (!Array.isArray(glimpses) || glimpses.length > MAX_LOGICAL_GLIMPSES)
+    invalid('The public adjoining-room view is invalid');
+  let total = 0;
+  for (const glimpse of glimpses) {
+    if (
+      !only(glimpse, [
+        'positions',
+        'colors',
+        'normals',
+        'constructionMaterials',
+        'actors',
+        'scenery',
+      ]) ||
+      !Array.isArray(glimpse.actors) ||
+      glimpse.actors.length > MAX_LOGICAL_GLIMPSE_ACTORS ||
+      (glimpse.scenery !== undefined &&
+        (!Array.isArray(glimpse.scenery) || glimpse.scenery.length > MAX_LOGICAL_GLIMPSE_SCENERY))
+    )
+      invalid('The public adjoining-room view is invalid');
+    const buffers = ['positions', 'colors', 'normals', 'constructionMaterials'].map((key) => {
+      if (typeof glimpse[key] !== 'string') invalid('The public adjoining-room view is invalid');
+      total += glimpse[key].length;
+      if (total > MAX_LOGICAL_GLIMPSE_CHARS) invalid('The public adjoining-room view is too large');
+      return decodePlayerTerrainBuffer(glimpse[key]);
+    });
+    const [positions, colors, normals, styles] = buffers;
+    if (
+      positions.length % 9 !== 0 ||
+      colors.length !== positions.length ||
+      normals.length !== positions.length ||
+      styles.length !== positions.length / 3 ||
+      !styles.every((value) => Number.isInteger(value) && constructionMaterials.has(value))
+    )
+      invalid('The public adjoining-room geometry is invalid');
+    for (const entry of glimpse.scenery || []) {
+      if (!object(entry)) invalid('The public adjoining-room scenery is invalid');
+      const appearance = Object.hasOwn(EXOTIC_BIOME_APPEARANCES, entry.biomeKey)
+        ? EXOTIC_BIOME_APPEARANCES[entry.biomeKey]
+        : null;
+      const count = appearance
+        ? Math.max(appearance.colors?.length || 0, appearance.opacities.length)
+        : 0;
+      if (
+        !only(entry, [
+          'type',
+          'modelKey',
+          'variantKey',
+          'placeableId',
+          'biomeKey',
+          'appearanceVariant',
+          'matrix',
+          'bounds',
+          'mask',
+        ]) ||
+        typeof entry.type !== 'string' ||
+        entry.type.length > 100 ||
+        typeof entry.modelKey !== 'string' ||
+        !entry.modelKey.length ||
+        ['modelKey', 'variantKey', 'placeableId'].some(
+          (key) =>
+            entry[key] !== undefined &&
+            (typeof entry[key] !== 'string' ||
+              entry[key].length > 500 ||
+              /(?:^https?:|^data:|^blob:|\.\.)/i.test(entry[key]))
+        ) ||
+        !(
+          entry.biomeKey === null ||
+          (typeof entry.biomeKey === 'string' && entry.biomeKey.length <= 150)
+        ) ||
+        (entry.appearanceVariant !== undefined &&
+          (!Number.isInteger(entry.appearanceVariant) ||
+            entry.appearanceVariant < 0 ||
+            entry.appearanceVariant >= count)) ||
+        (count > 0 &&
+          entry.modelKey !== 'source-dungeon-torch' &&
+          entry.appearanceVariant === undefined) ||
+        !Array.isArray(entry.matrix) ||
+        entry.matrix.length !== 16 ||
+        !entry.matrix.every((value) => Number.isFinite(value) && Math.abs(value) <= 1e12) ||
+        [3, 7, 11].some((index) => Math.abs(entry.matrix[index]) > 1e-6) ||
+        Math.abs(entry.matrix[15] - 1) > 1e-6 ||
+        !only(entry.bounds, ['min', 'max']) ||
+        !point(entry.bounds.min) ||
+        !point(entry.bounds.max) ||
+        ['x', 'y', 'z'].some((axis) => entry.bounds.min[axis] > entry.bounds.max[axis])
+      )
+        invalid('The public adjoining-room scenery is invalid');
+      if (entry.mask !== undefined) {
+        const mask = entry.mask;
+        if (
+          !only(mask, ['geometryKey', 'triangles', 'materials', 'barycentric']) ||
+          typeof mask.geometryKey !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(mask.geometryKey)
+        )
+          invalid('The public adjoining-room scenery mask is invalid');
+        const triangles = decodePlayerTerrainBuffer(mask.triangles);
+        const materials = decodePlayerTerrainBuffer(mask.materials);
+        const barycentric = decodePlayerTerrainBuffer(mask.barycentric);
+        if (
+          !triangles.length ||
+          triangles.length > MAX_SCENERY_MASK_TRIANGLES ||
+          materials.length !== triangles.length ||
+          barycentric.length !== triangles.length * 6 ||
+          triangles.some((value) => !Number.isInteger(value) || value < 0 || value > 1000000) ||
+          materials.some((value) => !Number.isInteger(value) || value < 0 || value > 1000000)
+        )
+          invalid('The public adjoining-room scenery mask is invalid');
+        for (let index = 0; index < barycentric.length; index += 2)
+          if (
+            barycentric[index] < -1e-5 ||
+            barycentric[index + 1] < -1e-5 ||
+            barycentric[index] + barycentric[index + 1] > 1 + 1e-5
+          )
+            invalid('The public adjoining-room scenery mask is invalid');
+      }
+      total += JSON.stringify(entry).length;
+      if (total > MAX_LOGICAL_GLIMPSE_CHARS) invalid('The public adjoining-room view is too large');
+    }
+    for (const actor of glimpse.actors) {
+      const poseFields = ['facingAngle', 'poseKind', 'prone', 'sizeMultiplier'];
+      const hasPose = poseFields.some((key) => Object.hasOwn(actor || {}, key));
+      if (
+        !only(actor, [
+          'id',
+          'name',
+          'type',
+          'allegiance',
+          'world',
+          'facingAngle',
+          'poseKind',
+          'prone',
+          'sizeMultiplier',
+          'hold',
+        ]) ||
+        !id(actor.id) ||
+        typeof actor.name !== 'string' ||
+        actor.name.length > 100 ||
+        typeof actor.type !== 'string' ||
+        actor.type.length > 100 ||
+        !['friendly', 'neutral', 'hostile'].includes(actor.allegiance) ||
+        !point(actor.world) ||
+        (hasPose && !poseFields.every((key) => Object.hasOwn(actor, key))) ||
+        (actor.facingAngle !== undefined && !Number.isFinite(actor.facingAngle)) ||
+        (actor.poseKind !== undefined &&
+          !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(actor.poseKind)) ||
+        (actor.prone !== undefined && typeof actor.prone !== 'boolean') ||
+        (actor.sizeMultiplier !== undefined &&
+          (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
+        (actor.hold !== undefined &&
+          (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
+            !only(actor.hold, ['clip', 'time']) ||
+            !['climbWall', 'climbWallDown', 'ledgeHang'].includes(actor.hold.clip) ||
+            !Number.isFinite(actor.hold.time) ||
+            actor.hold.time < 0))
+      )
+        invalid('The public adjoining-room actor is invalid');
+      total += JSON.stringify(actor).length;
+      if (total > MAX_LOGICAL_GLIMPSE_CHARS) invalid('The public adjoining-room view is too large');
+    }
+  }
+}
+
 export function validatePlayerState(state, { cachedAssets = null } = {}) {
   if (
     !object(state) ||
@@ -502,13 +926,22 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
     invalid('The host returned invalid nearby door controls');
   const snapshot = state.publicScene;
   if (
-    !only(snapshot, ['version', 'assetKey', 'assets', 'presentation', 'actors', 'updates']) ||
+    !only(snapshot, [
+      'version',
+      'assetKey',
+      'assets',
+      'presentation',
+      'actors',
+      'updates',
+      'glimpses',
+    ]) ||
     snapshot.version !== PLAYER_PUBLIC_VERSION ||
     !only(snapshot.presentation, ['mapId', 'focusTokenId']) ||
     !Array.isArray(snapshot.actors) ||
     !Array.isArray(snapshot.updates)
   )
     invalid('The public player snapshot contains unsupported or private restore data');
+  if (snapshot.glimpses !== undefined) validateLogicalGlimpses(snapshot.glimpses);
   const assets = snapshot.assets || cachedAssets;
   const maps = assets
     ? new Map(validatePlayerAssets(assets).maps.map((map) => [map.id, map]))
@@ -539,7 +972,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
           snapshot.presentation.mapId !== null)) ||
       snapshot.presentation.focusTokenId !== null ||
       snapshot.actors.length ||
-      snapshot.updates.length
+      snapshot.updates.length ||
+      snapshot.glimpses?.length
     )
       invalid('A no-observer public snapshot cannot grant actor vision');
   } else if (

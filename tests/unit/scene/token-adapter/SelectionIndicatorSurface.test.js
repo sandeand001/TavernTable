@@ -125,6 +125,28 @@ describe('Selection ring support-surface alignment', () => {
     expect(ground).toEqual({ x: token.world.x, y: 1, z: token.world.z });
   });
 
+  test('a public flyer without visible support keeps selection on the creature', async () => {
+    const { adapter, token, mesh } = fixture();
+    adapter.gameManager.publicPlayerPresentation = {};
+    adapter.gameManager.campaignMapId = 'upper';
+    adapter.gameManager.campaignWorld = {
+      toCampaignPosition: (_mapId, point) => point,
+      findSupportBelow: () => null,
+    };
+    adapter.gameManager.terrainEngine = { geometry: {} };
+    token.mapId = 'upper';
+    token.flightActive = true;
+    expect(adapter.getTokenGroundPosition(token)).toBeNull();
+    await adapter._showSelectionIndicator(token);
+    const center = ringPose(token).center;
+    const position = mesh.getWorldPosition(new three.Vector3());
+    expect(center.x).toBeCloseTo(position.x);
+    expect(center.z).toBeCloseTo(position.z);
+    expect(center.y).toBeGreaterThan(position.y - 0.1);
+    delete adapter.gameManager.publicPlayerPresentation;
+    expect(() => adapter.getTokenGroundPosition(token)).toThrow(/physical support/i);
+  });
+
   test.each([
     [1, 0, 0, 1],
     [-1, 0, 0, 1],

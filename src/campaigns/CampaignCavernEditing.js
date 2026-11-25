@@ -89,6 +89,8 @@ export async function createCampaignLogicalCavernArea(gm, options) {
   const library = gm.characterServices?.library;
   if (!library?.saveScene || !gm.campaignWorld || !gm.terrainEngine.cavern)
     throw new Error('Open a saved cavern interior before linking a blank area');
+  if (gm.terrainEngine.cavern.version >= 8)
+    throw new Error('Edit this planned cavern using its interior layout');
   if (
     gm.sceneAutosave?.ready === false ||
     gm.sceneAutosave?.error ||
@@ -114,7 +116,7 @@ export async function createCampaignLogicalCavernArea(gm, options) {
   const world = CampaignWorld.fromScene(scene, context);
   const passage = scene.logicalPassages.at(-1);
   for (const end of passage.ends) {
-    const position = logicalPassageEndpoint(world.getMap(end.mapId), end.side).world;
+    const position = logicalPassageEndpoint(world.getMap(end.mapId), end).world;
     world.planLogicalPassage(passage.id, end.mapId, position);
   }
   const current = await captureCampaignScene(gm, library, captureOptions);

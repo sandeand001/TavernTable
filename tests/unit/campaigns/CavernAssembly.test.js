@@ -163,6 +163,33 @@ test('a manually added winding tunnel is a separate elevation map and does not m
   ).toThrow(/already/i);
 });
 
+test('a positioned logical opening cannot reuse a physical cavern entrance slot', () => {
+  const { scene, context } = fixture();
+  const world = CampaignWorld.fromScene(scene, context);
+  const remote = copy(world.getMap('map-main'));
+  remote.id = 'remote-map';
+  remote.name = 'Remote chamber';
+  delete remote.cavern;
+  world.addLocation({ id: 'remote-location', name: 'Remote chamber', map: remote });
+  const physical = scene.connections[0];
+  const side = physical.cavern.side;
+  const axis = ['north', 'south'].includes(side) ? 'x' : 'z';
+  const entrance = physical.ends.find(({ mapId }) => mapId === 'map-main');
+  const occupied = Math.floor(entrance.positionFeet[axis] / 5) * 5;
+  const passage = {
+    version: 2,
+    id: 'positioned',
+    kind: 'chamber',
+    ends: [
+      { mapId: 'map-main', side, offsetFeet: occupied },
+      { mapId: 'remote-map', side: oppositeCavernSide(side), offsetFeet: 0 },
+    ],
+  };
+  expect(() => world.addLogicalPassage(passage)).toThrow(/passage/i);
+  passage.ends[0].offsetFeet = occupied === 0 ? 5 : 0;
+  expect(() => world.addLogicalPassage(passage)).not.toThrow();
+});
+
 test('same-seed generation preserves edited chambers, and replacing them fails explicitly', () => {
   const { scene, context } = fixture();
   const child = scene.maps.find((map) => map.cavern.parentMapId === 'map-main');

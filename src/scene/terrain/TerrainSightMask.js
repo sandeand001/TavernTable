@@ -8,6 +8,29 @@ import { FootprintIndex } from '../../terrain/FootprintIndex.js';
 
 const EPSILON = 1e-5;
 
+function boxPoints(three, bounds, clipPlanes) {
+  if (
+    !bounds ||
+    !['min', 'max'].every((side) =>
+      ['x', 'y', 'z'].every((axis) => Number.isFinite(bounds[side]?.[axis]))
+    ) ||
+    ['x', 'y', 'z'].some((axis) => bounds.min[axis] >= bounds.max[axis]) ||
+    !Array.isArray(clipPlanes) ||
+    clipPlanes.some(
+      (plane) =>
+        !Number.isFinite(plane?.distance) ||
+        !['x', 'y', 'z'].every((axis) => Number.isFinite(plane.normal?.[axis])) ||
+        !['x', 'y', 'z'].some((axis) => plane.normal[axis] !== 0)
+    )
+  )
+    throw new Error('Scenery sight requires finite model bounds and clipping planes');
+  return [bounds.min.x, bounds.max.x].flatMap((x) =>
+    [bounds.min.y, bounds.max.y].flatMap((y) =>
+      [bounds.min.z, bounds.max.z].map((z) => new three.Vector3(x, y, z))
+    )
+  );
+}
+
 function sightFootprint(points) {
   const sorted = [...points]
     .sort((a, b) => a.x - b.x || a.z - b.z)
@@ -95,8 +118,65 @@ export default class TerrainSightMask {
     this.eye = unrestricted
       ? null
       : new three.Vector3(observerFeet.x, observerFeet.y + 4, observerFeet.z);
-    this.index = this.eye ? new FootprintIndex(obstacles) : null;
     this.shadows = new Map();
+    this.setObstacles(obstacles);
+  }
+
+  setObstacles(obstacles, { preserveShadows = false } = {}) {
+    if (!Array.isArray(obstacles) || typeof preserveShadows !== 'boolean')
+      throw new Error('Terrain sight requires valid physical sight blockers');
+    // Reuse is safe only while retained blocker objects remain unchanged.
+    if (!preserveShadows) this.shadows.clear();
+    this.index = this.eye ? new FootprintIndex(obstacles) : null;
+  }
+
+  isBoxFullyVisible(bounds, { clipPlanes = [], ignoreSolid = null } = {}) {
+    const points = boxPoints(this.three, bounds, clipPlanes);
+    if (
+      clipPlanes.some(({ normal, distance }) =>
+        points.some(
+          (point) =>
+            normal.x * point.x + normal.y * point.y + normal.z * point.z > distance - EPSILON
+        )
+      )
+    )
+      return false;
+    if (!this.eye) return true;
+    for (const solid of this._nearbySolids(points.map((point) => ({ point })))) {
+      if (solid === ignoreSolid) continue;
+      let overlap = createBoxCell(bounds);
+      for (const plane of this._shadow(solid)) {
+        overlap = clipCell(overlap, plane);
+        if (!overlap) break;
+      }
+      if (overlap) return false;
+    }
+    return true;
+  }
+
+  maySeeBox(bounds, { clipPlanes = [], ignoreSolid = null } = {}) {
+    const points = boxPoints(this.three, bounds, clipPlanes);
+    if (
+      clipPlanes.some(({ normal, distance }) =>
+        points.every(
+          (point) =>
+            normal.x * point.x + normal.y * point.y + normal.z * point.z > distance - EPSILON
+        )
+      )
+    )
+      return false;
+    if (!this.eye) return true;
+    for (const solid of this._nearbySolids(points.map((point) => ({ point })))) {
+      if (solid === ignoreSolid) continue;
+      const shadow = this._shadow(solid);
+      if (
+        points.every((point) =>
+          shadow.every(({ normal, distance }) => normal.dot(point) <= distance)
+        )
+      )
+        return false;
+    }
+    return true;
   }
 
   apply(
@@ -107,8 +187,11 @@ export default class TerrainSightMask {
       acceptTriangle = null,
       allowBackfacesFor = null,
       ignoreObstaclesFor = null,
+      ignoreSolid = null,
       excludeSolids = [],
       excludeSolidsForTriangle = null,
+      clipPlanes = [],
+      maxTriangles = Infinity,
     } = {}
   ) {
     if (geometry.index) {
@@ -120,14 +203,33 @@ export default class TerrainSightMask {
           acceptTriangle,
           allowBackfacesFor,
           ignoreObstaclesFor,
+          ignoreSolid,
           excludeSolids,
           excludeSolidsForTriangle,
+          clipPlanes,
+          maxTriangles,
         });
       } finally {
         expanded.dispose();
       }
     }
     const three = this.three;
+    if (maxTriangles !== Infinity && (!Number.isInteger(maxTriangles) || maxTriangles < 1))
+      throw new Error('Terrain sight requires a valid triangle limit');
+    if (
+      !Array.isArray(clipPlanes) ||
+      clipPlanes.some(
+        (plane) =>
+          !Number.isFinite(plane?.distance) ||
+          !['x', 'y', 'z'].every((axis) => Number.isFinite(plane.normal?.[axis])) ||
+          !['x', 'y', 'z'].some((axis) => plane.normal[axis] !== 0)
+      )
+    )
+      throw new Error('Terrain sight requires valid clipping planes');
+    const clippingPlanes = clipPlanes.map(({ normal, distance }) => ({
+      normal: new three.Vector3(normal.x, normal.y, normal.z),
+      distance,
+    }));
     const exclusions = excludeSolids.map((solid) => ({
       ...solid,
       clippingPlanes: (solid.planes ?? boxPlanes(solid)).map(({ normal, distance }) => ({
@@ -143,21 +245,32 @@ export default class TerrainSightMask {
     const normal = new three.Vector3(),
       edge = new three.Vector3(),
       towardEye = new three.Vector3();
+    let triangleCount = 0;
     for (let start = 0; start < positions.count; start += 3) {
       if (acceptTriangle && !acceptTriangle(start)) continue;
-      const polygon = [];
-      for (let index = start; index < start + 3; index++)
-        polygon.push({
-          point: new three.Vector3().fromBufferAttribute(positions, index).applyMatrix4(transform),
-          values: Object.fromEntries(
-            attributes.map(([key, attribute]) => [
-              key,
-              Array.from(
-                attribute.array.slice(index * attribute.itemSize, (index + 1) * attribute.itemSize)
-              ),
-            ])
-          ),
-        });
+      const points = [0, 1, 2].map((offset) =>
+        new three.Vector3().fromBufferAttribute(positions, start + offset).applyMatrix4(transform)
+      );
+      if (
+        clippingPlanes.some((plane) =>
+          points.every((point) => plane.normal.dot(point) > plane.distance)
+        )
+      )
+        continue;
+      const polygon = points.map((point, offset) => ({
+        point,
+        values: Object.fromEntries(
+          attributes.map(([key, attribute]) => [
+            key,
+            Array.from(
+              attribute.array.slice(
+                (start + offset) * attribute.itemSize,
+                (start + offset + 1) * attribute.itemSize
+              )
+            ),
+          ])
+        ),
+      }));
       normal
         .subVectors(polygon[1].point, polygon[0].point)
         .cross(edge.subVectors(polygon[2].point, polygon[0].point));
@@ -182,6 +295,14 @@ export default class TerrainSightMask {
           faceBounds.max[axis] = Math.max(faceBounds.max[axis], point[axis]);
         }
       let visible = [polygon];
+      for (const plane of clippingPlanes) {
+        visible = visible.flatMap((part) => {
+          const { inside } = splitPolygon(part, plane);
+          return inside.length >= 3 ? [inside] : [];
+        });
+        if (!visible.length) break;
+      }
+      if (!visible.length) continue;
       if (!excludeSolidsForTriangle || excludeSolidsForTriangle(start, normal))
         for (const solid of exclusionIndex.inBounds(faceBounds)) {
           if (solid.max.y < faceBounds.min.y - EPSILON || solid.min.y > faceBounds.max.y + EPSILON)
@@ -191,16 +312,18 @@ export default class TerrainSightMask {
         }
       if (!visible.length) continue;
       if (this.eye && !ignoresObstacles) {
+        const candidates = visible.flat();
         const bounds = {
           min: { x: this.eye.x, y: this.eye.y, z: this.eye.z },
           max: { x: this.eye.x, y: this.eye.y, z: this.eye.z },
         };
-        for (const { point } of polygon)
+        for (const { point } of candidates)
           for (const axis of ['x', 'y', 'z']) {
             bounds.min[axis] = Math.min(bounds.min[axis], point[axis]);
             bounds.max[axis] = Math.max(bounds.max[axis], point[axis]);
           }
-        for (const solid of this._nearbySolids(polygon)) {
+        for (const solid of this._nearbySolids(candidates)) {
+          if (solid === ignoreSolid) continue;
           if (solid.max.y <= bounds.min.y + EPSILON || solid.min.y >= bounds.max.y - EPSILON)
             continue;
           const shadow = this._shadow(solid);
@@ -216,6 +339,8 @@ export default class TerrainSightMask {
             .subVectors(triangle[1].point, triangle[0].point)
             .cross(edge.subVectors(triangle[2].point, triangle[0].point));
           if (normal.lengthSq() < EPSILON ** 4) continue;
+          if (++triangleCount > maxTriangles)
+            throw new Error('Terrain sight is too complex to publish safely');
           for (const vertex of triangle)
             for (const [key] of attributes) output[key].push(...vertex.values[key]);
         }
@@ -275,7 +400,25 @@ export default class TerrainSightMask {
       this.shadows.set(solid, []);
       return [];
     }
-    let cell = createBoxCell(solid);
+    const bounds = {
+      min: { ...solid.min },
+      max: { ...solid.max },
+    };
+    for (const axis of ['x', 'y', 'z']) {
+      if (
+        !Number.isFinite(bounds.min[axis]) ||
+        !Number.isFinite(bounds.max[axis]) ||
+        bounds.min[axis] > bounds.max[axis]
+      )
+        throw new Error('A sight blocker has invalid bounds');
+      if (!solid.planes && bounds.max[axis] - bounds.min[axis] < 0.002) {
+        const center = (bounds.min[axis] + bounds.max[axis]) / 2;
+        bounds.min[axis] = center - 0.001;
+        bounds.max[axis] = center + 0.001;
+      }
+    }
+    let cell = createBoxCell(bounds);
+    if (!cell) throw new Error('A sight blocker has no physical solid');
     if (solid.planes)
       for (const plane of solid.planes) {
         cell = clipCell(cell, plane);

@@ -42,6 +42,7 @@ test('player camera instructions describe character-follow rather than map panni
     attach3DControls();
     const instructions = panel.querySelector('[data-camera-instructions]').textContent;
     expect(instructions).toContain('locked to the active character');
+    expect(instructions).toContain('zoom out');
     expect(instructions).not.toContain('left-drag');
   } finally {
     panel.remove();

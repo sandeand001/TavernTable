@@ -13,6 +13,7 @@ export const CONSTRUCTION_MATERIALS = Object.freeze({
   paving: 7,
   grass: 8,
   rock: 9,
+  naturalRock: 10,
 });
 
 const PALETTES = [

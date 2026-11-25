@@ -17,6 +17,7 @@ const { resolvePublicFile } = require('./public-files.js');
 const { playerRoomVisitEntries } = require('./player-room-visits.js');
 const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
+const { SceneryModels } = require('./scenery-models.js');
 const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
 
 const operations = new Map([
@@ -108,9 +109,16 @@ async function startLocalHost({
   backupRetain = 20,
   publicOrigin = process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
   protectedAssetKeysFile = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+  sceneryModels: suppliedSceneryModels = null,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('Choose a valid local host port');
+  if (
+    suppliedSceneryModels !== null &&
+    (typeof suppliedSceneryModels?.get !== 'function' ||
+      typeof suppliedSceneryModels?.dispose !== 'function')
+  )
+    throw new Error('Local player sight requires the host scenery model provider');
   if (publicOrigin) {
     const external = new URL(publicOrigin);
     if (
@@ -158,7 +166,8 @@ async function startLocalHost({
     hostKey,
   });
   const resources = new HostResources({ root, manifest });
-  const players = new PlayerCampaigns({ root, store, authority, resources });
+  const sceneryModels = suppliedSceneryModels ?? new SceneryModels({ root, protectedAssetKeys });
+  const players = new PlayerCampaigns({ root, store, authority, resources, sceneryModels });
   const gameplay = new PlayerGameplay({ root, players });
   const backups = new CampaignBackups({
     directory: path.join(dataDirectory, 'backups'),
@@ -699,6 +708,7 @@ async function startLocalHost({
     try {
       await backups.close();
     } finally {
+      sceneryModels.dispose();
       await store.close();
       authority.close();
     }
@@ -718,6 +728,7 @@ async function startLocalHost({
       try {
         await backups.close();
       } finally {
+        sceneryModels.dispose();
         await store.close();
         authority.close();
       }

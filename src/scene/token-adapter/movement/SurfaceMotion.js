@@ -21,8 +21,40 @@ export function navigationGeometry(gm) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
   const unit = gm.spatial.tileWorldSize / 5;
-  const foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
+  let foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
+  let worldRevision = world?.mapRevision;
+  let activeGeometry = gm.terrainEngine.geometry;
+  let activeRevision = activeGeometry.revision;
+  const foreignGeometries = () =>
+    world
+      ? world
+          .listLocationMaps(mapId)
+          .filter(({ id }) => id !== mapId)
+          .map(({ id }) => {
+            const geometry = world.getMapGeometry(id);
+            return { geometry, revision: geometry.revision };
+          })
+      : [];
+  let sources = foreignGeometries();
   const supports = new Map();
+  const refresh = () => {
+    if (gm.campaignWorld !== world || gm.campaignMapId !== mapId)
+      throw new Error('The active map changed before movement could finish');
+    const geometry = gm.terrainEngine.geometry;
+    if (
+      geometry === activeGeometry &&
+      geometry.revision === activeRevision &&
+      world?.mapRevision === worldRevision &&
+      sources.every(({ geometry: source, revision }) => source.revision === revision)
+    )
+      return;
+    foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
+    worldRevision = world?.mapRevision;
+    activeGeometry = geometry;
+    activeRevision = geometry.revision;
+    sources = foreignGeometries();
+    supports.clear();
+  };
   const local = (point) => ({ x: point.x * unit, y: point.y * unit, z: point.z * unit });
   const foreignClear = (bounds) => {
     if (!world) return true;
@@ -36,11 +68,25 @@ export function navigationGeometry(gm) {
     get depthFeet() {
       return gm.terrainEngine.geometry.depthFeet;
     },
-    isCurvedSupport: (id) => gm.terrainEngine.geometry.isCurvedSupport(id),
-    getNavigationPoints: () => gm.terrainEngine.geometry.getNavigationPoints(),
-    isGroundSpaceClear: (bounds, belowFeet) =>
-      gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet) && foreignClear(bounds),
+    isCurvedSupport(id) {
+      refresh();
+      return gm.terrainEngine.geometry.isCurvedSupport(id);
+    },
+    getNavigationPoints() {
+      refresh();
+      return [
+        ...gm.terrainEngine.geometry.getNavigationPoints(),
+        ...(world?.getPlannedStairNavigationPoints?.(mapId) || []),
+      ];
+    },
+    isGroundSpaceClear(bounds, belowFeet) {
+      refresh();
+      return (
+        gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet) && foreignClear(bounds)
+      );
+    },
     findSupport(x, z, options) {
+      refresh();
       const key = `${x}:${z}:${options.belowFeet}:${options.clearanceFeet ?? 0}:${options.surfaceId ?? ''}`;
       if (supports.has(key)) return supports.get(key);
       let support = gm.terrainEngine.geometry.findSupport(x, z, options);
@@ -76,7 +122,7 @@ export function navigationGeometry(gm) {
           id: physical.surfaceId || 'terrain',
           heightFeet: local.y / unit,
           layerId: 'ground',
-          requiresTransfer: true,
+          requiresTransfer: physical.mapId !== mapId,
         };
       }
       if (
@@ -89,9 +135,11 @@ export function navigationGeometry(gm) {
       return support;
     },
     isSpaceClear(bounds) {
+      refresh();
       return gm.terrainEngine.geometry.isSpaceClear(bounds) && foreignClear(bounds);
     },
     isSweptSpaceClear(start, end, radius, bottom, top) {
+      refresh();
       if (!gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top))
         return false;
       if (!world) return true;
@@ -195,6 +243,12 @@ function requestSurfaceMovement(token, destination, range) {
           heightFeet: range.geometry.isCurvedSupport?.(picked.surfaceId)
             ? null
             : (picked.point.y * 5) / gm.spatial.tileWorldSize,
+          nearFeet: Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [
+              axis,
+              (picked.point[axis] * 5) / gm.spatial.tileWorldSize,
+            ])
+          ),
         }
       : {}
   );
@@ -351,6 +405,12 @@ function advanceSurfaceMotion(state, delta) {
       { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
     );
     const campaignLanding = campaignLandingForSupport(gm.campaignWorld, state.token, support);
+    const hatchLanding =
+      !campaignLanding && support?.surfaceId?.startsWith('hatch:')
+        ? campaignLandingForSupport(gm.campaignWorld, state.token, support, {
+            includeCurrentMap: true,
+          })
+        : null;
     state.activeStep = {
       tokenEntry: state.token,
       mesh: state.mesh,
@@ -372,6 +432,7 @@ function advanceSurfaceMotion(state, delta) {
       fallTriggerProgress: 0,
       landingVariant: 'fall',
       ...(campaignLanding ? { campaignLanding } : {}),
+      ...(hatchLanding ? { hatchLanding } : {}),
     };
     state.stepFinalized = false;
     state.phaseElapsed = 0;

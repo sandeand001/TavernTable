@@ -48,6 +48,7 @@ export default class TargetingOverlay {
           effect.kind === 'flight' ? 'FlightEffectIndicators' : 'SpellRecipientIndicators'
         );
         for (const token of board?.tokens || []) {
+          if (effect.kind === 'flight' && token.groundWorld === null) continue;
           if (effect.targetTokenIds.includes(token.id))
             this.ring(
               effect.kind === 'flight' ? token.groundWorld || token.world : token.world,

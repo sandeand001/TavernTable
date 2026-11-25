@@ -49,6 +49,46 @@ test('canceling the review returns no generation options', async () => {
   await expect(pending).resolves.toBeNull();
 });
 
+test('classic generation can add a named location without replacing the current map', async () => {
+  const pending = openBiomeGenerationReview({ biomeKey: 'grassland', addLocationAvailable: true });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const destination = root.querySelector('[name="generationDestination"]');
+  destination.value = 'add';
+  destination.dispatchEvent(new Event('change', { bubbles: true }));
+  root.querySelector('[name="locationName"]').value = 'New meadow';
+  root.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toMatchObject({
+    destination: { action: 'add', locationName: 'New meadow' },
+  });
+});
+
+test('adding a cavern starts a separate network without losing replacement defaults', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'cavern',
+    addLocationAvailable: true,
+    cavernDefaults: { totalChambers: 3, outsideSides: ['north'], outsideMode: 'shared' },
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const destination = root.querySelector('[name="generationDestination"]');
+  const chambers = root.querySelector('[name="totalChambers"]');
+  const north = root.querySelector('[name="outsideSide"][value="north"]');
+  const choose = (value) => {
+    destination.value = value;
+    destination.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  choose('add');
+  expect(chambers.value).toBe('1');
+  expect(north.checked).toBe(false);
+  chambers.value = '2';
+  choose('replace');
+  expect(chambers.value).toBe('3');
+  expect(north.checked).toBe(true);
+  choose('add');
+  expect(chambers.value).toBe('2');
+  root.querySelector('[data-cancel]').click();
+  await expect(pending).resolves.toBeNull();
+});
+
 test('verified protected scenery is preferred for new deserts while built-in scenery remains selectable', async () => {
   const pending = openBiomeGenerationReview({
     biomeKey: 'desertHot',
@@ -147,6 +187,255 @@ test('Dungeon hides natural-cavern exits and flora density in its generation rev
     dungeonRoomCount: 9,
     gridSize: { cols: 25, rows: 25 },
   });
+});
+
+test('manual Dungeon planning asks for floors without showing room counts', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'dungeon',
+    interiorPlanningAvailable: true,
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const floorCount = root.querySelector('[name="interiorFloorCount"]');
+  floorCount.value = '2';
+  floorCount.dispatchEvent(new Event('input', { bubbles: true }));
+  const counts = [...root.querySelectorAll('[name="interiorRoomCount"]')];
+  expect(counts).toHaveLength(0);
+  expect(root.querySelector('[name="interiorConnector"]').disabled).toBe(true);
+  expect(root.querySelector('[name="dungeonRoomCount"]').disabled).toBe(true);
+  root.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toMatchObject({
+    biomeKey: 'dungeon',
+    interiorPlanning: {
+      mode: 'manual',
+      floors: [
+        { id: 'floor-1', elevationFeet: 0 },
+        { id: 'floor-2', elevationFeet: 10 },
+      ],
+    },
+  });
+});
+
+test('switching to manual planning hides room counts without losing automatic choices', () => {
+  openBiomeGenerationReview({ biomeKey: 'dungeon', interiorPlanningAvailable: true });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const count = root.querySelector('[name="interiorRoomCount"]');
+  count.value = '4';
+  count.dispatchEvent(new Event('input', { bubbles: true }));
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[name="interiorRoomCount"]')).toBeNull();
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[name="interiorRoomCount"]').value).toBe('4');
+});
+
+test('manual planning can choose a different size for each floor', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'cavern',
+    interiorPlanningAvailable: true,
+    gridSize: { cols: 20, rows: 15 },
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const floors = root.querySelector('[name="interiorFloorCount"]');
+  floors.value = '2';
+  floors.dispatchEvent(new Event('input', { bubbles: true }));
+  const custom = root.querySelector('[name="customFloorSizes"]');
+  custom.checked = true;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  const widths = [...root.querySelectorAll('[name="interiorFloorCols"]')];
+  const heights = [...root.querySelectorAll('[name="interiorFloorRows"]')];
+  widths[0].value = '10';
+  heights[0].value = '8';
+  widths[1].value = '6';
+  heights[1].value = '5';
+  root.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toMatchObject({
+    gridSize: { cols: 10, rows: 8 },
+    interiorPlanning: {
+      mode: 'manual',
+      floors: [
+        { id: 'floor-1', gridSize: { cols: 10, rows: 8 } },
+        { id: 'floor-2', gridSize: { cols: 6, rows: 5 } },
+      ],
+    },
+  });
+});
+
+test('switching floor-size modes retains custom sizes and shared defaults', () => {
+  openBiomeGenerationReview({
+    biomeKey: 'cavern',
+    interiorPlanningAvailable: true,
+    gridSize: { cols: 20, rows: 15 },
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const custom = root.querySelector('[name="customFloorSizes"]');
+  custom.checked = true;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  const width = root.querySelector('[name="interiorFloorCols"]');
+  expect(width.value).toBe('20');
+  width.value = '12';
+  width.dispatchEvent(new Event('input', { bubbles: true }));
+  custom.checked = false;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[name="gridCols"]').value).toBe('20');
+  custom.checked = true;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[name="interiorFloorCols"]').value).toBe('12');
+});
+
+test('custom floor controls recover when the floor count is temporarily invalid', () => {
+  openBiomeGenerationReview({ biomeKey: 'dungeon', interiorPlanningAvailable: true });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const floors = root.querySelector('[name="interiorFloorCount"]');
+  floors.value = '0';
+  floors.dispatchEvent(new Event('input', { bubbles: true }));
+  const custom = root.querySelector('[name="customFloorSizes"]');
+  custom.checked = true;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(floors.checkValidity()).toBe(false);
+  floors.value = '2';
+  floors.dispatchEvent(new Event('input', { bubbles: true }));
+  expect(root.querySelectorAll('[name="interiorFloorCols"]')).toHaveLength(2);
+});
+
+test('automatic planning validates each room count against its own floor size', () => {
+  openBiomeGenerationReview({ biomeKey: 'dungeon', interiorPlanningAvailable: true });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  const floors = root.querySelector('[name="interiorFloorCount"]');
+  floors.value = '2';
+  floors.dispatchEvent(new Event('input', { bubbles: true }));
+  const custom = root.querySelector('[name="customFloorSizes"]');
+  custom.checked = true;
+  custom.dispatchEvent(new Event('change', { bubbles: true }));
+  const widths = [...root.querySelectorAll('[name="interiorFloorCols"]')];
+  const heights = [...root.querySelectorAll('[name="interiorFloorRows"]')];
+  widths[0].value = heights[0].value = '12';
+  widths[1].value = heights[1].value = '25';
+  const counts = [...root.querySelectorAll('[name="interiorRoomCount"]')];
+  counts[0].value = '7';
+  counts[1].value = '7';
+  counts[0].dispatchEvent(new Event('input', { bubbles: true }));
+  expect(counts[0].checkValidity()).toBe(false);
+  expect(counts[1].checkValidity()).toBe(true);
+});
+
+test('automatic Dungeon planning collects room counts separately for each floor', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'dungeon',
+    interiorPlanningAvailable: true,
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('.biome-generation-summary').textContent).not.toContain('undefined');
+  const floorCount = root.querySelector('[name="interiorFloorCount"]');
+  floorCount.value = '2';
+  floorCount.dispatchEvent(new Event('input', { bubbles: true }));
+  const counts = [...root.querySelectorAll('[name="interiorRoomCount"]')];
+  counts[0].value = '4';
+  counts[1].value = '3';
+  const connector = root.querySelector('[name="interiorConnector"]');
+  expect(connector.value).toBe('stairs');
+  connector.value = 'rope';
+  connector.dispatchEvent(new Event('change', { bubbles: true }));
+  counts[1].dispatchEvent(new Event('input', { bubbles: true }));
+  expect(counts.every((input) => !input.disabled)).toBe(true);
+  root.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toMatchObject({
+    biomeKey: 'dungeon',
+    interiorPlanning: {
+      mode: 'automatic',
+      connectorKind: 'rope',
+      floors: [
+        { id: 'floor-1', elevationFeet: 0, roomCount: 4 },
+        { id: 'floor-2', elevationFeet: 10, roomCount: 3 },
+      ],
+    },
+  });
+});
+
+test('castle interior planning does not pretend to generate an exterior or scenery', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'castle',
+    interiorPlanningAvailable: true,
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[name="layout"]').disabled).toBe(true);
+  expect(root.querySelector('[name="outskirts"]').disabled).toBe(true);
+  expect(root.querySelector('[name="density"]').disabled).toBe(true);
+  root.querySelector('form').requestSubmit();
+  const result = await pending;
+  expect(result).toMatchObject({ biomeKey: 'castle', interiorPlanning: { mode: 'manual' } });
+  expect(result).not.toHaveProperty('layoutFamily');
+  expect(result).not.toHaveProperty('outerWards');
+  expect(result.densityMultiplier).toBe(1);
+});
+
+test('natural cavern planning remains available when landmark structures are disabled', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'cavern',
+    structuresEnabled: false,
+    interiorPlanningAvailable: true,
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  expect(mode.disabled).toBe(false);
+  mode.value = 'manual';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  root.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toMatchObject({
+    biomeKey: 'cavern',
+    interiorPlanning: { mode: 'manual' },
+  });
+});
+
+test('cavern planning replaces legacy network questions with per-floor chamber counts', async () => {
+  const pending = openBiomeGenerationReview({
+    biomeKey: 'cavern',
+    interiorPlanningAvailable: true,
+  });
+  const root = document.querySelector('[data-biome-generation-review]');
+  const mode = root.querySelector('[name="interiorMode"]');
+  mode.value = 'automatic';
+  mode.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(root.querySelector('[data-field="cavernNetwork"]').hidden).toBe(true);
+  expect(root.querySelector('[name="entrances"]').disabled).toBe(true);
+  expect(root.querySelector('[name="density"]').disabled).toBe(false);
+  expect(root.querySelector('[name="assetPack"]').disabled).toBe(false);
+  root.querySelector('[name="density"]').value = 'dense';
+  expect(root.querySelector('[name="interiorRoomCount"]').disabled).toBe(false);
+  root.querySelector('[name="interiorRoomCount"]').value = '20';
+  root.querySelector('form').requestSubmit();
+  const result = await pending;
+  expect(result).toMatchObject({
+    biomeKey: 'cavern',
+    interiorPlanning: { mode: 'automatic', floors: [{ roomCount: 20 }] },
+  });
+  expect(result).not.toHaveProperty('cavernNetwork');
+  expect(result).not.toHaveProperty('cavernExitCount');
+  expect(result.densityMultiplier).toBe(1.65);
 });
 
 test('a saved Dungeon room count reopens without leaking into natural cavern choices', async () => {

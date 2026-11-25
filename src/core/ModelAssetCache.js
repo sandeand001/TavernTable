@@ -432,6 +432,12 @@ class ModelAssetCache {
     this._three = three;
   }
 
+  setTextureLoader(loader) {
+    if (loader !== null && typeof loader?.load !== 'function')
+      throw new Error('Model texture loading requires a texture loader');
+    this._textureLoader = loader;
+  }
+
   setProtectedAssetKeyProvider(provider) {
     if (provider !== null && typeof provider !== 'function')
       throw new Error('Protected model access requires an account-bound key provider');
@@ -468,6 +474,15 @@ class ModelAssetCache {
 
   hasKey(key) {
     return !!this._registry[this._resolveKey(key)];
+  }
+
+  resolveModelKey(key) {
+    if (typeof key !== 'string' || !key) throw new Error('Model identity is invalid');
+    return this._resolveKey(key);
+  }
+
+  getModelDescriptor(key) {
+    return this._loadRegistryEntry(this.resolveModelKey(key));
   }
 
   _resolveKey(key) {
@@ -552,7 +567,7 @@ class ModelAssetCache {
     key = this._resolveKey(key);
     if (this._cache.has(key)) return this._cache.get(key).clone(true);
     if (this._loading.has(key)) return this._clonePendingModel(key);
-    const descriptor = this._loadRegistryEntry(key);
+    const descriptor = this.getModelDescriptor(key);
     if (!descriptor || !descriptor.path) return null;
     if (!this._three) {
       await this._ensureThreeAndLoader();
@@ -670,13 +685,7 @@ class ModelAssetCache {
       throw new Error('Protected model account access changed while loading');
     const root = gltf.scene || gltf.scenes?.[0];
     if (!root) throw new Error('The protected GLB has no scene');
-    this._postProcess(three, root, key, descriptor.path, descriptor.format, {
-      ...descriptor,
-      inferTextures: false,
-      inferFoliage: false,
-    });
-    if (descriptor.prune) this._pruneFBXArtifacts(root, descriptor);
-    this._centerAndGround(three, root);
+    this.prepareLoadedModel(three, root, key, descriptor);
     this._modelReadiness.set(root, Promise.resolve());
     return root;
   }
@@ -707,9 +716,7 @@ class ModelAssetCache {
         });
         const root = gltf.scene || gltf.scenes?.[0];
         if (!root) return null;
-        this._postProcess(three, root, key, url, descriptor.format, descriptor);
-        if (descriptor.prune) this._pruneFBXArtifacts(root, descriptor);
-        this._centerAndGround(three, root);
+        this.prepareLoadedModel(three, root, key, descriptor, url);
         this._modelReadiness.set(root, readiness);
         return root;
       } catch (error) {
@@ -772,8 +779,7 @@ class ModelAssetCache {
             url,
             (root) => {
               try {
-                this._postProcess(three, root, key, url, 'OBJ', descriptor);
-                this._centerAndGround(three, root);
+                this.prepareLoadedModel(three, root, key, descriptor, url);
               } catch (postErr) {
                 logger.error(
                   'OBJ model preparation failed',
@@ -890,12 +896,7 @@ class ModelAssetCache {
             (root) => {
               let result;
               try {
-                result = this._selectFBXNode(three, root, descriptor, key);
-                this._pruneFBXArtifacts(result, descriptor);
-                this._postProcess(three, result, key, url, 'FBX', descriptor);
-                if (descriptor.centerAndGround) {
-                  this._centerAndGround(three, result, descriptor.centerAndGround);
-                }
+                result = this.prepareLoadedModel(three, root, key, descriptor, url);
                 this._modelReadiness.set(result, readiness);
               } catch (error) {
                 logger.error(
@@ -998,6 +999,35 @@ class ModelAssetCache {
   }
 
   // ── Alignment & Post-Processing ───────────────────────────────
+
+  prepareLoadedModel(three, root, key, descriptor, path = descriptor?.path) {
+    if (
+      !three ||
+      !root ||
+      !descriptor ||
+      !['OBJ', 'FBX', 'GLTF', 'GLB'].includes(descriptor.format)
+    )
+      throw new Error('Model preparation requires a loaded, registered model');
+    const fbx = descriptor.format === 'FBX';
+    const result = fbx ? this._selectFBXNode(three, root, descriptor, key) : root;
+    if (fbx) this._pruneFBXArtifacts(result, descriptor);
+    this._postProcess(
+      three,
+      result,
+      key,
+      path,
+      descriptor.format,
+      descriptor.protectedKeyId
+        ? { ...descriptor, inferTextures: false, inferFoliage: false }
+        : descriptor
+    );
+    if (!fbx && ['GLTF', 'GLB'].includes(descriptor.format) && descriptor.prune)
+      this._pruneFBXArtifacts(result, descriptor);
+    if (!fbx) this._centerAndGround(three, result);
+    else if (descriptor.centerAndGround)
+      this._centerAndGround(three, result, descriptor.centerAndGround);
+    return result;
+  }
 
   _centerAndGround(three, root, options = {}) {
     const support = getModelSupportBounds(three, root);

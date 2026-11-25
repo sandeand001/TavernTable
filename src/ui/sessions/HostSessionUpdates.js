@@ -28,6 +28,7 @@ export function attachHostSessionUpdates({
   discard.hidden = true;
   parent.append(discard);
   let pending = false;
+  let pendingRequiresUpdate = false;
   let updating = false;
   let closed = false;
   let timer = null;
@@ -51,6 +52,7 @@ export function attachHostSessionUpdates({
     !!(services.autosave?.writing || services.library.isSaving || services.library.pendingScenes);
   const pauseConflict = () => {
     pending = true;
+    pendingRequiresUpdate = true;
     const error = services.autosave.pauseForSharedUpdate();
     output.textContent = `Paused / conflict: ${error.message}`;
   };
@@ -228,7 +230,7 @@ export function attachHostSessionUpdates({
       timer = setTimeout(() => void refresh(), 50);
       return;
     }
-    if (conflictingWork() && !canRebase) {
+    if (conflictingWork() && !canRebase && pendingRequiresUpdate) {
       pauseConflict();
       return;
     }
@@ -238,18 +240,37 @@ export function attachHostSessionUpdates({
       return;
     }
     updating = true;
+    const connectionOnly = !pendingRequiresUpdate;
     pending = false;
+    pendingRequiresUpdate = false;
     try {
       const state = await store.readCharacters(services.campaign.id);
       if (closed) return;
       if (isCampaignActionInProgress(gameManager, { allowMovementCheckpoint: true })) {
         pending = true;
+        pendingRequiresUpdate ||= !connectionOnly;
         return;
       }
       const rebaseShared =
         services.autosave.canRebaseSharedUpdate?.({ allowMovementInProgress: true }) === true;
       if (saveInProgress() && !rebaseShared) {
         pending = true;
+        pendingRequiresUpdate ||= !connectionOnly;
+        return;
+      }
+      if (
+        connectionOnly &&
+        !pendingRequiresUpdate &&
+        !services.autosave.error &&
+        !services.autosave.sharedConflict &&
+        !services.library.failure &&
+        state.sceneRevision === services.library.sceneRevision &&
+        state.revision === services.library.revision &&
+        JSON.stringify(state.campaign.sourcePacks) ===
+          JSON.stringify(services.library.campaign.sourcePacks) &&
+        conflictingWork()
+      ) {
+        output.textContent = 'Shared scene and character data are up to date.';
         return;
       }
       if (conflictingWork() && !rebaseShared) {
@@ -309,6 +330,7 @@ export function attachHostSessionUpdates({
     const expectedGeneration = services.autosave.generation;
     updating = true;
     pending = false;
+    pendingRequiresUpdate = false;
     updateDiscard();
     try {
       const state = await store.readCharacters(services.campaign.id);
@@ -316,6 +338,7 @@ export function attachHostSessionUpdates({
       await applyState(state, { discardLocal: true, expectedGeneration });
     } catch (error) {
       pending = true;
+      pendingRequiresUpdate = true;
       output.textContent = error.message;
       GameErrors.gameState(error, {
         component: 'HostSessionUpdates',
@@ -368,6 +391,7 @@ export function attachHostSessionUpdates({
         for (const entry of event.presentations) presentImmediately(entry);
       }
       lastKind = event.kind || lastKind;
+      pendingRequiresUpdate ||= event.type !== 'connected';
       pending = true;
       void refresh();
     }

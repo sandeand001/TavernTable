@@ -7,6 +7,192 @@ import {
   disposeConnectedTravelBoard,
 } from '../../helpers/connectedTravelBoard.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
+import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+
+test.each(['physical', 'logical'])(
+  'the DM can view through a closed %s door without moving a creature',
+  async (kind) => {
+    const gm = await createConnectedTravelBoard();
+    let doorId = 'building-door';
+    let destination;
+    if (kind === 'logical') {
+      const source = gm.campaignWorld.getMap('map-main');
+      gm.campaignWorld.addLocation({
+        id: 'hidden-location',
+        name: 'Hidden location',
+        map: {
+          ...source,
+          id: 'hidden-map',
+          name: 'Hidden room',
+          locationId: 'hidden-location',
+        },
+      });
+      gm.campaignWorld.addLogicalPassage({
+        version: 2,
+        id: 'logical-door',
+        kind: 'door',
+        open: false,
+        locked: true,
+        ends: [
+          { mapId: 'map-main', side: 'north', offsetFeet: 0 },
+          { mapId: 'hidden-map', side: 'south', offsetFeet: 0 },
+        ],
+      });
+      doorId = 'logical-door';
+      destination = 'hidden-map';
+    } else {
+      gm.campaignWorld.setDoorState(doorId, { open: false, locked: true });
+      destination = gm.campaignWorld
+        .getConnections()
+        .find(({ id }) => id === doorId)
+        .ends.find(({ mapId }) => mapId !== gm.campaignMapId).mapId;
+    }
+    const before = gm.placedTokens.map((token) => ({
+      id: token.id,
+      mapId: token.mapId,
+      world: { ...token.world },
+    }));
+    gm.campaignView.focus(null);
+    const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    try {
+      popup.open(doorId);
+      expect(popup.confirm.textContent).toBe('View area');
+      expect(popup.confirm.disabled).toBe(false);
+      popup.confirm.click();
+      await popup.ready;
+      expect(gm.campaignMapId).toBe(destination);
+      expect(
+        gm.placedTokens.map((token) => ({
+          id: token.id,
+          mapId: token.mapId,
+          world: { ...token.world },
+        }))
+      ).toEqual(before);
+      const door =
+        kind === 'logical'
+          ? gm.campaignWorld.getLogicalPassages().find(({ id }) => id === doorId)
+          : gm.campaignWorld.getConnections().find(({ id }) => id === doorId);
+      expect(door).toMatchObject({ open: false, locked: true });
+    } finally {
+      selected.mockRestore();
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test.each(['input', 'session-role'])(
+  'a player without a character cannot use DM view navigation (%s)',
+  async (role) => {
+    const gm = await createConnectedTravelBoard();
+    if (role === 'input') gm.playerInput = {};
+    else gm.characterServices.sessionRole = 'player';
+    gm.campaignView.focus(null);
+    const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    try {
+      popup.open('building-door');
+      expect(popup.confirm.disabled).toBe(true);
+      expect(popup.status.textContent).toMatch(/select a creature/i);
+    } finally {
+      selected.mockRestore();
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test.each(['stairs', 'spiral-stairs', 'ladder', 'rope', 'ramp', 'trap-door'])(
+  'an unselected DM can view the destination of a %s',
+  async (kind) => {
+    const gm = await createConnectedTravelBoard();
+    try {
+      const source = gm.campaignWorld.getMap('map-main');
+      gm.campaignWorld.addLocation({
+        id: 'upper-location',
+        name: 'Upper location',
+        map: {
+          ...source,
+          id: 'upper-room',
+          name: 'Upper room',
+          locationId: 'upper-location',
+          originFeet: { x: 0, y: 10, z: 0 },
+        },
+      });
+      gm.campaignWorld.addLogicalPassage({
+        version: 3,
+        id: 'vertical',
+        kind,
+        ...(['trap-door'].includes(kind) ? { open: false, locked: true } : {}),
+        ends: [
+          { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+          { mapId: 'upper-room', xFeet: 5, zFeet: 5 },
+        ],
+      });
+      expect(getConnectionTravelOption(gm, null, 'vertical')).toMatchObject({
+        allowed: true,
+        viewOnly: true,
+        targetMapId: 'upper-room',
+      });
+    } finally {
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test('an unselected DM can view a same-map portal destination without moving a creature', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.addLogicalPassage({
+    version: 4,
+    id: 'portal',
+    kind: 'portal',
+    bidirectional: true,
+    ends: [
+      { mapId: 'map-main', xFeet: 0, zFeet: 0 },
+      { mapId: 'map-main', xFeet: 10, zFeet: 10 },
+    ],
+  });
+  gm.campaignView.focus(null);
+  const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const before = gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }));
+  try {
+    popup.open('portal:portal:0');
+    expect(popup.confirm.textContent).toBe('View area');
+    popup.confirm.click();
+    await popup.ready;
+    expect(gm.campaignMapId).toBe('map-main');
+    expect(gm.campaignView.camera.target).toMatchObject({ x: 2.5, z: 2.5 });
+    expect(gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }))).toEqual(
+      before
+    );
+  } finally {
+    selected.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a focused but unselected creature is not moved by DM view navigation', async () => {
+  const gm = await createConnectedTravelBoard();
+  const actor = gm.placedTokens[0];
+  gm.campaignView.focus(actor.id);
+  const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  try {
+    popup.open('building-door');
+    expect(popup.confirm.textContent).toBe('View area');
+    popup.confirm.click();
+    await popup.ready;
+    expect(gm.campaignMapId).not.toBe(actor.mapId);
+    expect(actor.mapId).toBe('map-main');
+  } finally {
+    selected.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
 
 test('the DM can open, close, lock and unlock a door without selecting or moving a creature', async () => {
   const gm = await createConnectedTravelBoard();

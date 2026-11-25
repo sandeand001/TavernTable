@@ -667,7 +667,7 @@ export function mountCampaignControls(gameManager, services) {
     const mapTools = document.createElement('section');
     mapTools.className = 'campaign-tools';
     mapTools.setAttribute('aria-label', 'DM map controls');
-    mapTools.append(maps.root);
+    mapTools.append(maps.root, maps.legend);
     document.body.append(mapTools);
   }
   if (role === 'dm') {

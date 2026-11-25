@@ -1172,7 +1172,7 @@ for buildings, floors and larger areas. The connected-map data, physical-coordin
 persistence and targeting foundation is implemented. The visual parametric Build
 palette replaces numeric construction controls; automatic outline-to-floor-grid
 authoring remains separate work. Sight-gated cross-grid
-character projections now render the original creature's model. Live Maps & focus
+character projections now render the original creature's model. Live Locations, areas & focus
 controls switch local views without transferring creatures. Physical connection
 travel and parametric building assemblies are implemented; the closed-outline
 builder and actual multiplayer remain further implementation chunks.
@@ -1274,7 +1274,7 @@ builder and actual multiplayer remain further implementation chunks.
   remain a separate milestone; ordinary physical transfers cannot cross locations.
 - **Map view change**: a local view transaction, not a creature transfer or turn
   transition. Browsing clears focus; explicit creature focus selects its actual
-  map and centers its local position. The live Maps & focus controls preserve
+  map and centers its local position. The live Locations, areas & focus controls preserve
   canonical creatures, character resources, movement spent, combat and shared
   roll history. Each map's camera survives save/reopen independently of other
   local views. Same-map refocusing does not reload terrain or clear its Undo.
@@ -1285,7 +1285,7 @@ builder and actual multiplayer remain further implementation chunks.
   to focus its canonical map and local position, never a projected render
   position. Passive token-selection events still update sheets without changing
   viewing focus. Sheet-driven changes use the same loading/ready notifications
-  and controls as direct Maps & focus changes.
+  and controls as direct Locations, areas & focus changes.
   Publish combat movement/availability state at both view-transition boundaries:
   the animation loop is paused during the switch and cannot observe its temporary
   busy state. A tab must leave the canonical sprite selected and its turn controls
@@ -1826,7 +1826,7 @@ Generate explicitly reconciles automatic side areas through the existing
 transactional edit participant and scene capture. Same-seed areas keep
 their saved content; edited/occupied areas and manual branches block destructive
 regeneration. Ordinary capture/load never synthesizes missing cave areas.
-Maps & focus can add a native chamber or winding tunnel on a free side, validating
+Locations, areas & focus can add a native chamber or winding tunnel on a free side, validating
 map bounds, overlap, existing entrances and current occupancy before an
 acknowledged scene save. The active cavern renders only its own visual area;
 outdoor/manual cave shapes and building projections retain their previous paths.

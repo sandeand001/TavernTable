@@ -213,6 +213,22 @@ const SOURCE_PACKS = [
         detail: 'CC0 torch with a bounded, map-local visual light',
       },
       {
+        variants: [
+          'dungeon',
+          'town',
+          'city',
+          'ruinedTown',
+          'ruinedUrban',
+          'castle',
+          'cliffsideCastle',
+          'mountainCastle',
+          'ruinedCastle',
+        ],
+        role: 'planned-interior-dressing',
+        consumer: 'src/campaigns/InteriorAreaTerrain.js',
+        detail: 'Density-controlled torches kept clear of planned connections',
+      },
+      {
         variants: ['castle', 'ruinedCastle', 'cliffsideCastle', 'mountainCastle'],
         role: 'underground-interior-kit',
         consumer: 'src/terrain/generation/CastleCellars.js',

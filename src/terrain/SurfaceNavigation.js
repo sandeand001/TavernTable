@@ -2,10 +2,13 @@ import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../config/TokenMovem
 
 export const WALKABLE_ROOF_NORMAL_Y =
   FEET_PER_GRID_SQUARE / Math.hypot(FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET);
+export const WALKABLE_RAMP_NORMAL_Y = 2 / Math.sqrt(5);
 export function isFloorSurface(surface) {
   return (
     surface?.normal?.y > 0.9 ||
-    (surface?.kind === 'floor' && surface.normal?.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6)
+    (surface?.kind === 'floor' &&
+      (surface.normal?.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6 ||
+        (surface.walkableRamp === true && surface.normal?.y >= WALKABLE_RAMP_NORMAL_Y - 1e-6)))
   );
 }
 
@@ -252,7 +255,20 @@ export function buildSurfaceRange({
   };
 }
 
-export function getSurfaceRoute(range, gridX, gridY, { surfaceId = null, heightFeet = null } = {}) {
+export function getSurfaceRoute(
+  range,
+  gridX,
+  gridY,
+  { surfaceId = null, heightFeet = null, nearFeet = null } = {}
+) {
+  if (nearFeet && !['x', 'y', 'z'].every((axis) => Number.isFinite(nearFeet[axis])))
+    throw new Error('A surface destination requires a valid point');
+  const distanceToPoint = (cell) =>
+    Math.hypot(
+      (cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE) - nearFeet.x,
+      cell.heightFeet - nearFeet.y,
+      (cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE) - nearFeet.z
+    );
   const candidates = [...range.tiles]
     .filter(
       ([, cell]) =>
@@ -261,7 +277,9 @@ export function getSurfaceRoute(range, gridX, gridY, { surfaceId = null, heightF
         (surfaceId === null || cell.surfaceId === surfaceId) &&
         (heightFeet === null || Math.abs(cell.heightFeet - heightFeet) < 1e-5)
     )
-    .sort(([, a], [, b]) => a.cost - b.cost);
+    .sort(
+      ([, a], [, b]) => (nearFeet ? distanceToPoint(a) - distanceToPoint(b) : 0) || a.cost - b.cost
+    );
   let key = candidates[0]?.[0];
   if (!key) return null;
   const route = [];

@@ -1,8 +1,9 @@
 import {
   getConnectionTravelOption,
   getConnectionTraversalActions,
+  isPlayerCampaignView,
 } from '../../campaigns/CampaignTravel.js';
-import { travelCampaignConnection } from '../../campaigns/SceneWorld.js';
+import { changeCampaignView, travelCampaignConnection } from '../../campaigns/SceneWorld.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
@@ -83,8 +84,15 @@ export default class CampaignTraversalPopup {
     this.point = { clientX, clientY };
     this.error = null;
     const option = this._refresh();
-    const connection = gm.campaignWorld.getConnections().find((entry) => entry.id === connectionId);
-    if (option?.approach && !(connection?.kind === 'door' && connection.open !== true)) {
+    const connection =
+      gm.campaignWorld.getConnections().find((entry) => entry.id === connectionId) ||
+      gm.campaignWorld
+        .getLogicalPassages?.(gm.campaignMapId)
+        .find((entry) => entry.id === connectionId);
+    if (
+      option?.approach &&
+      !(['door', 'trap-door'].includes(connection?.kind) && connection.open !== true)
+    ) {
       if (gm.playerInput) {
         this.ready = this._approachPlayer(option);
         return;
@@ -194,10 +202,9 @@ export default class CampaignTraversalPopup {
 
   _actingCreature() {
     const gm = this.gameManager;
-    return (
-      gm.token3DAdapter.getSelectedToken() ||
-      gm.placedTokens.find((token) => token.id === gm.campaignView.focusTokenId)
-    );
+    const selected = gm.token3DAdapter.getSelectedToken();
+    if (selected || !isPlayerCampaignView(gm)) return selected;
+    return gm.placedTokens.find((token) => token.id === gm.campaignView.focusTokenId) || null;
   }
 
   _checkApproach() {
@@ -335,15 +342,17 @@ export default class CampaignTraversalPopup {
           : actions.length > 1
             ? 'Climb or drop?'
             : 'Climb?'
-        : option.kind === 'window'
-          ? label === 'Climb'
-            ? 'Climb to window?'
-            : `${label} window?`
-          : option.kind === 'stairs'
-            ? 'Use stairs?'
-            : option.kind === 'ladder'
-              ? 'Use ladder?'
-              : `${label} ${option.name}?`;
+        : option.viewOnly
+          ? `View ${option.targetName}?`
+          : option.kind === 'window'
+            ? label === 'Climb'
+              ? 'Climb to window?'
+              : `${label} window?`
+            : option.kind === 'stairs'
+              ? 'Use stairs?'
+              : option.kind === 'ladder'
+                ? 'Use ladder?'
+                : `${label} ${option.name}?`;
       this.confirm.textContent = `${label}${option.costFeet !== undefined ? ` (${option.costFeet} ft)` : ''}`;
       this.confirm.disabled = this.pending || !option.allowed;
       this.status.textContent =
@@ -398,10 +407,13 @@ export default class CampaignTraversalPopup {
 
   _doorControls() {
     const gm = this.gameManager;
-    if (gm.playerInput || gm.characterServices?.workspace?.store.identity?.role === 'player')
-      return;
-    const door = gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId);
-    if (door?.kind !== 'door') return;
+    if (isPlayerCampaignView(gm)) return;
+    const door =
+      gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId) ||
+      gm.campaignWorld
+        .getLogicalPassages?.(gm.campaignMapId)
+        .find((entry) => entry.id === this.connectionId);
+    if (!['door', 'trap-door'].includes(door?.kind)) return;
     for (const [action, label] of [
       [door.open ? 'close' : 'open', door.open ? 'Close door' : 'Open door'],
       [
@@ -477,7 +489,13 @@ export default class CampaignTraversalPopup {
         this.hide();
         return true;
       }
-      const result = await travelCampaignConnection(this.gameManager, actor, id, { action });
+      const option = getConnectionTravelOption(this.gameManager, actor, id, { action });
+      const result = option.viewOnly
+        ? await changeCampaignView(this.gameManager, {
+            mapId: option.targetMapId,
+            ...(option.targetWorld ? { targetWorld: option.targetWorld } : {}),
+          })
+        : await travelCampaignConnection(this.gameManager, actor, id, { action });
       this.hide();
       return result;
     } catch (error) {

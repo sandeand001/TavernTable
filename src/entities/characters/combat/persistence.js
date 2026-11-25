@@ -216,6 +216,7 @@ export function validateTargetingRecord(selection) {
       (typeof selection.variant !== 'string' ||
         selection.variant !== selection.profile?.variant)) ||
     (selection.willingConfirmed !== undefined && typeof selection.willingConfirmed !== 'boolean') ||
+    (selection.connectedOrigin !== undefined && typeof selection.connectedOrigin !== 'boolean') ||
     (selection.profile?.requiresWilling && selection.willingConfirmed !== true)
   )
     fail();

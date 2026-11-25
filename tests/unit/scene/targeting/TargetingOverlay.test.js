@@ -202,6 +202,11 @@ test('flight indicators follow ground projections without lifting targeting prev
   actor.groundWorld = { x: 4, y: 2, z: 3 };
   overlay.update(board, null, null, null, effects);
   expect(flightRing().position.toArray()).toEqual([4, 2.03, 3]);
+  actor.groundWorld = null;
+  overlay.update(board, null, null, null, effects);
+  expect(
+    overlay.group.getObjectByName('FlightEffectIndicators').getObjectsByProperty('isMesh', true)
+  ).toHaveLength(0);
   expect(actor.world.y).toBe(12);
   overlay.dispose();
 });

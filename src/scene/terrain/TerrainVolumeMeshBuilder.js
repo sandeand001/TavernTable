@@ -166,7 +166,7 @@ export class TerrainVolumeMeshBuilder {
       const polygons = clipFace ? clipFace(span, points) : [points];
       for (const polygon of polygons) {
         if (polygon.length < 3) continue;
-        const bounds = getDungeonLintelBounds?.(span);
+        const bounds = getDungeonLintelBounds?.(span, polygon);
         const parts = bounds
           ? splitLintelFace(polygon, bounds)
           : [{ points: polygon, lintel: false }];
@@ -371,10 +371,12 @@ function buildCurved({
         )
       : 0;
     const polygons = clipFace ? clipFace(cell, face.vertices) : [face.vertices];
-    const lintelBounds = getDungeonLintelBounds?.(cell);
-    const parts = polygons.flatMap((polygon) =>
-      lintelBounds ? splitLintelFace(polygon, lintelBounds) : [{ points: polygon, lintel: false }]
-    );
+    const parts = polygons.flatMap((polygon) => {
+      const lintelBounds = getDungeonLintelBounds?.(cell, polygon);
+      return lintelBounds
+        ? splitLintelFace(polygon, lintelBounds)
+        : [{ points: polygon, lintel: false }];
+    });
     const pieces = parts.flatMap((part) =>
       boundaryCell && getBoundaryWallCell
         ? splitBoundaryFace(part.points, cell, geometry, getBoundaryWallCell).map((piece) => ({

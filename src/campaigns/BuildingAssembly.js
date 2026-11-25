@@ -305,7 +305,7 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
   if (!previous && spec.building.cellarLayout) {
     const rooms = createCastleCellarRooms(spec, floor, offset.x, offset.z);
     if (rooms.length) {
-      saved.version = 3;
+      saved.version = Math.max(3, saved.version);
       saved.structures = rooms;
       saved.volumes.push(...rooms.flatMap(structureVolumes));
       geometry.load(saved);
@@ -329,7 +329,7 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
           record.angleRadians + ((previous.quarterTurns - map.quarterTurns) * Math.PI) / 2,
       };
     });
-    saved.version = 3;
+    saved.version = Math.max(3, saved.version);
     saved.structures = structures;
     saved.volumes.push(...manual.map((volume) => transformVolume(volume, contentFrame, map)));
     geometry.load(saved);

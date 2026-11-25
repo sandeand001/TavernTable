@@ -1,4 +1,5 @@
 import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
+import { getMapTerrainAppearance } from '../../../../src/scene/terrain/TerrainMaterialFactory.js';
 import { GRID_CONFIG } from '../../../../src/config/GameConstants.js';
 
 describe('TerrainRebuilder biome color fallback', () => {
@@ -134,5 +135,23 @@ describe('TerrainRebuilder biome color fallback', () => {
     expect((wallColor >> 16) & 255).toBeGreaterThan(40);
     expect((wallColor >> 8) & 255).toBeGreaterThan(40);
     expect(wallColor & 255).toBeGreaterThan(40);
+  });
+
+  it('varies generated cavern wall color without recoloring authored materials', () => {
+    const map = {
+      id: 'room',
+      grid: { tileWorldSize: 1 },
+      terrain: { biome: 'cavern', cavern: { version: 11 }, worldElevationUnit: 0.3 },
+    };
+    const appearance = getMapTerrainAppearance({ getMap: () => map }, map);
+    const wall = {
+      id: 'room:shape:wall',
+      source: 'generated',
+      materialRole: 'rock',
+      materialColor: 0x716b60,
+      materialStyle: 'rock',
+    };
+    expect(appearance.getColor(5, 5, -2, wall)).not.toBe(appearance.getColor(40, 5, -2, wall));
+    expect(appearance.getColor(5, 5, -2, { ...wall, source: 'manual' })).toBe(wall.materialColor);
   });
 });

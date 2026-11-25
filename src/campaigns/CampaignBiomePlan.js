@@ -21,11 +21,19 @@ import {
 import { assertOtherMapsPreserved } from './CampaignBuildingEditor.js';
 import { validateScene } from './CampaignScene.js';
 import { cavernAreasOverlap } from './CavernAssembly.js';
-import { mapLocationId } from './CampaignLocations.js';
+import {
+  addBlankLocationMap,
+  ensureCampaignLocations,
+  mapLocationId,
+} from './CampaignLocations.js';
 import { ConnectionUnavailableError } from './CampaignConnections.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { isTerrainCellSupported } from '../terrain/TerrainSupport.js';
-import { createLogicalCavernNetwork, occupiedCavernSides } from './CampaignLogicalPassages.js';
+import {
+  createLogicalCavernNetwork,
+  occupiedCavernSides,
+  portalPassageEntries,
+} from './CampaignLogicalPassages.js';
 import {
   CAVERN_SIDES,
   cavernExitsForCount,
@@ -54,9 +62,10 @@ export function assertBiomeGenerationReady(gm, engine = gm?.terrainEngine) {
     throw new Error('Finish the current action or map change before generating a replacement');
 }
 
-function removeMapCreatures(scene, mapId) {
+export function removeMapCreatures(scene, mapIds) {
+  const maps = new Set(mapIds);
   const removed = new Set(
-    scene.creatures.filter((creature) => creature.mapId === mapId).map((creature) => creature.id)
+    scene.creatures.filter((creature) => maps.has(creature.mapId)).map((creature) => creature.id)
   );
   if (
     (scene.combat.effects || []).some(
@@ -83,6 +92,48 @@ function removeMapCreatures(scene, mapId) {
     return targetTokenIds.length ? [{ ...effect, targetTokenIds }] : [];
   });
   if (removed.has(scene.view.focusTokenId)) scene.view.focusTokenId = null;
+}
+
+export function removePlannedInterior(scene, layout, activeMapId) {
+  const areaIds = new Set(layout.areas.map(({ mapId }) => mapId));
+  const passageIds = new Set(layout.connections.map(({ passageId }) => passageId));
+  const locations = new Set(
+    scene.maps.filter(({ id }) => areaIds.has(id)).map((map) => mapLocationId(map))
+  );
+  if (
+    scene.maps.some((map) => locations.has(mapLocationId(map)) && !areaIds.has(map.id)) ||
+    (scene.connections || []).some(
+      (connection) =>
+        areaIds.has(connection.feature.mapId) ||
+        areaIds.has(connection.outsideMapId) ||
+        connection.ends.some(({ mapId }) => areaIds.has(mapId))
+    ) ||
+    (scene.logicalPassages || []).some(
+      (passage) =>
+        !passageIds.has(passage.id) && passage.ends.some(({ mapId }) => areaIds.has(mapId))
+    ) ||
+    scene.interiorLayouts.some(
+      (other) =>
+        other.id !== layout.id &&
+        (other.areas.some(({ mapId }) => areaIds.has(mapId)) ||
+          other.outsideMaps.some((mapId) => areaIds.has(mapId)))
+    )
+  )
+    throw new Error(
+      'This interior has external connections or shared maps. Disconnect them or add a separate area instead.'
+    );
+  removeMapCreatures(scene, areaIds);
+  if ((scene.combat.effects || []).some((effect) => locations.has(effect.locationId)))
+    throw new Error('Resolve active area effects in the interior before replacing it');
+  scene.logicalPassages = scene.logicalPassages.filter(({ id }) => !passageIds.has(id));
+  scene.interiorLayouts = scene.interiorLayouts.filter(({ id }) => id !== layout.id);
+  scene.maps = scene.maps.filter(({ id }) => !areaIds.has(id) || id === activeMapId);
+  const retainedLocations = new Set(scene.maps.map((map) => mapLocationId(map)));
+  scene.locations = scene.locations.filter(({ id }) => retainedLocations.has(id));
+  if (scene.view.cameras)
+    scene.view.cameras = scene.view.cameras.filter(
+      ({ mapId }) => !areaIds.has(mapId) || mapId === activeMapId
+    );
 }
 
 function validateRetainedConnections(before, after, context, ownerId) {
@@ -143,20 +194,24 @@ function validateRetainedLogicalPassages(before, after, context, ownerId) {
   if (!passages.length) return;
   const previous = CampaignWorld.fromScene(before, context);
   const next = CampaignWorld.fromScene(after, context);
-  for (const passage of passages)
-    for (const end of passage.ends) {
+  for (const passage of passages) {
+    const entries =
+      passage.kind === 'portal'
+        ? portalPassageEntries(passage).map((entry) => ({ id: entry.id, end: entry.ends[0] }))
+        : passage.ends.map((end) => ({ id: passage.id, end }));
+    for (const { id, end } of entries) {
       if (existing.has(passage.id)) {
-        const oldPosition = logicalPassageEndpoint(previous.getMap(end.mapId), end.side).world;
+        const oldPosition = logicalPassageEndpoint(previous.getMap(end.mapId), end).world;
         try {
-          previous.planLogicalPassage(passage.id, end.mapId, oldPosition);
+          previous.planLogicalPassage(id, end.mapId, oldPosition);
         } catch (error) {
           if (error instanceof ConnectionUnavailableError) continue;
           throw error;
         }
       }
-      const position = logicalPassageEndpoint(next.getMap(end.mapId), end.side).world;
+      const position = logicalPassageEndpoint(next.getMap(end.mapId), end).world;
       try {
-        next.planLogicalPassage(passage.id, end.mapId, position);
+        next.planLogicalPassage(id, end.mapId, position);
       } catch (error) {
         if (!(error instanceof ConnectionUnavailableError)) throw error;
         throw new Error('A cavern passage would not have a safe entrance', {
@@ -164,9 +219,15 @@ function validateRetainedLogicalPassages(before, after, context, ownerId) {
         });
       }
     }
+  }
 }
 
-export async function planCampaignBiomeReplacement(gm, options = {}, size = {}) {
+export async function planCampaignBiomeReplacement(
+  gm,
+  options = {},
+  size = {},
+  { locationName, replaceInterior = false, expectedScene } = {}
+) {
   const engine = gm?.terrainEngine;
   const library = gm?.characterServices?.library;
   if (!engine || !library) throw new Error('Open a campaign before generating a replacement map');
@@ -191,12 +252,54 @@ export async function planCampaignBiomeReplacement(gm, options = {}, size = {}) 
     rollLog: gm.sceneAutosave?.getRollLog() || [],
   };
   const before = await captureCampaignScene(gm, library, captureOptions);
+  if (typeof replaceInterior !== 'boolean')
+    throw new Error('Choose whether to replace the entire existing interior');
+  if (expectedScene !== undefined && !sameJsonValue(before, expectedScene))
+    throw new Error('The active map changed while confirming generation');
   const context = { ruleset: library.ruleset, library };
   const original =
     before.version === 3 ? copy(before) : CampaignWorld.fromScene(before, context).save();
-  const ownerId = gm.campaignMapId ?? original.view.mapId;
-  const owner = original.maps.find((map) => map.id === ownerId);
+  const activeId = gm.campaignMapId ?? original.view.mapId;
+  let ownerId = activeId;
+  if (locationName !== undefined) {
+    if (
+      typeof locationName !== 'string' ||
+      !locationName.trim() ||
+      locationName.trim().length > 100
+    )
+      throw new Error('Choose a location name of at most 100 characters');
+    ensureCampaignLocations(original);
+    if (original.maps.length >= 128 || original.locations.length >= 128)
+      throw new Error('The new map exceeds the campaign map limit');
+    const source = original.maps.find((map) => map.id === activeId);
+    if (!source) throw new Error('The active map is no longer available');
+    const grid = { ...source.grid, cols, rows };
+    delete grid.plannedInterior;
+    ownerId = addBlankLocationMap(original, source, locationName.trim(), { grid });
+    original.view.cameras ||= [];
+    const previous = original.view.cameras.find((camera) => camera.mapId === activeId);
+    if (previous) previous.camera = copy(original.view.camera);
+    else original.view.cameras.push({ mapId: activeId, camera: copy(original.view.camera) });
+    original.view.mapId = ownerId;
+    original.view.focusTokenId = null;
+    original.view.camera.target = {
+      x: (cols * grid.tileWorldSize) / 2,
+      y: 0,
+      z: (rows * grid.tileWorldSize) / 2,
+    };
+  }
+  let owner = original.maps.find((map) => map.id === ownerId);
   if (!owner) throw new Error('The active map is no longer available');
+  const interior = original.interiorLayouts?.find((layout) =>
+    layout.areas.some((area) => area.mapId === ownerId)
+  );
+  if (interior) {
+    if (!replaceInterior)
+      throw new Error('Confirm replacing the entire interior or add a separate area instead');
+    removePlannedInterior(original, interior, ownerId);
+    owner = original.maps.find((map) => map.id === ownerId);
+    delete owner.grid.plannedInterior;
+  }
   const isBuildingArea = !!owner.building;
   const isCavernArea = !!owner.cavern?.parentMapId;
   if (isCavernArea && !CAVERN_BIOME_KEYS.includes(biomeKey))
@@ -266,7 +369,11 @@ export async function planCampaignBiomeReplacement(gm, options = {}, size = {}) 
         ...terrain.geometry,
         version: Math.max(
           terrain.geometry.version,
-          retainedVolumes.some((volume) => volume.shape) ? 2 : 1
+          retainedVolumes.some((volume) => volume.throughTerrain)
+            ? 4
+            : retainedVolumes.some((volume) => volume.shape)
+              ? 2
+              : 1
         ),
         volumes: [...retainedVolumes, ...terrain.geometry.volumes],
       }
@@ -334,7 +441,7 @@ export async function planCampaignBiomeReplacement(gm, options = {}, size = {}) 
   assertBiomeGenerationReady(gm, engine);
   if (
     gm.terrainEngine !== engine ||
-    (gm.campaignMapId ?? original.view.mapId) !== ownerId ||
+    (gm.campaignMapId ?? activeId) !== activeId ||
     !sameJsonValue(before, current)
   )
     throw new Error('The active map changed while generation was being prepared');
@@ -359,10 +466,11 @@ export async function planCampaignBiomeReplacement(gm, options = {}, size = {}) 
   delete map.terrain.geometry;
   delete map.terrain.cavern;
   delete map.terrain.coverBounds;
+  delete map.terrain.sceneryVisibility;
   if (geometry.volumes.length) map.terrain.geometry = geometry;
   if (terrain.cavern) map.terrain.cavern = terrain.cavern;
   if (scenery.coverBounds.length) map.terrain.coverBounds = scenery.coverBounds;
-  removeMapCreatures(scene, ownerId);
+  removeMapCreatures(scene, [ownerId]);
 
   const buildingContext = captureBuildingContext(original, ownerId);
   if (!isBuildingArea && !isCavernArea && (oldCavern || terrain.cavern)) {

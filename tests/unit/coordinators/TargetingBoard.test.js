@@ -97,6 +97,19 @@ test('invalid flight-ring ground projections report an error rather than renderi
   expect(() => targetingPositions(gm, ['a'])).toThrow('ground projection');
 });
 
+test('a public flyer with hidden support keeps its targeting position without a ground ring', () => {
+  const gm = makeBoard();
+  gm.publicPlayerPresentation = {};
+  gm.placedTokens[0].world.y = 6;
+  gm.token3DAdapter = { getTokenGroundPosition: () => null };
+  expect(targetingPositions(gm, ['a']).tokens[0]).toMatchObject({
+    world: { x: 1.5, y: 6, z: 1.5 },
+    groundWorld: null,
+  });
+  delete gm.publicPlayerPresentation;
+  expect(() => targetingPositions(gm, ['a'])).toThrow('ground projection');
+});
+
 test('instanced structure cover uses actual rotation, scale and parent-world transforms, excluding plants', async () => {
   const gm = makeBoard();
   gm.is3DModeActive = () => true;

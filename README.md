@@ -89,7 +89,7 @@ modules and cached models.
   automatically reopens the sidebar.
 - Campaign identity, save/retry status, **Campaigns**, **Players & sharing**,
   **Sign out**, and **JSON backups** are under **Settings > Campaign & session**.
-  Only the DM's compact **Maps & focus** control remains over the map.
+  Only the DM's compact **Locations, areas & focus** control remains over the map.
 - The terrain-engine migration is **partially implemented**.
   [TerrainEngine](./src/terrain/TerrainEngine.js) exists, but the live
   [TerrainCoordinator](./src/coordinators/TerrainCoordinator.js) still owns a
@@ -412,14 +412,15 @@ Gameplay remains capability-gated:
 
 ### Independent locations and connected areas
 
-A **location** is a separate physical/rendered space, such as a village or a
-dungeon. Its aligned rooms, floors and cellars are **connected areas**, not
-independently published worlds. Different locations can reuse local coordinates
-without sharing sight, targeting, collision, support, flight or falling.
+A **location** in the DM's navigation represents a site, such as a village,
+castle or dungeon. Its rooms and floors are grouped together. Planned rooms
+retain separate physical spaces internally and use their explicit passages;
+unrelated spaces cannot accidentally share sight, targeting, collision, support,
+flight or falling.
 
-In **Maps & focus**, use **Create empty location** to save a new independent
-location with an empty main area. **Location** selects the DM's browsing space;
-**Map** selects an area inside it. These controls do not move or recreate
+In **Locations, areas & focus**, use **Create empty location** to save a new
+independent location with an empty main area. **Location** selects the site;
+**Room / floor** selects an area within it. These controls do not move or recreate
 characters and do not move other viewers. The explicit selected-character/party
 transfer workflow remains capability-gated.
 
@@ -433,8 +434,8 @@ without rewriting their physical coordinates. Explicit locations use an
 optional `locations` collection and per-map `locationId` in version-3 scenes;
 new generated floors inherit their exterior's location. Saves, JSON snapshots
 and imports preserve this grouping. Physical doorway/stair links cannot connect
-independent locations; cross-location movement needs an explicit DM relocation,
-not an enormous coordinate offset or an ordinary physical transfer.
+independent locations; use a planned portal or an explicit DM relocation rather
+than an enormous coordinate offset or an ordinary physical transfer.
 
 ### Secure internet hosting setup
 
@@ -742,14 +743,15 @@ adds low and high windows, a bare ground arch, an elevated wall opening and a
 balcony with a deliberate unrailed test gap. Connections reference the actual
 subtractive aperture; climbable windows also identify their exterior map.
 Arbitrary holes do not automatically become traversal links. No travel actions
-were added to the radial menu, and magical portals remain separate later work.
+were added to the radial menu; planned portals are described below.
 
-#### Maps & focus
+#### Locations, areas & focus
 
-Connected-map campaigns show a compact **Maps & focus** tab for the DM only:
+Connected-map campaigns show a compact **Locations, areas & focus** tab for the DM only:
 
-- **Map** browses a different grid without moving any creatures and clears
-  viewing focus.
+- **Location** selects a site. Connected planned rooms and floors appear together
+  under **Room / floor**, which browses an area without moving creatures and
+  clears viewing focus. Separate sites remain separate even when linked by a portal.
 - **Location overview** opens a DM-only, connected top-down snapshot of the
   selected location. It includes linked cavern chambers, Dungeon walls and
   openings, creature markers, and labeled links between building levels.
@@ -778,8 +780,7 @@ Focus changes wait for an in-flight character save. An invalid source checkpoint
 reports its save problem and releases the view controls instead of waiting
 indefinitely with a paused scene.
 
-The outline builder, magical portals and authenticated networked participants
-remain subsequent chunks. Changing the viewed map is not a creature transfer.
+The outline builder remains planned. Changing the viewed map is not a creature transfer.
 
 #### Visual structure builder
 
@@ -856,7 +857,7 @@ Raise/Lower sculpting and flora controls remain.
   preserves the authored connection.
 - Each new building/turret storey owns a finite, separately editable floor grid.
   A 30-foot building has floors at 0, 10 and 20 feet; roof rise is separate.
-  Automatic switchback stairs link successive floors. Use **Maps & focus** to
+  Automatic switchback stairs link successive floors. Use **Locations, areas & focus** to
   inspect a floor without moving a creature, or click the actual entrance/stairs
   to travel normally.
 - **Floors and room height** edits individual levels. Choose a **Level**, enter
@@ -965,7 +966,7 @@ fits stays visibly unavailable rather than silently switching; Apply still check
 the real route and body clearance.
 
 Use **Edit cellar** to select a buried structure from the exterior as an alternative, and
-**Maps & focus** to inspect its underground rooms. Character travel still uses
+**Locations, areas & focus** to inspect its underground rooms. Character travel still uses
 the actual stairs/ladder and confirmation popup, never a radial command.
 Room data, access, cutouts, movement and the canonical actor survive save/reopen.
 
@@ -1024,7 +1025,7 @@ editable construction, not painted room outlines.
 
 Real stairs connect **keep -> storage cellar -> dungeon**, with separate stairwells
 that preserve the keep's original entrances and above-ground stairs. Open the named
-**Storage cellar** or **Dungeon** area through **Maps & focus**, or use
+**Storage cellar** or **Dungeon** area through **Locations, areas & focus**, or use
 **Terrain -> Build -> Show underground** to select and resize the Cellar.
 Edit dungeon walls through the normal Build controls while viewing its floor.
 Seed-locked regeneration preserves the layout and existing room edits. A different
@@ -1147,7 +1148,7 @@ individual saved formations can be removed with **Select / resize -> Remove**.
 The generation review can create additional, initially blank chamber maps and
 shared or separate outside maps. Their logical passages join separate locations
 without requiring the grids to align; each map can be generated or resized
-independently. **Maps & focus -> Add blank linked area** connects another
+independently. **Locations, areas & focus -> Add blank linked area** connects another
 available entrance later. Gold markers and passage buttons initiate paid travel,
 while browsing a map never moves a creature. The explicitly labeled physical
 tunnel/chamber control remains available for existing aligned cave areas.
@@ -1189,9 +1190,12 @@ saved map. Lightweight drag ghosts do not rebuild the world's collision solids.
 Choosing a family leaves the map unchanged. **Apply palette only** changes
 colours; it does not replace the existing castle or other generated structures.
 Generation review exposes surface character and moisture only where they are
-currently calibrated. The replacement warning is shown unless disabled in this
-browser. Generation is refused if it would alter or remove another saved map or
-connection. Progress, success and the actual failure reason appear directly
+currently calibrated. For classic generation, **Generate into** chooses whether
+to replace the current map or add a named separate location. The replacement
+warning is shown unless disabled in this browser; replacing a planned interior
+always requires the whole-interior destination choice described below. Outside
+that confirmed replacement, generation refuses to
+remove another saved map or connection. Progress, success and the actual failure reason appear directly
 beside **Generate**. Rejected replacements retain the previous terrain, creature
 positions and seed.
 Full geometry is rebuilt on commit, not on every pointer event.
@@ -1206,6 +1210,123 @@ movement costs, animation speeds, collision or cross-map falling.
 Stair anchors outside the reachable movement horizon are skipped, and cross-map
 support searches run only when nearby foreign geometry can supersede local
 support. More complex castle variants retain the same navigation safety rules.
+
+#### Planned connected interiors (preview)
+
+For Underground, Castle and Settlement variants, the generation review offers
+**Generate connected rooms** or **Build rooms manually**, alongside the classic
+generator. Choose the grid size, floor count, per-floor room or chamber counts
+for automatic generation, and the available dressing density. Manual mode
+opens a DM-only planner before generation; drag to draw, move or resize rooms
+on its five-foot grid, select floors in the sidebar to see the next lower floor
+as a ghost, and right-click opposite walls to connect them. The grid fits the
+window; use the zoom buttons and Shift-drag or middle-drag to pan. Room counts
+are shown only for automatic plans. Under **Floor size**, choose a shared size
+or customize each floor; the planner's **Floor size** button can change the
+selected floor later without clipping rooms. A larger lower-floor ghost remains
+visible outside the current floor. Use **Connect outside** for an entrance.
+Choose **Box** or **Circle** when drawing. Boxes that overlap or share an edge
+join into one room; corner-only contact stays separate. Circular pieces must
+overlap enough to leave a walkable opening. Normal views show the actual room
+footprint, including circular edges and holes in joined shapes. Select a joined room to resize its
+individual pieces, Alt-drag a piece to move it, or use **Remove piece**. Invalid
+edits, blocked connections and changes that would overwrite occupied or authored
+rooms are refused. Right-click an exposed wall, including a notch or curved
+wall, to place a connection.
+Use **Biomes** to change a floor's biome or override it for a selected room;
+rooms without an override inherit their floor's biome. The initial choice is the
+biome selected in the generation review. Protected scenery applies to supported
+caverns; constructed rooms use built-in dressing. Unsupported protected-pack
+cavern choices must be changed or generated with built-in scenery.
+For **Connect floors**, click one square on the upper floor; the closest lower
+floor with a room directly beneath it is used, with a warning if floors are
+skipped. Choose the downward direction for stairs, spiral stairs or ramps.
+All rooms and floors must be connected; a single room also needs an outside
+entrance or a portal to another map. New floor connectors align on the same five-foot square; previously
+saved offset connectors remain valid. Independent shaft openings cannot overlap,
+but a continuous shaft can connect successive floors. For directional flights,
+the shared square anchors the upper landing; the lower landing is reached in
+the chosen downward direction. Choose the floor
+connector for automatic plans. Straight stairs, spiral stairs and ramps need
+clear room on both floors; if an aligned connection does not fit, enlarge the
+grid or rooms, reduce the room count, or choose another connector. Select a
+connection in the sidebar to edit, move or remove it.
+
+Choose **Portal** in the Connections sidebar, then select an entrance and exit
+in rooms on any floors. Alternatively, choose **New outside area** or an existing
+campaign map and select its destination square. Portals can be bidirectional or
+one-way in either direction, including on the same map. When adding a separate
+interior, the current map can be a portal destination; it cannot be targeted
+while replacing that map or its interior. Portal travel costs only the movement
+needed to approach the entrance, checks the destination for obstructions and
+occupants, and does not permit sight or targeting into the destination. Select
+a portal in the connection list to reverse, move or remove it.
+
+After planning, choose **Replace map** or name and **Add separate location**.
+When the active map belongs to an existing planned interior, replacement instead
+requires explicit confirmation to replace the entire interior, including its
+rooms, contents, creature tokens, connections and portals. Outside maps, other
+locations and character sheets are kept; players whose tokens were removed
+lose their old viewpoint. Addition leaves the existing interior unchanged.
+If the scene changes while the choice is open, confirm again before generating.
+External links, shared physical areas or active area effects must be resolved
+before replacement. Added rooms and floors in an existing interior can use
+different biomes while retaining separate maps.
+The preview does not generate a building or castle exterior. Constructed
+rooms use simple torch dressing; natural chambers use the selected biome scenery and
+asset pack where available, with rocky boundaries even in narrow chambers. In
+**Locations, areas & focus -> Location overview**, browse a
+room and choose **Edit layout** to revise it. Edits that would overwrite
+creatures or modified room contents are refused. Newly generated shaped cavern
+rooms have uneven physical floors and faceted rock walls extending up to five
+feet outside the drawn footprint, with irregular continuous profiles. The rock
+blocks movement and sight without filling neighboring rooms or projecting into
+the planned floor.
+Connections and narrow passages stay usable.
+For older shaped caverns, **Update cavern relief** in the overview upgrades
+unchanged, unoccupied rooms. Recent generated scenery is kept when it can be
+supported safely; older scenery may be regenerated. Rooms with creatures or
+authored content are protected.
+
+Floor connectors use paid travel; controls show up or down from their actual
+landings. Access indicators and a minimizable legend appear only for the DM in
+top-down view; doors, hatches and access points remain usable without visible
+indicators. Without a selected creature, the DM can use an
+access point to view its destination, even through a closed or locked door,
+without moving creatures or changing the door. Players still need an authorized
+character to travel. New ladders and ropes have lower-floor fixtures;
+they and new trap doors have physical upper-floor openings. Closed hatches
+support creatures and cannot be opened beneath one or closed across one. Drops
+and controlled flight descents check the shaft and landing for blockers and
+preserve movement costs. Players are not shown a ground height when the
+supporting floor is hidden. Existing layouts retain their original fixtures;
+new straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
+and upper-floor openings. Straight and spiral stairs have physical supports,
+and their upper openings show a depth-compressed, render-only relief of the
+staircase so the treads remain visible without widening the hole. It does not
+change the physical staircase, sight, movement or support. Player views receive
+only the local relief, not the hidden destination.
+Use either landing to travel; movement
+already spent walking up a flight is not charged a second time. Cloud player
+views follow their assigned creature between floors, including after a reconnect.
+
+Through open planned doorways, passages and new floor openings, players see
+host-filtered terrain, visible scenery and visible creatures across connected
+rooms. Partially obscured scenery is clipped to the authorized view. Creatures use
+their native models, including flying and climbing poses,
+and can be selected for host-validated direct targeted actions. Players can
+zoom out to see authorized connected areas while the camera follows their character.
+Each opening and obstruction clips the view; closed doors, invisible creatures
+and views for blinded observers remain hidden. Extremely complex views are
+refused rather than published incompletely. Area effects can reach connected
+rooms along straight paths through open passages. Effects can originate on
+visible connected-room floors, and lasting effects can move between visible
+floors within their allowed range. The host checks destinations without exposing
+hidden rooms; corner spreading, movement paths and triggered effects still require
+manual resolution. For
+older rooms, the DM must reopen and save each room to capture scenery visibility
+metadata. The host processes protected models in memory to calculate visibility;
+players load encrypted models through the existing authorized asset provider.
 
 ## Creature menus and character sheets
 

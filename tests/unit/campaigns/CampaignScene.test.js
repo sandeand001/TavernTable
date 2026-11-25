@@ -56,3 +56,38 @@ test('formation offsets survive scene serialization and reject invalid positions
   delete formation.gridOffsetY;
   expect(() => encodeScene(scene, context)).toThrow('placeable references');
 });
+
+test('scenery visibility metadata roundtrips and rejects duplicate or malformed model bounds', () => {
+  const library = new CharacterLibrary({ catalog: [], ruleset: '2014', storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const scene = sceneState();
+  const model = {
+    modelKey: 'fixture-prop',
+    supportMinY: -1,
+    bounds: { min: { x: -1, y: -1, z: -1 }, max: { x: 1, y: 1, z: 1 } },
+  };
+  scene.terrain.sceneryVisibility = { version: 1, models: [model] };
+  expect(decodeScene(encodeScene(scene, context), context).terrain.sceneryVisibility).toEqual(
+    scene.terrain.sceneryVisibility
+  );
+  scene.terrain.sceneryVisibility.models.push({ ...model });
+  expect(() => encodeScene(scene, context)).toThrow('scenery visibility');
+  scene.terrain.sceneryVisibility.models.pop();
+  model.bounds.max.x = -2;
+  expect(() => encodeScene(scene, context)).toThrow('scenery visibility');
+  model.bounds.max.x = 1;
+  scene.terrain.placeables.push({
+    type: 'rock',
+    modelKey: 'fixture-prop',
+    gridX: 1,
+    gridY: 1,
+    persistedScale: { x: 1, y: 1, z: 1 },
+  });
+  scene.terrain.sightBounds = [{ min: { x: 1, y: 0, z: 1 }, max: { x: 2, y: 2, z: 2 } }];
+  scene.terrain.sceneryVisibility = { version: 2, models: [model], sightOwners: [0] };
+  expect(() => encodeScene(scene, context)).not.toThrow();
+  scene.terrain.sceneryVisibility.sightOwners = [1];
+  expect(() => encodeScene(scene, context)).toThrow('scenery visibility');
+  delete scene.terrain.sceneryVisibility;
+  expect(() => encodeScene(scene, context)).not.toThrow();
+});

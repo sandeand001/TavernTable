@@ -28,12 +28,22 @@ import CompendiumSidebar from './characters/CompendiumSidebar.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 import { copyRollSummary } from '../systems/dice/rollSummary.js';
 import { rollSummaryMarkup } from './dice/rollSummary.js';
-import { replaceCampaignBiome } from '../campaigns/CampaignBiomeGeneration.js';
+import { GRID_CONFIG } from '../config/GameConstants.js';
+import {
+  addCampaignBiome,
+  addCampaignDungeonInterior,
+  replaceCampaignBiome,
+  replaceCampaignDungeonInterior,
+} from '../campaigns/CampaignBiomeGeneration.js';
+import { captureCampaignScene } from '../campaigns/SceneWorld.js';
+import { createAutomaticInteriorPlan } from '../campaigns/InteriorLayoutGeneration.js';
 import { cavernNetworkDefaults } from '../campaigns/CampaignLogicalPassages.js';
 import { attachPanelToggles, setPanelCollapsed } from './controls/PanelVisibilityControls.js';
 import { openBiomeGenerationReview } from './terrain/BiomeGenerationReview.js';
+import { openInteriorLayoutPlanner } from './campaigns/InteriorLayoutPlanner.js';
 import {
   BIOME_REPLACEMENT_WARNING_KEY,
+  chooseInteriorGeneration,
   confirmBiomeReplacement,
   replacementWarningEnabled,
   setReplacementWarningEnabled,
@@ -45,6 +55,28 @@ import {
 import { isAssetAllowedInBiome } from '../config/assets/BiomeAssetMatrix.js';
 import { PURE_POLY_ASSETS } from '../config/assets/PurePolyAssets.js';
 import { chooseDifferentDungeonSeed } from '../terrain/generation/DungeonLayouts.js';
+
+function generationReviewGrid(scene, mapId, engine) {
+  const layout = scene?.interiorLayouts?.find((entry) =>
+    entry.areas.some((area) => area.mapId === mapId)
+  );
+  if (!layout) return { cols: engine.cols, rows: engine.rows };
+  const mapping = layout.areas.find((area) => area.mapId === mapId);
+  const area = layout.plan.areas.find((entry) => entry.id === mapping.areaId);
+  const floor = layout.plan.floors.find((entry) => entry.id === area.floorId);
+  if (floor.gridSize) return { ...floor.gridSize };
+  const rooms = layout.plan.areas.filter((entry) => entry.floorId === floor.id);
+  return {
+    cols: Math.min(
+      GRID_CONFIG.MAX_COLS,
+      Math.max(GRID_CONFIG.MIN_COLS, ...rooms.map((room) => (room.xFeet + room.widthFeet) / 5))
+    ),
+    rows: Math.min(
+      GRID_CONFIG.MAX_ROWS,
+      Math.max(GRID_CONFIG.MIN_ROWS, ...rooms.map((room) => (room.zFeet + room.depthFeet) / 5))
+    ),
+  };
+}
 
 const PROTECTED_SCENERY_CHECK_TIMEOUT_MS = 10000;
 
@@ -673,12 +705,14 @@ class SidebarController {
               biomeKey: selectedBiome,
               biomeName: variant?.label,
               generationRecipe: engine.generationRecipe,
-              gridSize: { cols: engine.cols, rows: engine.rows },
+              gridSize: generationReviewGrid(scene, mapId, engine),
               structuresEnabled: structures
                 ? structures.checked
                 : engine.structureGenerationEnabled,
               protectedAssetsAvailable,
               protectedAssetsUnavailableReason,
+              interiorPlanningAvailable: !!gm.characterServices?.library?.saveScene,
+              addLocationAvailable: !!gm.characterServices?.library?.saveScene,
               ...(scene ? { cavernDefaults: cavernNetworkDefaults(scene, mapId) } : {}),
             });
             if (!reviewed) {
@@ -687,15 +721,145 @@ class SidebarController {
             }
             if (!mapUnchanged())
               throw new Error('The active map changed while reviewing generation');
-            const confirmed = await confirmBiomeReplacement();
-            syncWarning();
-            if (!confirmed) {
-              cancelled();
+            if (reviewed.interiorPlanning) {
+              const { interiorPlanning, gridSize } = reviewed;
+              const seed =
+                lock && !lock.checked
+                  ? Math.floor(Math.random() * 0x100000000) >>> 0
+                  : engine.biomeSeed;
+              let plan;
+              if (interiorPlanning.mode === 'manual')
+                plan = await openInteriorLayoutPlanner({
+                  gridSize,
+                  floors: interiorPlanning.floors,
+                  defaultBiome: reviewed.biomeKey,
+                  assetPack: reviewed.assetPack ?? 'standard',
+                  portalMaps: (scene?.maps || []).map((map) => ({
+                    id: map.id,
+                    name: map.id === mapId ? `${map.name} (current map; add only)` : map.name,
+                    cols: map.grid.cols,
+                    rows: map.grid.rows,
+                  })),
+                });
+              else if (interiorPlanning.mode === 'automatic')
+                plan = createAutomaticInteriorPlan({
+                  ...gridSize,
+                  biomeKey: reviewed.biomeKey,
+                  seed,
+                  floors: interiorPlanning.floors,
+                  ...(interiorPlanning.connectorKind
+                    ? { connectorKind: interiorPlanning.connectorKind }
+                    : {}),
+                });
+              else throw new Error('Choose a supported interior planning mode');
+              if (!plan) {
+                cancelled();
+                return;
+              }
+              if (!mapUnchanged())
+                throw new Error('The active map changed while planning the interior');
+              if (reviewed.assetPack === 'pure-poly') {
+                if (status) {
+                  status.setAttribute('role', 'status');
+                  status.textContent = 'Rechecking protected scenery access...';
+                }
+                await verifyProtectedScenery(gm.modelAssetCache);
+                if (!mapUnchanged())
+                  throw new Error('The active map changed while checking protected scenery');
+                if (this._generationBiome !== selectedBiome)
+                  throw new Error('The biome selection changed while checking protected scenery');
+              }
+              const library = gm.characterServices.library;
+              await gm.sceneAutosave?.flush({ waitForScene: false });
+              await library.flush?.();
+              const expectedScene = await captureCampaignScene(gm, library, {
+                completedActionsOnly: true,
+                rollLog: gm.sceneAutosave?.getRollLog() || [],
+              });
+              if (!mapUnchanged())
+                throw new Error('The active map changed while preparing the interior');
+              const entireInterior = !!expectedScene.interiorLayouts?.some((layout) =>
+                layout.areas.some((area) => area.mapId === mapId)
+              );
+              const destination = await chooseInteriorGeneration({
+                entireInterior,
+                defaultName: `${getBiomeGenerationVariant(reviewed.biomeKey)?.label || 'New'} interior`,
+              });
+              if (!destination) {
+                cancelled();
+                return;
+              }
+              if (!mapUnchanged())
+                throw new Error('The active map changed while confirming the interior');
+              if (destination.action === 'replace') {
+                const replaced = new Set(
+                  expectedScene.interiorLayouts
+                    ?.find((layout) => layout.areas.some((area) => area.mapId === mapId))
+                    ?.areas.map((area) => area.mapId) || [mapId]
+                );
+                if (
+                  plan.connections.some(
+                    (connection) =>
+                      connection.kind === 'portal' &&
+                      connection.ends.some((end) => end.mapId && replaced.has(end.mapId))
+                  )
+                )
+                  throw new Error(
+                    'A portal targets a map that replacement would remove. Add a separate location or choose another destination.'
+                  );
+              }
+              await this._commitPlannedDungeon(
+                gm,
+                plan,
+                seed,
+                reviewed,
+                status,
+                expectedScene,
+                destination
+              );
               return;
+            }
+            let destination = reviewed.destination ?? { action: 'replace' };
+            let expectedScene;
+            if (destination.action !== 'add') {
+              const wasInterior = !!scene?.interiorLayouts?.some((layout) =>
+                layout.areas.some((area) => area.mapId === mapId)
+              );
+              if (wasInterior) {
+                const library = gm.characterServices.library;
+                await gm.sceneAutosave?.flush({ waitForScene: false });
+                await library.flush?.();
+                expectedScene = await captureCampaignScene(gm, library, {
+                  completedActionsOnly: true,
+                  rollLog: gm.sceneAutosave?.getRollLog() || [],
+                });
+              }
+              if (
+                expectedScene?.interiorLayouts?.some((layout) =>
+                  layout.areas.some((area) => area.mapId === mapId)
+                )
+              ) {
+                destination = await chooseInteriorGeneration({
+                  entireInterior: true,
+                  defaultName: `${getBiomeGenerationVariant(reviewed.biomeKey)?.label || 'New'} map`,
+                });
+                if (!destination) {
+                  cancelled();
+                  return;
+                }
+              } else {
+                const confirmed = await confirmBiomeReplacement();
+                syncWarning();
+                if (!confirmed) {
+                  cancelled();
+                  return;
+                }
+              }
             }
             if (!mapUnchanged())
               throw new Error('The active map changed while reviewing generation');
             const { gridSize, ...generationOptions } = reviewed;
+            delete generationOptions.destination;
             if (generationOptions.assetPack === 'pure-poly') {
               if (status) {
                 status.setAttribute('role', 'status');
@@ -711,6 +875,7 @@ class SidebarController {
               ? structures.checked
               : engine.structureGenerationEnabled;
             const sameDungeon =
+              destination?.action !== 'add' &&
               engine.biomeKey === 'dungeon' &&
               generationOptions.biomeKey === 'dungeon' &&
               includeStructures &&
@@ -734,7 +899,9 @@ class SidebarController {
               gm,
               { structures: includeStructures, seed, ...generationOptions },
               gridSize,
-              status
+              status,
+              destination,
+              expectedScene
             );
           } catch (error) {
             this._reportBiomeGenerationError(status, error, 'generateTerrainMap');
@@ -986,13 +1153,55 @@ class SidebarController {
         : 'Replace this Dungeon with a different layout and seed, even when the seed is locked.';
   }
 
-  async _commitBiomeGeneration(gm, options, gridSize, status) {
+  async _commitBiomeGeneration(gm, options, gridSize, status, destination = null, expectedScene) {
     if (status) {
       status.setAttribute('role', 'status');
       status.textContent = 'Generating terrain and biome structures...';
     }
-    if (!(await replaceCampaignBiome(gm, options, gridSize)))
-      throw new Error('Terrain generation could not begin');
+    const generated =
+      destination?.action === 'add'
+        ? await addCampaignBiome(gm, options, gridSize, {
+            locationName: destination.locationName,
+            expectedScene,
+          })
+        : expectedScene !== undefined || destination?.replaceInterior === true
+          ? await replaceCampaignBiome(gm, options, gridSize, {
+              replaceInterior: destination?.replaceInterior === true,
+              expectedScene,
+            })
+          : await replaceCampaignBiome(gm, options, gridSize);
+    if (!generated) throw new Error('Terrain generation could not begin');
+    this._finishBiomeGeneration(gm, status);
+  }
+
+  async _commitPlannedDungeon(gm, plan, seed, reviewed, status, expectedScene, destination) {
+    if (status) {
+      status.setAttribute('role', 'status');
+      status.textContent = 'Generating connected interior rooms...';
+    }
+    const generate =
+      destination.action === 'add' ? addCampaignDungeonInterior : replaceCampaignDungeonInterior;
+    if (
+      !(await generate(gm, plan, {
+        seed,
+        biomeKey: reviewed.biomeKey,
+        expectedScene,
+        ...(destination.action === 'add'
+          ? { locationName: destination.locationName }
+          : destination.replaceInterior
+            ? { replaceInterior: true }
+            : {}),
+        ...(reviewed.densityMultiplier === undefined
+          ? {}
+          : { densityMultiplier: reviewed.densityMultiplier }),
+        ...(reviewed.assetPack === undefined ? {} : { assetPack: reviewed.assetPack }),
+      }))
+    )
+      throw new Error('Interior generation could not begin');
+    this._finishBiomeGeneration(gm, status, plan);
+  }
+
+  _finishBiomeGeneration(gm, status, plan = null) {
     const engine = gm.terrainEngine;
     this._generationBiome = engine.biomeKey;
     this._generationAppliedBiome = engine.biomeKey;
@@ -1004,7 +1213,9 @@ class SidebarController {
     if (status) {
       const name = getBiomeGenerationVariant(engine.biomeKey)?.label || engine.biomeKey;
       const seed = engine.biomeKey === 'dungeon' ? ` Layout seed: ${engine.biomeSeed}.` : '';
-      status.textContent = `Generated ${name} on the ${engine.cols} x ${engine.rows} map.${seed}`;
+      status.textContent = plan
+        ? `Generated ${name} with ${plan.areas.length} connected areas on ${plan.floors.length} floor${plan.floors.length === 1 ? '' : 's'}.`
+        : `Generated ${name} on the ${engine.cols} x ${engine.rows} map.${seed}`;
     }
     window.treeDensityMultiplier = engine.treeDensityMultiplier;
     const density = getTreeDensityControls();

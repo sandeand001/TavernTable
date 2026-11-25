@@ -579,18 +579,21 @@ class GameManager {
    * @param {number} newCols - Number of columns
    * @param {number} newRows - Number of rows
    * @param {boolean} centerAfterResize - Whether to center the grid after resizing (default: false)
+   * @param {{plannedInterior?: boolean}} options - Allow a validated planned room below the normal grid minimum.
    * @throws {Error} When dimensions are invalid or out of range
    */
-  resizeGrid(newCols, newRows, centerAfterResize = false) {
+  resizeGrid(newCols, newRows, centerAfterResize = false, { plannedInterior = false } = {}) {
     try {
+      if (typeof plannedInterior !== 'boolean')
+        throw new TypeError('The planned interior grid option must be a boolean');
       // Sanitize and validate input parameters
       const sanitizedCols = Sanitizers.integer(newCols, GRID_CONFIG.DEFAULT_COLS, {
-        min: GRID_CONFIG.MIN_COLS,
+        min: plannedInterior ? 1 : GRID_CONFIG.MIN_COLS,
         max: GRID_CONFIG.MAX_COLS,
       });
 
       const sanitizedRows = Sanitizers.integer(newRows, GRID_CONFIG.DEFAULT_ROWS, {
-        min: GRID_CONFIG.MIN_ROWS,
+        min: plannedInterior ? 1 : GRID_CONFIG.MIN_ROWS,
         max: GRID_CONFIG.MAX_ROWS,
       });
 

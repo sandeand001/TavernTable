@@ -102,6 +102,85 @@ test('the initial live connection does not abort native campaign startup or its 
   }
 });
 
+test('a late connection notice preserves an unsaved local edit when the host checkpoint is unchanged', async () => {
+  const { store, campaign, library, gm, autosave, parent, notice, close } = await fixture();
+  try {
+    gm.terrainEngine.setHeightAt(4, 4, 3);
+    notice({ type: 'connected' });
+    for (let check = 0; check < 100 && !parent.textContent.includes('up to date'); check++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(autosave.sharedConflict).toBeFalsy();
+    expect(gm.terrainEngine.getHeightAt(4, 4)).toBe(3);
+    expect(autosave.dirty).toBe(true);
+    await autosave.flush();
+    const saved = decodeScene((await store.readScene(campaign.id)).scene, {
+      ruleset: library.ruleset,
+      library,
+    });
+    expect(saved.maps.find(({ id }) => id === gm.campaignMapId).terrain.heights[4][4]).toBe(3);
+  } finally {
+    close();
+  }
+});
+
+test('a reconnect still pauses when the host changed during an unsaved local edit', async () => {
+  const { store, campaign, library, gm, autosave, parent, notice, close } = await fixture();
+  try {
+    const before = await store.readCharacters(campaign.id);
+    const remote = decodeScene(before.scene, { ruleset: library.ruleset, library });
+    remote.creatures[0].gridX = 2;
+    remote.creatures[0].pose.world.x = 2.5;
+    await store.commitScene(campaign.id, {
+      ruleset: library.ruleset,
+      revision: before.sceneRevision,
+      charactersRevision: before.revision,
+      scene: encodeScene(remote, { ruleset: library.ruleset, library }),
+    });
+    gm.terrainEngine.setHeightAt(4, 4, 3);
+    notice({ type: 'connected' });
+    for (let check = 0; check < 100 && !parent.textContent.match(/conflict|paused/i); check++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(autosave.sharedConflict).toBeTruthy();
+    expect(gm.terrainEngine.getHeightAt(4, 4)).toBe(3);
+    expect(gm.placedTokens[0].world.x).toBe(1.5);
+    await expect(autosave.flush()).rejects.toThrow(/shared|conflict|discard/i);
+  } finally {
+    close();
+  }
+});
+
+test('a remote update arriving during a reconnect check cannot be mistaken for an unchanged host', async () => {
+  const { store, campaign, library, gm, autosave, services, notice, close } = await fixture();
+  try {
+    const before = await store.readCharacters(campaign.id);
+    const remote = decodeScene(before.scene, { ruleset: library.ruleset, library });
+    remote.creatures[0].gridX = 2;
+    remote.creatures[0].pose.world.x = 2.5;
+    gm.terrainEngine.setHeightAt(4, 4, 3);
+    let releaseRead;
+    services.workspace.store.readCharacters = () =>
+      new Promise((resolve) => {
+        releaseRead = () => resolve(before);
+      });
+    notice({ type: 'connected' });
+    await store.commitScene(campaign.id, {
+      ruleset: library.ruleset,
+      revision: before.sceneRevision,
+      charactersRevision: before.revision,
+      scene: encodeScene(remote, { ruleset: library.ruleset, library }),
+    });
+    notice({ type: 'campaign', campaignId: campaign.id, actorId: 'player', kind: 'playerCommand' });
+    releaseRead();
+    for (let check = 0; check < 100 && !autosave.sharedConflict; check++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(autosave.sharedConflict).toBeTruthy();
+    expect(gm.terrainEngine.getHeightAt(4, 4)).toBe(3);
+    expect(gm.placedTokens[0].world.x).toBe(1.5);
+  } finally {
+    close();
+  }
+});
+
 test('the DM live-notice path reconciles an accepted player move without requiring a reopen or overwriting its canonical pose', async () => {
   const { store, campaign, library, gm, autosave, parent, notice, close } = await fixture();
   try {

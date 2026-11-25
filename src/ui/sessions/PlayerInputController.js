@@ -2,6 +2,7 @@ import { TOKEN_COMMANDS, getTokenCommand } from '../../config/TokenCommandConfig
 import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
+import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
 
 const protocolKind = (action) =>
   action.flight
@@ -40,6 +41,9 @@ export default class PlayerInputController {
         gridX: target.gridX,
         gridY: target.gridY,
         ...(target.elevationFeet !== undefined ? { elevationFeet: target.elevationFeet } : {}),
+        ...(!activeToken.flightActive && !resolveClosest && target.elevationFeet === undefined
+          ? pickedGroundSurface(target.wallSurface, this.gameManager.spatial?.tileWorldSize)
+          : {}),
       },
       ...(resolveClosest ? { closest: true } : {}),
       diceColor: readPlayerDiceColor(),

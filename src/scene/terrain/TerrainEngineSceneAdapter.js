@@ -8,8 +8,8 @@ import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
 import { fitTreeScale } from './treeSupport.js';
 import { resolveCavernSceneryClearance } from './CavernSceneryClearance.js';
 import {
-  cavernEntranceCells,
-  naturalCavernRoutes,
+  cavernRecipeEntrances,
+  cavernRecipeRoutes,
 } from '../../terrain/generation/CavernInteriors.js';
 
 export class TerrainEngineSceneAdapter {
@@ -235,18 +235,13 @@ export class TerrainEngineSceneAdapter {
         .then(() => {
           if (pool._clearEpoch !== epoch || !this.engine.cavern) return;
           const cavern = this.engine.cavern;
-          const routeCells = naturalCavernRoutes({
-            cols: this.engine.cols,
-            rows: this.engine.rows,
-            getHeight: (x, z) => this.engine.getHeightAt(x, z),
-            exits: cavern.exits,
-            seed: cavern.seed,
-          }).flatMap(({ cells }) => cells);
-          routeCells.push(
-            ...cavern.exits.flatMap((side) =>
-              cavernEntranceCells(side, this.engine.cols, this.engine.rows)
-            )
-          );
+          const routeCells = cavernRecipeRoutes(
+            cavern,
+            this.engine.cols,
+            this.engine.rows,
+            (x, z) => this.engine.getHeightAt(x, z)
+          ).flatMap(({ cells }) => cells);
+          routeCells.push(...cavernRecipeEntrances(cavern, this.engine.cols, this.engine.rows));
           resolveCavernSceneryClearance(pool, {
             routeCells,
             tileWorldSize: gm.spatial.tileWorldSize,

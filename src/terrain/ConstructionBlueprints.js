@@ -512,7 +512,7 @@ export function replaceStructureGeometry(snapshot, spec) {
   }
   return {
     ...snapshot,
-    version: 3,
+    version: Math.max(3, snapshot.version),
     structures: snapshot.structures.map((entry) => (entry.id === spec.id ? spec : entry)),
     volumes,
   };

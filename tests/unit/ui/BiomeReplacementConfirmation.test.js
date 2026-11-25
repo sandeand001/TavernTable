@@ -1,4 +1,5 @@
 import {
+  chooseInteriorGeneration,
   confirmBiomeReplacement,
   replacementWarningEnabled,
   setReplacementWarningEnabled,
@@ -8,6 +9,39 @@ beforeEach(() => {
   localStorage.clear();
   document.body.innerHTML = '<button id="previous">Previous control</button>';
   document.getElementById('previous').focus();
+});
+
+test('an existing interior always offers an explicit replace, add or cancel choice', async () => {
+  setReplacementWarningEnabled(false);
+  const pending = chooseInteriorGeneration({
+    entireInterior: true,
+    defaultName: 'Cavern interior',
+  });
+  const dialog = document.querySelector('[data-biome-replacement-confirmation]');
+  expect(dialog.textContent).toMatch(/entire interior.*creature.*outside.*character sheets/is);
+  expect(dialog.querySelector('[data-replace]').textContent).toMatch(/replace entire interior/i);
+  dialog.querySelector('[data-cancel]').click();
+  await expect(pending).resolves.toBeNull();
+  expect(document.activeElement.id).toBe('previous');
+});
+
+test('adding an interior requires a name and never confirms replacement', async () => {
+  const pending = chooseInteriorGeneration({ entireInterior: false, defaultName: 'Dungeon' });
+  const dialog = document.querySelector('[data-biome-replacement-confirmation]');
+  const name = dialog.querySelector('[name="locationName"]');
+  name.value = '   ';
+  dialog.querySelector('form').requestSubmit();
+  expect(dialog.querySelector('[role="alert"]').textContent).toMatch(/name/i);
+  expect(dialog.isConnected).toBe(true);
+  name.value = '  New vault  ';
+  dialog.querySelector('form').requestSubmit();
+  await expect(pending).resolves.toEqual({ action: 'add', locationName: 'New vault' });
+});
+
+test('whole-interior replacement requires its dedicated explicit action', async () => {
+  const pending = chooseInteriorGeneration({ entireInterior: true, defaultName: 'Dungeon' });
+  document.querySelector('[data-biome-replacement-confirmation] [data-replace]').click();
+  await expect(pending).resolves.toEqual({ action: 'replace', replaceInterior: true });
 });
 
 afterEach(() => {

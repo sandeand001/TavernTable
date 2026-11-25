@@ -34,3 +34,30 @@ test('the actual bridge mesh has a deck, underside and empty space over the lowe
   built.dispose();
   material.dispose();
 });
+
+test('a through-terrain opening renders a real hole without an artificial floor', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 10,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.carve({
+    id: 'shaft',
+    throughTerrain: true,
+    bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+  });
+  const built = new TerrainVolumeMeshBuilder().build({
+    geometry,
+    three,
+    worldUnitsPerFoot: 1,
+  });
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const mesh = new three.Mesh(built, material);
+  const ray = new three.Raycaster();
+  ray.set(new three.Vector3(2, 5, 2), new three.Vector3(0, -1, 0));
+  expect(ray.intersectObject(mesh)).toHaveLength(0);
+  ray.set(new three.Vector3(4, 5, 4), new three.Vector3(0, -1, 0));
+  expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(0);
+  built.dispose();
+  material.dispose();
+});

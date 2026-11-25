@@ -23,12 +23,12 @@ const liveActorConflict = () =>
 const MAX_LIVE_CHECKPOINTS = 512;
 
 class PlayerCampaigns {
-  constructor({ root, store, authority, resources }) {
+  constructor({ root, store, authority, resources, sceneryModels = null }) {
     this.root = root;
     this.store = store;
     this.authority = authority;
     this.resources = resources;
-    this.published = new PublishedMaps(root);
+    this.published = new PublishedMaps(root, null, new Map(), sceneryModels);
     this.presentations = new Map();
     this.undoSessions = new Map();
     this.authorityContexts = new WeakMap();
@@ -161,15 +161,27 @@ class PlayerCampaigns {
       !isDeepStrictEqual(currentProfile.characterIds, profile.characterIds)
     )
       throw reject('Your character assignments changed; refresh and choose an authorized observer');
+    const visible = new Set(
+      view.publicScene.actors.filter((actor) => actor.owned).map((actor) => actor.id)
+    );
+    const connectedActors = (view.publicScene.glimpses || []).flatMap(({ actors }) => actors);
     const gameplay = playerGameplayState(
       scene,
       library,
       profile.characterIds,
       undo || this.undoFor(profile, state),
-      { world }
-    );
-    const visible = new Set(
-      view.publicScene.actors.filter((actor) => actor.owned).map((actor) => actor.id)
+      {
+        world,
+        visibleIds: visible,
+        observerSight: {
+          tokenId: view.observerTokenId,
+          tokenIds: new Set([
+            ...view.publicScene.actors.map(({ id }) => id),
+            ...connectedActors.map(({ id }) => id),
+          ]),
+          connectedActors,
+        },
+      }
     );
     gameplay.ownedTokens = gameplay.ownedTokens.filter((actor) => visible.has(actor.tokenId));
     if (gameplay.turn && !visible.has(gameplay.turn.tokenId)) gameplay.turn.tokenId = null;
@@ -590,8 +602,11 @@ class PlayerCampaigns {
       changedScene = result.scene;
     } else {
       const world = CampaignWorld.fromScene(scene, context);
-      const door = world.getConnections().find((entry) => entry.id === command.doorId);
-      if (!door || door.kind !== 'door') throw new Error('The campaign door no longer exists');
+      const door =
+        world.getConnections().find((entry) => entry.id === command.doorId) ||
+        world.getLogicalPassages().find((entry) => entry.id === command.doorId);
+      if (!door || !['door', 'trap-door'].includes(door.kind))
+        throw new Error('The campaign door no longer exists');
       changed = world.setDoorState(
         door.id,
         Object.fromEntries(
