@@ -5,12 +5,16 @@ const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { createCanvas, loadImage } = require('canvas');
 const { test, expect } = require('@playwright/test');
+const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
 // Keep the CSS viewport while reducing software rendering work on hosted runners.
 const wetTest = test.extend({ deviceScaleFactor: process.env.CI ? 0.5 : 1 });
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
 const { PURE_POLY_ASSETS } = require('../../src/config/assets/PurePolyAssets.js');
 const { HEARTHFOLD_DUNGEON_WALL } = require('../../src/config/assets/HearthfoldAssets.js');
+const {
+  PLANNED_CAVERN_HEIGHTFIELD_VERSION,
+} = require('../../src/terrain/generation/CavernInteriors.js');
 
 const root = path.resolve(__dirname, '..', '..');
 let child;
@@ -113,6 +117,36 @@ async function clickLogicalPortal(target, id) {
   expect(point.hit).toBe(id);
   await target.mouse.click(point.x, point.y);
   return point;
+}
+
+async function replaceLegacyAutomaticInterior(target, biomeKey, roomCounts, densityMultiplier = 1) {
+  await target.evaluate(
+    async ({ biomeKey, roomCounts, densityMultiplier }) => {
+      const gm = window.gameManager;
+      const { createAutomaticInteriorPlan } =
+        await import('/src/campaigns/InteriorLayoutGeneration.js');
+      const { replaceCampaignDungeonInterior } =
+        await import('/src/campaigns/CampaignBiomeGeneration.js');
+      const plan = createAutomaticInteriorPlan({
+        biomeKey,
+        cols: gm.cols,
+        rows: gm.rows,
+        seed: 42,
+        floors: roomCounts.map((roomCount, index) => ({
+          id: `floor-${index + 1}`,
+          elevationFeet: index * 10,
+          roomCount,
+        })),
+      });
+      await replaceCampaignDungeonInterior(gm, plan, {
+        seed: 42,
+        biomeKey,
+        densityMultiplier,
+        assetPack: 'standard',
+      });
+    },
+    { biomeKey, roomCounts, densityMultiplier }
+  );
 }
 
 async function clickLogicalBuildingDoor(target, id, outside) {
@@ -2270,10 +2304,14 @@ test('a planned interior replaces an edited map only after confirmation and surv
     }))
   ).toEqual({ height: 7, layouts: [], tokenCount: 1 });
   const staleWarning = await request();
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const gm = window.gameManager;
-    const creature = gm.tokenManager.createCreatureByType('mannequin');
-    gm.tokenManager.addTokenToCollection(creature, 3, 3, 'mannequin');
+    const library = gm.characterServices.library;
+    const id = await library.create('Concurrent map hero');
+    await library.flush();
+    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+    await placeSavedCharacter(gm, id, 3, 3, { appearance: 'mannequin' });
+    await gm.sceneAutosave.flush();
   });
   await staleWarning.getByRole('button', { name: 'Replace map' }).click();
   await expect(page.locator('#biome-generation-status')).toContainText(
@@ -3134,7 +3172,9 @@ test('automatic connected rooms honor different floor sizes', async ({ page }) =
   }
 });
 
-test('a DM can automatically generate a multi-floor castle interior', async ({ page }) => {
+test('a legacy automatic multi-floor castle interior remains editable with physical stairs', async ({
+  page,
+}) => {
   const campaignName = 'Playwright castle interior';
   await page.goto(hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
@@ -3156,16 +3196,12 @@ test('a DM can automatically generate a multi-floor castle interior', async ({ p
   await page.locator('label[for="biome-seed-lock"]').click();
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Castle' });
-  await review.getByLabel('Room layout').selectOption('automatic');
-  await review.getByLabel('Number of floors').fill('2');
-  await review.getByLabel('Rooms on floor 1').fill('2');
-  await review.getByLabel('Rooms on floor 2').fill('1');
-  await review.locator('button[type="submit"]').click();
-  await page
-    .getByRole('dialog', { name: 'Replace this map?' })
-    .getByRole('button', { name: 'Replace map' })
-    .click();
-  await expect(page.locator('#biome-generation-status')).toContainText('2 floors');
+  await expect(
+    review.getByLabel('Room layout').locator('option[value="automatic"]')
+  ).toBeDisabled();
+  await expect(review.getByLabel('Room layout')).toHaveValue('manual');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await replaceLegacyAutomaticInterior(page, 'castle', [2, 1]);
   const scene = await page.evaluate(() => window.gameManager.campaignWorld.save());
   const layout = scene.interiorLayouts[0];
   const flight = layout.plan.connections.find(({ kind }) => kind === 'stairs');
@@ -3250,7 +3286,9 @@ test('a DM can automatically generate a multi-floor castle interior', async ({ p
     .toBe(true);
 });
 
-test('a DM can generate a multi-floor ordinary building interior', async ({ page }) => {
+test('a legacy multi-floor ordinary building interior retains its dressing density', async ({
+  page,
+}) => {
   await page.goto(hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
   await login.getByLabel('Host access key').fill(hostKey);
@@ -3265,17 +3303,12 @@ test('a DM can generate a multi-floor ordinary building interior', async ({ page
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Settlement' });
   await review.locator('[name="variant"]').selectOption('town');
-  await review.getByLabel('Room layout').selectOption('automatic');
-  await review.getByLabel('Interior dressing density').selectOption('dense');
-  await review.getByLabel('Number of floors').fill('2');
-  await review.getByLabel('Rooms on floor 1').fill('1');
-  await review.getByLabel('Rooms on floor 2').fill('1');
-  await review.getByRole('button', { name: 'Generate connected Village / Town' }).click();
-  await page
-    .getByRole('dialog', { name: 'Replace this map?' })
-    .getByRole('button', { name: 'Replace map' })
-    .click();
-  await expect(page.locator('#biome-generation-status')).toContainText('2 floors');
+  await expect(
+    review.getByLabel('Room layout').locator('option[value="automatic"]')
+  ).toBeDisabled();
+  await expect(review.getByLabel('Room layout')).toHaveValue('manual');
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await replaceLegacyAutomaticInterior(page, 'town', [1, 1], 1.65);
   const scene = await page.evaluate(() => window.gameManager.campaignWorld.save());
   const layout = scene.interiorLayouts[0];
   expect(layout.plan.floors).toHaveLength(2);
@@ -3331,7 +3364,9 @@ test('a DM can automatically generate and reopen connected multi-floor caverns',
   expect(before.plan.areas.filter(({ floorId }) => floorId === 'floor-1')).toHaveLength(1);
   expect(before.plan.areas.filter(({ floorId }) => floorId === 'floor-2')).toHaveLength(6);
   expect(before.plan.connections.some(({ kind }) => kind === 'ladder')).toBe(true);
-  expect(before.terrain.every(({ cavern }) => cavern?.version === 9)).toBe(true);
+  expect(
+    before.terrain.every(({ cavern }) => cavern?.version === PLANNED_CAVERN_HEIGHTFIELD_VERSION)
+  ).toBe(true);
   expect(
     before.terrain
       .flatMap(({ placeables }) => placeables)
@@ -13549,7 +13584,7 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
 });
 
 for (const caveSeed of [42, 2456572080])
-  test(`a Hearthfold cave renders and restores its playable terrace and modular walls (${caveSeed})`, async ({
+  test(`a legacy Hearthfold cave renders and restores its playable terrace and modular walls (${caveSeed})`, async ({
     page,
     browser,
   }, testInfo) => {
@@ -13595,11 +13630,26 @@ for (const caveSeed of [42, 2456572080])
           window.gameManager.terrainEngine.setElevationScale(7);
           await window.gameManager.sceneAutosave.flush();
         });
-        await page.evaluate(() => window.gameManager.terrainEngine.setBiomeSeed(42));
-        await page.getByRole('button', { name: 'Generate', exact: true }).click();
-        const firstReview = page.getByRole('dialog', { name: 'Underground' });
-        await firstReview.locator('[name="variant"]').selectOption('cavern');
-        await submitBiomeReview(page, firstReview.locator('button[type="submit"]'));
+        await page.evaluate(async () => {
+          const gm = window.gameManager;
+          const { replaceCampaignBiome } =
+            await import('/src/campaigns/CampaignBiomeGeneration.js');
+          await replaceCampaignBiome(
+            gm,
+            {
+              biomeKey: 'cavern',
+              seed: 42,
+              assetPack: 'hearthfold',
+              cavernExitCount: 2,
+              cavernNetwork: {
+                totalChambers: 1,
+                outsideSides: ['north', 'east'],
+                outsideMode: 'separate',
+              },
+            },
+            { cols: gm.cols, rows: gm.rows }
+          );
+        });
         await page.evaluate(async () => {
           const gm = window.gameManager;
           await gm.placeableMeshPool.whenSettled();
@@ -13625,12 +13675,25 @@ for (const caveSeed of [42, 2456572080])
         );
         await page.setViewportSize({ width: 2560, height: 1270 });
       }
-      await page.evaluate((seed) => window.gameManager.terrainEngine.setBiomeSeed(seed), caveSeed);
-      await page.getByRole('button', { name: 'Generate', exact: true }).click();
-      const review = page.getByRole('dialog', { name: 'Underground' });
-      await review.locator('[name="variant"]').selectOption('cavern');
-      await submitBiomeReview(page, review.locator('button[type="submit"]'));
-      await expect(page.locator('#biome-generation-status')).toContainText('Generated Cavern');
+      await page.evaluate(async (seed) => {
+        const gm = window.gameManager;
+        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+        await replaceCampaignBiome(
+          gm,
+          {
+            biomeKey: 'cavern',
+            seed,
+            assetPack: 'hearthfold',
+            cavernExitCount: 2,
+            cavernNetwork: {
+              totalChambers: 1,
+              outsideSides: ['north', 'east'],
+              outsideMode: 'separate',
+            },
+          },
+          { cols: gm.cols, rows: gm.rows }
+        );
+      }, caveSeed);
       const inspect = () =>
         page.evaluate(async () => {
           const gm = window.gameManager;
@@ -13854,7 +13917,8 @@ for (const caveSeed of [42, 2456572080])
             };
           });
           expect(wall.kind).toBe('wall');
-          expect(wall.normal).toMatchObject(wall.expected);
+          expect(wall.normal.x).toBeCloseTo(wall.expected.x, 8);
+          expect(wall.normal.z).toBeCloseTo(wall.expected.z, 8);
         }
       }
       let tierTokenId = null;
@@ -13932,15 +13996,12 @@ for (const caveSeed of [42, 2456572080])
         expect(target.picked).toBe('floor');
         expect(target.pickedSurface).toBe('generated-hearthfold-cave-terrace-platform');
         expect(target.pickedGrid).toEqual(target.expectedGrid);
-        await page.getByRole('tab', { name: /Creatures/ }).click();
-        const board = page.locator('#game-container');
-        const boardBounds = await board.boundingBox();
-        if (!boardBounds) throw new Error('The cave board is not visible');
-        await page.getByRole('button', { name: 'Select Mannequin token' }).dragTo(board, {
-          targetPosition: {
-            x: target.clientX - boardBounds.x,
-            y: target.clientY - boardBounds.y,
-          },
+        await page.getByRole('tab', { name: 'Characters', exact: true }).click();
+        const card = await createCharacter(page, 'Cave tier explorer', 'pc', 'Mannequin');
+        const characterId = await card.getAttribute('data-roster-character');
+        await dragCard(page, card, {
+          x: target.clientX,
+          y: target.clientY,
         });
         await page.waitForFunction(() =>
           window.gameManager.placedTokens.some((entry) => entry.type === 'mannequin')
@@ -13952,13 +14013,13 @@ for (const caveSeed of [42, 2456572080])
           return {
             id: token.id,
             count: gm.placedTokens.filter((entry) => entry.type === 'mannequin').length,
-            nextId: gm.tokenManager._nextTokenId,
+            characterId: token.characterSheetId,
             tokenY: token.world.y,
             committed: gm.campaignWorld.save().creatures.some((entry) => entry.id === token.id),
           };
         });
         expect(placement.count).toBe(1);
-        expect(placement.nextId).toBe(1);
+        expect(placement.characterId).toBe(characterId);
         expect(placement.tokenY).toBeCloseTo(target.height);
         expect(placement.committed).toBe(true);
         tierTokenId = placement.id;
@@ -14891,7 +14952,7 @@ test('biome selection remains a draft until generation or palette application', 
     await gm.sceneAutosave.flush();
   });
   const before = await page.evaluate(() => window.gameManager.terrainEngine.save());
-  await page.getByRole('tab', { name: /biomes/i }).click();
+  await page.getByRole('tab', { name: /Map creation/ }).click();
   const forest = page.locator('[data-biome-family="forest"]');
   await forest.click();
   await expect(forest).toHaveAttribute('aria-pressed', 'true');
@@ -14925,7 +14986,7 @@ test('biome selection remains a draft until generation or palette application', 
   expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(
     persistedBefore
   );
-  await page.getByRole('tab', { name: /biomes/i }).click();
+  await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.locator('[data-biome-family="forest"]').click();
   await page.getByRole('button', { name: 'Apply palette only' }).click();
   const applied = await page.evaluate(() => window.gameManager.terrainEngine.save());
@@ -15100,7 +15161,7 @@ for (const { biomeKey, family, hasWater } of [
     const reopenedReview = page.getByRole('dialog', { name: family });
     if (family === 'Water & Coast') {
       await reopenedReview.locator('[name="variant"]').selectOption('ocean');
-      await expect(reopenedReview.locator('[data-field="density"]')).toBeHidden();
+      await expect(reopenedReview.locator('[data-field="density"]')).toBeVisible();
     }
     await reopenedReview.getByRole('button', { name: 'Cancel' }).click();
     expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(

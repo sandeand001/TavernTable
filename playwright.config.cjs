@@ -13,6 +13,7 @@ module.exports = defineConfig({
     channel: 'chrome',
     headless: true,
     viewport: { width: 1280, height: 900 },
+    actionTimeout: 30000,
     trace: process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? 'off' : 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: {

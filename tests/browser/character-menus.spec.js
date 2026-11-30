@@ -3,6 +3,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
+const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
 
 const root = path.resolve(__dirname, '..', '..');
 let child, directory, url, key;
@@ -59,20 +60,6 @@ async function openCampaign(page, name) {
   await page.getByRole('tab', { name: 'Characters', exact: true }).click();
 }
 
-async function createCharacter(page, name, kind = 'pc') {
-  const form = page.getByRole('form', { name: 'Create character' });
-  await form.getByLabel('New saved character name', { exact: true }).fill(name);
-  await form.getByLabel('Creature type', { exact: true }).fill('Knight');
-  await form.getByLabel('Character type', { exact: true }).selectOption(kind);
-  await form.getByRole('button', { name: 'Create character', exact: true }).click();
-  const card = page
-    .locator('[data-roster-character]')
-    .filter({ has: page.getByText(name, { exact: true }) });
-  await expect(card).toHaveCount(1);
-  await expect(card).toHaveAttribute('draggable', 'true');
-  return card;
-}
-
 async function floorPoint(page, gridX, gridY) {
   return page.evaluate(
     ({ gridX, gridY }) => {
@@ -94,15 +81,6 @@ async function floorPoint(page, gridX, gridY) {
     },
     { gridX, gridY }
   );
-}
-
-async function dragCard(page, card, point) {
-  await expect(card).toHaveAttribute('draggable', 'true');
-  const bounds = await card.boundingBox();
-  await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + 12);
-  await page.mouse.down();
-  await page.mouse.move(point.x, point.y, { steps: 12 });
-  await page.mouse.up();
 }
 
 test('DM cards create, drag, transfer and reopen the same character, with simplified authoring menus', async ({

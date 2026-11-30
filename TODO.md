@@ -2907,6 +2907,14 @@ tracked below; this is not a claim of production readiness.
       legacy construction/manual-room fixtures no longer request retired source
       pickers or enable unfinished automatic-building UI. All 14 focused
       portal/planner/native-room cases pass with the real encrypted assets.
+      Non-default elevation edits also reproduced a physical-scale drift:
+      generation used an intermediate smoothed unit and later synchronization
+      moved rendered openings away from their collision frames. Explicit edits
+      now settle the physical unit immediately, while saved-map scale restoration
+      remains unchanged. The new regression and 23 coupled unit cases pass;
+      both real cave seeds pass framing, terrain interaction and persistence.
+      Cave dragging uses the current saved-character cards, sharing their tested
+      creation/drag helper instead of retaining the retired free-token palette.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

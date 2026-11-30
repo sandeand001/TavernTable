@@ -74,7 +74,8 @@ export class TerrainEngineSceneAdapter {
       }),
       e.onScaleChanged(({ source }) => {
         // Snapshot loading already supplies the canonical physical scale.
-        if (source !== 'load') gm.sync3DElevationScaling({ rebuild: false });
+        // Explicit edits must settle before geometry or scene snapshots are prepared.
+        if (source !== 'load') gm.sync3DElevationScaling({ rebuild: false, hardSet: true });
       }),
       e.onBiomeGenerated((biome) => this._populateFlora(biome)),
       e.onPlaceableChanged((placement) => this._changePlaceable(placement))

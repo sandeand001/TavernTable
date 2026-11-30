@@ -5,6 +5,41 @@ import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { TerrainHeightUtils } from '../../../src/utils/terrain/TerrainHeightUtils.js';
 import { sceneState } from '../../helpers/sceneState.js';
 
+test('explicit elevation changes settle physical geometry before later scene synchronization', () => {
+  const previousPixels = TerrainHeightUtils.getElevationUnit();
+  const gm = new GameManager({ cols: 4, rows: 4 });
+  gm.renderMode = '3d';
+  gm.threeSceneManager = {
+    canvas: document.createElement('canvas'),
+    scene: {},
+    isReady: () => true,
+    clearTerrainBrushPreview() {},
+  };
+  const adapter = new TerrainEngineSceneAdapter({
+    engine: gm.terrainEngine,
+    gameManager: gm,
+    threeSceneManager: gm.threeSceneManager,
+  });
+  adapter.attach();
+  try {
+    const scale = gm._defaultElevationPixelsPerLevel * 0.875;
+    const expected = gm._baselineWorldElevationUnit * 0.875 * (gm._worldElevationAttenuation || 1);
+    gm.terrainEngine.setElevationScale(scale);
+    gm.terrainEngine.setHeightAt(1, 1, 1);
+    expect(gm.spatial.elevationUnit).toBeCloseTo(expected, 8);
+    expect(gm.terrainEngine.geometry.getSolidSpansAt(7.5, 7.5).at(-1).top).toBeCloseTo(
+      (expected * 5) / gm.spatial.tileWorldSize,
+      8
+    );
+    expect(gm.sync3DElevationScaling({ rebuild: false })).toBe(false);
+    expect(gm.spatial.elevationUnit).toBeCloseTo(expected, 8);
+  } finally {
+    adapter.detach();
+    gm.terrainCoordinator.dispose();
+    TerrainHeightUtils.setElevationUnit(previousPixels);
+  }
+});
+
 test('loading saved terrain retains its configured physical scale while restoring perception settings', () => {
   const previousPixels = TerrainHeightUtils.getElevationUnit();
   const gm = new GameManager({ cols: 4, rows: 4 });
