@@ -81,6 +81,40 @@ async function stopFixtureHost(childProcess) {
   }
 }
 
+async function clickLogicalPortal(target, id) {
+  await target.waitForFunction(
+    (key) => !!window.gameManager?.threeSceneManager?.scene.getObjectByName(`LogicalPortal:${key}`),
+    id
+  );
+  const point = await target.evaluate((key) => {
+    const gm = window.gameManager;
+    const manager = gm.threeSceneManager;
+    manager.setTopDownView(true);
+    gm.terrainRebuilder.refreshLogicalPassageMarkers();
+    const visible = manager.scene.getObjectByName(`LogicalPortal:${key}`);
+    const indicator = manager.scene.getObjectByName(`LogicalPassage:${key}`);
+    manager.scene.updateMatrixWorld(true);
+    const world = visible.getWorldPosition(new manager.three.Vector3());
+    manager.camera.position.set(world.x, world.y + 20, world.z);
+    manager.camera.lookAt(world);
+    manager.camera.updateMatrixWorld(true);
+    const screen = world.project(manager.camera);
+    const rect = manager.canvas.getBoundingClientRect();
+    const x = rect.left + ((screen.x + 1) * rect.width) / 2;
+    const y = rect.top + ((1 - screen.y) * rect.height) / 2;
+    return {
+      x,
+      y,
+      portalVisible: visible.visible,
+      markerVisible: indicator?.visible ?? null,
+      hit: gm.pickingService.pickConnectionSync(x, y, manager.canvas)?.connection.id ?? null,
+    };
+  }, id);
+  expect(point.hit).toBe(id);
+  await target.mouse.click(point.x, point.y);
+  return point;
+}
+
 async function clickLogicalBuildingDoor(target, id, outside) {
   await target.waitForFunction(
     (key) =>
@@ -1178,7 +1212,10 @@ test('portal destination controls fit within a compact planner window', async ({
   expect(bounds.y).toBeGreaterThanOrEqual(dialog.y);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(dialog.x + dialog.width);
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(dialog.y + dialog.height);
-  await expect(editor.getByRole('button', { name: 'Apply portal destination' })).toBeVisible();
+  const apply = editor.getByRole('button', { name: 'Apply portal destination' });
+  await apply.scrollIntoViewIfNeeded();
+  const applyBounds = await apply.boundingBox();
+  expect(applyBounds.y + applyBounds.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 });
 
 test('the planner ghosts the immediately lower floor when floors are skipped', async ({ page }) => {
@@ -1291,7 +1328,7 @@ test('the planner draws a circular room and connects its curved wall', async ({ 
   expect(
     await grid.locator('[data-area-id="area-1"] .interior-plan-shape-outline').getAttribute('d')
   ).not.toBe('');
-  await page.mouse.click(box.x + cellX * 5.27, box.y + cellZ * 5.27, { button: 'right' });
+  await page.mouse.click(box.x + cellX * 5.4, box.y + cellZ * 5.1, { button: 'right' });
   await planner.getByRole('button', { name: 'Connect selected wall outside' }).click();
   await planner.getByRole('button', { name: 'Use interior plan' }).click();
   const plan = await page.evaluate(() => window.plannerResult);
@@ -1630,14 +1667,12 @@ test('shaped caverns generate natural relief without blocking passages or floor 
   );
   const portalTarget = fixture.rooms.find(({ areaId }) => areaId === 'round').mapId;
   const portalPopup = page.getByRole('dialog', { name: 'Traversal options' });
-  await page.locator('.campaign-map-controls summary').click();
-  await page.locator(`[data-logical-passage="${fixture.portalId}:portal:0"]`).click();
+  await clickLogicalPortal(page, `${fixture.portalId}:portal:0`);
   await portalPopup.getByRole('button', { name: 'View area' }).click();
   await page.waitForFunction((id) => window.gameManager.campaignMapId === id, portalTarget);
-  await page.locator(`[data-logical-passage="${fixture.portalId}:portal:1"]`).click();
+  await clickLogicalPortal(page, `${fixture.portalId}:portal:1`);
   await portalPopup.getByRole('button', { name: 'View area' }).click();
   await page.waitForFunction(() => window.gameManager.campaignMapId === 'map-main');
-  await page.locator('.campaign-map-controls summary').click();
   const expectGridOnFloor = async (areaId) => {
     const area = fixture.plan.areas.find(({ id }) => id === areaId);
     const result = await page.evaluate(async (room) => {
@@ -1884,6 +1919,7 @@ test('a DM plans, uses and reopens a one-way portal to a new outside map', async
     return {
       plan: scene.interiorLayouts[0].plan,
       outside: scene.interiorLayouts[0].outsideMaps[0],
+      portalId: scene.interiorLayouts[0].connections[0].passageId,
       visiblePortal: !!gm.threeSceneManager.scene.getObjectByName(
         `LogicalPortal:${scene.interiorLayouts[0].connections[0].passageId}:portal:0`
       ),
@@ -1895,8 +1931,7 @@ test('a DM plans, uses and reopens a one-way portal to a new outside map', async
     ends: [{}, { outside: true, xFeet: 10, zFeet: 15 }],
   });
   expect(generated.visiblePortal).toBe(true);
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: /Use portal/ }).click();
+  await clickLogicalPortal(page, `${generated.portalId}:portal:0`);
   const popup = page.getByRole('dialog', { name: 'Traversal options' });
   await popup.getByRole('button', { name: 'View area' }).click();
   await page.waitForFunction((id) => window.gameManager?.campaignMapId === id, generated.outside);
@@ -2013,34 +2048,8 @@ test('a player can use a visible portal without seeing its hidden destination', 
     );
     expect(publicState).not.toContain('SECRET PORTAL VAULT');
     expect(publicState).not.toContain(fixture.targetMapId);
-    const click = await player.evaluate((id) => {
-      const gm = window.gameManager;
-      const manager = gm.threeSceneManager;
-      const visible = manager.scene.getObjectByName(`LogicalPortal:${id}`);
-      const indicator = manager.scene.getObjectByName(`LogicalPassage:${id}`);
-      manager.setTopDownView(true);
-      gm.terrainRebuilder.refreshLogicalPassageMarkers();
-      const target = new manager.three.Vector3(1.5, 0.03, 1.5);
-      manager.camera.position.set(target.x, 20, target.z);
-      manager.camera.lookAt(target);
-      manager.camera.updateMatrixWorld(true);
-      manager.scene.updateMatrixWorld(true);
-      const point = target.project(manager.camera);
-      const rect = manager.canvas.getBoundingClientRect();
-      const x = rect.left + ((point.x + 1) * rect.width) / 2;
-      const y = rect.top + ((1 - point.y) * rect.height) / 2;
-      const hit = gm.pickingService.pickConnectionSync(x, y, manager.canvas);
-      return {
-        x,
-        y,
-        portalVisible: visible.visible,
-        markerVisible: indicator.visible,
-        hit: hit?.connection?.id ?? null,
-      };
-    }, fixture.portalId);
+    const click = await clickLogicalPortal(player, fixture.portalId);
     expect(click).toMatchObject({ portalVisible: true, markerVisible: false });
-    expect(click.hit).toBe(fixture.portalId);
-    await player.mouse.click(click.x, click.y);
     const popup = player.getByRole('dialog', { name: 'Traversal options' });
     await expect(popup.getByRole('button', { name: 'Use (5 ft)' })).toBeVisible();
     await popup.getByRole('button', { name: 'Use (5 ft)' }).click();
@@ -2855,7 +2864,7 @@ test('a multi-floor Dungeon can be replaced or kept while adding a separate Cave
     await review.getByLabel('Number of floors').fill('2');
     await review.getByLabel('Chambers on floor 1').fill('2');
     await review.getByLabel('Chambers on floor 2').fill('2');
-    await review.getByLabel('Automatic floor connector').selectOption('ladder');
+    await review.locator('[name="interiorConnector"]').selectOption('ladder');
     await review.getByRole('button', { name: 'Generate connected Cavern' }).click();
     return page.getByRole('dialog', { name: 'Replace this entire interior?' });
   };
@@ -3100,7 +3109,7 @@ test('automatic connected rooms honor different floor sizes', async ({ page }) =
   await review.getByLabel('Floor 2 height (squares)').fill('6');
   await review.getByLabel('Chambers on floor 1').fill('1');
   await review.getByLabel('Chambers on floor 2').fill('3');
-  await review.getByLabel('Automatic floor connector').selectOption('ladder');
+  await review.locator('[name="interiorConnector"]').selectOption('ladder');
   await review.getByRole('button', { name: 'Generate connected Cavern' }).click();
   await page
     .getByRole('dialog', { name: 'Replace this map?' })
@@ -3300,7 +3309,7 @@ test('a DM can automatically generate and reopen connected multi-floor caverns',
   await review.getByLabel('Grid width (squares)').fill('5');
   await review.getByLabel('Grid height (squares)').fill('5');
   await review.getByLabel('Number of floors').fill('2');
-  await review.getByLabel('Automatic floor connector').selectOption('ladder');
+  await review.locator('[name="interiorConnector"]').selectOption('ladder');
   await review.getByLabel('Chambers on floor 1').fill('1');
   await review.getByLabel('Chambers on floor 2').fill('6');
   await expect(review.locator('[data-field="cavernNetwork"]')).toBeHidden();
@@ -3396,7 +3405,7 @@ test('automatic cavern generation finds a physical ramp with offset endpoints', 
   await review.getByLabel('Grid width (squares)').fill('10');
   await review.getByLabel('Grid height (squares)').fill('10');
   await review.getByLabel('Number of floors').fill('2');
-  await review.getByLabel('Automatic floor connector').selectOption('ramp');
+  await review.locator('[name="interiorConnector"]').selectOption('ramp');
   await review.getByLabel('Chambers on floor 1').fill('4');
   await review.getByLabel('Chambers on floor 2').fill('4');
   await review.getByLabel('Asset density').selectOption('dense');
@@ -12854,7 +12863,7 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
   ['castle', 'castle', 'Castle', 'hearthfold-mod-wall-stone'],
   ['dungeon', 'underground', 'Underground', 'hearthfold-dungeon-wall'],
 ]) {
-  test(`Hearthfold ${biomeKey} renders its physically aligned construction walls`, async ({
+  test(`legacy Hearthfold ${biomeKey} renders its physically aligned construction walls`, async ({
     page,
   }, testInfo) => {
     test.skip(
@@ -12890,10 +12899,18 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
       const review = page.getByRole('dialog', { name: familyLabel });
       await review.locator('[name="variant"]').selectOption(biomeKey);
       const roomLayout = review.getByLabel('Room layout');
-      if (await roomLayout.isVisible()) await roomLayout.selectOption('classic');
-      await review.locator('[name="assetPack"]').selectOption('hearthfold');
-      await submitBiomeReview(page, review.locator('button[type="submit"]'));
-      await expect(page.locator('#biome-generation-status')).toContainText('Generated');
+      await expect(roomLayout.locator('option[value="classic"]')).toHaveCount(0);
+      await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
+      await review.getByRole('button', { name: 'Cancel' }).click();
+      await page.evaluate(async (key) => {
+        const gm = window.gameManager;
+        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+        await replaceCampaignBiome(
+          gm,
+          { biomeKey: key, assetPack: 'hearthfold', seed: 42, structures: true },
+          { cols: gm.cols, rows: gm.rows }
+        );
+      }, biomeKey);
       await page.waitForFunction(
         (key) =>
           window.gameManager?.threeSceneManager?.scene
@@ -13016,13 +13033,34 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
       await page.getByRole('button', { name: 'Generate', exact: true }).click();
       const review = page.getByRole('dialog', { name: familyLabel });
       await review.locator('[name="variant"]').selectOption(biomeKey);
-      await review.getByLabel('Room layout').selectOption('automatic');
-      await review.locator('[name="assetPack"]').selectOption('hearthfold');
-      await review.getByLabel('Grid width (squares)').fill('16');
-      await review.getByLabel('Grid height (squares)').fill('16');
-      await review.getByLabel('Rooms on floor 1').fill('1');
-      await submitBiomeReview(page, review.locator('button[type="submit"]'));
-      await expect(page.locator('#biome-generation-status')).toContainText('Generated');
+      await expect(review.getByLabel('Room layout')).toHaveValue('manual');
+      await expect(
+        review.getByLabel('Room layout').locator('option[value="automatic"]')
+      ).toBeDisabled();
+      await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
+      await review.getByRole('button', { name: 'Cancel' }).click();
+      await page.evaluate(async (key) => {
+        const { replaceCampaignDungeonInterior } =
+          await import('/src/campaigns/CampaignBiomeGeneration.js');
+        await replaceCampaignDungeonInterior(
+          window.gameManager,
+          {
+            version: 1,
+            floors: [{ id: 'floor', elevationFeet: 0 }],
+            areas: [
+              { id: 'room', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 80, depthFeet: 80 },
+            ],
+            connections: [
+              {
+                id: 'outside',
+                kind: 'outside',
+                ends: [{ areaId: 'room', side: 'west', offsetFeet: 5 }],
+              },
+            ],
+          },
+          { seed: 42, biomeKey: key, assetPack: 'hearthfold' }
+        );
+      }, biomeKey);
       const rendered = (key) =>
         window.gameManager?.threeSceneManager?.scene
           .getObjectByName('ConstructionAssets')
@@ -13088,6 +13126,7 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     'The private Hearthfold preview key is not configured'
   );
   setBrowserTestTimeout(180000);
+  page.setDefaultTimeout(15000);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-hearthfold-interior-'));
   let protectedHost;
   let playerContext;
@@ -13113,11 +13152,10 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     const review = page.getByRole('dialog', { name: 'Underground' });
     await review.locator('[name="variant"]').selectOption('dungeon');
     await review.getByLabel('Room layout').selectOption('automatic');
-    await review.locator('[name="assetPack"]').selectOption('hearthfold');
     await review.getByLabel('Grid width (squares)').fill('16');
     await review.getByLabel('Grid height (squares)').fill('16');
     await review.getByLabel('Number of floors').fill('2');
-    await review.getByLabel('Automatic floor connector').selectOption('ladder');
+    await review.locator('[name="interiorConnector"]').selectOption('ladder');
     await review.getByLabel('Rooms on floor 1').fill('1');
     await review.getByLabel('Rooms on floor 2').fill('1');
     await submitBiomeReview(page, review.locator('button[type="submit"]'));
@@ -13406,7 +13444,6 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
     await page.getByRole('button', { name: 'Generate', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Forest' });
     await review.locator('[name="variant"]').selectOption('forestConifer');
-    await review.locator('[name="assetPack"]').selectOption('hearthfold');
     await submitBiomeReview(page, review.locator('button[type="submit"]'));
     await expect(page.locator('#biome-generation-status')).toContainText(
       'Generated Conifer Forest'
@@ -13562,7 +13599,6 @@ for (const caveSeed of [42, 2456572080])
         await page.getByRole('button', { name: 'Generate', exact: true }).click();
         const firstReview = page.getByRole('dialog', { name: 'Underground' });
         await firstReview.locator('[name="variant"]').selectOption('cavern');
-        await firstReview.locator('[name="assetPack"]').selectOption('hearthfold');
         await submitBiomeReview(page, firstReview.locator('button[type="submit"]'));
         await page.evaluate(async () => {
           const gm = window.gameManager;
@@ -13593,7 +13629,6 @@ for (const caveSeed of [42, 2456572080])
       await page.getByRole('button', { name: 'Generate', exact: true }).click();
       const review = page.getByRole('dialog', { name: 'Underground' });
       await review.locator('[name="variant"]').selectOption('cavern');
-      await review.locator('[name="assetPack"]').selectOption('hearthfold');
       await submitBiomeReview(page, review.locator('button[type="submit"]'));
       await expect(page.locator('#biome-generation-status')).toContainText('Generated Cavern');
       const inspect = () =>

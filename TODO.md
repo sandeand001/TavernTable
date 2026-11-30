@@ -2901,6 +2901,12 @@ tracked below; this is not a claim of production readiness.
       experiment was removed. Current planner checks retain scrollable controls
       within the dialog and verify the last control is reachable at all four
       viewport sizes; manual Dungeon rendering expects the real Hearthfold wall.
+      Real-artwork acceptance also retains portal travel through the visible
+      scene markers rather than retired menu buttons. Portal editors are bounded
+      and scrollable, circular-wall clicks avoid the diagonal side tie, and
+      legacy construction/manual-room fixtures no longer request retired source
+      pickers or enable unfinished automatic-building UI. All 14 focused
+      portal/planner/native-room cases pass with the real encrypted assets.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

@@ -720,6 +720,9 @@
   display: grid;
   gap: 8px;
   width: 210px;
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  box-sizing: border-box;
   padding: 10px;
   background: #343c4a;
   border: 1px solid #596374;
