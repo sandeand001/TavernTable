@@ -223,11 +223,9 @@ export class TerrainRebuilder {
           if (/^hearthfold-cave-wall-opening-aligned(?:-cap)?$/.test(entry.source?.modelKey || ''))
             openingEntries.push(entry);
         }
-    const openingSides = hearthfoldCaveOpeningSides(
-      openingEntries,
-      geometry,
-      gm.spatial.tileWorldSize
-    );
+    const openingSides = openingEntries.length
+      ? hearthfoldCaveOpeningSides(openingEntries, geometry, gm.spatial.tileWorldSize)
+      : new Set();
     const tileCoverage = tileWalls.length
       ? hearthfoldCaveWallCoverage(tileWalls, gm.spatial.tileWorldSize)
       : new Set();

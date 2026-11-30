@@ -31,7 +31,7 @@ test('Dungeon terrain uses constructed paving without changing authored material
 });
 
 test.each(CAVERN_BIOME_KEYS)(
-  'shared terrain appearance preserves %s cavern coloring and authored materials',
+  'shared terrain appearance samples %s cells in terrain levels and preserves authored materials',
   (biome) => {
     const map = {
       id: 'cavern',
@@ -39,8 +39,9 @@ test.each(CAVERN_BIOME_KEYS)(
       terrain: { biome, cavern: { version: 2 }, worldElevationUnit: 0.3 },
     };
     const appearance = getMapTerrainAppearance({ getMap: () => map }, map);
-    expect(appearance.getColor(7, 11, 3, { id: 'terrain' })).toBe(
-      getCavernSurfaceColor(7, 11, 3, { materialColor: cavernRockColor(biome) })
+    const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+    expect(appearance.getColor(7, 11, 3 * feetPerLevel, { id: 'terrain' })).toBe(
+      getCavernSurfaceColor(5, 10, 3, { materialColor: cavernRockColor(biome) })
     );
     expect(
       appearance.getColor(7, 11, 3, {

@@ -2472,6 +2472,8 @@ package manifest for this app; lint configuration remains under
 - [tests/helpers](./tests/helpers/): shared fixtures used by either group.
 - [tests/cloud](./tests/cloud/): explicit demo-only native SDK integration checks,
   run with `npm run test:cloud`, not the ordinary Jest command.
+- [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
+  with `npm run test:browser`, not Jest.
 
 Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
 the real-asset regressions remain required coverage, not optional replacements.

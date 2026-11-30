@@ -2858,6 +2858,12 @@ tracked below; this is not a claim of production readiness.
       jobs and explicitly reports keyless hosted coverage limits. Complete
       the current PR's full CI before merging. Main currently has no enforced
       branch rule; repository permission changes are separate from this job.
+      The first combined full-suite run also reproduced three integration gaps:
+      Jest discovered Playwright-only specs; non-Hearthfold rebuilding read
+      unused spatial context; and a cavern color fixture mixed feet with terrain
+      levels. Keep browser discovery in Playwright, avoid irrelevant opening
+      analysis, and verify cell-aligned physical color sampling. Revalidation
+      is in progress; do not merge on an older green run.
 - [x] **Incremental type safety for shared contracts** - Started with `checkJs`
       and JSDoc or targeted TypeScript modules at persistence, protocol and
       command seams. Type scene, command, receipt and snapshot contracts first;
