@@ -141,12 +141,3 @@ export function getMapTerrainAppearance(world, map) {
     },
   };
 }
-
-export function createTerrainMaterial(three, { color = 0x777766 } = {}) {
-  try {
-    return new three.MeshStandardMaterial({ color, flatShading: false });
-  } catch (_) {
-    // Fallback stub for non-WebGL test environments.
-    return { isMaterial: true, color };
-  }
-}
