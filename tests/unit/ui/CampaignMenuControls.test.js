@@ -111,7 +111,6 @@ test('explicit browser-only campaigns retain their local DM map controls', () =>
   mountCampaignControls(gm, services);
   expect(CampaignMapControls).toHaveBeenCalledWith({
     gameManager: gm,
-    onPassage: expect.any(Function),
   });
   expect(document.querySelector('.campaign-tools')).not.toBeNull();
 });

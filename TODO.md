@@ -2871,6 +2871,15 @@ tracked below; this is not a claim of production readiness.
       five-foot room with its one-foot wall surround and retained encrypted
       legacy-scene loading without restoring a retired picker. Cloud creation
       must match the current manifest's core revision, not an archived literal.
+      The full unit gate reproduced six more integration issues. Fractional
+      curved landings now retain ordinary adjacent-cell movement costs while
+      physical navigation-point limits remain enforced. Projected-room sight
+      blockers are clipped to their aperture beam, omitting empty clipped solids,
+      so a lower-floor wall cannot shadow an earlier room. Updated lazy
+      compendium expansion, simplified map-control and geometry-revision fixtures;
+      removed only the retired free-token-palette case, retaining current saved
+      character creation/appearance/drag coverage. All 91 focused cases across
+      the affected areas pass; full current-revision CI remains the merge gate.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

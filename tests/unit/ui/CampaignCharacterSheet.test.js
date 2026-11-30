@@ -46,6 +46,9 @@ test('real campaign sheets acknowledge creation, edits, equipment, recovery and 
     const search = sidebar.root.querySelector('[aria-label="Search compendium"]');
     search.value = 'Chain Mail';
     search.dispatchEvent(new Event('input', { bubbles: true }));
+    [...sidebar.root.querySelectorAll('.sheet-compendium-entry summary')]
+      .find((summary) => summary.textContent === 'Chain Mail')
+      .click();
     sidebar.root.querySelector('[aria-label="Add and equip Chain Mail"]').click();
     await services.library.flush();
     expect(services.library.stats(id).armorClass).toBe(16);

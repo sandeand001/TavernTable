@@ -151,8 +151,9 @@ export function buildSurfaceRange({
       const targetX = target.xFeet ?? center(x),
         targetZ = target.zFeet ?? center(y);
       const distance = Math.max(Math.abs(targetX - currentX), Math.abs(targetZ - currentZ));
+      // Regular grid steps keep their five-foot cost from fractional landings.
       if (
-        (target.navKey || current.navKey || current.xFeet !== undefined) &&
+        (target.navKey || current.navKey) &&
         (distance > FEET_PER_GRID_SQUARE + 1e-7 ||
           (target.navKey &&
             Math.abs(current.heightFeet - support.heightFeet) > MAX_STEP_HEIGHT_FEET + 1e-7) ||

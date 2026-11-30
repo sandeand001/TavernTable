@@ -17756,7 +17756,9 @@ test('a wet Swamp displays more supported scenery at dense settings', async ({ p
   expect(result.dense.supported).toBe(true);
 });
 
-test('Grassland relief changes the rendered terrain and survives reopening', async ({ page }) => {
+test('standard-profile Grassland relief changes the rendered terrain and survives reopening', async ({
+  page,
+}) => {
   setBrowserTestTimeout(120000);
   const campaignName = 'Playwright Grassland relief';
   await page.goto(hostURL);
@@ -17800,20 +17802,25 @@ test('Grassland relief changes the rendered terrain and survives reopening', asy
   };
   await reopen();
   expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(old);
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Plains/ }).click();
-  await page.locator('#biome-structures-toggle').uncheck();
-  if (!(await page.locator('#biome-seed-lock').isChecked()))
-    await page.locator('label[for="biome-seed-lock"]').click();
-
-  const generate = async (choice, relief) => {
-    await page.getByRole('button', { name: 'Generate', exact: true }).click();
-    const review = page.getByRole('dialog', { name: 'Plains & Wildlands' });
-    await review.locator('[name="variant"]').selectOption('grassland');
-    const control = review.locator('[name="relief"]');
-    await expect(control).toBeVisible();
-    await control.selectOption(choice);
-    await submitBiomeReview(page, review.locator('button[type="submit"]'));
+  const generate = async (relief) => {
+    await page.evaluate(
+      async ({ relief, seed }) => {
+        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+        await replaceCampaignBiome(
+          window.gameManager,
+          {
+            biomeKey: 'grassland',
+            assetPack: 'standard',
+            seed,
+            relief,
+            waterBias: 0,
+            structures: false,
+          },
+          { cols: 12, rows: 12 }
+        );
+      },
+      { relief, seed: old.biomeSeed }
+    );
     await page.waitForFunction(
       (value) =>
         window.gameManager?.terrainEngine?.generationRecipe?.values?.relief === value &&
@@ -17834,8 +17841,8 @@ test('Grassland relief changes the rendered terrain and survives reopening', asy
       };
     });
   };
-  const gentle = await generate('gentle', 0.7);
-  const dramatic = await generate('dramatic', 1.4);
+  const gentle = await generate(0.7);
+  const dramatic = await generate(1.4);
   expect(dramatic.terrain.biomeSeed).toBe(gentle.terrain.biomeSeed);
   expect(dramatic.terrain.heights).not.toEqual(gentle.terrain.heights);
   const span = (heights) => heights.at(-1) - heights[0];

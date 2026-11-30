@@ -50,6 +50,7 @@ describe('TerrainRebuildPerformance', () => {
         visibleLayers: null,
         geometry: {
           hasVolumes: false,
+          revision: 0,
           getStructures,
           constructionDetailsSignature: '[]',
         },

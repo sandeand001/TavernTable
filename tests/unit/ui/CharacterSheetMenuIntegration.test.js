@@ -2,7 +2,6 @@ import '../../../src/ui/UIController.js';
 import { applyTokenCommand } from '../../../src/core/game-manager/internals/tokenCommands.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { CompendiumCatalog } from '../../../src/entities/characters/CompendiumCatalog.js';
-import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 
 test('the real radial event opens and reuses the sheet window without applying a quick command', () => {
@@ -173,30 +172,4 @@ test('a rejected clip load cannot leave a success-shaped command marker', async 
     'Invalid character rig'
   );
   expect(token.quickCommand).toBeUndefined();
-});
-
-test('the catalog populates and binds all palette entries once, including drag payloads', () => {
-  const previous = window.gameManager;
-  const container = document.createElement('div');
-  container.id = 'creature-content';
-  document.body.appendChild(container);
-  const gameManager = { selectToken: jest.fn() };
-  window.gameManager = gameManager;
-  try {
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    document.dispatchEvent(new Event('DOMContentLoaded'));
-    expect(container.querySelectorAll('button')).toHaveLength(CHARACTER_DEFINITIONS.length);
-    const knight = container.querySelector('#token-knight');
-    knight.click();
-    expect(gameManager.selectToken).toHaveBeenCalledTimes(1);
-    expect(gameManager.selectToken).toHaveBeenCalledWith('knight');
-    const transfer = { setData: jest.fn() };
-    const drag = new Event('dragstart', { bubbles: true });
-    Object.defineProperty(drag, 'dataTransfer', { value: transfer });
-    container.querySelector('#token-mutant').dispatchEvent(drag);
-    expect(transfer.setData).toHaveBeenCalledWith('application/taverntable-token', 'mutant');
-  } finally {
-    container.remove();
-    window.gameManager = previous;
-  }
 });

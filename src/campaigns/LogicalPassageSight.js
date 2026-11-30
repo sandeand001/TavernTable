@@ -7,6 +7,7 @@ import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { physicalSightObstacles } from './CreatureVisibility.js';
 import { physicalSegmentSight } from './PhysicalMapQueries.js';
 import { interiorStairLayout } from './InteriorStairGeometry.js';
+import { createBoxCell, clipCell } from '../terrain/ConvexGeometry.js';
 
 const SIDES = {
   north: { axis: 'z', direction: -1 },
@@ -457,9 +458,19 @@ export function logicalPassageSight(
           transformSolid(solid, { origin: transformOrigin, basis })
         )
       );
+    // A projected room cannot cast shadows before the apertures that reveal it.
     const obstacles = mergeUnboundedSightObstacles([
       ...observerObstacles,
-      ...query.projectedObstacles.get(projectionKey),
+      ...query.projectedObstacles.get(projectionKey).flatMap((solid) => {
+        const planes = [...(solid.planes || []), ...clipPlanes];
+        let cell = createBoxCell(solid);
+        if (!cell) throw new Error('A projected sight blocker has invalid physical bounds');
+        for (const plane of planes) {
+          cell = clipCell(cell, plane);
+          if (!cell) return [];
+        }
+        return [{ ...solid, planes }];
+      }),
     ]);
     const visible = creatures.filter((creature) => {
       if (creature.mapId !== target.id) return false;
