@@ -2849,21 +2849,33 @@ tracked below; this is not a claim of production readiness.
       local-host smoke creates, renders and reopens a campaign with installed
       Chrome; CI retains failure traces. Expand scenarios incrementally rather
       than turning the full ten-client benchmark into a per-PR gate.
-- [ ] **Current integration publication and CI verification (in progress)** -
-      Commit/push the approved shared changes and completed obsolete-code audit
-      after its private baseline; exclude the paused NPC implementation and
-      all private keys, raw source packs and campaign data. CI had last run on
+- [x] **Reviewed integration checkpoint and CI result reporting** -
+      Committed/pushed the approved shared changes and completed obsolete-code
+      audit after its private baseline, excluding the paused NPC implementation,
+      private keys, raw source packs and campaign data. CI had last run on
       the November 23 pushed commit while newer work remained local. Added
       a final **CI result** job that rejects failed/cancelled/skipped prerequisite
-      jobs and explicitly reports keyless hosted coverage limits. Complete
-      the current PR's full CI before merging. Main currently has no enforced
-      branch rule; repository permission changes are separate from this job.
+      jobs and explicitly reports keyless hosted coverage limits. Current
+      checks and merge status are tracked in [integration PR #29](https://github.com/sandeand001/TavernTable/pull/29);
+      only its exact revision's full CI can authorize the merge.
       The first combined full-suite run also reproduced three integration gaps:
       Jest discovered Playwright-only specs; non-Hearthfold rebuilding read
       unused spatial context; and a cavern color fixture mixed feet with terrain
-      levels. Keep browser discovery in Playwright, avoid irrelevant opening
-      analysis, and verify cell-aligned physical color sampling. Revalidation
-      is in progress; do not merge on an older green run.
+      levels. Browser discovery now stays in Playwright, irrelevant opening
+      analysis is avoided, and the fixture verifies cell-aligned physical color
+      sampling. All 29 focused cases pass and actual discovery finds 335 Jest
+      suites with no Playwright specs. Do not merge on an older green run.
+      Hosted CI then exposed stale browser assumptions about wall-surround
+      bounds and the removed legacy asset picker, plus a cloud fixture pinned
+      to an archived SRD revision. The browser cases now verify the exact
+      five-foot room with its one-foot wall surround and retained encrypted
+      legacy-scene loading without restoring a retired picker. Cloud creation
+      must match the current manifest's core revision, not an archived literal.
+- [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
+      Main currently has no required-check rule. The integration publisher waits
+      for full CI manually; adding a permanent administrator-inclusive required
+      check is a separate repository-settings decision, not implied by the
+      workflow job alone.
 - [x] **Incremental type safety for shared contracts** - Started with `checkJs`
       and JSDoc or targeted TypeScript modules at persistence, protocol and
       command seams. Type scene, command, receipt and snapshot contracts first;

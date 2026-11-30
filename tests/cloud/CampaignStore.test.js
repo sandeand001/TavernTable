@@ -573,7 +573,7 @@ test(
         {
           id: 'srd-2014',
           ruleset: '2014',
-          version: '5.1-seed.1',
+          version: context.manifest.packs.find(({ id }) => id === 'srd-2014').version,
           enabled: true,
         },
       ]);

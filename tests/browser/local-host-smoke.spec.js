@@ -4860,8 +4860,6 @@ test('a planned five-foot room renders and survives campaign reopening', async (
   expect(rendered).toMatchObject({
     cols: 1,
     rows: 1,
-    width: 1,
-    depth: 1,
     grid: { cols: 1, rows: 1, plannedInterior: true },
     plan: {
       areas: [
@@ -4870,6 +4868,9 @@ test('a planned five-foot room renders and survives campaign reopening', async (
       ],
     },
   });
+  // The five-foot room remains one cell; its physical wall surround adds one foot per side.
+  expect(rendered.width).toBeCloseTo(7 / 5, 6);
+  expect(rendered.depth).toBeCloseTo(7 / 5, 6);
   await page.reload();
   const reopened = page.getByRole('dialog', { name: 'Choose your campaign' });
   await reopened
@@ -5050,7 +5051,7 @@ test('browser WebCrypto renders protected models for owner and player providers 
   expect(downloads).toHaveLength(3);
 });
 
-test('protected biome scenery is selected, rendered and reopened for host and player', async ({
+test('legacy protected biome scenery renders and reopens for host and player', async ({
   page,
   browser,
 }) => {
@@ -5172,9 +5173,21 @@ test('protected biome scenery is selected, rendered and reopened for host and pl
     await page.getByRole('button', { name: 'Generate', exact: true }).click();
     const review = page.getByRole('dialog', { name: 'Underground' });
     await review.locator('[name="variant"]').selectOption('cavern');
-    await expect(review.locator('[name="assetPack"]')).toHaveValue('pure-poly');
-    await submitBiomeReview(page, review.locator('button[type="submit"]'));
-    await expect(page.locator('#biome-generation-status')).toContainText('Generated Cavern');
+    await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
+    await expect(review.locator('button[type="submit"]')).toBeDisabled();
+    await expect(review.locator('[data-scenery-availability]')).toContainText(
+      'Hearthfold scenery unavailable'
+    );
+    await review.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(review).toBeHidden();
+    await page.evaluate(async () => {
+      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await replaceCampaignBiome(
+        window.gameManager,
+        { biomeKey: 'cavern', seed: 42, assetPack: 'pure-poly' },
+        { cols: 25, rows: 25 }
+      );
+    });
     const generated = await page.evaluate(async () => {
       const gm = window.gameManager;
       await gm.placeableMeshPool.whenSettled();
