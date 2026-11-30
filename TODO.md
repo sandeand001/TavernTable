@@ -2737,7 +2737,8 @@ tracked below; this is not a claim of production readiness.
       Baseline checkpoint: `checkpoint/obsolete-audit-baseline-20261130`
       (`4120c72`). The snapshot was created with a private Git index; the shared
       branch, HEAD and staging entries were verified unchanged. This is a
-      work-in-progress baseline, not a verified release.
+      work-in-progress baseline, not a verified release. Publish the individual
+      completed audit commits, never this checkpoint.
       The independent cleanup is committed on `chore/obsolete-code-audit-20261130`.
       Completion statuses below apply to that isolated branch, not already-integrated
       shared code. Detailed evidence is in the
