@@ -24,7 +24,7 @@ import { buildingForHeight } from './BuildingModel.js';
 import { createBuildingSnapPreview, withBuildingSnapContext } from './BuildingSnaps.js';
 import { normalizeCavernRecipe } from './generation/CavernInteriors.js';
 import { isAssetAllowedInBiome } from '../config/assets/BiomeAssetMatrix.js';
-import { PURE_POLY_GENERATION_BIOMES } from '../config/assets/PurePolyAssets.js';
+import { supportsBiomeSceneryPack } from '../config/assets/BiomeSceneryAssets.js';
 import { sameJsonValue } from '../utils/JsonValue.js';
 
 function validateDimensions(cols, rows) {
@@ -146,10 +146,7 @@ function validateGenerationRecipe(recipe) {
       (!Number.isInteger(values.dungeonRoomCount) ||
         values.dungeonRoomCount < DUNGEON_ROOM_COUNT.min ||
         values.dungeonRoomCount > DUNGEON_ROOM_COUNT.max)) ||
-    (values.assetPack !== undefined &&
-      (!['standard', 'pure-poly'].includes(values.assetPack) ||
-        (values.assetPack === 'pure-poly' &&
-          !PURE_POLY_GENERATION_BIOMES.includes(recipe.biomeKey))))
+    (values.assetPack !== undefined && !supportsBiomeSceneryPack(values.assetPack, recipe.biomeKey))
   )
     throw new TypeError('Saved generation recipe values are invalid');
   validateBiome(recipe.biomeKey);
@@ -647,11 +644,7 @@ export class TerrainEngine {
     if (options.structures !== undefined && typeof options.structures !== 'boolean')
       throw new TypeError('Structure generation must be enabled or disabled');
     if (options.densityMultiplier !== undefined) validateDensity(options.densityMultiplier);
-    if (
-      options.assetPack !== undefined &&
-      (!['standard', 'pure-poly'].includes(options.assetPack) ||
-        (options.assetPack === 'pure-poly' && !PURE_POLY_GENERATION_BIOMES.includes(biomeKey)))
-    )
+    if (options.assetPack !== undefined && !supportsBiomeSceneryPack(options.assetPack, biomeKey))
       throw new TypeError('The selected scenery source is unavailable for this biome');
     if (
       options.cavernExitCount !== undefined &&
@@ -697,6 +690,7 @@ export class TerrainEngine {
       dungeonRoomCount: options.dungeonRoomCount ?? DUNGEON_ROOM_COUNT.default,
       layoutFamily: options.layoutFamily ?? null,
       outerWards: options.outerWards ?? true,
+      assetPack: options.assetPack ?? 'standard',
       enabled:
         options.structures === undefined ? this._structureGenerationEnabled : options.structures,
     });

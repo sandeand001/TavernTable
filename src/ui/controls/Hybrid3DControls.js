@@ -37,7 +37,7 @@ function attach3DControls() {
   section.className = 'section';
   section.id = 'hybrid-3d-extended-section';
   section.innerHTML = `
-    <div class="section-title">3D Experimental Controls</div>
+    <div class="section-title">Camera Controls</div>
     <p class="small-text" data-camera-instructions>${
       window.gameManager?.playerInput
         ? 'Your view stays locked to the active character. Right-drag rotates and tilts; zoom out with the mouse wheel to see visible connected areas.'

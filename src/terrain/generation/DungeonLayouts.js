@@ -1,5 +1,9 @@
 import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
 import { DUNGEON_ROOM_COUNT } from '../../config/biome/BiomeConstants.js';
+import {
+  HEARTHFOLD_DUNGEON_TORCH,
+  HEARTHFOLD_DUNGEON_WALL,
+} from '../../config/assets/HearthfoldAssets.js';
 import { createStructure } from '../ConstructionBlueprints.js';
 import { createSeededRNG, hash32 } from '../../utils/SeededRNG.js';
 
@@ -261,6 +265,7 @@ export function createDungeonLayout({
   cols,
   rows,
   seed,
+  assetPack = 'standard',
   roomCount = DUNGEON_ROOM_COUNT.default,
   usedIds = [],
 }) {
@@ -361,7 +366,8 @@ export function createDungeonLayout({
           : {}),
         appearance: {
           ...getConstructionAppearance('dungeon', serial),
-          facadeModelKey: 'source-dungeon-wall',
+          facadeModelKey:
+            assetPack === 'hearthfold' ? HEARTHFOLD_DUNGEON_WALL : 'source-dungeon-wall',
         },
       })
     );
@@ -421,14 +427,15 @@ export function createDungeonLayout({
     if (boundary.axis === 'vertical') wall(name, position, start, position, end, boundary.opening);
     else wall(name, start, position, end, position, boundary.opening);
   }
+  const torchModel = assetPack === 'hearthfold' ? HEARTHFOLD_DUNGEON_TORCH : 'source-dungeon-torch';
   const placements = rooms.map((room) => ({
     generatedBiome: true,
     biomeKey: 'dungeon',
     biomeSeed: seed,
     type: 'plant',
-    variantKey: 'source-dungeon-torch',
-    modelKey: 'source-dungeon-torch',
-    placeableId: 'source-dungeon-torch',
+    variantKey: torchModel,
+    modelKey: torchModel,
+    placeableId: torchModel,
     gridX: room.x0 + 1,
     gridY: room.z0,
   }));

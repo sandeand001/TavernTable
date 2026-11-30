@@ -64,6 +64,84 @@ afterEach(() => {
   workspace?.close();
 });
 
+test('NPC duplication saves one independent numbered record per token and retains original placement and current HP', async () => {
+  await services.library.edit(characterId, {
+    name: 'Guard',
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+  });
+  const original = await placeSavedCharacter(gm, characterId, 3, 3);
+  const before = services.library.get(characterId);
+  const copied = await placeSavedCharacter(gm, characterId, 4, 3, { copy: true });
+  expect(copied.created).toBe(true);
+  expect(copied.token.characterSheetId).not.toBe(characterId);
+  expect(original.token).toMatchObject({ name: 'Guard 1', gridX: 3, gridY: 3 });
+  expect(copied.token.name).toBe('Guard 2');
+  expect(services.library.get(copied.token.characterSheetId).hp).toEqual(before.hp);
+  expect(services.library.layouts.snapshot(copied.token.characterSheetId).pages).toEqual(
+    services.library.layouts.snapshot(characterId).pages
+  );
+  const saved = await workspace.store.readCharacters(services.campaign.id);
+  const actors = JSON.parse(saved.scene).creatures.filter((token) => token.characterId);
+  expect(actors).toHaveLength(2);
+  expect(new Set(actors.map((token) => token.characterId)).size).toBe(2);
+  await services.library.adjustHitPoints(copied.token.characterSheetId, 'damage', 5);
+  expect(services.library.get(characterId).hp).toEqual(before.hp);
+});
+
+test('invalid or failed NPC copy placement does not create records, rename the original or consume a token ID', async () => {
+  await services.library.edit(characterId, {
+    name: 'Guard',
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+  });
+  await placeSavedCharacter(gm, characterId, 3, 3);
+  await autosave.flush();
+  const before = await workspace.store.readCharacters(services.campaign.id);
+  const counter = gm.tokenManager._nextTokenId;
+  await expect(placeSavedCharacter(gm, characterId, 3, 3, { copy: true })).rejects.toThrow(
+    'occupied'
+  );
+  const commit = jest
+    .spyOn(workspace.store, 'commitCharacters')
+    .mockRejectedValueOnce(new Error('Host copy save failed'));
+  try {
+    await expect(placeSavedCharacter(gm, characterId, 4, 3, { copy: true })).rejects.toThrow(
+      'Host copy save failed'
+    );
+  } finally {
+    commit.mockRestore();
+  }
+  const after = await workspace.store.readCharacters(services.campaign.id);
+  expect(after.records).toEqual(before.records);
+  expect(after.scene).toBe(before.scene);
+  expect(services.library.get(characterId).name).toBe('Guard');
+  expect(gm.tokenManager._nextTokenId).toBe(counter);
+});
+
+test('an acknowledged NPC copy remains saved when its local appearance fails', async () => {
+  await services.library.edit(characterId, {
+    name: 'Guard',
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+  });
+  await placeSavedCharacter(gm, characterId, 3, 3);
+  const restore = jest
+    .spyOn(gm.token3DAdapter, 'restoreStablePlacement')
+    .mockRejectedValueOnce(new Error('Copy renderer failed'));
+  try {
+    await expect(placeSavedCharacter(gm, characterId, 4, 3, { copy: true })).rejects.toThrow(
+      'saved'
+    );
+    const saved = await workspace.store.readCharacters(services.campaign.id);
+    expect(JSON.parse(saved.scene).creatures.filter((token) => token.characterId)).toHaveLength(2);
+    expect(services.library.list().map((record) => record.name)).toEqual(['Guard 1', 'Guard 2']);
+    expect(gm.campaignMapFailure).toBeTruthy();
+  } finally {
+    restore.mockRestore();
+  }
+});
+
 test('retrieving a saved character places its chosen appearance and links the same record without resetting resources', async () => {
   const before = services.library.get(characterId);
   const layouts = services.library.layouts.snapshot(characterId);
@@ -90,7 +168,11 @@ test('retrieving a saved character places its chosen appearance and links the sa
   const again = await placeSavedCharacter(gm, characterId, 4, 3);
   expect(again).toEqual({ token: placed.token, created: false });
   expect(gm.placedTokens).toHaveLength(2);
-  expect(placed.token.gridX).toBe(3);
+  expect(placed.token.gridX).toBe(4);
+  expect(services.library.get(characterId)).toEqual(before);
+  await expect(placeSavedCharacter(gm, characterId, 1, 1)).rejects.toThrow('occupied');
+  expect(placed.token.gridX).toBe(4);
+  expect(services.library.get(characterId)).toEqual(before);
 
   gm.tokenManager.removeToken(placed.token);
   await autosave.flush();
@@ -148,6 +230,25 @@ test('occupied cells and failed saves do not replace actors, consume IDs or crea
     expect(gm.campaignViewBusy).toBe(false);
   } finally {
     save.mockRestore();
+  }
+});
+
+test('a protected appearance must load before a saved character placement is committed', async () => {
+  const actors = [...gm.placedTokens];
+  const before = await workspace.store.readScene(services.campaign.id);
+  const prepare = jest
+    .spyOn(gm.token3DAdapter, 'prepareTokenAppearance')
+    .mockRejectedValue(new Error('Protected character access unavailable'));
+  try {
+    await expect(
+      placeSavedCharacter(gm, characterId, 3, 3, { appearance: 'quaternius-elf-female' })
+    ).rejects.toThrow('Protected character access unavailable');
+    expect(prepare).toHaveBeenCalledWith('quaternius-elf-female');
+    expect(gm.placedTokens).toEqual(actors);
+    expect((await workspace.store.readScene(services.campaign.id)).scene).toEqual(before.scene);
+    expect(gm.campaignViewBusy).toBe(false);
+  } finally {
+    prepare.mockRestore();
   }
 });
 
@@ -389,13 +490,13 @@ test('palette and remove selection cancel saved placement, and players cannot ar
 
 test('unsupported saved-model preferences remain rejected by existing edit/import validators without changing stored records', async () => {
   const before = await workspace.store.readCharacters(services.campaign.id);
-  await expect(services.library.edit(characterId, { tokenAppearance: 'knight' })).rejects.toThrow(
-    'Unknown or read-only character field'
-  );
+  await expect(
+    services.library.edit(characterId, { tokenAppearance: 'unsupported-model' })
+  ).rejects.toThrow('available token appearance');
   const backup = JSON.parse(services.library.export(characterId));
-  backup.character.tokenAppearance = 'knight';
+  backup.character.tokenAppearance = 'unsupported-model';
   await expect(services.library.import(JSON.stringify(backup))).rejects.toThrow(
-    'unsupported fields'
+    'available token appearance'
   );
   const after = await workspace.store.readCharacters(services.campaign.id);
   expect(after.records).toEqual(before.records);

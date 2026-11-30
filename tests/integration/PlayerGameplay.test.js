@@ -2806,6 +2806,105 @@ test('multiplayer regression: the DM receives the approved player route with the
   }
 }, 30000);
 
+test('multiplayer committed spells present once to the DM and visible players without private action data', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    gridSize: 12,
+    npcPosition: { gridX: 2, gridY: 1 },
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:mage-hand'],
+  });
+  const saved = await host.request('readCharacters', [campaignId]);
+  const otherCharacterId = JSON.parse(saved.body.result.scene).creatures.find(
+    ({ id }) => id === 'token-2'
+  ).characterId;
+  const invitation = await host.request('createInvite', [campaignId, { name: 'Observer' }]);
+  await host.request('assignCharacter', [
+    campaignId,
+    invitation.body.result.id,
+    otherCharacterId,
+    true,
+  ]);
+  const joined = await request(
+    host.url + '/api/session/join',
+    { invite: invitation.body.result.invite },
+    { 'Content-Type': 'application/json' }
+  );
+  const second = participant(
+    host.url,
+    joined.headers['set-cookie'][0].split(';')[0],
+    joined.body.csrf
+  );
+  const before = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  const observerBefore = await second.request('playerState', [
+    { observerTokenId: 'token-2', presentationVersion: 1 },
+  ]);
+  const actionId = before.body.result.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Mage Hand'
+  ).id;
+  const command = {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: before.body.result.sceneRevision,
+    charactersRevision: before.body.result.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: { actionId, targeting: { origin: { x: 7.5, y: 0, z: 12.5 } } },
+  };
+  const events = await campaignEvents(host);
+  try {
+    const notice = events.next('playerCommand');
+    const used = await player.request('playerCommand', [campaignId, command]);
+    expect(used.status).toBe(200);
+    expect(
+      validatePlayerCommandResult(used.body.result, {
+        cachedAssets: before.body.result.publicScene.assets,
+      })
+    ).toBe(used.body.result);
+    const forged = JSON.parse(JSON.stringify(used.body.result));
+    forged.receipt.visual = { actionId: 'action-cover', animationKey: 'actionCover' };
+    expect(() =>
+      validatePlayerCommandResult(forged, { cachedAssets: before.body.result.publicScene.assets })
+    ).toThrow(/invalid visual/);
+    const presentation = {
+      commandId: command.commandId,
+      tokenId: 'token-1',
+      kind: 'emote',
+      actionId: 'action-cast-quick',
+      animationKey: 'actionCastQuick',
+    };
+    expect((await notice).presentations).toContainEqual(expect.objectContaining(presentation));
+    const updated = await second.request('playerState', [
+      {
+        observerTokenId: 'token-2',
+        presentationVersion: 1,
+        sinceSceneRevision: observerBefore.body.result.sceneRevision,
+      },
+    ]);
+    expect(updated.status).toBe(200);
+    const visual = updated.body.result.publicScene.updates.find(
+      ({ commandId }) => commandId === command.commandId
+    );
+    expect(visual).toMatchObject(presentation);
+    expect(JSON.stringify(visual)).not.toContain(actionId);
+    const retried = await player.request('playerCommand', [campaignId, command]);
+    expect(retried.body.result.outcome).toBe('duplicate');
+    const refreshed = await second.request('playerState', [
+      {
+        observerTokenId: 'token-2',
+        presentationVersion: 1,
+        sinceSceneRevision: updated.body.result.sceneRevision,
+      },
+    ]);
+    expect(refreshed.body.result.publicScene.updates).toEqual([]);
+  } finally {
+    events.close();
+  }
+}, 30000);
+
 test('multiplayer regression: a DM route reaches a viewing player without private movement budgets or sheet data', async () => {
   const { campaignId, player } = await table();
   const before = await player.request('playerState', [
@@ -3695,6 +3794,83 @@ test.each(['2014', '2024'])(
   30000
 );
 
+test('assigned characters can be placed on valid floors in a DM-designated area without exposing private actors', async () => {
+  const { campaignId, characterId, playerId, player } = await table('2024', {
+    activeTurn: false,
+    placed: false,
+  });
+  const board = (await host.request('readCharacters', [campaignId])).body.result;
+  const records = board.records.map((row) => {
+    if (row.key !== `taverntable.character.v1.${characterId}`) return row;
+    return {
+      ...row,
+      value: JSON.stringify({ ...JSON.parse(row.value), tokenAppearance: 'knight' }),
+    };
+  });
+  expect(
+    (
+      await host.request('commitCharacters', [
+        campaignId,
+        {
+          ruleset: '2024',
+          revision: board.revision,
+          records,
+        },
+      ])
+    ).status
+  ).toBe(200);
+  const granted = await host.request('grantPlacement', [
+    campaignId,
+    playerId,
+    characterId,
+    { mapId: 'map-main', area: true },
+  ]);
+  expect(granted.status).toBe(200);
+  const grantId = granted.body.result.id;
+  const before = (
+    await player.request('playerState', [
+      {
+        observerTokenId: null,
+        placementGrantId: grantId,
+        presentationVersion: 1,
+      },
+    ])
+  ).body.result;
+  validatePlayerState(before);
+  expect(before.publicScene.actors).toEqual([]);
+  expect(before.scene).toBeNull();
+  const place = (appearance, target) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.sceneRevision,
+        charactersRevision: before.revision,
+        observerTokenId: null,
+        tokenId: null,
+        kind: 'place',
+        payload: { characterId, appearance, grantId, target },
+      },
+    ]);
+  expect((await place('knight', { mapId: 'unapproved', gridX: 3, gridY: 3 })).status).toBe(403);
+  expect((await place('mutant', { mapId: 'map-main', gridX: 3, gridY: 3 })).status).toBe(403);
+  expect((await place('knight', { mapId: 'map-main', gridX: -1, gridY: 3 })).status).toBe(422);
+  const placed = await place('knight', { mapId: 'map-main', gridX: 3, gridY: 3 });
+  expect(placed.status).toBe(200);
+  expect(placed.body.result.receipt).toMatchObject({
+    kind: 'place',
+    characterId,
+    placement: { mapId: 'map-main', gridX: 3, gridY: 3 },
+  });
+  const after = (
+    await player.request('playerState', [{ observerTokenId: placed.body.result.receipt.tokenId }])
+  ).body.result;
+  expect(after.records).toEqual(before.records);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.creatures.filter((actor) => actor.characterId === characterId)).toHaveLength(1);
+}, 30000);
+
 test('an actorless assigned character is placed only at an explicit DM grant using an explicit canonical model', async () => {
   const { campaignId, characterId, playerId, player } = await table('2024', {
     activeTurn: false,
@@ -3956,6 +4132,81 @@ test('an owned doorway traversal keeps canonical IDs and charges existing physic
   expect(after.body.result.view.id).toBe('inside');
   expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(5);
 }, 30000);
+
+test.each([
+  ['small', 4.5, 200],
+  ['medium', 4.5, 422],
+  ['medium', 7, 200],
+  ['large', 7, 422],
+])(
+  'player window traversal uses the owned %s creature size for a %s-foot opening',
+  async (size, top, expectedStatus) => {
+    const geometry = new TerrainGeometry({
+      widthFeet: 25,
+      depthFeet: 25,
+      getTerrainHeightFeet: () => 0,
+    });
+    geometry.addSolid({
+      id: 'window-wall',
+      bounds: { min: { x: 24, y: 0, z: 0 }, max: { x: 25, y: 10, z: 25 } },
+    });
+    geometry.carve({
+      id: 'window-cut',
+      bounds: { min: { x: 24, y: 2, z: 10 }, max: { x: 25, y: top, z: 15 } },
+    });
+    const { campaignId, player } = await table('2024', {
+      geometry: geometry.save(),
+      heroPosition: { gridX: 4, gridY: 2 },
+      sceneTransform: (scene, library) => {
+        scene.creatures[0].creatureSize = size;
+        const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+        world.addMap({
+          id: 'inside',
+          name: 'Inside',
+          originFeet: { x: 25, y: 0, z: 0 },
+          quarterTurns: 0,
+          base: 'ground',
+          grid: scene.grid,
+          terrain: { ...scene.terrain, geometry: { version: 1, volumes: [] } },
+        });
+        world.addConnection({
+          id: 'window',
+          name: 'Window',
+          kind: 'window',
+          outsideMapId: 'map-main',
+          ends: [
+            { mapId: 'map-main', positionFeet: { x: 22.5, y: 0, z: 12.5 } },
+            { mapId: 'inside', positionFeet: { x: 2.5, y: 0, z: 12.5 } },
+          ],
+          feature: { mapId: 'map-main', volumeIds: ['window-cut'] },
+          pathFeet: [],
+        });
+        return world.save();
+      },
+    });
+    const before = (await player.request('playerState', [{ observerTokenId: 'token-1' }])).body
+      .result;
+    expect(validatePlayerState(before)).toBe(before);
+    expect(before.publicScene.actors.find(({ id }) => id === 'token-1').creatureSize).toBe(size);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.sceneRevision,
+        charactersRevision: before.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'window' },
+      },
+    ]);
+    expect(moved.status).toBe(expectedStatus);
+    if (expectedStatus === 200) expect(moved.body.result.receipt.placement.mapId).toBe('inside');
+    else expect(moved.body.error).toMatch(/too small/i);
+  },
+  30000
+);
 
 test.each([
   [25, 42],
@@ -5546,6 +5797,40 @@ test('an explicit unplaced-character grant exposes render-only destination geome
   ]);
   expect(denied.status).toBe(403);
   expect(denied.body.result).toBeUndefined();
+}, 30000);
+
+test('a grounded grappled player still presents a committed attack', async () => {
+  const { campaignId, player } = await table('2024', {
+    conditions: ['grappled'],
+    gridSize: 25,
+    npcPosition: { gridX: 2, gridY: 1 },
+  });
+  let used;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const state = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    used = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.body.result.sceneRevision,
+        charactersRevision: state.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: 'attack:unarmed',
+          targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      },
+    ]);
+    expect(used.status).toBe(200);
+    if (!used.body.result.receipt.rerollRequired) break;
+  }
+  expect(used.body.result.receipt.visual).toEqual({
+    actionId: 'action-punch',
+    animationKey: 'actionPunch',
+  });
 }, 30000);
 
 test('a prone owned attacker uses canonical disadvantage with two physical dice while preserving prone and exact action cost', async () => {

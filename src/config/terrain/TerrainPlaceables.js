@@ -3,7 +3,7 @@
  * Each entry is id -> { label, imgPath, type }
  * type: 'path' (coexists with tokens) | 'structure' (exclusive)
  */
-import { PURE_POLY_ASSETS } from '../assets/PurePolyAssets.js';
+import { PROTECTED_SCENERY_PACKS } from '../assets/BiomeSceneryAssets.js';
 
 // ── Base Terrain Placeables ───────────────────────────────────
 const TERRAIN_PLACEABLES = {
@@ -1187,29 +1187,31 @@ Object.entries(TREE_PLACEABLES).forEach(([k, v]) => {
 Object.entries(SOURCE_PACK_REPRESENTATIVES).forEach(([k, v]) => {
   TERRAIN_PLACEABLES[k] = v;
 });
-for (const asset of PURE_POLY_ASSETS) {
-  const label = asset.id
-    .replace(/^pure-poly-/, '')
-    .split('-')
-    .map((part) => part[0].toUpperCase() + part.slice(1))
-    .join(' ');
-  TERRAIN_PLACEABLES[asset.id] = {
-    label:
-      asset.kind === 'light'
-        ? `${label} (visual light)`
-        : ['prop', 'ore', 'treasure'].includes(asset.kind)
-          ? `${label} (decorative)`
-          : label,
-    img: null,
-    modelKey: asset.id,
-    type: asset.kind === 'prop' ? 'structure' : 'plant',
-    scaleMode: 'contain',
-    baselineOffsetPx: 0,
-    protectedKeyId: 'pure-poly-v1',
-    ...(asset.kind === 'light' ? { lightSource: true } : {}),
-    ...(asset.kind === 'tree' ? { treeModel: true } : {}),
-  };
-}
+for (const [pack, { assets, keyId }] of Object.entries(PROTECTED_SCENERY_PACKS))
+  for (const asset of assets) {
+    const label = asset.id
+      .replace(new RegExp(`^${pack}-`), '')
+      .split('-')
+      .map((part) => part[0].toUpperCase() + part.slice(1))
+      .join(' ');
+    TERRAIN_PLACEABLES[asset.id] = {
+      label:
+        asset.kind === 'light'
+          ? `${label} (visual light)`
+          : ['prop', 'ore', 'treasure'].includes(asset.kind)
+            ? `${label} (decorative)`
+            : label,
+      img: null,
+      modelKey: asset.id,
+      type: asset.kind === 'prop' && !asset.generatedBiomes.length ? 'structure' : 'plant',
+      scaleMode: 'contain',
+      baselineOffsetPx: 0,
+      protectedKeyId: keyId,
+      ...(asset.generatedOnly ? { generatedOnly: true } : {}),
+      ...(asset.kind === 'light' ? { lightSource: true } : {}),
+      ...(asset.kind === 'tree' ? { treeModel: true } : {}),
+    };
+  }
 
 // (Former forest billboard experimental group removed; placeholder comments pruned.)
 

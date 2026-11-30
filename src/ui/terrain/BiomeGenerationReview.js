@@ -1,6 +1,7 @@
 import {
   getBiomeGenerationReviewDefaults,
   getBiomeGenerationFamily,
+  getBiomeGenerationVariant,
   isBiomeGenerationFieldAvailable,
   normalizeBiomeGenerationChoices,
 } from '../../config/biome/BiomeGenerationFamilies.js';
@@ -24,15 +25,16 @@ export function openBiomeGenerationReview({
   gridSize = { cols: GRID_CONFIG.DEFAULT_COLS, rows: GRID_CONFIG.DEFAULT_ROWS },
   cavernDefaults = { totalChambers: 1, outsideSides: [], outsideMode: 'separate' },
   structuresEnabled = true,
-  protectedAssetsAvailable = false,
-  protectedAssetsUnavailableReason = null,
+  hearthfoldAssetsAvailable = false,
+  hearthfoldAssetsUnavailableReason = null,
   interiorPlanningAvailable = false,
   addLocationAvailable = false,
 }) {
   const family = getBiomeGenerationFamily(biomeKey);
-  if (!family) throw new Error('Choose a supported biome family before generating');
+  if (!family || !getBiomeGenerationVariant(biomeKey))
+    throw new Error('Choose a supported biome family before generating');
   if (
-    typeof protectedAssetsAvailable !== 'boolean' ||
+    typeof hearthfoldAssetsAvailable !== 'boolean' ||
     typeof interiorPlanningAvailable !== 'boolean' ||
     typeof addLocationAvailable !== 'boolean' ||
     !gridSize ||
@@ -48,7 +50,11 @@ export function openBiomeGenerationReview({
 
   const previousFocus = document.activeElement;
   const defaults = getBiomeGenerationReviewDefaults(biomeKey, generationRecipe);
-  const fields = family.fields.filter((field) => field.id !== 'footprint');
+  const fields = family.fields.filter((field) => !['footprint', 'assetPack'].includes(field.id));
+  const scenerySource = (variant) =>
+    family.fields.find((field) => field.id === 'assetPack')?.variants.includes(variant)
+      ? 'hearthfold'
+      : 'standard';
   const root = document.createElement('div');
   root.className = 'biome-generation-review-backdrop';
   root.dataset.biomeGenerationReview = '';
@@ -58,9 +64,7 @@ export function openBiomeGenerationReview({
   root.innerHTML = `
     <section class="biome-generation-review">
       <header>
-        <p class="campaign-eyebrow">Generation review</p>
         <h2 id="biome-generation-review-title">${escapeHtml(family.label)}</h2>
-        <p>Review and adjust the map before generation. The selected variant becomes the biome saved with this map.</p>
       </header>
       <form>
         <div class="biome-generation-fields">
@@ -68,9 +72,9 @@ export function openBiomeGenerationReview({
             <span>Generate into</span>
             <select name="generationDestination" disabled>
               <option value="replace">Replace current map</option>
-              <option value="add">Add separate location</option>
+              <option value="add">Add map</option>
             </select>
-            <small>Adding keeps the current map, its creatures and its connections.</small>
+            <small>Existing maps are kept.</small>
           </label>
           <label class="biome-generation-field" data-field="locationName" hidden>
             <span>New location name</span>
@@ -82,7 +86,7 @@ export function openBiomeGenerationReview({
               <input type="checkbox" name="customFloorSizes" disabled>
               <span>Customize each floor size</span>
             </label>
-            <small data-floor-size-hint hidden>All floors share the same size unless customized.</small>
+            <small data-floor-size-hint hidden>Optional per-floor sizes.</small>
             <label data-shared-floor-size>
               <span>Grid width (squares)</span>
               <input type="number" name="gridCols" min="${GRID_CONFIG.MIN_COLS}" max="${GRID_CONFIG.MAX_COLS}" step="1" value="${gridSize.cols}" required>
@@ -105,34 +109,21 @@ export function openBiomeGenerationReview({
                         const value = optionValue(option);
                         return `<option value="${escapeHtml(value)}" ${
                           value === fallback ? 'selected' : ''
-                        } ${
-                          field.id === 'assetPack' &&
-                          value === 'pure-poly' &&
-                          !protectedAssetsAvailable
-                            ? 'disabled'
-                            : ''
                         }>${escapeHtml(option.label)}</option>`;
                       })
                       .join('')}
                   </select>
-                  <small>${escapeHtml(
-                    field.id === 'assetPack' && !protectedAssetsAvailable
-                      ? protectedAssetsUnavailableReason
-                        ? `Pure Poly scenery is unavailable: ${protectedAssetsUnavailableReason}. Choose built-in scenery or restore access.`
-                        : 'Pure Poly scenery is unavailable until protected-asset access is configured.'
-                      : field.description
-                  )}</small>
+                  <small>${field.id === 'dungeonRoomCount' ? escapeHtml(field.description) : ''}</small>
                 </label>`;
             })
             .join('')}
           <label class="biome-generation-field" data-field="interiorMode" hidden>
             <span>Room layout</span>
             <select name="interiorMode" disabled>
-              <option value="classic">Classic biome generator</option>
-              <option value="automatic">Generate connected rooms</option>
-              <option value="manual">Build rooms manually</option>
+              <option value="automatic">Automatic</option>
+              <option value="manual">Manual</option>
             </select>
-            <small>Interior preview replaces the active map and preserves other maps.</small>
+            <small></small>
           </label>
           <label class="biome-generation-field" data-field="interiorDensity" hidden>
             <span>Interior dressing density</span>
@@ -141,7 +132,6 @@ export function openBiomeGenerationReview({
               <option value="balanced" selected>Moderate</option>
               <option value="dense">Dense</option>
             </select>
-            <small>Controls generated torches in constructed rooms. Doorways and floor connections stay clear.</small>
           </label>
           <div class="biome-generation-field" data-interior-floors hidden>
             <label>
@@ -151,7 +141,7 @@ export function openBiomeGenerationReview({
             <div data-interior-room-counts></div>
           </div>
           <label class="biome-generation-field" data-field="interiorConnector" hidden>
-            <span>Automatic floor connector</span>
+            <span>Floor connection</span>
             <select name="interiorConnector" disabled>
               <option value="stairs">Stairs</option>
               <option value="spiral-stairs">Spiral stairs</option>
@@ -160,14 +150,14 @@ export function openBiomeGenerationReview({
               <option value="ramp">Ramp</option>
               <option value="trap-door">Trap door</option>
             </select>
-            <small>Stairs and ramps require enough clear room on both floors.</small>
+            <small>Requires clear space on both floors.</small>
           </label>
           <div class="biome-generation-field" data-field="cavernNetwork" hidden>
             <label>
                 <span>Total chambers</span>
                 <input type="number" name="totalChambers" min="1" max="128" step="1" value="${cavernDefaults.totalChambers}" required>
             </label>
-            <small>Includes this map. Additional chambers start as separate blank grids.</small>
+            <small>Includes the current chamber.</small>
             <fieldset>
                 <legend>Entrances leading outside</legend>
                 ${['north', 'east', 'south', 'west']
@@ -189,10 +179,10 @@ export function openBiomeGenerationReview({
                   <option value="shared" ${cavernDefaults.outsideMode === 'shared' ? 'selected' : ''}>One shared outside map</option>
                 </select>
             </label>
-            <small>Unselected entrances remain available for other chambers or later connections.</small>
           </div>
         </div>
         <output class="biome-generation-summary" aria-live="polite"></output>
+        <output data-scenery-availability role="status"></output>
         <footer>
           <button type="button" data-cancel>Cancel</button>
           <button type="submit" class="primary-button">Generate ${escapeHtml(
@@ -222,21 +212,10 @@ export function openBiomeGenerationReview({
   const floorValues = new Map();
   const floorSizes = new Map();
   let roomCountEdited = false;
-  let reliefEdited = false;
-  let assetPackEdited = false;
   let connectorEdited = false;
   const updateAvailableFields = () => {
     const variant = form.elements.namedItem('variant')?.value;
-    const packSelect = form.elements.namedItem('assetPack');
-    if (packSelect && !assetPackEdited) {
-      const saved = generationRecipe?.version === 1 && generationRecipe.biomeKey === variant;
-      packSelect.value = saved
-        ? getBiomeGenerationReviewDefaults(variant, generationRecipe).assetPack
-        : protectedAssetsAvailable
-          ? 'pure-poly'
-          : 'standard';
-    }
-    const assetPack = form.elements.namedItem('assetPack')?.value || 'standard';
+    const assetPack = scenerySource(variant);
     for (const field of fields) {
       const select = form.elements.namedItem(field.id);
       const available =
@@ -245,11 +224,7 @@ export function openBiomeGenerationReview({
       select.disabled = !available;
       select.closest('[data-field]')?.toggleAttribute('hidden', !available);
     }
-    packSelect?.setCustomValidity(
-      !packSelect.disabled && packSelect.value === 'pure-poly' && !protectedAssetsAvailable
-        ? 'Protected scenery is unavailable. Configure access or choose built-in scenery.'
-        : ''
-    );
+    const sceneryUnavailable = assetPack === 'hearthfold' && !hearthfoldAssetsAvailable;
     const roomCount = form.elements.namedItem('dungeonRoomCount');
     const planningAvailable =
       interiorPlanningAvailable &&
@@ -257,11 +232,24 @@ export function openBiomeGenerationReview({
       (structuresEnabled || CAVERN_BIOME_KEYS.includes(variant));
     interiorMode.disabled = !planningAvailable;
     interiorMode.closest('[data-field]').hidden = !planningAvailable;
-    interiorMode.closest('[data-field]').querySelector('small').textContent =
-      CAVERN_BIOME_KEYS.includes(variant)
-        ? 'Interior preview replaces the active unlinked map with separate natural chambers; linked areas and active area effects are not supported. Open passages show visible terrain and creature markers; scenery appears on entry. New floor connectors have physical openings; stairs and ramps require clear space on both floors.'
-        : 'Interior preview replaces the active unlinked map with separate rooms and simple torch dressing, not exterior structures; linked areas and active area effects are not supported. Open passages show visible terrain and creature markers; scenery appears on entry. New floor connectors have physical openings; stairs and ramps require clear space on both floors.';
-    const planning = planningAvailable && interiorMode.value !== 'classic';
+    const building =
+      PLANNED_INTERIOR_BIOMES.includes(variant) &&
+      !CAVERN_BIOME_KEYS.includes(variant) &&
+      variant !== 'dungeon';
+    interiorMode.querySelector('[value="automatic"]').disabled = building;
+    if (building || !['automatic', 'manual'].includes(interiorMode.value))
+      interiorMode.value = building ? 'manual' : 'automatic';
+    interiorMode.closest('[data-field]').querySelector('small').textContent = building
+      ? 'Automatic building layouts are not ready.'
+      : '';
+    form.querySelector('button[type="submit"]').disabled =
+      sceneryUnavailable || (building && structuresEnabled && !planningAvailable);
+    root.querySelector('[data-scenery-availability]').textContent = sceneryUnavailable
+      ? `Hearthfold scenery unavailable${hearthfoldAssetsUnavailableReason ? `: ${hearthfoldAssetsUnavailableReason}` : '.'}`
+      : building && structuresEnabled && !planningAvailable
+        ? 'Building layouts are unavailable.'
+        : '';
+    const planning = planningAvailable;
     const destinationAvailable = addLocationAvailable && !planning;
     generationDestination.disabled = !destinationAvailable;
     generationDestination.closest('[data-field]').hidden = !destinationAvailable;
@@ -289,7 +277,7 @@ export function openBiomeGenerationReview({
         'layout',
         'outskirts',
         'entrances',
-        ...(!CAVERN_BIOME_KEYS.includes(variant) ? ['density', 'assetPack'] : []),
+        ...(!CAVERN_BIOME_KEYS.includes(variant) ? ['density'] : []),
       ]) {
         const select = form.elements.namedItem(name);
         if (!select) continue;
@@ -441,27 +429,7 @@ export function openBiomeGenerationReview({
   const selectedSummary = () => {
     const data = new FormData(form);
     const values = Object.fromEntries(data);
-    const assetPack = form.elements.namedItem('assetPack')?.value || 'standard';
-    const choices = fields
-      .filter(
-        (field) =>
-          isBiomeGenerationFieldAvailable(field, values.variant, assetPack) &&
-          !form.elements.namedItem(field.id)?.disabled
-      )
-      .map((field) => {
-        const value = field.id === 'assetPack' ? assetPack : values[field.id];
-        const option = field.options.find((entry) => optionValue(entry) === value);
-        return `${field.label}: ${option?.label ?? value}`;
-      })
-      .join(' · ');
-    const network =
-      CAVERN_BIOME_KEYS.includes(values.variant) && values.totalChambers !== undefined
-        ? ` · Chambers: ${values.totalChambers} · Outside: ${data.getAll('outsideSide').join(', ') || 'none'}`
-        : '';
-    const interior =
-      values.interiorMode && values.interiorMode !== 'classic'
-        ? ` · ${values.interiorMode === 'manual' ? 'Manual layout' : 'Connected rooms'} · Floors: ${values.interiorFloorCount}${values.interiorConnector ? ` · Connector: ${values.interiorConnector}` : ''}${values.interiorDensity ? ` · Interior dressing: ${values.interiorDensity}` : ''}`
-        : '';
+    const interior = !interiorMode.disabled;
     const sizes =
       !customFloorSizes.disabled && customFloorSizes.checked
         ? [...customSizes.children]
@@ -473,7 +441,7 @@ export function openBiomeGenerationReview({
         : `${sharedCols.value} × ${sharedRows.value}`;
     const sizeLabel =
       interiorMode.disabled || interiorMode.value === 'classic' ? 'Grid' : 'Floor size';
-    return `${sizeLabel}: ${sizes} · ${choices}${network}${interior}`;
+    return `${sizeLabel}: ${sizes}${interior ? ` · ${values.interiorMode === 'manual' ? 'Manual' : 'Automatic'} · Floors: ${values.interiorFloorCount}` : ''}`;
   };
   const updateSummary = () => {
     updateAvailableFields();
@@ -512,8 +480,6 @@ export function openBiomeGenerationReview({
       form.elements.namedItem('outsideMode').value = next.outsideMode;
     }
     if (event.target.name === 'dungeonRoomCount') roomCountEdited = true;
-    if (event.target.name === 'relief') reliefEdited = true;
-    if (event.target.name === 'assetPack') assetPackEdited = true;
     if (event.target.name === 'interiorConnector') connectorEdited = true;
     updateSummary();
   };
@@ -522,17 +488,10 @@ export function openBiomeGenerationReview({
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     if (!form.checkValidity()) return;
+    if (form.querySelector('button[type="submit"]').disabled) return;
     const values = Object.fromEntries(new FormData(form));
+    if (scenerySource(values.variant) === 'hearthfold') values.assetPack = 'hearthfold';
     const options = normalizeBiomeGenerationChoices(family.key, values, generationRecipe);
-    if (
-      biomeKey === 'saltFlats' &&
-      options.biomeKey === 'saltFlats' &&
-      generationRecipe?.version === 1 &&
-      generationRecipe.biomeKey === 'saltFlats' &&
-      generationRecipe.values?.relief !== undefined &&
-      !reliefEdited
-    )
-      options.relief = generationRecipe.values.relief;
     delete options.canvasScale;
     if (options.biomeKey === 'dungeon' && !structuresEnabled) delete options.dungeonRoomCount;
     if (
@@ -575,7 +534,6 @@ export function openBiomeGenerationReview({
           balanced: 1,
           dense: 1.65,
         }[values.interiorDensity];
-        delete options.assetPack;
       }
     }
     if (CAVERN_BIOME_KEYS.includes(options.biomeKey) && !options.interiorPlanning) {

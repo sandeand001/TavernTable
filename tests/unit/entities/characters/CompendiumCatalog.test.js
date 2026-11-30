@@ -1,5 +1,20 @@
 import snapshot from '../../../../assets/data/srd2014.json';
 import { CompendiumCatalog } from '../../../../src/entities/characters/CompendiumCatalog.js';
+import pinned from '../../../../assets/data/resources/srd-2014-5.1-seed.2.json';
+
+test('existing pinned compendiums hide structural columns but preserve class progression and real features', () => {
+  const catalog = new CompendiumCatalog({ ...pinned, version: 1 });
+  expect(catalog.search('').filter((entry) => /^\d+(st|nd|rd|th)$/.test(entry.name))).toHaveLength(
+    0
+  );
+  const bard = catalog.get('reference:srd-2014:class:srd_bard');
+  expect(bard.description.join('\n')).toContain('1st-level spell slots');
+  expect(bard.description.join('\n')).toContain('Level 1: 2');
+  expect(bard.description.join('\n')).not.toContain('[Column data]');
+  expect(catalog.search('bard inspiration').length).toBeGreaterThan(0);
+  expect(catalog.classes).toEqual(pinned.classes);
+  expect(pinned.entries.some((entry) => entry.name === '1st')).toBe(true);
+});
 
 test('the offline 2014 catalog finds a complete spell without a network service', () => {
   const catalog = new CompendiumCatalog({ ...snapshot, ruleset: '2014' });

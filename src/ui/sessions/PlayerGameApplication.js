@@ -14,6 +14,7 @@ import { isCloudWorldCommandReceipt } from '../../campaigns/CloudProtocol.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
+import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 
 const samePresentedPlacement = (left, right) =>
   samePlacement(left, right) &&
@@ -122,7 +123,18 @@ export default class PlayerGameApplication {
       onRetry: () => void this.recoverPendingCommand().catch((error) => this.fail(error)),
       onDice: (sides, count) => this.input.rollDice(sides, count),
       onArrival: (id) => this.chooseArrivalGrant(id),
-      onPlace: (id, appearance, grantId) => this.commands.place(id, { appearance, grantId }),
+      onPlace: async (id, appearance, grantId) => {
+        const definition = getCharacterDefinition(appearance);
+        if (definition?.model.protectedKeyId) {
+          if (!gameManager.token3DAdapter?.prepareTokenAppearance)
+            throw new Error('Protected character model loading is unavailable');
+          await gameManager.token3DAdapter.prepareTokenAppearance(definition.id);
+        }
+        const grant = this.state.placementGrants?.find((entry) => entry.id === grantId);
+        if (grant?.area) return this.input.selectCharacterPlacement(id, appearance, grantId);
+        this.selectionVersion++;
+        return this.commands.place(id, { appearance, grantId });
+      },
       onRetrieve: (id) => this.commands.send('remove', id, {}),
       onDoor: (id, open) => this.changeDoor(id, open),
       onPassage: (id, point) => this.traversalPopup?.open(id, point),
@@ -158,6 +170,8 @@ export default class PlayerGameApplication {
 
   async start(state = this.state) {
     await this.showState(state);
+    if (state.observerTokenId === null && state.placementGrants?.length)
+      await this.chooseArrivalGrant(state.placementGrants[0].id);
     this.unsubscribe = this.connection.subscribe((event) => {
       if (event.type === 'command-accepted') {
         const acknowledgement = { ...event };
@@ -716,7 +730,9 @@ export default class PlayerGameApplication {
     while (this.refreshQueued && !this.destroyed && !this.accessEnded) {
       this.refreshQueued = false;
       const version = this.selectionVersion;
-      if (!this.commands.submitting) await this.commands.idle;
+      const placing =
+        this.commands.submitting && this.commands.lastRequest?.command.kind === 'place';
+      if (!this.commands.submitting || placing) await this.commands.idle;
       await this.sheets.library.flush();
       if (this.destroyed || this.accessEnded)
         return { applied: false, reason: 'application-closed' };
@@ -771,6 +787,24 @@ export default class PlayerGameApplication {
       } catch (error) {
         if (version !== this.selectionVersion)
           return { applied: false, reason: 'superseded-selection' };
+        if (error.code === 'character-already-placed' && this.placementGrantId && recovery < 2) {
+          this.placementGrantId = null;
+          this.observerId = null;
+          this.mapId = null;
+          recovery++;
+          options = {};
+          await this._clearWorldPresentation();
+          continue;
+        }
+        if (error.code === 'character-already-placed' && this.placementGrantId && recovery < 2) {
+          this.placementGrantId = null;
+          this.observerId = null;
+          this.mapId = null;
+          recovery++;
+          options = {};
+          await this._clearWorldPresentation();
+          continue;
+        }
         if (error.status !== 403 || recovery >= 2) throw error;
         await this._clearWorldPresentation();
         recovery++;

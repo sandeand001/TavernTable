@@ -6,6 +6,10 @@
 import { TERRAIN_PLACEABLES } from './TerrainPlaceables.js';
 import { BLOOD_MARSH_MIN_PLANT_LEVEL } from '../biome/BiomeConstants.js';
 import { PURE_POLY_ASSETS } from '../assets/PurePolyAssets.js';
+import {
+  HEARTHFOLD_BIOME_WEIGHTS,
+  HEARTHFOLD_GENERATION_BIOMES,
+} from '../assets/HearthfoldAssets.js';
 import { isSpectralPlaceable } from '../../terrain/flora/floraHelpers.js';
 
 const ALL_PLANTS = Object.keys(TERRAIN_PLACEABLES).filter((k) => {
@@ -140,9 +144,9 @@ const BIOME_FLORA_PROFILES = [
     elevationFilter: (c, h) => Number.isFinite(h) && h >= 0,
     weights: pickIds(/birch|oval/),
   },
-  { re: /(sandDunes|saltFlats|desertHot|desertCold)/i, density: 0, spacing: 0 },
+  { re: /(sandDunes|desertHot|desertCold)/i, density: 0, spacing: 0 },
   { re: /^dungeon$/i, density: 0, spacing: 0 },
-  { re: /(glacier|frozenLake|packIce|ocean|coralReef)/i, density: 0, spacing: 0 },
+  { re: /(glacier|frozenLake|ocean)/i, density: 0, spacing: 0 },
   { re: /(crystalFields|obsidianPlain)/i, density: 0, spacing: 0 },
   {
     re: /(crystalSpires)/i,
@@ -194,13 +198,6 @@ const BIOME_FLORA_PROFILES = [
     spacing: 4,
     elevationFilter: (c, h) => Number.isFinite(h) && h >= 0,
     weights: pickIds(/bare|yellow|small/),
-  },
-  {
-    re: /geyserBasin/i,
-    density: 0.03,
-    spacing: 3,
-    elevationFilter: (c, h) => Number.isFinite(h) && h >= 0,
-    weights: pickIds(/bare|small|columnar/),
   },
   {
     re: /screeSlope/i,
@@ -321,7 +318,7 @@ const BIOME_FLORA_PROFILES = [
       'plant-tropical-fern-c': 3.8,
     }),
   },
-  // Dead / petrified refinements; Shadowfell has its own profile below.
+  // Shadowfell has its own profile below.
   {
     re: /(deadForest)/i,
     density: 0.18,
@@ -335,25 +332,6 @@ const BIOME_FLORA_PROFILES = [
       'tree-green-conifer': 0.4,
       'tree-green-small': 0.35,
     }),
-  },
-  {
-    re: /(petrifiedForest)/i,
-    density: 0.07,
-    spacing: 2,
-    elevationFilter: (c, h) => Number.isFinite(h) && h >= 0,
-    weights: makeWeights({
-      'tree-dead-a': 3,
-      'tree-dead-b': 2.5,
-      'tree-dead-c': 2,
-      'tree-dead-d': 2.5,
-    }),
-  },
-  {
-    re: /(bambooThicket)/i,
-    // Tone down extreme bamboo density.
-    density: 0.3,
-    spacing: 1,
-    weights: pickIds(/tall|columnar|small/),
   },
   {
     re: /(mysticGrove|feywildBloom)/i,
@@ -783,13 +761,46 @@ const PURE_POLY_PROFILES = Object.fromEntries(
   ])
 );
 
+const finiteHeight = (_context, height) => Number.isFinite(height);
+const dryHeight = (_context, height) => Number.isFinite(height) && height >= 0;
+const HEARTHFOLD_PROFILE_OVERRIDES = {
+  desertHot: { density: 0.025, spacing: 4, elevationFilter: dryHeight },
+  desertCold: { density: 0.02, spacing: 4, elevationFilter: dryHeight },
+  sandDunes: { density: 0.012, spacing: 5, elevationFilter: dryHeight },
+  glacier: { density: 0.012, spacing: 5, elevationFilter: finiteHeight },
+  ocean: {
+    density: 0.006,
+    spacing: 6,
+    elevationFilter: (_context, height) => Number.isFinite(height) && height < 0,
+  },
+  obsidianPlain: { density: 0.02, spacing: 4, elevationFilter: finiteHeight },
+  crystalFields: { density: 0.07, spacing: 2, elevationFilter: finiteHeight },
+  dungeon: { density: 0.012, spacing: 4, elevationFilter: dryHeight },
+};
+
+const HEARTHFOLD_PROFILES = Object.fromEntries(
+  HEARTHFOLD_GENERATION_BIOMES.map((biomeKey) => [
+    biomeKey,
+    {
+      ...baseProfile(biomeKey),
+      ...HEARTHFOLD_PROFILE_OVERRIDES[biomeKey],
+      weights: makeWeights(HEARTHFOLD_BIOME_WEIGHTS[biomeKey]),
+    },
+  ])
+);
+
 export function getBiomeFloraProfile(biomeKey, assetPack = 'standard') {
-  if (!['standard', 'pure-poly'].includes(assetPack))
+  if (!['standard', 'pure-poly', 'hearthfold'].includes(assetPack))
     throw new Error('Choose a valid biome scenery source');
   if (assetPack === 'pure-poly') {
     if (!Object.hasOwn(PURE_POLY_PROFILES, biomeKey))
       throw new Error(`Pure Poly scenery is not available for ${biomeKey}`);
     return PURE_POLY_PROFILES[biomeKey];
+  }
+  if (assetPack === 'hearthfold') {
+    if (!Object.hasOwn(HEARTHFOLD_PROFILES, biomeKey))
+      throw new Error(`Hearthfold scenery is not available for ${biomeKey}`);
+    return HEARTHFOLD_PROFILES[biomeKey];
   }
   return biomeKey ? baseProfile(biomeKey) : DEFAULT_PROFILE;
 }

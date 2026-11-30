@@ -14,6 +14,8 @@ import {
 } from '../terrain/generation/CavernInteriors.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { getConstructionAppearance } from '../config/biome/ConstructionPalettes.js';
+import { PROTECTED_SCENERY_PACKS } from '../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_DUNGEON_TORCH } from '../config/assets/HearthfoldAssets.js';
 import { planBiomePopulation } from '../terrain/flora/BiomePopulation.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../terrain/SurfaceNavigation.js';
@@ -529,7 +531,7 @@ export function planInteriorAreaScenery(
     !Number.isFinite(densityMultiplier) ||
     densityMultiplier < 0 ||
     densityMultiplier > 100 ||
-    !['standard', 'pure-poly'].includes(assetPack)
+    !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack)
   )
     throw new Error('Choose a valid planned interior scenery configuration');
   const shaped = terrain.geometry.volumes.some((volume) => volume.id.endsWith(':shape:wall'));
@@ -569,7 +571,8 @@ export function planInteriorAreaScenery(
     }
   }
   if (PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(biomeKey)) {
-    if (assetPack !== 'standard') throw new Error('Choose built-in constructed interior scenery');
+    if (!['standard', 'hearthfold'].includes(assetPack))
+      throw new Error('Choose built-in constructed interior scenery');
     validateInteriorLayout(plan);
     const area = plan.areas.find(({ id }) => id === areaId);
     if (!area || area.widthFeet !== cols * 5 || area.depthFeet !== rows * 5)
@@ -637,6 +640,8 @@ export function planInteriorAreaScenery(
       const other = Math.floor(random() * (index + 1));
       [candidates[index], candidates[other]] = [candidates[other], candidates[index]];
     }
+    const torchModel =
+      assetPack === 'hearthfold' ? HEARTHFOLD_DUNGEON_TORCH : 'source-dungeon-torch';
     return candidates
       .slice(0, Math.ceil((candidates.length * densityMultiplier) / 12))
       .map((cell) => ({
@@ -644,9 +649,9 @@ export function planInteriorAreaScenery(
         biomeKey,
         biomeSeed: seed,
         type: 'plant',
-        variantKey: 'source-dungeon-torch',
-        modelKey: 'source-dungeon-torch',
-        placeableId: 'source-dungeon-torch',
+        variantKey: torchModel,
+        modelKey: torchModel,
+        placeableId: torchModel,
         ...cell,
       }));
   }

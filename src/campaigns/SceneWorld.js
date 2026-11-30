@@ -10,7 +10,7 @@ import { readPlaceablePlacements, captureCameraView } from '../scene/SceneSnapsh
 import { snapshotCombat } from '../entities/characters/combat/persistence.js';
 import { validateScene } from './CampaignScene.js';
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
-import { prepareConnectionTravel } from './CampaignTravel.js';
+import { isPlayerCampaignView, prepareConnectionTravel } from './CampaignTravel.js';
 import { reconcileBuildingScene } from './BuildingAssembly.js';
 import ActionRequestQueue from './ActionRequestQueue.js';
 import { GameErrors } from '../utils/error/ErrorHandler.js';
@@ -130,7 +130,10 @@ export function captureReadyCampaignScene(
           : token.name),
       nameMode: character ? 'character' : automaticName ? 'automatic' : 'custom',
       characterId,
-      allegiance: token.allegiance || 'neutral',
+      allegiance:
+        character?.characterKind === 'npc'
+          ? (character.disposition ?? 'neutral')
+          : token.allegiance || 'neutral',
       creatureType: token.creatureType || 'humanoid',
       creatureSize: token.creatureSize || 'medium',
       movement: {
@@ -936,6 +939,61 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     notifyCampaignViewState(gm);
     gm.token3DAdapter.refreshMovementRange();
   }
+}
+
+async function updateStandaloneView(gm, update) {
+  return queueCampaignOperation(gm, 'view', async () => {
+    const selected = gm.token3DAdapter.getSelectedToken();
+    const camera = gm.threeSceneManager.snapshotView();
+    gm.campaignViewBusy = true;
+    try {
+      notifyCampaignViewState(gm);
+      await gm.sceneAutosave?.flush({ waitForScene: false });
+      await update();
+      gm.sceneAutosave?.changed('map view');
+      await gm.sceneAutosave?.flush({ waitForScene: false });
+    } catch (error) {
+      try {
+        gm.threeSceneManager.restoreView(camera);
+        await gm.token3DAdapter.setSelectedToken(selected);
+      } catch (restoreError) {
+        gm.campaignMapFailure = new AggregateError(
+          [error, restoreError],
+          'The map view could not be restored. Reload the campaign.'
+        );
+        throw gm.campaignMapFailure;
+      }
+      throw error;
+    } finally {
+      gm.campaignViewBusy = false;
+      notifyCampaignViewState(gm);
+    }
+  });
+}
+
+export async function clearCampaignFocus(gm) {
+  if (isPlayerCampaignView(gm)) throw new Error('Only the DM can switch to free map navigation');
+  if (gm.campaignWorld) return changeCampaignView(gm, { focusTokenId: null });
+  return updateStandaloneView(gm, () => gm.token3DAdapter.setSelectedToken(null));
+}
+
+export async function centerSelectedCampaignCreature(gm) {
+  if (isPlayerCampaignView(gm)) throw new Error('Only the DM can use this map-view control');
+  const selected = gm.token3DAdapter.getSelectedToken();
+  if (!selected || !gm.placedTokens.includes(selected))
+    throw new Error('Select a placed creature before centering the camera');
+  if (gm.campaignWorld) return changeCampaignView(gm, { focusTokenId: selected.id });
+  return updateStandaloneView(gm, () => {
+    if (gm.token3DAdapter.getSelectedToken() !== selected)
+      throw new Error('The selected creature changed before the camera could center');
+    const world = gm.token3DAdapter._resolveTokenWorldPosition?.(selected) || selected.world;
+    if (!world || ![world.x, world.y, world.z].every(Number.isFinite))
+      throw new Error('Camera centering requires a valid creature position');
+    gm.threeSceneManager.restoreView({
+      ...gm.threeSceneManager.snapshotView(),
+      target: { ...world },
+    });
+  });
 }
 
 export async function changeCampaignView(

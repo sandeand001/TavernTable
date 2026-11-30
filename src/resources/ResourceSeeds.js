@@ -34,13 +34,15 @@ export default class ResourceSeeds {
     if (
       manifest?.version !== 1 ||
       !Array.isArray(manifest.packs) ||
-      new Set(manifest.packs.map(reference)).size !== manifest.packs.length
+      (manifest.historicalPacks !== undefined && !Array.isArray(manifest.historicalPacks)) ||
+      new Set([...manifest.packs, ...(manifest.historicalPacks || [])].map(reference)).size !==
+        manifest.packs.length + (manifest.historicalPacks?.length || 0)
     ) {
       throw new Error('The bundled resource manifest is invalid');
     }
     this.manifest = manifest;
     this.sources = new Map(
-      manifest.packs.map((source) => {
+      [...manifest.packs, ...(manifest.historicalPacks || [])].map((source) => {
         edition(source.ruleset);
         if (
           !source.id ||

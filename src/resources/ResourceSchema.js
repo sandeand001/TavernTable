@@ -13,7 +13,14 @@ export const RESOURCE_KINDS = Object.freeze([
   'property',
 ]);
 
-const ABILITIES = ['strength', 'dexterity', 'constitution', 'intelligence', 'wisdom', 'charisma'];
+export const ABILITIES = [
+  'strength',
+  'dexterity',
+  'constitution',
+  'intelligence',
+  'wisdom',
+  'charisma',
+];
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const strings = (value) => Array.isArray(value) && value.every((text) => typeof text === 'string');
 const text = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -27,6 +34,12 @@ const table = (value, maximum) =>
     ([level, formula]) =>
       /^\d+$/.test(level) && integer(Number(level), 1, maximum) && notation(formula)
   );
+const statBlock = (value, depth = 0) =>
+  depth <= 4 &&
+  record(value) &&
+  record(value.fields) &&
+  Array.isArray(value.children) &&
+  value.children.every((child) => text(child.collection) && statBlock(child, depth + 1));
 
 export function validateResourceEntry(entry, ruleset) {
   if (
@@ -40,7 +53,9 @@ export function validateResourceEntry(entry, ruleset) {
   ) {
     throw new Error('The resource pack contains an invalid entry or ruleset');
   }
-  if (entry.kind === 'spell') {
+  if (entry.kind === 'monster' && entry.statBlock !== undefined && !statBlock(entry.statBlock)) {
+    throw new Error(`Invalid NPC statblock: ${entry.id}`);
+  } else if (entry.kind === 'spell') {
     if (
       !integer(entry.level, 0, 9) ||
       !text(entry.castingTime) ||

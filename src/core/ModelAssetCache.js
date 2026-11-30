@@ -1,7 +1,7 @@
 // ── Imports & Logging Helpers ───────────────────────────────────
 import logger, { LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { loadProtectedAsset } from './ProtectedAsset.js';
-import { PURE_POLY_ASSETS } from '../config/assets/PurePolyAssets.js';
+import { PROTECTED_SCENERY_MODELS } from '../config/assets/BiomeSceneryAssets.js';
 
 import {
   postProcessModel as _postProcess,
@@ -415,13 +415,17 @@ class ModelAssetCache {
       'palm-single-a': 'tropical-palm-a',
       'palm-double-a': 'tropical-palm-b',
     });
-    for (const asset of PURE_POLY_ASSETS) {
+    for (const asset of PROTECTED_SCENERY_MODELS) {
       this._registry[asset.id] = {
         path: asset.path,
         format: 'GLB',
-        protectedKeyId: 'pure-poly-v1',
+        protectedKeyId: asset.protectedKeyId,
+        ...(asset.protectedAssetId !== undefined
+          ? { protectedAssetId: asset.protectedAssetId }
+          : {}),
         inferTextures: false,
         inferFoliage: false,
+        ...(asset.unitScale !== undefined ? { preservePivot: true } : {}),
       };
     }
   }
@@ -455,6 +459,10 @@ class ModelAssetCache {
     return this._protectedAssetKeyProvider !== null;
   }
 
+  get protectedAccessVersion() {
+    return this._protectedAccessVersion;
+  }
+
   async verifyProtectedAssetAccess(key) {
     key = this._resolveKey(key);
     const descriptor = this._loadRegistryEntry(key);
@@ -465,7 +473,7 @@ class ModelAssetCache {
     await loadProtectedAsset({
       path: descriptor.path,
       keyId: descriptor.protectedKeyId,
-      assetId: key,
+      assetId: descriptor.protectedAssetId ?? key,
       keyProvider: provider,
     });
     if (version !== this._protectedAccessVersion)
@@ -658,8 +666,8 @@ class ModelAssetCache {
     return this._gltfLoaderCtorPromise;
   }
 
-  async _loadProtectedGLB(three, key, descriptor) {
-    if (!three || descriptor.format !== 'GLB' || !this._protectedAssetKeyProvider)
+  async loadProtectedGltf(key, descriptor) {
+    if (descriptor?.format !== 'GLB' || !this._protectedAssetKeyProvider)
       throw new Error(
         'Protected models require GLB loading and current account access or local access'
       );
@@ -675,7 +683,7 @@ class ModelAssetCache {
     const bytes = await loadProtectedAsset({
       path: descriptor.path,
       keyId: descriptor.protectedKeyId,
-      assetId: key,
+      assetId: descriptor.protectedAssetId ?? key,
       keyProvider: this._protectedAssetKeyProvider,
     });
     if (version !== this._protectedAccessVersion)
@@ -683,6 +691,12 @@ class ModelAssetCache {
     const gltf = await new loader().parseAsync(bytes, '');
     if (version !== this._protectedAccessVersion)
       throw new Error('Protected model account access changed while loading');
+    return gltf;
+  }
+
+  async _loadProtectedGLB(three, key, descriptor) {
+    if (!three) throw new Error('Protected models require Three.js');
+    const gltf = await this.loadProtectedGltf(key, descriptor);
     const root = gltf.scene || gltf.scenes?.[0];
     if (!root) throw new Error('The protected GLB has no scene');
     this.prepareLoadedModel(three, root, key, descriptor);
@@ -1023,7 +1037,7 @@ class ModelAssetCache {
     );
     if (!fbx && ['GLTF', 'GLB'].includes(descriptor.format) && descriptor.prune)
       this._pruneFBXArtifacts(result, descriptor);
-    if (!fbx) this._centerAndGround(three, result);
+    if (!fbx && !descriptor.preservePivot) this._centerAndGround(three, result);
     else if (descriptor.centerAndGround)
       this._centerAndGround(three, result, descriptor.centerAndGround);
     return result;

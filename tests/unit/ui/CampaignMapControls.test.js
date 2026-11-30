@@ -1,6 +1,7 @@
 import CampaignMapControls from '../../../src/ui/campaigns/CampaignMapControls.js';
+import MapCreationControls from '../../../src/ui/terrain/MapCreationControls.js';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
-import { restoreCampaignScene } from '../../../src/campaigns/SceneWorld.js';
+import { captureCampaignScene, restoreCampaignScene } from '../../../src/campaigns/SceneWorld.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { createCampaignBoard } from '../../helpers/campaignBoard.js';
 import { sceneState } from '../../helpers/sceneState.js';
@@ -12,7 +13,7 @@ import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDung
 import { addBlankLocationMap } from '../../../src/campaigns/CampaignLocations.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-let gm, controls;
+let gm, controls, creation;
 
 beforeEach(async () => {
   localStorage.clear();
@@ -47,10 +48,14 @@ beforeEach(async () => {
   await restoreCampaignScene(gm, saved, library, gm.characterServices.combat);
   controls = new CampaignMapControls({ gameManager: gm });
   document.body.append(controls.root);
+  const root = document.createElement('section');
+  document.body.append(root);
+  creation = new MapCreationControls({ root, gameManager: gm });
 });
 
 afterEach(() => {
   controls?.dispose();
+  creation?.dispose();
   for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
   gm.token3DAdapter.disposeMovementRange();
   document.body.replaceChildren();
@@ -183,36 +188,10 @@ test('one site groups planned rooms and floors while a separate castle stays a s
   expect([...controls.map.options].map((option) => option.textContent)).toEqual(['Castle']);
 });
 
-test('the DM passage controls identify the direction from the actual floor landings', () => {
-  const world = gm.campaignWorld;
-  world.addLocation({
-    id: 'upper-location',
-    name: 'Upper location',
-    map: {
-      ...world.getMap('map-main'),
-      id: 'upper-map',
-      name: 'Upper room',
-      originFeet: { x: 0, y: 10, z: 0 },
-    },
-  });
-  world.addLogicalPassage({
-    version: 3,
-    id: 'ladder',
-    kind: 'ladder',
-    ends: [
-      { mapId: 'map-main', xFeet: 5, zFeet: 5 },
-      { mapId: 'upper-map', xFeet: 5, zFeet: 5 },
-    ],
-  });
-  controls.render();
-  const label = () => controls.root.querySelector('[data-logical-passage="ladder"]').textContent;
-  expect(label()).toBe('Use ladder up (5, 5 ft)');
-
-  const changed = world.save();
-  changed.maps.find(({ id }) => id === 'upper-map').terrain.heights[1][1] = -10;
-  world.acceptCheckpoint(changed);
-  controls.render();
-  expect(label()).toBe('Use ladder down (5, 5 ft)');
+test('map browsing has no passage list or creation controls', () => {
+  expect(controls.root.querySelector('[data-logical-passage-list]')).toBeNull();
+  expect(controls.root.querySelector('form')).toBeNull();
+  expect(creation.root.querySelector('[aria-label="Add map"]')).not.toBeNull();
 });
 
 test('the access legend is minimizable and visible only to a DM in top-down mode', () => {
@@ -253,37 +232,6 @@ test('the access legend is minimizable and visible only to a DM in top-down mode
   gm.playerInput = {};
   controls.render();
   expect(controls.legend.hidden).toBe(true);
-});
-
-test('the DM passage list identifies the actual lower stair landing', () => {
-  const world = gm.campaignWorld;
-  world.addLocation({
-    id: 'upper-location',
-    name: 'Upper location',
-    map: {
-      ...world.getMap('map-main'),
-      id: 'upper-map',
-      name: 'Upper room',
-      originFeet: { x: 0, y: 10, z: 0 },
-    },
-  });
-  world.addLogicalPassage({
-    version: 3,
-    id: 'stairs',
-    kind: 'stairs',
-    ends: [
-      { mapId: 'map-main', xFeet: 5, zFeet: 5 },
-      { mapId: 'upper-map', xFeet: 5, zFeet: 5 },
-    ],
-  });
-  jest.spyOn(world, 'getPlannedStairLayout').mockReturnValue({
-    lowerMapId: 'map-main',
-    lowerPath: [{ x: 12.5, y: 0, z: 7.5 }],
-  });
-  controls.render();
-  expect(controls.root.querySelector('[data-logical-passage="stairs"]').textContent).toBe(
-    'Use stairs up (10, 5 ft)'
-  );
 });
 
 test('the DM overview browses locations without moving creatures or changing their maps', async () => {
@@ -451,6 +399,170 @@ test('focusing and selecting creatures consistently open their canonical maps', 
   expect(selector.value).toBe('token-1');
 });
 
+test.each(['token-1', 'token-2'])(
+  'DM view detaches %s while preserving its map, camera and creature state',
+  async (tokenId) => {
+    await controls.change({ focusTokenId: tokenId });
+    const before = await captureCampaignScene(gm, gm.characterServices.library);
+    const actors = [...gm.placedTokens];
+    const button = controls.root.querySelector('[aria-label="Switch to DM view"]');
+    expect(button).not.toBeNull();
+    button.click();
+    await settle();
+
+    expect(controls.error).toBeNull();
+    expect(gm.campaignMapId).toBe(before.view.mapId);
+    expect(gm.campaignView.focusTokenId).toBeNull();
+    expect(gm.token3DAdapter.getSelectedToken()).toBeNull();
+    expect(gm.threeSceneManager.snapshotView()).toEqual(before.view.camera);
+    expect(controls.focus.value).toBe('');
+    expect(gm.placedTokens).toEqual(actors);
+    const after = await captureCampaignScene(gm, gm.characterServices.library);
+    expect(after.creatures).toEqual(before.creatures);
+    expect(after.combat).toEqual(before.combat);
+    expect(after.maps).toEqual(before.maps);
+    expect(after.view.focusTokenId).toBeNull();
+  }
+);
+
+test('DM view detaches a single-map campaign without creating connected maps', async () => {
+  const scene = sceneState();
+  scene.selection = 'token-1';
+  await restoreCampaignScene(gm, scene, gm.characterServices.library, gm.characterServices.combat);
+  gm.characterServices.library.saveScene = jest.fn();
+  gm.sceneAutosave = {
+    ready: true,
+    flush: jest.fn(async () => {}),
+    changed: jest.fn(),
+  };
+  controls.render();
+  const before = await captureCampaignScene(gm, gm.characterServices.library);
+  controls.root.querySelector('[aria-label="Switch to DM view"]').click();
+  await settle();
+
+  expect(controls.error).toBeNull();
+  expect(gm.campaignWorld).toBeNull();
+  expect(gm.campaignView).toBeNull();
+  expect(gm.token3DAdapter.getSelectedToken()).toBeNull();
+  const after = await captureCampaignScene(gm, gm.characterServices.library);
+  expect(after.creatures).toEqual(before.creatures);
+  expect(after.combat).toEqual(before.combat);
+  expect(after.camera).toEqual(before.camera);
+  expect(after.selection).toBeNull();
+  expect(gm.sceneAutosave.changed).toHaveBeenCalledWith('map view');
+});
+
+test('a failed single-map DM view save restores character selection and reports the error', async () => {
+  const scene = sceneState();
+  scene.selection = 'token-1';
+  await restoreCampaignScene(gm, scene, gm.characterServices.library, gm.characterServices.combat);
+  gm.characterServices.library.saveScene = jest.fn();
+  gm.sceneAutosave = {
+    ready: true,
+    changed: jest.fn(),
+    flush: jest.fn().mockResolvedValueOnce().mockRejectedValueOnce(new Error('View save failed')),
+  };
+  const notification = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  try {
+    controls.render();
+    controls.root.querySelector('[aria-label="Switch to DM view"]').click();
+    await settle();
+    expect(gm.token3DAdapter.getSelectedToken()).toBe(gm.placedTokens[0]);
+    expect(controls.error.message).toBe('View save failed');
+    expect(controls.status.textContent).toContain('View save failed');
+    expect(notification).toHaveBeenCalled();
+    expect(gm.campaignViewBusy).toBe(false);
+  } finally {
+    notification.mockRestore();
+  }
+});
+
+test('the DM view switch is unavailable to players', () => {
+  gm.characterServices.sessionRole = 'player';
+  controls.render();
+  const button = controls.root.querySelector('[aria-label="Switch to DM view"]');
+  expect(button).not.toBeNull();
+  expect(button.hidden).toBe(true);
+  expect(button.disabled).toBe(true);
+  button.click();
+  expect(gm.campaignView.focusTokenId).toBe('token-1');
+});
+
+test.each(['token-1', 'token-2'])(
+  'Center selected creature centers %s even without viewing focus',
+  async (tokenId) => {
+    await controls.change({ focusTokenId: tokenId });
+    const selected = gm.token3DAdapter.getSelectedToken();
+    gm.campaignView.focus(null);
+    gm.threeSceneManager.restoreView({
+      ...gm.threeSceneManager.snapshotView(),
+      target: { x: 0, y: 2, z: 0 },
+      yaw: 1.2,
+      pitch: 0.45,
+      zoom: 1.6,
+    });
+    controls.render();
+    const before = await captureCampaignScene(gm, gm.characterServices.library);
+    const button = controls.root.querySelector('[aria-label="Center selected creature"]');
+    expect(button).not.toBeNull();
+    expect(button.disabled).toBe(false);
+    button.click();
+    await settle();
+
+    expect(controls.error).toBeNull();
+    expect(gm.threeSceneManager.snapshotView()).toEqual({
+      ...before.view.camera,
+      target: selected.world,
+    });
+    expect(gm.token3DAdapter.getSelectedToken()).toBe(selected);
+    const after = await captureCampaignScene(gm, gm.characterServices.library);
+    expect(after.creatures).toEqual(before.creatures);
+    expect(after.combat).toEqual(before.combat);
+  }
+);
+
+test('Center selected creature works on a single-map campaign and preserves camera angles', async () => {
+  const scene = sceneState();
+  scene.selection = 'token-1';
+  Object.assign(scene.camera, {
+    target: { x: 4.5, y: 2, z: 0.5 },
+    yaw: 1.2,
+    pitch: 0.45,
+    zoom: 1.6,
+  });
+  await restoreCampaignScene(gm, scene, gm.characterServices.library, gm.characterServices.combat);
+  gm.characterServices.library.saveScene = jest.fn();
+  gm.sceneAutosave = { ready: true, changed: jest.fn(), flush: jest.fn(async () => {}) };
+  controls.render();
+  const selected = gm.token3DAdapter.getSelectedToken();
+  const before = await captureCampaignScene(gm, gm.characterServices.library);
+  const button = controls.root.querySelector('[aria-label="Center selected creature"]');
+  expect(button).not.toBeNull();
+  expect(button.disabled).toBe(false);
+  button.click();
+  await settle();
+
+  expect(controls.error).toBeNull();
+  expect(gm.campaignWorld).toBeNull();
+  expect(gm.threeSceneManager.snapshotView()).toEqual({
+    ...before.camera,
+    target: selected.world,
+  });
+  expect(gm.token3DAdapter.getSelectedToken()).toBe(selected);
+  const after = await captureCampaignScene(gm, gm.characterServices.library);
+  expect(after.creatures).toEqual(before.creatures);
+  expect(after.combat).toEqual(before.combat);
+});
+
+test('Center selected creature availability follows selection changes immediately', async () => {
+  const button = controls.root.querySelector('[aria-label="Center selected creature"]');
+  expect(button).not.toBeNull();
+  await gm.token3DAdapter.setSelectedToken(null);
+  expect(button.disabled).toBe(true);
+  await gm.token3DAdapter.setSelectedToken(gm.placedTokens[1]);
+  expect(button.disabled).toBe(false);
+});
+
 test('a failed map change reports its error and restores the map selector', async () => {
   const notification = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
   gm.ensureInstancing = () => ({
@@ -482,7 +594,7 @@ test('legacy single-board campaigns do not expose nonfunctional connected-map co
 });
 
 test('cavern area controls appear only in an interior and disable already connected sides', async () => {
-  expect(controls.newCavern.hidden).toBe(true);
+  expect(creation.physical.hidden).toBe(true);
   const engine = new TerrainEngine(25, 25);
   engine.generateBiomeElevation('cavern', { seed: 42 });
   const scene = sceneState();
@@ -502,9 +614,9 @@ test('cavern area controls appear only in an interior and disable already connec
     library,
     gm.characterServices.combat
   );
-  controls.render();
-  expect(controls.newCavern.hidden).toBe(false);
-  const sides = controls.newCavern.querySelector('[aria-label="Cavern passage side"]');
+  creation.render();
+  expect(creation.physical.hidden).toBe(false);
+  const sides = creation.physical.querySelector('[aria-label="Cavern passage side"]');
   const connectedSides = new Set(
     gm.campaignWorld.getConnections(gm.campaignMapId).map((connection) => connection.cavern.side)
   );
@@ -540,13 +652,13 @@ test('a remaining main entrance can add a blank linked chamber without regenerat
   await restoreCampaignScene(gm, saved, library, gm.characterServices.combat);
   library.saveScene = jest.fn(async (capture) => ({ captured: await capture(library) }));
   library.flush = jest.fn(async () => {});
-  controls.render();
-  expect(controls.newLogical.hidden).toBe(false);
+  creation.render();
+  expect(creation.logical.hidden).toBe(false);
   const before = gm.terrainEngine.save();
-  const side = controls.newLogical.querySelector('[aria-label="Linked cavern entrance"]');
+  const side = creation.logical.querySelector('[aria-label="Linked cavern entrance"]');
   const selected = side.value;
-  controls.newLogical.querySelector('[aria-label="Linked area name"]').value = 'New chamber';
-  await controls.createLogicalArea();
+  creation.logical.querySelector('[aria-label="Linked area name"]').value = 'New chamber';
+  await creation.submit({ target: creation.logical, preventDefault: () => {} });
   expect(gm.terrainEngine.save()).toEqual(before);
   expect(gm.campaignWorld.listMaps()).toHaveLength(2);
   expect(gm.campaignWorld.getLogicalPassages('map-main')[0].ends[0].side).toBe(selected);
@@ -581,19 +693,17 @@ test('the outside destination control can link two entrances to the same blank m
     return { captured: persisted };
   });
   library.flush = jest.fn(async () => {});
-  controls.render();
-  const type = controls.newLogical.querySelector('[aria-label="Linked area type"]');
+  creation.render();
+  const type = creation.logical.querySelector('[aria-label="Linked area type"]');
   type.value = 'outside';
   type.dispatchEvent(new Event('change', { bubbles: true }));
-  const destination = controls.newLogical.querySelector(
-    '[aria-label="Linked outside destination"]'
-  );
+  const destination = creation.logical.querySelector('[aria-label="Linked outside destination"]');
   expect(destination.parentElement.hidden).toBe(false);
-  await controls.createLogicalArea();
+  await creation.submit({ target: creation.logical, preventDefault: () => {} });
   const outsideId = gm.campaignWorld.getLogicalPassages('map-main')[0].ends[1].mapId;
   expect([...destination.options].some((option) => option.value === outsideId)).toBe(true);
   destination.value = outsideId;
-  await controls.createLogicalArea();
+  await creation.submit({ target: creation.logical, preventDefault: () => {} });
   const passages = gm.campaignWorld.getLogicalPassages('map-main');
   expect(gm.campaignWorld.listMaps()).toHaveLength(2);
   expect(passages).toHaveLength(2);
@@ -610,12 +720,11 @@ test('creating and browsing an independent location does not move, recreate or r
     persisted = capture();
     return { captured: persisted, receipt: { revision: 1 } };
   });
-  controls.render();
-  controls.newLocation.querySelector('input').value = 'Separate dungeon';
-  await controls.createLocation();
+  creation.render();
+  creation.mapForm.querySelector('input').value = 'Separate dungeon';
+  await creation.submit({ target: creation.mapForm, preventDefault: () => {} });
   expect(persisted.scene.locations).toHaveLength(2);
   expect(persisted.scene.creatures).toMatchObject(before);
-  expect(gm.campaignMapId).toBe('map-main');
   expect(gm.placedTokens).toEqual(actors);
   const remote = gm.campaignWorld
     .listLocations()
@@ -638,12 +747,12 @@ test('a failed location save leaves the current world and actors unchanged and r
   gm.characterServices.library.saveScene = jest.fn(async () => {
     throw new Error('Host disk unavailable');
   });
-  controls.newLocation.querySelector('input').value = 'Must not appear';
+  creation.mapForm.querySelector('input').value = 'Must not appear';
   try {
-    await controls.createLocation();
+    await creation.submit({ target: creation.mapForm, preventDefault: () => {} });
     expect(gm.campaignWorld.save()).toEqual(before);
     expect(gm.campaignViewBusy).toBe(false);
-    expect(controls.status.textContent).toContain('Host disk unavailable');
+    expect(creation.status.textContent).toContain('Host disk unavailable');
     expect(notification).toHaveBeenCalled();
   } finally {
     notification.mockRestore();

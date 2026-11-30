@@ -75,6 +75,41 @@ test('private invitations retain assigned saved characters after server restart'
   expect(authority.authenticate(cookie(returning))).toBe(returning.session);
 });
 
+test('DM-designated placement areas persist, remain assignment-scoped, and can be revoked independently', () => {
+  const dm = authority.signInHost(hostKey).session;
+  const first = authority.createInvite(dm, 'campaign', 'First');
+  const second = authority.createInvite(dm, 'campaign', 'Second');
+  for (const player of [first, second])
+    authority.assignCharacter(dm, 'campaign', player.id, 'character', true);
+  const grant = authority.grantPlacement(dm, 'campaign', first.id, 'character', {
+    mapId: 'map-main',
+    area: true,
+  });
+  authority.grantPlacement(dm, 'campaign', second.id, 'character', {
+    mapId: 'map-main',
+    area: true,
+  });
+  authority.close();
+  authority = new SessionAuthority({ filename: path.join(folder, 'access.sqlite'), hostKey });
+  const returning = authority.join(first.invite).session;
+  expect(authority.placementGrant(returning, grant.id)).toMatchObject({
+    characterId: 'character',
+    mapId: 'map-main',
+    area: true,
+  });
+  expect(() => authority.revokePlacement(returning, 'campaign', first.id, 'character')).toThrow(
+    'DM'
+  );
+  authority.revokePlacement(
+    authority.signInHost(hostKey).session,
+    'campaign',
+    first.id,
+    'character'
+  );
+  expect(authority.placementGrants(returning)).toEqual([]);
+  expect(authority.placementGrants(authority.join(second.invite).session)).toHaveLength(1);
+});
+
 test('players cannot grant ownership, publish maps or mint invitations, and revocation ends existing access', () => {
   const dm = authority.signInHost(hostKey).session;
   const invitation = authority.createInvite(dm, 'campaign', 'Player');

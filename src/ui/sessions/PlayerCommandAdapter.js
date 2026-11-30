@@ -85,8 +85,13 @@ export default class PlayerCommandAdapter {
     });
   }
 
-  place(characterId, { appearance, grantId }) {
-    return this.send('place', null, { characterId, appearance, grantId });
+  place(characterId, { appearance, grantId, target }) {
+    return this.send('place', null, {
+      characterId,
+      appearance,
+      grantId,
+      ...(target ? { target } : {}),
+    });
   }
 
   availability(kind, tokenId, payload = {}) {

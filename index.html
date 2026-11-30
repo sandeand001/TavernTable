@@ -146,7 +146,7 @@
           aria-selected="false"
           aria-controls="creatures-panel"
         >
-          🗡️ Creatures
+          Characters
         </button>
         <button
           id="compendium-tab"
@@ -215,18 +215,12 @@
 
         <!-- Creatures Panel -->
         <div id="creatures-panel" class="tab-panel" role="tabpanel" aria-labelledby="creatures-tab">
-          <div class="panel-header">🧙 Tokens</div>
-
-          <!-- Creature Token Selection -->
-          <div class="section">
-            <div class="section-title">Creature Token</div>
-            <div id="creature-content" role="group" aria-label="Creature token selection"></div>
-          </div>
+          <div class="panel-header">Characters</div>
 
           <section
             id="saved-character-roster"
             class="section"
-            aria-label="Saved characters"
+            aria-label="Campaign characters"
           ></section>
 
           <!-- Token Removal -->
@@ -379,12 +373,10 @@
                   class="small-text"
                   role="status"
                   aria-live="polite"
-                  >No terrain or construction edits to undo.</small
+                  >No edits to undo.</small
                 >
                 <small class="small-text"
-                  >Release to apply. Escape cancels a preview. Ctrl+Z undoes; Ctrl+Shift+Z or Ctrl+Y
-                  redoes. History keeps the last 100 height or geometry edits and resets when
-                  loading, resizing, or generating a map.</small
+                  >Release to apply. Escape cancels. Ctrl+Z: Undo. Ctrl+Y: Redo.</small
                 >
               </div>
 
@@ -420,9 +412,9 @@
               </div>
 
               <section
-                id="terrain-construction"
+                id="terrain-view-controls"
                 class="tool-group"
-                aria-label="Terrain construction"
+                aria-label="Terrain view"
               ></section>
 
               <div class="tool-group">
@@ -441,10 +433,7 @@
                   />
                   <span id="elevation-scale-value" class="range-value">8 px/level</span>
                 </div>
-                <small class="small-text"
-                  >Adjusts how dramatic vertical differences appear; affects terrain overlays and
-                  token vertical placement.</small
-                >
+                <small class="small-text">Height scale.</small>
               </div>
 
               <div class="tool-group">
@@ -463,9 +452,7 @@
                   />
                   <span id="sun-time-value" class="range-value">12:00</span>
                 </div>
-                <small class="small-text"
-                  >Sunlight affects outdoor maps. Underground maps use local lighting.</small
-                >
+                <small class="small-text">Outdoor maps only.</small>
               </div>
 
               <div class="tool-group">
@@ -478,31 +465,16 @@
                   🔄 Clear Grid
                 </button>
               </div>
-
-              <!-- Biome selection moved to dedicated Biomes tab (panel relocated outside terrain panel) -->
-
-              <!-- Terrain Mode exposes the runtime placeables menu. -->
-              <!-- Placeables categories root (header removed per new spec; categories stack directly) -->
-              <p class="small-text">
-                Tree placement: teal fits, amber shrinks, red needs level support.
-              </p>
-              <div
-                id="terrain-placeables-root"
-                class="placeables-root"
-                aria-label="Terrain placeables menu"
-              ></div>
             </div>
           </div>
-
-          <!-- Placeable Tiles UI removed. Placeable assets and runtime managers remain available; the
-       UI elements were intentionally removed to simplify the sidebar. -->
         </div>
 
         <!-- Biomes Panel (sibling to terrain/settings panels) -->
         <div id="biomes-panel" class="tab-panel" role="tabpanel" aria-labelledby="biomes-tab">
           <div class="panel-header">🌍 Biomes</div>
           <div class="section">
-            <div class="section-title">Biome Palette & Generation</div>
+            <div class="section-title">Maps & Generation</div>
+            <div id="map-creation-controls"></div>
             <!-- Consolidated toolbar: palette mode, generation & seed controls -->
             <div
               class="setting-row biome-toolbar"
@@ -579,53 +551,13 @@
                 role="status"
                 aria-live="polite"
                 style="flex-basis: 100%"
-                >Selecting a family does not change the map. Apply palette only changes its colors;
-                Generate replaces the active map after confirmation, including placed
-                creatures.</small
-              >
-              <small class="small-text" style="flex-basis: 100%"
-                >Choose a biome family, then Generate to review its grid size, variant, terrain
-                character and family-specific choices. Next Dungeon layout replaces this map again
-                with the same room count, even if the seed is locked. Warning preferences are saved
-                in this browser.</small
+                >Choose a family, then Generate.</small
               >
             </div>
             <div class="section-subtitle" style="margin: 0 0 0.25rem">Biome Families</div>
             <div id="biome-menu-root" class="biome-menu" aria-label="Biome selection menu">
               <!-- Biome group buttons injected at runtime -->
             </div>
-            <div class="section-subtitle" style="margin-top: 1rem">Asset Density</div>
-            <div
-              id="tree-density-controls"
-              class="setting-group"
-              role="group"
-              aria-label="Biome asset density controls"
-            >
-              <div class="setting-item">
-                <label for="tree-density-slider">Asset Density:</label>
-                <input
-                  type="range"
-                  id="tree-density-slider"
-                  min="0"
-                  max="200"
-                  step="5"
-                  value="100"
-                  class="range-input"
-                  aria-label="Adjust tree, plant, and rock density prior to biome generation"
-                />
-                <span id="tree-density-value" class="range-value">100%</span>
-              </div>
-              <small class="small-text"
-                >Adjust before generating: 0% removes generated trees, plants, and rocks; 200%
-                doubles biome asset density.</small
-              >
-            </div>
-            <div class="section-subtitle" style="margin-top: 1rem">Notes</div>
-            <p class="small-text">
-              Biome palette applies to base grid outside of Terrain Edit mode. Enter Terrain mode to
-              edit heights; exit to view biome coloring. 3D terrain uses the same Color Mode
-              (Baseline or 2D Fidelity). Expressive / Atlas prototypes were removed.
-            </p>
           </div>
         </div>
 

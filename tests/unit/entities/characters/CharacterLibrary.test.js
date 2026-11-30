@@ -39,6 +39,216 @@ const catalog = [
 
 beforeEach(() => localStorage.clear());
 
+test('NPC copies receive independent numbered sheets with the current character and resource state', () => {
+  const options = {
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  };
+  const library = new CharacterLibrary(options);
+  const source = library.create('Guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  library.edit(source, {
+    classId: 'wizard',
+    level: 5,
+    hp: { current: 4, temp: 3 },
+    conditions: ['prone'],
+    slotsUsed: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+  });
+  const spell = library.add(source, 'spell:mage-hand');
+  library.layouts.savePage(source, 'combat', {
+    sectionOrder: ['favorites'],
+    cardOrder: {},
+    favorites: [`spell:${spell}`],
+  });
+  library.rest.setResourceRemaining(source, 'arcane-recovery', 0);
+  const ability = library.actions.upsert(source, {
+    name: 'Copy ability',
+    cost: 'action',
+    maximum: 3,
+    reset: 'manual',
+  });
+  library.actions.setRemaining(source, ability, 1);
+  const copied = library.copyNpc(source);
+  expect(copied).not.toBe(source);
+  expect(library.get(source).name).toBe('Guard 1');
+  expect(library.get(copied)).toMatchObject({
+    name: 'Guard 2',
+    hp: { current: 4, temp: 3 },
+    conditions: ['prone'],
+    slotsUsed: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+  });
+  expect(
+    library.rest.status(copied).resources.find((entry) => entry.id === 'arcane-recovery').remaining
+  ).toBe(0);
+  expect(library.actions.list(copied).find((entry) => entry.id === ability).remaining).toBe(1);
+  expect(library.layouts.snapshot(copied).pages).toEqual(library.layouts.snapshot(source).pages);
+  library.adjustHitPoints(copied, 'damage', 4);
+  expect(library.get(source).hp).toEqual({ max: 10, current: 4, temp: 3 });
+  expect(library.get(copied).hp.current).toBe(3);
+  const reopened = new CharacterLibrary(options);
+  const third = reopened.copyNpc(copied);
+  expect(reopened.get(third).name).toBe('Guard 3');
+  reopened.delete(third);
+  expect(reopened.get(reopened.copyNpc(source)).name).toBe('Guard 4');
+  reopened.delete(source);
+  expect(reopened.get(reopened.copyNpc(copied)).name).toBe('Guard 5');
+});
+
+test('copying a player character is rejected without creating another saved sheet', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog, storage: localStorage });
+  const id = library.create('Player');
+  expect(() => library.copyNpc(id)).toThrow(/NPC/);
+  expect(library.list()).toHaveLength(1);
+});
+
+test('single-character imports start independent copy families and reject invalid numbering metadata', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog, storage: localStorage });
+  const original = library.create('Guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  const copy = library.copyNpc(original);
+  const backup = JSON.parse(library.export(copy));
+  const imported = library.import(JSON.stringify(backup));
+  expect(library.get(imported).name).toBe('Guard 2');
+  expect(library.get(imported).duplicateGroup).toBeUndefined();
+  backup.character.duplicateGroup.number = '2';
+  expect(() => library.import(JSON.stringify(backup))).toThrow('Invalid NPC copy numbering');
+});
+
+test('failed copy writes restore both the original name and all partially written copy records', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog, storage: localStorage });
+  const id = library.create('Guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  const before = library.get(id);
+  const length = localStorage.length;
+  const setItem = Storage.prototype.setItem;
+  let writes = 0;
+  const failure = jest
+    .spyOn(Storage.prototype, 'setItem')
+    .mockImplementation(function (key, value) {
+      if (++writes === 5) throw new Error('Quota full');
+      return setItem.call(this, key, value);
+    });
+  try {
+    expect(() => library.copyNpc(id)).toThrow(/previous data was restored/);
+    expect(library.get(id)).toEqual(before);
+    expect(localStorage.length).toBe(length);
+  } finally {
+    failure.mockRestore();
+  }
+  expect(library.get(library.copyNpc(id)).name).toBe('Guard 2');
+});
+
+test('campaign roster metadata survives reopening and character backup import', () => {
+  const options = { ruleset: '2014', catalog, storage: localStorage };
+  const library = new CharacterLibrary(options);
+  const id = library.create('Gate guard', {
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+    disposition: 'friendly',
+  });
+  const reopened = new CharacterLibrary(options);
+  expect(reopened.get(id)).toMatchObject({
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+    disposition: 'friendly',
+  });
+  const importedId = reopened.import(reopened.export(id));
+  expect(reopened.get(importedId)).toMatchObject({
+    name: 'Gate guard',
+    characterKind: 'npc',
+    tokenAppearance: 'knight',
+    disposition: 'friendly',
+  });
+});
+
+test('campaign roster metadata rejects unsupported appearances and character groups', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog, storage: localStorage });
+  expect(() => library.create('Invalid', { tokenAppearance: 'missing-model' })).toThrow();
+  expect(() => library.create('Invalid', { characterKind: 'monster' })).toThrow();
+  expect(() =>
+    library.create('Invalid', { characterKind: 'npc', disposition: 'unknown' })
+  ).toThrow();
+  expect(library.list()).toHaveLength(0);
+});
+
+/* eslint-disable camelcase -- NPC fixture preserves the provider schema. */
+const npcEntry = {
+  id: 'monster:test-guard',
+  kind: 'monster',
+  ruleset: '2014',
+  name: 'Test Guard',
+  description: ['A test guard.', 'Test action: a manual attack.'],
+  automation: 'reference',
+  statBlock: {
+    fields: {
+      name: 'Test Guard',
+      armor_class: 17,
+      hit_points: 38,
+      walk: 25,
+      fly: 10,
+      hover: false,
+      alignment: 'neutral',
+      challenge_rating: '5.000',
+      proficiency_bonus: null,
+      initiative_bonus: 5,
+      ability_score_strength: 16,
+      ability_score_dexterity: 14,
+      ability_score_constitution: 13,
+      ability_score_intelligence: 10,
+      ability_score_wisdom: 12,
+      ability_score_charisma: 8,
+      saving_throw_dexterity: 5,
+      skill_bonus_perception: 4,
+      skill_bonus_stealth: 5,
+    },
+    children: [{ collection: 'CreatureAction', fields: { name: 'Test action' }, children: [] }],
+  },
+};
+
+/* eslint-enable camelcase */
+
+test('NPC statblocks populate supported stats and retain their complete source across backups', () => {
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: [...catalog, npcEntry],
+    storage: localStorage,
+  });
+  const id = library.create('My guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  library.add(id, npcEntry.id, { replaceNpc: true });
+  expect(library.get(id)).toMatchObject({
+    name: 'My guard',
+    tokenAppearance: 'knight',
+    abilities: { strength: 16, dexterity: 14 },
+    hp: { max: 38, current: 38, temp: 0 },
+    speed: 25,
+    fallTraits: { flySpeed: 10 },
+    npcStatBlock: npcEntry,
+  });
+  expect(library.stats(id)).toMatchObject({
+    armorClass: 17,
+    initiative: 5,
+    proficiencyBonus: 3,
+    saves: { dexterity: 5 },
+    skills: { perception: 4, stealth: 5 },
+  });
+  const copied = library.import(library.export(id));
+  expect(library.get(copied).npcStatBlock).toEqual(npcEntry);
+  expect(library.stats(copied).armorClass).toBe(17);
+});
+
+test('NPC statblocks require an NPC and explicit replacement approval without changing rejected records', () => {
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: [...catalog, npcEntry],
+    storage: localStorage,
+  });
+  const pc = library.create('Player');
+  const npc = library.create('Guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  const before = library.get(npc);
+  expect(() => library.add(pc, npcEntry.id, { replaceNpc: true })).toThrow(/NPC/);
+  expect(() => library.add(npc, npcEntry.id)).toThrow(/confirm/i);
+  expect(library.get(npc)).toEqual(before);
+});
+
 test('health adjustments absorb temporary HP, cap healing and never persist negative HP', () => {
   const library = new CharacterLibrary({
     ruleset: '2014',

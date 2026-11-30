@@ -782,6 +782,14 @@ export default class CharacterSheetContent {
                 ? TARGET_CREATURE_SIZES
                 : [];
         if (!allowed.includes(element.value)) throw new Error('Choose a valid targeting tag');
+        if (
+          key === 'allegiance' &&
+          this.services.library.get(this.characterId).characterKind === 'npc'
+        ) {
+          await this.services.library.edit(this.characterId, { disposition: element.value });
+          token.allegiance = element.value;
+          return;
+        }
         const previous = token[key];
         token[key] = element.value;
         this.gameManager.sceneAutosave?.changed('targeting tags');

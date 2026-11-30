@@ -81,6 +81,7 @@ export function generateBiomeStructures({
   layoutFamily = null,
   outerWards = true,
   enabled = true,
+  assetPack = 'standard',
 }) {
   const rows = heights.length,
     cols = heights[0].length;
@@ -105,6 +106,7 @@ export function generateBiomeStructures({
           seed,
           roomCount: dungeonRoomCount,
           usedIds: preserved.map((spec) => spec.id),
+          assetPack,
         })
       : { structures: [], placements: [] };
     const { structures } = layout;

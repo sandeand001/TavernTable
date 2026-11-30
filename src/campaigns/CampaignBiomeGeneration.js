@@ -1,7 +1,11 @@
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { getSettlementProfile } from '../config/biome/SettlementProfiles.js';
 import { CAVERN_BIOME_KEYS } from '../config/biome/BiomeConstants.js';
-import { PURE_POLY_GENERATION_BIOMES } from '../config/assets/PurePolyAssets.js';
+import {
+  PROTECTED_SCENERY_PACKS,
+  supportsBiomeSceneryPack,
+} from '../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { validateConstructionEdit } from './CampaignConstruction.js';
 import {
   captureCampaignScene,
@@ -279,7 +283,10 @@ async function stageInteriorScenery(gm, scene, layout, context, preservedPlaceme
       biomeKey: map.terrain.biome,
       seed: map.terrain.seed,
       ...layout.scenery,
-      ...(!CAVERN_BIOME_KEYS.includes(map.terrain.biome) ? { assetPack: 'standard' } : {}),
+      ...(!CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
+      layout.scenery.assetPack !== 'hearthfold'
+        ? { assetPack: 'standard' }
+        : {}),
       plan: layout.plan,
       areaId: mapping.areaId,
     };
@@ -376,13 +383,23 @@ async function prepareGeneratedInterior(
   });
   if (densityMultiplier !== undefined || assetPack !== undefined) {
     const layout = prepared.scene.interiorLayouts.at(-1);
-    if (assetPack === 'pure-poly') {
+    if (Object.hasOwn(PROTECTED_SCENERY_PACKS, assetPack)) {
       const caves = layout.areas
         .map(({ mapId }) => prepared.scene.maps.find(({ id }) => id === mapId).terrain.biome)
         .filter((biome) => CAVERN_BIOME_KEYS.includes(biome));
-      if (!caves.length)
-        throw new Error('Protected scenery requires at least one supported cavern room');
-      if (caves.some((biome) => !PURE_POLY_GENERATION_BIOMES.includes(biome)))
+      const hearthfoldConstruction =
+        assetPack === 'hearthfold' &&
+        layout.areas.some(({ mapId }) =>
+          Object.hasOwn(
+            HEARTHFOLD_INTERIOR_WALLS,
+            prepared.scene.maps.find(({ id }) => id === mapId).terrain.biome
+          )
+        );
+      if (!caves.length && !hearthfoldConstruction)
+        throw new Error(
+          'Protected scenery requires a supported cavern or Hearthfold constructed room'
+        );
+      if (caves.some((biome) => !supportsBiomeSceneryPack(assetPack, biome)))
         throw new Error('The protected scenery pack does not support one of the selected caverns');
     }
     layout.scenery = {

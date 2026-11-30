@@ -2224,9 +2224,9 @@ test('an older authorized response cannot rewind saved character records or the 
   await app.showState(newer);
   expect(await app.showState(state)).toEqual({ applied: false, reason: 'stale-snapshot' });
   expect(app.sheets.library.get(characterId).name).toBe('Ranger');
-  expect(document.querySelector(`[data-assigned-character="${characterId}"]`).textContent).toBe(
-    'Ranger'
-  );
+  expect(
+    document.querySelector(`[data-player-character="${characterId}"] > summary`).textContent
+  ).toBe('Ranger');
   expect(gameManager.placedTokens[0].world.x).toBe(2.5);
   await app.destroy();
 });

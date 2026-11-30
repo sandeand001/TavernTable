@@ -115,6 +115,7 @@ test('adding a compendium spell creates a prepared/casting workflow with live DC
   const search = compendium.root.querySelector('[aria-label="Search compendium"]');
   search.value = 'fireball';
   search.dispatchEvent(new Event('input', { bubbles: true }));
+  compendium.root.querySelector('[data-entry-id="spell:fireball"] > summary').click();
   compendium.root
     .querySelector('[data-entry-id="spell:fireball"] [aria-label="Add Fireball"]')
     .click();
@@ -154,6 +155,7 @@ test('a cast concentration spell can be ended without restoring or consuming ano
   const search = compendium.root.querySelector('[aria-label="Search compendium"]');
   search.value = 'haste';
   search.dispatchEvent(new Event('input', { bubbles: true }));
+  compendium.root.querySelector('[data-entry-id="spell:haste"] > summary').click();
   compendium.root.querySelector('[data-entry-id="spell:haste"] [aria-label="Add Haste"]').click();
   sheets.root.querySelector('[aria-label="Prepare Haste"]').click();
   sheets.root.querySelector('[data-sheet-action="cast"]').click();
@@ -188,18 +190,16 @@ test("loading a saved character shares its speed while retaining each token's mo
   expect(services.library.get(original).name).toBe('Mira');
 });
 
-test('compendium details are immediately visible and closing them restores the current search', async () => {
+test('compendium plates expand inline and collapsing them preserves the current search', async () => {
   await sheets.open(token);
   const search = compendium.root.querySelector('[aria-label="Search compendium"]');
   search.value = 'fireball';
   search.dispatchEvent(new Event('input', { bubbles: true }));
-  compendium.root.querySelector('[aria-label="Details Fireball"]').click();
-  expect(compendium.root.querySelector('[aria-label="Compendium entry details"]').hidden).toBe(
-    false
-  );
-  expect(compendium.root.querySelector('.sheet-compendium-results').hidden).toBe(true);
-  compendium.root.querySelector('[aria-label="Close compendium details"]').click();
-  expect(compendium.root.querySelector('.sheet-compendium-results').hidden).toBe(false);
+  const row = compendium.root.querySelector('[data-entry-id="spell:fireball"]');
+  row.querySelector('summary').click();
+  expect(row.open).toBe(true);
+  row.querySelector('summary').click();
+  expect(row.open).toBe(false);
   expect(search.value).toBe('fireball');
 });
 
@@ -209,13 +209,15 @@ test('the compendium stays outside the sheet and equipment Details opens its sid
   const search = compendium.root.querySelector('[aria-label="Search compendium"]');
   search.value = 'shield';
   search.dispatchEvent(new Event('input', { bubbles: true }));
+  compendium.root.querySelector('[data-entry-id="item:shield"] > summary').click();
   compendium.root.querySelector('[aria-label="Add and equip Shield"]').click();
   expect(sheets.root.querySelector('[aria-label="Armor class"]').textContent).toBe('12');
   sheets.root.querySelector('[data-sheet-action="details"][data-entry-id="item:shield"]').click();
   await Promise.resolve();
-  const details = compendium.root.querySelector('[aria-label="Compendium entry details"]');
-  expect(details.hidden).toBe(false);
+  const details = compendium.root.querySelector('[data-entry-id="item:shield"]');
+  expect(details.open).toBe(true);
   expect(details.textContent).toContain('+2 AC');
+  expect(search.value).toBe('shield');
 });
 
 test('Core owns editable speed while Walk/Run and style remain available on the play pages', async () => {

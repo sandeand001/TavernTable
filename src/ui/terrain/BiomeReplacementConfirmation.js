@@ -1,5 +1,6 @@
+import { showConfirmation as openConfirmation } from '../components/ConfirmationDialog.js';
+
 export const BIOME_REPLACEMENT_WARNING_KEY = 'taverntable.biome.skipReplacementWarning';
-let activeConfirmation = null;
 
 export function replacementWarningEnabled() {
   try {
@@ -21,52 +22,11 @@ export function setReplacementWarningEnabled(enabled) {
 }
 
 function showConfirmation(markup, cancelValue) {
-  activeConfirmation?.cancel();
-  const previousFocus = document.activeElement;
-  const root = document.createElement('div');
-  root.className = 'biome-generation-review-backdrop';
-  root.dataset.biomeReplacementConfirmation = '';
-  root.setAttribute('role', 'dialog');
-  root.setAttribute('aria-modal', 'true');
-  root.setAttribute('aria-labelledby', 'biome-replacement-title');
-  root.setAttribute('aria-describedby', 'biome-replacement-description');
-  root.innerHTML = markup;
-  document.body.appendChild(root);
-  let resolve;
-  const pending = new Promise((done) => {
-    resolve = done;
+  return openConfirmation(markup, cancelValue, {
+    attribute: 'data-biome-replacement-confirmation',
+    titleId: 'biome-replacement-title',
+    descriptionId: 'biome-replacement-description',
   });
-  const finish = (accepted) => {
-    if (activeConfirmation?.root !== root) return;
-    activeConfirmation = null;
-    root.remove();
-    if (previousFocus?.isConnected) previousFocus.focus();
-    resolve(accepted);
-  };
-  activeConfirmation = { root, cancel: () => finish(cancelValue) };
-  root.querySelector('[data-cancel]').addEventListener('click', () => finish(cancelValue));
-  root.addEventListener('click', (event) => {
-    if (event.target === root) finish(cancelValue);
-  });
-  root.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      finish(cancelValue);
-    } else if (event.key === 'Tab') {
-      const focusable = [...root.querySelectorAll('input:not(:disabled),button:not(:disabled)')];
-      const first = focusable[0];
-      const last = focusable.at(-1);
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
-  });
-  root.querySelector('[data-cancel]').focus();
-  return { root, pending, finish };
 }
 
 export function confirmBiomeReplacement() {

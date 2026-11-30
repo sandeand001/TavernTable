@@ -17,6 +17,26 @@ test('scene data roundtrips names, terrain and linked identities while rejecting
   expect(() => encodeScene(corrupt, context)).toThrow('camera');
 });
 
+test('two canonical tokens cannot share one saved character sheet', () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ catalog: [], ruleset: '2014', storage: localStorage });
+  const id = library.create('Guard', { characterKind: 'npc', tokenAppearance: 'knight' });
+  const scene = sceneState({ characterId: id, name: 'Guard' });
+  scene.creatures.push({
+    ...scene.creatures[0],
+    id: 'token-2',
+    instanceNumber: 2,
+    gridX: 3,
+    gridY: 3,
+    pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 3.5 } },
+  });
+  scene.tokenCounters.nextId = 2;
+  scene.tokenCounters.types[0][1] = 2;
+  expect(() => encodeScene(scene, { ruleset: '2014', library })).toThrow(
+    /duplicate character placement/
+  );
+});
+
 test('flight poses roundtrip at their absolute altitude and cannot be restored inside terrain', () => {
   localStorage.clear();
   const library = new CharacterLibrary({ catalog: [], ruleset: '2014', storage: localStorage });

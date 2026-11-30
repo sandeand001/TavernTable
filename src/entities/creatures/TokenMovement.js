@@ -61,6 +61,7 @@ export function linkTokenCharacter(token, library, characterId) {
   token.characterSheetId = character.id;
   token.name = character.name;
   token.nameMode = 'character';
+  if (character.characterKind === 'npc') token.allegiance = character.disposition ?? 'neutral';
   characterLibraries.set(token, library);
   const style = { ...token.movementSettings };
   delete style.speed;

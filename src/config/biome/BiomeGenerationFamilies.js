@@ -1,6 +1,6 @@
 import { ALL_BIOMES, CAVERN_BIOME_KEYS, DUNGEON_ROOM_COUNT } from './BiomeConstants.js';
 import { getBiomeFloraProfile } from '../terrain/FloraProfiles.js';
-import { PURE_POLY_GENERATION_BIOMES } from '../assets/PurePolyAssets.js';
+import { PROTECTED_SCENERY_PACKS, supportsBiomeSceneryPack } from '../assets/BiomeSceneryAssets.js';
 
 const variants = (...keys) =>
   keys.map((key) => {
@@ -58,7 +58,6 @@ const ROUGHNESS = {
     'thornscrub',
     'cedarHighlands',
     'deadForest',
-    'petrifiedForest',
   ],
 };
 const MOISTURE = {
@@ -72,17 +71,7 @@ const MOISTURE = {
     ],
     'Biases low ground toward basins or dry terrain where the biome supports it.'
   ),
-  variants: [
-    'desertHot',
-    'desertCold',
-    'oasis',
-    'saltFlats',
-    'geyserBasin',
-    'swamp',
-    'wetlands',
-    'bloodMarsh',
-    'mangrove',
-  ],
+  variants: ['desertHot', 'desertCold', 'oasis', 'swamp', 'wetlands', 'bloodMarsh', 'mangrove'],
 };
 const DENSITY = {
   ...choice(
@@ -118,10 +107,13 @@ const ASSET_PACK = {
     [
       ['standard', 'Built-in scenery'],
       ['pure-poly', 'Pure Poly scenery'],
+      ['hearthfold', 'Hearthfold preview'],
     ],
-    'Requires protected-asset access. Scenery still uses the existing grid-based movement rules.'
+    'Protected scenery requires asset access. Hearthfold construction previews still use some built-in roofs, fortifications, floors and dressing.'
   ),
-  variants: PURE_POLY_GENERATION_BIOMES,
+  variants: [
+    ...new Set(Object.values(PROTECTED_SCENERY_PACKS).flatMap((pack) => pack.generationBiomes)),
+  ],
 };
 
 const variantField = (list, defaultKey) => ({
@@ -140,12 +132,11 @@ const family = ({ key, label, emoji, variantKeys, defaultKey, choices }) => ({
   fields: [
     variantField(variants(...variantKeys), defaultKey),
     ...choices,
-    ...(variantKeys.some((variant) => PURE_POLY_GENERATION_BIOMES.includes(variant))
-      ? [ASSET_PACK]
-      : []),
+    ...(variantKeys.some((variant) => ASSET_PACK.variants.includes(variant)) ? [ASSET_PACK] : []),
   ],
 });
 
+// Commented variants are temporarily hidden pending the biome asset backlog.
 export const BIOME_GENERATION_FAMILIES = Object.freeze([
   family({
     key: 'wildlands',
@@ -163,8 +154,6 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
       'forestTemperate',
       'forestConifer',
       'deadForest',
-      'petrifiedForest',
-      'bambooThicket',
       'orchard',
       'mysticGrove',
       'feywildBloom',
@@ -177,7 +166,7 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
     key: 'desert',
     label: 'Desert',
     emoji: '🏜️',
-    variantKeys: ['desertHot', 'desertCold', 'sandDunes', 'oasis', 'saltFlats', 'thornscrub'],
+    variantKeys: ['desertHot', 'desertCold', 'sandDunes', 'oasis', 'thornscrub'],
     defaultKey: 'desertHot',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
@@ -185,7 +174,11 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
     key: 'frozen',
     label: 'Frozen',
     emoji: '❄️',
-    variantKeys: ['tundra', 'glacier', 'frozenLake', 'packIce'],
+    variantKeys: [
+      'tundra',
+      'glacier',
+      // 'frozenLake',
+    ],
     defaultKey: 'tundra',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
@@ -193,7 +186,7 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
     key: 'highlands',
     label: 'Mountains & Highlands',
     emoji: '🏔️',
-    variantKeys: ['mountain', 'alpine', 'screeSlope', 'cedarHighlands', 'geyserBasin'],
+    variantKeys: ['mountain', 'alpine', 'screeSlope', 'cedarHighlands'],
     defaultKey: 'mountain',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
@@ -201,7 +194,13 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
     key: 'wetland',
     label: 'Wetland',
     emoji: '🪵',
-    variantKeys: ['swamp', 'wetlands', 'floodplain', 'bloodMarsh', 'mangrove'],
+    variantKeys: [
+      'swamp',
+      'wetlands',
+      'floodplain',
+      'bloodMarsh',
+      // 'mangrove',
+    ],
     defaultKey: 'swamp',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
@@ -209,7 +208,7 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
     key: 'water',
     label: 'Water & Coast',
     emoji: '🌊',
-    variantKeys: ['coast', 'riverLake', 'ocean', 'coralReef'],
+    variantKeys: ['coast', 'riverLake', 'ocean'],
     defaultKey: 'coast',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
@@ -223,7 +222,7 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
       'fungalGrove',
       'crystalFields',
       'crystalSpires',
-      'eldritchRift',
+      // 'eldritchRift',
     ],
     defaultKey: 'cavern',
     choices: [
@@ -263,10 +262,15 @@ export const BIOME_GENERATION_FAMILIES = Object.freeze([
   }),
   family({
     key: 'volcanic',
-    label: 'Volcanic',
+    label: 'Ash & Obsidian',
     emoji: '🌋',
-    variantKeys: ['volcanic', 'obsidianPlain', 'ashWastes', 'lavaFields'],
-    defaultKey: 'volcanic',
+    variantKeys: [
+      // 'volcanic',
+      'obsidianPlain',
+      'ashWastes',
+      // 'lavaFields',
+    ],
+    defaultKey: 'obsidianPlain',
     choices: [RELIEF, ROUGHNESS, MOISTURE, DENSITY],
   }),
   family({
@@ -353,8 +357,8 @@ export function isBiomeGenerationFieldAvailable(field, biomeKey, assetPack = 'st
     !field.variants ||
     field.variants.includes(biomeKey) ||
     (field.id === 'density' &&
-      assetPack === 'pure-poly' &&
-      PURE_POLY_GENERATION_BIOMES.includes(biomeKey))
+      assetPack !== 'standard' &&
+      supportsBiomeSceneryPack(assetPack, biomeKey))
   );
 }
 
@@ -379,6 +383,8 @@ export function normalizeBiomeGenerationChoices(familyKey, input = {}, recipe = 
   const assetPack = hasAssetPack
     ? selectedValue(input, assetPackField, { assetPack: previousAssetPack })
     : 'standard';
+  if (!supportsBiomeSceneryPack(assetPack, biomeKey))
+    throw new Error('The selected scenery source is unavailable for this biome');
   const activeFields = selectedFamily.fields.filter((field) =>
     isBiomeGenerationFieldAvailable(field, biomeKey, assetPack)
   );
@@ -389,7 +395,7 @@ export function normalizeBiomeGenerationChoices(familyKey, input = {}, recipe = 
     ])
   );
   const generation = { biomeKey };
-  if (assetPack === 'pure-poly') generation.assetPack = assetPack;
+  if (assetPack !== 'standard') generation.assetPack = assetPack;
   if (selectedFamily.fields.some(({ id }) => id === 'relief')) {
     const previousRelief =
       recipe?.version === 1 && recipe.biomeKey === biomeKey ? recipe.values?.relief : undefined;
@@ -401,15 +407,6 @@ export function normalizeBiomeGenerationChoices(familyKey, input = {}, recipe = 
     generation.relief = values.relief
       ? { gentle: 0.7, balanced: 1, dramatic: 1.4 }[values.relief]
       : (previousRelief ?? 1);
-    if (biomeKey === 'saltFlats') {
-      const previousVersion =
-        recipe?.version === 1 && recipe.biomeKey === biomeKey
-          ? recipe.values?.saltFlatReliefVersion
-          : undefined;
-      if (previousVersion !== undefined && previousVersion !== 1)
-        throw new TypeError('Saved Salt Flats relief version is invalid');
-      generation.saltFlatReliefVersion = 1;
-    }
   }
   if (values.roughness)
     generation.roughness = { smooth: 0.75, balanced: 1, rugged: 1.35 }[values.roughness];
@@ -469,7 +466,7 @@ export function getBiomeGenerationReviewDefaults(biomeKey, recipe = null) {
   if (!recipe || recipe.version !== 1 || recipe.biomeKey !== biomeKey) return defaults;
   const values = recipe.values || {};
   if (values.assetPack !== undefined) {
-    if (!['standard', 'pure-poly'].includes(values.assetPack))
+    if (!supportsBiomeSceneryPack(values.assetPack, biomeKey))
       throw new TypeError('Saved scenery source is invalid');
     defaults.assetPack = values.assetPack;
   }

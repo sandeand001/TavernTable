@@ -1,6 +1,83 @@
 /* eslint-disable camelcase -- Fixtures intentionally preserve the providers' external schemas. */
 import { normalizeEquipment2024, normalizeOpen5e } from '../../../tools/resource-import.js';
 
+test('class table columns stay under their class with readable values, not ordinal feature entries', () => {
+  const entries = normalizeOpen5e({
+    documentId: 'test',
+    ruleset: '2014',
+    collections: {
+      CharacterClass: [
+        { pk: 'test_bard', fields: { document: 'test', name: 'Bard', desc: 'Class reference.' } },
+      ],
+      ClassFeature: [
+        {
+          pk: 'test_bard_slots-1st',
+          fields: {
+            document: 'test',
+            parent: 'test_bard',
+            name: '1st',
+            desc: '[Column data]',
+            feature_type: 'SPELL_SLOTS',
+          },
+        },
+        {
+          pk: 'test_bard_inspiration',
+          fields: {
+            document: 'test',
+            parent: 'test_bard',
+            name: 'Inspiration',
+            desc: 'Inspiration rules.',
+            feature_type: 'CLASS_FEATURE',
+          },
+        },
+      ],
+      ClassFeatureItem: [
+        {
+          pk: 'slot-2',
+          fields: { parent: 'test_bard_slots-1st', level: 2, column_value: '3', detail: null },
+        },
+        {
+          pk: 'slot-1',
+          fields: { parent: 'test_bard_slots-1st', level: 1, column_value: '2', detail: null },
+        },
+      ],
+    },
+  });
+  expect(entries.some((entry) => entry.name === '1st')).toBe(false);
+  expect(entries.find((entry) => entry.kind === 'class').description.join('\n')).toContain(
+    '1st-level spell slots'
+  );
+  expect(entries.find((entry) => entry.kind === 'class').description.join('\n')).toContain(
+    'Level 1: 2'
+  );
+  expect(entries.find((entry) => entry.kind === 'class').description.join('\n')).not.toContain(
+    '[Column data]'
+  );
+  expect(entries.find((entry) => entry.kind === 'feature').name).toBe('Bard: Inspiration');
+});
+
+test('orphaned class columns are reported instead of silently discarded', () => {
+  expect(() =>
+    normalizeOpen5e({
+      documentId: 'test',
+      ruleset: '2014',
+      collections: {
+        ClassFeature: [
+          {
+            pk: 'test_slots-1st',
+            fields: {
+              document: 'test',
+              parent: 'missing-class',
+              name: '1st',
+              desc: '[Column data]',
+            },
+          },
+        ],
+      },
+    })
+  ).toThrow('no parent class');
+});
+
 test('the 2024 adapter preserves native casting, healing modifiers, and explicit upcasting tables', () => {
   const spell = {
     pk: 'srd-2024_cure-wounds',
@@ -156,4 +233,8 @@ test('reference collections retain stat blocks and their child actions under nam
   expect(entries[0].description.join('\n')).toContain('Armor Class: 15');
   expect(entries[0].description.join('\n')).toContain('Bite');
   expect(entries[0].description.join('\n')).toContain('1d8 piercing damage');
+  expect(entries[0].statBlock).toMatchObject({
+    fields: { armor_class: 15, hit_points: 40 },
+    children: [{ collection: 'CreatureAction', fields: { name: 'Bite' } }],
+  });
 });

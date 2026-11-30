@@ -36,6 +36,10 @@ function fixture() {
     campaignMapId: 'map-main',
     placedTokens: [sprite],
     spatial: { tileWorldSize: 1 },
+    modelAssetCache: {
+      hasProtectedAssetKeyProvider: () => true,
+      verifyProtectedAssetAccess: jest.fn().mockResolvedValue(undefined),
+    },
     token3DAdapter: {
       isMovementInProgress: () => false,
       getStablePlacement: (token) => ({ pose: { kind: 'ground', world: token.world } }),
@@ -167,7 +171,13 @@ test('automatic connected Dungeon planning passes a complete plan to the atomic 
       areas: expect.any(Array),
       connections: expect.any(Array),
     }),
-    { seed: expect.any(Number), biomeKey: 'dungeon', densityMultiplier: 1, expectedScene }
+    {
+      seed: expect.any(Number),
+      biomeKey: 'dungeon',
+      assetPack: 'hearthfold',
+      densityMultiplier: 1,
+      expectedScene,
+    }
   );
   expect(replace.mock.calls[0][1].areas.filter(({ kind }) => kind === 'room')).toHaveLength(2);
 });
@@ -203,7 +213,7 @@ test('generation is cancelled if the active map changes during the review', asyn
   expect(document.getElementById('biome-generation-status').textContent).toMatch(/map changed/i);
 });
 
-test('a configured but unavailable protected key is explained before offering built-in scenery', async () => {
+test('unavailable Hearthfold access is explained without offering a scenery-source fallback', async () => {
   const { gm } = fixture();
   gm.modelAssetCache = {
     hasProtectedAssetKeyProvider: () => true,
@@ -216,16 +226,41 @@ test('a configured but unavailable protected key is explained before offering bu
   variant.value = 'desertHot';
   variant.dispatchEvent(new Event('change', { bubbles: true }));
   expect(gm.modelAssetCache.verifyProtectedAssetAccess).toHaveBeenCalled();
-  expect(root.querySelector('[data-field="assetPack"] small').textContent).toMatch(
+  expect(root.querySelector('[data-scenery-availability]').textContent).toMatch(
     /key service unavailable/i
   );
-  expect(root.querySelector('[name="assetPack"]').value).toBe('standard');
-  expect(root.querySelector('[name="assetPack"] option[value="pure-poly"]').disabled).toBe(true);
+  expect(root.querySelector('[name="assetPack"]')).toBeNull();
+  expect(root.querySelector('button[type="submit"]').disabled).toBe(true);
   root.querySelector('[data-cancel]').click();
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
 
-test('a stalled key check times out and still allows built-in scenery', async () => {
+test('Hearthfold access is checked independently of the older protected scenery pack', async () => {
+  const { gm, controller } = fixture();
+  const button = document.createElement('button');
+  button.className = 'biome-btn';
+  button.dataset.biome = 'forestTemperate';
+  document.getElementById('biome-menu-root').appendChild(button);
+  controller.selectBiome('forestTemperate');
+  gm.modelAssetCache = {
+    hasProtectedAssetKeyProvider: () => true,
+    verifyProtectedAssetAccess: jest.fn(async (id) => {
+      if (id.startsWith('pure-poly-')) throw new Error('Pure Poly key unavailable');
+    }),
+  };
+  document.getElementById('generate-map').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const root = document.querySelector('[data-biome-generation-review]');
+  expect(root.querySelector('[name="assetPack"]')).toBeNull();
+  expect(root.querySelector('button[type="submit"]').disabled).toBe(false);
+  expect(gm.modelAssetCache.verifyProtectedAssetAccess).toHaveBeenCalledWith(
+    expect.stringMatching(/^hearthfold-/)
+  );
+  root.querySelector('[data-cancel]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+});
+
+test('a stalled Hearthfold key check keeps generation disabled after a late response', async () => {
   const { gm } = fixture();
   let release;
   gm.modelAssetCache = {
@@ -243,12 +278,11 @@ test('a stalled key check times out and still allows built-in scenery', async ()
     const variant = root.querySelector('[name="variant"]');
     variant.value = 'desertHot';
     variant.dispatchEvent(new Event('change', { bubbles: true }));
-    expect(root.querySelector('[data-field="assetPack"] small').textContent).toMatch(/timed out/i);
-    expect(root.querySelector('[name="assetPack"]').value).toBe('standard');
-    expect(root.querySelector('[name="assetPack"] option[value="pure-poly"]').disabled).toBe(true);
+    expect(root.querySelector('[data-scenery-availability]').textContent).toMatch(/timed out/i);
+    expect(root.querySelector('button[type="submit"]').disabled).toBe(true);
     release();
     await Promise.resolve();
-    expect(root.querySelector('[name="assetPack"] option[value="pure-poly"]').disabled).toBe(true);
+    expect(root.querySelector('button[type="submit"]').disabled).toBe(true);
     root.querySelector('[data-cancel]').click();
   } finally {
     jest.useRealTimers();
@@ -289,7 +323,8 @@ test('revoked protected access during review prevents replacing the map', async 
   const variant = review.querySelector('[name="variant"]');
   variant.value = 'desertHot';
   variant.dispatchEvent(new Event('change', { bubbles: true }));
-  expect(review.querySelector('[name="assetPack"]').value).toBe('pure-poly');
+  expect(review.querySelector('[name="assetPack"]')).toBeNull();
+  expect(review.querySelector('button[type="submit"]').disabled).toBe(false);
   review.querySelector('form').requestSubmit();
   await new Promise((resolve) => setTimeout(resolve, 0));
   document.querySelector('[data-biome-replacement-confirmation] form').requestSubmit();
@@ -509,20 +544,36 @@ test('the picker condenses legacy biomes into thirteen families and restores a s
   expect(underground.getAttribute('aria-pressed')).toBe('true');
 });
 
-test('ordinary underground biomes hide tree placeables from the manual palette', async () => {
-  document.body.innerHTML = '<div id="terrain-placeables-root"></div>';
-  const engine = new TerrainEngine(25, 25);
-  engine.setBiome('cavern', { generateIfFlat: false });
-  window.gameManager = { terrainEngine: engine };
-  const controller = createSidebar();
-  controller.buildTerrainPlaceablesMenuSafely();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+test.each([
+  'saltFlats',
+  'packIce',
+  'geyserBasin',
+  'coralReef',
+  'petrifiedForest',
+  'bambooThicket',
+  'frozenLake',
+  'mangrove',
+  'eldritchRift',
+  'volcanic',
+  'lavaFields',
+])(
+  'a saved %s map retains its terrain without appearing in generation choices',
+  async (biomeKey) => {
+    document.body.innerHTML = '<div id="biome-menu-root"></div>';
+    const engine = new TerrainEngine(10, 10);
+    const saved = engine.save();
+    saved.biomeKey = biomeKey;
+    saved.heights[0][0] = 2;
+    engine.load(saved);
+    window.gameManager = { terrainEngine: engine };
+    const controller = createSidebar();
+    controller.buildBiomeMenuSafely();
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-  const trees = [...document.querySelectorAll('.placeable-btn')].filter(
-    ({ dataset }) =>
-      dataset.placeable.startsWith('tree-') || dataset.placeable.startsWith('family-')
-  );
-  expect(trees.length).toBeGreaterThan(0);
-  expect(trees.every((button) => button.hidden && button.disabled)).toBe(true);
-  expect(document.querySelector('[data-placeable="mushroom-common"]').hidden).toBe(false);
-});
+    const variants = [...document.querySelectorAll('.biome-btn')].flatMap((button) =>
+      button.dataset.biomeVariants.split('|')
+    );
+    expect(variants).not.toContain(biomeKey);
+    expect(engine.save()).toEqual(saved);
+  }
+);

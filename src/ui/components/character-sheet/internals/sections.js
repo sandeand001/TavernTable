@@ -63,6 +63,15 @@ export function renderIdentitySection(context, character) {
 export function renderCoreSection(context, character, stats, snapshot = null) {
   const traits = { ...FALL_TRAITS_DEFAULTS, ...character.fallTraits };
   return `
+      ${
+        character.npcStatBlock
+          ? `<section class="sheet-card"><details>
+        <summary>${escape(character.npcStatBlock.name)} statblock</summary>
+        <small>Traits and actions are manual.</small>
+        ${character.npcStatBlock.description.map((text) => `<p>${escape(text)}</p>`).join('')}
+      </details></section>`
+          : ''
+      }
       <section class="sheet-card sheet-class-selection" aria-label="Class selection">
         <h4>Class selection (temporary)</h4>
         <label class="sheet-field">Class (single-class)<select aria-label="Character class" data-character-field="classId">

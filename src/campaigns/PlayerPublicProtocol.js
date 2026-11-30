@@ -961,7 +961,6 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         !snapshot.assetKey.length ||
         snapshot.presentation.mapId !== grant.mapId ||
         !maps?.has(grant.mapId) ||
-        state.observers?.length ||
         state.gameplay?.ownedTokens?.length)
     )
       invalid('The render-only arrival preview does not match an authorized destination');

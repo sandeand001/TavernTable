@@ -45,6 +45,7 @@ const operations = new Map([
   ['playerCommand', 2],
   ['publishLivePresentations', 2],
   ['grantPlacement', 4],
+  ['revokePlacement', 3],
 ]);
 
 function failure(status, message) {
@@ -482,6 +483,8 @@ async function startLocalHost({
             }),
           grantPlacement: (id, playerId, characterId, destination) =>
             gameplay.grant(session, id, playerId, characterId, destination),
+          revokePlacement: (id, playerId, characterId) =>
+            authority.revokePlacement(session, id, playerId, characterId),
           sessionInfo: async (id) => {
             authority.requireDM(session);
             const state = await store.readCharacters(id);
@@ -648,6 +651,7 @@ async function startLocalHost({
             'assignCharacter',
             'publishMap',
             'grantPlacement',
+            'revokePlacement',
           ].includes(command.operation)
         )
           broadcast(changedCampaign, identity.id, command.operation, revisions, shared);

@@ -535,12 +535,19 @@ export function isCloudPlacementDestination(value) {
     typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
   return (
     record(value) &&
-    keys(value, ['mapId', 'gridX', 'gridY', 'surfaceId']) &&
+    keys(value, [
+      'mapId',
+      'gridX',
+      'gridY',
+      'surfaceId',
+      ...(Object.hasOwn(value, 'area') ? ['area'] : []),
+    ]) &&
     identifier(value.mapId) &&
     Number.isSafeInteger(value.gridX) &&
     value.gridX >= 0 &&
     Number.isSafeInteger(value.gridY) &&
     value.gridY >= 0 &&
+    (value.area === undefined || typeof value.area === 'boolean') &&
     (value.surfaceId === null || identifier(value.surfaceId))
   );
 }
@@ -548,7 +555,15 @@ export function isCloudPlacementDestination(value) {
 export function isCloudPlacementGrant(value) {
   if (
     !record(value) ||
-    !keys(value, ['id', 'characterId', 'mapId', 'gridX', 'gridY', 'surfaceId']) ||
+    !keys(value, [
+      'id',
+      'characterId',
+      'mapId',
+      'gridX',
+      'gridY',
+      'surfaceId',
+      ...(Object.hasOwn(value, 'area') ? ['area'] : []),
+    ]) ||
     !isCloudUUID(value.id) ||
     typeof value.characterId !== 'string' ||
     !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value.characterId)
@@ -559,6 +574,7 @@ export function isCloudPlacementGrant(value) {
     gridX: value.gridX,
     gridY: value.gridY,
     surfaceId: value.surfaceId,
+    ...(value.area === undefined ? {} : { area: value.area }),
   });
 }
 

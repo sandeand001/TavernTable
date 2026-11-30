@@ -1,4 +1,5 @@
 import { CharacterLibrary } from '../entities/characters/CharacterLibrary.js';
+import { validateNpcCopyGroup } from '../entities/characters/NpcCopies.js';
 import { edition } from '../rules/editions.js';
 import {
   CHARACTER_BACKUP_LIMIT,
@@ -207,11 +208,20 @@ export default class CampaignCharacters {
     return this.engine.spell(...args);
   }
 
-  create(name, { linkTokenId, fallTraits, conditions } = {}) {
-    return this._mutate((engine) => engine.create(name, { fallTraits, conditions }), {
+  create(name, { linkTokenId, ...options } = {}) {
+    return this._mutate((engine) => engine.create(name, options), {
       type: 'create',
       linkTokenId,
     });
+  }
+  nextNpcCopyName(id) {
+    return this.engine.nextNpcCopyName(id);
+  }
+  copyNpcWithScene(id, capture) {
+    if (this.store?.identity?.role === 'player') throw new Error('Only the DM can duplicate NPCs');
+    if (typeof capture !== 'function')
+      throw new Error('NPC copies require an atomic scene capture');
+    return this._mutate((engine) => engine.copyNpc(id), null, capture);
   }
   replace(id, name) {
     return this._mutate((engine) => engine.replace(id, name), { type: 'replace', oldId: id });
@@ -319,6 +329,8 @@ export default class CampaignCharacters {
     return this._mutate(
       (engine) => {
         const character = { ...data.character, id: globalThis.crypto.randomUUID() };
+        validateNpcCopyGroup(character);
+        delete character.duplicateGroup;
         engine.rest.restore(character, data.rest, data.character.id, data.actions, data.layout);
         return character.id;
       },
@@ -410,7 +422,7 @@ export default class CampaignCharacters {
     ]);
   }
 
-  _mutate(operation, change = null) {
+  _mutate(operation, change = null, captureScene = null) {
     const combatFactory = this.combatSnapshotFactory;
     this.pendingWrites++;
     this.sceneProvider?.saving?.();
@@ -421,11 +433,13 @@ export default class CampaignCharacters {
         this.engine.storage.snapshot()
       );
       const result = operation(next);
-      const captured = await this.sceneProvider?.capture(next, {
-        change,
-        result,
-        combat: combatFactory?.(next),
-      });
+      const captured = captureScene
+        ? await captureScene(next, result)
+        : await this.sceneProvider?.capture(next, {
+            change,
+            result,
+            combat: combatFactory?.(next),
+          });
       const receipt = await this.store.commitCharacters(this.campaign.id, {
         ruleset: this.ruleset,
         revision: this.revision,
@@ -445,8 +459,18 @@ export default class CampaignCharacters {
       this.campaign = { ...this.campaign, charactersRevision: receipt.revision };
       if (captured) {
         this._sceneReceipt(captured, receipt.sceneRevision, receipt.sceneSavedAt);
-        this.sceneProvider.committed?.(captured, { change, result });
-        this.sceneProvider.saved?.(captured);
+        try {
+          this.sceneProvider?.committed?.(captured, { change, result });
+          this.sceneProvider?.saved?.(captured);
+        } catch (error) {
+          throw Object.assign(
+            new Error(
+              'Character changes were saved, but the local view could not finish. Reload the campaign.',
+              { cause: error }
+            ),
+            { committed: true }
+          );
+        }
       }
       this.failure = null;
       return result;

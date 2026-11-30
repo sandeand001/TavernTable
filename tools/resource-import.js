@@ -1,4 +1,9 @@
 /* eslint-disable camelcase -- Provider fields and catalog dice-table keys preserve upstream names. */
+const {
+  CLASS_TABLE_MARKER,
+  formatClassProgression,
+  normalizeClassReferences,
+} = require('../src/resources/ClassReferences.js');
 const title = (value) =>
   String(value)
     .replace(/[-_]/g, ' ')
@@ -178,9 +183,22 @@ function normalizeOpen5e({ documentId, ruleset, core = false, collections }) {
     SkillDescription: 'rule',
     DamageTypeDescription: 'rule',
   };
+  const statBlock = (row) => ({
+    fields: { ...row.fields },
+    children: (children.get(`${row.sourceCollection}:${row.pk}`) || []).map((child) => ({
+      collection: child.sourceCollection,
+      sourceIndex: child.pk,
+      ...statBlock(child),
+    })),
+  });
   for (const [collection, kind] of Object.entries(referenceKinds)) {
     for (const row of collections[collection] || []) {
       sourceRow(row);
+      if (collection === 'ClassFeature' && row.fields.desc === CLASS_TABLE_MARKER) {
+        if (!collections.CharacterClass?.some((parent) => parent.pk === row.fields.parent))
+          throw new Error(`Class progression column has no parent class: ${row.pk}`);
+        continue;
+      }
       const actualKind =
         collection === 'CharacterClass' && row.fields.subclass_of ? 'subclass' : kind;
       entries.push({
@@ -194,6 +212,14 @@ function normalizeOpen5e({ documentId, ruleset, core = false, collections }) {
         automationNotes: ['Reference only; apply character and scene effects manually.'],
         sourceIndex: row.pk,
         sourceCollection: collection,
+        ...(collection === 'ClassFeature' && row.fields.parent
+          ? {
+              parentEntryId: `reference:${documentId}:${collections.CharacterClass?.find((parent) => parent.pk === row.fields.parent)?.fields.subclass_of ? 'subclass' : 'class'}:${row.fields.parent}`,
+            }
+          : {}),
+        ...(actualKind === 'monster'
+          ? { statBlock: statBlock({ ...row, sourceCollection: collection }) }
+          : {}),
       });
     }
   }
@@ -235,7 +261,7 @@ function normalizeOpen5e({ documentId, ruleset, core = false, collections }) {
       });
     }
   }
-  return [...entries, ...items.values()];
+  return normalizeClassReferences([...entries, ...items.values()]).entries;
 }
 
 function referenceText(row, children, ancestors = new Set()) {
@@ -244,6 +270,17 @@ function referenceText(row, children, ancestors = new Set()) {
     throw new Error(`Cyclic source resource references: ${key}`);
   const next = new Set([...ancestors, key]);
   const f = row.fields;
+  if (row.sourceCollection === 'ClassFeature' && f.desc === CLASS_TABLE_MARKER) {
+    return formatClassProgression(
+      f.name || title(sourceSlug(row.pk)),
+      f.feature_type,
+      (children.get(key) || []).map((child) => ({
+        level: child.fields.level,
+        value: child.fields.column_value,
+        detail: child.fields.detail,
+      }))
+    );
+  }
   const omitted = new Set([
     'name',
     'document',
@@ -258,6 +295,7 @@ function referenceText(row, children, ancestors = new Set()) {
     'initialHeaderLevel',
     'subclass_of',
     'subspecies_of',
+    'feature_type',
   ]);
   const values = Object.entries(f).filter(
     ([field, value]) =>
@@ -277,7 +315,9 @@ function referenceText(row, children, ancestors = new Set()) {
     const text = referenceText(child, children, next).join('\n');
     if (text)
       body.push(
-        `${child.fields.name || (child.fields.level ? `Level ${child.fields.level}` : 'Details')}\n${text}`
+        child.sourceCollection === 'ClassFeature' && child.fields.desc === CLASS_TABLE_MARKER
+          ? text
+          : `${child.fields.name || (child.fields.level ? `Level ${child.fields.level}` : 'Details')}\n${text}`
       );
   }
   return body;

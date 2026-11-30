@@ -132,6 +132,11 @@ test('real bootstrap mounts the roster only after restoration, keeps saved and g
     document.dispatchEvent(new Event('DOMContentLoaded'));
     const container = document.getElementById('game-container');
     const payload = JSON.stringify({ characterId: 'hero', appearance: 'knight' });
+    const transfer = { types: [SAVED_CHARACTER_DRAG_MIME], dropEffect: 'none' };
+    const over = new Event('dragover', { bubbles: true, cancelable: true });
+    Object.defineProperty(over, 'dataTransfer', { value: transfer });
+    container.dispatchEvent(over);
+    expect(transfer.dropEffect).toBe('move');
     drop(container, [SAVED_CHARACTER_DRAG_MIME], { [SAVED_CHARACTER_DRAG_MIME]: payload });
     expect(gm.inputCoordinator.handleSavedCharacterDrop).toHaveBeenCalledTimes(1);
     expect(gm.inputCoordinator.handleSavedCharacterDrop).toHaveBeenLastCalledWith(payload, 120, 80);
@@ -142,7 +147,7 @@ test('real bootstrap mounts the roster only after restoration, keeps saved and g
     drop(container, ['application/taverntable-token'], {
       'application/taverntable-token': 'knight',
     });
-    expect(gm.inputCoordinator.handleTokenDrop).toHaveBeenCalledWith('knight', 120, 80);
+    expect(gm.inputCoordinator.handleTokenDrop).not.toHaveBeenCalled();
     host.querySelector('[data-roster-action="focus"]').click();
     await settle();
     const sheets = CharacterSheetWindow.mock.results[0].value;

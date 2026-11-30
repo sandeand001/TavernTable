@@ -654,7 +654,7 @@ export function mountCampaignControls(gameManager, services) {
     retry.hidden = state.state !== 'error' || !services.autosave.ready;
     bar.setAttribute('aria-busy', String(state.state === 'loading' || state.state === 'saving'));
   });
-  const traversal = new CampaignTraversalPopup({ gameManager }).attach();
+  new CampaignTraversalPopup({ gameManager }).attach();
   bar.append(heading, name, rules, back, status, retry);
   const store = services.workspace.store;
   const role = store.identity?.role;
@@ -662,7 +662,6 @@ export function mountCampaignControls(gameManager, services) {
   if (role === undefined || role === 'dm') {
     const maps = new CampaignMapControls({
       gameManager,
-      onPassage: (id, point) => traversal.open(id, point),
     });
     const mapTools = document.createElement('section');
     mapTools.className = 'campaign-tools';

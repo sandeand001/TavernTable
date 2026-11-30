@@ -177,11 +177,18 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'place' &&
-    (!only(command.payload, ['characterId', 'appearance', 'grantId']) ||
+    (!only(command.payload, ['characterId', 'appearance', 'grantId', 'target']) ||
       !identifier(command.payload.characterId) ||
       !identifier(command.payload.grantId) ||
       typeof command.payload.appearance !== 'string' ||
-      !command.payload.appearance)
+      !command.payload.appearance ||
+      (command.payload.target !== undefined &&
+        (!only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet']) ||
+          !identifier(command.payload.target.mapId) ||
+          !Number.isInteger(command.payload.target.gridX) ||
+          !Number.isInteger(command.payload.target.gridY) ||
+          (command.payload.target.elevationFeet !== undefined &&
+            !Number.isFinite(command.payload.target.elevationFeet)))))
   )
     invalid();
   return command;

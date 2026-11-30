@@ -375,7 +375,13 @@ export default class CloudCampaignClientStore {
   grantPlacement(id, { seatId, characterId, accessGeneration, destination } = {}) {
     this._identity();
     this._resource(id);
-    const target = destination && { ...destination, surfaceId: destination.surfaceId ?? null };
+    const target = destination && {
+      ...destination,
+      ...(destination.area === true
+        ? { gridX: destination.gridX ?? 0, gridY: destination.gridY ?? 0 }
+        : {}),
+      surfaceId: destination.surfaceId ?? null,
+    };
     if (
       !isCloudUUID(seatId) ||
       typeof characterId !== 'string' ||

@@ -157,6 +157,7 @@ export class InteractionManager {
         event.button !== 0 ||
         this.isSpacePressed ||
         (!gm.tokenManager?.selectedSavedCharacterId &&
+          !gm.playerInput?.pendingPlacement &&
           !gm.campaignViewBusy &&
           !gm.campaignMapFailure &&
           !gm.inputCoordinator?.savedCharacterPending)
@@ -368,8 +369,12 @@ export class InteractionManager {
       intent ||= {
         token: gm.token3DAdapter?.getSelectedToken?.() || null,
         mapId: gm.campaignMapId,
-        characterId: gm.tokenManager?.selectedSavedCharacterId,
-        appearance: gm.tokenManager?.selectedSavedCharacterAppearance,
+        characterId:
+          gm.playerInput?.pendingPlacement?.characterId ||
+          gm.tokenManager?.selectedSavedCharacterId,
+        appearance:
+          gm.playerInput?.pendingPlacement?.appearance ||
+          gm.tokenManager?.selectedSavedCharacterAppearance,
       };
       if (gm.campaignMapFailure) throw gm.campaignMapFailure;
       if (gm.campaignViewBusy || gm.inputCoordinator?.savedCharacterPending) {

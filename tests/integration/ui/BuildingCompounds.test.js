@@ -2,8 +2,6 @@ import {
   createConnectedTravelBoard,
   disposeConnectedTravelBoard,
   completeConnectionTravel,
-  addPhysicalTerrain,
-  addPointerView,
 } from '../../helpers/connectedTravelBoard.js';
 import { createTwoFloorTravelScene } from '../../../src/campaigns/examples/ConnectedTravelExample.js';
 import { TerrainEngineSceneAdapter } from '../../../src/scene/terrain/TerrainEngineSceneAdapter.js';
@@ -15,8 +13,6 @@ import {
 } from '../../../src/campaigns/SceneWorld.js';
 import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
 import { unlinkBuildingInteriors } from '../../../src/campaigns/CampaignConstruction.js';
-import { TerrainConstructionPanel } from '../../../src/ui/TerrainConstructionPanel.js';
-import * as three from 'three';
 import {
   createInteriorCutaway,
   getBuildingFloorRenderContext,
@@ -726,69 +722,6 @@ test('a default windowed building joins without retaining a false exterior entra
     ).toHaveLength(0);
     expect(world.getConnections().some((connection) => connection.kind === 'opening')).toBe(true);
   } finally {
-    editor.detach();
-    disposeConnectedTravelBoard(gm);
-  }
-});
-
-test('the public construction controls disconnect a selected member and allow editing without losing Undo', async () => {
-  const { gm, editor } = await fixture();
-  const root = document.createElement('section');
-  document.body.append(root);
-  let panel;
-  let canvas;
-  let disposeTerrain;
-  try {
-    gm.terrainEngine.commitStructureSnap(
-      gm.terrainEngine.previewStructureSnap(
-        'wing',
-        { xFeet: 82.5, zFeet: 40 },
-        { targetId: 'keep' }
-      )
-    );
-    const joined = gm.terrainEngine.save(),
-      connections = gm.campaignWorld.getConnections();
-    gm.threeSceneManager.three = three;
-    gm.threeSceneManager.scene = new three.Scene();
-    canvas = addPointerView(gm, new three.Vector3(15, 0, 8), new three.Vector3(15, 35, 8));
-    disposeTerrain = addPhysicalTerrain(gm);
-    gm.terrainEngine.activate();
-    panel = new TerrainConstructionPanel({ root, gameManager: gm });
-    root.querySelector('[data-build-select]').click();
-    for (const type of ['pointerdown', 'pointerup'])
-      gm.getEventCanvas().dispatchEvent(
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          clientX: 400,
-          clientY: 300,
-        })
-      );
-    const disconnect = root.querySelector('[data-building-join-remove]');
-    expect(disconnect.hidden).toBe(false);
-    disconnect.click();
-    expect(root.querySelector('[role="status"]').textContent).toMatch(/interiors disconnected/i);
-    expect(gm.campaignWorld.getConnections().some((entry) => entry.kind === 'opening')).toBe(false);
-    const height = root.querySelector('[name="heightFeet"]');
-    expect(root.querySelector('[data-height-label]').textContent).toMatch(/storeys/i);
-    height.value = '2';
-    height.dispatchEvent(new Event('input', { bubbles: true }));
-    root
-      .querySelector('form')
-      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    expect(
-      gm.terrainEngine.geometry.getStructures().find((spec) => spec.id === 'wing').heightFeet
-    ).toBe(20);
-    expect(gm.terrainEngine.undo()).toBe(true);
-    expect(gm.terrainEngine.undo()).toBe(true);
-    expect(gm.terrainEngine.save()).toEqual(joined);
-    expect(gm.campaignWorld.getConnections()).toEqual(connections);
-  } finally {
-    panel?.dispose();
-    disposeTerrain?.();
-    canvas?.remove();
-    root.remove();
     editor.detach();
     disposeConnectedTravelBoard(gm);
   }

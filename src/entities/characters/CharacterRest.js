@@ -211,7 +211,8 @@ export default class CharacterRest {
     snapshot = null,
     sourceId = character.id,
     actionSnapshot = null,
-    layoutSnapshot = null
+    layoutSnapshot = null,
+    additional = []
   ) {
     if (snapshot !== null) this._validate(snapshot, sourceId);
     const state =
@@ -231,6 +232,7 @@ export default class CharacterRest {
     this._write(character, state, [
       [this.library.actions.key(character.id), JSON.stringify(actions)],
       [this.library.layouts.key(character.id), JSON.stringify(layout)],
+      ...additional,
     ]);
   }
 

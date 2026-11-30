@@ -18,8 +18,6 @@ import {
   getSunTimeControl,
   getBiomeButtons,
   getBiomeButtonByKey,
-  getTreeDensityControls,
-  getTerrainPlaceablesRoot,
   getTerrainModeEls,
 } from './dom-helpers.js';
 
@@ -52,8 +50,10 @@ import {
   getBiomeGenerationFamily,
   getBiomeGenerationVariant,
 } from '../config/biome/BiomeGenerationFamilies.js';
-import { isAssetAllowedInBiome } from '../config/assets/BiomeAssetMatrix.js';
-import { PURE_POLY_ASSETS } from '../config/assets/PurePolyAssets.js';
+import {
+  PROTECTED_SCENERY_PACKS,
+  supportsBiomeSceneryPack,
+} from '../config/assets/BiomeSceneryAssets.js';
 import { chooseDifferentDungeonSeed } from '../terrain/generation/DungeonLayouts.js';
 
 function generationReviewGrid(scene, mapId, engine) {
@@ -80,13 +80,14 @@ function generationReviewGrid(scene, mapId, engine) {
 
 const PROTECTED_SCENERY_CHECK_TIMEOUT_MS = 10000;
 
-async function verifyProtectedScenery(cache) {
-  if (typeof cache?.verifyProtectedAssetAccess !== 'function')
+async function verifyProtectedScenery(cache, pack) {
+  const asset = PROTECTED_SCENERY_PACKS[pack]?.assets[0];
+  if (typeof cache?.verifyProtectedAssetAccess !== 'function' || !asset)
     throw new Error('Protected scenery access is unavailable');
   let timeout;
   try {
     await Promise.race([
-      cache.verifyProtectedAssetAccess(PURE_POLY_ASSETS[0].id),
+      cache.verifyProtectedAssetAccess(asset.id),
       new Promise((_, reject) => {
         timeout = setTimeout(
           () => reject(new Error('The protected scenery access check timed out')),
@@ -106,7 +107,6 @@ class SidebarController {
     this.activeTab = 'dice-log';
     this.diceLogEntries = [];
     this.maxLogEntries = 50;
-    this._placeablesBuilt = false;
     this._biomesBuilt = false;
     this._lifecycle = 0;
     this._disposers = [];
@@ -114,7 +114,6 @@ class SidebarController {
     if (typeof window !== 'undefined')
       this._listen(window, 'taverntable:campaignViewStateChanged', () => {
         this._syncGenerationSelection();
-        this._syncPlaceableSuitability();
       });
   }
 
@@ -232,7 +231,6 @@ class SidebarController {
     this.compendiumSidebar?.destroy();
     this.compendiumSidebar = null;
     for (const dispose of this._disposers.splice(0).reverse()) dispose();
-    this._placeablesBuilt = false;
     this._biomesBuilt = false;
     this._lifecycle++;
   }
@@ -293,26 +291,13 @@ class SidebarController {
     else if (tabId === 'compendium') {
       this.compendiumReady = this._showCompendium(this.pendingCompendiumEntry);
       this.pendingCompendiumEntry = null;
-    } else if (tabId === 'terrain') {
-      this.buildTerrainPlaceablesMenuSafely();
-      try {
-        window.gameManager?.terrainEngine?.setPlaceablesPanelVisible?.(true);
-      } catch (_) {
-        /* ignore */
-      }
     } else if (tabId === 'biomes') {
       this.buildBiomeMenuSafely();
       this._wireGenerateMapButton();
       this._syncRichShadingControlsFromState();
     }
-    if (tabId !== 'terrain') {
-      try {
-        window.gameManager?.terrainEngine?.setPlaceablesPanelVisible?.(false);
-      } catch (_) {
-        /* ignore */
-      }
-      this._ensureTerrainModeToggleOff();
-    }
+    window.gameManager?.terrainEngine?.setPlaceablesPanelVisible?.(false);
+    if (tabId !== 'terrain') this._ensureTerrainModeToggleOff();
   }
 
   _ensureTerrainModeToggleOff() {
@@ -332,8 +317,6 @@ class SidebarController {
         } catch (_) {
           /* ignore */
         }
-        const removalToggle = document.getElementById('placeable-removal-toggle');
-        if (removalToggle) removalToggle.checked = false;
       }
 
       logger.debug(
@@ -346,185 +329,6 @@ class SidebarController {
         'Failed to auto-disable terrain mode',
         { error: error?.message },
         LOG_CATEGORY.UI
-      );
-    }
-  }
-
-  // ── Public API (Placeables) ───────────────────────────────
-
-  buildTerrainPlaceablesMenuSafely() {
-    if (this._placeablesBuilt) return; // Build only once per session; remove this if dynamic updates needed
-    const lifecycle = this._lifecycle;
-    const root = getTerrainPlaceablesRoot();
-    if (!root) return;
-    root.textContent = '';
-    root.classList.add('placeables-unified-grid');
-
-    // Lazy import to avoid cost until tab viewed
-    import('../config/terrain/TerrainPlaceables.js')
-      .then((mod) => {
-        if (lifecycle !== this._lifecycle) return;
-        const TERRAIN_PLACEABLES = mod.TERRAIN_PLACEABLES || mod.default || {};
-        const entries = Object.entries(TERRAIN_PLACEABLES);
-        if (!entries.length) return;
-
-        // Buckets: match order requirement
-        const buckets = [
-          {
-            key: 'trees',
-            title: 'Trees',
-            filter: ([id, def]) =>
-              def.type === 'plant-family' ||
-              def.treeModel === true ||
-              /^family-/.test(id) ||
-              /^tree-/i.test(id),
-          },
-          {
-            key: 'tropical',
-            title: 'Tropical Plants',
-            filter: ([id, def]) =>
-              /tropical/i.test(id) ||
-              /tropical/i.test(def?.label || '') ||
-              /tropical/i.test(def?.modelKey || ''),
-          },
-          {
-            key: 'plants',
-            title: 'Flowers & Plants',
-            filter: ([id]) =>
-              /flower|bush|plant/i.test(id) || /^pure-poly-(grass|cactus)-/.test(id),
-          },
-          {
-            key: 'mushrooms',
-            title: 'Mushrooms',
-            filter: ([id]) => /mushroom/i.test(id),
-          },
-          {
-            key: 'rocks',
-            title: 'Rocks',
-            filter: ([id]) => /rock|boulder|pebble/i.test(id),
-          },
-          {
-            key: 'lighting',
-            title: 'Light Sources',
-            filter: ([id, def]) => id === 'source-dungeon-torch' || def.lightSource === true,
-          },
-          {
-            key: 'source-representatives',
-            title: 'Source Pack Representatives',
-            filter: ([id]) => /^(?:source-|pure-poly-)/.test(id),
-          },
-        ];
-
-        // Collect matched ids to compute remaining 'Other'
-        const used = new Set();
-        const bucketData = buckets.map((b) => {
-          const list = entries.filter((entry) => {
-            const id = entry[0];
-            if (used.has(id)) return false;
-            if (!b.filter(entry)) return false;
-            used.add(id);
-            return true;
-          });
-          return { ...b, list };
-        });
-
-        // Helper to build a button (family vs individual)
-        const buildBtn = (id, def, bucketKey) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'placeable-btn';
-          btn.dataset.placeable = id;
-          btn.dataset.placeableBucket = bucketKey;
-          if (def.protectedKeyId) btn.dataset.protectedKeyId = def.protectedKeyId;
-          btn.title = def.label || id;
-          if (def.type === 'plant-family') {
-            btn.classList.add('no-thumb', 'plant-family');
-            const span = document.createElement('span');
-            span.className = 'placeable-label';
-            span.textContent = def.label || id;
-            btn.appendChild(span);
-          } else {
-            // Simple text-only button (thumbnails removed per new requirements)
-            const span = document.createElement('span');
-            span.className = 'placeable-label';
-            span.textContent = def.label || id;
-            btn.appendChild(span);
-          }
-          this._listen(btn, 'click', () => {
-            if (window.gameManager?.terrainEngine?.isPlaceableRemovalMode?.()) return;
-            const current = window.gameManager?.terrainEngine?.getSelectedPlaceable?.() || null;
-            const next = current === id ? null : id;
-            try {
-              const engine = window.gameManager?.terrainEngine;
-              if (!engine) throw new Error('Terrain editing is not ready yet');
-              if (
-                next &&
-                def.protectedKeyId &&
-                !window.gameManager?.modelAssetCache?.hasProtectedAssetKeyProvider?.()
-              )
-                throw new Error('Configure protected-asset access before placing this model');
-              if (next && engine.biomeKey && !isAssetAllowedInBiome(id, engine.biomeKey))
-                throw new Error(`"${def.label || id}" is not available in this biome`);
-              engine.setSelectedPlaceable(next);
-            } catch (e) {
-              new ErrorHandler().handle(e, ERROR_SEVERITY.WARNING, ERROR_CATEGORY.INPUT, {
-                context: 'selectTerrainPlaceable',
-                placeableId: id,
-              });
-              return;
-            }
-            window.selectedTerrainPlaceable = next;
-            root
-              .querySelectorAll('.placeable-btn')
-              .forEach((bEl) => bEl.classList.remove('selected'));
-            if (next) btn.classList.add('selected');
-          });
-          return btn;
-        };
-
-        bucketData.forEach((bucket) => {
-          if (!bucket.list.length) return;
-          // Section header
-          const hdr = document.createElement('div');
-          hdr.className = 'placeables-section-header';
-          hdr.dataset.placeableBucket = bucket.key;
-          hdr.textContent = bucket.title;
-          root.appendChild(hdr);
-          // Sort alphabetically by label for consistency
-          bucket.list
-            .slice()
-            .sort((a, b) => {
-              const la = (a[1].label || a[0]).toLowerCase();
-              const lb = (b[1].label || b[0]).toLowerCase();
-              return la.localeCompare(lb);
-            })
-            .forEach(([id, def]) => root.appendChild(buildBtn(id, def, bucket.key)));
-        });
-
-        this._placeablesBuilt = true;
-        this._syncPlaceableSuitability(root);
-      })
-      .catch(() => {
-        /* ignore load error */
-      });
-  }
-
-  _syncPlaceableSuitability(root = getTerrainPlaceablesRoot()) {
-    if (!root) return;
-    const biomeKey = window.gameManager?.terrainEngine?.biomeKey;
-    const protectedAssetsAvailable =
-      window.gameManager?.modelAssetCache?.hasProtectedAssetKeyProvider?.() === true;
-    for (const button of root.querySelectorAll('.placeable-btn')) {
-      const allowed =
-        (!button.dataset.protectedKeyId || protectedAssetsAvailable) &&
-        (!biomeKey || isAssetAllowedInBiome(button.dataset.placeable, biomeKey));
-      button.hidden = !allowed;
-      button.disabled = !allowed;
-    }
-    for (const header of root.querySelectorAll('.placeables-section-header')) {
-      header.hidden = ![...root.querySelectorAll('.placeable-btn')].some(
-        (button) =>
-          button.dataset.placeableBucket === header.dataset.placeableBucket && !button.hidden
       );
     }
   }
@@ -615,7 +419,6 @@ class SidebarController {
             engine.setBiome(this._generationBiome, { generateIfFlat: false });
             window.selectedBiome = engine.biomeKey;
             window.__TT_USER_SELECTED_BIOME__ = true;
-            this._syncPlaceableSuitability();
             if (status) {
               const label = getBiomeGenerationVariant(engine.biomeKey)?.label || engine.biomeKey;
               status.setAttribute('role', 'status');
@@ -667,37 +470,42 @@ class SidebarController {
               status.textContent = 'Generation cancelled; no terrain was generated.';
             };
             this._setBiomeGenerationBusy(true);
-            let protectedAssetsAvailable = false;
-            let protectedAssetsUnavailableReason = null;
+            const sceneryAccess = {
+              hearthfold: { available: false, reason: null },
+            };
             const family = getBiomeGenerationFamily(selectedBiome);
             if (
               family?.fields.some((field) => field.id === 'assetPack') &&
               gm.modelAssetCache?.hasProtectedAssetKeyProvider?.() === true
             ) {
-              if (status) {
-                status.setAttribute('role', 'status');
-                status.textContent = 'Checking protected scenery access...';
-              }
-              try {
-                await verifyProtectedScenery(gm.modelAssetCache);
-                protectedAssetsAvailable = true;
-              } catch (error) {
-                const failure = error instanceof Error ? error : new Error(String(error));
-                protectedAssetsUnavailableReason = failure.message;
-                logger.warn(
-                  'Protected scenery access check failed',
-                  { reason: failure.message },
-                  LOG_CATEGORY.UI
-                );
+              for (const pack of Object.keys(sceneryAccess)) {
+                if (!family.variants.some(({ key }) => supportsBiomeSceneryPack(pack, key)))
+                  continue;
                 if (status) {
-                  status.setAttribute('role', 'alert');
-                  status.textContent = `Protected scenery is unavailable: ${failure.message}. Built-in scenery remains available.`;
+                  status.setAttribute('role', 'status');
+                  status.textContent = 'Checking protected scenery access...';
                 }
+                try {
+                  await verifyProtectedScenery(gm.modelAssetCache, pack);
+                  sceneryAccess[pack].available = true;
+                } catch (error) {
+                  const failure = error instanceof Error ? error : new Error(String(error));
+                  sceneryAccess[pack].reason = failure.message;
+                  logger.warn(
+                    'Protected scenery access check failed',
+                    { pack, reason: failure.message },
+                    LOG_CATEGORY.UI
+                  );
+                  if (status) {
+                    status.setAttribute('role', 'alert');
+                    status.textContent = `Hearthfold scenery unavailable: ${failure.message}.`;
+                  }
+                }
+                if (!mapUnchanged())
+                  throw new Error('The active map changed while checking protected scenery');
+                if (this._generationBiome !== selectedBiome)
+                  throw new Error('The biome selection changed while checking protected scenery');
               }
-              if (!mapUnchanged())
-                throw new Error('The active map changed while checking protected scenery');
-              if (this._generationBiome !== selectedBiome)
-                throw new Error('The biome selection changed while checking protected scenery');
             }
             const variant = getBiomeGenerationVariant(selectedBiome);
             const scene = gm.campaignWorld?.save();
@@ -709,8 +517,8 @@ class SidebarController {
               structuresEnabled: structures
                 ? structures.checked
                 : engine.structureGenerationEnabled,
-              protectedAssetsAvailable,
-              protectedAssetsUnavailableReason,
+              hearthfoldAssetsAvailable: sceneryAccess.hearthfold.available,
+              hearthfoldAssetsUnavailableReason: sceneryAccess.hearthfold.reason,
               interiorPlanningAvailable: !!gm.characterServices?.library?.saveScene,
               addLocationAvailable: !!gm.characterServices?.library?.saveScene,
               ...(scene ? { cavernDefaults: cavernNetworkDefaults(scene, mapId) } : {}),
@@ -758,12 +566,12 @@ class SidebarController {
               }
               if (!mapUnchanged())
                 throw new Error('The active map changed while planning the interior');
-              if (reviewed.assetPack === 'pure-poly') {
+              if (PROTECTED_SCENERY_PACKS[reviewed.assetPack]) {
                 if (status) {
                   status.setAttribute('role', 'status');
                   status.textContent = 'Rechecking protected scenery access...';
                 }
-                await verifyProtectedScenery(gm.modelAssetCache);
+                await verifyProtectedScenery(gm.modelAssetCache, reviewed.assetPack);
                 if (!mapUnchanged())
                   throw new Error('The active map changed while checking protected scenery');
                 if (this._generationBiome !== selectedBiome)
@@ -860,12 +668,12 @@ class SidebarController {
               throw new Error('The active map changed while reviewing generation');
             const { gridSize, ...generationOptions } = reviewed;
             delete generationOptions.destination;
-            if (generationOptions.assetPack === 'pure-poly') {
+            if (PROTECTED_SCENERY_PACKS[generationOptions.assetPack]) {
               if (status) {
                 status.setAttribute('role', 'status');
                 status.textContent = 'Rechecking protected scenery access...';
               }
-              await verifyProtectedScenery(gm.modelAssetCache);
+              await verifyProtectedScenery(gm.modelAssetCache, generationOptions.assetPack);
               if (!mapUnchanged())
                 throw new Error('The active map changed while checking protected scenery');
               if (this._generationBiome !== selectedBiome)
@@ -1084,7 +892,7 @@ class SidebarController {
             button.dataset.biome = entry.fields[0].default;
             button.dataset.biomeVariants = entry.variants.map(({ key }) => key).join('|');
             button.title = entry.label;
-            button.textContent = `${entry.emoji ? `${entry.emoji} ` : ''}${entry.label}`;
+            button.textContent = entry.label;
             button.setAttribute('aria-pressed', 'false');
             this._listen(button, 'click', () => {
               window.__TT_USER_SELECTED_BIOME__ = true;
@@ -1208,7 +1016,6 @@ class SidebarController {
     window.selectedBiome = engine.biomeKey;
     window.__TT_USER_SELECTED_BIOME__ = true;
     this._renderBiomeSelection();
-    this._syncPlaceableSuitability();
     this._syncDungeonCycleControl();
     if (status) {
       const name = getBiomeGenerationVariant(engine.biomeKey)?.label || engine.biomeKey;
@@ -1218,10 +1025,6 @@ class SidebarController {
         : `Generated ${name} on the ${engine.cols} x ${engine.rows} map.${seed}`;
     }
     window.treeDensityMultiplier = engine.treeDensityMultiplier;
-    const density = getTreeDensityControls();
-    const densityPercent = Math.round(engine.treeDensityMultiplier * 100);
-    if (density.slider) density.slider.value = String(densityPercent);
-    if (density.valueEl) density.valueEl.textContent = `${densityPercent}%`;
   }
 
   _reportBiomeGenerationError(status, error, context) {

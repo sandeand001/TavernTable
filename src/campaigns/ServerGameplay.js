@@ -38,6 +38,7 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { placementPose } from './CharacterPlacementGeometry.js';
 import {
   logicalPassageLandingOccupied,
   requiresLogicalLandingClearance,
@@ -1002,6 +1003,7 @@ export function validatePlayerArrival(scene, library, characterId, destination) 
   const map = world.listMaps().some((entry) => entry.id === destination?.mapId)
     ? world.getMap(destination.mapId)
     : null;
+  if (map && destination.area === true) return;
   if (
     !map ||
     !Number.isInteger(destination.gridX) ||
@@ -1598,38 +1600,51 @@ function placePlayerCharacter(scene, library, payload, grant) {
   if (scene.combat.active) throw gameplayError('Place characters outside combat', 'combat-active');
   if (scene.creatures.some((actor) => actor.characterId === payload.characterId))
     throw gameplayError('This character already has a placed actor', 'already-placed', 409);
+  if (grant.area && !payload.target)
+    throw gameplayError('Choose a floor in the designated placement area', 'invalid-placement');
   const definition = getCharacterDefinition(payload.appearance);
   if (!definition)
     throw gameplayError('Choose an explicit supported character model', 'invalid-model');
   const character = library.get(payload.characterId);
+  if (character.tokenAppearance && character.tokenAppearance !== definition.id)
+    throw gameplayError("Use this character's saved token appearance", 'appearance-forbidden', 403);
   const runtime = gameplayRuntime(scene, library);
+  if (!runtime.world.listMaps().some((entry) => entry.id === grant.mapId))
+    throw gameplayError(
+      'The designated placement area is no longer available',
+      'placement-forbidden',
+      403
+    );
   const map = runtime.world.getMap(grant.mapId);
   const unit = map.grid.tileWorldSize / 5;
-  const x = (grant.gridX + 0.5) * 5,
-    z = (grant.gridY + 0.5) * 5;
-  const below =
-    (map.terrain.heights[grant.gridY]?.[grant.gridX] * map.terrain.worldElevationUnit) / unit;
-  const support = runtime.world.getMapGeometry(grant.mapId).findSupport(x, z, {
-    belowFeet: below + 1e-5,
-    clearanceFeet: 5,
-    surfaceId: grant.surfaceId,
-  });
-  if (!support)
-    throw gameplayError('The granted cell has no supported clear floor', 'invalid-placement');
-  const position = { x: x * unit, y: support.heightFeet * unit, z: z * unit };
-  for (const actor of runtime.actors) {
-    if (!runtime.world.sharesLocation(actor.mapId, grant.mapId)) continue;
-    const other = runtime.world.toMapPosition(
-      grant.mapId,
-      runtime.world.getCampaignPosition(actor.id)
+  const target = payload.target || { mapId: grant.mapId, gridX: grant.gridX, gridY: grant.gridY };
+  if (
+    target.mapId !== grant.mapId ||
+    (!grant.area && (target.gridX !== grant.gridX || target.gridY !== grant.gridY))
+  )
+    throw gameplayError(
+      'Place this character only in the DM-designated area',
+      'placement-forbidden',
+      403
     );
-    if (
-      Math.floor(other.x / map.grid.tileWorldSize) === grant.gridX &&
-      Math.floor(other.z / map.grid.tileWorldSize) === grant.gridY &&
-      Math.abs(other.y - position.y) < map.grid.tileWorldSize
-    )
-      throw gameplayError('The granted cell is occupied', 'occupied-placement');
-  }
+  const elevation = grant.area ? target.elevationFeet : undefined;
+  const surface =
+    elevation === undefined
+      ? null
+      : {
+          kind: 'floor',
+          mapId: grant.mapId,
+          point: { y: elevation * unit },
+        };
+  const pose = placementPose(
+    {},
+    scene,
+    runtime.world,
+    grant.mapId,
+    target.gridX,
+    target.gridY,
+    surface
+  );
   const next = copy(scene);
   const counts = new Map(next.tokenCounters.types);
   const instanceNumber = (counts.get(definition.id) || 0) + 1;
@@ -1642,18 +1657,15 @@ function placePlayerCharacter(scene, library, payload, grant) {
     nameMode: 'character',
     characterId: character.id,
     ...(scene.version === 3 ? { mapId: grant.mapId } : {}),
-    gridX: grant.gridX,
-    gridY: grant.gridY,
+    gridX: target.gridX,
+    gridY: target.gridY,
     facingAngle: 0,
     movement: { mode: 'walk', type: 'default' },
-    allegiance: 'neutral',
+    allegiance:
+      character.characterKind === 'npc' ? (character.disposition ?? 'neutral') : 'neutral',
     creatureType: 'humanoid',
     creatureSize: 'medium',
-    pose: {
-      kind: 'ground',
-      world: position,
-      ...(support.id !== 'terrain' ? { surfaceId: support.id } : {}),
-    },
+    pose,
   };
   next.creatures.push(actor);
   next.tokenCounters = { nextId: next.tokenCounters.nextId + 1, types: [...counts] };

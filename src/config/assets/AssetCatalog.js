@@ -1,5 +1,5 @@
 import { TERRAIN_PLACEABLES } from '../terrain/TerrainPlaceables.js';
-import { getPurePolyAsset, isCaveFormationModel } from './PurePolyAssets.js';
+import { getBiomeSceneryAsset, isBiomeSceneryFormation } from './BiomeSceneryAssets.js';
 
 export const ASSET_CATALOG_VERSION = 1;
 
@@ -60,7 +60,7 @@ const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,99}$/.test(value);
 
 export function inferAssetCategory(id) {
-  const purchased = getPurePolyAsset(id);
+  const purchased = getBiomeSceneryAsset(id);
   if (purchased) return purchased.category;
   const match = CATEGORY_PATTERNS.find(([, pattern]) => pattern.test(id));
   return match?.[0] || 'prop';
@@ -133,14 +133,16 @@ export function normalizeAssetSource(input) {
 export function deriveLegacyAssetDefinition(id, definition) {
   const category = inferAssetCategory(id);
   const isFamily = definition.type === 'plant-family';
-  const purchased = getPurePolyAsset(id);
+  const purchased = getBiomeSceneryAsset(id);
   const reviewed = purchased
     ? {
-        sourcePack: 'pure-poly-mining-cave-blacksmith',
-        license: 'Fab Standard License; NoAI; no standalone redistribution',
+        sourcePack: purchased.sourcePack || 'pure-poly-mining-cave-blacksmith',
+        license: purchased.sourcePack
+          ? 'Hearthfold Asset License; no standalone redistribution'
+          : 'Fab Standard License; NoAI; no standalone redistribution',
       }
     : REPRESENTATIVE_PROVENANCE[id];
-  const caveFormation = isCaveFormationModel(id);
+  const caveFormation = isBiomeSceneryFormation(id);
   const giantMushroom = id === 'mushroom-giant-cap';
   const fungalModel = giantMushroom || id === 'mushroom-glow';
   return normalizeAssetDefinition({

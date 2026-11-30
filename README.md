@@ -52,6 +52,7 @@ After changing code, hard-refresh the browser (`Ctrl+Shift+R`) and reopen the
 saved campaign. Do not regenerate or remodel an existing board just to refresh
 the client. There is no hot reload, and an open tab can retain old JavaScript
 modules and cached models.
+Restart the local host after changing server code or bundled resource manifests.
 
 ## Current state
 
@@ -60,9 +61,8 @@ modules and cached models.
 - The orbiting 3D view uses natural perspective. Tactical top-down stays
   orthographic, with parallel edges and no distance-based foreshortening.
 - OBJ/FBX model loading and instanced placeables are wired into the 3D scene.
-- Selected Pure Poly cave formations, rocks, crystals, trees, cacti, fungi, ore and
-  manual props are available as
-  opt-in encrypted scenery when protected-asset access is configured. Local
+- Existing Pure Poly scenery and supported asset records remain readable;
+  new biome generation uses Hearthfold scenery without a source selector. Local
   development key setup and cloud delivery are described in
   [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md#protected-model-delivery).
 - Automatic biome flora uses concrete model-backed plants, not virtual family
@@ -72,9 +72,53 @@ modules and cached models.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
-- The creature palette includes Mannequin, Knight, Mutant, Female Archer,
-  Armored Knight and Zombie, using one shared humanoid animation and movement pipeline.
-  The picker grows with the roster; shorter windows use the sidebar scrollbar.
+- **Characters** lists campaign-owned character cards above DM-only creation.
+  Cards initially show only names. Select a name to reveal sheet, focus,
+  assignment and placement controls; collapsed cards remain draggable.
+  Create a character with a name, searchable token appearance and PC/NPC type.
+  The available appearances include Mannequin, Knight, Mutant, Female Archer,
+  Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
+  using one shared humanoid animation and movement pipeline. The six Quaternius
+  appearances require configured protected-model access.
+  NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
+  before placement and survives reopening and JSON backups.
+- The DM can assign PCs or NPCs to several players, at creation or afterward.
+  Players see only assigned roster records. A DM-designated placement area
+  allows them to drag an unplaced character onto a valid floor; the DM can also
+  place or transfer an existing token. Ordinary placement retains its existing
+  character record, HP, inventory and resources; NPC copying is a separate choice.
+- Dragging an already placed NPC offers **Place copy**, **Move existing** and
+  **Cancel**. Copies have independent sheets and retain current HP, resources,
+  conditions, equipment and layouts. The first copy numbers the original as
+  **1**; later copies use increasing numbers, including after reopening or
+  deleting earlier copies. PCs remain unique and only the DM can move them this
+  way; players cannot create copies.
+- **Copy / Move / Cancel** always stays available. **Place copy** opens a second
+  confirmation with **Don't warn me again for this creature/character**; that
+  choice suppresses only the second warning for this NPC family in this browser.
+  Character controls do not contain a copy-warning checkbox.
+  Numbering, character data and placement save atomically; invalid or
+  rejected copies do not leave extra sheets behind. A standalone character
+  import starts a new copy family; complete campaign backups preserve numbering.
+- NPC compendium entries can populate supported stats after DM confirmation.
+  Complete statblocks are retained; traits and actions remain manual.
+  Resource seed revision 3 retains structured NPC data and readable class
+  progressions instead of exposing table columns as standalone features.
+  Existing pinned catalogs receive the same reference-only display cleanup
+  without changing their rules, owned content or version pins.
+- Compendium entries are expandable name plates. Adding, equipping and source
+  information appear inside the expanded entry; item/spell plates remain
+  draggable. Lists scroll without shrinking names, and expanded plates grow to
+  fit their content. The selected destination shows its saved character name once.
+- **Biomes > Maps & Generation** contains Add map and generation controls.
+  Room layouts offer Automatic and Manual. Automatic cave/Dungeon planning
+  remains available; native automatic building layouts are explicitly unavailable
+  until the Hearthfold building rollout is ready. The old Build panel and all
+  terrain placeables controls are retired; saved scenery and shared generation
+  remain supported. Terrain retains **View > Show underground**.
+- Menu buttons and text entries share consistent typography, padding, borders
+  and corners. Selected, disabled and destructive controls retain distinct
+  states; radial geometry and native toggles keep their functional shapes.
 - Click a creature to select it and open its radial menu; right-click also works.
   Menus retain emotes, add eight visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
@@ -89,7 +133,10 @@ modules and cached models.
   automatically reopens the sidebar.
 - Campaign identity, save/retry status, **Campaigns**, **Players & sharing**,
   **Sign out**, and **JSON backups** are under **Settings > Campaign & session**.
-  Only the DM's compact **Locations, areas & focus** control remains over the map.
+  Only the DM's compact **Maps & focus** control remains over the map, without
+  passage lists or map-creation forms.
+  **Maps & focus > DM view** clears character/NPC focus and selection for free
+  navigation, without moving creatures or changing players' views.
 - The terrain-engine migration is **partially implemented**.
   [TerrainEngine](./src/terrain/TerrainEngine.js) exists, but the live
   [TerrainCoordinator](./src/coordinators/TerrainCoordinator.js) still owns a
@@ -759,7 +806,9 @@ Connected-map campaigns show a compact **Locations, areas & focus** tab for the 
   moving creatures or other viewers. **Refresh** updates the snapshot.
 - **Focus creature** switches to that creature's actual map and centers it.
   **No focus - browse map** leaves the current map open without creature focus.
-- **Center focused creature** recenters the camera without reloading terrain.
+- **Center selected creature** centers the currently selected sprite without
+  changing zoom or camera angle. It also works on a standalone map without
+  connected-map focus; no selection leaves the button disabled.
 
 Each map remembers its camera framing, including across campaign reopening.
 Browsing or focusing preserves creature identities, positions, character resources,
@@ -2281,15 +2330,15 @@ its population and appearance.
 
 | Biome             | Generated asset appearance                                                | Profile opacity |
 | ----------------- | ------------------------------------------------------------------------- | --------------- |
-| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%        |
-| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%        |
-| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%        |
-| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%        |
-| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%        |
-| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%        |
-| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%        |
-| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%        |
-| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%        |
+| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%          |
+| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%          |
+| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%          |
+| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%          |
+| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%          |
+| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%          |
+| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%          |
+| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%          |
+| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%          |
 
 Lower opacity means more see-through. Variation is stable for the same biome,
 seed, model, and position, so locking the seed also preserves the appearance

@@ -10,8 +10,12 @@ import { logger } from '../utils/logger/Logger.js';
 import { GameErrors } from '../utils/error/ErrorHandler.js';
 import { GameValidators } from '../utils/Validation.js';
 import { CoordinateUtils } from '../utils/coordinates/CoordinateUtils.js';
-import { placeSavedCharacter } from '../campaigns/SavedCharacterPlacement.js';
-import { changeCampaignView, queueCampaignOperation } from '../campaigns/SceneWorld.js';
+import {
+  placeSavedCharacter,
+  placementFloor,
+  placementPose,
+} from '../campaigns/SavedCharacterPlacement.js';
+import { queueCampaignOperation } from '../campaigns/SceneWorld.js';
 
 // ── InputCoordinator Class ───────────────────────────────
 export class InputCoordinator {
@@ -140,11 +144,18 @@ export class InputCoordinator {
       if (
         gm.characterServices?.sessionRole === 'player' ||
         gm.characterServices?.library.store?.identity?.role === 'player'
-      )
-        throw new Error('Player character placement requires an authorized DM command');
+      ) {
+        if (!gm.playerInput?.placeCharacterAt)
+          throw new Error('Authorized player placement is not ready');
+        await gm.playerInput.placeCharacterAt(characterId, appearance, clientX, clientY);
+        this._publishSavedCharacterPlacement({
+          characterId,
+          success: true,
+          message: 'Character placed.',
+        });
+        return true;
+      }
       gm.characterServices.library.get(characterId);
-      const existing = gm.placedTokens.find((token) => token.characterSheetId === characterId);
-      if (existing) return await this._focusSavedCharacter(existing, characterId);
       return await queueCampaignOperation(gm, 'placement', () => {
         if (gm.campaignMapId !== mapId)
           throw new Error('The map changed before the queued character placement could run');
@@ -155,23 +166,7 @@ export class InputCoordinator {
     }
   }
 
-  async _focusSavedCharacter(token, characterId) {
-    await this.gameManager.token3DAdapter.setSelectedToken(token);
-    if (this.gameManager.tokenManager.selectedSavedCharacterId === characterId)
-      this.gameManager.tokenManager.cancelSavedCharacterPlacement();
-    this._publishSavedCharacterPlacement({
-      characterId,
-      success: true,
-      message: `${token.name} is already placed; focused its existing sprite.`,
-    });
-    return true;
-  }
-
   async _placeSavedCharacterNow(characterId, appearance, clientX, clientY) {
-    const existing = this.gameManager.placedTokens.find(
-      (token) => token.characterSheetId === characterId
-    );
-    if (existing) return this._focusSavedCharacter(existing, characterId);
     if (this.savedCharacterPending)
       return this._savedCharacterFailure(new Error('Wait for the current placement to finish'));
     try {
@@ -207,6 +202,30 @@ export class InputCoordinator {
         (!ground.surface && !Number.isFinite(ground.world?.y))
       )
         throw new Error('Choose a supported floor inside the current area');
+      const character = gm.characterServices.library.get(characterId);
+      const mapId = gm.campaignMapId;
+      const existing = gm.placedTokens.find((token) => token.characterSheetId === characterId);
+      if (
+        existing &&
+        character.characterKind === 'npc' &&
+        typeof gm.confirmDuplicateCharacterPlacement !== 'function'
+      )
+        throw new Error('NPC copy confirmation is unavailable');
+      const choice =
+        existing && character.characterKind === 'npc'
+          ? await gm.confirmDuplicateCharacterPlacement(characterId)
+          : 'move';
+      if (!['copy', 'move', 'cancel'].includes(choice))
+        throw new Error('Invalid duplicate placement choice');
+      if (choice === 'cancel') {
+        this._publishSavedCharacterPlacement({
+          characterId,
+          success: false,
+          message: 'Placement canceled.',
+        });
+        return false;
+      }
+      if (gm.campaignMapId !== mapId) throw new Error('The viewed map changed before placement');
       const result = await placeSavedCharacter(
         gm,
         characterId,
@@ -214,6 +233,7 @@ export class InputCoordinator {
         Math.round(ground.grid.gy),
         {
           appearance,
+          copy: choice === 'copy',
           surface: ground.surface || {
             kind: 'floor',
             point: ground.world,
@@ -221,18 +241,17 @@ export class InputCoordinator {
           },
         }
       );
-      if (!result.created) {
-        if (gm.campaignWorld) await changeCampaignView(gm, { focusTokenId: result.token.id });
-        else await gm.token3DAdapter.setSelectedToken(result.token);
-      }
       if (gm.tokenManager.selectedSavedCharacterId === characterId)
         gm.tokenManager.cancelSavedCharacterPlacement();
       this._publishSavedCharacterPlacement({
         characterId,
         success: true,
-        message: result.created
-          ? `${result.token.name} placed using the existing saved character.`
-          : `${result.token.name} is already placed; focused its existing sprite.`,
+        message:
+          choice === 'copy'
+            ? `${result.token.name} placed with its own character sheet.`
+            : result.created
+              ? `${result.token.name} placed using the existing saved character.`
+              : `${result.token.name} moved without creating another token.`,
       });
       return true;
     } catch (error) {
@@ -371,6 +390,39 @@ export class InputCoordinator {
   }
 
   // ── Token Placement ───────────────────────────────────
+  _resolveTokenFloor(gridX, gridY, surface = null, ignoredCreatureId = null) {
+    const gm = this.gameManager;
+    if (!gm.is3DModeActive?.()) return null;
+    const geometry = gm.terrainEngine?.geometry;
+    if (!gm.campaignWorld) {
+      if (!geometry?.hasVolumes) return null;
+      return placementFloor({
+        grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial?.tileWorldSize },
+        geometry,
+        gridX,
+        gridY,
+        surface,
+        mapId: gm.campaignMapId,
+        terrainWorldY: gm.getTerrainHeight(gridX, gridY) * gm.spatial.elevationUnit,
+      }).pose;
+    }
+    if (!geometry) throw new Error('The placement floor is not ready');
+    return placementPose(
+      gm,
+      gm.campaignWorld.save(),
+      gm.campaignWorld,
+      gm.campaignMapId,
+      gridX,
+      gridY,
+      surface,
+      {
+        geometry,
+        ignoredCreatureId,
+        terrainWorldY: gm.getTerrainHeight(gridX, gridY) * gm.spatial.elevationUnit,
+      }
+    );
+  }
+
   /**
    * Place a new token at the specified grid coordinates
    * @param {number} gridX - Grid X coordinate

@@ -4,7 +4,11 @@ import {
   CAVERN_BIOME_KEYS,
   PLANNED_INTERIOR_BIOMES,
 } from '../../config/biome/BiomeConstants.js';
-import { PURE_POLY_GENERATION_BIOMES } from '../../config/assets/PurePolyAssets.js';
+import { getBiomeGenerationVariant } from '../../config/biome/BiomeGenerationFamilies.js';
+import {
+  PROTECTED_SCENERY_PACKS,
+  supportsBiomeSceneryPack,
+} from '../../config/assets/BiomeSceneryAssets.js';
 import {
   INTERIOR_DIRECTIONAL_CONNECTION_KINDS,
   INTERIOR_VERTICAL_CONNECTION_KINDS,
@@ -53,7 +57,7 @@ export function openInteriorLayoutPlanner({
 } = {}) {
   if (
     (defaultBiome !== null && !PLANNED_INTERIOR_BIOMES.includes(defaultBiome)) ||
-    !['standard', 'pure-poly'].includes(assetPack) ||
+    !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack) ||
     !Array.isArray(portalMaps) ||
     new Set(portalMaps.map((map) => map?.id)).size !== portalMaps.length ||
     portalMaps.some(
@@ -255,7 +259,7 @@ export function openInteriorLayoutPlanner({
         <label>Floor biome <select aria-label="Floor biome"></select></label>
         <label>Selected room biome <select aria-label="Selected room biome"></select></label>
         <small>Rooms use their floor biome unless customized.
-          ${assetPack === 'pure-poly' ? 'Protected scenery applies to supported caverns; constructed rooms use built-in dressing.' : ''}</small>
+          ${assetPack === 'hearthfold' ? 'New Hearthfold plans use constructed-room walls and torches and Dungeon floors; older saved rooms retain their original appearance. Other floors remain built-in.' : assetPack !== 'standard' ? 'Protected scenery applies to supported caverns; constructed rooms use built-in dressing.' : ''}</small>
         <div class="interior-plan-floor-actions">
           <button type="button" aria-label="Apply interior biomes">Apply</button>
           <button type="button" aria-label="Cancel interior biomes">Cancel</button>
@@ -338,7 +342,7 @@ export function openInteriorLayoutPlanner({
   const applyBiomes = biomeEditor.querySelector('[aria-label="Apply interior biomes"]');
   const cancelBiomes = biomeEditor.querySelector('[aria-label="Cancel interior biomes"]');
   const biomeOptions = () =>
-    PLANNED_INTERIOR_BIOMES.map((key) => {
+    PLANNED_INTERIOR_BIOMES.filter((key) => getBiomeGenerationVariant(key)).map((key) => {
       const option = document.createElement('option');
       option.value = key;
       option.textContent = ALL_BIOMES.find((entry) => entry.key === key)?.label || key;
@@ -349,6 +353,19 @@ export function openInteriorLayoutPlanner({
   inheritBiome.value = '';
   inheritBiome.textContent = 'Use floor biome';
   areaBiome.replaceChildren(inheritBiome, ...biomeOptions());
+  const selectBiome = (select, key) => {
+    select.querySelector('[data-unavailable-biome]')?.remove();
+    if (key && !getBiomeGenerationVariant(key)) {
+      if (!PLANNED_INTERIOR_BIOMES.includes(key)) throw new Error('Choose a valid interior biome');
+      const option = document.createElement('option');
+      option.value = key;
+      option.textContent = `${ALL_BIOMES.find((entry) => entry.key === key)?.label || key} (existing)`;
+      option.dataset.unavailableBiome = '';
+      option.disabled = true;
+      select.append(option);
+    }
+    select.value = key;
+  };
   biomeButton.hidden = defaultBiome === null;
   const zoomIn = root.querySelector('[aria-label="Zoom in on interior plan"]');
   const zoomOut = root.querySelector('[aria-label="Zoom out on interior plan"]');
@@ -764,11 +781,11 @@ export function openInteriorLayoutPlanner({
     try {
       validateInteriorLayout(candidate, { requireComplete: false });
       if (
-        assetPack === 'pure-poly' &&
+        assetPack !== 'standard' &&
         defaultBiome &&
         candidate.areas.some((area) => {
           const biome = interiorAreaBiome(candidate, area, defaultBiome);
-          return CAVERN_BIOME_KEYS.includes(biome) && !PURE_POLY_GENERATION_BIOMES.includes(biome);
+          return CAVERN_BIOME_KEYS.includes(biome) && !supportsBiomeSceneryPack(assetPack, biome);
         })
       )
         throw new Error(
@@ -1646,9 +1663,9 @@ export function openInteriorLayoutPlanner({
     sizeEditor.hidden = true;
     const floor = plan.floors.find((entry) => entry.id === floorId);
     const area = plan.areas.find((entry) => entry.id === selectedArea);
-    floorBiome.value = floor.biomeKey ?? defaultBiome;
+    selectBiome(floorBiome, floor.biomeKey ?? defaultBiome);
     areaBiome.disabled = !area;
-    areaBiome.value = area?.biomeKey ?? '';
+    selectBiome(areaBiome, area?.biomeKey ?? '');
     biomeEditor.hidden = false;
     render('Choose a biome for this floor and, optionally, the selected room.');
     floorBiome.focus();

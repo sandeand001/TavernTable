@@ -19,12 +19,10 @@
 
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { TOKEN_COMMANDS, getTokenCommand } from '../config/TokenCommandConfig.js';
-import { CHARACTER_DEFINITIONS } from '../config/CharacterCatalog.js';
 import { MANUAL_ACTIONS } from '../config/HumanoidActionCatalog.js';
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../config/PlayerDiceCatalog.js';
 
 import {
-  getCreatureButtons,
   getFacingButton,
   getTerrainToolButtons,
   getTerrainWallControls,
@@ -32,9 +30,7 @@ import {
   getGridSizeInputs,
   getTerrainResetButton,
   getElevationScaleControls,
-  getTreeDensityControls,
   getBrushSizeDisplay,
-  getCreaturePanelEls,
   getTerrainModeEls,
   getGameContainer,
 } from './dom-helpers.js';
@@ -64,10 +60,12 @@ import CampaignWorkspace from '../campaigns/CampaignWorkspace.js';
 import { preparePlayerApplication } from './sessions/PlayerApplication.js';
 import { connectCharacterServices } from './characters/characterServices.js';
 import CampaignAutosave from '../campaigns/CampaignAutosave.js';
-import { TerrainConstructionPanel } from './TerrainConstructionPanel.js';
+import TerrainViewControls from './terrain/TerrainViewControls.js';
+import MapCreationControls from './terrain/MapCreationControls.js';
 import SavedCharacterRoster, {
   SAVED_CHARACTER_DRAG_MIME,
 } from './characters/SavedCharacterRoster.js';
+import { chooseDuplicateCharacterPlacement } from './characters/DuplicateCharacterPlacement.js';
 import { captureCampaignScene, changeCampaignView } from '../campaigns/SceneWorld.js';
 
 // ── Constants ──────────────────────────────────────────────────
@@ -78,7 +76,8 @@ const TOKEN_DRAG_MIME = 'application/taverntable-token';
 let radialMenuInstance = null;
 let characterSheetWindow = null;
 let applicationStartup = null;
-let terrainConstruction = null;
+let terrainViewControls = null;
+let mapCreationControls = null;
 
 async function openCharacterSheet(gm, token) {
   if (!characterSheetWindow || characterSheetWindow.gameManager !== gm) {
@@ -225,27 +224,6 @@ function getTokenDragType(event) {
 
 // ── DOM Helpers ────────────────────────────────────────────
 
-function setupTokenDrag(button, tokenType) {
-  if (!button || button.dataset.boundTokenDrag) return;
-  button.setAttribute('draggable', 'true');
-  button.addEventListener('dragstart', (event) => {
-    if (!event?.dataTransfer) return;
-    window.gameManager?.tokenManager?.cancelSavedCharacterPlacement();
-    event.dataTransfer.effectAllowed = 'copy';
-    try {
-      event.dataTransfer.setData(TOKEN_DRAG_MIME, tokenType);
-      event.dataTransfer.setData('text/plain', tokenType);
-    } catch (_) {
-      /* ignore */
-    }
-    button.classList.add('token-dragging');
-  });
-  button.addEventListener('dragend', () => {
-    button.classList.remove('token-dragging');
-  });
-  button.dataset.boundTokenDrag = 'true';
-}
-
 function ensureTokenDropTargets() {
   const gm = window.gameManager;
   if (!gm) return;
@@ -256,7 +234,11 @@ function ensureTokenDropTargets() {
       if (!hasTokenDragPayload(event)) return;
       event.preventDefault();
       if (event.dataTransfer) {
-        event.dataTransfer.dropEffect = 'copy';
+        event.dataTransfer.dropEffect = Array.from(event.dataTransfer.types || []).includes(
+          SAVED_CHARACTER_DRAG_MIME
+        )
+          ? 'move'
+          : 'copy';
       }
     });
     target.addEventListener('drop', (event) => {
@@ -283,6 +265,15 @@ function ensureTokenDropTargets() {
       }
       const tokenType = getTokenDragType(event);
       if (!tokenType) return;
+      if (window.gameManager.savedCharacterRoster || window.gameManager.playerInput) {
+        new ErrorHandler().handle(
+          new Error('Drag an existing character card'),
+          ERROR_SEVERITY.WARNING,
+          ERROR_CATEGORY.INPUT,
+          { context: 'characterDrop' }
+        );
+        return;
+      }
       if (!coordinator?.handleTokenDrop) return;
       const result = coordinator.handleTokenDrop(tokenType, event.clientX, event.clientY);
       if (result && typeof result.catch === 'function') {
@@ -311,34 +302,6 @@ function ensureTokenDropTargets() {
  * Toggle the visibility of the creature tokens panel
  * Manages the collapsible state and arrow indicator
  */
-function toggleCreatureTokens() {
-  try {
-    const { contentEl: content, arrowEl: arrow } = getCreaturePanelEls();
-
-    // Validate DOM elements
-    const contentValidation = GameValidators.domElement(content, 'div');
-    if (!contentValidation.isValid) {
-      throw new Error(`Content panel validation failed: ${contentValidation.getErrorMessage()}`);
-    }
-
-    // Toggle visibility
-    const isHidden = content.style.display === 'none';
-    content.style.display = isHidden ? 'block' : 'none';
-
-    // Update arrow indicator if present
-    if (arrow) {
-      arrow.textContent = isHidden ? '▼' : '▶';
-    }
-  } catch (error) {
-    new ErrorHandler().handle(error, ERROR_SEVERITY.LOW, ERROR_CATEGORY.INPUT, {
-      context: 'toggleCreatureTokens',
-      stage: 'ui_toggle',
-      elementIds: ['creature-content', 'creature-arrow'],
-      uiAction: 'panel_visibility_toggle',
-    });
-  }
-}
-
 //
 
 /**
@@ -449,10 +412,6 @@ function toggleTerrainMode() {
         try {
           // Also force-disable placeable removal mode when leaving terrain mode
           window.gameManager?.terrainEngine?.setPlaceableRemovalMode?.(false);
-          const removalToggle = document.getElementById('placeable-removal-toggle');
-          if (removalToggle) {
-            removalToggle.checked = false;
-          }
         } catch (_) {
           /* ignore */
         }
@@ -477,40 +436,21 @@ function toggleTerrainMode() {
  * Attach event listeners replacing legacy inline onclick globals
  * Called after DOMContentLoaded and gameManager initialization
  */
+function syncCharacterModelAvailability(manager) {
+  manager?.savedCharacterRoster?._refresh();
+  manager?.playerInput?.application?.controls?.updateRoster();
+}
+
 function attachDynamicUIHandlers() {
   try {
-    const creatureContent = document.getElementById('creature-content');
-    if (creatureContent) {
-      for (const character of CHARACTER_DEFINITIONS) {
-        const id = `token-${character.id}`;
-        if (document.getElementById(id)) continue;
-        const button = document.createElement('button');
-        button.id = id;
-        button.dataset.token = character.id;
-        button.setAttribute('aria-label', `Select ${character.label} token`);
-        button.textContent = `${character.icon} ${character.label}`;
-        creatureContent.appendChild(button);
-      }
-    }
+    syncCharacterModelAvailability(window.gameManager);
     if (!window.gameManager) return;
 
-    // Token buttons (data-token attribute or legacy id naming)
-    const tokenButtons = getCreatureButtons();
-    tokenButtons.forEach((btn) => {
-      if (btn.dataset.boundTokenHandler) return; // avoid duplicate
-      const id = btn.id.replace('token-', '');
-      btn.addEventListener('click', () => {
-        if (id === 'remove') {
-          window.gameManager.selectToken('remove');
-        } else {
-          window.gameManager.selectToken(id);
-        }
-      });
-      btn.dataset.boundTokenHandler = 'true';
-      if (id !== 'remove') {
-        setupTokenDrag(btn, id);
-      }
-    });
+    const remove = document.getElementById('token-remove');
+    if (remove && !remove.dataset.boundTokenHandler) {
+      remove.addEventListener('click', () => window.gameManager.selectToken('remove'));
+      remove.dataset.boundTokenHandler = 'true';
+    }
 
     ensureTokenDropTargets();
 
@@ -561,17 +501,17 @@ function attachDynamicUIHandlers() {
       button.dataset.boundHistoryHandler = 'true';
     }
     syncTerrainHistoryControls();
-    const constructionRoot = document.getElementById('terrain-construction');
+    const constructionRoot = document.getElementById('terrain-view-controls');
     const manager = window.gameManager;
     if (
       constructionRoot &&
       manager?.terrainEngine &&
-      (!terrainConstruction ||
-        terrainConstruction.root !== constructionRoot ||
-        terrainConstruction.gameManager !== manager)
+      (!terrainViewControls ||
+        terrainViewControls.root !== constructionRoot ||
+        terrainViewControls.gameManager !== manager)
     ) {
-      terrainConstruction?.dispose();
-      terrainConstruction = new TerrainConstructionPanel({
+      terrainViewControls?.dispose();
+      terrainViewControls = new TerrainViewControls({
         root: constructionRoot,
         gameManager: manager,
       });
@@ -640,51 +580,6 @@ function attachDynamicUIHandlers() {
       elevSlider.dataset.boundElevHandler = 'true';
     }
 
-    const { slider: treeSlider, valueEl: treeValue } = getTreeDensityControls();
-    if (treeSlider && !treeSlider.dataset.boundTreeDensity) {
-      const clampPercent = (raw) => {
-        const num = Number(raw);
-        if (!Number.isFinite(num)) return 100;
-        return Math.min(200, Math.max(0, Math.round(num)));
-      };
-      const updateDisplay = (pct) => {
-        if (treeValue) treeValue.textContent = `${pct}%`;
-      };
-      const applyMultiplier = (pct) => {
-        const multiplier = clampPercent(pct) / 100;
-        window.treeDensityMultiplier = multiplier;
-        window.gameManager?.terrainEngine?.setTreeDensityMultiplier?.(multiplier);
-      };
-      treeSlider.addEventListener('input', (e) => {
-        const pct = clampPercent(e.target.value);
-        updateDisplay(pct);
-        applyMultiplier(pct);
-      });
-      treeSlider.addEventListener('change', (e) => {
-        const pct = clampPercent(e.target.value);
-        updateDisplay(pct);
-        applyMultiplier(pct);
-      });
-      try {
-        const current = window.gameManager?.terrainEngine?.treeDensityMultiplier;
-        if (Number.isFinite(current)) {
-          const pct = clampPercent(current * 100);
-          treeSlider.value = String(pct);
-          updateDisplay(pct);
-          applyMultiplier(pct);
-        } else {
-          const pct = clampPercent(treeSlider.value);
-          updateDisplay(pct);
-          applyMultiplier(pct);
-        }
-      } catch (_) {
-        const pct = clampPercent(treeSlider.value);
-        updateDisplay(pct);
-        applyMultiplier(pct);
-      }
-      treeSlider.dataset.boundTreeDensity = 'true';
-    }
-
     // Ensure brush size label reflects current state on load
     try {
       updateBrushSizeDisplay();
@@ -737,29 +632,6 @@ function attachDynamicUIHandlers() {
       terrainToggle.dataset.boundChange = 'true';
     }
 
-    const removalToggle = document.getElementById('placeable-removal-toggle');
-    if (removalToggle && !removalToggle.dataset.boundChange) {
-      removalToggle.addEventListener('change', () => {
-        const engine = window.gameManager?.terrainEngine;
-        try {
-          if (!engine?.setPlaceableRemovalMode) throw new Error('Terrain editing is not ready yet');
-          engine.setPlaceableRemovalMode(removalToggle.checked);
-          if (removalToggle.checked) {
-            window.selectedTerrainPlaceable = null;
-            document
-              .querySelectorAll('#terrain-placeables-root .placeable-btn.selected')
-              .forEach((button) => button.classList.remove('selected'));
-          }
-        } catch (error) {
-          removalToggle.checked = engine?.isPlaceableRemovalMode?.() === true;
-          new ErrorHandler().handle(error, ERROR_SEVERITY.WARNING, ERROR_CATEGORY.INPUT, {
-            context: 'placeableRemovalMode',
-          });
-        }
-      });
-      removalToggle.dataset.boundChange = 'true';
-    }
-
     // Brush size controls
     const dec = document.getElementById('brush-decrease');
     const inc = document.getElementById('brush-increase');
@@ -771,8 +643,6 @@ function attachDynamicUIHandlers() {
       inc.addEventListener('click', increaseBrushSize);
       inc.dataset.boundClick = 'true';
     }
-
-    // Placeable Tiles UI handlers removed — placeables menu and PT brush are deprecated.
 
     logger.debug('Dynamic UI handlers attached');
   } catch (error) {
@@ -797,15 +667,9 @@ if (typeof window !== 'undefined') {
     const elevation = getElevationScaleControls();
     if (elevation.slider) elevation.slider.value = String(engine.elevationScale);
     if (elevation.valueEl) elevation.valueEl.textContent = `${engine.elevationScale} px/level`;
-    const density = getTreeDensityControls();
-    const percent = Math.round(engine.treeDensityMultiplier * 100);
-    if (density.slider) density.slider.value = String(percent);
-    if (density.valueEl) density.valueEl.textContent = `${percent}%`;
     const { toggleEl, toolsEl } = getTerrainModeEls();
     if (toggleEl) toggleEl.checked = engine.isActive;
     if (toolsEl) toolsEl.style.display = engine.isActive ? 'block' : 'none';
-    const removal = document.getElementById('placeable-removal-toggle');
-    if (removal) removal.checked = engine.isPlaceableRemovalMode();
   });
   window.addEventListener('taverntable:tokenRadial', (event) => {
     try {
@@ -1294,13 +1158,17 @@ async function startCampaignApplication() {
         store.getProtectedAssetKey(campaignId, keyId)
       );
       store.connection.subscribePrivateInvalidation((uid) => {
-        if (uid === store.uid) manager.modelAssetCache.setProtectedAssetKeyProvider(null);
+        if (uid === store.uid) {
+          manager.modelAssetCache.setProtectedAssetKeyProvider(null);
+          syncCharacterModelAvailability(manager);
+        }
       });
     } else if (identity?.localProtectedAssets === true) {
       manager.modelAssetCache.setProtectedAssetKeyProvider(
         createLocalProtectedAssetKeyProvider(identity, manager.campaign.id)
       );
     }
+    syncCharacterModelAvailability(manager);
     pauseControls();
     await manager.initialize();
     await manager.enableHybridRender();
@@ -1332,6 +1200,19 @@ async function startCampaignApplication() {
         },
         onSelectionChanged: () => window.sidebarController?.refreshCreatureSelection(),
       }).attach(rosterHost);
+      manager.confirmDuplicateCharacterPlacement = (id) =>
+        chooseDuplicateCharacterPlacement({
+          campaignId: manager.campaign.id,
+          character: manager.characterServices.library.get(id),
+          copyName: manager.characterServices.library.nextNpcCopyName(id),
+        });
+      const mapCreationRoot = document.getElementById('map-creation-controls');
+      if (!mapCreationRoot) throw new Error('The map creation controls are missing');
+      mapCreationControls?.dispose();
+      mapCreationControls = new MapCreationControls({
+        root: mapCreationRoot,
+        gameManager: manager,
+      });
     }
     for (const [element, inert] of previousInert) element.inert = inert;
     loading.remove();
@@ -1406,7 +1287,6 @@ window.addEventListener('load', () => {
 
 // Export functions for ES6 module usage
 export {
-  toggleCreatureTokens,
   resizeGrid,
   resetZoom,
   toggleTerrainMode,

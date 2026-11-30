@@ -11,7 +11,7 @@ import {
   SELECTION_COLLIDER_HEIGHT,
   SELECTION_COLLIDER_RADIUS_RATIO,
 } from '../../config/token-adapter/MannequinConfig.js';
-import { cloneHumanoidRig } from './HumanoidRig.js';
+import { cloneHumanoidRig, normalizeQuaterniusRig } from './HumanoidRig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 // ── Mesh Creation ───────────────────────────────────────────────
@@ -278,26 +278,49 @@ function _buildPathVariants(path) {
   return variants;
 }
 
+async function prepareTokenAppearance(type) {
+  const key = typeof type === 'string' ? type.toLowerCase() : '';
+  const config = TOKEN_3D_MODELS[key];
+  if (!config) throw new Error('Choose an available character appearance');
+  if (!(await this._loadModelTemplate(key, config)))
+    throw new Error(`The character appearance "${type}" could not be loaded`);
+}
+
 async function _loadModelTemplate(typeKey, config) {
   const type = typeKey?.toLowerCase?.();
   if (!type) return null;
   const tileSize = this.gameManager?.spatial?.tileWorldSize || 1;
-  const key = `${type}@${tileSize}`;
+  const protectedCache = config.protectedKeyId ? this.gameManager?.modelAssetCache : null;
+  if (config.protectedKeyId && !protectedCache?.hasProtectedAssetKeyProvider?.())
+    throw new Error('Protected character models are unavailable for this account');
+  const accessVersion = protectedCache?.protectedAccessVersion;
+  const key = `${type}@${tileSize}${protectedCache ? `:protected:${accessVersion}` : ''}`;
   if (!this._modelCache.has(key)) {
     const promise = (async () => {
       const three = await this._getThree();
-      const FBXLoaderCtor = await this._getFBXLoaderCtor();
-      if (!three || !FBXLoaderCtor) return null;
-      const variants = this._buildPathVariants(config.path);
+      if (!three) return null;
       let loaded = null;
-      for (const url of variants) {
-        try {
-          const loader = new FBXLoaderCtor();
-          loaded = await this._loadFBX(loader, url);
-          if (loaded) break;
-        } catch (_) {
-          /* try next */
+      let animations = [];
+      if (protectedCache) {
+        const gltf = await protectedCache.loadProtectedGltf(type, config);
+        loaded = gltf.scene || gltf.scenes?.[0];
+        if (!loaded) throw new Error('The protected character model has no scene');
+        if (config.rig === 'quaternius') normalizeQuaterniusRig(loaded);
+        animations = gltf.animations || [];
+      } else {
+        const FBXLoaderCtor = await this._getFBXLoaderCtor();
+        if (!FBXLoaderCtor) return null;
+        const variants = this._buildPathVariants(config.path);
+        for (const url of variants) {
+          try {
+            const loader = new FBXLoaderCtor();
+            loaded = await this._loadFBX(loader, url);
+            if (loaded) break;
+          } catch (_) {
+            /* try next */
+          }
         }
+        animations = Array.isArray(loaded?.animations) ? loaded.animations : [];
       }
       if (!loaded) return null;
       const rig = cloneHumanoidRig(loaded, three);
@@ -333,12 +356,24 @@ async function _loadModelTemplate(typeKey, config) {
         template: templateRoot,
         rig,
         tileWorldSize: tileSize,
-        animations: Array.isArray(loaded.animations) ? loaded.animations : [],
+        animations,
       };
     })();
     this._modelCache.set(key, promise);
+    if (protectedCache)
+      promise.catch(() => {
+        if (this._modelCache.get(key) === promise) this._modelCache.delete(key);
+      });
   }
-  return this._modelCache.get(key);
+  const result = await this._modelCache.get(key);
+  if (
+    protectedCache &&
+    (this.gameManager?.modelAssetCache !== protectedCache ||
+      !protectedCache.hasProtectedAssetKeyProvider() ||
+      protectedCache.protectedAccessVersion !== accessVersion)
+  )
+    throw new Error('Protected character model access changed while loading');
+  return result;
 }
 
 function _loadFBX(loader, url) {
@@ -571,6 +606,7 @@ export function installMeshFactoryMethods(prototype) {
   prototype._getFBXLoaderCtor = _getFBXLoaderCtor;
   prototype._getSkeletonUtils = _getSkeletonUtils;
   prototype._buildPathVariants = _buildPathVariants;
+  prototype.prepareTokenAppearance = prepareTokenAppearance;
   prototype._loadModelTemplate = _loadModelTemplate;
   prototype._loadFBX = _loadFBX;
   prototype._cloneTemplate = _cloneTemplate;

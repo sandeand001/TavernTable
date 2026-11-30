@@ -4,7 +4,10 @@ import {
   validateShaftAlignment,
 } from './InteriorLayoutPlan.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
-import { PURE_POLY_GENERATION_BIOMES } from '../config/assets/PurePolyAssets.js';
+import {
+  PROTECTED_SCENERY_PACKS,
+  supportsBiomeSceneryPack,
+} from '../config/assets/BiomeSceneryAssets.js';
 import { validateShaftOpenings } from './InteriorShaftGeometry.js';
 import { validateInteriorStairLayouts } from './InteriorStairGeometry.js';
 
@@ -56,7 +59,9 @@ export function validateInteriorLayouts(layouts, scene) {
           !Number.isFinite(layout.scenery.densityMultiplier) ||
           layout.scenery.densityMultiplier < 0 ||
           layout.scenery.densityMultiplier > 100 ||
-          !['standard', 'pure-poly'].includes(layout.scenery.assetPack)))
+          !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(
+            layout.scenery.assetPack
+          )))
     )
       invalid();
     layoutIds.add(layout.id);
@@ -100,9 +105,9 @@ export function validateInteriorLayouts(layouts, scene) {
         (selectedBiome !== undefined && map.terrain.biome !== selectedBiome) ||
         (layout.scenery &&
           (!PLANNED_INTERIOR_BIOMES.includes(map.terrain.biome) ||
-            (layout.scenery.assetPack === 'pure-poly' &&
+            (layout.scenery.assetPack !== 'standard' &&
               CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
-              !PURE_POLY_GENERATION_BIOMES.includes(map.terrain.biome)))) ||
+              !supportsBiomeSceneryPack(layout.scenery.assetPack, map.terrain.biome)))) ||
         (entry.scenery !== undefined &&
           (!layout.scenery ||
             !only(entry.scenery, ['placeables', 'sightBounds', 'coverBounds']) ||

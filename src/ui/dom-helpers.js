@@ -66,25 +66,9 @@ export function getElevationScaleControls() {
   };
 }
 
-/** Returns the tree density slider and display span. */
-export function getTreeDensityControls() {
-  return {
-    slider: document.getElementById('tree-density-slider'),
-    valueEl: document.getElementById('tree-density-value'),
-  };
-}
-
 /** Returns the brush size display element. */
 export function getBrushSizeDisplay() {
   return document.getElementById('brush-size-display');
-}
-
-/** Returns creature panel elements: the collapsible content and arrow. */
-export function getCreaturePanelEls() {
-  return {
-    contentEl: document.getElementById('creature-content'),
-    arrowEl: document.getElementById('creature-arrow'),
-  };
 }
 
 /** Returns terrain mode elements: the toggle checkbox and tools container. */
@@ -200,10 +184,4 @@ export function getBiomeButtonByKey(biomeKey, root = getBiomeRootEl()) {
       button.dataset.biomeVariants?.split('|').includes(biomeKey)
     ) || null
   );
-}
-
-// ── Placeable UI ───────────────────────────────────────
-/** Returns the root element where terrain placeable items should be injected. */
-export function getTerrainPlaceablesRoot() {
-  return document.getElementById('terrain-placeables-root');
 }

@@ -567,6 +567,17 @@ class PublishedMaps {
       import(pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
     ]);
     const world = queryWorld ?? (await this.world(scene, library, sourceKey));
+    const creatures = scene.creatures.map((token) => ({
+      ...token,
+      mapId: scene.version === 3 ? token.mapId : 'map-main',
+    }));
+    const visibility = playerCreatureVisibility({
+      world,
+      creatures,
+      ownedIds,
+      publishedIds: maps.map((map) => map.id),
+      observerTokenId,
+    });
     if (placementGrant) {
       if (presentationVersion !== 1 || observerTokenId !== null)
         throw Object.assign(
@@ -589,7 +600,12 @@ class PublishedMaps {
         });
       return {
         maps: world.listLocationMaps(selected.id),
-        observers: [],
+        observers: visibility.observers.map((token) => ({
+          id: token.id,
+          name: token.name,
+          mapId: token.mapId,
+          characterId: token.characterId,
+        })),
         observerTokenId: null,
         publicScene: emptyPlayerScene(),
         location: world
@@ -612,17 +628,6 @@ class PublishedMaps {
         },
       };
     }
-    const creatures = scene.creatures.map((token) => ({
-      ...token,
-      mapId: scene.version === 3 ? token.mapId : 'map-main',
-    }));
-    const visibility = playerCreatureVisibility({
-      world,
-      creatures,
-      ownedIds,
-      publishedIds: maps.map((map) => map.id),
-      observerTokenId,
-    });
     const observers = visibility.observers.map((token) => ({
       id: token.id,
       name: token.name,

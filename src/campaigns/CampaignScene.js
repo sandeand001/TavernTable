@@ -411,6 +411,7 @@ export function validateScene(scene, { ruleset, library }) {
   const hatches = plannedInteriorHatches(scene, (id) => boards.get(id)?.geometry);
   if (!Array.isArray(scene.creatures) || scene.creatures.length > 2000) failure('creature list');
   const ids = new Set();
+  const placedCharacterIds = new Set();
   const placeholders = [];
   for (const creature of scene.creatures) {
     const board = legacyBoard || boards.get(creature?.mapId);
@@ -554,6 +555,8 @@ export function validateScene(scene, { ruleset, library }) {
       }
     }
     if (creature.characterId) {
+      if (placedCharacterIds.has(creature.characterId)) failure('duplicate character placement');
+      placedCharacterIds.add(creature.characterId);
       const character = library.get(creature.characterId);
       if (creature.name !== character.name || creature.nameMode !== 'character')
         failure('shared character names');

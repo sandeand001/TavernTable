@@ -45,9 +45,17 @@ class SessionAuthority {
         grid_x INTEGER NOT NULL,
         grid_y INTEGER NOT NULL,
         surface_id TEXT,
+        area INTEGER NOT NULL DEFAULT 0,
         UNIQUE(player_id, character_id)
       );
     `);
+    if (
+      !this.database
+        .prepare('PRAGMA table_info(placement_grants)')
+        .all()
+        .some((column) => column.name === 'area')
+    )
+      this.database.exec('ALTER TABLE placement_grants ADD COLUMN area INTEGER NOT NULL DEFAULT 0');
   }
 
   _pruneExpiredSessions(now = this.now()) {
@@ -327,32 +335,51 @@ class SessionAuthority {
       this._player(playerId)?.campaignId !== campaignId ||
       !assignment ||
       typeof destination?.mapId !== 'string' ||
-      !Number.isInteger(destination.gridX) ||
-      !Number.isInteger(destination.gridY)
+      !destination.mapId ||
+      (destination.area !== undefined && typeof destination.area !== 'boolean') ||
+      (destination.area !== true &&
+        (!Number.isInteger(destination.gridX) || !Number.isInteger(destination.gridY)))
     )
       throw new Error('Choose an assigned character and explicit placement destination');
     const id = randomUUID();
     this.database
       .prepare(
-        'INSERT INTO placement_grants(id, player_id, character_id, map_id, grid_x, grid_y, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id, character_id) DO UPDATE SET id = excluded.id, map_id = excluded.map_id, grid_x = excluded.grid_x, grid_y = excluded.grid_y, surface_id = excluded.surface_id'
+        'INSERT INTO placement_grants(id, player_id, character_id, map_id, grid_x, grid_y, surface_id, area) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id, character_id) DO UPDATE SET id = excluded.id, map_id = excluded.map_id, grid_x = excluded.grid_x, grid_y = excluded.grid_y, surface_id = excluded.surface_id, area = excluded.area'
       )
       .run(
         id,
         playerId,
         characterId,
         destination.mapId,
-        destination.gridX,
-        destination.gridY,
-        destination.surfaceId ?? null
+        destination.gridX ?? 0,
+        destination.gridY ?? 0,
+        destination.surfaceId ?? null,
+        Number(destination.area === true)
       );
-    return { id, characterId, ...destination };
+    return {
+      id,
+      characterId,
+      ...destination,
+      gridX: destination.gridX ?? 0,
+      gridY: destination.gridY ?? 0,
+    };
+  }
+
+  revokePlacement(session, campaignId, playerId, characterId) {
+    this.requireDM(session);
+    if (this._player(playerId)?.campaignId !== campaignId || typeof characterId !== 'string')
+      throw new Error('Choose a campaign player and character');
+    this.database
+      .prepare('DELETE FROM placement_grants WHERE player_id = ? AND character_id = ?')
+      .run(playerId, characterId);
+    return { characterId, revoked: true };
   }
 
   placementGrant(session, id) {
     const profile = this.profile(session);
     const row = this.database
       .prepare(
-        'SELECT id, player_id AS playerId, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId FROM placement_grants WHERE id = ?'
+        'SELECT id, player_id AS playerId, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId, area FROM placement_grants WHERE id = ?'
       )
       .get(id);
     if (
@@ -361,7 +388,8 @@ class SessionAuthority {
       !profile.characterIds.includes(row.characterId)
     )
       throw denied('This placement destination is not authorized');
-    return row;
+    const { area, ...grant } = row;
+    return area ? { ...grant, area: true } : grant;
   }
 
   placementGrants(session) {
@@ -410,6 +438,12 @@ class SessionAuthority {
             )
             .all(player.id)
             .map((row) => row.id),
+          placementGrants: this.database
+            .prepare(
+              'SELECT id, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId, area FROM placement_grants WHERE player_id = ?'
+            )
+            .all(player.id)
+            .map(({ area, ...grant }) => (area ? { ...grant, area: true } : grant)),
         })),
       publishedMapIds: this.publishedMapIds(campaignId),
     };

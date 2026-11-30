@@ -21,6 +21,68 @@ export default class PlayerInputController {
     gameManager.playerInput = this;
   }
 
+  async selectCharacterPlacement(characterId, appearance, grantId) {
+    const state = this.commands.getState();
+    if (
+      !state.profile.characterIds.includes(characterId) ||
+      state.observers.some((observer) => observer.characterId === characterId)
+    )
+      throw new Error('Choose an unplaced assigned character');
+    const grant = state.placementGrants?.find(
+      (entry) => entry.id === grantId && entry.characterId === characterId
+    );
+    if (!grant) throw new Error('Ask the DM to designate a placement area');
+    if (this.gameManager.campaignMapId !== grant.mapId || state.observerTokenId !== null)
+      await this.application.chooseArrivalGrant(grant.id);
+    this.pendingPlacement = { characterId, appearance };
+  }
+
+  async placeCharacterAt(characterId, appearance, clientX, clientY) {
+    if (this.placementPending) throw new Error('Wait for the current placement');
+    this.placementPending = true;
+    try {
+      const state = this.commands.getState();
+      if (
+        !state.profile.characterIds.includes(characterId) ||
+        state.observers.some((observer) => observer.characterId === characterId)
+      )
+        throw new Error('Only unplaced assigned characters can be placed');
+      const character = this.gameManager.characterServices.library.get(characterId);
+      if (character.tokenAppearance !== appearance)
+        throw new Error("Use the character's saved token appearance");
+      const grant = state.placementGrants?.find((entry) => entry.characterId === characterId);
+      if (!grant || grant.mapId !== this.gameManager.campaignMapId)
+        throw new Error('Place this character in the DM-designated area');
+      const ground = await this.gameManager.pickingService.pickGround(clientX, clientY);
+      if (
+        !Number.isFinite(ground?.grid?.gx) ||
+        !Number.isFinite(ground?.grid?.gy) ||
+        !Number.isFinite(ground.surface?.point?.y ?? ground.world?.y)
+      )
+        throw new Error('Choose a supported floor');
+      const target = {
+        mapId: grant.mapId,
+        gridX: Math.round(ground.grid.gx),
+        gridY: Math.round(ground.grid.gy),
+        elevationFeet:
+          ((ground.surface?.point?.y ?? ground.world.y) * 5) /
+          this.gameManager.spatial.tileWorldSize,
+      };
+      if (state.observerTokenId !== null || state.view?.mode !== 'placement-preview')
+        await this.application.chooseArrivalGrant(grant.id);
+      await this.gameManager.token3DAdapter.prepareTokenAppearance(appearance);
+      const result = await this.commands.place(characterId, {
+        appearance,
+        grantId: grant.id,
+        ...(grant.area ? { target } : {}),
+      });
+      this.pendingPlacement = null;
+      return result;
+    } finally {
+      this.placementPending = false;
+    }
+  }
+
   requestMove(token, target, { closest = false } = {}) {
     const state = this.commands.getState();
     const observerTokenId = state.observerTokenId;

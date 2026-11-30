@@ -9,6 +9,15 @@ import {
   CHARACTER_IMAGE_FIELDS,
 } from '../../config/characters/CharacterImages.js';
 import { validateCharacterImage } from './characterImages.js';
+import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import { copyNpc, nextNpcCopyName, validateNpcCopyGroup } from './NpcCopies.js';
+import {
+  applyNpcStatBlock,
+  npcAbilityModifier,
+  npcProficiencyBonus,
+  npcProficiencyRank,
+  validateNpcStatBlock,
+} from './NpcStatBlock.js';
 
 const STORAGE_PREFIX = 'taverntable.character.v1.';
 export const ABILITIES = [
@@ -72,6 +81,9 @@ export class CharacterLibrary {
         name: character.name,
         classId: character.classId,
         level: character.level,
+        characterKind: character.characterKind ?? 'pc',
+        tokenAppearance: character.tokenAppearance ?? '',
+        disposition: character.disposition ?? 'neutral',
       });
     }
     return characters.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
@@ -117,6 +129,8 @@ export class CharacterLibrary {
       throw new Error('Unsupported character backup format');
     }
     const character = { ...data.character, id: globalThis.crypto.randomUUID() };
+    validateNpcCopyGroup(character);
+    delete character.duplicateGroup;
     this.rest.restore(
       character,
       data.version >= 2 ? data.rest : null,
@@ -131,8 +145,27 @@ export class CharacterLibrary {
     this.rest.remove(id);
   }
 
-  create(name, { fallTraits, conditions } = {}) {
+  copyNpc(id) {
+    return copyNpc(this, id);
+  }
+
+  nextNpcCopyName(id) {
+    return nextNpcCopyName(this, id);
+  }
+
+  create(
+    name,
+    {
+      fallTraits,
+      conditions,
+      characterKind = 'pc',
+      tokenAppearance = '',
+      disposition = 'neutral',
+    } = {}
+  ) {
     const character = this._newCharacter(name);
+    Object.assign(character, { characterKind, tokenAppearance, disposition });
+    if (characterKind === 'npc') character.classId = '';
     if (fallTraits !== undefined) character.fallTraits = fallTraits;
     if (conditions !== undefined) character.conditions = conditions;
     this._save(character);
@@ -220,6 +253,10 @@ export class CharacterLibrary {
       'slotsUsed',
       'slotOverrides',
       'notes',
+      'characterKind',
+      'tokenAppearance',
+      'disposition',
+      'npcStatBlock',
       ...CHARACTER_IMAGE_FIELDS,
     ];
     const merged = ['abilities', 'hp', 'skills', 'saveOverrides', 'slotOverrides', 'fallTraits'];
@@ -290,13 +327,43 @@ export class CharacterLibrary {
     character.hp.current = Math.max(0, character.hp.current - (amount - absorbed));
   }
 
-  add(id, entryId, { equip = false } = {}) {
+  add(id, entryId, { equip = false, replaceNpc = false } = {}) {
     if (typeof equip !== 'boolean') throw new Error('Invalid Add and equip option');
     const character = this.get(id);
     const entry = this.catalog.get(entryId);
     if (!entry) throw new Error('Unknown compendium entry');
     if (!this.enabledEntryIds.has(entryId)) {
       throw new Error('Enable this source pack before adding new content');
+    }
+    if (entry.kind === 'monster') {
+      if (character.characterKind !== 'npc')
+        throw new Error('Statblocks can only be applied to NPCs');
+      if (!replaceNpc) throw new Error('Confirm replacing NPC stats and HP');
+      applyNpcStatBlock(character, entry, this.ruleset);
+      const fields = entry.statBlock.fields;
+      const proficiency = npcProficiencyBonus(fields);
+      character.saveOverrides = Object.fromEntries(
+        ABILITIES.map((ability) => [
+          ability,
+          fields[`saving_throw_${ability}`] != null &&
+            npcProficiencyRank(fields, ability, fields[`saving_throw_${ability}`], proficiency) > 0,
+        ])
+      );
+      character.skills = Object.fromEntries(
+        SKILLS.map(({ id: skill, ability }) => [
+          skill,
+          fields[`skill_bonus_${skill.replace(/-/g, '_')}`] == null
+            ? 0
+            : npcProficiencyRank(
+                fields,
+                ability,
+                fields[`skill_bonus_${skill.replace(/-/g, '_')}`],
+                proficiency
+              ),
+        ])
+      );
+      this._save(character);
+      return entry.id;
     }
     if (entry.kind === 'spell') {
       const existing = character.spells.find((spell) => spell.entryId === entryId);
@@ -516,7 +583,10 @@ export class CharacterLibrary {
     );
     const dexterity = abilityModifiers.dexterity;
     const classData = this.classes.get(character.classId);
-    const proficiencyBonus = 2 + Math.floor((character.level - 1) / 4);
+    const npc = character.npcStatBlock?.statBlock.fields;
+    const proficiencyBonus = npc
+      ? npcProficiencyBonus(npc)
+      : 2 + Math.floor((character.level - 1) / 4);
     const armorItem = character.equipment.find(
       (item) => item.equipped && this.catalog.get(item.entryId)?.equipmentType === 'armor'
     );
@@ -543,13 +613,38 @@ export class CharacterLibrary {
     const saves = Object.fromEntries(
       ABILITIES.map((ability) => [
         ability,
-        abilityModifiers[ability] + (saveProficiencies[ability] ? proficiencyBonus : 0) + saveBonus,
+        npc?.[`saving_throw_${ability}`] != null
+          ? npc[`saving_throw_${ability}`] +
+            abilityModifiers[ability] -
+            npcAbilityModifier(npc, ability) +
+            ((saveProficiencies[ability] ? 1 : 0) -
+              (npcProficiencyRank(npc, ability, npc[`saving_throw_${ability}`], proficiencyBonus) >
+              0
+                ? 1
+                : 0)) *
+              proficiencyBonus +
+            saveBonus
+          : abilityModifiers[ability] +
+            (saveProficiencies[ability] ? proficiencyBonus : 0) +
+            saveBonus,
       ])
     );
     const skills = Object.fromEntries(
       SKILLS.map(({ id: skill, ability }) => [
         skill,
-        abilityModifiers[ability] + (character.skills[skill] || 0) * proficiencyBonus,
+        npc?.[`skill_bonus_${skill.replace(/-/g, '_')}`] != null
+          ? npc[`skill_bonus_${skill.replace(/-/g, '_')}`] +
+            abilityModifiers[ability] -
+            npcAbilityModifier(npc, ability) +
+            ((character.skills[skill] || 0) -
+              npcProficiencyRank(
+                npc,
+                ability,
+                npc[`skill_bonus_${skill.replace(/-/g, '_')}`],
+                proficiencyBonus
+              )) *
+              proficiencyBonus
+          : abilityModifiers[ability] + (character.skills[skill] || 0) * proficiencyBonus,
       ])
     );
     const castingAbility =
@@ -613,11 +708,15 @@ export class CharacterLibrary {
         (item) => !Number.isFinite(this.catalog.get(item.entryId).weight)
       ).length,
       armorClass:
-        (armor ? armor.base + armorDexterity : 10 + dexterity) +
+        (armor ? armor.base + armorDexterity : (npc?.armor_class ?? 10 + dexterity)) +
         (shield ? this.catalog.get(shield.entryId).armor.base : 0) +
         bonus +
         character.acBonus,
-      armorName: armorItem ? this.catalog.get(armorItem.entryId).name : 'Unarmored',
+      armorName: armorItem
+        ? this.catalog.get(armorItem.entryId).name
+        : npc
+          ? 'NPC statblock'
+          : 'Unarmored',
       shieldName: shield ? this.catalog.get(shield.entryId).name : '',
       equipmentACBonus: bonus,
     };
@@ -681,10 +780,36 @@ export class CharacterLibrary {
       'spells',
       'notes',
       'equipment',
+      'characterKind',
+      'tokenAppearance',
+      'disposition',
+      'npcStatBlock',
+      'duplicateGroup',
       ...CHARACTER_IMAGE_FIELDS,
     ];
     if (Object.keys(character).some((field) => !allowed.includes(field))) {
       throw new Error('Character data contains unsupported fields');
+    }
+    validateNpcCopyGroup(character);
+    if (!['pc', 'npc'].includes(character.characterKind ?? 'pc'))
+      throw new Error('Choose Player character or NPC');
+    if (!['friendly', 'neutral', 'hostile'].includes(character.disposition ?? 'neutral'))
+      throw new Error('Choose Friendly, Neutral or Hostile');
+    if (
+      character.tokenAppearance !== undefined &&
+      (typeof character.tokenAppearance !== 'string' ||
+        (character.tokenAppearance !== '' &&
+          getCharacterDefinition(character.tokenAppearance)?.id !== character.tokenAppearance))
+    )
+      throw new Error('Choose an available token appearance');
+    if (character.npcStatBlock != null) {
+      if (
+        character.characterKind !== 'npc' ||
+        character.npcStatBlock.kind !== 'monster' ||
+        !character.npcStatBlock.statBlock?.fields
+      )
+        throw new Error('Invalid NPC statblock');
+      validateNpcStatBlock(character.npcStatBlock, this.ruleset);
     }
     validateMovementEffects(character);
     for (const field of CHARACTER_IMAGE_FIELDS) validateCharacterImage(character[field]);
@@ -755,6 +880,18 @@ export class CharacterLibrary {
         );
       }
     }
+    if (
+      character.visualWeaponId !== undefined &&
+      (typeof character.visualWeaponId !== 'string' ||
+        (character.visualWeaponId !== '' &&
+          !character.equipment.some(
+            (item) =>
+              item.id === character.visualWeaponId &&
+              item.equipped &&
+              this.catalog.get(item.entryId)?.weapon
+          )))
+    )
+      throw new Error('Choose an equipped weapon for the sprite appearance');
     if (character.equipment.filter((item) => item.attuned).length > 3) {
       throw new Error('A character can attune to at most three items');
     }

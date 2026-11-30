@@ -33,13 +33,14 @@ export function readCompendiumDrag(text, catalog) {
   if (data.sourcePack !== entry.sourcePack || data.sourceVersion !== entry.sourceVersion) {
     throw new Error('This content drag belongs to another pinned source version');
   }
-  if (!catalog.canAdd(entry.id))
+  if (!catalog.canAdd(entry.id) || !['item', 'spell'].includes(entry.kind))
     throw new Error('Enable this source and choose an item or spell before adding content');
   return entry.id;
 }
 
 const automationLabel = (entry) => {
   if (entry.kind === 'spell') return 'Casting values/slots automatic; spell effects manual';
+  if (entry.kind === 'monster') return 'NPC stats can be applied; traits and actions are manual';
   if (entry.kind !== 'item') return 'Reference only; character choices and effects are manual';
   if (entry.automation === 'equipment') return 'Automatic AC / weapon calculations when equipped';
   if (entry.automation === 'effects') return 'Automatic listed stat effects when equipped/attuned';
@@ -52,7 +53,10 @@ export default class CompendiumPanel {
     this.onAdd = onAdd;
     this.onError = onError;
     this.limit = 40;
+    this.rows = new Map();
+    this.explicitEntry = null;
     this.addEnabled = true;
+    this.npcAddEnabled = false;
     this.root = document.createElement('aside');
     this.root.className = 'sheet-compendium';
     this.root.setAttribute('aria-label', `${catalog.ruleset} campaign compendium`);
@@ -70,9 +74,7 @@ export default class CompendiumPanel {
       <p class="sheet-compendium-count" role="status"></p>
       <div class="sheet-compendium-results"></div>
       <button type="button" class="sheet-more-results">Show more</button>
-      <section class="sheet-compendium-detail" hidden aria-label="Compendium entry details"></section>
-      <footer>Only enabled, compatible sources appear in search. Automation is limited to marked mechanics.
-        Not the complete paid rulebooks.
+      <footer>
         <a href="assets/data/resources/NOTICES.txt" target="_blank" rel="noopener">Sources &amp; licenses</a>
       </footer>`;
     this.searchInput = this.root.querySelector('input');
@@ -80,13 +82,13 @@ export default class CompendiumPanel {
     this.count = this.root.querySelector('[role="status"]');
     this.results = this.root.querySelector('.sheet-compendium-results');
     this.more = this.root.querySelector('.sheet-more-results');
-    this.detail = this.root.querySelector('.sheet-compendium-detail');
     for (const [element, event] of [
       [this.searchInput, 'input'],
       [this.filter, 'change'],
     ]) {
       element.addEventListener(event, () => {
         this.limit = 40;
+        this.explicitEntry = null;
         this.render();
       });
     }
@@ -97,69 +99,65 @@ export default class CompendiumPanel {
     this.render();
   }
 
-  setAddEnabled(enabled) {
+  setAddEnabled(enabled, { npc = false } = {}) {
     this.addEnabled = enabled;
+    this.npcAddEnabled = npc;
     for (const button of this.root.querySelectorAll('[data-compendium-add]')) {
       button.disabled = !enabled;
+      if (button.dataset.compendiumKind === 'monster') button.hidden = !npc;
     }
   }
 
   render() {
-    this.detail.hidden = true;
-    this.results.hidden = false;
     const matches = this.catalog.search(this.searchInput.value, { kind: this.filter.value });
+    if (this.explicitEntry) {
+      const index = matches.findIndex((entry) => entry.id === this.explicitEntry);
+      const selected =
+        index < 0 ? this.catalog.get(this.explicitEntry) : matches.splice(index, 1)[0];
+      matches.unshift(selected);
+    }
     const shown = matches.slice(0, this.limit);
     this.count.textContent = `${matches.length} results${shown.length < matches.length ? `; showing ${shown.length}. Narrow the search or show more.` : ''}`;
-    this.results.replaceChildren(...shown.map((entry) => this._row(entry)));
+    const rows = new Map();
+    for (const entry of shown) {
+      const previous = this.rows.get(entry.id);
+      const canAdd = this.catalog.canAdd(entry.id);
+      const current =
+        previous?.entry === entry && previous.canAdd === canAdd ? previous : this._row(entry);
+      if (previous?.row.open) {
+        current.populate();
+        current.row.open = true;
+      }
+      rows.set(entry.id, current);
+    }
+    this.rows = rows;
+    this.results.replaceChildren(...[...rows.values()].map((value) => value.row));
     this.more.hidden = shown.length === matches.length;
   }
 
   _row(entry) {
-    const row = document.createElement('article');
+    const row = document.createElement('details');
     row.className = 'sheet-compendium-entry';
     row.dataset.entryId = entry.id;
-    row.draggable = this.catalog.canAdd(entry.id);
-    const title = document.createElement('h5');
+    row.draggable = this.catalog.canAdd(entry.id) && ['item', 'spell'].includes(entry.kind);
+    const title = document.createElement('summary');
     title.textContent = entry.name;
-    const meta = document.createElement('p');
-    meta.textContent =
-      entry.kind === 'spell'
-        ? `${entry.level === 0 ? 'Cantrip' : `Level ${entry.level}`} · ${entry.school}`
-        : `${entry.category}${entry.rarity ? ` · ${entry.rarity}` : ''}`;
-    const automation = document.createElement('small');
-    automation.textContent = automationLabel(entry);
-    automation.className =
-      entry.automation === 'reference' ? 'sheet-reference' : 'sheet-automation';
-    const actions = document.createElement('div');
-    actions.className = 'sheet-entry-actions';
-    const buttons = [
-      ...(this.catalog.canAdd(entry.id) ? [['Add', () => this.onAdd(entry.id, false)]] : []),
-      ['Details', () => this.show(entry.id)],
-    ];
-    for (const [label, action] of buttons) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.setAttribute('aria-label', `${label} ${entry.name}`);
-      if (label === 'Add') {
-        button.dataset.compendiumAdd = '';
-        button.disabled = !this.addEnabled;
+    title.title = entry.name;
+    const content = document.createElement('div');
+    content.className = 'sheet-compendium-entry-content';
+    const populate = () => {
+      if (!content.childNodes.length) content.append(...this._content(entry));
+    };
+    title.addEventListener('click', populate);
+    row.addEventListener('toggle', () => {
+      if (row.open) populate();
+      else if (this.explicitEntry === entry.id) {
+        this.explicitEntry = null;
+        this.render();
       }
-      button.addEventListener('click', action);
-      actions.append(button);
-    }
-    if (entry.kind === 'item' && entry.equipmentType !== 'gear' && this.catalog.canAdd(entry.id)) {
-      const equip = document.createElement('button');
-      equip.type = 'button';
-      equip.textContent = 'Add & equip';
-      equip.setAttribute('aria-label', `Add and equip ${entry.name}`);
-      equip.dataset.compendiumAdd = '';
-      equip.disabled = !this.addEnabled;
-      equip.addEventListener('click', () => this.onAdd(entry.id, true));
-      actions.append(equip);
-    }
+    });
     row.addEventListener('dragstart', (event) => {
-      if (!this.catalog.canAdd(entry.id)) {
+      if (!this.catalog.canAdd(entry.id) || !['item', 'spell'].includes(entry.kind)) {
         event.preventDefault();
         this.onError(new Error('This entry is reference-only or its source is disabled'));
         return;
@@ -181,27 +179,49 @@ export default class CompendiumPanel {
       event.dataTransfer.setData('text/plain', entry.name);
       event.dataTransfer.effectAllowed = 'copy';
     });
-    row.append(title, meta, automation, actions);
-    return row;
+    row.append(title, content);
+    return { entry, row, populate, canAdd: this.catalog.canAdd(entry.id) };
   }
 
-  show(id) {
-    const entry = this.catalog.entries.find((candidate) => candidate.id === id);
-    if (!entry) throw new Error('The compendium entry was not found');
-    const heading = document.createElement('h4');
-    heading.textContent = entry.name;
-    const close = document.createElement('button');
-    close.type = 'button';
-    close.textContent = 'Close details';
-    close.setAttribute('aria-label', 'Close compendium details');
-    close.addEventListener('click', () => this.render());
+  _content(entry) {
+    const actions = document.createElement('div');
+    actions.className = 'sheet-entry-actions';
+    const buttons = [
+      ...(this.catalog.canAdd(entry.id)
+        ? [[entry.kind === 'monster' ? 'Apply to NPC' : 'Add', () => this.onAdd(entry.id, false)]]
+        : []),
+    ];
+    for (const [label, action] of buttons) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.setAttribute('aria-label', `${label} ${entry.name}`);
+      if (label === 'Add' || label === 'Apply to NPC') {
+        button.dataset.compendiumAdd = '';
+        button.dataset.compendiumKind = entry.kind;
+        button.hidden = entry.kind === 'monster' && !this.npcAddEnabled;
+        button.disabled = !this.addEnabled;
+      }
+      button.addEventListener('click', action);
+      actions.append(button);
+    }
+    if (entry.kind === 'item' && entry.equipmentType !== 'gear' && this.catalog.canAdd(entry.id)) {
+      const equip = document.createElement('button');
+      equip.type = 'button';
+      equip.textContent = 'Add & equip';
+      equip.setAttribute('aria-label', `Add and equip ${entry.name}`);
+      equip.dataset.compendiumAdd = '';
+      equip.disabled = !this.addEnabled;
+      equip.addEventListener('click', () => this.onAdd(entry.id, true));
+      actions.append(equip);
+    }
     const summary = document.createElement('p');
     summary.textContent =
       entry.kind === 'spell'
-        ? `${entry.castingTime}; ${entry.range}; ${entry.duration}${entry.concentration ? '; concentration' : ''}${entry.ritual ? '; ritual' : ''}. Components: ${entry.components}${entry.material ? ` (${entry.material})` : ''}.`
+        ? `${entry.level === 0 ? 'Cantrip' : `Level ${entry.level}`} · ${entry.school}; ${entry.castingTime}; ${entry.range}; ${entry.duration}${entry.concentration ? '; concentration' : ''}${entry.ritual ? '; ritual' : ''}. Components: ${entry.components}${entry.material ? ` (${entry.material})` : ''}.`
         : entry.kind === 'item'
           ? `${entry.category}${entry.cost ? `; ${entry.cost}` : ''}${Number.isFinite(entry.weight) ? `; ${entry.weight} lb` : '; weight not listed'}.`
-          : entry.category;
+          : entry.category || KIND_LABELS[entry.kind];
     const coverage = document.createElement('p');
     coverage.className = 'sheet-reference';
     coverage.textContent = automationLabel(entry);
@@ -242,9 +262,16 @@ export default class CompendiumPanel {
       citation.textContent = `Source: ${source.name} / ${source.version}${source.enabled ? '' : ' (disabled for new additions)'}`;
       paragraphs.push(citation);
     }
-    this.detail.replaceChildren(heading, close, summary, coverage, ...paragraphs);
-    this.results.hidden = true;
-    this.more.hidden = true;
-    this.detail.hidden = false;
+    return [summary, coverage, actions, ...paragraphs];
+  }
+
+  show(id) {
+    this.catalog.get(id);
+    this.explicitEntry = id;
+    this.render();
+    const current = this.rows.get(id);
+    current.populate();
+    current.row.open = true;
+    current.row.querySelector('summary').focus();
   }
 }
