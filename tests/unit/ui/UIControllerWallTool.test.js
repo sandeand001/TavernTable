@@ -6,6 +6,7 @@ let coordinator;
 let terrain;
 beforeEach(() => {
   document.body.innerHTML = `
+    <input id="dice-count" type="number" value="1">
     <button id="terrain-raise-btn">Raise</button><button id="terrain-lower-btn">Lower</button>
     <button id="terrain-wall-btn">Wall</button>
     <div id="terrain-brush-size-controls"><span id="brush-size-display"></span></div>
@@ -35,7 +36,7 @@ afterEach(() => {
   delete window.gameManager;
 });
 
-test('the existing Wall button selects wall drawing and hides the sculpting brush size', () => {
+test('the Wall button selects physical construction and hides the sculpting brush size', () => {
   document.getElementById('terrain-wall-btn').click();
   expect(terrain.constructionTool).toBe('wall');
   expect(document.getElementById('terrain-brush-size-controls').hidden).toBe(true);
@@ -58,6 +59,22 @@ test('keyboard sculpting shortcuts exit construction mode and keep pressed state
   expect(terrain.tool).toBe('lower');
   expect(document.getElementById('terrain-brush-size-controls').hidden).toBe(false);
   expect(document.getElementById('terrain-lower-btn').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('a focused numeric input does not consume terrain keyboard shortcuts or alter saved terrain', () => {
+  document.getElementById('terrain-wall-btn').click();
+  const input = document.getElementById('dice-count');
+  input.focus();
+  const preventDefault = jest.fn();
+  coordinator.input.handleKeyDown({ code: 'KeyR', target: input, preventDefault });
+  expect(terrain.constructionTool).toBe('wall');
+  expect(preventDefault).not.toHaveBeenCalled();
+  expect(
+    terrain
+      .save()
+      .heights.flat()
+      .every((height) => height === 0)
+  ).toBe(true);
 });
 
 test('repeated UI attachment does not duplicate the wall drawing handler', () => {
