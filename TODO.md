@@ -2717,7 +2717,7 @@ tracked below; this is not a claim of production readiness.
 
 ## Developer Tooling and Delivery
 
-- [ ] **Codebase-wide obsolete-code audit (needs review: isolated cleanup batch; OBSOLETE-AUDIT)** - Review application, tooling and
+- [x] **Codebase-wide obsolete-code audit (reviewed findings integrated; OBSOLETE-AUDIT)** - Reviewed application, tooling and
       tests for unused or superseded implementations and commented-out code.
       Verify dynamic references and supported behavior before removing anything;
       retain code still in use and run targeted regression tests.
@@ -2739,16 +2739,13 @@ tracked below; this is not a claim of production readiness.
       branch, HEAD and staging entries were verified unchanged. This is a
       work-in-progress baseline, not a verified release. Publish the individual
       completed audit commits, never this checkpoint.
-      The independent cleanup is committed on `chore/obsolete-code-audit-20261130`.
-      Completion statuses below apply to that isolated branch, not already-integrated
-      shared code. Detailed evidence is in the
-      [isolated audit backlog](../Taverntable.worktrees/and-how-do-we-do-that/TODO.md).
-      Rollback commits: `c4afd4b` (dice), `10e18ac` (conventions), `43dbf4c`
-      (helpers/imports), `6b2321e` (inert dragging). Review and integrate individual
-      cleanup commits after coordination, not the entire work-in-progress baseline.
-      The shared source, branch and staging entries remain unchanged; this update
-      synchronizes only the audit's own tracking. No audit work remains In progress
-      while the independent batch awaits review.
+      The completed audit was integrated after shared snapshot `316b627` using
+      individual cherry-picks, preserving their rollback boundaries and newer
+      menu, centering and Hearthfold work. Original audit commits:
+      `3d1e3db`, `c4afd4b`, `10e18ac`, `43dbf4c`, `6b2321e`, `516c3ab`,
+      `e404409`, `a9c64f9`, `374d350`, `65c3c74`, `d66fb73`, `9901a01`.
+      The private baseline itself was not merged. Paused, unfinished NPC
+      statblock work remains outside this release.
   - [x] **Audit A0 - Record findings and coordinate ownership** - The findings
         below are recorded. The active menu/camera and resumed Hearthfold-building
         sessions have been notified; their work and live Git index stay untouched.
@@ -2764,13 +2761,13 @@ tracked below; this is not a claim of production readiness.
         legacy sprite-drag module and its unnecessary [HTML script entry](./index.html).
         Verified on the isolated branch: the existing real-Chrome DM startup,
         native card-drag placement, transfer and campaign-reopen workflow passes.
-  - [ ] **Audit A3 - Remove seven unused private methods (blocked: active menu/camera work)** -
-        Two forwarding methods in [GameManager.js](./src/core/GameManager.js),
-        four in [InteractionManager.js](./src/managers/InteractionManager.js),
-        and the unused overlay-refresh method in
-        [SidebarController.js](./src/ui/SidebarController.js) have no callers in
-        the first-pass scan. Remove only unused methods/import bindings after
-        coordination; retain the underlying live initialization and picking helpers.
+  - [x] **Audit A3 - Remove seven unused private methods** - Removed two
+        forwarding methods in [GameManager.js](./src/core/GameManager.js), four
+        in [InteractionManager.js](./src/managers/InteractionManager.js), and the
+        unused overlay-refresh method in
+        [SidebarController.js](./src/ui/SidebarController.js). Underlying live
+        initialization, picking and terrain helpers remain. The isolated audit's
+        24 readiness/selection/input/settings checks pass; newer centering remains.
   - [x] **Audit A4 - Remove unused brush styling** - Removed the unconsumed
         highlight-style helpers, defaults and layer hint in
         [BrushCommon.js](./src/terrain/brush/BrushCommon.js). Existing brush-preview
@@ -2779,68 +2776,62 @@ tracked below; this is not a claim of production readiness.
         unused factory and fake-material fallback in
         [TerrainMaterialFactory.js](./src/scene/terrain/TerrainMaterialFactory.js).
         Construction-appearance and native floor-projection tests pass. The two
-        pre-existing public-floor fixture failures remain unchanged; see Audit A14.
-  - [ ] **Audit A6 - Remove small unconsumed declarations (blocked: active building geometry)** -
-        Preserve live physical-fall and layout logic and avoid the active
-        connected-building work.
+        public-floor fixture failures were separately corrected in Audit A14.
+  - [x] **Audit A6 - Remove small unconsumed declarations** - Retained live
+        physical-fall and layout logic while removing verified unused branches.
     - [x] **Unused landing thresholds and color helper** - Removed the three
           unconsumed thresholds in
           [MannequinConfig.js](./src/config/token-adapter/MannequinConfig.js)
           and the unused helper in [ColorUtils.js](./src/utils/color/ColorUtils.js).
           Existing color/falling-controller and native Slow Fall checks pass.
-    - [ ] **Stair-endpoint wrapper (blocked: active building geometry)** -
-          Recheck [InteriorStairGeometry.js](./src/campaigns/InteriorStairGeometry.js)
-          after the other session's connected-building work is ready.
-  - [ ] **Audit A7 - Prune retired construction-control styles (blocked: active menu work)** -
-        Eight families in [styles.css](./src/ui/styles.css) have no current
-        runtime producers: sizing forms, actions, building/level/feature controls,
-        palettes, cards and cutaway controls. Preserve Show underground,
-        construction/map labels and dynamically generated overview/access classes.
-        Recheck the current menu baseline and verify remaining rendered controls.
-  - [ ] **Audit A8 - Remove commented-out imports (blocked: active core/menu work)** -
-        Delete the three disabled manager imports in
+    - [x] **Stair-endpoint wrapper and dead private options** - Removed the
+          uncalled wrapper and endpoint-only/first-match branches in
+          [InteriorStairGeometry.js](./src/campaigns/InteriorStairGeometry.js).
+          Active planning still enumerates complete layouts, checks both floors
+          and retains collision filtering/global flight selection. The same 20
+          planning, clearance, rotation, navigation and saved-layout cases pass
+          before/after in the isolated audit.
+  - [x] **Audit A7 - Prune retired construction-control styles** - Removed
+        eight unused families from [styles.css](./src/ui/styles.css), preserving
+        Show underground, construction/map labels and dynamic overview/access
+        classes. Stylesheet gates and native browser menu/placement checks pass.
+  - [x] **Audit A8 - Remove commented-out imports** - Deleted three disabled manager imports in
         [GameManager.js](./src/core/GameManager.js), including the removed
-        GridRenderer reference. Retain the actual dynamic manager wiring.
+        GridRenderer reference. Actual dynamic manager wiring remains.
   - [x] **Audit A9 - Remove unused integration-test imports** - Removed only
         addPhysicalTerrain, addPointerView and the unused Three.js import from
         [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
         Assertions and shared fixtures are unchanged. Targeted lint and the
-        native floor-projection case pass; the two existing public-floor mock
-        failures reproduce before and after cleanup.
-  - [ ] **Audit A10 - Reconcile retired Wall/Build UI expectations (blocked: behavior review and active menu work)** -
-        The unchanged
+        native floor-projection case pass. Audit A14 corrected the public-floor
+        mocks separately without weakening their assertions.
+  - [x] **Audit A10 - Reconcile retired Wall/Build UI expectations** - User
+        chose to preserve the current physical-wall tool. Updated
         [UIControllerWallTool.test.js](./tests/unit/ui/UIControllerWallTool.test.js)
-        produced four failures and two passes. It expects eight removed Build
-        cards, numeric style/height inputs and data-build-kind controls, while
-        the live Wall button still selects construction-wall mode. Clarify the
-        remaining Wall behavior and update the relevant expectations; do not
-        restore the retired Build panel just for tests, skip the suite or discard
-        valid wall, keyboard, attachment and Undo/Redo coverage.
-  - [ ] **Audit A11 - Review the standalone legacy player viewer (blocked: compatibility review)** -
-        [PublishedMapViewer.js](./src/ui/sessions/PublishedMapViewer.js) is imported
-        only by its dedicated unit tests; current player startup uses the shared
-        native client. Confirm supported legacy-client requirements before retiring
-        the viewer and viewer-only tests. Keep shared host publication, physical
-        visibility, protocol support and authorized player rendering.
-  - [ ] **Audit A12 - Consolidate old renderer/view bridges (blocked: active menu/camera work)** -
-        [HybridRenderToggle.js](./src/ui/controls/HybridRenderToggle.js) still runs
-        although its toggle/stats nodes are absent and normal startup already
-        awaits renderer initialization.
-        [SettingsViewToggle.js](./src/ui/controls/SettingsViewToggle.js) overlaps
-        [Hybrid3DControls.js](./src/ui/controls/Hybrid3DControls.js). Preserve
-        startup/failure feedback, accessibility, camera state and synchronization
-        when retiring redundant wiring; verify actual browser behavior.
+        for live selection, shortcuts, numeric-input guards, attachment and
+        Undo/Redo. Integration also preserves the newer empty-retired-controls
+        assertion; all six combined cases pass.
+  - [x] **Audit A11 - Retire the dormant standalone player viewer** - Removed
+        `PublishedMapViewer.js` and its five viewer-only tests. Player links
+        already use the native shared client. Shared host publication, saved-data
+        compatibility, physical visibility and authorized rendering remain.
+        Eleven existing native-player/observer/revocation cases and real
+        host-to-player startup pass in the isolated audit.
+  - [x] **Audit A12 - Consolidate old renderer/view bridges** - Retired the
+        duplicate Settings toggle script/binder and dead hybrid checkbox/stats
+        branches. [Hybrid3DControls.js](./src/ui/controls/Hybrid3DControls.js)
+        owns current-manager intent and accessible state synchronization.
+        [HybridRenderToggle.js](./src/ui/controls/HybridRenderToggle.js) retains
+        early 3D startup and explicit failure reporting. Late/replaced manager,
+        rollback and actual Chrome lens/pose/zoom checks passed in the audit.
   - [x] **Audit A13 - Correct obsolete terrain conventions** - Updated
         [CONVENTIONS.md](./CONVENTIONS.md) on the isolated branch to match completed
         [ADR-0001](./docs/adr/ADR-0001-terrain-engine-event-seam.md) and the actual
         wiring-only coordinator. Deletion evidence now includes HTML, dynamic
         imports, registries, saved data and manual tools. Documentation only.
-  - [ ] **Audit A14 - Review pre-existing public-floor fixture failures (needs review)** -
-        The pre-cleanup selection produced 52 passes and two failures in
+  - [x] **Audit A14 - Correct public-floor fixture inputs** - Corrected two mocks in
         [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
-        Its public-floor mocks omit grid data and fail in the existing
-        planned-interior check. Both failures reproduce unchanged after cleanup;
-        no assertions were skipped/weakened and no production fallback was added.
+        They omitted grid fields required by the existing map interface.
+        No assertion was weakened or skipped and no production fallback was added.
       Independent helper checks: 34 focused tests and two native integration
       cases pass. Targeted lint/format, contract types and layering pass.
       Retain saved-campaign/geometry compatibility, active Hearthfold registries,
