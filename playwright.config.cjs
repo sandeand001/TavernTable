@@ -13,7 +13,7 @@ module.exports = defineConfig({
     channel: 'chrome',
     headless: true,
     viewport: { width: 1280, height: 900 },
-    trace: 'retain-on-failure',
+    trace: process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? 'off' : 'retain-on-failure',
     screenshot: 'only-on-failure',
     launchOptions: {
       args: ['--enable-webgl', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'],

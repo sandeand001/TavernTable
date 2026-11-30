@@ -10,6 +10,7 @@ const wetTest = test.extend({ deviceScaleFactor: process.env.CI ? 0.5 : 1 });
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
 const { PURE_POLY_ASSETS } = require('../../src/config/assets/PurePolyAssets.js');
+const { HEARTHFOLD_DUNGEON_WALL } = require('../../src/config/assets/HearthfoldAssets.js');
 
 const root = path.resolve(__dirname, '..', '..');
 let child;
@@ -731,7 +732,7 @@ test.beforeAll(async () => {
     {
       cwd: root,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE: undefined },
+      env: process.env,
     }
   );
   let errors = '';
@@ -1081,6 +1082,8 @@ test('the interior planner fits the window and can zoom and pan a large floor', 
       const sidebar = panel.querySelector('aside');
       const gridBox = svg.getBoundingClientRect();
       const viewportBox = viewport.getBoundingClientRect();
+      const panelBox = panel.getBoundingClientRect();
+      const sidebarBox = sidebar.getBoundingClientRect();
       return {
         inside:
           gridBox.left >= viewportBox.left - 1 &&
@@ -1089,10 +1092,23 @@ test('the interior planner fits the window and can zoom and pan a large floor', 
           gridBox.bottom <= viewportBox.bottom + 1,
         gridFits: viewport.scrollHeight <= viewport.clientHeight + 1,
         panelFits: panel.scrollHeight <= panel.clientHeight + 1,
-        sidebarFits: sidebar.scrollHeight <= sidebar.clientHeight + 1,
+        sidebarFits:
+          sidebarBox.top >= panelBox.top &&
+          sidebarBox.bottom <= panelBox.bottom &&
+          sidebar.scrollWidth <= sidebar.clientWidth + 1 &&
+          getComputedStyle(sidebar).overflowY === 'auto',
       };
     });
     expect(metrics).toEqual({ inside: true, gridFits: true, panelFits: true, sidebarFits: true });
+    const lastControl = dialog.getByRole('button', { name: 'Remove selected room piece' });
+    await lastControl.scrollIntoViewIfNeeded();
+    expect(
+      await lastControl.evaluate((button) => {
+        const sidebar = button.closest('aside').getBoundingClientRect();
+        const control = button.getBoundingClientRect();
+        return control.top >= sidebar.top - 1 && control.bottom <= sidebar.bottom + 1;
+      })
+    ).toBe(true);
   }
   await dialog.getByRole('button', { name: 'Edit interior biomes' }).click();
   const editorBounds = await dialog
@@ -1331,11 +1347,11 @@ test('a DM can manually plan and generate a connected Dungeon through the app', 
   });
   expect(scene.maps[0].grid).toMatchObject({ cols: 1, rows: 1, plannedInterior: true });
   await page.waitForFunction(
-    () =>
+    (modelKey) =>
       window.gameManager?.threeSceneManager?.scene
         .getObjectByName('ConstructionAssets')
-        ?.children.some((child) => child.name.includes('source-dungeon-wall')),
-    null,
+        ?.children.some((child) => child.name.includes(modelKey)),
+    HEARTHFOLD_DUNGEON_WALL,
     { timeout: 30000 }
   );
 });
@@ -14632,11 +14648,16 @@ test('unavailable protected scenery cannot replace an existing map', async ({ pa
       !window.gameManager.sceneAutosave.dirty &&
       !window.gameManager.sceneAutosave.writing
   );
+  await page.evaluate(() => window.gameManager.modelAssetCache.setProtectedAssetKeyProvider(null));
   await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.getByRole('button', { name: /Underground/ }).click();
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Underground' });
-  await expect(review.locator('[name="assetPack"] option[value="pure-poly"]')).toBeDisabled();
+  await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
+  await expect(review.locator('button[type="submit"]')).toBeDisabled();
+  await expect(review.locator('[data-scenery-availability]')).toContainText(
+    'Hearthfold scenery unavailable'
+  );
   await review.getByRole('button', { name: 'Cancel' }).click();
   await page.evaluate(() => {
     window.gameManager.modelAssetCache.setProtectedAssetKeyProvider(async () => {
@@ -14645,17 +14666,21 @@ test('unavailable protected scenery cannot replace an existing map', async ({ pa
   });
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
   const failedReview = page.getByRole('dialog', { name: 'Underground' });
-  await expect(failedReview.locator('[data-field="assetPack"] small')).toContainText(
+  await expect(failedReview.locator('[data-scenery-availability]')).toContainText(
     'Configured key service is unavailable'
   );
-  await expect(failedReview.locator('[name="assetPack"]')).toHaveValue('standard');
-  await expect(failedReview.locator('[name="assetPack"] option[value="pure-poly"]')).toBeDisabled();
+  await expect(failedReview.locator('[name="assetPack"]')).toHaveCount(0);
+  await expect(failedReview.locator('button[type="submit"]')).toBeDisabled();
   await failedReview.getByRole('button', { name: 'Cancel' }).click();
   const result = await page.evaluate(async () => {
     const gm = window.gameManager;
     gm.modelAssetCache.setProtectedAssetKeyProvider(null);
     const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(gm, { biomeKey: 'cavern', seed: 42 }, { cols: 25, rows: 25 });
+    await replaceCampaignBiome(
+      gm,
+      { biomeKey: 'cavern', seed: 42, assetPack: 'standard' },
+      { cols: 25, rows: 25 }
+    );
     await gm.sceneAutosave.flush();
     const snapshot = async () =>
       JSON.stringify({
@@ -14667,7 +14692,7 @@ test('unavailable protected scenery cannot replace an existing map', async ({ pa
     try {
       await replaceCampaignBiome(
         gm,
-        { biomeKey: 'cavern', seed: 42, assetPack: 'pure-poly' },
+        { biomeKey: 'cavern', seed: 42, assetPack: 'hearthfold' },
         { cols: 25, rows: 25 }
       );
     } catch (error) {

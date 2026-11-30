@@ -2891,6 +2891,16 @@ tracked below; this is not a claim of production readiness.
       cases, 68 visibility/arrival checks and all 25 cloud participant projections
       pass locally. The 128-floor rope projection takes about 1.4 seconds against
       the unchanged six-second limit. Full current-revision CI remains the merge gate.
+      Trusted browser CI now uses the owner-configured private
+      `TAVERNTABLE_HEARTHFOLD_KEY` Actions secret rather than synthetic artwork.
+      Only the secret's presence is verified through GitHub metadata. The
+      validated temporary keyring stays outside the checkout, network traces
+      are disabled for real-key browser runs, and cleanup precedes failure
+      artifact upload. Fork PRs receive no artwork key and cannot produce a
+      full success without trusted-branch validation. The synthetic-host
+      experiment was removed. Current planner checks retain scrollable controls
+      within the dialog and verify the last control is reachable at all four
+      viewport sizes; manual Dungeon rendering expects the real Hearthfold wall.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

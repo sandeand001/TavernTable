@@ -2485,9 +2485,21 @@ Its **CI result** job fails if any required quality, installation, test, emulato
 or browser job fails, is cancelled or is skipped. Read that revision's result
 before merging; a green run on an older commit does not validate later work.
 Repository branch rules separately determine whether GitHub enforces that check.
-Hosted CI does not contain private artwork keys. Real protected-model/rig checks
-requiring a local keyring must also pass locally for related changes; the CI
-summary calls out that coverage limit instead of implying those checks ran.
+Trusted browser CI uses the private repository Actions secret
+`TAVERNTABLE_HEARTHFOLD_KEY`: the base64 value for `hearthfold-v1` from the existing
+private keyring, not the whole JSON file. Never commit that value or paste it into
+an issue, pull request or chat. The workflow creates a validated, permission-limited
+keyring under the runner's temporary directory and deletes it before uploading
+failure artifacts. Missing or invalid configuration fails explicitly.
+
+Key-bearing browser runs disable Playwright network traces, which could otherwise
+capture the authenticated asset-key response. Do not override that protection with
+`--trace=on` or record HAR files when running with a real private keyring.
+Fork pull requests do not receive the secret; their skipped browser gate cannot
+produce a full **CI result** success. A maintainer must review and validate those
+changes on a trusted branch before merging. Other protected artwork/rig packs
+still need separate authorized validation; the CI summary states that coverage
+limit instead of claiming every private pack was tested.
 
 Prefer assertions about observable results and exact boundaries over permissive
 smoke checks. Consolidate overlapping cases around the public behavior they
