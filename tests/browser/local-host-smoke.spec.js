@@ -19582,7 +19582,7 @@ test('overlapping Crystal Spires retain their depth across camera angles and pla
   expect(result.transparent).toBe(true);
 });
 
-test('Dungeon generates constructed rooms from the Underground review and survives reopening', async ({
+test('legacy Dungeon construction clears observers, renders rooms and survives reopening', async ({
   page,
   browser,
 }) => {
@@ -19636,24 +19636,30 @@ test('Dungeon generates constructed rooms from the Underground review and surviv
   const beforeReview = await page.evaluate(() =>
     JSON.stringify(window.gameManager.terrainEngine.save())
   );
-  await review.getByLabel('Grid width (squares)').fill('12');
-  await review.getByLabel('Grid height (squares)').fill('12');
-  await review.getByLabel('Dungeon rooms').selectOption('16');
-  expect(
-    await review.getByLabel('Dungeon rooms').evaluate((input) => input.validationMessage)
-  ).toMatch(/up to 6 rooms/i);
-  await review.getByRole('button', { name: 'Generate Dungeon' }).click();
-  await expect(review).toBeVisible();
+  await expect(review.getByLabel('Dungeon rooms')).toBeDisabled();
+  await expect(review.getByLabel('Dungeon rooms')).toBeHidden();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await expect(
+    page.evaluate(async () => {
+      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await replaceCampaignBiome(
+        window.gameManager,
+        { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, dungeonRoomCount: 16 },
+        { cols: 12, rows: 12 }
+      );
+    })
+  ).rejects.toThrow(/at most 6 rooms/);
   expect(await page.evaluate(() => JSON.stringify(window.gameManager.terrainEngine.save()))).toBe(
     beforeReview
   );
-  await review.getByLabel('Grid width (squares)').fill('18');
-  await review.getByLabel('Grid height (squares)').fill('14');
-  await review.getByLabel('Dungeon rooms').selectOption('9');
-  await expect(review.locator('[data-field="entrances"]')).toBeHidden();
-  await submitBiomeReview(page, review.getByRole('button', { name: 'Generate Dungeon' }));
-  await expect(page.locator('#biome-generation-status')).toContainText('Generated Dungeon');
-  await expect(page.locator('#biome-generation-status')).toContainText('18 x 14');
+  await page.evaluate(async () => {
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      window.gameManager,
+      { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, dungeonRoomCount: 9 },
+      { cols: 18, rows: 14 }
+    );
+  });
   await player.waitForFunction(
     () => window.gameManager?.playerApplication?.state?.observerTokenId === null
   );
@@ -19753,16 +19759,20 @@ test('Dungeon generates constructed rooms from the Underground review and surviv
   const reopenedReview = page.getByRole('dialog', { name: 'Underground' });
   await reopenedReview.locator('[name="variant"]').selectOption('dungeon');
   await expect(reopenedReview.getByLabel('Dungeon rooms')).toHaveValue('9');
+  await expect(reopenedReview.getByLabel('Dungeon rooms')).toBeDisabled();
+  await expect(reopenedReview.getByLabel('Dungeon rooms')).toBeHidden();
+  await expect(reopenedReview.getByLabel('Grid width (squares)')).toHaveValue('18');
+  await expect(reopenedReview.getByLabel('Grid height (squares)')).toHaveValue('14');
   await reopenedReview.getByRole('button', { name: 'Cancel' }).click();
-  await page.getByRole('button', { name: /Plains & Wildlands/ }).click();
-  await page.locator('#biome-structures-toggle').uncheck();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const secondReview = page.getByRole('dialog', { name: 'Plains & Wildlands' });
-  await expect(secondReview.getByLabel('Grid width (squares)')).toHaveValue('18');
-  await expect(secondReview.getByLabel('Grid height (squares)')).toHaveValue('14');
-  await secondReview.locator('[name="density"]').selectOption('sparse');
-  await submitBiomeReview(page, secondReview.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('18 x 14');
+  await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      gm,
+      { biomeKey: 'grassland', assetPack: 'standard', structures: false, densityMultiplier: 0.55 },
+      { cols: gm.cols, rows: gm.rows }
+    );
+  });
   const replaced = await page.evaluate(async () => {
     const gm = window.gameManager;
     await gm.sceneAutosave.flush();
@@ -19776,7 +19786,7 @@ test('Dungeon generates constructed rooms from the Underground review and surviv
   expect(replaced).toEqual({ biome: 'grassland', structures: [], cols: 18, rows: 14 });
 });
 
-test('underground lights stay map-local for the host and player and survive reopening', async ({
+test('legacy underground lights stay map-local for the host and player and survive reopening', async ({
   page,
   browser,
 }) => {
@@ -19801,7 +19811,7 @@ test('underground lights stay map-local for the host and player and survive reop
     const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
     await replaceCampaignBiome(
       gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0 },
+      { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, densityMultiplier: 0 },
       {
         cols: 18,
         rows: 14,
@@ -19813,11 +19823,6 @@ test('underground lights stay map-local for the host and player and survive reop
       window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
         ?.children.length >= 4
   );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.locator('label:has(#terrain-mode-toggle)').click();
-  const torchButton = page.getByRole('button', { name: 'Torch (light source)' });
-  await expect(torchButton).toBeVisible();
-  await torchButton.click();
   const cell = await page.evaluate(() => {
     const gm = window.gameManager;
     const { camera, canvas, three } = gm.threeSceneManager;
@@ -19842,7 +19847,21 @@ test('underground lights stay map-local for the host and player and survive reop
     }
     throw new Error('No visible dungeon floor tile is available for torch placement');
   });
-  await page.mouse.click(cell.x, cell.y);
+  await page.evaluate(async ({ gridX, gridY }) => {
+    const gm = window.gameManager;
+    await gm.placeableMeshPool.addPlaceable(
+      {
+        type: 'plant',
+        modelKey: 'source-dungeon-torch',
+        placeableId: 'source-dungeon-torch',
+        biomeKey: 'dungeon',
+        biomeSeed: gm.terrainEngine.biomeSeed,
+        gridX,
+        gridY,
+      },
+      { strict: true }
+    );
+  }, cell);
   await page.waitForFunction(({ gridX, gridY }) => {
     const pool = window.gameManager.placeableMeshPool;
     return [...pool._metadata.values()].some((entries) =>
@@ -19860,8 +19879,6 @@ test('underground lights stay map-local for the host and player and survive reop
     gm.threeSceneManager.refreshLocalLighting();
     await gm.sceneAutosave.flush();
   });
-  await page.locator('label:has(#terrain-mode-toggle)').click();
-  await page.waitForFunction(() => !window.gameManager.terrainEngine.isActive);
   const hostLighting = await page.evaluate(async () => {
     const gm = window.gameManager;
     const manager = gm.threeSceneManager;
@@ -20010,7 +20027,7 @@ test('underground lights stay map-local for the host and player and survive reop
   );
 });
 
-test('repeating Dungeon generation with the same room count can produce different layouts', async ({
+test('repeating legacy Dungeon generation with the same room count can produce different layouts', async ({
   page,
 }) => {
   setBrowserTestTimeout(120000);
@@ -20031,16 +20048,15 @@ test('repeating Dungeon generation with the same room count can produce differen
   await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.getByRole('button', { name: /Underground/ }).click();
   const generate = async (seed) => {
-    await page.getByRole('button', { name: 'Generate', exact: true }).click();
-    const review = page.getByRole('dialog', { name: 'Underground' });
-    await review.locator('[name="variant"]').selectOption('dungeon');
-    await review.getByLabel('Dungeon rooms').selectOption('12');
-    await page.evaluate((value) => {
-      window.__testOriginalRandom = Math.random;
-      Math.random = () => value / 0xffffffff;
+    await page.evaluate(async (value) => {
+      const gm = window.gameManager;
+      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await replaceCampaignBiome(
+        gm,
+        { biomeKey: 'dungeon', assetPack: 'standard', seed: value, dungeonRoomCount: 12 },
+        { cols: gm.cols, rows: gm.rows }
+      );
     }, seed);
-    await submitBiomeReview(page, review.getByRole('button', { name: 'Generate Dungeon' }));
-    await expect(page.locator('#biome-generation-status')).toContainText('Generated Dungeon');
     await page.waitForFunction((value) => {
       const gm = window.gameManager;
       const replacements =
@@ -20055,8 +20071,6 @@ test('repeating Dungeon generation with the same room count can produce differen
       );
     }, seed);
     const result = await page.evaluate(() => {
-      Math.random = window.__testOriginalRandom;
-      delete window.__testOriginalRandom;
       const engine = window.gameManager.terrainEngine;
       return {
         seed: engine.biomeSeed,

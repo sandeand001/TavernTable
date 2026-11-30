@@ -2873,13 +2873,24 @@ tracked below; this is not a claim of production readiness.
       must match the current manifest's core revision, not an archived literal.
       The full unit gate reproduced six more integration issues. Fractional
       curved landings now retain ordinary adjacent-cell movement costs while
-      physical navigation-point limits remain enforced. Projected-room sight
-      blockers are clipped to their aperture beam, omitting empty clipped solids,
-      so a lower-floor wall cannot shadow an earlier room. Updated lazy
+      physical navigation-point limits remain enforced. Shaft projections omit
+      blockers wholly on the wrong side of the opening; doorway frames, scenery
+      self-occlusion and mergeable terrain columns retain their physical shape.
+      Clipping all blockers to the view cone caused cloud scenery/privacy and
+      deep-shaft performance regressions and was replaced, not retained. Updated lazy
       compendium expansion, simplified map-control and geometry-revision fixtures;
       removed only the retired free-token-palette case, retaining current saved
       character creation/appearance/drag coverage. All 91 focused cases across
-      the affected areas pass; full current-revision CI remains the merge gate.
+      the affected areas pass. The complete local unit gate passes 289 suites
+      (4,996 passing cases, five explicit skips). Saved-player arrival tests now
+      use the persisted character appearance while retaining receipt/race and
+      retrieval assertions. Keyless legacy Dungeon/relief browser fixtures use
+      the retained standard-profile API without restoring retired UI controls;
+      real rendering, capacity rejection, player lighting, replacement, layout
+      cycling and exact reopen checks remain. All three Dungeon/light browser
+      cases, 68 visibility/arrival checks and all 25 cloud participant projections
+      pass locally. The 128-floor rope projection takes about 1.4 seconds against
+      the unchanged six-second limit. Full current-revision CI remains the merge gate.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

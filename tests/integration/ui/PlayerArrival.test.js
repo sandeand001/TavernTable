@@ -49,11 +49,15 @@ test('a real DM arrival grant previews native authorized terrain without creatin
   }
 }, 30000);
 
-test('the assigned roster reaches grant preview, explicit Next sprite placement and safe retrieval without writing appearance preferences', async () => {
+test('the assigned roster uses the saved appearance for grant placement and safe retrieval without rewriting it', async () => {
   const table = await createPlayerAuthorityTable({
     placed: false,
     activeTurn: false,
-    characterUpdates: { hp: { current: 12, max: 20, temp: 4 }, speed: 45 },
+    characterUpdates: {
+      hp: { current: 12, max: 20, temp: 4 },
+      speed: 45,
+      tokenAppearance: 'female-archer',
+    },
   });
   let app;
   try {
@@ -77,14 +81,10 @@ test('the assigned roster reaches grant preview, explicit Next sprite placement 
       { mapId: 'map-main', gridX: 2, gridY: 2 },
     ]);
     await app.refresh();
-    const selector = document.querySelector(`[data-player-appearance="${table.characterId}"]`);
-    expect(selector).not.toBeNull();
-    expect(selector.value).toBe('');
+    expect(app.sheets.library.get(table.characterId).tokenAppearance).toBe('female-archer');
     expect(document.querySelector(`[data-player-place="${table.characterId}"]`).disabled).toBe(
       true
     );
-    selector.value = 'female-archer';
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector(`[data-player-arrival="${table.characterId}"]`).click();
     for (let wait = 0; app.state.view?.mode !== 'placement-preview' && wait < 100; wait++)
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -102,10 +102,8 @@ test('the assigned roster reaches grant preview, explicit Next sprite placement 
     expect(app.sheets.library.get(table.characterId)).toMatchObject({
       hp: { current: 12, max: 20, temp: 4 },
       speed: 45,
+      tokenAppearance: 'female-archer',
     });
-    expect(document.querySelector(`[data-player-appearance="${table.characterId}"]`).value).toBe(
-      'female-archer'
-    );
     expect(table.calls.filter(({ operation }) => operation === 'playerCommit')).toEqual([]);
   } finally {
     if (app) await app.destroy();
@@ -116,7 +114,11 @@ test('the assigned roster reaches grant preview, explicit Next sprite placement 
 }, 30000);
 
 test('a live update during committed arrival waits for its receipt before refreshing the preview', async () => {
-  const table = await createPlayerAuthorityTable({ placed: false, activeTurn: false });
+  const table = await createPlayerAuthorityTable({
+    placed: false,
+    activeTurn: false,
+    characterUpdates: { tokenAppearance: 'female-archer' },
+  });
   let app;
   let releaseReceipt;
   try {
@@ -140,9 +142,6 @@ test('a live update during committed arrival waits for its receipt before refres
       { mapId: 'map-main', gridX: 2, gridY: 2 },
     ]);
     await app.refresh();
-    const selector = document.querySelector(`[data-player-appearance="${table.characterId}"]`);
-    selector.value = 'female-archer';
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
     await app.chooseArrivalGrant(grant.id);
     const originalCall = table.connection.call.bind(table.connection);
     let committed;
@@ -192,7 +191,11 @@ test('a live update during committed arrival waits for its receipt before refres
 }, 30000);
 
 test('a stale preview refresh started before arrival cannot clear the newly placed observer', async () => {
-  const table = await createPlayerAuthorityTable({ placed: false, activeTurn: false });
+  const table = await createPlayerAuthorityTable({
+    placed: false,
+    activeTurn: false,
+    characterUpdates: { tokenAppearance: 'female-archer' },
+  });
   let app;
   let releaseRefresh;
   try {
@@ -216,9 +219,6 @@ test('a stale preview refresh started before arrival cannot clear the newly plac
       { mapId: 'map-main', gridX: 2, gridY: 2 },
     ]);
     await app.refresh();
-    const selector = document.querySelector(`[data-player-appearance="${table.characterId}"]`);
-    selector.value = 'female-archer';
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
     await app.chooseArrivalGrant(grant.id);
     const originalCall = table.connection.call.bind(table.connection);
     let started;
