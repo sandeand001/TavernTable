@@ -1,45 +1,15 @@
 import logger from '../../utils/logger/Logger.js';
-import { adjustDieHeightForGround, collectCollisionObstacles } from './DicePhysics.js';
+import { collectCollisionObstacles } from './DicePhysics.js';
 import {
   diceState,
   DICE_LOG_CATEGORY,
-  FACE_INDEX_TO_NUMBER,
   toErrorPayload,
   createGroundSampler,
-  collectWorldFaceData,
   getD20ColliderData,
   getPlayerDiceColliderData,
   resolveUpFacingFace,
   resolvePlayerDiceFace,
 } from './DiceState.js';
-
-export function computeSnapSolution(mesh, three, groundY) {
-  if (!mesh || !three?.Vector3 || !three?.Quaternion) return null;
-  const faces = collectWorldFaceData(mesh, three).filter((face) =>
-    Number.isInteger(FACE_INDEX_TO_NUMBER[face.faceIndex])
-  );
-  const down = new three.Vector3(0, -1, 0);
-  const best = faces.reduce(
-    (current, face) =>
-      !current || face.normal.dot(down) > current.normal.dot(down) ? face : current,
-    null
-  );
-  if (!best) return null;
-  const correction = new three.Quaternion().setFromUnitVectors(best.normal, down);
-  const targetQuat = mesh.quaternion.clone().premultiply(correction);
-  return {
-    targetQuat,
-    applyFinal: () => {
-      mesh.quaternion.copy(targetQuat);
-      mesh.updateMatrixWorld(true);
-      adjustDieHeightForGround(mesh, three, groundY);
-    },
-  };
-}
-
-export function snapDieToBoard(mesh, three, groundY) {
-  computeSnapSolution(mesh, three, groundY)?.applyFinal();
-}
 
 function notify(callback, payload, stage) {
   if (typeof callback !== 'function') return;
