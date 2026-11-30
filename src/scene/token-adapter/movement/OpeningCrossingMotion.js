@@ -14,21 +14,25 @@ function playOpeningCrossing(token, plan, source) {
     throw new Error('A visible window crossing requires the destination view');
   const frame = plan.openingCrossing;
   const local = (point) => gm.campaignWorld.toMapPosition(token.mapId, point);
-  const start = local(gm.campaignWorld.toCampaignPosition(source.mapId, source.pose.world));
+  const visual = plan.mappedWindowVisual;
+  const start =
+    visual?.start || local(gm.campaignWorld.toCampaignPosition(source.mapId, source.pose.world));
   const end = { ...plan.targetWorld };
-  const inner = local(frame.innerFeet);
-  const sill = local(frame.sillFeet);
+  const inner = visual?.inner || local(frame.innerFeet);
+  const sill = visual?.sill || local(frame.sillFeet);
+  const route = visual?.route || plan.routeFeet.map(local);
   const sourceMotion = data.traversal.motions.climbShort;
   const recover = data.traversal.motions.recoverShort;
   const phases = [];
   const phase = (key, points, begin, finish) =>
     phases.push({ key, points, begin, end: finish, duration: Math.abs(finish - begin) });
   let mantleStart = start;
-  if (frame.direction === 'in') {
-    const sillIndex = plan.routeFeet.findIndex((point) => distance(point, frame.sillFeet) < 1e-5);
-    for (let index = 1; index < sillIndex; index++) {
-      const from = local(plan.routeFeet[index - 1]),
-        to = local(plan.routeFeet[index]);
+  if (frame.direction === 'in' || frame.insideClimb) {
+    const approachEnd = frame.direction === 'in' ? sill : inner;
+    const approachIndex = route.findIndex((point) => distance(point, approachEnd) < 1e-5);
+    for (let index = 1; index < approachIndex; index++) {
+      const from = route[index - 1],
+        to = route[index];
       const key =
         to.y > from.y + EPSILON
           ? 'climbWall'
@@ -63,8 +67,13 @@ function playOpeningCrossing(token, plan, source) {
     phase('climbShort', [mantleStart, sill, inner], begin, sourceMotion.duration);
     phase('recoverShort', [inner, end], 0, recover.duration);
   } else {
-    const inside = local(frame.insideFeet);
-    phase('recoverShort', [start, inside, inner], recover.duration, 0);
+    const inside = visual?.inside || local(frame.insideFeet);
+    phase(
+      'recoverShort',
+      frame.insideClimb ? [mantleStart, inner] : [start, inside, inner],
+      recover.duration,
+      0
+    );
     phase('climbShort', [inner, sill, end], sourceMotion.duration, begin);
   }
   const held = plan.targetPose.kind === 'ledge' || plan.targetPose.kind === 'grip';
@@ -209,6 +218,7 @@ function advanceOpeningCrossing(state, delta) {
           {
             mapId: this.gameManager.campaignMapId,
             geometry: this.gameManager.terrainEngine.geometry,
+            creatureSize: token.creatureSize || 'medium',
           }
         );
         this.syncSurfaceGripVisual(token, 'ledgeHang', 0, motion.lipY, 0.18);

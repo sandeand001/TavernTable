@@ -116,9 +116,15 @@ export function buildSurfaceRange({
         continue;
       const key = `${gridX},${gridY}`;
       if (!navigation.has(key)) navigation.set(key, []);
-      navigation
-        .get(key)
-        .push({ gridX, gridY, support, xFeet: point.x, zFeet: point.z, navKey: `nav-${index}` });
+      const target = {
+        gridX,
+        gridY,
+        support,
+        xFeet: point.x,
+        zFeet: point.z,
+        navKey: `nav-${index}`,
+      };
+      navigation.get(key).push(target);
     }
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const current = queue[cursor];
@@ -146,13 +152,41 @@ export function buildSurfaceRange({
         targetZ = target.zFeet ?? center(y);
       const distance = Math.max(Math.abs(targetX - currentX), Math.abs(targetZ - currentZ));
       if (
-        (target.navKey || current.navKey) &&
+        (target.navKey || current.navKey || current.xFeet !== undefined) &&
         (distance > FEET_PER_GRID_SQUARE + 1e-7 ||
           (target.navKey &&
             Math.abs(current.heightFeet - support.heightFeet) > MAX_STEP_HEIGHT_FEET + 1e-7) ||
           (distance < 1e-7 && Math.abs(current.heightFeet - support.heightFeet) < 1e-7))
       )
         continue;
+      if (
+        !target.navKey &&
+        current.layerId === 'stairs' &&
+        current.heightFeet - support.heightFeet > MAX_STEP_HEIGHT_FEET + 1e-7
+      ) {
+        const dxFeet = targetX - currentX;
+        const dzFeet = targetZ - currentZ;
+        const lengthSquared = dxFeet * dxFeet + dzFeet * dzFeet;
+        const alongStairs = targets.some((point) => {
+          if (
+            !point.navKey ||
+            point.support.layerId !== 'stairs' ||
+            point.support.heightFeet >= current.heightFeet - 1e-7 ||
+            point.support.heightFeet <= support.heightFeet + 1e-7 ||
+            lengthSquared < 1e-7
+          )
+            return false;
+          const x = point.xFeet - currentX;
+          const z = point.zFeet - currentZ;
+          const ratio = (x * dxFeet + z * dzFeet) / lengthSquared;
+          return (
+            ratio > 0.05 &&
+            ratio < 0.95 &&
+            Math.hypot(x - ratio * dxFeet, z - ratio * dzFeet) <= 0.5
+          );
+        });
+        if (alongStairs) continue;
+      }
       if (
         support.requiresTransfer &&
         current.heightFeet - support.heightFeet <= MAX_STEP_HEIGHT_FEET + 1e-7

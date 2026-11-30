@@ -1,10 +1,10 @@
 import * as three from 'three';
-import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
 import { rotateToken } from '../../../src/managers/token-manager/internals/orientation.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
+  testedHumanoidTypes,
 } from '../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -14,7 +14,7 @@ beforeAll(() => {
 afterAll(() => restoreFiles());
 
 test.each(
-  CHARACTER_DEFINITIONS.map(({ id }) => id).flatMap((type) =>
+  testedHumanoidTypes.flatMap((type) =>
     [false, true].flatMap((topDown) => [0.6, 2.2].map((yaw) => ({ type, topDown, yaw })))
   )
 )(

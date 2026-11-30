@@ -13,10 +13,11 @@ function _registerRootBones(tokenEntry, container) {
   if (!tokenEntry || !container) return;
   try {
     const roots = [];
+    const requestedRoot = container.userData?.__ttMotionRootName;
     container.traverse?.((child) => {
       if (!child?.isBone) return;
       const parentIsBone = child.parent && child.parent.isBone;
-      if (parentIsBone) return;
+      if (requestedRoot ? child.name !== requestedRoot : parentIsBone) return;
       const basePosition = child.position?.clone?.() || null;
       const baseQuaternion = child.quaternion?.clone?.() || null;
       roots.push({ bone: child, basePosition, baseQuaternion });

@@ -50,6 +50,7 @@ export class ThreeSceneManager {
     this.brushOverlay = null;
     this._gridOverlayGroup = null;
     this._gridOverlayKey = null;
+    this._gridOverlayLineOffset = null;
     this._gridOverlayBaseStyle = {
       fillColor: GRID_CONFIG.TILE_COLOR,
       fillAlpha: GRID_CONFIG.TILE_FILL_ALPHA,
@@ -1158,6 +1159,10 @@ export class ThreeSceneManager {
     this.brushOverlay = null;
     this._gridOverlayGroup = null;
     this._gridOverlayKey = null;
+    this._gridOverlayLineOffset = null;
+    const caveClimbSurfaces = this.scene?.getObjectByName?.('HearthfoldCaveClimbSurfaces');
+    caveClimbSurfaces?.geometry?.dispose?.();
+    caveClimbSurfaces?.material?.dispose?.();
     try {
       if (this.renderer) this.renderer.dispose();
     } catch (_) {

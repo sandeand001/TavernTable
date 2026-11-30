@@ -394,11 +394,14 @@ export default class CampaignTraversalPopup {
         mapId: gm.campaignMapId,
         geometry: gm.terrainEngine.geometry,
       });
+      const release = gm.playerInput
+        ? gm.playerInput.commands.availability('flight.drop', this.actor.id)
+        : adapter.getSurfaceDropOption(this.actor);
       actions.push({
         action: 'drop',
         actionLabel: 'Drop',
         costFeet: 0,
-        allowed: !!support && adapter.getSurfaceDropOption(this.actor).allowed,
+        allowed: !!support && release.allowed,
         fallDistanceFeet: support ? physical.y - support.positionFeet.y : 0,
       });
     }
@@ -407,20 +410,29 @@ export default class CampaignTraversalPopup {
 
   _doorControls() {
     const gm = this.gameManager;
-    if (isPlayerCampaignView(gm)) return;
+    const player = isPlayerCampaignView(gm);
+    const nearby = player
+      ? gm.playerInput?.commands?.getState?.().doors?.find(({ id }) => id === this.connectionId)
+      : null;
     const door =
+      nearby ||
       gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId) ||
       gm.campaignWorld
         .getLogicalPassages?.(gm.campaignMapId)
         .find((entry) => entry.id === this.connectionId);
-    if (!['door', 'trap-door'].includes(door?.kind)) return;
-    for (const [action, label] of [
+    if (!nearby && !['door', 'trap-door'].includes(door?.kind)) return;
+    const actions = [
       [door.open ? 'close' : 'open', door.open ? 'Close door' : 'Open door'],
-      [
-        door.locked ? 'unlock' : 'lock',
-        door.locked ? 'Unlock door' : door.open ? 'Close & lock door' : 'Lock door',
-      ],
-    ]) {
+      ...(!player
+        ? [
+            [
+              door.locked ? 'unlock' : 'lock',
+              door.locked ? 'Unlock door' : door.open ? 'Close & lock door' : 'Lock door',
+            ],
+          ]
+        : []),
+    ];
+    for (const [action, label] of actions) {
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.doorAction = action;
@@ -430,8 +442,16 @@ export default class CampaignTraversalPopup {
         gm.campaignViewBusy ||
         gm.sceneAutosave?.ready === false ||
         !!gm.campaignMapFailure ||
+        (player && !nearby) ||
         (action === 'open' && door.locked === true);
-      button.title = action === 'open' && door.locked ? 'Unlock this door first.' : '';
+      button.title =
+        player && !nearby
+          ? 'Move your active character within 5 feet of the visible door.'
+          : action === 'open' && door.locked
+            ? player
+              ? 'Ask the DM to unlock this door first.'
+              : 'Unlock this door first.'
+            : '';
       button.addEventListener('click', () => {
         this.ready = this._changeDoor(action);
       });
@@ -452,7 +472,27 @@ export default class CampaignTraversalPopup {
           : action === 'unlock'
             ? { locked: false }
             : { open: action === 'open' };
-      await changeCampaignDoor(this.gameManager, this.connectionId, change);
+      if (isPlayerCampaignView(this.gameManager)) {
+        const gm = this.gameManager;
+        const application = gm.playerInput?.application;
+        if (!application?.changeDoor || !['open', 'close'].includes(action))
+          throw new Error('Player door controls are unavailable');
+        const mapId = gm.campaignMapId;
+        const actorId = this.actor?.id;
+        await application.changeDoor(this.connectionId, change.open);
+        const actor = gm.placedTokens.find(({ id }) => id === actorId);
+        if (
+          action === 'open' &&
+          this.disposed &&
+          actor &&
+          gm.campaignMapId === mapId &&
+          gm.playerInput?.commands?.getState?.().observerTokenId === actorId &&
+          application.traversalPopup
+        )
+          application.traversalPopup.open(this.connectionId, this.point, actor);
+      } else {
+        await changeCampaignDoor(this.gameManager, this.connectionId, change);
+      }
       return true;
     } catch (error) {
       this.error = error;
@@ -476,6 +516,12 @@ export default class CampaignTraversalPopup {
     this.confirm.disabled = this.cancel.disabled = true;
     for (const button of this.extra.querySelectorAll('button')) button.disabled = true;
     try {
+      if (action === 'drop' && this.gameManager.playerInput) {
+        const result = await this.gameManager.playerInput.requestPhysicalDrop(actor);
+        if (result?.cancelled) return false;
+        this.hide();
+        return true;
+      }
       if (this.surfaceTarget) {
         const gm = this.gameManager;
         if (action === 'drop') {

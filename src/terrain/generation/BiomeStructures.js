@@ -17,6 +17,12 @@ import {
   defaultCavernExits,
 } from './CavernInteriors.js';
 import { createBuildingSnapPreview } from '../BuildingSnaps.js';
+import { addHearthfoldCaveTerrace, createHearthfoldCaveInterior } from './HearthfoldCavern.js';
+import {
+  HEARTHFOLD_BUILDING_WALLS,
+  HEARTHFOLD_BUILDING_ROOFS,
+  HEARTHFOLD_CAVE_BIOMES,
+} from '../../config/assets/HearthfoldAssets.js';
 
 const LANDMARK_BIOMES = new Set([
   'grassland',
@@ -162,7 +168,13 @@ export function generateBiomeStructures({
       cavernExitCount === null
         ? defaultCavernExits(biomeKey, seed)
         : cavernExitsForCount(biomeKey, seed, cavernExitCount);
-    const interior = createCavernInterior({
+    const createInterior =
+      assetPack === 'hearthfold' &&
+      HEARTHFOLD_CAVE_BIOMES.includes(biomeKey) &&
+      cavernKind !== 'tunnel'
+        ? createHearthfoldCaveInterior
+        : createCavernInterior;
+    const interior = createInterior({
       biomeKey,
       seed,
       cols,
@@ -207,7 +219,11 @@ export function generateBiomeStructures({
       ],
     };
     if (!preserved.length && !generatedStructures.length) delete interior.geometry.structures;
-    return interior;
+    return assetPack === 'hearthfold' &&
+      HEARTHFOLD_CAVE_BIOMES.includes(biomeKey) &&
+      cavernKind !== 'tunnel'
+      ? addHearthfoldCaveTerrace(interior, { seed, feetPerLevel, biomeKey })
+      : interior;
   }
   const next = heights.map((row) => [...row]);
   const cellsIn = (bounds) => {
@@ -324,6 +340,31 @@ export function generateBiomeStructures({
     const proposed = [];
     for (const [index, input] of layout.structures.entries()) {
       const { kind, xFeet, zFeet, ...extra } = input;
+      if (assetPack === 'hearthfold' && kind === 'building') {
+        const facadeModelKey = HEARTHFOLD_BUILDING_WALLS[settlement.kind];
+        const roofModelKey = HEARTHFOLD_BUILDING_ROOFS[settlement.kind];
+        if (!facadeModelKey || !roofModelKey || !input.appearance)
+          throw new Error('The Hearthfold building appearance is unavailable');
+        extra.appearance = {
+          ...input.appearance,
+          facadeModelKey,
+          ...(!input.ruined ? { roofModelKey } : {}),
+        };
+      }
+      if (
+        assetPack === 'hearthfold' &&
+        settlement.kind === 'castle' &&
+        kind === 'wall' &&
+        !input.ruined &&
+        !input.opening &&
+        !input.wallStairs
+      ) {
+        if (!input.appearance) throw new Error('The Hearthfold fortress appearance is unavailable');
+        extra.appearance = {
+          ...input.appearance,
+          facadeModelKey: HEARTHFOLD_BUILDING_WALLS.castle,
+        };
+      }
       const proposal = propose(kind, xFeet, zFeet, extra);
       if (
         append([proposal], {

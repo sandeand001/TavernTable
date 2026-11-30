@@ -3,7 +3,10 @@ import {
   connectionFeatureBounds,
   connectionOpeningAxis,
 } from './CampaignConnectionGeometry.js';
-import { getPurePolyAsset, isCaveFormationModel } from '../config/assets/PurePolyAssets.js';
+import {
+  getBiomeSceneryAsset,
+  isBiomeSceneryFormation,
+} from '../config/assets/BiomeSceneryAssets.js';
 
 export function playerCreatureVisibility({
   world,
@@ -74,6 +77,7 @@ export function visiblePlayerMapIds(world, observer, options = {}) {
         checkedConnections.has(connection.id) ||
         connection.enabled === false ||
         (connection.kind === 'door' && connection.open !== true) ||
+        connection.ends.some((end) => !world.sharesLocation(observer.mapId, end.mapId)) ||
         !connection.ends.some((end) => visible.has(end.mapId)) ||
         connection.ends.every((end) => visible.has(end.mapId)) ||
         !world.sharesLocation(observer.mapId, connection.feature.mapId)
@@ -128,15 +132,21 @@ export function isSightPlaceable(source) {
     source?.metricsOnly !== true &&
     (/^tree-/.test(source?.placeableId || '') ||
       source?.type === 'rock' ||
-      ['rock', 'tree'].includes(getPurePolyAsset(source?.modelKey || source?.placeableId)?.kind) ||
+      ['rock', 'tree'].includes(
+        getBiomeSceneryAsset(source?.modelKey || source?.placeableId)?.kind
+      ) ||
       (source?.biomeKey === 'cavern' &&
-        isCaveFormationModel(source.modelKey || source.placeableId)))
+        isBiomeSceneryFormation(source.modelKey || source.placeableId)))
   );
+}
+
+export function physicalTerrainSightObstacles(world, mapId) {
+  return world.getObstacles({ mapId }).filter((obstacle) => !obstacle.outsideInteriorFootprint);
 }
 
 export function physicalSightObstacles(world, mapId = null) {
   const origin = mapId ?? world.save().view.mapId;
-  const obstacles = world.getObstacles({ mapId: origin });
+  const obstacles = physicalTerrainSightObstacles(world, origin);
   for (const { id } of world.listLocationMaps(origin)) {
     const map = world.getMapSnapshot(id);
     if (map.terrain.sightBounds === undefined && map.terrain.placeables.some(isSightPlaceable))

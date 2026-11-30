@@ -1,9 +1,48 @@
 import { buildingStairs } from '../terrain/BuildingModel.js';
+import {
+  HEARTHFOLD_TOWNHOUSE_KIT,
+  HEARTHFOLD_TOWNHOUSE_VERSION,
+} from '../config/assets/HearthfoldAssets.js';
+import { FEET_PER_GRID_SQUARE } from '../config/TokenMovementConfig.js';
 import { interiorAreaContains, interiorWallCell } from './InteriorAreaShape.js';
 
 const EPS = 1e-6;
 export const INTERIOR_STAIR_RELIEF_DEPTH_FEET = 2.5;
 export const MAX_STAIR_RELIEF_COORDINATES = 60000;
+
+export function isWithinStairFlight(point, lower, upper) {
+  if (![point?.x, point?.z, lower?.x, lower?.z, upper?.x, upper?.z].every(Number.isFinite))
+    return false;
+  const dx = upper.x - lower.x;
+  const dz = upper.z - lower.z;
+  const length = Math.hypot(dx, dz);
+  if (length < EPS) return false;
+  const along = ((point.x - lower.x) * dx + (point.z - lower.z) * dz) / length;
+  const across = Math.abs((point.x - lower.x) * dz - (point.z - lower.z) * dx) / length;
+  return (
+    along >= -EPS &&
+    along <= length + FEET_PER_GRID_SQUARE / 2 + EPS &&
+    across <= FEET_PER_GRID_SQUARE / 2 + EPS
+  );
+}
+
+export function hasHearthfoldStraightStair(map, lower, upper) {
+  return (
+    map?.terrain?.placeables?.some(
+      ({ type, modelKey, gridX, gridY, gridOffsetX = 0, gridOffsetY = 0 }) =>
+        type === 'path' &&
+        modelKey === HEARTHFOLD_TOWNHOUSE_KIT.stairs &&
+        isWithinStairFlight(
+          {
+            x: (gridX + 0.5 + gridOffsetX) * FEET_PER_GRID_SQUARE,
+            z: (gridY + 0.5 + gridOffsetY) * FEET_PER_GRID_SQUARE,
+          },
+          lower,
+          upper
+        )
+    ) === true
+  );
+}
 
 function rotate(point, turns) {
   const { x, z } = point;
@@ -184,6 +223,25 @@ function spiralTemplate(rise) {
   };
 }
 
+function hearthfoldStraightTemplate(rise) {
+  if (rise !== 10) throw new Error('The Hearthfold interior stair requires a ten-foot rise');
+  const stairs = buildingStairs(
+    { kind: 'building', appearance: { kit: HEARTHFOLD_TOWNHOUSE_VERSION } },
+    rise
+  );
+  const bottom = stairs.path[0];
+  const top = stairs.path.at(-1);
+  return {
+    ...stairs,
+    entry: { x: bottom.x, y: 0, z: bottom.z + 2.5 },
+    exit: { x: top.x, y: 0, z: top.z - 2.5 },
+    hole: {
+      min: { x: top.x - 2.5, y: -1000, z: top.z },
+      max: { x: top.x + 2.5, y: 1000, z: top.z + 5 },
+    },
+  };
+}
+
 function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = false) {
   if (
     !['stairs', 'spiral-stairs', 'ramp'].includes(connection?.kind) ||
@@ -208,11 +266,13 @@ function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = fals
     throw new Error('Stairs and ramps require a floor rise from 5 to 100 feet');
   const templateRise = Math.ceil(rise / 5) * 5;
   const template =
-    connection.kind === 'ramp'
-      ? rampTemplate(rise)
-      : connection.kind === 'spiral-stairs'
-        ? spiralTemplate(rise)
-        : buildingStairs({ kind: 'building', lengthFeet: 20, widthFeet: 15 }, templateRise);
+    connection.stairProfile === 'hearthfold-straight'
+      ? hearthfoldStraightTemplate(rise)
+      : connection.kind === 'ramp'
+        ? rampTemplate(rise)
+        : connection.kind === 'spiral-stairs'
+          ? spiralTemplate(rise)
+          : buildingStairs({ kind: 'building', lengthFeet: 20, widthFeet: 15 }, templateRise);
   if (connection.kind === 'stairs' && templateRise !== rise) {
     const scale = rise / templateRise;
     for (const step of template.steps) {

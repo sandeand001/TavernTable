@@ -1,4 +1,3 @@
-import { TERRAIN_PLACEABLES } from '../../../src/config/terrain/TerrainPlaceables.js';
 import * as assetMatrix from '../../../src/config/assets/BiomeAssetMatrix.js';
 import {
   autoPopulateBiomeFlora,
@@ -137,14 +136,6 @@ describe('Deterministic flora placement', () => {
     const first = generateFloraSnapshot('orchard', 1001, 16, 12);
     const second = generateFloraSnapshot('orchard', 1002, 16, 12);
     expect(first.snapshot).not.toEqual(second.snapshot);
-  });
-
-  test('petrified forest contains only bare trees', () => {
-    const run = generateFloraSnapshot('petrifiedForest', 4242, 18, 10);
-    expect(run.count).toBeGreaterThan(0);
-    const models = run.snapshot.map(({ id }) => TERRAIN_PLACEABLES[id].modelKey);
-    expect(models.every((model) => /^dead-tree-/.test(model))).toBe(true);
-    expect(new Set(models).size).toBeGreaterThan(1);
   });
 
   test.each(['ruinedTown', 'ruinedUrban', 'ruinedCastle'])(

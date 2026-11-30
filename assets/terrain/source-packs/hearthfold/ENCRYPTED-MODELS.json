@@ -1,0 +1,1848 @@
+{
+  "version": 1,
+  "keyId": "hearthfold-v1",
+  "files": [
+    {
+      "assetId": "hearthfold-oak-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Oak_01.glb",
+      "path": "assets/protected/hearthfold-oak-01.ttasset",
+      "bytes": 690180,
+      "sourceSha256": "1acd97d183ca8e2165d0122dd77957ba771cd50700d0d02bf58dc6002b30af2f",
+      "sha256": "c313e59b715b15568fc192d608e7c67a767356706ab9ac2af79b9a622aeb4ef4"
+    },
+    {
+      "assetId": "hearthfold-oak-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Oak_02.glb",
+      "path": "assets/protected/hearthfold-oak-02.ttasset",
+      "bytes": 682632,
+      "sourceSha256": "c28711835d5fba8d94231984f9facd536eb7cfe67a25e99966bac388681d7e8a",
+      "sha256": "20933729b328ef7457407384b17d3f601e0a0bd26de275f7293c560020c52143"
+    },
+    {
+      "assetId": "hearthfold-birch-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Birch_01.glb",
+      "path": "assets/protected/hearthfold-birch-01.ttasset",
+      "bytes": 683864,
+      "sourceSha256": "f8c9ac6441dbd10141898991bba20fe7891e006312009f09f3e50428974ce3df",
+      "sha256": "99645a47c32f674adc26f779163a24219b3dbb59a991ae93e6bc85aa6b7d0fb1"
+    },
+    {
+      "assetId": "hearthfold-maple-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Maple_01.glb",
+      "path": "assets/protected/hearthfold-maple-01.ttasset",
+      "bytes": 671792,
+      "sourceSha256": "fb2821b9990b7aee329571051b7ebec20d12fba55b85c4897aaa8da7ef65ce5e",
+      "sha256": "2c4fe070bc76d90d6ed5b6016f3fc05650d10f353be6be4542a498641bd0a38a"
+    },
+    {
+      "assetId": "hearthfold-willow-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Willow_01.glb",
+      "path": "assets/protected/hearthfold-willow-01.ttasset",
+      "bytes": 675524,
+      "sourceSha256": "1fea6a5fa36cc463275e7fbc21149359ed51376ccf206b346c426219edc523c2",
+      "sha256": "13a09d61cb777ce4d6c21e7ee1e965156443ac71e13e0e84500eb88a3723d39f"
+    },
+    {
+      "assetId": "hearthfold-bush-round-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Bush_Round_01.glb",
+      "path": "assets/protected/hearthfold-bush-round-01.ttasset",
+      "bytes": 730356,
+      "sourceSha256": "8de4603847936ed0393cddb8b9651527b81a3dfbe4143e43ce501e2bab71bbcc",
+      "sha256": "d7c99cc108331c590fbd9fba755ef8af302fa3ffacfcfd8bc05bcbe134ec16a8"
+    },
+    {
+      "assetId": "hearthfold-bush-flowering-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Bush_Flowering_01.glb",
+      "path": "assets/protected/hearthfold-bush-flowering-01.ttasset",
+      "bytes": 804388,
+      "sourceSha256": "ebca21b201ff10e80672f9e20fa179216a35c91385d8300164e07cf0e26fc29e",
+      "sha256": "744a9bc82762a43de6c4912718d891347e0f9cba7c9d487a089632d4fc6663e9"
+    },
+    {
+      "assetId": "hearthfold-fern-arching-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Fern_Arching_01.glb",
+      "path": "assets/protected/hearthfold-fern-arching-01.ttasset",
+      "bytes": 764556,
+      "sourceSha256": "c770a73ef80ebf645df8a37c96473ece997a8c042a01dea4b05d4e778abeca1a",
+      "sha256": "d825603728a01b3f8a8c54cb987ede961b752f08fa79a47c4a2fe1d5cf7e8074"
+    },
+    {
+      "assetId": "hearthfold-grass-tuft-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Grass_Tuft_01.glb",
+      "path": "assets/protected/hearthfold-grass-tuft-01.ttasset",
+      "bytes": 539788,
+      "sourceSha256": "18eccf7ebaf2ee2bb74d5b804692fe11f06ab0bc852f0661d5e5856b2db92665",
+      "sha256": "b91a4cdfb83cda2382c119720ba12500b5258e82a4280b0719c86edf8343afa7"
+    },
+    {
+      "assetId": "hearthfold-mushroom-toadstool-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Mushroom_Toadstool_01.glb",
+      "path": "assets/protected/hearthfold-mushroom-toadstool-01.ttasset",
+      "bytes": 611252,
+      "sourceSha256": "8eacba7439e9f7d6ed291d66c30443f8a39b61d80125b1657f3a7139d4b8a16d",
+      "sha256": "3770f0d353d9a5b72b92664a896c71ed1fe04773d0aa8b9d76547cd2ce55b4b5"
+    },
+    {
+      "assetId": "hearthfold-boulder-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Rock_Boulder_01.glb",
+      "path": "assets/protected/hearthfold-boulder-01.ttasset",
+      "bytes": 553472,
+      "sourceSha256": "16e61d6e90c8765a32f412d80f167e37b2a416918bd5b3d561259d52763ca1e7",
+      "sha256": "e5045b0c720bf2ec5577a271e1d11db2a4cd10d9fd6a71cd25086126fb8fae8f"
+    },
+    {
+      "assetId": "hearthfold-boulder-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Rock_Boulder_02.glb",
+      "path": "assets/protected/hearthfold-boulder-02.ttasset",
+      "bytes": 546812,
+      "sourceSha256": "53be108094172efbbd3065bef46eaecba108429cf40f484538b7319cf08fdafc",
+      "sha256": "4ca4bc339eaa94660f27316858316ad687be653f59f3e47382f2dc2b88438d5b"
+    },
+    {
+      "assetId": "hearthfold-cave-column-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Column_01.glb",
+      "path": "assets/protected/hearthfold-cave-column-01.ttasset",
+      "bytes": 610468,
+      "sourceSha256": "c25d8b12545441663c66e98a40dcf3cd84352a67198c94734b3c29dd19786875",
+      "sha256": "4fd9ea86bb0574e72b523c68570ff09788ab2b1d3ddb75b9de1cb50ebe376b6d"
+    },
+    {
+      "assetId": "hearthfold-cave-floor-a",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Floor_A_01.glb",
+      "path": "assets/protected/hearthfold-cave-floor-a.ttasset",
+      "bytes": 632792,
+      "sourceSha256": "f9b88f3649aee78415025c1607c8a704e422a1c649037086ca5dc4f3eae27b4d",
+      "sha256": "8a77baaee96a009376a4193ccca314cbb9de260f68db16a24cb74bcb80671b83"
+    },
+    {
+      "assetId": "hearthfold-cave-floor-b",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Floor_B_01.glb",
+      "path": "assets/protected/hearthfold-cave-floor-b.ttasset",
+      "bytes": 577940,
+      "sourceSha256": "742e8d5adcf758a9febb177cd59b01a8055cf7230f58f554fef887c2dee26a8b",
+      "sha256": "77afbabace81534e888f2baa39c9918bce712ec73f3502ea2ed899cd285768b8"
+    },
+    {
+      "assetId": "hearthfold-cave-floor-ramp",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Floor_Ramp_01.glb",
+      "path": "assets/protected/hearthfold-cave-floor-ramp.ttasset",
+      "bytes": 613252,
+      "sourceSha256": "10cd684ec899fae9cd3a978d23cac899066e75d8dc38f95a03d709b973306f4e",
+      "sha256": "4ff0d795d29f7b9c9e6d661828b67ae8a71928565b404a98efb7f2f918e9a40a"
+    },
+    {
+      "assetId": "hearthfold-cave-ledge-straight",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Ledge_Straight_01.glb",
+      "path": "assets/protected/hearthfold-cave-ledge-straight.ttasset",
+      "bytes": 717652,
+      "sourceSha256": "1ce323dcc3d61d73f935d48833dd382b550335fb092cbc5d782be86a3b08e909",
+      "sha256": "1710ebe371fdd6c0f079e6b24e4dad16ad75a98b5861d92933bf5ded48c1706e"
+    },
+    {
+      "assetId": "hearthfold-cave-ledge-corner",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Ledge_Corner_01.glb",
+      "path": "assets/protected/hearthfold-cave-ledge-corner.ttasset",
+      "bytes": 749192,
+      "sourceSha256": "c610adf2abb2aa482fd947f905fba2c0acf074ef4663efcc17bb791f99402eb1",
+      "sha256": "3f994724b5fd669c75abc751b96f0d5ddfa4024239fefe1f583ed2b5e7e1192a"
+    },
+    {
+      "assetId": "hearthfold-cave-wall-a",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Wall_Straight_A_01.glb",
+      "path": "assets/protected/hearthfold-cave-wall-a.ttasset",
+      "bytes": 655832,
+      "sourceSha256": "fb95d8cde1cbf8ba616ab336188e36ee097254c9bed77398f03d3709e10dd5df",
+      "sha256": "56e75bd57b4c2797f8d4993898a7272be1b0f3492e2304060330688f24536ae3"
+    },
+    {
+      "assetId": "hearthfold-cave-wall-b",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Wall_Straight_B_01.glb",
+      "path": "assets/protected/hearthfold-cave-wall-b.ttasset",
+      "bytes": 672872,
+      "sourceSha256": "9a769c0bf222f2f1de651e1fd4fbf854589018291b2cee16913f0bc08222172a",
+      "sha256": "ef91ccf847744d97d8f374378eb2c8364c37d806ff712416b06d350e1c25c3b1"
+    },
+    {
+      "assetId": "hearthfold-cave-wall-opening",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Wall_Opening_01.glb",
+      "path": "assets/protected/hearthfold-cave-wall-opening.ttasset",
+      "bytes": 767728,
+      "sourceSha256": "533fd9b187b307dec20d34168a797ccbf5906243d349b59a062b2274962a0bf6",
+      "sha256": "ecd2885207c70a25bc874ccc85fe3c2301404a9369bcc03f20c1abeb052888a4"
+    },
+    {
+      "assetId": "hearthfold-cave-wall-corner-inner",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Wall_CornerInner_01.glb",
+      "path": "assets/protected/hearthfold-cave-wall-corner-inner.ttasset",
+      "bytes": 678192,
+      "sourceSha256": "5a032d7e09fc1acf6bced2ff4574c266828c94c598f431bbe7422b058024c331",
+      "sha256": "da41b48cba49844cd74c3cab4ca6005c7eb0d10db94016f7fa9aa04e5a78aaf8"
+    },
+    {
+      "assetId": "hearthfold-cave-wall-corner-outer",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Cave_Wall_CornerOuter_01.glb",
+      "path": "assets/protected/hearthfold-cave-wall-corner-outer.ttasset",
+      "bytes": 710140,
+      "sourceSha256": "0d6c0ddd21bba23f9ca0cda049fa89295af87dd7361272ed36176765472194a0",
+      "sha256": "7fdfffbc6f88c1a1a6fb154678161fcfeb65757e4012a346f0a1a199726a2f0c"
+    },
+    {
+      "assetId": "hearthfold-pine-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Pine_01.glb",
+      "path": "assets/protected/hearthfold-pine-01.ttasset",
+      "bytes": 759176,
+      "sourceSha256": "803ab33803e8b60fd1326692071285ecfd49cf2ccf17f6969207990ca9f18acd",
+      "sha256": "d1e7a21ba074d09120f376e5857307c7dfcc7b71d90322fa2cb0416483b1960d"
+    },
+    {
+      "assetId": "hearthfold-pine-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Pine_02.glb",
+      "path": "assets/protected/hearthfold-pine-02.ttasset",
+      "bytes": 795444,
+      "sourceSha256": "00c438c97adcb40cfc00c47bd36e15715aa2c33f6e1da85fcde408b7f0000ffa",
+      "sha256": "8b0ed15b37ee68217f30f40ae3291d389afa32cf5bfe149e682a057f40cbdc9e"
+    },
+    {
+      "assetId": "hearthfold-spruce-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Spruce_01.glb",
+      "path": "assets/protected/hearthfold-spruce-01.ttasset",
+      "bytes": 718148,
+      "sourceSha256": "16217969bde00ea2f40203ed4406a999b4dd1ab0581fc1f997491536c613f0d5",
+      "sha256": "279932eb2de23403c1e99deaf42a954d41d5037bd4b0bece635c4359620d770c"
+    },
+    {
+      "assetId": "hearthfold-spruce-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Spruce_02.glb",
+      "path": "assets/protected/hearthfold-spruce-02.ttasset",
+      "bytes": 697796,
+      "sourceSha256": "70c1d18de651d876e9c2f538c4bb44741519cbbd130645c9d7feaa0d8c413d10",
+      "sha256": "fb14f0b69e4d9ea93e74e099deeda3fc84bbf5b328e14eb7258c026f7ea935a5"
+    },
+    {
+      "assetId": "hearthfold-juniper-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Juniper_02.glb",
+      "path": "assets/protected/hearthfold-juniper-02.ttasset",
+      "bytes": 754728,
+      "sourceSha256": "ede46236ca5f263ecd24532fdc890c56afdbca7f7a88915f113bc29d521f0d59",
+      "sha256": "83d66ab79bf020e513e182a2d3572e0baadd38a1c305e2ef033e85ae56a99cdf"
+    },
+    {
+      "assetId": "hearthfold-grass-tall-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Grass_Tall_01.glb",
+      "path": "assets/protected/hearthfold-grass-tall-01.ttasset",
+      "bytes": 583324,
+      "sourceSha256": "dcc051720386cc8c0721fd9763fb69b96729b5c2be182536dc98b5cc3d120735",
+      "sha256": "c176947b729517dd619854aafe1c84375c0569b5eb6b2a2e7149e162052a4fd6"
+    },
+    {
+      "assetId": "hearthfold-grass-tall-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Grass_Tall_02.glb",
+      "path": "assets/protected/hearthfold-grass-tall-02.ttasset",
+      "bytes": 572988,
+      "sourceSha256": "c2216e55e6537fba59ab6997f247f6cc048c0a67a04f528c0fd8d3f59ebd8453",
+      "sha256": "e3b82edff9ac649cf4c17baa7d0a4cd01ab71da144d1aa6a4cff9d9cd0d0ee9e"
+    },
+    {
+      "assetId": "hearthfold-dead-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Dead_01.glb",
+      "path": "assets/protected/hearthfold-dead-01.ttasset",
+      "bytes": 667620,
+      "sourceSha256": "fe5893fdd7127a9952c93583ccf450364356856b7f7d2c24805c3c8a412a52be",
+      "sha256": "5d121c52aeb7281c6ffd66b16a8a0fc64282560a5a8714ff170098c1dcea4bb9"
+    },
+    {
+      "assetId": "hearthfold-dead-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Dead_02.glb",
+      "path": "assets/protected/hearthfold-dead-02.ttasset",
+      "bytes": 606860,
+      "sourceSha256": "49c7353afefe7ae67f75661308da335e55726d1da69c2ae654313c332b2c1073",
+      "sha256": "38a40a06ea37d9118fed2238575b36373c457af9f3701b98e2861539e205e99e"
+    },
+    {
+      "assetId": "hearthfold-snow-fir-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Fir_Snow_01.glb",
+      "path": "assets/protected/hearthfold-snow-fir-01.ttasset",
+      "bytes": 766696,
+      "sourceSha256": "ca0d4622ed02fc456c3a266afcb57913f5fa4c54f38524ba2aaa9fb054542b0a",
+      "sha256": "1dd48cf99738a96a8f67b70be66e8070a8c76f60d691a83cb3d61d0f14225e0f"
+    },
+    {
+      "assetId": "hearthfold-snow-fir-02",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Fir_Snow_02.glb",
+      "path": "assets/protected/hearthfold-snow-fir-02.ttasset",
+      "bytes": 724580,
+      "sourceSha256": "483718554b0a02edd9e3029864bd804afb102db1bb06bae1af947bcbd7dce30a",
+      "sha256": "30536828256f78bcc0866dd8bd085e6f218d95a6bcea2f5c907b8ad10bf3942b"
+    },
+    {
+      "assetId": "hearthfold-cypress-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Cypress_01.glb",
+      "path": "assets/protected/hearthfold-cypress-01.ttasset",
+      "bytes": 768036,
+      "sourceSha256": "cc2e35414a47d2b8e89d6b32f0f6b59a7fb55779b293dc44c73d8944130b31ac",
+      "sha256": "411be6396930e647b8f0a4f8e3ee4769b90cceb7bcb3dacd994c64f6748c31f6"
+    },
+    {
+      "assetId": "hearthfold-fruit-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Fruit_01.glb",
+      "path": "assets/protected/hearthfold-fruit-01.ttasset",
+      "bytes": 699176,
+      "sourceSha256": "152b49423379db29dd34e1493b792f8ba7c8642762972527e75034b7eca0cf81",
+      "sha256": "f3115009b93020087069b0469650934b0cf37ad9cb5a7cce170dace59d3b55fd"
+    },
+    {
+      "assetId": "hearthfold-ancient-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Ancient_01.glb",
+      "path": "assets/protected/hearthfold-ancient-01.ttasset",
+      "bytes": 807880,
+      "sourceSha256": "5a1edb531c38a73350cdf256022cd6990ad3fe271a2706cd2ba6e4ebdeb6704e",
+      "sha256": "2a96c1f42d2c8f3b660b165a3d85688127cef64aea3f941fda158bb639b47c5c"
+    },
+    {
+      "assetId": "hearthfold-blossom-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Tree_Blossom_01.glb",
+      "path": "assets/protected/hearthfold-blossom-01.ttasset",
+      "bytes": 676072,
+      "sourceSha256": "99f671dd1cc829fbd7cbcf39be71e0bb3b485326d61a45c1ac0999dec16fa46e",
+      "sha256": "c6a90b6b5f5a774adab1414104e89c2f4389cdfdb43704fb4ed0ee2b4769027d"
+    },
+    {
+      "assetId": "hearthfold-reeds-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Reeds_Marsh_01.glb",
+      "path": "assets/protected/hearthfold-reeds-01.ttasset",
+      "bytes": 569116,
+      "sourceSha256": "8ce82dc0e263cdd5ab3b154c209f5c8d77c762e1095aff157b8a89539e4dd76c",
+      "sha256": "a11afcd7e3a34063f30e5ecfbdb69ef703558f6a2ca86105b5e1f31bd7fcf171"
+    },
+    {
+      "assetId": "hearthfold-cattail-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Cattail_Pond_01.glb",
+      "path": "assets/protected/hearthfold-cattail-01.ttasset",
+      "bytes": 577020,
+      "sourceSha256": "2a67a0aba549d94590c506b71e705211b550f5ebacc660589ecc4aede75a086f",
+      "sha256": "f0bc3f35d70ab71ba58360448864ae7fbb65e884a57221de90dfadcfc5ca8e5c"
+    },
+    {
+      "assetId": "hearthfold-flat-rock-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Rock_Flat_01.glb",
+      "path": "assets/protected/hearthfold-flat-rock-01.ttasset",
+      "bytes": 544736,
+      "sourceSha256": "a57b1989fecac09122547617bf948984780748ba17aa0f77e135aacf23cfab58",
+      "sha256": "0eaa6640122f64fdf728b5ba7c016a3837d52175f017ecb0dd9d8d14010935be"
+    },
+    {
+      "assetId": "hearthfold-mushroom-cluster-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Mushroom_Cluster_01.glb",
+      "path": "assets/protected/hearthfold-mushroom-cluster-01.ttasset",
+      "bytes": 634000,
+      "sourceSha256": "33aadd19017d94f6768409a24ccb854878c6b0d15361968937198af9cf327a66",
+      "sha256": "c234043c852337228d666841d78c2365957e25c35eb9d937a7a6a3323a46c0c5"
+    },
+    {
+      "assetId": "hearthfold-bluebell-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Flower_Bluebell_01.glb",
+      "path": "assets/protected/hearthfold-bluebell-01.ttasset",
+      "bytes": 635984,
+      "sourceSha256": "6d3bb561285669c0472e355b686118cf515bf7a145851d83dddbe9908a360df5",
+      "sha256": "6d58eb278a2808b0c78b44dac38735fe5a22463ac5d1f8f347dd8e7eee2419aa"
+    },
+    {
+      "assetId": "hearthfold-tulip-01",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Flower_Tulip_01.glb",
+      "path": "assets/protected/hearthfold-tulip-01.ttasset",
+      "bytes": 624152,
+      "sourceSha256": "14dcb27defff2546e8138ce8157a50724a64cbb6d54e10ee408697c9793814a0",
+      "sha256": "1ccddc5c0d08681f395299dfb1326de827520051d3b5b7e52724c21d0ddd5089"
+    },
+    {
+      "assetId": "hearthfold-dune-grass-01",
+      "sourcePack": "hearthfold-harbor-coast",
+      "source": "HF_Hbr_Grass_Dune_01.glb",
+      "path": "assets/protected/hearthfold-dune-grass-01.ttasset",
+      "bytes": 606264,
+      "sourceSha256": "c2172c7a0b6e9fa90f1d78cddc76211a5d201ca359824675cddd09f8880d09a9",
+      "sha256": "49e84eb2b7870dd31eb69666c28ae19673ad1d555a060ba4943a7cd42b66aa05"
+    },
+    {
+      "assetId": "hearthfold-palm-straight-01",
+      "sourcePack": "hearthfold-harbor-coast",
+      "source": "HF_Hbr_Palm_Tree_Straight_01.glb",
+      "path": "assets/protected/hearthfold-palm-straight-01.ttasset",
+      "bytes": 657352,
+      "sourceSha256": "12fcc4e008c63bb78a3928c8ce09a22aaef185ffeaf824a0e9dab09ed33a1eb9",
+      "sha256": "8e4766f6751d1bb22e6298ea55f7d6ffe8cdf19e1133bb47363700826155882c"
+    },
+    {
+      "assetId": "hearthfold-palm-leaning-01",
+      "sourcePack": "hearthfold-harbor-coast",
+      "source": "HF_Hbr_Palm_Tree_Leaning_01.glb",
+      "path": "assets/protected/hearthfold-palm-leaning-01.ttasset",
+      "bytes": 661272,
+      "sourceSha256": "628c328d8173110d9574c1d5ebdc0686a84dd6caa2ae8c2796ac971c04a88e6c",
+      "sha256": "65e8d6fa2359653c1bfe3c584dad35e833e8f2718b00cbc9bcd58df9a44dc45c"
+    },
+    {
+      "assetId": "hearthfold-beach-rock-01",
+      "sourcePack": "hearthfold-harbor-coast",
+      "source": "HF_Hbr_Rock_Beach_Smooth_01.glb",
+      "path": "assets/protected/hearthfold-beach-rock-01.ttasset",
+      "bytes": 565092,
+      "sourceSha256": "02e21ea33ebcaca8e9a431e4d15ac33f06a63417bea4bd50122d31a38f25b845",
+      "sha256": "194b57ec97dd4e7f3322fbfde49feb349a3032f148755cf902c2d4fe194fdc64"
+    },
+    {
+      "assetId": "hearthfold-seaweed-01",
+      "sourcePack": "hearthfold-harbor-coast",
+      "source": "HF_Hbr_Seaweed_Pile_01.glb",
+      "path": "assets/protected/hearthfold-seaweed-01.ttasset",
+      "bytes": 624488,
+      "sourceSha256": "06029f542583757b5e9dee1d8e940dfdfd0d3668b24506321bbb5d0d07921c2d",
+      "sha256": "36379e95c9c9036a8a432dfa1d3a3fce6c6c08a33d4b30a60a8538e75e579189"
+    },
+    {
+      "assetId": "hearthfold-thorn-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Bush_Thorn_Dead_01.glb",
+      "path": "assets/protected/hearthfold-thorn-01.ttasset",
+      "bytes": 663832,
+      "sourceSha256": "e6bbc261bd98e7a960428c93ce7486586e1feff80f2115af0048775d1b73a916",
+      "sha256": "cdbd5d465065cde7655812c684135b44e80156f6fb4bec0e8e7791bea5f6d975"
+    },
+    {
+      "assetId": "hearthfold-gravestone-broken-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Gravestone_Broken_01.glb",
+      "path": "assets/protected/hearthfold-gravestone-broken-01.ttasset",
+      "bytes": 566952,
+      "sourceSha256": "578bc1120fbb9dbdde3671c53ce63ab63c8231e39ee2e970f0602a9412885ee8",
+      "sha256": "ce73d0c2c630f2c45b51f2c0d31f008529bc1bab22b89c55829fd8b593d313e4"
+    },
+    {
+      "assetId": "hearthfold-gravestone-round-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Gravestone_Round_01.glb",
+      "path": "assets/protected/hearthfold-gravestone-round-01.ttasset",
+      "bytes": 565416,
+      "sourceSha256": "05ef971731c6e2c3126bdfc391923fd698b1266cc8d8a2b1138415dcf748eae4",
+      "sha256": "1290a54d9a8fd83e4eef39b6da298240ce14f95add34e9ba5889cc2ca59f6ee6"
+    },
+    {
+      "assetId": "hearthfold-gnarled-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Tree_Gnarled_Crooked_01.glb",
+      "path": "assets/protected/hearthfold-gnarled-01.ttasset",
+      "bytes": 701816,
+      "sourceSha256": "fc70015ccf4abd50233b0d5b3910dbec0331a0b45f48faa9572144865e275084",
+      "sha256": "93ea468cf5d6146f20a750146eb7bb9848d02208fdc2ca629b3a17429576bd45"
+    },
+    {
+      "assetId": "hearthfold-scorched-rock-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Scorched_Rocks_01.glb",
+      "path": "assets/protected/hearthfold-scorched-rock-01.ttasset",
+      "bytes": 674008,
+      "sourceSha256": "d6d2e4fa2b7247bde12164c1600735105826a81cfc4030f9c9e8631633ccd935",
+      "sha256": "10a7e9b1a4e40487ba2aa497c44e41898704afe7ee173ce7b6b32a4bc24bd6cb"
+    },
+    {
+      "assetId": "hearthfold-crystal-amber-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Crystal_Formation_Floor_Amber_01.glb",
+      "path": "assets/protected/hearthfold-crystal-amber-01.ttasset",
+      "bytes": 589076,
+      "sourceSha256": "30eefa47bd98ed6b617503e638b09f124c087976b5e97343b71bebeab78bd56d",
+      "sha256": "cd713035acbbd609c60b155238fbe0a0043b66154dec66f26dec41be97c93ddf"
+    },
+    {
+      "assetId": "hearthfold-crystal-blue-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Crystal_Formation_Floor_Blue_01.glb",
+      "path": "assets/protected/hearthfold-crystal-blue-01.ttasset",
+      "bytes": 589072,
+      "sourceSha256": "5e1e1c828be20ce79b045e31aedf51b4df0b98eee6abc1716d3a2a170495e8d2",
+      "sha256": "f63bde4886f4b4f74e45c43389307ba24944941f3db100b2f7e0eaec472ba092"
+    },
+    {
+      "assetId": "hearthfold-crystal-violet-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Crystal_Formation_Floor_Violet_01.glb",
+      "path": "assets/protected/hearthfold-crystal-violet-01.ttasset",
+      "bytes": 589700,
+      "sourceSha256": "12bcf4a7a537d6a9df7fac2ff00ba5e0b75705dae3505e4559b540cdfa6f381f",
+      "sha256": "ce6972877f31845348e4a29f09c03d93f63f5956111c374d026831792d2a9d4e"
+    },
+    {
+      "assetId": "hearthfold-rune-obelisk-01",
+      "sourcePack": "hearthfold-mines-caves-ruins",
+      "source": "HF_Min_Rune_Obelisk_01.glb",
+      "path": "assets/protected/hearthfold-rune-obelisk-01.ttasset",
+      "bytes": 725088,
+      "sourceSha256": "2d8b23e300b034f6c267d65adb1536395ce9e6def55adab5c7921bd0a1ef44ad",
+      "sha256": "a203d71c478cd3731756629394ccd5434356a97b538a4553cc14c7cf40e3fb29"
+    },
+    {
+      "assetId": "hearthfold-mushroom-glow-01",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Mushroom_Glow_01.glb",
+      "path": "assets/protected/hearthfold-mushroom-glow-01.ttasset",
+      "bytes": 723704,
+      "sourceSha256": "ba77d6e019fbfe747a6547ae43ea0c430ce3521663e37b5fd3c4766955645459",
+      "sha256": "8218a810f8c2cea4817227985b08bfe6a7b66a0f34d418e4ed519a88271101f3"
+    },
+    {
+      "assetId": "hearthfold-dungeon-wall",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Wall_Straight_01.glb",
+      "path": "assets/protected/hearthfold-dungeon-wall.ttasset",
+      "bytes": 703584,
+      "sourceSha256": "4a5b514113c2a1d04108d30a277a8ab0f5576e4f2a9ea78a4bcadd81ac6da307",
+      "sha256": "da70c8be05c73e2d1f06c4a0b43fb423f7999ce4f67165930bf7b471cba18b64"
+    },
+    {
+      "assetId": "hearthfold-dungeon-rubble-01",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Rubble_Small_01.glb",
+      "path": "assets/protected/hearthfold-dungeon-rubble-01.ttasset",
+      "bytes": 553656,
+      "sourceSha256": "1df268ce6471c5bfe9974da60739a7d7992393e8742793f84fa67cd3dff22c70",
+      "sha256": "e4107ba4864a35c0d7ba9fc9562a886d0bfc7f9dfefef0e57475ea3af587b6b7"
+    },
+    {
+      "assetId": "hearthfold-mod-wall-plaster",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Plaster_2m_01.glb",
+      "path": "assets/protected/hearthfold-mod-wall-plaster.ttasset",
+      "bytes": 540360,
+      "sourceSha256": "db3fd5b4855db717be56704103ea49b3b0c4fdb78a7edee46f778f6dc62f47f2",
+      "sha256": "879fe9ea7276e6226eaadba5c737e9de2a6ada8f6bdb5471e340ce658c421f73"
+    },
+    {
+      "assetId": "hearthfold-mod-wall-brick",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Brick_2m_01.glb",
+      "path": "assets/protected/hearthfold-mod-wall-brick.ttasset",
+      "bytes": 542484,
+      "sourceSha256": "6747b2d0f36d990c0a314a961545a2754ec2440622d6a427ae050900a91afb06",
+      "sha256": "3acb2306a20aa8c2c40ec8ce08e1087a8cbb77943be3630fef7234e644af5d8a"
+    },
+    {
+      "assetId": "hearthfold-mod-wall-stone",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_2m_01.glb",
+      "path": "assets/protected/hearthfold-mod-wall-stone.ttasset",
+      "bytes": 537512,
+      "sourceSha256": "dcd06b2a041e1f21c11454f878c9e70c883c415df2a8a9085a44a0d052b1924f",
+      "sha256": "f2d55c91eec0df5e679945a38394831bd586eae0b577d179f58182901e87a817"
+    },
+    {
+      "assetId": "hearthfold-dungeon-floor",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Floor_Flagstone_01.glb",
+      "path": "assets/protected/hearthfold-dungeon-floor.ttasset",
+      "bytes": 608524,
+      "sourceSha256": "ecc8c77df88d9806e41e7b9bf9457ffe1fd88b056d8b1477e2212c00ca71cd9f",
+      "sha256": "a841f7660001299ab3887dcf1a197e80cb4e6f48e1bce1acb440494bfb2403ec"
+    },
+    {
+      "assetId": "hearthfold-mod-roof-thatch",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Thatch_Slope_Eave_2m_01.glb",
+      "path": "assets/protected/hearthfold-mod-roof-thatch.ttasset",
+      "bytes": 542804,
+      "sourceSha256": "c57044684666404af7ba632f6bef5df81614c1888994186c3a6c4ab7f7bd916e",
+      "sha256": "7a68566faae5031968ad586a9f0d938dd629cc36c987a683b8ec7b98a874bd7d"
+    },
+    {
+      "assetId": "hearthfold-mod-roof-tile",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Slope_Eave_2m_01.glb",
+      "path": "assets/protected/hearthfold-mod-roof-tile.ttasset",
+      "bytes": 553328,
+      "sourceSha256": "d3895379e033bce1f702b9e965d4fb40c1f9ca883c377f2ba31f419e7dd7de04",
+      "sha256": "ebe3cdf598bef38dd1dff6611cafaee54285eac21b2e3566620b331142ba5748"
+    },
+    {
+      "assetId": "hearthfold-dungeon-torch",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Torch_Standing_01.glb",
+      "path": "assets/protected/hearthfold-dungeon-torch.ttasset",
+      "bytes": 763748,
+      "sourceSha256": "e3ccbfcc7ea2bed80f63ec79a19007a105d52e1bca8e0c7391c15450cd119457",
+      "sha256": "4dadc1691a280be98937f0ad42fbbd666e729adfc53bdfae2188f7d5282b44fa"
+    },
+    {
+      "assetId": "hearthfold-cottage-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_SquarePanel_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-wall.ttasset",
+      "bytes": 528660,
+      "sourceSha256": "3f3e174412bd77e6429bf86f74d6a8d87ba4bc2286ef7a36351093e3efc91ab1",
+      "sha256": "dbe467ad106799d1866bc9ac7e5b4ca0a8af715fe3ed73b0bf3a634dedc5f63a"
+    },
+    {
+      "assetId": "hearthfold-cottage-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_Door_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-door-wall.ttasset",
+      "bytes": 535536,
+      "sourceSha256": "8955cd65a5e5068401971ddeb0e36e7e5ce9022bcb5966a7f99f75c2bce4a700",
+      "sha256": "64535f88efd76d49d3b77bf1755adb98280a25dcd07042c9d723f66d7c0478c6"
+    },
+    {
+      "assetId": "hearthfold-cottage-window-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_Window_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-window-wall.ttasset",
+      "bytes": 540388,
+      "sourceSha256": "e96b932f30f1666e584910ada1032668f7d5808b85b788daf2bb003e94f437fd",
+      "sha256": "48bf16fe28486b8593e58c43a4a8efb8c49079a9d350009f07dfc5de686e0757"
+    },
+    {
+      "assetId": "hearthfold-cottage-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_Corner_Post_01.glb",
+      "path": "assets/protected/hearthfold-cottage-corner.ttasset",
+      "bytes": 523668,
+      "sourceSha256": "edb010df139188078a8b7422f75630c7933534aca9677309cc7f2b6d9e057e77",
+      "sha256": "b50d2c5c07c85bbe1da93a2d9a668defc6fad1392bf92babed5c44a09cb89775"
+    },
+    {
+      "assetId": "hearthfold-cottage-gable",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_Gable_6m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-gable.ttasset",
+      "bytes": 540576,
+      "sourceSha256": "584f5852a7de1acfc10209c0d505ce70087d6b2201ef73d8b2c1ec356df04cdf",
+      "sha256": "28273bc9157f44846908534d844b2c07a596751716ed8cb1e42c77f7fad42998"
+    },
+    {
+      "assetId": "hearthfold-cottage-foundation",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Found_Stone_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-foundation.ttasset",
+      "bytes": 524896,
+      "sourceSha256": "16e3bc3eb116d240f63c3f59351bc9023c98e2bad0d1cd19d07994afd4259320",
+      "sha256": "ebf381831d3c3255335f5289c923fdbadcbec3086ddb22fba8c618441d6b9227"
+    },
+    {
+      "assetId": "hearthfold-cottage-foundation-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Found_Stone_Corner_01.glb",
+      "path": "assets/protected/hearthfold-cottage-foundation-corner.ttasset",
+      "bytes": 524404,
+      "sourceSha256": "7edc0c0d727df6d51bb801ebac3875ff8e691f61902019ee6405afc16fe6ea32",
+      "sha256": "11daf298b16875e5ea25d36a928a6781d16de9aaf5648b86b7ecb74494560431"
+    },
+    {
+      "assetId": "hearthfold-cottage-floor",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Floor_Storey_Timber_2x2_01.glb",
+      "path": "assets/protected/hearthfold-cottage-floor.ttasset",
+      "bytes": 542472,
+      "sourceSha256": "fe4fb4cdada9a3287539ecf946758cd3847f6ec6c2927c3de60e862088d78e6c",
+      "sha256": "b9324b9c1cea18d77c3f93aa321587d1135eb0547f96e3cfc0a2450457c824cc"
+    },
+    {
+      "assetId": "hearthfold-cottage-roof-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Thatch_Slope_Mid_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-roof-mid.ttasset",
+      "bytes": 530952,
+      "sourceSha256": "0bda19812723785a6a1be87fcb36f06744cd6304d41affaf8b24b12ba4cbb554",
+      "sha256": "ec983c2d7aaf011586aabf39fd611a3c4cd8d22b9242e9b537ad6cee87c6dbae"
+    },
+    {
+      "assetId": "hearthfold-cottage-roof-ridge",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Thatch_Ridge_2m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-roof-ridge.ttasset",
+      "bytes": 537148,
+      "sourceSha256": "3a8abaa68c846a80f536d17f5db2181b069b6eeeb8fc24577ddad6948f48bffd",
+      "sha256": "beae45428dc0c0cef5beb812469d6f5940cc1e63c38b80ede7ff3cde5ec086c4"
+    },
+    {
+      "assetId": "hearthfold-cottage-roof-verge-eave",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Thatch_Verge_Eave_01.glb",
+      "path": "assets/protected/hearthfold-cottage-roof-verge-eave.ttasset",
+      "bytes": 530828,
+      "sourceSha256": "e863ee089c4ea9ac503a71b51b2bd20e5ac9d63387f0b1767db9a092e53e10c0",
+      "sha256": "8b347de131e0adacf674725f0a8a007204fe6989f452cb7bd9950fee8d25b4c2"
+    },
+    {
+      "assetId": "hearthfold-cottage-roof-verge-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Thatch_Verge_Mid_01.glb",
+      "path": "assets/protected/hearthfold-cottage-roof-verge-mid.ttasset",
+      "bytes": 524696,
+      "sourceSha256": "dab826f3984f3a1e53f19b2df3185fcf0f2597008baf39950d6974284ec86770",
+      "sha256": "0b105c5654ab58cfc3df90b9750fc5580dc074207e6691dcbb026e1f4a6d5f9b"
+    },
+    {
+      "assetId": "hearthfold-cottage-chimney-base",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Chimney_Stone_Base_3m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-chimney-base.ttasset",
+      "bytes": 568732,
+      "sourceSha256": "37d0bc0f276dd33330e596c8a8cc79a05b2c4217cecbab1a959a4c58f109a22a",
+      "sha256": "27f6f595771cc487f84874e61a30ab69088f64b144e6b7c222d2c09b3e583c71"
+    },
+    {
+      "assetId": "hearthfold-cottage-chimney-stack",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Chimney_Stone_Stack_1m_01.glb",
+      "path": "assets/protected/hearthfold-cottage-chimney-stack.ttasset",
+      "bytes": 541160,
+      "sourceSha256": "02ab89cb42785bc9510460c1f657304ffe1069e80685b172199770daf7680db9",
+      "sha256": "5f506b32b43b2e86d30894f0381557bd127a688a0c00a98a2ba748a62aaf52ba"
+    },
+    {
+      "assetId": "hearthfold-cottage-chimney-cap",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Chimney_Stone_Cap_01.glb",
+      "path": "assets/protected/hearthfold-cottage-chimney-cap.ttasset",
+      "bytes": 540872,
+      "sourceSha256": "8f75bc2eec791147219408d32d4c3b44c756c4a933b41064e7e3149745ea9307",
+      "sha256": "ce24868ff1c950d460573c5deb299262efb544c6c13ca8abfed7e93fe190ecca"
+    },
+    {
+      "assetId": "hearthfold-cottage-bed",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bed_Single_01.glb",
+      "path": "assets/protected/hearthfold-cottage-bed.ttasset",
+      "bytes": 721676,
+      "sourceSha256": "78fb1fcee3c7afdf5c7d7144334a6d60328c205afe7706e14b699b5e2d4cbd52",
+      "sha256": "7cc3de889ef8db37389d3c0fbdfb839da45da16697bfe68aa177d5fac13559b9"
+    },
+    {
+      "assetId": "hearthfold-cottage-table",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Table_Kitchen_01.glb",
+      "path": "assets/protected/hearthfold-cottage-table.ttasset",
+      "bytes": 665508,
+      "sourceSha256": "b931ca0e18ffb4aaa237f0fcd1e11be764ccc5b2e543bc0e75ab372571f7b0aa",
+      "sha256": "417506e34114104471ed1036db885a8882381b7e9c6f70ba3813b41587e9a06f"
+    },
+    {
+      "assetId": "hearthfold-cottage-chair",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Chair_LadderBack_01.glb",
+      "path": "assets/protected/hearthfold-cottage-chair.ttasset",
+      "bytes": 658776,
+      "sourceSha256": "948890a63fcfaff042cde02b174ddc6aea22cb87f0159aa3982d593c287eb41c",
+      "sha256": "04c220d0d28f662f3f737ad46afa3b51e1c0c141b1c2d57ba022d16eeaef0d89"
+    },
+    {
+      "assetId": "hearthfold-cottage-bookshelf",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bookshelf_Full_01.glb",
+      "path": "assets/protected/hearthfold-cottage-bookshelf.ttasset",
+      "bytes": 768800,
+      "sourceSha256": "b4abd2a73ac770d30a636a46624fd941fecbbe94f4733654a8c2be9bf171da3c",
+      "sha256": "f21668fd6826d641a0f3e5cde4ce35cc0d16e4c21dc3ebaa09c52fb71132d07c"
+    },
+    {
+      "assetId": "hearthfold-cottage-hearth",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Hearth_Stone_01.glb",
+      "path": "assets/protected/hearthfold-cottage-hearth.ttasset",
+      "bytes": 884968,
+      "sourceSha256": "af2e87c56e592c7d7bc4e07b3de5275fa66e2f62c47cc6e61f16964f33ce7f80",
+      "sha256": "2009f95a1ae91eff7b77124f0356dc72f25da031daf5dc117d1ea71bd08d7485"
+    },
+    {
+      "assetId": "hearthfold-cottage-rug",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Rug_Braided_Round_01.glb",
+      "path": "assets/protected/hearthfold-cottage-rug.ttasset",
+      "bytes": 647532,
+      "sourceSha256": "8a54b106c634495f32006c6cc93c4f4df7a164a27b406ee41603ab8a584f78d4",
+      "sha256": "735e4f43c60d420e9f343fff1edd8e2b3cd73d242023e4625fe7375caaf8871f"
+    },
+    {
+      "assetId": "hearthfold-cottage-woven-rug",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Rug_Woven_Border_01.glb",
+      "path": "assets/protected/hearthfold-cottage-woven-rug.ttasset",
+      "bytes": 674408,
+      "sourceSha256": "a4e46df70b8e4b8718d26b443f19dd11dec4cc4762b96603715cecc16963310d",
+      "sha256": "1022ca48c224cdc09ed866f2001e64c637abcefa98795be92615a28a2d067534"
+    },
+    {
+      "assetId": "hearthfold-log-home-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Log_2m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-wall.ttasset",
+      "bytes": 545356,
+      "sourceSha256": "790f6bf96e6b2837e000ed4efb4e92ca8dd9e33e011c7cb0bc6456aa9047c614",
+      "sha256": "6ec4aa227028b887ad277b1f97439aad08fb0dbd558ab7d69867fa77aaad1e87"
+    },
+    {
+      "assetId": "hearthfold-log-home-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Log_Door_2m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-door-wall.ttasset",
+      "bytes": 562188,
+      "sourceSha256": "35a083d86eb1ddbf61c7df96d3d84caf348934a30bd5d1433e41ce565d806985",
+      "sha256": "9f59dc24b033382eaaee04e1ba914ab40bd92ec075cf85ed96d0eb1f037225c8"
+    },
+    {
+      "assetId": "hearthfold-log-home-window-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Log_Window_2m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-window-wall.ttasset",
+      "bytes": 562140,
+      "sourceSha256": "5cdcf6b05c01622511c03b939a02fa9c58d8be19d49acad4c4658aa09d561542",
+      "sha256": "8a2e50f163b38e95ea365c9fd2d102f1ea9422b6ef314bed932e415999e63448"
+    },
+    {
+      "assetId": "hearthfold-log-home-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Log_Corner_Notched_01.glb",
+      "path": "assets/protected/hearthfold-log-home-corner.ttasset",
+      "bytes": 534836,
+      "sourceSha256": "ad217026a7dfb07dece75852095be9e5629a619a27a4ace0d004fe8326491ef1",
+      "sha256": "3d8c42b8493db04ee5b8d5b269466e8b7952fe12f4bf30e09952c38946d5b880"
+    },
+    {
+      "assetId": "hearthfold-log-home-gable",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Log_Gable_4m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-gable.ttasset",
+      "bytes": 550808,
+      "sourceSha256": "e956d988afcd947b12c8c95e360a110fba92208f7f88149d7318b28185878495",
+      "sha256": "3ba2282ab8125a8e58af0a46c06cf9ddcc3e21708ffbd3ada16911441e3af617"
+    },
+    {
+      "assetId": "hearthfold-log-home-slate-eave",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Slope_Eave_2m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-slate-eave.ttasset",
+      "bytes": 553336,
+      "sourceSha256": "80ac383d3fece8a9e046e798d4d2f7f9228721e21bc922de1d0c955c7a897f9e",
+      "sha256": "972a703f4a1c203579b8357b1d3faf9ee25259af50df1ec1ecaeb7ead90a12c9"
+    },
+    {
+      "assetId": "hearthfold-log-home-slate-ridge",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Ridge_2m_01.glb",
+      "path": "assets/protected/hearthfold-log-home-slate-ridge.ttasset",
+      "bytes": 532500,
+      "sourceSha256": "86785490842e04f5dfa75718309ca78b545bf0cb4b0a55d47cb5154696746ea3",
+      "sha256": "4b254925ac88d9387c9cd3a82faaccd7c23aa2756d4549fdb18d3468080f2241"
+    },
+    {
+      "assetId": "hearthfold-log-home-slate-verge",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Verge_Eave_01.glb",
+      "path": "assets/protected/hearthfold-log-home-slate-verge.ttasset",
+      "bytes": 535924,
+      "sourceSha256": "7d4290587699356dee3d3457f17abf6b3731c33ffc7e68afbef92f3813621ccd",
+      "sha256": "164fb4959ff6620c8edd2e77256607ff7b247444d9176dbac03955e28c6a77a4"
+    },
+    {
+      "assetId": "hearthfold-village-shop-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Plaster_Door_2m_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-door-wall.ttasset",
+      "bytes": 557244,
+      "sourceSha256": "7479f8ff3b0f7a415faee7d516326a6ff653b289251570bf17197269a8152926",
+      "sha256": "b328aa35264763ff7c925205e2d111bc183c010611269714db86fb8972b4105d"
+    },
+    {
+      "assetId": "hearthfold-village-shop-window-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Plaster_Window_2m_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-window-wall.ttasset",
+      "bytes": 549736,
+      "sourceSha256": "54782698abdad0d83e25e440dad3aec962697e39b2aa7bc83ef6e71f41e22251",
+      "sha256": "d986398ff24768d11043dda26d36d9cd9a992c4df9a2513dd0923c64fee140eb"
+    },
+    {
+      "assetId": "hearthfold-village-shop-shopfront",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Window_Shopfront_2m_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-shopfront.ttasset",
+      "bytes": 600260,
+      "sourceSha256": "d08959df518103e066cedf5fcfa7272c29b2dc458f36281ccaf0f15d5084d338",
+      "sha256": "7cd27146694396bf692345638c0ef2db696dd768a2aa215a2e6c8095ebc79512"
+    },
+    {
+      "assetId": "hearthfold-village-shop-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Plaster_Corner_Round_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-corner.ttasset",
+      "bytes": 526768,
+      "sourceSha256": "079f56864879c42f32ba47bf6d9e35bcd9fc8dccb255584a072b0104d417d9ef",
+      "sha256": "cfb044a901687f6cf0837129ba1d6b94855d0798ea2c3dfef219a228d3ae157c"
+    },
+    {
+      "assetId": "hearthfold-village-shop-gable",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Plaster_Gable_4m_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-gable.ttasset",
+      "bytes": 547980,
+      "sourceSha256": "431c45dd082b3760e193fd1df83f1dbad87205645fd5e18a2196b418ec0b9d9d",
+      "sha256": "f18b73275e4e741fa0c010e8c60b14fe15a9091e2a96429790d2be844fca374a"
+    },
+    {
+      "assetId": "hearthfold-village-shop-tile-ridge",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Ridge_2m_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-tile-ridge.ttasset",
+      "bytes": 536028,
+      "sourceSha256": "c248e80b0012a29bb52e7e1a25f586a9b52cd9445f43f31e232133708bc25d87",
+      "sha256": "c5c18fcb08c19e0175c716fab24dc7477e96a8ba7136586a64769736dedb6cd0"
+    },
+    {
+      "assetId": "hearthfold-village-shop-tile-verge",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Verge_Eave_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-tile-verge.ttasset",
+      "bytes": 539732,
+      "sourceSha256": "f0105e8e3803c70f227f7bc0d2db7c3820edf3952a5f51449a98ed704e0f59ed",
+      "sha256": "666b56b3a6e88efd209152ce144d4c568554ffbcd5e41ca4a10daa0b0d43e55b"
+    },
+    {
+      "assetId": "hearthfold-log-home-stove",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Stove_Iron_01.glb",
+      "path": "assets/protected/hearthfold-log-home-stove.ttasset",
+      "bytes": 876356,
+      "sourceSha256": "33a558a94e13ab225f47ba3c5d19f8b33b9f3d3014a13a54d64d4bf0c7686f5a",
+      "sha256": "7a6e2407afdc3e68548d60e2197ae2ee390e6da6d2449487fe6a776aa2f8ac36"
+    },
+    {
+      "assetId": "hearthfold-log-home-round-table",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Table_Round_01.glb",
+      "path": "assets/protected/hearthfold-log-home-round-table.ttasset",
+      "bytes": 619000,
+      "sourceSha256": "6a02275eb0e7f56825d0a301860b460b8e7b382b57478b3df47fdd59731e2acd",
+      "sha256": "bf84695331da14c062cf0662e4de466e52783747b024ef603859af064f62cfd5"
+    },
+    {
+      "assetId": "hearthfold-village-shop-counter",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Table_Trestle_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-counter.ttasset",
+      "bytes": 583684,
+      "sourceSha256": "bff938de906a233fde7f1c6612dd7d1b067a47ca9c0389231158737470ef8ad9",
+      "sha256": "38a174861a7cfdeaa9b53ff35a86c686bd81fefa3d1276630add6d1a20b2144e"
+    },
+    {
+      "assetId": "hearthfold-village-shop-shelves",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bookshelf_Jars_02.glb",
+      "path": "assets/protected/hearthfold-village-shop-shelves.ttasset",
+      "bytes": 716952,
+      "sourceSha256": "c5b76701e9cd69c5f3f0a9fdc0f919781cb26132bcea1e82a2bfe87678ff5a50",
+      "sha256": "24f62cb5ac5eb1026d61c68aacd1d85ff7d45e59a76ad60923917f25cd87abd8"
+    },
+    {
+      "assetId": "hearthfold-village-shop-crate",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Crate_Storage_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-crate.ttasset",
+      "bytes": 696204,
+      "sourceSha256": "8cdff57f2ab5bff5c54da2fb63409a92b18c1d4cc7fa25619e26f3702e3f67f3",
+      "sha256": "4f7d95351da7c64e4470b29af2587688e913981b2b25314e6067487b1236ca90"
+    },
+    {
+      "assetId": "hearthfold-village-shop-barrel",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Barrel_Pantry_01.glb",
+      "path": "assets/protected/hearthfold-village-shop-barrel.ttasset",
+      "bytes": 709244,
+      "sourceSha256": "8c2cdde3781a2ffe761bb548863fe84792e4898629762551b536c2695a07b0ba",
+      "sha256": "ecc12cc25a74c74024670f7ecce4eaf96a14bd9d67eea3d715e3128787bd671e"
+    },
+    {
+      "assetId": "hearthfold-townhouse-brick-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Brick_Door_2m_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-brick-door-wall.ttasset",
+      "bytes": 543616,
+      "sourceSha256": "7329d1f521b3a5d75ac2b793286eb89eb5a96b621a54a4ea52680ee7095b00a7",
+      "sha256": "b9bb7fc6b87a6a033d5ab7c729edf90d0a2cae05159c8a7fb09bc173d2d760ce"
+    },
+    {
+      "assetId": "hearthfold-townhouse-brick-window-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Brick_Window_2m_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-brick-window-wall.ttasset",
+      "bytes": 553568,
+      "sourceSha256": "434b08e5b2819c4943e251d2bf1f8dfac586825540eda1a0dcfae93ad80c12eb",
+      "sha256": "2ab357c8b922e26d32b1842f49b628ad4296edd49b5ceaf436abb211ea62cb55"
+    },
+    {
+      "assetId": "hearthfold-townhouse-brick-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Brick_Corner_Quoin_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-brick-corner.ttasset",
+      "bytes": 535208,
+      "sourceSha256": "7bcda7adcd934bb2dfa498a88f48481103c328aea4ae2925e745d2a954c5535f",
+      "sha256": "7e9e4b5a044681df6b02158f41781b3d372e5b28aa9b00a679a07a56a1fcc718"
+    },
+    {
+      "assetId": "hearthfold-townhouse-tile-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Slope_Mid_2m_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-tile-mid.ttasset",
+      "bytes": 535956,
+      "sourceSha256": "0ab93276eda2d655e5608b45bf4963ba29929deae8ccbad7ba2e9ae216982ba8",
+      "sha256": "1f3c12c57c28c2ea5f4db11f60dba0fdd03590b4bb6d53bd5cb8b8aa0f50a3d3"
+    },
+    {
+      "assetId": "hearthfold-townhouse-tile-verge-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Verge_Mid_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-tile-verge-mid.ttasset",
+      "bytes": 527644,
+      "sourceSha256": "aa6fc299dba8c6b855c7c266877735d42ae64aec11604a6aa3b7931e9ca39f38",
+      "sha256": "8af9e5c933371c0d573cb32f7bf9601799784d9d4e644290d15697ad310ee120"
+    },
+    {
+      "assetId": "hearthfold-townhouse-storey-beam",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Trim_StoreyBeam_2m_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-storey-beam.ttasset",
+      "bytes": 527948,
+      "sourceSha256": "86c9e2ecc4f023d5eeb8942daac7501a30fb61e34b6ebe52cc9e2dcf95e1e81d",
+      "sha256": "cfdf539776f359992487fd70325ffc80773f7af8fe8f16dba7b495cff16c556e"
+    },
+    {
+      "assetId": "hearthfold-townhouse-straight-stairs",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Stairs_Interior_Straight_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-straight-stairs.ttasset",
+      "bytes": 813168,
+      "sourceSha256": "3e272e0fda46c94a918396f1c824502851d787aa1f1062dc1968a95b4d99a999",
+      "sha256": "8614351201645e21cb64744c0dc572865813b1ec17e03a717f654a8caac07297"
+    },
+    {
+      "assetId": "hearthfold-townhouse-double-bed",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bed_Double_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-double-bed.ttasset",
+      "bytes": 783204,
+      "sourceSha256": "70c62e1cd520a9c86e7f124f8f1cb2db395091bd791edca087aaaccabd74d4cd",
+      "sha256": "503b58f78bcd81a3de0af8730976be2b9d70cc502c7ad5540659b87292d9b6b1"
+    },
+    {
+      "assetId": "hearthfold-townhouse-writing-desk",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Desk_Writing_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-writing-desk.ttasset",
+      "bytes": 713020,
+      "sourceSha256": "5347e321d0d9f2d9845740190cf6bab529c4bfec089b949736f7b02393eccebd",
+      "sha256": "11931b77f059a7ea930f58272f53b340f32c628c94fa3273dd6e32b5dec0063d"
+    },
+    {
+      "assetId": "hearthfold-townhouse-wardrobe",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Wardrobe_Carved_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-wardrobe.ttasset",
+      "bytes": 726324,
+      "sourceSha256": "3de9811ccfa386b1a1f0a0415654d460242460937cdfdff765c11b1cf91fc496",
+      "sha256": "43b6df2529426774d3725cbf642f067d9f6f721c1d7b84753ffaa2b37b7e5c09"
+    },
+    {
+      "assetId": "hearthfold-townhouse-settle",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bench_Settle_01.glb",
+      "path": "assets/protected/hearthfold-townhouse-settle.ttasset",
+      "bytes": 674828,
+      "sourceSha256": "29213e4a10b3b5526c71685ff2cbfbe2468ff38d34385552f43036f1faa7eb11",
+      "sha256": "dfddfb7c52dcfa8df071402197f5d7400716c476eaae468532a8727195859ce1"
+    },
+    {
+      "assetId": "hearthfold-smithy-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Building_Blacksmith_01.glb",
+      "path": "assets/protected/hearthfold-smithy-source.ttasset",
+      "bytes": 1146368,
+      "sourceSha256": "e2be08235bda8221bb8272a62f51b9416dc44c639f0467428b39165bd88702ed",
+      "sha256": "48931283259074a4fa0c6d87353326826b141b487118c88a8dd7d525256f61bb"
+    },
+    {
+      "assetId": "hearthfold-smithy-quench-trough",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_QuenchTrough_Stone_01.glb",
+      "path": "assets/protected/hearthfold-smithy-quench-trough.ttasset",
+      "bytes": 656692,
+      "sourceSha256": "70204a90bc69a13d0ceb1082261cad6157fdf663ce8841ecf471be16ad67f3e5",
+      "sha256": "d56128f7acd1057448b9b214ffc34914075f2b6a11e18aa2dc9ee587c9d0dd92"
+    },
+    {
+      "assetId": "hearthfold-carpenter-barn-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_DoorBarn_4m_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-barn-wall.ttasset",
+      "bytes": 539560,
+      "sourceSha256": "bf7dfc83e0e6028b113d59b07e4694285dfb2e32692c6218cc47ce9f0d6b5e7a",
+      "sha256": "6e470bd41fae1cf9ca42840187e6aeeb41cc41d69d8d4c75709d64e3f0292d6c"
+    },
+    {
+      "assetId": "hearthfold-carpenter-timber-gable",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_Gable_4m_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-timber-gable.ttasset",
+      "bytes": 532684,
+      "sourceSha256": "23c28bbd6562e00453b4f5ee71580cf4b1be4123392be5c0b62b78556ad7d560",
+      "sha256": "670f8a2cff631849eee2e439c1f01b112aca83dc120a478d3217d7041e475b08"
+    },
+    {
+      "assetId": "hearthfold-cooper-slate-hip",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Hip_Corner_01.glb",
+      "path": "assets/protected/hearthfold-cooper-slate-hip.ttasset",
+      "bytes": 578832,
+      "sourceSha256": "0a1984d5453d4cf97bda8bbbfe183a8018cab7a34c49190a43e17b9e20d1619c",
+      "sha256": "be6d640a8ad914bba18ee0b3e8b3af38b684107ba66ae300a4fea44fe7ac9072"
+    },
+    {
+      "assetId": "hearthfold-bakery-oven",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_BakeOven_Dome_01.glb",
+      "path": "assets/protected/hearthfold-bakery-oven.ttasset",
+      "bytes": 729524,
+      "sourceSha256": "65599e9b6d4770566fc2bcd0bc42130f0e444f17dc8ee3ba0718e5e77bb1e0ee",
+      "sha256": "fa40c8acc3758f5ea5813ad92a95a55a3b327583c374bc6ea28ba9c3dedceda8"
+    },
+    {
+      "assetId": "hearthfold-carpenter-workbench",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Workbench_Carpentry_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-workbench.ttasset",
+      "bytes": 667020,
+      "sourceSha256": "7b6eb8a3db29495c8fdb35ad22780b004c85f416d063867cbd24ac0b91f05439",
+      "sha256": "edd5ee2682cf4fb855e3390fbdae6a9dc5252e23d1df4339eaf4516d3fb5bb36"
+    },
+    {
+      "assetId": "hearthfold-carpenter-lumber-stack",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_LumberStack_Seasoning_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-lumber-stack.ttasset",
+      "bytes": 722404,
+      "sourceSha256": "09abcbf2b1b79a8f37d05953f9225a0cc533b15a18b75a64893808cbec797d1e",
+      "sha256": "4f0657f0b2c52d17806f071a0e945327bf51de3e2bed30eca1ef46e710638f9d"
+    },
+    {
+      "assetId": "hearthfold-carpenter-sawhorse",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Sawhorse_Log_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-sawhorse.ttasset",
+      "bytes": 590544,
+      "sourceSha256": "9d884009111d156a1a8f4d9f004209aeca6a595dde4efefb594980605f78ad4e",
+      "sha256": "4a1b556e4566e0f3e0217ad9f5dcb07c034ec7d0ebc96857ce7b700a656c9c67"
+    },
+    {
+      "assetId": "hearthfold-carpenter-tool-rack",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_ToolRack_Wall_Carpentry_01.glb",
+      "path": "assets/protected/hearthfold-carpenter-tool-rack.ttasset",
+      "bytes": 676356,
+      "sourceSha256": "44c687d3755020e75e533f51b0c8146408d0a04bbe1ae8643940439ccea65494",
+      "sha256": "acfa7c894cabdebca67da69f8b129f835357cddf905331eefc7a0aafff940498"
+    },
+    {
+      "assetId": "hearthfold-cooper-bench",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Cooper_Bench_Barrel_01.glb",
+      "path": "assets/protected/hearthfold-cooper-bench.ttasset",
+      "bytes": 666224,
+      "sourceSha256": "b2290d1678b652920c40c2edf4adc04ac2090f53680b8a51d0978262b49fb448",
+      "sha256": "5342ea668311e6e9a138f304dde1e12033957a8a97a1e75e1182dfa4fd8f941c"
+    },
+    {
+      "assetId": "hearthfold-cooper-shaving-horse",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_ShavingHorse_01.glb",
+      "path": "assets/protected/hearthfold-cooper-shaving-horse.ttasset",
+      "bytes": 637776,
+      "sourceSha256": "16e267f09a31720d6e2965de6ee31dce5ecacfa65564c87020e12ebc073b6ebd",
+      "sha256": "6cea8dd66cbae1524119741f03bf9810bcf30f4ef4bd944eb1c3bc5a9995375a"
+    },
+    {
+      "assetId": "hearthfold-bakery-sign",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Sign_Hanging_Loaf_01.glb",
+      "path": "assets/protected/hearthfold-bakery-sign.ttasset",
+      "bytes": 726112,
+      "sourceSha256": "0d5bacbe606bfabf5fcbee6121782963f6d8ee0303ff135279b6de3a2dc6cca0",
+      "sha256": "134a11a7e1d7b0390b92c545c94cea22c64615d072e85d2585fd82e5950002ae"
+    },
+    {
+      "assetId": "hearthfold-bakery-bread",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Bread_Pile_01.glb",
+      "path": "assets/protected/hearthfold-bakery-bread.ttasset",
+      "bytes": 716568,
+      "sourceSha256": "ae9cbdf17d5c12ff0684b4425e84abf91bc73338ecf4f7a263a97a8ac7e9a42a",
+      "sha256": "e9259843b1059dcf5555657d8df6f2a5a5af499c38502c55c7814712a7d5eb55"
+    },
+    {
+      "assetId": "hearthfold-bakery-grain",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Grain_Sack_Open_01.glb",
+      "path": "assets/protected/hearthfold-bakery-grain.ttasset",
+      "bytes": 614944,
+      "sourceSha256": "5a3dc4bf817dfc3b443189d10a0bfe680e55ab2ce8a9f8b7216f29f1b5982f08",
+      "sha256": "e4277f6be75a8d3ff3fcf68313cb0e95e16e88a4c8f218bcaa1cc9ed40152cdf"
+    },
+    {
+      "assetId": "hearthfold-cooper-barrels",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Barrel_Stack_Three_01.glb",
+      "path": "assets/protected/hearthfold-cooper-barrels.ttasset",
+      "bytes": 820484,
+      "sourceSha256": "9c0425bb07cf4b40fbf3d315ec14a328d643f889de5831f3762af612f450acde",
+      "sha256": "45e18f1f1c251708e00d9fe1bd4cb4f9dc62140baafdb72fca7412dc81539e35"
+    },
+    {
+      "assetId": "hearthfold-weaver-slate-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Slope_Mid_2m_01.glb",
+      "path": "assets/protected/hearthfold-weaver-slate-mid.ttasset",
+      "bytes": 535960,
+      "sourceSha256": "816ae682550683804d58031bca18db06707012096c6d07a939f63853abef4a8c",
+      "sha256": "589f7ba4696fc9ac6ff64761261529088dc22afab8e3945324fd695d6c12e305"
+    },
+    {
+      "assetId": "hearthfold-weaver-slate-verge-mid",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Slate_Verge_Mid_01.glb",
+      "path": "assets/protected/hearthfold-weaver-slate-verge-mid.ttasset",
+      "bytes": 527392,
+      "sourceSha256": "c8deb0a860883b7967eebb5c8d113f424b81929baff8f62a20039efdb0b6ea5b",
+      "sha256": "c2be047b52f5370850accb3382b12d8c210d27ef86ba18d8bfd88b4a8f44dd71"
+    },
+    {
+      "assetId": "hearthfold-tailor-tile-hip",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Hip_Corner_01.glb",
+      "path": "assets/protected/hearthfold-tailor-tile-hip.ttasset",
+      "bytes": 579576,
+      "sourceSha256": "a77a28cdd5eba90647788ce475467e61567f401ced88e4852d2a6d2ad4fe60e5",
+      "sha256": "e7f527e54cec33a58829390095ec56283bb02c76fc8815da59e0427ed80e775b"
+    },
+    {
+      "assetId": "hearthfold-herbalist-stone-gable",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_Gable_4m_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-stone-gable.ttasset",
+      "bytes": 537240,
+      "sourceSha256": "286e534bcaea4a35ff0c20bbbc06519a68201e25c865534fcb18b09fed6bd21d",
+      "sha256": "040e1012d8c7d84094f03352a1d394249cfaa9d8b783c0b5ffcc8f81f02b5722"
+    },
+    {
+      "assetId": "hearthfold-herbalist-stone-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_Door_2m_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-stone-door-wall.ttasset",
+      "bytes": 542056,
+      "sourceSha256": "43381ae5b603e303ba364ec32f8bc0348317d2b76fcd63f5b96d0415215d6f20",
+      "sha256": "b6299a4e3ce025f6902912ae685e3e91eab4f0b1aa7ddb95bd2c12a808428881"
+    },
+    {
+      "assetId": "hearthfold-herbalist-stone-window-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_Window_2m_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-stone-window-wall.ttasset",
+      "bytes": 550600,
+      "sourceSha256": "f5215b0135e0b5d7e7816c2c39308f8bb57e2cac9040acab7bf39902bcb0e0c2",
+      "sha256": "bca9b585ae804f08e0056995319c4cec0e88e3a3d1e481d9de5f73beb6fbba67"
+    },
+    {
+      "assetId": "hearthfold-herbalist-stone-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_Corner_Quoin_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-stone-corner.ttasset",
+      "bytes": 536284,
+      "sourceSha256": "a57fb05d7e6706ccc72bf1989f4d1cf670486695450d9a70c4409f00a16c1f9c",
+      "sha256": "386f8f7dee7e248288bd4e624d0655c1ae783b35d5011acaa9d4f61be15a2b09"
+    },
+    {
+      "assetId": "hearthfold-weaver-loom",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Loom_Floor_01.glb",
+      "path": "assets/protected/hearthfold-weaver-loom.ttasset",
+      "bytes": 858772,
+      "sourceSha256": "a47e6718dee61f732cd95536992988ec54ffe7a71c49610a4325ab423b87ac43",
+      "sha256": "dedc37b1f5df69aaa482b02381c73625a30a56760bbe5e4bc71a76dfd702bed9"
+    },
+    {
+      "assetId": "hearthfold-weaver-spinning-wheel",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_SpinningWheel_Saxony_01.glb",
+      "path": "assets/protected/hearthfold-weaver-spinning-wheel.ttasset",
+      "bytes": 734644,
+      "sourceSha256": "c4c1bcccda515cd1960d11e4c10602aa61d12ac65e9bf10d452c2d829c360bcb",
+      "sha256": "2cc09c7dcc48ebc8badd3aaf50dff84864d0c202a9847bb9cd298d7c4eb7c960"
+    },
+    {
+      "assetId": "hearthfold-tailor-table",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Tailor_Table_01.glb",
+      "path": "assets/protected/hearthfold-tailor-table.ttasset",
+      "bytes": 711912,
+      "sourceSha256": "48c2e6bbb322f131bc21d302475e5ae0ba99d2f347a28bf02dda27ef0a33ed23",
+      "sha256": "cdcd41dfb9405bc58d52655e2badb64e8375625d211008afd9ee8e7c5deeefe5"
+    },
+    {
+      "assetId": "hearthfold-herbalist-drying-rack",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Herb_DryingRack_Hanging_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-drying-rack.ttasset",
+      "bytes": 684936,
+      "sourceSha256": "9181d0e265a410f410753b12bb33d59249444755671c26888557016ea374fca0",
+      "sha256": "f714622cfa62dc4b4d0aa7a96b0d02fffd8337fe7f520af1c1dfa188fad45ead"
+    },
+    {
+      "assetId": "hearthfold-herbalist-distiller",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Alembic_Distiller_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-distiller.ttasset",
+      "bytes": 673300,
+      "sourceSha256": "11b9a901fe86d342c6a79589f73a7ef6c55e56dda5a248fd608fea9fd99030f1",
+      "sha256": "4b68178e59ffc2a0bcac1c585871ee008f3c90e126d7ed58e8f0a50d661766ce"
+    },
+    {
+      "assetId": "hearthfold-tailor-cloth-crate",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_ClothBolts_Crate_01.glb",
+      "path": "assets/protected/hearthfold-tailor-cloth-crate.ttasset",
+      "bytes": 758692,
+      "sourceSha256": "cf2ac010802fc83a0cb23d46957f0de8d969b1029cdf99645d2a8a231d4be063",
+      "sha256": "a8b0d630c71c5b6270116d9ddd976d2543fdeae7bc7c5ceb6b9de76268e4b40b"
+    },
+    {
+      "assetId": "hearthfold-herbalist-sign",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Sign_Hanging_Bottle_03.glb",
+      "path": "assets/protected/hearthfold-herbalist-sign.ttasset",
+      "bytes": 681692,
+      "sourceSha256": "bcfbe55e2542ae5ce59b6f54feb44f4bbac1f7838bd8769184ac0f8c6ed20b67",
+      "sha256": "bbb2e0083702ad21996ce1e26e9b5c7793806f214c3f122919e005db8619c047"
+    },
+    {
+      "assetId": "hearthfold-weaver-yarn-basket",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Basket_Yarn_Knitting_01.glb",
+      "path": "assets/protected/hearthfold-weaver-yarn-basket.ttasset",
+      "bytes": 734576,
+      "sourceSha256": "f0303a828c023c24655ea2e34cfbe234e86fcdc1f18bdf8b09d0e4396bed1159",
+      "sha256": "95262c9eaf843413031383a9986aff78fabe999a9cf058999d671ff4f9dc5264"
+    },
+    {
+      "assetId": "hearthfold-weaver-clothesline",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Clothesline_Posts_01.glb",
+      "path": "assets/protected/hearthfold-weaver-clothesline.ttasset",
+      "bytes": 867328,
+      "sourceSha256": "e9493076f82cc1f17dfbf3b2dc9084d1f6503b65b4ac557193488c37e3c7465e",
+      "sha256": "b19c781ccbec7ad78401e5291a5de4d2d2f9510aa40a8e873bde4b5c7a00bb20"
+    },
+    {
+      "assetId": "hearthfold-herbalist-lavender",
+      "sourcePack": "hearthfold-nature-environment",
+      "source": "HF_Nat_Flower_Lavender_01.glb",
+      "path": "assets/protected/hearthfold-herbalist-lavender.ttasset",
+      "bytes": 658956,
+      "sourceSha256": "5d7f645aa6a4bad8bdcd8043427381164f856327402fdac666b57c8af8560c43",
+      "sha256": "b42366d9dc4d0d30580e41a785726f8a831055b305cb6db1bc25ca4b6dc96996"
+    },
+    {
+      "assetId": "hearthfold-inn-jetty-beam",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Jetty_Beam_2m_01.glb",
+      "path": "assets/protected/hearthfold-inn-jetty-beam.ttasset",
+      "bytes": 547100,
+      "sourceSha256": "1bffbb1011b253a66166da44f4cf79a605aee69882bd6e6aad0ab36594fd7ed6",
+      "sha256": "6ee59a93b71e136daabf828f86c078848c20ae9c795afc74cdaf8099ce167cba"
+    },
+    {
+      "assetId": "hearthfold-inn-jetty-corner",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Jetty_Corner_01.glb",
+      "path": "assets/protected/hearthfold-inn-jetty-corner.ttasset",
+      "bytes": 529784,
+      "sourceSha256": "3283d881fac25a0e9cbc7f0f1e3ca0b175c15aed5e77f05c148bb06812ac8c5d",
+      "sha256": "1af6d3d00c7857e0dd1e289695e276f7e3882a8a81829f399775b815f75dd530"
+    },
+    {
+      "assetId": "hearthfold-tavern-tile-valley",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Roof_Tile_Valley_Corner_01.glb",
+      "path": "assets/protected/hearthfold-tavern-tile-valley.ttasset",
+      "bytes": 612492,
+      "sourceSha256": "bdd7213f493d9576061342eaa4c5af799e1a70deb01e659bf732c1fd4189ae81",
+      "sha256": "6155b261b2ce220160575fe0b4a8acd36474f447a463ed5a0338ba20d4286c2d"
+    },
+    {
+      "assetId": "hearthfold-healer-glass-cabinet",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Cabinet_Glass_01.glb",
+      "path": "assets/protected/hearthfold-healer-glass-cabinet.ttasset",
+      "bytes": 858364,
+      "sourceSha256": "1ad7710ffde5104357ff7b24f28d8cccc3f1b7190b39fd25f7aeea81d3a653d6",
+      "sha256": "2db09f89005692cf1199d08cc142c7451962e243990258eb1521f144f143ddf4"
+    },
+    {
+      "assetId": "hearthfold-healer-stone-basin",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Sink_Stone_01.glb",
+      "path": "assets/protected/hearthfold-healer-stone-basin.ttasset",
+      "bytes": 716980,
+      "sourceSha256": "60c826cb4db0b472be0538ffa395e3ff820bddf8e9af74befa909268329d4519",
+      "sha256": "f15f45a1d4d934115eac7c97d7790e619d943e31b71544c05e01f640decd7e84"
+    },
+    {
+      "assetId": "hearthfold-tavern-bar-stool",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Stool_Bar_01.glb",
+      "path": "assets/protected/hearthfold-tavern-bar-stool.ttasset",
+      "bytes": 587984,
+      "sourceSha256": "439ccb26b8b62e5c6b56a8ce8e51a3200071fcbe1aeff57a545898effbf7b3ca",
+      "sha256": "9e132f13bb5b597233dd2e3a2eb97f6a482994cf264151f34c5b42ae3a4e871c"
+    },
+    {
+      "assetId": "hearthfold-tavern-mugs",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Mugs_Set_01.glb",
+      "path": "assets/protected/hearthfold-tavern-mugs.ttasset",
+      "bytes": 642492,
+      "sourceSha256": "cb4380e7f6849164d106ee13ba22b86d0091bea5b86632a51130a2ae59a472b4",
+      "sha256": "1e5d51a145a2167434ba275e4b43bdca584ca6c2b2581d70920a3d0fb9c9c198"
+    },
+    {
+      "assetId": "hearthfold-tavern-chandelier",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Chandelier_Wood_Wheel_01.glb",
+      "path": "assets/protected/hearthfold-tavern-chandelier.ttasset",
+      "bytes": 914664,
+      "sourceSha256": "f12e257407d83894741473d3c5a2e41aba98be11ae5041636d7ea6f2e1999e3e",
+      "sha256": "3022f2d0144d028577fbecc888e06986236c555971867fc206feb9abca5dec44"
+    },
+    {
+      "assetId": "hearthfold-barn-stud-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_CloseStud_2m_01.glb",
+      "path": "assets/protected/hearthfold-barn-stud-wall.ttasset",
+      "bytes": 530756,
+      "sourceSha256": "a5d02a59a0e45250c926c5a97528fb0a61ada026ed62d0c36e7cac4b3f6b4930",
+      "sha256": "ba22a854ffebd1bfc9f8d9e22761be64e53e2b3c1af3ef4f81dc3293c2149713"
+    },
+    {
+      "assetId": "hearthfold-barn-hay-bale",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Haystack_Bale_02.glb",
+      "path": "assets/protected/hearthfold-barn-hay-bale.ttasset",
+      "bytes": 643640,
+      "sourceSha256": "4f5df0bc611136b072b3bbad2de64a83e80fd878b8ccb595dce9be9da42555de",
+      "sha256": "eae99dd6133a51e028ba32b6bf3b60a94e5704b75c72efa0da6752396d3d4a5a"
+    },
+    {
+      "assetId": "hearthfold-barn-straw-crate",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Crate_Straw_02.glb",
+      "path": "assets/protected/hearthfold-barn-straw-crate.ttasset",
+      "bytes": 623468,
+      "sourceSha256": "f5ea96d0094f236fc476e84d2b84b088db5dd53b03619b648d7c35156e15ce91",
+      "sha256": "204220174b9dc46c42673c694217e285c04d53589ecf5338d0c8d4a03c1d60df"
+    },
+    {
+      "assetId": "hearthfold-barn-wheat-sheaf",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_WheatBundle_Sheaf_01.glb",
+      "path": "assets/protected/hearthfold-barn-wheat-sheaf.ttasset",
+      "bytes": 728412,
+      "sourceSha256": "1887e5df11226e359cebc6b7b872f548e13d58cb273e873478a3d34e849fa276",
+      "sha256": "c5365c4edeaf607754b65e0db66b0cde12e6cc1bcd84e25956a7bb0363ef560f"
+    },
+    {
+      "assetId": "hearthfold-merchant-apples",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Crate_Apples_01.glb",
+      "path": "assets/protected/hearthfold-merchant-apples.ttasset",
+      "bytes": 852128,
+      "sourceSha256": "2083ef0d22180e42c0b783a650c49bf0da876191ae421a6c35f529a34c53b934",
+      "sha256": "a2f8c75b71716a4df09edd245c12cc27885b0cc29ce41b115e1195ae1ce343e4"
+    },
+    {
+      "assetId": "hearthfold-merchant-scales",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_ScaleBalance_Brass_01.glb",
+      "path": "assets/protected/hearthfold-merchant-scales.ttasset",
+      "bytes": 742240,
+      "sourceSha256": "fcbcbcf8a43e2a0366f742f437ee960501187558e9894fe1fd6f454547229b00",
+      "sha256": "5e19df224f05eacef3233a318a721acd0065659aee7d800bbc63d30971f9ce3c"
+    },
+    {
+      "assetId": "hearthfold-chapel-wall",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Wall_Plain_01.glb",
+      "path": "assets/protected/hearthfold-chapel-wall.ttasset",
+      "bytes": 614056,
+      "sourceSha256": "26368dc2329f24a9ec2d2cbc3722fe6b4bd2280487f98a370a33f4fd6cbebb6c",
+      "sha256": "de3a3b8e0cf4dc457700a9624e7c06fa1684fc745670092cf63a01cc06a9abbd"
+    },
+    {
+      "assetId": "hearthfold-chapel-door-frame",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Wall_Door_01.glb",
+      "path": "assets/protected/hearthfold-chapel-door-frame.ttasset",
+      "bytes": 726352,
+      "sourceSha256": "7eb5dd4c06dbdf85ca2832800618c85afd91c107c67df23f69bc842efb65c3e5",
+      "sha256": "0d1205a83b2ded8f6fbecb0962233cfc3fbd04e084e8edfc8dffc08ce0cf950e",
+      "derivedSha256": "88bc1ee4ac8a7403f30c778d35048986a8a2a00ac0e0dec23d0cf17bb6f054f3",
+      "sourceVariant": "Animated/GLB",
+      "derivation": "Removed door-leaf nodes and animation; procedural door supplies state."
+    },
+    {
+      "assetId": "hearthfold-chapel-window-wall",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Wall_Window_01.glb",
+      "path": "assets/protected/hearthfold-chapel-window-wall.ttasset",
+      "bytes": 676920,
+      "sourceSha256": "f69853e1a9e9a00c4a4978c8bf6ea493f28b348394c412dcd9945a9a9c8b0bfb",
+      "sha256": "46f10536f6af21015f92778228244d695f8e6b443c033214ce818a2057381b77"
+    },
+    {
+      "assetId": "hearthfold-chapel-buttress",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Corner_Buttress_01.glb",
+      "path": "assets/protected/hearthfold-chapel-buttress.ttasset",
+      "bytes": 575628,
+      "sourceSha256": "56fa0129dbb5f6e95c150549b8faada71bd2ee186410d42bd1bbda8c68c01e30",
+      "sha256": "069d5434c02363c25c06829ffe3a742db9f35096ba8c12c54df5ab1c1cdb1afa"
+    },
+    {
+      "assetId": "hearthfold-chapel-rose-gable",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Gable_Rose_01.glb",
+      "path": "assets/protected/hearthfold-chapel-rose-gable.ttasset",
+      "bytes": 757484,
+      "sourceSha256": "7cd384def9da7b423a1687b5a2465e96c4a1096728566bc29c00cbc84d20fae2",
+      "sha256": "a00ff3436404ab73926b9fbfb2a458aa412030afab9e718a82bf0c7e1e2e456a"
+    },
+    {
+      "assetId": "hearthfold-chapel-slate-roof",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Roof_Slate_01.glb",
+      "path": "assets/protected/hearthfold-chapel-slate-roof.ttasset",
+      "bytes": 663676,
+      "sourceSha256": "c526c0099e0f04db5181bc3111b951cea982009913561b7d30c640f0a248cd09",
+      "sha256": "99106f48495af36b718d35aa4969161e9b0cf20174e1dc9b1ce61780aa8b9f7e"
+    },
+    {
+      "assetId": "hearthfold-chapel-nave-floor",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Floor_Nave_01.glb",
+      "path": "assets/protected/hearthfold-chapel-nave-floor.ttasset",
+      "bytes": 542208,
+      "sourceSha256": "ef4f3e06908473db4220c139945a720880a3210caacc082d4506049d4765015e",
+      "sha256": "ec4793a9006ab487eaf93c20ead556ddc9ef69e9dfeaeace727cc10051959722"
+    },
+    {
+      "assetId": "hearthfold-chapel-entrance-steps",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Steps_Entrance_01.glb",
+      "path": "assets/protected/hearthfold-chapel-entrance-steps.ttasset",
+      "bytes": 616068,
+      "sourceSha256": "401add342abf5c7418708b43832aa096834c8023d0138e536e06244ac54ed48d",
+      "sha256": "3fb230c51f2870b9e0f0dc4fb651d895d40e2a080473214e1c81cd34e04c8be2"
+    },
+    {
+      "assetId": "hearthfold-chapel-altar",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Altar_Holy_01.glb",
+      "path": "assets/protected/hearthfold-chapel-altar.ttasset",
+      "bytes": 709252,
+      "sourceSha256": "865e862c5ab45539af3abdd45e7f30be332bfd26e9180e783a1975ab1a848bae",
+      "sha256": "2ee51a80eefd15c8f42cbc5548ff492f70e458f31acdfafc8aca7168f731c8c8"
+    },
+    {
+      "assetId": "hearthfold-chapel-pew",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Pew_Short_01.glb",
+      "path": "assets/protected/hearthfold-chapel-pew.ttasset",
+      "bytes": 621348,
+      "sourceSha256": "244711e4ef6819a5213b28b5d706c252ee809f94226d8a0f837f87dca8143254",
+      "sha256": "834b841a196a506f1016b739e59a72058aee30d0e3bd0365fa40e95e5cc0e961"
+    },
+    {
+      "assetId": "hearthfold-chapel-votive-rack",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Candle_Rack_Votive_01.glb",
+      "path": "assets/protected/hearthfold-chapel-votive-rack.ttasset",
+      "bytes": 683560,
+      "sourceSha256": "5eca1018e43e0f405214b87ae14fd7257507b3fb09fb0c23585822f71fc33058",
+      "sha256": "87619419175e15179e3262d55b8a53ba7dd91a32b9d5650edb1dbc1b82b383c4"
+    },
+    {
+      "assetId": "hearthfold-inn-bunk-bed",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bed_Bunk_01.glb",
+      "path": "assets/protected/hearthfold-inn-bunk-bed.ttasset",
+      "bytes": 786224,
+      "sourceSha256": "0aba6ab2c6ff8d159b70d60202bcef72235eb1269b34acbf46df2e5ab8bb6e17",
+      "sha256": "20de9b8afede8dd10c22605ea7f9b139ed08b3b1ecb3f5b664c44b48c5427ea5"
+    },
+    {
+      "assetId": "hearthfold-inn-nightstand",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Nightstand_Drawer_01.glb",
+      "path": "assets/protected/hearthfold-inn-nightstand.ttasset",
+      "bytes": 602384,
+      "sourceSha256": "a4e6d388c7a8ac634f524cf0c7da52b713a5e6c32c2a5829327f772007096878",
+      "sha256": "4f60ff1777492e3fb4469f68c9081f345a70f0ab8318b9736ce75453e4b602bb"
+    },
+    {
+      "assetId": "hearthfold-inn-blanket-chest",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Chest_Blanket_01.glb",
+      "path": "assets/protected/hearthfold-inn-blanket-chest.ttasset",
+      "bytes": 705684,
+      "sourceSha256": "2bdcb1b3c3f25a3df22715b38851833f0a2cb9504d87e503fbd0850aafcf767a",
+      "sha256": "31d2aae6c2c184070c7fbcd73a581614956beee9ebe3b98fab3b1fa15a116134"
+    },
+    {
+      "assetId": "hearthfold-inn-padded-chair",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Chair_Padded_01.glb",
+      "path": "assets/protected/hearthfold-inn-padded-chair.ttasset",
+      "bytes": 700156,
+      "sourceSha256": "6dfc8b20368ede2b9949b75eac0f87848613cfd807ee4f9a8bdfce2b3808762d",
+      "sha256": "4de16742541cfd11f3d7d4d74a76c59cd74e672cb10923104c5406fde963162b"
+    },
+    {
+      "assetId": "hearthfold-inn-door-frame",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Door_Interior_Plank_01.glb",
+      "path": "assets/protected/hearthfold-inn-door-frame.ttasset",
+      "bytes": 606872,
+      "sourceSha256": "f181abc61d8bfbf059839430c410063ba5d3b1e69ea8c8366dcbcacfe7440a00",
+      "sha256": "87f3f8258c749e3a700bc6297eb1cdce8ef3162322e6221de7410a2f62a10eeb",
+      "derivedSha256": "495bd93aa4c6f4495a49a2745ae65b1f302022f7e5bed262234ad2ae2c48aa7f",
+      "sourceVariant": "Animated/GLB",
+      "derivation": "Detached the door leaf, fitted the frame to the opening, and removed animation; the physical door supplies state."
+    },
+    {
+      "assetId": "hearthfold-tavern-interior-window",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Window_Interior_Sill_01.glb",
+      "path": "assets/protected/hearthfold-tavern-interior-window.ttasset",
+      "bytes": 593740,
+      "sourceSha256": "851c5b7b78e1bb34aa8df78d8e04efef2b3dfc16f7f0c10b17208bea345b5013",
+      "sha256": "4eaa0cbdb754b30725c58152269d008e7a8a4f966df82e927d3b1b7a9da79f0f"
+    },
+    {
+      "assetId": "hearthfold-decor-flour-sack",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Sack_Flour_01.glb",
+      "path": "assets/protected/hearthfold-decor-flour-sack.ttasset",
+      "bytes": 581120,
+      "sourceSha256": "e305bdd9da6e75762c16a9aa177954ceb609e461a0ab6282c582943ed02e0388",
+      "sha256": "aabe93d9fcd48362dbee588a5d51b40501c2fed62400502c63b99799a7522817"
+    },
+    {
+      "assetId": "hearthfold-decor-wall-shelf",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Shelf_Wall_01.glb",
+      "path": "assets/protected/hearthfold-decor-wall-shelf.ttasset",
+      "bytes": 722592,
+      "sourceSha256": "e96f691877c83535b1d2adb4ab6c3d1c85c416d8cc60cd83c98414d408a85b4b",
+      "sha256": "bd083604d808a558e394fdd539fc463f8969948baf5aaa860c3f89c5614c319c"
+    },
+    {
+      "assetId": "hearthfold-decor-jars-shelf",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Jars_Shelf_01.glb",
+      "path": "assets/protected/hearthfold-decor-jars-shelf.ttasset",
+      "bytes": 643228,
+      "sourceSha256": "8a429cd67f6c94cbe1a8b05c823757eb6489536f58a85313dff6dff07feca622",
+      "sha256": "45b49c70ec23197e30bafe543b4d0660b410333eab166cb5bf6fa3bc36592092"
+    },
+    {
+      "assetId": "hearthfold-decor-wine-bottles",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bottles_Wine_01.glb",
+      "path": "assets/protected/hearthfold-decor-wine-bottles.ttasset",
+      "bytes": 603244,
+      "sourceSha256": "1d521d570a92fd48250ac5b776500633deaf8e6ce8ed10421cedf80530e12417",
+      "sha256": "e8a740b4419799d7781f8490b56891648c42ef69f15bbad93885fae3cd5517e0"
+    },
+    {
+      "assetId": "hearthfold-decor-bread-board",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bread_Board_01.glb",
+      "path": "assets/protected/hearthfold-decor-bread-board.ttasset",
+      "bytes": 598320,
+      "sourceSha256": "ad1eb61348fdd1c6dbaffc6d21fb52ef52d267e9f476a320d4749064db11fc67",
+      "sha256": "a83e6286d8f1a172f650214b6ae5a53a278d732bf66968859a90a91064beea28"
+    },
+    {
+      "assetId": "hearthfold-decor-table-candles",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Candle_Set_Table_Trio_01.glb",
+      "path": "assets/protected/hearthfold-decor-table-candles.ttasset",
+      "bytes": 659328,
+      "sourceSha256": "b1965995e04ffce7da6a6f8d7b994c5cb3e6017e0f4e873d63a8ae2b084ac04b",
+      "sha256": "1c327596c07b3c8a4ef48564d72cb1c4205d871a226b88df410398e467bf6225"
+    },
+    {
+      "assetId": "hearthfold-decor-bowls",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bowls_Set_01.glb",
+      "path": "assets/protected/hearthfold-decor-bowls.ttasset",
+      "bytes": 618584,
+      "sourceSha256": "c386a7fd5219d3da4e1f37fb9849bd7099d7246b4031927f587e983b259e72d4",
+      "sha256": "3cef08b2a84c3e4b3519cc1c59ebe30c9aa9714fb5b535440608d50b2dabaae4"
+    },
+    {
+      "assetId": "hearthfold-decor-cottage-sofa",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Sofa_Cottage_01.glb",
+      "path": "assets/protected/hearthfold-decor-cottage-sofa.ttasset",
+      "bytes": 724492,
+      "sourceSha256": "948ad8beffc78a0ff8a62ef74a8878977018e33d9831241096c4f1a20817f46b",
+      "sha256": "8b15dea6f1a26e2c50293d0a9a5703259d7f27b74a5d8f27ec0a35bd746871d1"
+    },
+    {
+      "assetId": "hearthfold-decor-hanging-plant",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Plant_Pot_Hanging_01.glb",
+      "path": "assets/protected/hearthfold-decor-hanging-plant.ttasset",
+      "bytes": 736328,
+      "sourceSha256": "38bb3bcbf92b52ef9e87a959ac6660a6dfdccb0cfe8a17c40b847bc5f8161970",
+      "sha256": "303277e0feb728213b5187b98f06cd418e04476f12516c06058eb312ba31eaa5"
+    },
+    {
+      "assetId": "hearthfold-decor-potion-rack",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_PotionRack_Wood_01.glb",
+      "path": "assets/protected/hearthfold-decor-potion-rack.ttasset",
+      "bytes": 712480,
+      "sourceSha256": "4bb5037ddf050bf80b850e74aa7a59c5e60a88d5eccf9252e787d8c06ac733c8",
+      "sha256": "18accafcd00bf366360bf4986a6843e6b10b5aa2d7f09d63d1e3b32ae2db98b6"
+    },
+    {
+      "assetId": "hearthfold-decor-grape-crate",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Crate_Grapes_01.glb",
+      "path": "assets/protected/hearthfold-decor-grape-crate.ttasset",
+      "bytes": 967252,
+      "sourceSha256": "449166984946c0a7b4287860ec3f1c5183a63f94cd25923d39ba14ab29248446",
+      "sha256": "93cfd05c5215ec1e9524a5ab2c98388ce15d2a59c2f6fa575a3bad5928e7ce66"
+    },
+    {
+      "assetId": "hearthfold-decor-pear-crate",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Crate_Pears_01.glb",
+      "path": "assets/protected/hearthfold-decor-pear-crate.ttasset",
+      "bytes": 900072,
+      "sourceSha256": "efb70528857ff0dbfccb7843e15cc8baf347726f2979f07238811abf7956a4d3",
+      "sha256": "d10e83c01099f74023b47a69739f492a624f62a272ce9117bd27621160fad73a"
+    },
+    {
+      "assetId": "hearthfold-decor-spice-sacks",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Spice_Sacks_01.glb",
+      "path": "assets/protected/hearthfold-decor-spice-sacks.ttasset",
+      "bytes": 663552,
+      "sourceSha256": "f7d24593eb8f6d629dfdaf22b27f929a401fdb5e01f956ca9c1adee265b59e99",
+      "sha256": "1572c197de2d7dd34a3904156c481c660f39b6925d46c915103be5a9f3546936"
+    },
+    {
+      "assetId": "hearthfold-decor-warping-board",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_WarpingBoard_Wall_01.glb",
+      "path": "assets/protected/hearthfold-decor-warping-board.ttasset",
+      "bytes": 659148,
+      "sourceSha256": "33430a33a1469bfae8453ad5ab797b9157161b601072bbd2f5c3f40e46f18daa",
+      "sha256": "afe54031ae0ce60efb28c4e24827a49aa452fb2bebb3f5f27e1daa1fc4dfbf83"
+    },
+    {
+      "assetId": "hearthfold-decor-tailor-shears",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Shears_Tailor_01.glb",
+      "path": "assets/protected/hearthfold-decor-tailor-shears.ttasset",
+      "bytes": 549292,
+      "sourceSha256": "eb008589d3b0f039af62deafa5b54acc375458bbae4838a51173ae01c119b7a7",
+      "sha256": "c07a919bc2d6bcde42318f14052cbdc504ca6a6069559130fb3448f37582a164"
+    },
+    {
+      "assetId": "hearthfold-decor-smith-tool-rack",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_ToolRack_Wall_Smith_01.glb",
+      "path": "assets/protected/hearthfold-decor-smith-tool-rack.ttasset",
+      "bytes": 660720,
+      "sourceSha256": "4e888c130433d8def59f1d9eb4e228d2419353d8d7809dcb3b2391b1fc38c9b6",
+      "sha256": "0122ad425c4763b9bbe9b7868bd270d4d28c6e85760ef07e9188954b403e1a45"
+    },
+    {
+      "assetId": "hearthfold-decor-coal-bin",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_CoalBin_Charcoal_01.glb",
+      "path": "assets/protected/hearthfold-decor-coal-bin.ttasset",
+      "bytes": 599120,
+      "sourceSha256": "bbb9e2cdd7982457f1cabed9a9408c523f7f8d554b28c5574949292abb4563f1",
+      "sha256": "a723a7559b7d6f17ad4a612ad0cc6b50bc85315149adb5e5b6b9e364fc9d938d"
+    },
+    {
+      "assetId": "hearthfold-decor-offering-table",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Offering_Table_01.glb",
+      "path": "assets/protected/hearthfold-decor-offering-table.ttasset",
+      "bytes": 666296,
+      "sourceSha256": "3147ecea283ba30b253e60b0dc1e3c3b3e1ee7ed3f59b961e8219b52b991bc8d",
+      "sha256": "85cb932d8ae76d482e95bb7b87ea14d8962c8a829a414dbd23268a09840ba8a8"
+    }
+  ]
+}

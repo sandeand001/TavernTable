@@ -21,7 +21,13 @@ import {
 } from '../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
-import { cloneHumanoidRig, retargetHumanoidClip, rotateClipHeading } from './HumanoidRig.js';
+import {
+  HUMANOID_HIPS,
+  cloneHumanoidRig,
+  normalizeQuaterniusRig,
+  retargetHumanoidClip,
+  rotateClipHeading,
+} from './HumanoidRig.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
@@ -176,6 +182,9 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
           ...options,
           preserveRootMotion: descriptor.preserveRootMotion === true,
           retarget: descriptor.retarget ?? options.retarget,
+          clipName: descriptor.clipName,
+          format: descriptor.format,
+          rig: descriptor.rig,
         }
       : options;
 
@@ -189,7 +198,7 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
       (await this._loadAnimationClip(descriptor.path, mergedOptions)) ||
       this._cloneClip(fallbackClip);
     if (descriptor.headingOffset !== undefined) {
-      const root = mergedOptions.targetRig?.skeleton.bones.find((bone) => !bone.parent?.isBone);
+      const root = mergedOptions.targetRig?.skeleton.getBoneByName(HUMANOID_HIPS);
       if (!root || !Number.isFinite(descriptor.headingOffset))
         throw new Error('Animation heading correction requires a humanoid root and finite angle');
       rotateClipHeading(clip, root.name, descriptor.headingOffset, await this._getThree());
@@ -204,16 +213,26 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
 
 async function _loadAnimationClip(path, options = {}) {
   if (!path) return null;
-  const cacheKey = this._buildAnimationCacheKey(path, options.targetCacheKey, options.retarget);
+  const cacheKey = this._buildAnimationCacheKey(
+    path,
+    options.targetCacheKey,
+    options.retarget,
+    options.clipName
+  );
   if (this._animationClipCache.has(cacheKey)) {
     const cached = await this._animationClipCache.get(cacheKey);
     return cached.clone();
   }
   const loading = (async () => {
-    const source = await this._loadAnimationSource(path);
+    const source = await this._loadAnimationSource(path, options);
+    const clip = options.clipName
+      ? source.clips.find((candidate) => candidate.name === options.clipName)
+      : this._selectPrimaryClip(source.clips);
+    if (!clip)
+      throw new Error(`Animation clip not found in ${path}: ${options.clipName || 'primary'}`);
     return options.retarget === true
-      ? this._retargetAnimationClip(source.clip, source.rig, options.targetRig)
-      : source.clip;
+      ? this._retargetAnimationClip(clip, source.rig, options.targetRig)
+      : clip;
   })();
   this._animationClipCache.set(cacheKey, loading);
   try {
@@ -226,20 +245,41 @@ async function _loadAnimationClip(path, options = {}) {
   }
 }
 
-async function _loadAnimationSource(path) {
-  const cacheKey = path.toLowerCase();
+async function _loadAnimationSource(path, options = {}) {
+  const cacheKey = `${path.toLowerCase()}::${options.format || 'FBX'}::${options.rig || ''}`;
   if (this._animationSourceCache.has(cacheKey)) {
     return this._animationSourceCache.get(cacheKey);
   }
   const loading = (async () => {
-    const [three, FBXLoaderCtor] = await Promise.all([this._getThree(), this._getFBXLoaderCtor()]);
-    if (!three || !FBXLoaderCtor) throw new Error('FBX animation loading is unavailable');
+    const three = await this._getThree();
+    if (!three) throw new Error('Character animation loading requires Three.js');
     const variants = this._buildPathVariants(path);
+    if (options.format === 'GLB') {
+      const GLTFLoaderCtor = await this._getGLTFLoaderCtor();
+      if (!GLTFLoaderCtor) throw new Error('GLB animation loading is unavailable');
+      let failure;
+      for (const url of variants) {
+        try {
+          const gltf = await new GLTFLoaderCtor().loadAsync(url);
+          const root = gltf.scene || gltf.scenes?.[0];
+          if (!root || !gltf.animations?.length)
+            throw new Error('The animation library has no scene or clips');
+          if (options.rig !== 'quaternius')
+            throw new Error('The GLB animation library has an unsupported rig');
+          normalizeQuaterniusRig(root, { bakeRoot: false, animations: gltf.animations });
+          return { clips: gltf.animations, rig: cloneHumanoidRig(root, three) };
+        } catch (error) {
+          failure = error;
+        }
+      }
+      throw new Error(`Unable to load configured GLB animation: ${path}`, { cause: failure });
+    }
+    const FBXLoaderCtor = await this._getFBXLoaderCtor();
+    if (!FBXLoaderCtor) throw new Error('FBX animation loading is unavailable');
     for (const url of variants) {
       const object = await this._loadFBX(new FBXLoaderCtor(), url);
-      const clip = this._selectPrimaryClip(object?.animations);
-      if (clip) {
-        return { clip, rig: cloneHumanoidRig(object, three) };
+      if (this._selectPrimaryClip(object?.animations)) {
+        return { clips: object.animations, rig: cloneHumanoidRig(object, three) };
       }
     }
     throw new Error(`Unable to load configured FBX animation: ${path}`);
@@ -253,9 +293,9 @@ async function _loadAnimationSource(path) {
   }
 }
 
-function _buildAnimationCacheKey(path, targetKey, retarget) {
+function _buildAnimationCacheKey(path, targetKey, retarget, clipName) {
   const base = path?.toLowerCase?.() || String(path || '');
-  return `${base}::${targetKey || 'source'}::${retarget === true ? 'retarget' : 'reference'}`;
+  return `${base}::${clipName || 'primary'}::${targetKey || 'source'}::${retarget === true ? 'retarget' : 'reference'}`;
 }
 
 // ── Retargeting ───────────────────────────────────────────────────

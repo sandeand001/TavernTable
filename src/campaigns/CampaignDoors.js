@@ -1,7 +1,8 @@
 import { clipCell, createConvexCell } from '../terrain/ConvexGeometry.js';
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
+import { isHearthfoldBuilding } from '../terrain/generation/HearthfoldCottage.js';
 import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
-import { logicalPassageEndpoint } from './CampaignLogicalPassageTravel.js';
+import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
@@ -14,14 +15,7 @@ function logicalDoorSurface(map, end) {
   return {
     scale,
     horizontal: ['north', 'south'].includes(end.side),
-    plane:
-      end.wallFeet ??
-      {
-        north: 0,
-        east: map.grid.cols * 5,
-        south: map.grid.rows * 5,
-        west: 0,
-      }[end.side],
+    plane: logicalPassageWallPlane(map, end),
     floor: entry.y * scale,
   };
 }
@@ -34,11 +28,18 @@ export function doorLeafCells(world, connection, options = {}) {
     world.toMapPosition(map.id, connectionEndpointFeet(world, end))
   );
   const direction = Object.fromEntries(AXES.map((axis) => [axis, ends[1][axis] - ends[0][axis]]));
+  // A stepped entry changes elevation, not the vertical door's wall normal.
+  if (connection.building?.kind === 'entry') direction.y = 0;
   const length = Math.hypot(direction.x, direction.y, direction.z);
   if (length <= EPSILON) throw new Error('The door needs distinct physical entrance positions');
   const normal = Object.fromEntries(AXES.map((axis) => [axis, direction[axis] / length]));
   const geometry =
     options.mapId === map.id && options.geometry ? options.geometry : world.getMapGeometry(map.id);
+  const nativeEntry =
+    connection.building?.kind === 'entry' &&
+    map.terrain.geometry?.structures?.some(
+      (spec) => spec.id === connection.building.structureId && isHearthfoldBuilding(spec)
+    );
   return connection.feature.volumeIds.map((id) => {
     const volume = geometry.getVolume(id);
     if (!volume || volume.operation !== 'subtract')
@@ -46,13 +47,18 @@ export function doorLeafCells(world, connection, options = {}) {
     const center = Object.fromEntries(
       AXES.map((axis) => [axis, (volume.bounds.min[axis] + volume.bounds.max[axis]) / 2])
     );
-    const distance = dot(normal, center);
     let cell = volumeCell({
       ...volume,
       id: `door:${connection.id}:${id}`,
       materialColor: 0x795438,
       materialStyle: 'timber',
     });
+    // The native wall meets the outside face of the deeper physical cut.
+    const distance = nativeEntry
+      ? Math.min(
+          ...cell.faces.flatMap((face) => face.vertices.map((point) => dot(normal, point)))
+        ) + 0.125
+      : dot(normal, center);
     cell = clipCell(cell, { normal, distance: distance + 0.125 });
     if (cell)
       cell = clipCell(cell, {
@@ -70,8 +76,14 @@ export function doorLeafCells(world, connection, options = {}) {
       const edge = Math.min(
         ...cell.faces.flatMap((face) => face.vertices.map((point) => dot(tangent, point)))
       );
+      const panelCenter = Object.fromEntries(
+        AXES.map((axis) => [axis, center[axis] + normal[axis] * (distance - dot(normal, center))])
+      );
       const hinge = Object.fromEntries(
-        AXES.map((axis) => [axis, center[axis] + tangent[axis] * (edge - dot(tangent, center))])
+        AXES.map((axis) => [
+          axis,
+          panelCenter[axis] + tangent[axis] * (edge - dot(tangent, panelCenter)),
+        ])
       );
       const rotate = (point) => {
         const x = point.x - hinge.x,

@@ -1,11 +1,11 @@
 import { Quaternion, Vector3 } from 'three';
 import { setTokenMovementSettings } from '../../../../../src/entities/creatures/TokenMovement.js';
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -252,7 +252,7 @@ test('a committed vault completes safely after a live switch to Walk', async () 
   expect(f.token.__ttWorldLock).toBeUndefined();
 });
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => id))('%s traversal handoffs', (type) => {
+describe.each(testedHumanoidTypes)('%s traversal handoffs', (type) => {
   test('Run carries momentum straight into an already aligned vault', async () => {
     const f = await fixture({ type, height: 0, elevationUnit: 0.402 });
     f.gm.getTerrainHeight = (x) => (x === 6 ? 1 : 0);
@@ -404,7 +404,7 @@ describe.each(CHARACTER_DEFINITIONS.map(({ id }) => id))('%s traversal handoffs'
   });
 });
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => id))('%s short authored traversal', (type) => {
+describe.each(testedHumanoidTypes)('%s short authored traversal', (type) => {
   test.each([
     [false, 'walk', 'climb-low'],
     [true, 'walk', 'lower-low'],

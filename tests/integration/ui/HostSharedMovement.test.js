@@ -317,3 +317,159 @@ test('multiplayer regression: queued player notices do not skip the first step o
     close();
   }
 });
+
+test('a committed continuation can finish while its host snapshot is still loading', async () => {
+  const { store, campaign, library, gm, notify, tick, close } = await fixture();
+  let releaseRead;
+  let readSpy;
+  try {
+    const token = gm.placedTokens[0];
+    const initial = await store.readCharacters(campaign.id);
+    const scene = decodeScene(initial.scene, { ruleset: library.ruleset, library });
+    const actor = scene.creatures[0];
+    const firstFrom = sceneActorPlacement(scene, actor);
+    actor.gridX = 2;
+    actor.pose.world.x = 2.5;
+    const firstTo = sceneActorPlacement(scene, actor);
+    actor.gridX = 3;
+    actor.pose.world.x = 3.5;
+    const secondTo = sceneActorPlacement(scene, actor);
+    const saved = await store.commitScene(campaign.id, {
+      ruleset: library.ruleset,
+      revision: initial.sceneRevision,
+      charactersRevision: initial.revision,
+      scene: encodeScene(scene, { ruleset: library.ruleset, library }),
+    });
+    const snapshot = await store.readCharacters(campaign.id);
+    const firstMotion = gm.token3DAdapter.playApprovedMovement(token, {
+      commandId: 'earlier-player-move',
+      kind: 'walk',
+      completed: true,
+      from: firstFrom,
+      route: [firstTo],
+    });
+    for (let check = 0; check < 100 && !gm.token3DAdapter.isMovementInProgress(token); check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(true);
+    readSpy = jest.spyOn(store, 'readCharacters').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseRead = () => resolve(snapshot);
+        })
+    );
+    notify({
+      type: 'campaign',
+      version: 1,
+      campaignId: campaign.id,
+      actorId: 'player-session',
+      kind: 'playerCommand',
+      sceneRevision: saved.revision,
+      charactersRevision: initial.revision,
+      presentations: [
+        {
+          commandId: 'committed-continuation',
+          tokenId: token.id,
+          kind: 'move',
+          sceneRevision: saved.revision,
+          charactersRevision: initial.revision,
+          motion: { kind: 'walk', completed: true, from: firstTo, route: [secondTo] },
+        },
+      ],
+    });
+    for (let check = 0; check < 100 && !releaseRead; check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releaseRead).toBeDefined();
+    for (let frame = 0; frame < 1200 && gm.token3DAdapter.isMovementInProgress(token); frame++) {
+      tick(1 / 120);
+      if (frame % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(false);
+    await firstMotion;
+    releaseRead();
+    for (let check = 0; check < 100 && library.sceneRevision !== saved.revision; check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(library.sceneRevision).toBe(saved.revision);
+    expect(token.world.x).toBe(3.5);
+  } finally {
+    releaseRead?.();
+    readSpy?.mockRestore();
+    close();
+  }
+});
+
+test('a committed copy releases an already-rendered live movement', async () => {
+  const { store, campaign, library, gm, notify, tick, close } = await fixture();
+  let releaseRead;
+  let readSpy;
+  try {
+    const token = gm.placedTokens[0];
+    const initial = await store.readCharacters(campaign.id);
+    const scene = decodeScene(initial.scene, { ruleset: library.ruleset, library });
+    const actor = scene.creatures[0];
+    const from = sceneActorPlacement(scene, actor);
+    actor.gridX = 2;
+    actor.pose.world.x = 2.5;
+    const target = sceneActorPlacement(scene, actor);
+    const saved = await store.commitScene(campaign.id, {
+      ruleset: library.ruleset,
+      revision: initial.sceneRevision,
+      charactersRevision: initial.revision,
+      scene: encodeScene(scene, { ruleset: library.ruleset, library }),
+    });
+    const snapshot = await store.readCharacters(campaign.id);
+    readSpy = jest.spyOn(store, 'readCharacters').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseRead = () => resolve(snapshot);
+        })
+    );
+    const presentation = {
+      commandId: 'live-then-committed',
+      tokenId: token.id,
+      kind: 'move',
+      motion: { kind: 'walk', completed: true, from, route: [target] },
+    };
+    notify({
+      type: 'live-presentations',
+      campaignId: campaign.id,
+      actorId: 'player-session',
+      presentations: [presentation],
+    });
+    for (let check = 0; check < 100 && !gm.token3DAdapter.isMovementInProgress(token); check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(true);
+    notify({
+      type: 'campaign',
+      version: 1,
+      campaignId: campaign.id,
+      actorId: 'player-session',
+      kind: 'playerCommand',
+      sceneRevision: saved.revision,
+      charactersRevision: initial.revision,
+      presentations: [
+        {
+          ...presentation,
+          sceneRevision: saved.revision,
+          charactersRevision: initial.revision,
+        },
+      ],
+    });
+    for (let check = 0; check < 100 && !releaseRead; check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(releaseRead).toBeDefined();
+    for (let frame = 0; frame < 1200 && gm.token3DAdapter.isMovementInProgress(token); frame++) {
+      tick(1 / 120);
+      if (frame % 16 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(false);
+    releaseRead();
+    for (let check = 0; check < 100 && library.sceneRevision !== saved.revision; check++)
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(library.sceneRevision).toBe(saved.revision);
+    expect(token.world.x).toBe(2.5);
+  } finally {
+    releaseRead?.();
+    readSpy?.mockRestore();
+    close();
+  }
+});

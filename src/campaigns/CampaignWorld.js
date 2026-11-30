@@ -16,6 +16,7 @@ import { isSurfaceGripValid, openingSurfaceGrip } from './CampaignSurfaceClimb.j
 import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
 import { interiorStairLayout } from './InteriorStairGeometry.js';
 import { interiorAreaFootprintPlanes } from './InteriorAreaShape.js';
+import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 import {
   createExteriorCavernAreaWalls,
   EXTERIOR_CAVERN_WALL_PADDING_FEET,
@@ -23,11 +24,16 @@ import {
 import {
   CAVERN_FLOOR_LEVEL,
   SHAPED_CAVERN_EXTERIOR_VERSION,
+  SHAPED_CAVERN_NATURAL_WALL_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
 import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
-import { portalPassageEntries } from './CampaignLogicalPassages.js';
+import {
+  mappedWindowConnection,
+  mappedWindowView,
+  portalPassageEntries,
+} from './CampaignLogicalPassages.js';
 import {
   mapGeometryObstacles,
   mapSolidToCampaign,
@@ -314,9 +320,39 @@ export default class CampaignWorld {
     return this._mapRevision;
   }
 
+  getExteriorInteriorWalls(mapId) {
+    const map = this._map(mapId);
+    if (map.grid.exteriorWalls !== true) return this.getExteriorCavernWalls(mapId);
+    if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
+    const openings = this.getLogicalPassages(mapId).flatMap((passage) =>
+      (passage.ends || [])
+        .filter((end) => end.mapId === mapId && end.side)
+        .map((end) =>
+          passage.version === 6 && passage.kind === 'window'
+            ? {
+                ...end,
+                window: mappedWindowView(this, passage, mapId),
+              }
+            : end
+        )
+    );
+    const layout = this._scene.interiorLayouts?.find((entry) =>
+      entry.areas.some((area) => area.mapId === mapId)
+    );
+    const walls = createInteriorExteriorWalls(map, openings, {
+      assetPack: layout?.scenery?.constructedAssetPack,
+    });
+    this._exteriorCavernWalls.set(mapId, walls);
+    return walls;
+  }
+
   getExteriorCavernWalls(mapId) {
     const map = this._map(mapId);
-    if (!(map.terrain.cavern?.version >= SHAPED_CAVERN_EXTERIOR_VERSION)) return null;
+    if (
+      !(map.terrain.cavern?.version >= SHAPED_CAVERN_EXTERIOR_VERSION) ||
+      map.terrain.cavern.version > SHAPED_CAVERN_NATURAL_WALL_VERSION
+    )
+      return null;
     if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
     const layout = this._scene.interiorLayouts?.find((entry) =>
       entry.areas.some((area) => area.mapId === mapId)
@@ -580,7 +616,10 @@ export default class CampaignWorld {
 
   getConnections(mapId = null, localWorld = null) {
     if (mapId !== null) this._map(mapId);
-    return copy(this._scene.connections || []).filter(
+    const mappedWindows = (this._scene.logicalPassages || [])
+      .filter((passage) => passage.version === 6 && passage.kind === 'window')
+      .map(mappedWindowConnection);
+    return copy([...(this._scene.connections || []), ...mappedWindows]).filter(
       (connection) =>
         (mapId === null || connection.ends.some((end) => end.mapId === mapId)) &&
         (localWorld === null ||
@@ -589,6 +628,12 @@ export default class CampaignWorld {
   }
 
   planConnection(id, mapId, localWorld, options = {}) {
+    if (
+      this._scene.logicalPassages?.some(
+        (passage) => passage.id === id && passage.version === 6 && passage.kind === 'window'
+      )
+    )
+      return this.planLogicalPassage(id, mapId, localWorld, options);
     const connection = this.getConnections().find((entry) => entry.id === id);
     if (!connection) throw new Error('The map connection no longer exists');
     return planConnection(this, connection, mapId, localWorld, options);
@@ -695,7 +740,7 @@ export default class CampaignWorld {
       if (!this.sharesLocation(map.id, mapId ?? excludeMapId ?? this._scene.view.mapId)) continue;
       if (map.id === excludeMapId) continue;
       const geometry = activeGeometry && map.id === mapId ? activeGeometry : this._geometry(map.id);
-      const exterior = this.getExteriorCavernWalls(map.id);
+      const exterior = this.getExteriorInteriorWalls(map.id);
       obstacles.push(...mapGeometryObstacles(map, geometry, this._obstacleCache, exterior));
       const cover =
         map.id === mapId && coverBounds !== null ? coverBounds : map.terrain.coverBounds || [];
@@ -949,24 +994,31 @@ export default class CampaignWorld {
     mapId,
     localWorld,
     openingId,
-    { mapId: activeMapId = null, geometry = null } = {}
+    { mapId: activeMapId = null, geometry = null, creatureSize = 'medium' } = {}
   ) {
-    const connection = (this._scene.connections || []).find((entry) => entry.id === openingId);
+    const connections = this.getConnections();
+    const connection = connections.find((entry) => entry.id === openingId);
     if (connection && !this.sharesLocation(mapId, connection.feature.mapId)) return false;
     return isOpeningHoldValid(
       this._scene.maps,
-      this._scene.connections || [],
-      { mapId, pose: { kind: 'ledge', world: localWorld, openingId } },
+      connections,
+      { mapId, creatureSize, pose: { kind: 'ledge', world: localWorld, openingId } },
       (id) => (id === activeMapId && geometry ? geometry : this._geometry(id))
     );
   }
 
-  isSurfaceGripValid(mapId, localWorld, grip, { mapId: activeMapId = null, geometry = null } = {}) {
+  isSurfaceGripValid(
+    mapId,
+    localWorld,
+    grip,
+    { mapId: activeMapId = null, geometry = null, creatureSize = 'medium' } = {}
+  ) {
     if (!grip || !this.sharesLocation(mapId, grip.mapId)) return false;
     return isSurfaceGripValid(
-      this._scene.maps,
+      this._scene.maps.filter((map) => this.sharesLocation(map.id, mapId)),
       {
         mapId,
+        creatureSize,
         pose: { kind: 'grip', world: localWorld, grip },
       },
       (id) => (id === activeMapId && geometry ? geometry : this._geometry(id))

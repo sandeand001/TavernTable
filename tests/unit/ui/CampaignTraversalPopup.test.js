@@ -227,6 +227,38 @@ test('the DM can open, close, lock and unlock a door without selecting or moving
   }
 });
 
+test('a player can open a nearby unlocked door from its traversal popup', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.setDoorState('building-door', { open: false });
+  const state = {
+    doors: [{ id: 'building-door', open: false, locked: false }],
+    gameplay: {},
+  };
+  const changeDoor = jest.fn(async (id, open) => {
+    gm.campaignWorld.setDoorState(id, { open });
+    state.doors[0].open = open;
+  });
+  gm.playerInput = {
+    commands: { getState: () => state, availability: () => ({ allowed: true }) },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    application: { changeDoor },
+  };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  try {
+    popup.open('building-door');
+    const open = popup.root.querySelector('[data-door-action="open"]');
+    expect(open?.disabled).toBe(false);
+    open.click();
+    await popup.ready;
+    expect(changeDoor).toHaveBeenCalledWith('building-door', true);
+    expect(gm.campaignWorld.getConnections()[0].open).toBe(true);
+    expect(popup.root.querySelector('[data-door-action="lock"]')).toBeNull();
+  } finally {
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
 test('a failed door save reports the error and leaves the door and movement unchanged', async () => {
   const gm = await createConnectedTravelBoard();
   const before = gm.campaignWorld.save();

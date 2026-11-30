@@ -36,9 +36,10 @@ async function fixture({
   withObserver = false,
   mapId = 'high-floor',
   position = { x: 0.5, y: 0, z: 2.5 },
+  sceneFactory = createOpeningsTravelScene,
 } = {}) {
   const gm = await createConnectedTravelBoard({
-    sceneFactory: createOpeningsTravelScene,
+    sceneFactory,
     mapId,
     position,
   });
@@ -66,6 +67,56 @@ async function fixture({
   session.startTurn(actor);
   return { gm, actor, adapter, library, session, observer };
 }
+
+test('a Small creature can visibly climb out of and back through a small upper window', async () => {
+  const sceneFactory = (options) => {
+    const scene = createOpeningsTravelScene(options);
+    const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window');
+    opening.bounds.max.y = opening.bounds.min.y + 2.5;
+    scene.creatures[0].creatureSize = 'small';
+    return scene;
+  };
+  const { gm, actor, adapter, session, library } = await fixture({ sceneFactory });
+  try {
+    await travelCampaignConnection(gm, actor, 'high-window');
+    expect(actor.mapId).toBe('map-main');
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    expect(
+      adapter.getSurfaceClimbOption(actor, {
+        kind: 'floor',
+        point: { ...actor.world, y: 0 },
+        normal: { x: 0, y: 1, z: 0 },
+      }).allowed
+    ).toBe(true);
+    await travelCampaignConnection(gm, actor, 'high-window');
+    expect(actor.mapId).toBe('high-floor');
+    expect(adapter.isWallAttached(actor)).toBe(false);
+    session.endTurn();
+    session.startTurn(actor);
+    await travelCampaignConnection(gm, actor, 'high-window');
+    session.endTurn();
+    session.startTurn(actor);
+    const height = actor.world.y;
+    expect(
+      adapter.requestClimbToSurface(
+        actor,
+        { point: { ...actor.world, y: 0 }, normal: { x: 0, y: 1, z: 0 } },
+        { confirmGapDrops: true }
+      )
+    ).toBeTruthy();
+    for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+      gm.advanceFrame();
+      await Promise.resolve();
+    }
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(actor.world.y).toBeLessThan(height);
+    expect(actor.world.y).toBe(0);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
 
 test('a render-only connected creature can hold a real climbing pose outside the active grid', async () => {
   const { gm, actor, adapter } = await fixture();

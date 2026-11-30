@@ -37,6 +37,7 @@ import { findCoverWall, coverDestination } from './CampaignCover.js';
 import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
+import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
 import { placementPose } from './CharacterPlacementGeometry.js';
 import {
@@ -193,6 +194,7 @@ export function playerGameplayState(
         );
         const flight = library.rules.flightAvailability(flightCharacter);
         const flying = saved.pose.kind === 'flight';
+        const canRelease = flying || ['ledge', 'grip'].includes(saved.pose.kind);
         const flightMovement = playerMovementBudget(runtime.combat, actor, 'fly');
         const canFly = permittedTurn && !status.busy && flight.allowed;
         const canTakeOff =
@@ -219,7 +221,7 @@ export function playerGameplayState(
           code: canChangeElevation ? 'allowed' : flightCode,
           reason: canChangeElevation ? null : flightReason,
         };
-        const landing = flying
+        const landing = canRelease
           ? runtime.world.findSupportBelow(runtime.world.getCampaignPosition(actor.id), {
               mapId: actor.mapId,
             })
@@ -239,7 +241,11 @@ export function playerGameplayState(
           !status.downed &&
           movement.remaining > 0 &&
           supportedPose;
-        const canTraverse = permittedTurn && !status.busy && !status.downed && supportedPose;
+        const canTraverse =
+          permittedTurn &&
+          !status.busy &&
+          !status.downed &&
+          (supportedPose || ['ledge', 'grip'].includes(saved.pose.kind));
         const moveCode = canMove
           ? 'allowed'
           : !permittedTurn
@@ -294,20 +300,20 @@ export function playerGameplayState(
             'flight.raise': { ...elevationAvailability },
             'flight.lower': { ...elevationAvailability },
             'flight.drop': {
-              visible: flying,
-              allowed: flying && !!clearLanding,
+              visible: canRelease,
+              allowed: canRelease && !!clearLanding,
               code:
-                flying && clearLanding
+                canRelease && clearLanding
                   ? 'allowed'
-                  : flying
+                  : canRelease
                     ? 'landing-unavailable'
                     : 'flight-unavailable',
               reason:
-                flying && clearLanding
+                canRelease && clearLanding
                   ? null
-                  : flying
+                  : canRelease
                     ? 'There is no clear landing below'
-                    : 'Only an airborne creature can drop',
+                    : 'Only an airborne or held creature can drop',
               costFeet: 0,
             },
             stand: {
@@ -1197,10 +1203,16 @@ export async function executePlayerCommand(
       throw gameplayError('This connection is not available here', 'unreachable');
     let plan;
     try {
+      const pose = scene.creatures.find((entry) => entry.id === actor.id).pose;
+      const travelMode = actor.flightActive ? 'fly' : 'ground';
       const options = {
-        travelMode: actor.flightActive ? 'fly' : 'ground',
+        travelMode,
+        creatureSize: actor.creatureSize,
         action: command.payload.action,
         occupants: runtime.actors.filter((entry) => entry !== actor),
+        allowanceFeet: playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        ...(pose.kind === 'ledge' ? { openingHold: pose.openingId } : {}),
+        ...(pose.kind === 'grip' ? { surfaceGrip: pose.grip } : {}),
       };
       plan = logical
         ? runtime.world.planLogicalPassage(
@@ -1219,6 +1231,12 @@ export async function executePlayerCommand(
       if (!(error instanceof ConnectionUnavailableError)) throw error;
       throw gameplayError(error.message, 'unreachable');
     }
+    if (
+      plan.kind === 'window' &&
+      plan.travelMode === 'ground' &&
+      getTokenConditions(actor).includes('prone')
+    )
+      throw gameplayError('Stand up before climbing through an opening', 'unreachable');
     if (plan.fall)
       throw gameplayError(
         'Release requires an authoritative physical landing',
@@ -1261,8 +1279,8 @@ export async function executePlayerCommand(
   }
   if (command.kind === 'flight.drop') {
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
-    if (saved.pose.kind !== 'flight')
-      throw gameplayError('Only an airborne creature can drop', 'flight-unavailable');
+    if (!['flight', 'ledge', 'grip'].includes(saved.pose.kind))
+      throw gameplayError('Only an airborne or held creature can drop', 'flight-unavailable');
     const from = runtime.world.getCampaignPosition(actor.id);
     const landing = runtime.world.findSupportBelow(from, { mapId: actor.mapId });
     if (
@@ -1536,6 +1554,12 @@ export async function executePlayerCommand(
     const next = copy(scene);
     next.combat = runtime.combat.snapshot();
     encodeScene(next, { ruleset: library.ruleset, library });
+    const savedActor = next.creatures.find((entry) => entry.id === actor.id);
+    const character = library.get(actor.characterSheetId);
+    const visual =
+      savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
+        ? combatVisualForUse(result, character, library.catalog)
+        : null;
     return {
       scene: next,
       receipt: {
@@ -1544,6 +1568,7 @@ export async function executePlayerCommand(
         actionId: result.id,
         cost: result.cost,
         sequence: result.sequence,
+        ...(visual ? { visual } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),

@@ -7,6 +7,12 @@ function materialIndex(span) {
   return index;
 }
 
+function setFaceColor(color, hex, shade, preserveHeightfieldWallColor, span, vertical) {
+  if (preserveHeightfieldWallColor && span?.id === 'terrain' && vertical) {
+    color.setRGB(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+  } else color.setHex(hex).multiplyScalar(shade);
+}
+
 function exposedIntervals(bottom, top, neighbors) {
   let intervals = [[bottom, top]];
   for (const neighbor of neighbors) {
@@ -21,7 +27,7 @@ function exposedIntervals(bottom, top, neighbors) {
   return intervals;
 }
 
-function clipPolygonAxis(vertices, axis, boundary, keepGreater) {
+export function clipPolygonAxis(vertices, axis, boundary, keepGreater) {
   const result = [];
   for (let index = 0; index < vertices.length; index++) {
     const first = vertices[index];
@@ -118,6 +124,7 @@ export class TerrainVolumeMeshBuilder {
     clipFace = null,
     getBoundaryWallCell = null,
     getDungeonLintelBounds = null,
+    preserveHeightfieldWallColor = false,
   }) {
     if (!geometry || !three || !Number.isFinite(worldUnitsPerFoot) || worldUnitsPerFoot <= 0) {
       throw new Error('Volume rendering requires map geometry, Three.js and a physical scale');
@@ -134,6 +141,7 @@ export class TerrainVolumeMeshBuilder {
         clipFace,
         getBoundaryWallCell,
         getDungeonLintelBounds,
+        preserveHeightfieldWallColor,
       });
     }
     const axes = geometry.getPartition();
@@ -162,7 +170,7 @@ export class TerrainVolumeMeshBuilder {
       span = null,
       boundaryCell = 0
     ) => {
-      color.setHex(hex).multiplyScalar(shade);
+      setFaceColor(color, hex, shade, preserveHeightfieldWallColor, span, shade === 0.8);
       const polygons = clipFace ? clipFace(span, points) : [points];
       for (const polygon of polygons) {
         if (polygon.length < 3) continue;
@@ -311,6 +319,7 @@ function buildCurved({
   clipFace = null,
   getBoundaryWallCell = null,
   getDungeonLintelBounds = null,
+  preserveHeightfieldWallColor = false,
 }) {
   const cells = geometry.getSolidCells();
   // Cutaways already have finite bottoms; only bottomless earth needs a render cap.
@@ -361,7 +370,14 @@ function buildCurved({
     for (const point of face.vertices)
       for (const axis of ['x', 'y', 'z']) center[axis] += point[axis] / face.vertices.length;
     const shade = 0.8 + face.plane.normal.y * 0.15;
-    color.setHex(getColor(center.x, center.z, center.y, cell)).multiplyScalar(shade);
+    setFaceColor(
+      color,
+      getColor(center.x, center.z, center.y, cell),
+      shade,
+      preserveHeightfieldWallColor,
+      cell,
+      Math.abs(face.plane.normal.y) < 1e-8
+    );
     const style = getStyle(center.x, center.z, center.y, cell);
     const boundaryCell = getBoundaryWallCell
       ? getBoundaryWallCell(

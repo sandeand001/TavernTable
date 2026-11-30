@@ -249,6 +249,28 @@ test('NPC statblocks require an NPC and explicit replacement approval without ch
   expect(library.get(npc)).toEqual(before);
 });
 
+test('the chosen sprite weapon follows equipped inventory and survives reopening', () => {
+  const options = {
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  };
+  const library = new CharacterLibrary(options);
+  const id = library.create('Weapon selection');
+  const sword = library.add(id, 'item:longsword', { equip: true });
+  const axe = library.add(id, 'item:battleaxe', { equip: true });
+  const shield = library.add(id, 'item:shield', { equip: true });
+  library.edit(id, { visualWeaponId: axe });
+  expect(new CharacterLibrary(options).get(id).visualWeaponId).toBe(axe);
+  expect(() => library.edit(id, { visualWeaponId: shield })).toThrow(/equipped weapon/i);
+  library.equip(id, axe, false);
+  expect(library.get(id).visualWeaponId).toBe('');
+  library.edit(id, { visualWeaponId: sword });
+  library.remove(id, sword);
+  expect(library.get(id).visualWeaponId).toBe('');
+});
+
 test('health adjustments absorb temporary HP, cap healing and never persist negative HP', () => {
   const library = new CharacterLibrary({
     ruleset: '2014',

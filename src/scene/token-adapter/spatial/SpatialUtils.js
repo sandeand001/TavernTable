@@ -416,10 +416,11 @@ function _assignClimbRecoverAnchorPosition(state, anchorWorld) {
 
 function _composeMeshPosition(world, mesh) {
   const baseOffset = this._getMeshVerticalOffset(mesh);
+  const surfaceOffset = mesh?.userData?.__ttSurfaceGripOffset;
   return {
-    x: world?.x ?? 0,
+    x: (world?.x ?? 0) + (surfaceOffset?.x ?? 0),
     y: (world?.y ?? 0) + this._verticalBias + baseOffset,
-    z: world?.z ?? 0,
+    z: (world?.z ?? 0) + (surfaceOffset?.z ?? 0),
   };
 }
 

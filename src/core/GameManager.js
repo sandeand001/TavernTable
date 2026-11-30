@@ -335,7 +335,12 @@ class GameManager {
       const gy = Math.round(ground.grid.gy);
       if (!Number.isFinite(gx) || !Number.isFinite(gy)) return false;
       // Delegate to existing 2D pipeline (which handles validation/removal logic)
-      this.handleTokenInteraction(gx, gy);
+      this.handleTokenInteraction(
+        gx,
+        gy,
+        ground.surface ||
+          (ground.world ? { kind: 'floor', point: ground.world, mapId: this.campaignMapId } : null)
+      );
       return true;
     } catch (_) {
       return false;
@@ -412,8 +417,8 @@ class GameManager {
    * @param {number} gridX - Grid X coordinate
    * @param {number} gridY - Grid Y coordinate
    */
-  handleTokenInteraction(gridX, gridY) {
-    return this.inputCoordinator.handleTokenInteraction(gridX, gridY);
+  handleTokenInteraction(gridX, gridY, surface = null) {
+    return this.inputCoordinator.handleTokenInteraction(gridX, gridY, surface);
   }
 
   /**

@@ -3,6 +3,7 @@
 
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
+import { HEARTHFOLD_CAVE_GRID_LINE_OFFSET } from '../../config/assets/HearthfoldAssets.js';
 import { TerrainBrushOverlay3D } from '../terrain/TerrainBrushOverlay3D.js';
 import {
   interiorFootprint,
@@ -38,9 +39,17 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
   const mapId = this.gameManager?.campaignMapId;
   const world = this.gameManager?.campaignWorld;
   const map = mapId && world ? (world.getMapSnapshot?.(mapId) ?? world.getMap(mapId)) : null;
-  const footprint = interiorFootprint(map, this.gameManager?.terrainEngine?.geometry);
+  const mask = map?.grid?.interiorMask;
+  const footprint = mask ? null : interiorFootprint(map, this.gameManager?.terrainEngine?.geometry);
   const cavernStyle = cavern?.version >= 2 || map?.terrain?.renderStyle === 'cavern';
-  const key = `${cols}x${rows}x${tileSize}${cavernStyle ? `:cavern:${cavern?.seed ?? ''}` : ''}${footprint ? `:shape:${footprint.signature}` : ''}`;
+  const hearthfoldCave =
+    cavernStyle &&
+    (this.gameManager?.terrainEngine?.generationRecipe?.values?.assetPack === 'hearthfold' ||
+      map?.terrain?.placeables?.some(({ modelKey }) =>
+        modelKey?.startsWith('hearthfold-cave-floor-')
+      ));
+  const shapeSignature = mask ? JSON.stringify(mask) : footprint?.signature;
+  const key = `${cols}x${rows}x${tileSize}${cavernStyle ? `:cavern:${cavern?.seed ?? ''}` : ''}${hearthfoldCave ? ':hearthfold' : ''}${shapeSignature ? `:shape:${shapeSignature}` : ''}`;
   if (!force && this._gridOverlayGroup && this._gridOverlayKey === key) {
     this._gridOverlayGroup.visible = !!this.showBootstrapGrid;
     return;
@@ -113,17 +122,56 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
   }
   const tileCount = cols * rows;
   const visibleTiles = Array(tileCount).fill(true);
+  if (mask)
+    for (let gy = 0; gy < rows; gy++)
+      for (let gx = 0; gx < cols; gx++) visibleTiles[gy * cols + gx] = mask[gy][gx];
   if (cavernStyle && !this.gameManager.terrainEngine.isActive)
     for (let gy = 0; gy < rows; gy++)
       for (let gx = 0; gx < cols; gx++) {
         const index = gy * cols + gx;
-        visibleTiles[index] =
+        visibleTiles[index] &&=
           this.gameManager.terrainEngine.getHeightAt(gx, gy) <= CAVERN_FLOOR_MAX_LEVEL;
       }
+  const geometry = this.gameManager?.terrainEngine?.geometry;
+  const terraceVolumes = hearthfoldCave
+    ? volumes.filter(
+        ({ id }) =>
+          id === 'generated-hearthfold-cave-terrace-ramp' ||
+          id === 'generated-hearthfold-cave-terrace-platform'
+      )
+    : [];
+  const terraceCells = new Uint8Array(tileCount);
+  for (const { bounds } of terraceVolumes)
+    for (
+      let z = Math.max(0, Math.floor(bounds.min.z / 5));
+      z < Math.min(rows, Math.ceil(bounds.max.z / 5));
+      z++
+    )
+      for (
+        let x = Math.max(0, Math.floor(bounds.min.x / 5));
+        x < Math.min(cols, Math.ceil(bounds.max.x / 5));
+        x++
+      )
+        terraceCells[z * cols + x] = 1;
+  const terraceHeight = (gx, gy, x, z) => {
+    const inset = 1e-4;
+    const xFeet = Math.max(gx * 5 + inset, Math.min((gx + 1) * 5 - inset, (x * 5) / tileSize));
+    const zFeet = Math.max(gy * 5 + inset, Math.min((gy + 1) * 5 - inset, (z * 5) / tileSize));
+    const support = geometry.findSupport(xFeet, zFeet);
+    if (!support) throw new Error('A cave terrace grid has no physical support');
+    return (support.heightFeet * tileSize) / 5;
+  };
+  for (let gy = 0; gy < rows; gy++)
+    for (let gx = 0; gx < cols; gx++) {
+      const index = gy * cols + gx;
+      if (terraceCells[index] && visibleTiles[index])
+        tileHeights[index] = terraceHeight(gx, gy, (gx + 0.5) * tileSize, (gy + 0.5) * tileSize);
+    }
   const unitAbs = Math.max(Math.abs(elevationUnit), 0.0001);
   const scaleUnit = Math.max(tileSize, unitAbs);
   const fillOffset = -scaleUnit * 0.01;
-  const lineOffset = scaleUnit * 0.004;
+  const lineOffset = scaleUnit * (hearthfoldCave ? HEARTHFOLD_CAVE_GRID_LINE_OFFSET : 0.004);
+  this._gridOverlayLineOffset = lineOffset;
   const openings = volumes
     .filter((volume) => volume.throughTerrain)
     .map(({ bounds }) => ({
@@ -355,11 +403,16 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
           const localOpenings = openingBuckets
             ? openingsAt(baseHeight, openingBuckets[baseIdx])
             : [];
-          const h = baseHeight + lineOffset;
           const x0 = gx * tileSize;
           const x1 = (gx + 1) * tileSize;
           const z0 = gy * tileSize;
           const z1 = (gy + 1) * tileSize;
+          const heightAt = (x, z) =>
+            (terraceCells[baseIdx] ? terraceHeight(gx, gy, x, z) : baseHeight) + lineOffset;
+          const h00 = heightAt(x0, z0);
+          const h01 = heightAt(x0, z1);
+          const h10 = heightAt(x1, z0);
+          const h11 = heightAt(x1, z1);
           const east = gx + 1 < cols ? gy * cols + gx + 1 : -1;
           const south = gy + 1 < rows ? (gy + 1) * cols + gx : -1;
           const sharedEast =
@@ -370,10 +423,10 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
             south >= 0 &&
             visibleTiles[south] &&
             Math.abs((tileHeights[south] || 0) - baseHeight) <= 1e-7;
-          pushSegment(x0, h, z0, x0, h, z1, localOpenings);
-          pushSegment(x0, h, z0, x1, h, z0, localOpenings);
-          if (!sharedEast) pushSegment(x1, h, z0, x1, h, z1, localOpenings);
-          if (!sharedSouth) pushSegment(x1, h, z1, x0, h, z1, localOpenings);
+          pushSegment(x0, h00, z0, x0, h01, z1, localOpenings);
+          pushSegment(x0, h00, z0, x1, h10, z0, localOpenings);
+          if (!sharedEast) pushSegment(x1, h10, z0, x1, h11, z1, localOpenings);
+          if (!sharedSouth) pushSegment(x1, h11, z1, x0, h01, z1, localOpenings);
         }
       }
 

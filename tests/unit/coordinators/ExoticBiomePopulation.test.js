@@ -352,13 +352,14 @@ describe('Biome-appropriate exotic populations', () => {
     const terrainEngine = {
       cols: 20,
       rows: 20,
-      cavern: { version: 6, exits: ['south'] },
+      cavern: { version: 6, seed: 42, exits: ['south'] },
       getHeightAt: () => -8,
       geometry: {
         getStructures: () => [],
         save: () => ({
           volumes: [
             {
+              id: 'generated-approach-fixture',
               source: 'generated',
               layerId: 'approach',
               bounds: { min: { x: 0, z: 0 }, max: { x: 40, z: 100 } },

@@ -3,15 +3,60 @@ import { getMapTerrainAppearance } from '../terrain/TerrainMaterialFactory.js';
 import { createInteriorCutaway, mapTerrainTransform } from '../terrain/InteriorCutaway.js';
 import { clipCellToBounds, boxPlanes } from '../../terrain/ConvexGeometry.js';
 import {
+  isHearthfoldNativeExtraVolume,
+  isHearthfoldSmithyRenderedVolume,
+} from '../../terrain/BuildingModel.js';
+import {
   configureConstructionMaterial,
   hasConstructionMaterials,
 } from '../terrain/ConstructionMaterials.js';
 import TerrainSightMask from '../terrain/TerrainSightMask.js';
 import { createWaterSurface } from '../terrain/WaterSurface.js';
 import { doorLeafCells } from '../../campaigns/CampaignDoors.js';
+import {
+  hearthfoldSmithyReady,
+  hearthfoldTownhouseStairReady,
+  publicNativeBuildingModelsReady,
+} from '../terrain/ConstructionAssets.js';
+import {
+  HEARTHFOLD_COTTAGE_KIT,
+  HEARTHFOLD_SMITHY_KIT,
+  HEARTHFOLD_TOWNHOUSE_KIT,
+} from '../../config/assets/HearthfoldAssets.js';
 
 const CONTEXT_RADIUS_FEET = 10;
 const EPSILON = 1e-6;
+
+function nativeInteriorReplacement(map, assets, pool) {
+  const replacement = map.building
+    ? assets?.userData.replacements?.find(
+        (entry) => entry.nativeInterior === true && entry.structureId === map.building.structureId
+      )
+    : null;
+  if (replacement)
+    return {
+      ownerMapId: map.building.ownerMapId,
+      shellId: `${map.building.structureId}-shell`,
+      context: replacement.nativeContext === true,
+      smithy: hearthfoldSmithyReady(map, assets, pool),
+    };
+  if (map.floorContext?.cottageShellId && publicNativeBuildingModelsReady(map, pool))
+    return {
+      ownerMapId: map.floorContext.ownerMapId,
+      shellId: map.floorContext.cottageShellId,
+      smithy: map.terrain.placeables.some(
+        ({ modelKey }) => modelKey === HEARTHFOLD_SMITHY_KIT.base
+      ),
+      context:
+        map.terrain.placeables.some(
+          ({ modelKey }) => modelKey === HEARTHFOLD_TOWNHOUSE_KIT.doorWall
+        ) &&
+        map.terrain.placeables.some(
+          ({ modelKey }) => modelKey === HEARTHFOLD_COTTAGE_KIT.windowWall
+        ),
+    };
+  return null;
+}
 
 export default class MapProjectionTerrain {
   constructor(gameManager) {
@@ -85,6 +130,11 @@ export default class MapProjectionTerrain {
   update(observer, targets) {
     this._updatePhysicalFloors();
     this._updateInteriorWalls();
+    const nativeInterior = nativeInteriorReplacement(
+      this.world.getMapSnapshot(this.gm.campaignMapId),
+      this.gm.threeSceneManager.scene.getObjectByName('ConstructionAssets'),
+      this.gm.placeableMeshPool
+    );
     const interior = Number.isFinite(this.gm.terrainEngine.geometry.terrainThicknessFeet);
     const dmInterior = interior && !this.gm.playerVisibleMapIds;
     this._updateDoors(this.gm.playerVisibleMapIds ? observer : null);
@@ -115,6 +165,7 @@ export default class MapProjectionTerrain {
       dmInterior ? null : observer?.world,
       [...groups.keys()],
       dmInterior ? null : targets.map((token) => [token.id, token.mapId, token.world]),
+      nativeInterior,
     ]);
     if (
       signature === this.signature &&
@@ -149,7 +200,7 @@ export default class MapProjectionTerrain {
       if (source.waterMesh) source.waterMesh.visible = false;
     }
     for (const [mapId, tokens] of groups) {
-      const source = this._source(mapId);
+      const source = this._source(mapId, nativeInterior);
       const scale = 5 / source.map.grid.tileWorldSize;
       const localObserver = observerFeet
         ? this.world.toMapPosition(mapId, observerFeet)
@@ -432,7 +483,20 @@ export default class MapProjectionTerrain {
       this.wallSignature = null;
       return;
     }
-    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}`;
+    const active = this.world.getMapSnapshot(this.gm.campaignMapId);
+    const constructionAssets =
+      this.gm.threeSceneManager.scene.getObjectByName('ConstructionAssets');
+    const nativeInterior = nativeInteriorReplacement(
+      active,
+      constructionAssets,
+      this.gm.placeableMeshPool
+    );
+    const nativeStairReady = hearthfoldTownhouseStairReady(
+      active,
+      constructionAssets,
+      this.gm.placeableMeshPool
+    );
+    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady])}`;
     if (signature === this.wallSignature) return;
     const references = this.world
       .listLocationMaps(this.gm.campaignMapId)
@@ -460,7 +524,24 @@ export default class MapProjectionTerrain {
         continue;
       const reference = this.world.getMapGeometry(map.id);
       const partition = this._partition(map, reference);
-      this._addInteriorMesh(map, cutaway.query(reference, map, partition), map.id);
+      const clipFace =
+        nativeInterior?.ownerMapId === map.id
+          ? (source, points) =>
+              source?.id === nativeInterior.shellId ||
+              isHearthfoldNativeExtraVolume(source?.id, nativeInterior.shellId.slice(0, -6)) ||
+              (nativeInterior.smithy &&
+                isHearthfoldSmithyRenderedVolume(source?.id, nativeInterior.shellId.slice(0, -6)))
+                ? []
+                : [points]
+          : null;
+      this._addInteriorMesh(
+        map,
+        cutaway.query(reference, map, partition),
+        map.id,
+        this.walls,
+        this.wallMeshes,
+        clipFace
+      );
       const ids = new Set(
         connections
           .filter(
@@ -498,6 +579,8 @@ export default class MapProjectionTerrain {
           },
         };
         this._addInteriorMesh(map, stairs, `${map.id}:stairs`);
+        const stairMesh = this.wallMeshes.get(`${map.id}:stairs`);
+        if (nativeStairReady && stairMesh) stairMesh.visible = false;
       }
     }
     this.walls.visible = this.wallMeshes.size > 0;
@@ -505,11 +588,19 @@ export default class MapProjectionTerrain {
     this.wallSignature = signature;
   }
 
-  _addInteriorMesh(map, query, key, group = this.walls, registry = this.wallMeshes) {
+  _addInteriorMesh(
+    map,
+    query,
+    key,
+    group = this.walls,
+    registry = this.wallMeshes,
+    clipFace = null
+  ) {
     let geometry = new TerrainVolumeMeshBuilder().build({
       geometry: query,
       three: this.three,
       worldUnitsPerFoot: 1,
+      ...(clipFace ? { clipFace } : {}),
       ...getMapTerrainAppearance(this.world, map),
     });
     if (group === this.floors) {
@@ -578,13 +669,17 @@ export default class MapProjectionTerrain {
     return cuts;
   }
 
-  _source(mapId) {
+  _source(mapId, nativeInterior) {
     const reference = this.world.getMapGeometry(mapId);
     const cached = this.sources.get(mapId);
     const map = cached?.reference === reference ? cached.map : this.world.getMap(mapId);
     const partition = this._partition(map, reference);
     const interior = Number.isFinite(this.gm.terrainEngine.geometry.terrainThicknessFeet);
-    const key = JSON.stringify([this.gm.campaignMapId, partition, interior]);
+    const context =
+      (nativeInterior?.context || nativeInterior?.smithy) && nativeInterior.ownerMapId === mapId
+        ? nativeInterior
+        : null;
+    const key = JSON.stringify([this.gm.campaignMapId, partition, interior, context]);
     if (cached?.reference === reference && cached.key === key) return cached;
     if (cached) {
       cached.full.dispose();
@@ -604,6 +699,16 @@ export default class MapProjectionTerrain {
       },
       three: this.three,
       worldUnitsPerFoot: 1,
+      ...(context
+        ? {
+            clipFace: (source, points) =>
+              source?.id === context.shellId ||
+              (context.smithy &&
+                isHearthfoldSmithyRenderedVolume(source?.id, context.shellId.slice(0, -6)))
+                ? []
+                : [points],
+          }
+        : {}),
       ...getMapTerrainAppearance(this.world, map),
     });
     if (hasConstructionMaterials(full))

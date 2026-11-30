@@ -142,6 +142,28 @@ test('a vertical logical connection includes its destination on the correct leve
   ]);
 });
 
+test('four floors use the available overview width without overlapping', () => {
+  const scene = {
+    maps: [0, 10, 20, 30].map((y, index) =>
+      map(`floor-${index}`, 'one', { cols: 20, rows: 20, y })
+    ),
+  };
+  const overview = buildLocationOverview(scene, 'one', { aspectRatio: 1 });
+  const vertical = buildLocationOverview(scene, 'one', { aspectRatio: 0.1 });
+  const fit = (layout) => Math.min(600 / layout.width, 600 / layout.height);
+  expect(fit(overview)).toBeGreaterThan(fit(vertical) * 1.5);
+  expect(new Set(overview.nodes.map(({ x }) => x)).size).toBeGreaterThan(1);
+  expect(new Set(overview.nodes.map(({ y }) => y)).size).toBeGreaterThan(1);
+  for (const [index, first] of overview.nodes.entries())
+    for (const second of overview.nodes.slice(index + 1))
+      expect(
+        first.x + first.width <= second.x ||
+          second.x + second.width <= first.x ||
+          first.y + first.height <= second.y ||
+          second.y + second.height <= first.y
+      ).toBe(true);
+});
+
 test('a saved interior overview retains the deliberate plan positions and diagram gaps', () => {
   const scene = {
     maps: [map('a', 'one'), map('b', 'two'), map('c', 'three')],

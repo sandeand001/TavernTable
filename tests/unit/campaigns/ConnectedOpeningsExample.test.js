@@ -2,17 +2,28 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import { connectionFlightEntry } from '../../../src/campaigns/CampaignConnections.js';
+import {
+  executePlayerCommand,
+  playerGameplayState,
+} from '../../../src/campaigns/ServerGameplay.js';
 
-function fixture() {
+function fixtureWithLibrary() {
   localStorage.clear();
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const characters = ['Sky Scout', 'Window Climber', 'Ground Observer'].map((name) =>
     library.get(library.create(name))
   );
-  return CampaignWorld.fromScene(createOpeningsTravelScene({ ruleset: '2014', characters }), {
-    ruleset: '2014',
+  return {
     library,
-  });
+    world: CampaignWorld.fromScene(createOpeningsTravelScene({ ruleset: '2014', characters }), {
+      ruleset: '2014',
+      library,
+    }),
+  };
+}
+
+function fixture() {
+  return fixtureWithLibrary().world;
 }
 
 test('a climbable opening must reference one actual carved aperture rather than unrelated solids', () => {
@@ -34,6 +45,26 @@ test('a normal top-floor window crossing costs five feet in either direction wit
   expect(inward.costFeet).toBe(5);
   expect(outward.openingCrossing.direction).toBe('out');
   expect(inward.openingCrossing.direction).toBe('in');
+});
+
+test('a short creature pays for climbing up to a higher window before exiting', () => {
+  const { world, library } = fixtureWithLibrary();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window');
+  opening.bounds.min.y = 24;
+  opening.bounds.max.y = 26.8;
+  const raised = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
+  const plan = raised.planConnection(
+    'high-window',
+    'high-floor',
+    { x: 0.5, y: 0, z: 2.5 },
+    {
+      creatureSize: 'small',
+    }
+  );
+  expect(plan.targetMapId).toBe('map-main');
+  expect(plan.costFeet).toBe(10);
+  expect(plan.routeFeet.some(({ y }) => y > 20 && y < opening.bounds.min.y)).toBe(true);
 });
 
 test('a hold at the sill need not move to the window centre before entering', () => {
@@ -136,6 +167,147 @@ test('a ground-level window can be climbed into and back out onto supported grou
   expect(outward.costFeet).toBe(5);
 });
 
+test('a normal window admits Medium creatures but not Large creatures', () => {
+  const world = fixture();
+  const position = { x: 10.5, y: 0, z: 6.5 };
+  expect(
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'medium' })
+      .targetMapId
+  ).toBe('ground-floor');
+  expect(() =>
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'large' })
+  ).toThrow(/too small/i);
+});
+
+test('a small window admits Small creatures but not Medium creatures', () => {
+  const world = fixture();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'ground-window');
+  opening.bounds.max.y = opening.bounds.min.y + 2.5;
+  world.acceptCheckpoint(scene);
+  const position = { x: 10.5, y: 0, z: 6.5 };
+  expect(() =>
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'medium' })
+  ).toThrow(/too small/i);
+  expect(
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'small' })
+      .targetMapId
+  ).toBe('ground-floor');
+});
+
+test('a narrow window in a thick wall admits a Tiny creature but not a Small one', () => {
+  const world = fixture();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'ground-window');
+  opening.bounds.max.y = opening.bounds.min.y + 1.25;
+  opening.bounds.min.z = 31.875;
+  opening.bounds.max.z = 33.125;
+  world.acceptCheckpoint(scene);
+  const position = { x: 10.5, y: 0, z: 6.5 };
+  expect(() =>
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'small' })
+  ).toThrow(/too small/i);
+  expect(
+    world.planConnection('ground-window', 'map-main', position, { creatureSize: 'tiny' })
+      .targetMapId
+  ).toBe('ground-floor');
+});
+
+test('a Large creature can use a large window with sufficient clearance', () => {
+  const world = fixture();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'ground-window');
+  opening.bounds.max.y = opening.bounds.min.y + 10;
+  scene.maps.find(({ id }) => id === 'upper-floor').originFeet.y = 20;
+  world.acceptCheckpoint(scene);
+  const inward = world.planConnection(
+    'ground-window',
+    'map-main',
+    { x: 10.5, y: 0, z: 6.5 },
+    {
+      creatureSize: 'large',
+    }
+  );
+  expect(inward.targetMapId).toBe('ground-floor');
+  expect(inward.targetPose.kind).toBe('ground');
+});
+
+test('a Small flying creature can use a small window at its actual elevation', () => {
+  const world = fixture();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'ground-window');
+  opening.bounds.max.y = opening.bounds.min.y + 2.5;
+  world.acceptCheckpoint(scene);
+  const inward = world.planConnection(
+    'ground-window',
+    'map-main',
+    { x: 10.5, y: 0.4, z: 6.5 },
+    {
+      creatureSize: 'small',
+      travelMode: 'fly',
+    }
+  );
+  expect(inward.targetMapId).toBe('ground-floor');
+  expect(inward.targetPose.kind).toBe('flight');
+  expect(inward.targetWorld.y).toBeCloseTo(0.4);
+});
+
+test('a Small creature can leave and reenter an upper small window using a saved hold', () => {
+  const world = fixture();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window');
+  opening.bounds.max.y = opening.bounds.min.y + 2.5;
+  world.acceptCheckpoint(scene);
+  const outward = world.planConnection(
+    'high-window',
+    'high-floor',
+    { x: 0.5, y: 0, z: 2.5 },
+    {
+      creatureSize: 'small',
+    }
+  );
+  expect(outward.targetMapId).toBe('map-main');
+  expect(outward.targetPose.kind).toBe('ledge');
+  const saved = world.save();
+  const actor = saved.creatures[1];
+  actor.creatureSize = 'small';
+  actor.mapId = outward.targetMapId;
+  actor.gridX = Math.floor(outward.targetWorld.x);
+  actor.gridY = Math.floor(outward.targetWorld.z);
+  actor.pose = outward.targetPose;
+  world.acceptCheckpoint(saved);
+  const inward = world.planConnection('high-window', 'map-main', outward.targetWorld, {
+    creatureSize: 'small',
+    openingHold: 'high-window',
+  });
+  expect(inward.targetMapId).toBe('high-floor');
+  expect(inward.targetPose.kind).toBe('ground');
+});
+
+test('authoritative player traversal preserves an upper-window hold for a Small creature', async () => {
+  const { world, library } = fixtureWithLibrary();
+  const scene = world.save();
+  const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window');
+  opening.bounds.max.y = opening.bounds.min.y + 2.5;
+  const actor = scene.creatures[1];
+  actor.creatureSize = 'small';
+  actor.gridX = 0;
+  actor.gridY = 2;
+  actor.pose.world = { x: 0.5, y: 0, z: 2.5 };
+  const command = {
+    kind: 'traverse',
+    tokenId: actor.id,
+    payload: { connectionId: 'high-window' },
+  };
+  const outward = await executePlayerCommand(scene, library, command);
+  expect(outward.scene.creatures[1].pose.kind).toBe('ledge');
+  const inward = await executePlayerCommand(outward.scene, library, command);
+  expect(inward.scene.creatures[1]).toMatchObject({
+    mapId: 'high-floor',
+    pose: { kind: 'ground' },
+  });
+});
+
 test('letting go plans a zero-movement physical fall to the real surface below the window', () => {
   const world = fixture();
   const outward = world.planConnection('high-window', 'high-floor', { x: 0.5, y: 0, z: 2.5 });
@@ -151,6 +323,51 @@ test('letting go plans a zero-movement physical fall to the real surface below t
   expect(drop.targetWorld.x).toBeCloseTo(outward.targetWorld.x);
   expect(drop.targetWorld.y).toBe(0);
   expect(drop.targetWorld.z).toBe(outward.targetWorld.z);
+});
+
+test('a player may release a window hold and the host resolves the real fall', async () => {
+  const { world, library } = fixtureWithLibrary();
+  library.flush = jest.fn().mockResolvedValue();
+  const plan = world.planConnection('high-window', 'high-floor', { x: 0.5, y: 0, z: 2.5 });
+  const scene = world.save();
+  const actor = scene.creatures[1];
+  actor.mapId = plan.targetMapId;
+  actor.gridX = Math.floor(plan.targetWorld.x);
+  actor.gridY = Math.floor(plan.targetWorld.z);
+  actor.pose = plan.targetPose;
+  const capability = playerGameplayState(scene, library, [actor.characterId]).ownedTokens.find(
+    ({ tokenId }) => tokenId === actor.id
+  );
+  expect(capability.availability.traverse.allowed).toBe(true);
+  expect(capability.availability['flight.drop'].allowed).toBe(true);
+  const dice = {
+    roll: jest.fn().mockResolvedValue({ total: 4, physics: [], cancelled: false }),
+  };
+  const command = {
+    kind: 'flight.drop',
+    tokenId: actor.id,
+    commandId: 'window-fall',
+    payload: { useSlowFall: false },
+  };
+  dice.roll.mockResolvedValueOnce({
+    rerollRequired: true,
+    cancelled: true,
+    physics: [{ cocked: true }],
+  });
+  const cancelled = await executePlayerCommand(scene, library, command, { dice });
+  expect(cancelled.scene).toEqual(scene);
+  expect(cancelled.receipt.rerollRequired).toBe(true);
+  const result = await executePlayerCommand(scene, library, command, { dice });
+  expect(result.scene.creatures[1]).toMatchObject({
+    mapId: 'map-main',
+    pose: { kind: 'ground' },
+  });
+  expect(result.receipt).toMatchObject({
+    type: 'flight.drop',
+    tokenId: actor.id,
+    distanceFeet: expect.any(Number),
+    result: { rawDamage: 4 },
+  });
 });
 
 test('climbing down a high window uses the remaining budget and keeps a safe hold between turns', () => {

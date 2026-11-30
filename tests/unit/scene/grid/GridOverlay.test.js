@@ -45,6 +45,94 @@ test('cavern grid fills and lines stay on low floors rather than the tall rock r
   }
 });
 
+test('the cave grid follows raised platforms and previously saved ramps', () => {
+  const engine = new TerrainEngine(25, 25);
+  engine.configureGeometryScale(1.5);
+  engine.generateBiomeElevation('cavern', { seed: 42, assetPack: 'hearthfold' });
+  const prototype = {};
+  installGridOverlayMethods(prototype);
+  const manager = Object.assign(Object.create(prototype), {
+    three,
+    scene: new three.Scene(),
+    gameManager: { terrainEngine: engine },
+    showBootstrapGrid: true,
+    _gridOverlayBaseStyle: {
+      fillColor: 0x777777,
+      fillAlpha: 0.32,
+      borderColor: 0xaaaaaa,
+      borderAlpha: 0.5,
+    },
+    _getBoardMetrics: () => ({ cols: 25, rows: 25, tileSize: 1 }),
+    _computeTileHeights: () => ({
+      heights: engine
+        .save()
+        .heights.flat()
+        .map((height) => height * 0.3),
+      elevationUnit: 0.3,
+    }),
+  });
+  manager._rebuildGridOverlay();
+  const lines = manager.scene.getObjectByName('GridLineFrame').geometry.getAttribute('position');
+  const segments = [];
+  for (let index = 0; index < lines.count; index += 2)
+    segments.push([lines.getY(index), lines.getY(index + 1)]);
+  expect(segments.some(([a, b]) => Math.abs(a + 2.355) < 1e-4 && Math.abs(b + 2.355) < 1e-4)).toBe(
+    true
+  );
+  expect(segments.some(([a, b]) => Math.abs(a + 0.355) < 1e-4 && Math.abs(b + 0.355) < 1e-4)).toBe(
+    true
+  );
+  engine.activate();
+  manager._rebuildGridOverlay(null, { force: true });
+  const editingLines = manager.scene
+    .getObjectByName('GridLineFrame')
+    .geometry.getAttribute('position');
+  expect(
+    Array.from({ length: editingLines.count }, (_, index) => editingLines.getY(index)).some(
+      (height) => Math.abs(height + 2.355) < 1e-4
+    )
+  ).toBe(true);
+  engine.geometry.addSolid({
+    id: 'generated-hearthfold-cave-terrace-ramp',
+    layerId: 'stairs',
+    source: 'generated',
+    bounds: { min: { x: 50, y: -12.5, z: 50 }, max: { x: 60, y: -2, z: 90 } },
+    shape: {
+      kind: 'polyhedron',
+      vertices: [
+        { x: 50, y: -12.5, z: 50 },
+        { x: 50, y: -2.5, z: 90 },
+        { x: 60, y: -2.5, z: 90 },
+        { x: 60, y: -12.5, z: 50 },
+        { x: 50, y: -12, z: 50 },
+        { x: 50, y: -2, z: 90 },
+        { x: 60, y: -2, z: 90 },
+        { x: 60, y: -12, z: 50 },
+      ],
+      faces: [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+      ],
+    },
+  });
+  manager._rebuildGridOverlay(null, { force: true });
+  const legacyLines = manager.scene
+    .getObjectByName('GridLineFrame')
+    .geometry.getAttribute('position');
+  let sloped = false;
+  for (let index = 0; index < legacyLines.count; index += 2)
+    if (Math.abs(legacyLines.getY(index) - legacyLines.getY(index + 1)) > 0.2) sloped = true;
+  expect(sloped).toBe(true);
+  for (const mesh of manager._gridOverlayGroup.children) {
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+});
+
 function gridManager({ cols, rows, heights, cavern = null }) {
   const prototype = {};
   installGridOverlayMethods(prototype);
@@ -86,6 +174,35 @@ test('public cavern render style keeps the grid off boundary rock', () => {
   };
   manager._rebuildGridOverlay();
   expect(manager.scene.getObjectByName('GridBaseFill').count).toBe(1);
+});
+
+test('a rasterized cavern grid stays inside the drawn L-shaped room', () => {
+  const mask = [
+    [true, true, true],
+    [true, false, false],
+    [true, false, false],
+  ];
+  const manager = gridManager({
+    cols: 3,
+    rows: 3,
+    heights: Array(9).fill(-8),
+    cavern: { version: 14, seed: 42 },
+  });
+  manager.gameManager.campaignMapId = 'cavern';
+  manager.gameManager.campaignWorld = {
+    getMap: () => ({
+      grid: { plannedInterior: true, interiorMask: mask },
+      terrain: { renderStyle: 'cavern' },
+    }),
+  };
+  manager._rebuildGridOverlay();
+  expect(manager.scene.getObjectByName('GridBaseFill').count).toBe(5);
+  const lines = manager.scene.getObjectByName('GridLineFrame').geometry.getAttribute('position');
+  for (let index = 0; index < lines.count; index += 2) {
+    const x = (lines.getX(index) + lines.getX(index + 1)) / 2;
+    const z = (lines.getZ(index) + lines.getZ(index + 1)) / 2;
+    expect(x > 1 && z > 1).toBe(false);
+  }
 });
 
 test('a flat grid emits each shared edge once', () => {

@@ -1,9 +1,9 @@
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
 import { setTokenMovementSettings } from '../../../../../src/entities/creatures/TokenMovement.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
   installHumanoidAssetFiles,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -24,7 +24,7 @@ const directions = [
   ['south', { x: 4, y: 1 }, { x: 4, y: 7 }, (_, y) => y <= 2],
 ];
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => id))('%s planned rolling landings', (type) => {
+describe.each(testedHumanoidTypes)('%s planned rolling landings', (type) => {
   test.each(directions)(
     '%s: a clear 13.5-foot drop plays the grounded roll within 30 feet',
     async (_, start, goal, isHigh) => {

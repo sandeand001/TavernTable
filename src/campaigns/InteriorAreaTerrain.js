@@ -5,10 +5,15 @@ import {
 } from '../config/biome/BiomeConstants.js';
 import {
   createPlannedCavernInterior,
+  createCavernInterior,
+  normalizeCavernRecipe,
   CAVERN_FLOOR_LEVEL,
+  CAVERN_FLOOR_MAX_LEVEL,
   SHAPED_CAVERN_FLOOR_VERSION,
   SHAPED_CAVERN_EXTERIOR_VERSION,
   SHAPED_CAVERN_RECIPE_VERSION,
+  PLANNED_CAVERN_HEIGHTFIELD_VERSION,
+  cavernFloorElevation,
   cavernRidgeElevation,
   cavernRockColor,
 } from '../terrain/generation/CavernInteriors.js';
@@ -21,13 +26,155 @@ import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../terrain/SurfaceNavigation.js';
 import { createSeededRNG } from '../utils/SeededRNG.js';
 import { darkenColor, lightenColor } from '../utils/color/ColorUtils.js';
-import { createDungeonAreaWalls, createShapedInteriorAreaWalls } from './InteriorDungeonWalls.js';
+import { createShapedInteriorAreaWalls } from './InteriorDungeonWalls.js';
 import { validateInteriorLayout } from './InteriorLayoutPlan.js';
 import { interiorShaftOpening } from './InteriorShaftGeometry.js';
 import { interiorStairLayout } from './InteriorStairGeometry.js';
-import { interiorAreaContains, interiorAreaParts, interiorWallCell } from './InteriorAreaShape.js';
+import {
+  interiorAreaCellMask,
+  interiorAreaContains,
+  interiorMaskRectangles,
+  interiorAreaParts,
+  interiorWallCell,
+  interiorWallGridLocation,
+} from './InteriorAreaShape.js';
+
+function constructedMaskGeometry(plan, area, mask, biomeKey, seed) {
+  if (mask.every((row) => row.every(Boolean))) return { version: 1, volumes: [] };
+  const geometry = new TerrainGeometry({
+    widthFeet: area.widthFeet,
+    depthFeet: area.depthFeet,
+    getTerrainHeightFeet: () => 0,
+  });
+  const appearance = getConstructionAppearance(biomeKey, seed);
+  geometry.addSolid({
+    id: `${area.id}:outside:block`,
+    layerId: 'ground',
+    bounds: {
+      min: { x: 0, y: 0, z: 0 },
+      max: { x: area.widthFeet, y: 10, z: area.depthFeet },
+    },
+    materialRole: 'masonry',
+    materialColor: appearance.wallColor,
+    materialStyle: appearance.wallMaterial,
+    source: 'generated',
+  });
+  for (const [index, rectangle] of interiorMaskRectangles(mask).entries())
+    geometry.carve({
+      id: `${area.id}:outside:floor:${index}`,
+      layerId: 'ground',
+      bounds: {
+        min: { x: rectangle.minX * 5, y: 0, z: rectangle.minZ * 5 },
+        max: { x: rectangle.maxX * 5, y: 10, z: rectangle.maxZ * 5 },
+      },
+      source: 'generated',
+    });
+  for (const connection of plan.connections)
+    for (const end of connection.ends.filter((entry) => entry.areaId === area.id && entry.side)) {
+      const [dx, dz] = {
+        north: [0, -1],
+        east: [1, 0],
+        south: [0, 1],
+        west: [-1, 0],
+      }[end.side];
+      const { x, z } = interiorWallGridLocation(
+        { cols: area.widthFeet / 5, rows: area.depthFeet / 5, interiorMask: mask },
+        end
+      );
+      for (let distance = 1; distance <= 2; distance++) {
+        const px = x + dx * distance;
+        const pz = z + dz * distance;
+        if (px < 0 || pz < 0 || px >= area.widthFeet / 5 || pz >= area.depthFeet / 5) continue;
+        geometry.carve({
+          id: `${area.id}:outside:opening:${connection.id}:${distance}`,
+          layerId: 'ground',
+          bounds: {
+            min: { x: px * 5, y: 0, z: pz * 5 },
+            max: { x: (px + 1) * 5, y: 8, z: (pz + 1) * 5 },
+          },
+          source: 'generated',
+        });
+      }
+    }
+  return geometry.save();
+}
+
+function gridShapedRoutes(plan, area) {
+  const mask = interiorAreaCellMask(area);
+  const cols = area.widthFeet / 5;
+  const rows = area.depthFeet / 5;
+  const targets = interiorAreaParts(area).map((part) => ({
+    x: Math.floor((part.xFeet + part.widthFeet / 2) / 5),
+    z: Math.floor((part.zFeet + part.depthFeet / 2) / 5),
+  }));
+  for (const part of interiorAreaParts(area)) {
+    if (part.widthFeet !== 5 && part.depthFeet !== 5) continue;
+    for (let z = part.zFeet / 5; z < (part.zFeet + part.depthFeet) / 5; z++)
+      for (let x = part.xFeet / 5; x < (part.xFeet + part.widthFeet) / 5; x++)
+        if (mask[z][x]) targets.push({ x, z });
+  }
+  for (const connection of plan.connections)
+    for (const end of connection.ends.filter((entry) => entry.areaId === area.id)) {
+      const cell = end.side ? interiorWallCell(area, end) : { x: end.xFeet / 5, z: end.zFeet / 5 };
+      targets.push(cell);
+      if (end.side) {
+        const [dx, dz] = {
+          north: [0, -1],
+          east: [1, 0],
+          south: [0, 1],
+          west: [-1, 0],
+        }[end.side];
+        const adjacent = { x: cell.x + dx, z: cell.z + dz };
+        if (mask[adjacent.z]?.[adjacent.x]) targets.push(adjacent);
+      }
+    }
+  const start = targets[0];
+  if (!mask[start.z]?.[start.x]) throw new Error('The room shape has no usable grid center');
+  const key = ({ x, z }) => `${x}:${z}`;
+  const parents = new Map([[key(start), null]]);
+  const queue = [start];
+  for (let index = 0; index < queue.length; index++) {
+    const current = queue[index];
+    for (const [dx, dz] of [
+      [1, 0],
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+    ]) {
+      const next = { x: current.x + dx, z: current.z + dz };
+      const id = key(next);
+      if (
+        next.x < 0 ||
+        next.z < 0 ||
+        next.x >= cols ||
+        next.z >= rows ||
+        !mask[next.z][next.x] ||
+        parents.has(id)
+      )
+        continue;
+      parents.set(id, current);
+      queue.push(next);
+    }
+  }
+  const routes = new Map();
+  for (const target of targets) {
+    if (!parents.has(key(target)))
+      throw new Error('The room pieces and connections need a continuous five-foot grid route');
+    let current = target;
+    while (current && !routes.has(key(current))) {
+      routes.set(key(current), current);
+      current = parents.get(key(current));
+    }
+  }
+  return [...routes.values()].map(({ x, z }) => ({
+    min: { x: x * 5, z: z * 5 },
+    max: { x: (x + 1) * 5, z: (z + 1) * 5 },
+  }));
+}
 
 export function shapedInteriorRoutes(plan, area, terrain) {
+  if (terrain.interiorMask || terrain.cavern?.version === PLANNED_CAVERN_HEIGHTFIELD_VERSION)
+    return gridShapedRoutes(plan, area);
   const wall = terrain.geometry.volumes.find((volume) => volume.id === `${area.id}:shape:wall`);
   if (!wall) throw new Error('The shaped room is missing its physical walls');
   const floor = wall.bounds.min.y;
@@ -170,14 +317,18 @@ export function createInteriorAreaTerrain(
     throw new Error('Choose a valid planned interior area, biome and seed');
   const cols = area.widthFeet / 5;
   const rows = area.depthFeet / 5;
-  const selectedRecipe = recipeVersion ?? (area.shape ? SHAPED_CAVERN_RECIPE_VERSION : 9);
+  const selectedRecipe = recipeVersion ?? PLANNED_CAVERN_HEIGHTFIELD_VERSION;
   let terrain;
   let shapeValidated = false;
   if (!CAVERN_BIOME_KEYS.includes(biomeKey)) {
+    const mask = interiorAreaCellMask(area);
     terrain = {
       heights: Array.from({ length: rows }, () => Array(cols).fill(0)),
-      geometry: createDungeonAreaWalls(plan, areaId, { biomeKey }),
+      geometry: constructedMaskGeometry(plan, area, mask, biomeKey, seed),
+      interiorMask: mask,
     };
+    gridShapedRoutes(plan, area);
+    shapeValidated = true;
   } else {
     const openings = [];
     const landings = new Map();
@@ -186,18 +337,91 @@ export function createInteriorAreaTerrain(
         if (end.side) openings.push({ side: end.side, offsetFeet: end.offsetFeet });
         else landings.set(`${end.xFeet}:${end.zFeet}`, { xFeet: end.xFeet, zFeet: end.zFeet });
     }
-    terrain = createPlannedCavernInterior({
-      biomeKey,
-      seed,
-      cols,
-      rows,
-      kind: area.kind === 'corridor' ? 'tunnel' : 'chamber',
-      openings,
-      landings: [...landings.values()],
-      recipeVersion: selectedRecipe,
-      feetPerLevel,
-    });
-    if (area.shape) {
+    const kind = area.kind === 'corridor' ? 'tunnel' : 'chamber';
+    if (selectedRecipe === PLANNED_CAVERN_HEIGHTFIELD_VERSION) {
+      const original = createCavernInterior({
+        biomeKey,
+        seed,
+        cols: Math.max(5, cols),
+        rows: Math.max(5, rows),
+        kind,
+        exits: [],
+        recipeVersion: 7,
+        feetPerLevel,
+      });
+      const offsetX = Math.floor((Math.max(5, cols) - cols) / 2);
+      const offsetZ = Math.floor((Math.max(5, rows) - rows) / 2);
+      const mask = interiorAreaCellMask(area);
+      terrain = {
+        heights: original.heights
+          .slice(offsetZ, offsetZ + rows)
+          .map((row) => row.slice(offsetX, offsetX + cols)),
+        geometry: original.geometry,
+        cavern: normalizeCavernRecipe({
+          version: selectedRecipe,
+          kind,
+          seed,
+          exits: [...new Set(openings.map(({ side }) => side))],
+          openings,
+          landings: [...landings.values()],
+        }),
+        interiorMask: mask,
+      };
+      for (let z = 0; z < rows; z++)
+        for (let x = 0; x < cols; x++)
+          if (!mask[z][x]) terrain.heights[z][x] = cavernRidgeElevation(x, z, seed);
+          else if (terrain.heights[z][x] > CAVERN_FLOOR_MAX_LEVEL)
+            terrain.heights[z][x] = cavernFloorElevation(x + offsetX, z + offsetZ, seed);
+      const routes = shapedInteriorRoutes(plan, area, terrain);
+      for (const { min } of routes) terrain.heights[min.z / 5][min.x / 5] = CAVERN_FLOOR_LEVEL;
+      const reserved = new Set(routes.map(({ min }) => `${min.x / 5}:${min.z / 5}`));
+      const floorCells = mask.flatMap((row, z) =>
+        row.flatMap((inside, x) => (inside ? [{ x, z }] : []))
+      );
+      if (new Set(floorCells.map(({ x, z }) => terrain.heights[z][x])).size === 1) {
+        const free = floorCells.filter(({ x, z }) => !reserved.has(`${x}:${z}`));
+        for (let attempt = 1; attempt <= 8 && free.length > 1; attempt++) {
+          const alternate = (seed + Math.imul(attempt, 0x9e3779b9)) >>> 0;
+          const levels = free.map(({ x, z }) =>
+            cavernFloorElevation(x + offsetX, z + offsetZ, alternate)
+          );
+          if (!levels.some((level) => level !== CAVERN_FLOOR_LEVEL)) continue;
+          free.forEach(({ x, z }, index) => {
+            terrain.heights[z][x] = levels[index];
+          });
+          break;
+        }
+      }
+      for (const connection of plan.connections)
+        for (const end of connection.ends.filter(
+          (entry) => entry.areaId === areaId && entry.side
+        )) {
+          const cell = interiorWallCell(area, end);
+          const [dx, dz] = {
+            north: [0, -1],
+            east: [1, 0],
+            south: [0, 1],
+            west: [-1, 0],
+          }[end.side];
+          const x = cell.x + dx;
+          const z = cell.z + dz;
+          if (x >= 0 && z >= 0 && x < cols && z < rows) terrain.heights[z][x] = CAVERN_FLOOR_LEVEL;
+        }
+      shapeValidated = true;
+    } else {
+      terrain = createPlannedCavernInterior({
+        biomeKey,
+        seed,
+        cols,
+        rows,
+        kind,
+        openings,
+        landings: [...landings.values()],
+        recipeVersion: selectedRecipe,
+        feetPerLevel,
+      });
+    }
+    if (area.shape && selectedRecipe !== PLANNED_CAVERN_HEIGHTFIELD_VERSION) {
       terrain.heights = Array.from({ length: rows }, () => Array(cols).fill(CAVERN_FLOOR_LEVEL));
       terrain.geometry = createShapedInteriorAreaWalls(plan, areaId, {
         biomeKey,
@@ -344,7 +568,7 @@ export function createInteriorAreaTerrain(
       );
   }
   const cavern = CAVERN_BIOME_KEYS.includes(biomeKey);
-  const appearance = cavern ? null : getConstructionAppearance(biomeKey);
+  const appearance = cavern ? null : getConstructionAppearance(biomeKey, seed);
   for (const { connection, layout } of stairs) {
     const end = layout.lowerAreaId === areaId ? layout.lower : layout.upper;
     const floor = terrain.heights[end.zFeet / 5][end.xFeet / 5] * feetPerLevel;
@@ -513,6 +737,7 @@ export function planInteriorAreaScenery(
         SHAPED_CAVERN_FLOOR_VERSION,
         SHAPED_CAVERN_EXTERIOR_VERSION,
         SHAPED_CAVERN_RECIPE_VERSION,
+        PLANNED_CAVERN_HEIGHTFIELD_VERSION,
       ].includes(terrain?.cavern?.version)) ||
     !Array.isArray(terrain?.heights) ||
     !Number.isInteger(rows) ||
@@ -534,7 +759,11 @@ export function planInteriorAreaScenery(
     !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack)
   )
     throw new Error('Choose a valid planned interior scenery configuration');
-  const shaped = terrain.geometry.volumes.some((volume) => volume.id.endsWith(':shape:wall'));
+  const shaped =
+    terrain.geometry.volumes.some((volume) => volume.id.endsWith(':shape:wall')) ||
+    (terrain.interiorMask && plan?.areas.some((area) => area.id === areaId && area.shape)) ||
+    (terrain.cavern?.version === PLANNED_CAVERN_HEIGHTFIELD_VERSION &&
+      plan?.areas.some((area) => area.id === areaId && area.shape));
   let shapedArea = null;
   if (shaped) {
     validateInteriorLayout(plan);
@@ -570,6 +799,8 @@ export function planInteriorAreaScenery(
         });
     }
   }
+  let constructedDressing = [];
+  let constructedArea = null;
   if (PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(biomeKey)) {
     if (!['standard', 'hearthfold'].includes(assetPack))
       throw new Error('Choose built-in constructed interior scenery');
@@ -577,6 +808,7 @@ export function planInteriorAreaScenery(
     const area = plan.areas.find(({ id }) => id === areaId);
     if (!area || area.widthFeet !== cols * 5 || area.depthFeet !== rows * 5)
       throw new Error('Choose a matching room for interior scenery');
+    constructedArea = area;
     const reserved = new Set();
     const shapeGeometry = shapedArea
       ? new TerrainGeometry({
@@ -642,7 +874,7 @@ export function planInteriorAreaScenery(
     }
     const torchModel =
       assetPack === 'hearthfold' ? HEARTHFOLD_DUNGEON_TORCH : 'source-dungeon-torch';
-    return candidates
+    constructedDressing = candidates
       .slice(0, Math.ceil((candidates.length * densityMultiplier) / 12))
       .map((cell) => ({
         generatedBiome: true,
@@ -654,8 +886,13 @@ export function planInteriorAreaScenery(
         placeableId: torchModel,
         ...cell,
       }));
+    if (assetPack === 'standard' || biomeKey !== 'dungeon') return constructedDressing;
   }
   const getHeightAt = (x, z) => terrain.heights[z][x];
+  const floorTileReservations = [...sceneryReservations];
+  for (const volume of terrain.geometry.volumes)
+    if (volume.operation === 'subtract' && volume.throughTerrain)
+      floorTileReservations.push(volume.bounds);
   if (shapedArea)
     for (let z = 0; z < rows; z++) {
       let start = null;
@@ -667,17 +904,41 @@ export function planInteriorAreaScenery(
           );
         if (!inside && start === null) start = x;
         if ((inside || x === cols) && start !== null) {
-          if (start < x)
-            sceneryReservations.push({
+          if (start < x) {
+            const bounds = {
               min: { x: start * 5, z: z * 5 },
               max: { x: x * 5, z: (z + 1) * 5 },
-            });
+            };
+            sceneryReservations.push(bounds);
+            floorTileReservations.push(bounds);
+          }
           start = null;
         }
       }
     }
-  const shapedRoutes = shapedArea ? shapedInteriorRoutes(plan, shapedArea, terrain) : [];
+  const shapedRoutes = shapedArea
+    ? shapedInteriorRoutes(plan, shapedArea, terrain)
+    : constructedArea
+      ? gridShapedRoutes(plan, constructedArea)
+      : [];
   sceneryReservations.push(...shapedRoutes);
+  const wallOpenings = shapedArea
+    ? plan.connections.flatMap((connection) =>
+        connection.ends
+          .filter((end) => end.areaId === areaId && end.side)
+          .map((end) => {
+            const { x, z } = interiorWallGridLocation(
+              {
+                cols,
+                rows,
+                interiorMask: terrain.interiorMask || interiorAreaCellMask(shapedArea),
+              },
+              end
+            );
+            return { x, z, side: end.side };
+          })
+      )
+    : [];
   const plannedTerrain = {
     cols,
     rows,
@@ -688,24 +949,32 @@ export function planInteriorAreaScenery(
       save: () => terrain.geometry,
     },
   };
-  return planBiomePopulation(
-    {
-      gameManager: { cols, rows, terrainEngine: plannedTerrain },
-      getTerrainHeight: getHeightAt,
-      getTreeDensityMultiplier: () => densityMultiplier,
-      _biomeSeed: seed,
-      assetPack,
-      reservedSceneryBounds: sceneryReservations,
-      ...(shapedArea && terrain.cavern.version >= 10
-        ? {
-            cavernRouteCells: shapedRoutes.map(({ min }) => ({
-              x: Math.round(min.x / 5),
-              z: Math.round(min.z / 5),
-            })),
-          }
-        : {}),
-    },
-    biomeKey,
-    seed
-  );
+  return [
+    ...constructedDressing,
+    ...planBiomePopulation(
+      {
+        gameManager: { cols, rows, terrainEngine: plannedTerrain },
+        getTerrainHeight: getHeightAt,
+        getTreeDensityMultiplier: () => densityMultiplier,
+        _biomeSeed: seed,
+        assetPack,
+        reservedSceneryBounds: sceneryReservations,
+        reservedFloorTileBounds: floorTileReservations,
+        ...(terrain.interiorMask || shapedArea
+          ? { interiorCellMask: terrain.interiorMask || interiorAreaCellMask(shapedArea) }
+          : {}),
+        ...(wallOpenings.length ? { cavernWallOpenings: wallOpenings } : {}),
+        ...(shapedArea && terrain.cavern?.version >= 10
+          ? {
+              cavernRouteCells: shapedRoutes.map(({ min }) => ({
+                x: Math.round(min.x / 5),
+                z: Math.round(min.z / 5),
+              })),
+            }
+          : {}),
+      },
+      biomeKey,
+      seed
+    ),
+  ];
 }

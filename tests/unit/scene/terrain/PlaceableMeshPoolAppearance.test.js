@@ -10,6 +10,12 @@ import {
 } from 'three';
 
 import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
+import {
+  HEARTHFOLD_SHELF_FINISHES,
+  HEARTHFOLD_VILLAGE_SHOP_KIT,
+  HEARTHFOLD_CLOTH_PALETTES,
+  HEARTHFOLD_TAILOR_KIT,
+} from '../../../../src/config/assets/HearthfoldAssets.js';
 
 function makePool(initialCapacity = 8) {
   const texture = new Texture();
@@ -56,6 +62,154 @@ function materialFor(pool, handle) {
 }
 
 describe('Biome-specific model appearances', () => {
+  test('cloth palettes own separate colors while retaining the crate texture and saved choices', async () => {
+    const first = makePool();
+    const cloth = (palette, gridX) => ({
+      ...placement('town', gridX),
+      modelKey: HEARTHFOLD_TAILOR_KIT.cloth,
+      variantKey: palette?.variantKey,
+      type: 'structure',
+      renderProfile: 'model',
+      persistedScale: { x: 1, y: 1, z: 1 },
+    });
+    const legacy = await first.pool.addPlaceable(cloth(null, 1));
+    const earth = await first.pool.addPlaceable(cloth(HEARTHFOLD_CLOTH_PALETTES.earth, 2));
+    const jewel = await first.pool.addPlaceable(cloth(HEARTHFOLD_CLOTH_PALETTES.jewel, 3));
+    expect(earth.key).not.toBe(legacy.key);
+    expect(jewel.key).not.toBe(earth.key);
+    const shaders = [earth, jewel].map((handle) => {
+      const material = materialFor(first.pool, handle)[0];
+      expect(material.map).toBe(first.texture);
+      expect(material.color.equals(first.bark.color)).toBe(true);
+      const shader = {
+        vertexShader: '#include <begin_vertex>',
+        fragmentShader: '#include <map_fragment>',
+        uniforms: {},
+      };
+      material.onBeforeCompile(shader, null);
+      return shader;
+    });
+    expect(shaders[0].uniforms.uClothPaintColors.value).not.toBe(
+      shaders[1].uniforms.uClothPaintColors.value
+    );
+    expect(shaders[0].uniforms.uClothPaintColors.value.map((color) => color.getHex())).toEqual(
+      HEARTHFOLD_CLOTH_PALETTES.earth.colors
+    );
+    const saved = await first.pool.snapshotPlacements();
+    const second = makePool();
+    try {
+      await second.pool.restorePlacements(saved);
+      expect(await second.pool.snapshotPlacements()).toEqual(saved);
+      expect(first.bark.color.getHex()).toBe(0x96735c);
+    } finally {
+      first.pool.dispose();
+      second.pool.dispose();
+    }
+  });
+
+  test('shelf paint groups and saved choices stay separate without altering cached materials or geometry', async () => {
+    const first = makePool();
+    const shelf = (variantKey, gridX) => ({
+      ...placement('town', gridX),
+      modelKey: HEARTHFOLD_VILLAGE_SHOP_KIT.shelves,
+      variantKey,
+      type: 'structure',
+      renderProfile: 'model',
+      persistedScale: { x: 1, y: 1, z: 1 },
+    });
+    const legacy = await first.pool.addPlaceable(shelf(undefined, 1));
+    const wood = await first.pool.addPlaceable(shelf(HEARTHFOLD_SHELF_FINISHES.wood.variantKey, 2));
+    const blue = await first.pool.addPlaceable(shelf(HEARTHFOLD_SHELF_FINISHES.blue.variantKey, 3));
+    const repeated = await first.pool.addPlaceable(
+      shelf(HEARTHFOLD_SHELF_FINISHES.wood.variantKey, 4)
+    );
+    expect(legacy.key).not.toBe(wood.key);
+    expect(wood.key).not.toBe(blue.key);
+    expect(repeated.key).toBe(wood.key);
+    expect(materialFor(first.pool, wood)[0].color.equals(first.bark.color)).toBe(true);
+    expect(materialFor(first.pool, wood)[1].alphaTest).toBe(first.leaves.alphaTest);
+    expect(materialFor(first.pool, wood)[0].map).toBe(first.texture);
+    expect(first.bark.color.getHex()).toBe(0x96735c);
+    const legacyGeometry = first.pool._groups.get(legacy.key).instancedMesh.geometry;
+    const woodGeometry = first.pool._groups.get(wood.key).instancedMesh.geometry;
+    expect(woodGeometry.getAttribute('position').array).toEqual(
+      legacyGeometry.getAttribute('position').array
+    );
+    expect(woodGeometry.getAttribute('uv').array).toEqual(legacyGeometry.getAttribute('uv').array);
+    const saved = await first.pool.snapshotPlacements();
+    expect(
+      saved.filter((entry) => entry.variantKey === HEARTHFOLD_SHELF_FINISHES.wood.variantKey)
+    ).toHaveLength(2);
+    const second = makePool();
+    try {
+      await second.pool.restorePlacements(saved);
+      expect(await second.pool.snapshotPlacements()).toEqual(saved);
+    } finally {
+      first.pool.dispose();
+      second.pool.dispose();
+    }
+  });
+
+  test('unknown shelf finishes fail explicitly rather than silently turning green', async () => {
+    const { pool } = makePool();
+    try {
+      await expect(
+        pool.addPlaceable({
+          ...placement('town'),
+          modelKey: HEARTHFOLD_VILLAGE_SHOP_KIT.shelves,
+          variantKey: 'hearthfold-shelf-finish-rainbow',
+          type: 'structure',
+          persistedScale: { x: 1, y: 1, z: 1 },
+        })
+      ).rejects.toThrow(/shelf finish/i);
+    } finally {
+      pool.dispose();
+    }
+  });
+
+  test('shelf paint owns its shader colors and retains exotic opacity and glow', async () => {
+    const { pool, leaves } = makePool();
+    try {
+      const shelf = (finish, gridX) => ({
+        ...placement('feywildBloom', gridX),
+        modelKey: HEARTHFOLD_VILLAGE_SHOP_KIT.shelves,
+        variantKey: finish.variantKey,
+        appearanceVariant: 2,
+        type: 'structure',
+        renderProfile: 'model',
+        persistedScale: { x: 1, y: 1, z: 1 },
+      });
+      const wood = await pool.addPlaceable(shelf(HEARTHFOLD_SHELF_FINISHES.wood, 1));
+      const blue = await pool.addPlaceable(shelf(HEARTHFOLD_SHELF_FINISHES.blue, 2));
+      const compiled = [wood, blue].map((handle) => {
+        const material = materialFor(pool, handle)[1];
+        const shader = {
+          vertexShader: '#include <begin_vertex>',
+          fragmentShader: '#include <map_fragment>',
+          uniforms: {},
+        };
+        material.onBeforeCompile(shader, null);
+        expect(material.opacity).toBe(0.75);
+        expect(material.alphaTest).toBe(leaves.alphaTest * 0.75);
+        expect(material.emissiveIntensity).toBe(0.16);
+        return shader;
+      });
+      expect(compiled[0].uniforms.uShelfPaintColor.value).not.toBe(
+        compiled[1].uniforms.uShelfPaintColor.value
+      );
+      expect(compiled[0].uniforms.uShelfPaintColor.value.getHex()).toBe(
+        HEARTHFOLD_SHELF_FINISHES.wood.color
+      );
+      expect(compiled[1].uniforms.uShelfPaintColor.value.getHex()).toBe(
+        HEARTHFOLD_SHELF_FINISHES.blue.color
+      );
+      expect(leaves.opacity).toBe(1);
+      expect(leaves.emissiveIntensity).toBe(1);
+    } finally {
+      pool.dispose();
+    }
+  });
+
   test('glowing mushrooms use owned emissive materials and scale with the map grid', async () => {
     const { pool, gameManager, bark, leaves, texture } = makePool();
     gameManager.spatial.tileWorldSize = 0.8;

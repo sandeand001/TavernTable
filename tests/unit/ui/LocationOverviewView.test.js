@@ -2,8 +2,71 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import LocationOverviewView from '../../../src/ui/campaigns/LocationOverviewView.js';
+import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { createInteriorAreaTerrain } from '../../../src/campaigns/InteriorAreaTerrain.js';
+
+test('the overview uses tactical portrait precedence and keeps markers without images', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const characterId = library.create('Portrait hero');
+  const image = `data:image/jpeg;base64,${btoa('\xff\xd8\xff')}`;
+  const publicImage = `data:image/jpeg;base64,${btoa('\xff\xd8\xffpublic')}`;
+  library.edit(characterId, { portraitImage: image });
+  const original = sceneState({ characterId, name: 'Portrait hero' });
+  const other = sceneState({ name: 'No portrait' }).creatures[0];
+  other.id = 'token-2';
+  other.instanceNumber = 2;
+  other.gridX = 3;
+  other.pose.world.x = 3.5;
+  original.creatures.push(other);
+  original.tokenCounters = { nextId: 2, types: [['mannequin', 2]] };
+  const context = { ruleset: '2014', library };
+  const scene = CampaignWorld.fromScene(original, context).save();
+  scene.maps[0].quarterTurns = 1;
+  const world = CampaignWorld.fromScene(scene, context);
+  const gm = {
+    campaignWorld: world,
+    campaignMapId: 'map-main',
+    placedTokens: [{ id: 'token-1', publicPortraitImage: publicImage }],
+    characterServices: { library, workspace: { store: { identity: { role: 'dm' } } } },
+  };
+  const view = new LocationOverviewView({ gameManager: gm, onViewMap: async () => true });
+  const rendering = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+  try {
+    view.scene = scene;
+    view.world = world;
+    view.populateLocations(world.getLocationId('map-main'));
+    view.render();
+    const first = view.root.querySelector('[data-overview-portrait="token-1"]');
+    expect(first?.getAttribute('href')).toBe(image);
+    expect(first.getAttribute('preserveAspectRatio')).toBe('xMidYMid slice');
+    expect(first.getAttribute('transform')).toMatch(/^rotate\(-90 /);
+    expect(view.root.querySelector('[data-overview-creature="token-2"]')).not.toBeNull();
+    expect(view.root.querySelector('[data-overview-portrait="token-2"]')).toBeNull();
+    library.edit(characterId, { portraitImage: null });
+    view.render();
+    const fallback = view.root.querySelector('[data-overview-portrait="token-1"]');
+    expect(fallback?.getAttribute('href')).toBe(publicImage);
+    first.dispatchEvent(new Event('error'));
+    expect(rendering).not.toHaveBeenCalled();
+    fallback.dispatchEvent(new Event('error'));
+    expect(rendering).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({ operation: 'loadPortrait', tokenId: 'token-1' })
+    );
+    expect(view.root.querySelector('[data-overview-portrait="token-1"]')).toBeNull();
+    expect(view.root.querySelector('[data-overview-creature="token-1"]').getAttribute('r')).toBe(
+      '4'
+    );
+    gm.placedTokens[0].publicPortraitImage = null;
+    view.render();
+    expect(view.root.querySelector('[data-overview-portrait="token-1"]')).toBeNull();
+    expect(view.root.querySelector('[data-overview-creature="token-1"]')).not.toBeNull();
+  } finally {
+    view.dispose();
+    rendering.mockRestore();
+  }
+});
 
 test('the DM overview identifies older rooms whose scenery needs a safe resave', () => {
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
@@ -95,7 +158,7 @@ test('the DM overview identifies older rooms whose scenery needs a safe resave',
   }
 });
 
-test.each([9, 10, 11])(
+test.each([9, 10, 11, 12, 13])(
   'the overview offers a cancellable update for version-%s caverns',
   (version) => {
     const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
@@ -149,6 +212,8 @@ test.each([9, 10, 11])(
         connectorFixtureVersion: prepared.scene.interiorLayouts[0].connectorFixtureVersion,
       })
     );
+    delete map.grid.interiorMask;
+    delete map.grid.exteriorWalls;
     const gm = {
       campaignWorld: CampaignWorld.fromScene(prepared.scene, context),
       campaignMapId: 'map-main',

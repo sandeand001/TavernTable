@@ -56,6 +56,24 @@ export function attachHostSessionUpdates({
     const error = services.autosave.pauseForSharedUpdate();
     output.textContent = `Paused / conflict: ${error.message}`;
   };
+  const finishCommittedMotion = (token, entry) => {
+    const adapter = gameManager.token3DAdapter;
+    const finish = () => adapter.finishApprovedMovement?.(token, entry.motion.route.at(-1));
+    if (finish()) return;
+    const pending = adapter._approvedMovementRequests?.get(token);
+    if (pending?.ready)
+      void pending.ready
+        .then((ready) => {
+          if (ready) finish();
+        })
+        .catch((error) =>
+          GameErrors.rendering(error, {
+            component: 'HostSessionUpdates',
+            operation: 'finishCommittedPresentation',
+            tokenId: token.id,
+          })
+        );
+  };
   const presentImmediately = (entry, { live = false } = {}) => {
     try {
       if (live) validateLivePlayerPresentation(entry);
@@ -68,27 +86,30 @@ export function attachHostSessionUpdates({
       }
       if (entry.kind !== 'move') return;
       const key = presentationKey(entry);
-      if (key && presented.has(key)) return;
+      if (key && presented.has(key)) {
+        if (!live && entry.motion.completed === true) finishCommittedMotion(token, entry);
+        return;
+      }
       if (key) {
         if (presented.size >= 512) presented.delete(presented.values().next().value);
         presented.add(key);
       }
-      void gameManager.token3DAdapter
-        .playApprovedMovement(token, {
+      const completion = gameManager.token3DAdapter.playApprovedMovement(token, {
+        tokenId: entry.tokenId,
+        commandId: entry.commandId,
+        ...entry.motion,
+        continuing: entry.motion.completed === false ? entry.motion.continuing : live,
+        holdUntilFinish: live && entry.motion.completed === true,
+      });
+      if (!live && entry.motion.completed === true) finishCommittedMotion(token, entry);
+      void completion.catch((error) => {
+        if (key) presented.delete(key);
+        GameErrors.rendering(error, {
+          component: 'HostSessionUpdates',
+          operation: live ? 'livePresentation' : 'acceptedPresentation',
           tokenId: entry.tokenId,
-          commandId: entry.commandId,
-          ...entry.motion,
-          continuing: entry.motion.completed === false ? entry.motion.continuing : true,
-          holdUntilFinish: entry.motion.completed === true,
-        })
-        .catch((error) => {
-          if (key) presented.delete(key);
-          GameErrors.rendering(error, {
-            component: 'HostSessionUpdates',
-            operation: live ? 'livePresentation' : 'acceptedPresentation',
-            tokenId: entry.tokenId,
-          });
         });
+      });
     } catch (error) {
       GameErrors.gameState(error, {
         component: 'HostSessionUpdates',

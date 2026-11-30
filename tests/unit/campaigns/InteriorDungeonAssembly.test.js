@@ -12,6 +12,10 @@ import {
   CAVERN_BIOME_KEYS,
   PLANNED_INTERIOR_BIOMES,
 } from '../../../src/config/biome/BiomeConstants.js';
+import {
+  CONSTRUCTION_MATERIALS,
+  getConstructionAppearance,
+} from '../../../src/config/biome/ConstructionPalettes.js';
 import { logicalPassageEndpoint } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
@@ -21,6 +25,8 @@ import { navigationGeometry } from '../../../src/scene/token-adapter/movement/Su
 import { interiorStairLayout } from '../../../src/campaigns/InteriorStairGeometry.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { buildExteriorCavernWallGeometry } from '../../../src/scene/terrain/ExteriorCavernWallView.js';
+import { interiorFootprint } from '../../../src/scene/terrain/InteriorFootprint.js';
+import { getMapTerrainAppearance } from '../../../src/scene/terrain/TerrainMaterialFactory.js';
 import {
   BoundaryWallCutaway,
   dungeonBoundaryWalls,
@@ -37,9 +43,15 @@ import {
 import {
   createInteriorAreaTerrain,
   planInteriorAreaScenery,
+  shapedInteriorRoutes,
 } from '../../../src/campaigns/InteriorAreaTerrain.js';
 import { createCavernInterior } from '../../../src/terrain/generation/CavernInteriors.js';
-import { interiorAreaContains } from '../../../src/campaigns/InteriorAreaShape.js';
+import {
+  interiorAreaCellMask,
+  interiorAreaContains,
+  interiorWallGridLocation,
+} from '../../../src/campaigns/InteriorAreaShape.js';
+import { hearthfoldCaveWallCoverage } from '../../../src/scene/terrain/HearthfoldCaveWalls.js';
 import { validateShaftOpenings } from '../../../src/campaigns/InteriorShaftGeometry.js';
 import { physicalSegmentSight } from '../../../src/campaigns/PhysicalMapQueries.js';
 import {
@@ -92,6 +104,25 @@ function fixture() {
   return { scene, context, plan };
 }
 
+function useLegacyShapedCaverns(prepared, plan, recipeVersion = 13) {
+  for (const { areaId, mapId } of prepared.areas) {
+    const area = plan.areas.find(({ id }) => id === areaId);
+    const map = prepared.scene.maps.find(({ id }) => id === mapId);
+    if (!area.shape || !CAVERN_BIOME_KEYS.includes(map.terrain.biome)) continue;
+    const terrain = createInteriorAreaTerrain(plan, areaId, {
+      biomeKey: map.terrain.biome,
+      seed: map.terrain.seed,
+      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
+      connectorFixtureVersion: 4,
+      recipeVersion,
+    });
+    Object.assign(map.terrain, terrain);
+    delete map.grid.interiorMask;
+    delete map.grid.exteriorWalls;
+  }
+  return prepared;
+}
+
 function expectRoomViewFootprint(world, assets, floor, inside, outside) {
   for (const viewer of [world, new PublicPlayerLocation(assets)]) {
     const map = viewer.getMap('map-main');
@@ -105,19 +136,334 @@ function expectRoomViewFootprint(world, assets, floor, inside, outside) {
     });
     const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
     const mesh = new three.Mesh(rendered, material);
-    const hit = ([x, z]) =>
+    const hits = ([x, z]) =>
       new three.Raycaster(new three.Vector3(x, 20, z), new three.Vector3(0, -1, 0)).intersectObject(
         mesh
-      ).length > 0;
+      );
     try {
-      expect(hit(inside)).toBe(true);
-      expect(hit(outside)).toBe(false);
+      expect(hits(inside).length).toBeGreaterThan(0);
+      if (map.grid.exteriorWalls)
+        expect(
+          hits(outside).some(
+            (hit) =>
+              hit.face.normal.y > 0.9 &&
+              Math.abs(hit.point.y - floor) <= map.terrain.worldElevationUnit * 1.1 + 1e-4
+          )
+        ).toBe(false);
+      else expect(hits(outside)).toHaveLength(0);
     } finally {
       rendered.dispose();
       material.dispose();
     }
   }
 }
+
+test.each([
+  [5, [3, 5, 5, 5, 3]],
+  [9, [5, 7, 9, 9, 9, 9, 9, 7, 5]],
+  [16, [6, 10, 12, 14, 14, 16, 16, 16, 16, 16, 16, 14, 14, 12, 10, 6]],
+])('a %s-cell circular footprint follows the filled pixel-circle pattern', (size, rows) => {
+  const mask = interiorAreaCellMask({
+    widthFeet: size * 5,
+    depthFeet: size * 5,
+    shape: {
+      parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: size * 5, depthFeet: size * 5 }],
+    },
+  });
+  expect(mask.map((row) => row.filter(Boolean).length)).toEqual(rows);
+});
+
+test.each(CAVERN_BIOME_KEYS)(
+  '%s keeps the drawn circular footprint largely playable',
+  (biomeKey) => {
+    const area = {
+      id: 'round',
+      floorId: 'ground',
+      xFeet: 0,
+      zFeet: 0,
+      widthFeet: 80,
+      depthFeet: 80,
+      shape: {
+        parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 80, depthFeet: 80 }],
+      },
+    };
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [area],
+      connections: [
+        {
+          id: 'exit',
+          kind: 'outside',
+          ends: [
+            {
+              areaId: 'round',
+              side: 'north',
+              offsetFeet: 35,
+              wallFeet: 40 - Math.sqrt(40 ** 2 - 2.5 ** 2),
+            },
+          ],
+        },
+      ],
+    };
+    const terrain = createInteriorAreaTerrain(plan, area.id, { biomeKey, seed: 42 });
+    const heights = terrain.heights.flatMap((row, z) =>
+      row.filter((_, x) => terrain.interiorMask[z][x])
+    );
+    expect(heights.filter((height) => height <= -5).length / heights.length).toBeGreaterThanOrEqual(
+      0.95
+    );
+    for (const z of [0, 15]) {
+      const edge = terrain.heights[z].filter((_, x) => terrain.interiorMask[z][x]);
+      expect(edge.filter((height) => height <= -5).length / edge.length).toBeGreaterThanOrEqual(
+        0.8
+      );
+    }
+    expect(new Set(heights.filter((height) => height <= -5)).size).toBeGreaterThan(1);
+    const geometry = new TerrainGeometry({
+      widthFeet: 80,
+      depthFeet: 80,
+      getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
+    });
+    geometry.load(terrain.geometry);
+    const range = buildSurfaceRange({
+      geometry,
+      start: { gridX: 8, gridY: 8, heightFeet: terrain.heights[8][8] * 1.5 },
+      speedFeet: 1500,
+    });
+    const reachable = new Set(
+      [...range.tiles.values()].map(({ gridX, gridY }) => `${gridX}:${gridY}`)
+    );
+    const accessible = terrain.interiorMask.flatMap((row, z) =>
+      row.filter((inside, x) => inside && reachable.has(`${x}:${z}`))
+    );
+    expect(accessible.length / heights.length).toBeGreaterThanOrEqual(0.95);
+  }
+);
+
+test('a large circular cavern retains natural floor variation for a flat-producing seed', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'round',
+        floorId: 'ground',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 60,
+        depthFeet: 60,
+        shape: { parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 60 }] },
+      },
+    ],
+    connections: [
+      {
+        id: 'exit',
+        kind: 'outside',
+        ends: [
+          {
+            areaId: 'round',
+            side: 'north',
+            offsetFeet: 25,
+            wallFeet: 30 - Math.sqrt(30 ** 2 - 2.5 ** 2),
+          },
+        ],
+      },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, 'round', {
+    biomeKey: 'cavern',
+    seed: 4180000542,
+  });
+  const floor = terrain.heights.flatMap((row, z) =>
+    row.filter((_, x) => terrain.interiorMask[z][x])
+  );
+  expect(new Set(floor).size).toBeGreaterThan(1);
+});
+
+test.each(PLANNED_INTERIOR_BIOMES)(
+  '%s places physical walls outside the drawn rectangular room',
+  (biomeKey) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [{ id: 'room', floorId: 'ground', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 30 }],
+      connections: [
+        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const map = world.getMap('map-main');
+    const floor = map.terrain.heights[3][0] * 1.5;
+    const body = {
+      min: { x: 0.1, y: floor + 0.1, z: 14.5 },
+      max: { x: 0.9, y: floor + 4.9, z: 15.5 },
+    };
+    expect(world.getMapGeometry('map-main').isSpaceClear(body)).toBe(true);
+    const outside = { x: -0.5, y: floor + 4, z: 15 };
+    expect(
+      world.getObstacles({ mapId: 'map-main' }).some((solid) => pointInsideSolid(outside, solid))
+    ).toBe(true);
+    const opening = { x: 12.5, y: floor + 4, z: -0.5 };
+    const closedWall = { x: 7.5, y: floor + 4, z: -0.5 };
+    expect(
+      world.getObstacles({ mapId: 'map-main' }).some((solid) => pointInsideSolid(opening, solid))
+    ).toBe(false);
+    expect(
+      world.getObstacles({ mapId: 'map-main' }).some((solid) => pointInsideSolid(closedWall, solid))
+    ).toBe(true);
+    const navigation = navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: 'map-main',
+      spatial: { tileWorldSize: map.grid.tileWorldSize },
+      terrainEngine: { geometry: world.getMapGeometry('map-main') },
+    });
+    expect(
+      navigation.isGroundSpaceClear(
+        {
+          min: { x: -0.75, y: floor + 0.1, z: 14.5 },
+          max: { x: -0.25, y: floor + 4.9, z: 15.5 },
+        },
+        floor + 2.5
+      )
+    ).toBe(false);
+    const assets = playerRenderAssets(world, 'map-main');
+    expect(() => validatePlayerAssets(assets)).not.toThrow();
+    const invalid = JSON.parse(JSON.stringify(assets));
+    invalid.maps[0].quarterTurns = 1;
+    expect(() => validatePlayerAssets(invalid)).toThrow('public exterior walls');
+    const playerWorld = new PublicPlayerLocation(assets);
+    expect(
+      playerWorld
+        .getObstacles({ mapId: 'map-main' })
+        .some((solid) => pointInsideSolid(outside, solid))
+    ).toBe(true);
+    for (const viewer of [world, playerWorld]) {
+      const walls = buildExteriorCavernWallGeometry({
+        world: viewer,
+        map: viewer.getMap('map-main'),
+        three,
+      });
+      expect(walls).not.toBeNull();
+      walls.computeBoundingBox();
+      expect(walls.boundingBox.min.x).toBeLessThan(0);
+      walls.dispose();
+    }
+  }
+);
+
+test.each(['dungeon', 'cavern'])(
+  '%s keeps a joined room playable while blocking its outside notch',
+  (biomeKey) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'room',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 30,
+          depthFeet: 30,
+          shape: {
+            parts: [
+              { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 10 },
+              { kind: 'rectangle', xFeet: 0, zFeet: 10, widthFeet: 10, depthFeet: 20 },
+            ],
+          },
+        },
+      ],
+      connections: [
+        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 5 }] },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const map = world.getMap('map-main');
+    const floor = map.terrain.heights[3][0] * 1.5;
+    const body = (x, z) => ({
+      min: { x: x - 0.3, y: floor + 0.1, z: z - 0.3 },
+      max: { x: x + 0.3, y: floor + 4.9, z: z + 0.3 },
+    });
+    expect(world.getMapGeometry('map-main').isSpaceClear(body(0.5, 17.5))).toBe(true);
+    expect(world.getMapGeometry('map-main').isSpaceClear(body(17.5, 17.5))).toBe(false);
+    expect(world.findLocalSupport('map-main', { x: 3.5, y: 30, z: 3.5 })).toBeNull();
+  }
+);
+
+test.each(['dungeon', 'cavern'])(
+  '%s circular room walls stay outside its pixel-grid footprint',
+  (biomeKey) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'round',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 80,
+          depthFeet: 80,
+          shape: { parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 80, depthFeet: 80 }] },
+        },
+      ],
+      connections: [
+        {
+          id: 'exit',
+          kind: 'outside',
+          ends: [
+            {
+              areaId: 'round',
+              side: 'north',
+              offsetFeet: 35,
+              wallFeet: 40 - Math.sqrt(40 ** 2 - 2.5 ** 2),
+            },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const map = world.getMap('map-main');
+    const shell = world.getExteriorInteriorWalls('map-main');
+    expect(shell.cells.length).toBeGreaterThan(0);
+    for (const cell of shell.cells) {
+      const bounds = {
+        minX: cell.bounds.min.x - shell.paddingFeet,
+        maxX: cell.bounds.max.x - shell.paddingFeet,
+        minZ: cell.bounds.min.z - shell.paddingFeet,
+        maxZ: cell.bounds.max.z - shell.paddingFeet,
+      };
+      for (let z = 0; z < map.grid.rows; z++)
+        for (let x = 0; x < map.grid.cols; x++)
+          if (map.grid.interiorMask[z][x])
+            expect(
+              bounds.minX < (x + 1) * 5 - 1e-7 &&
+                bounds.maxX > x * 5 + 1e-7 &&
+                bounds.minZ < (z + 1) * 5 - 1e-7 &&
+                bounds.maxZ > z * 5 + 1e-7
+            ).toBe(false);
+    }
+  }
+);
 
 test('a joined L-shaped room generates one continuous physical room and survives reopening', () => {
   const { scene, context } = fixture();
@@ -156,7 +502,7 @@ test('a joined L-shaped room generates one continuous physical room and survives
   });
   expect(geometry.isSpaceClear(body(5, 10))).toBe(true);
   expect(geometry.isSpaceClear(body(20, 20))).toBe(false);
-  expect(geometry.isSpaceClear(body(15, 0.5))).toBe(false);
+  expect(geometry.isSpaceClear(body(15, 0.5))).toBe(true);
   const range = buildSurfaceRange({
     geometry,
     start: { gridX: 1, gridY: 0, heightFeet: 0 },
@@ -168,10 +514,11 @@ test('a joined L-shaped room generates one continuous physical room and survives
   expect(physicalSegmentSight({ x: 5, y: 4, z: 5 }, { x: 5, y: 4, z: 25 }, obstacles)).toBe(true);
   expect(physicalSegmentSight({ x: 25, y: 4, z: 5 }, { x: 5, y: 4, z: 25 }, obstacles)).toBe(false);
   const assets = playerRenderAssets(world, 'map-main');
-  expect(
-    assets.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'joined:shape:wall').source
-  ).toBe('generated');
   expect(() => validatePlayerAssets(assets)).not.toThrow();
+  const playerWorld = new PublicPlayerLocation(assets);
+  expect(playerWorld.getExteriorInteriorWalls('map-main').specs).toEqual(
+    world.getExteriorInteriorWalls('map-main').specs
+  );
   const before = geometry.save();
   expectRoomViewFootprint(world, assets, 0, [1, 3], [4, 4]);
   expect(geometry.save()).toEqual(before);
@@ -221,7 +568,8 @@ test.each(['dungeon', 'cavern'])(
     });
     expect(geometry.isSpaceClear(body(12.5, 12.5))).toBe(true);
     expect(geometry.isSpaceClear(body(2.5, 2.5))).toBe(false);
-    expect(geometry.isSpaceClear(body(5, 5))).toBe(true);
+    if (biomeKey === 'dungeon') expect(geometry.isSpaceClear(body(7.5, 7.5))).toBe(true);
+    else expect(map.grid.interiorMask[1][1]).toBe(true);
     expect(reopened.interiorLayouts[0].plan).toEqual(plan);
     expectRoomViewFootprint(
       world,
@@ -263,12 +611,115 @@ test('a ring-shaped room keeps its center empty in DM and player terrain views',
   const result = prepareDungeonInteriorScene(scene, context, plan, { mapId: 'map-main', seed: 42 });
   const world = CampaignWorld.fromScene(result.scene, context);
   expectRoomViewFootprint(world, playerRenderAssets(world, 'map-main'), 0, [2.5, 0.5], [2.5, 2.5]);
-  const cavern = createInteriorAreaTerrain(plan, 'ring', { biomeKey: 'cavern', seed: 42 });
+  const cavern = createInteriorAreaTerrain(plan, 'ring', {
+    biomeKey: 'cavern',
+    seed: 42,
+    recipeVersion: 13,
+  });
   for (let z = 0; z < cavern.heights.length; z++)
     for (let x = 0; x < cavern.heights[z].length; x++)
       if (interiorAreaContains(plan.areas[0], (x + 0.5) * 5, (z + 0.5) * 5))
         expect(cavern.heights[z][x]).toBeLessThanOrEqual(-5);
 });
+
+test('a five-foot-wide cavern ring stays walkable around its entire footprint', () => {
+  const area = {
+    id: 'ring',
+    floorId: 'ground',
+    xFeet: 0,
+    zFeet: 0,
+    widthFeet: 60,
+    depthFeet: 60,
+    shape: {
+      parts: [
+        { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 5 },
+        { kind: 'rectangle', xFeet: 55, zFeet: 5, widthFeet: 5, depthFeet: 50 },
+        { kind: 'rectangle', xFeet: 0, zFeet: 55, widthFeet: 60, depthFeet: 5 },
+        { kind: 'rectangle', xFeet: 0, zFeet: 5, widthFeet: 5, depthFeet: 50 },
+      ],
+    },
+  };
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [area],
+    connections: [
+      { id: 'exit', kind: 'outside', ends: [{ areaId: 'ring', side: 'north', offsetFeet: 25 }] },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, area.id, { biomeKey: 'cavern', seed: 42 });
+  const geometry = new TerrainGeometry({
+    widthFeet: 60,
+    depthFeet: 60,
+    getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
+  });
+  geometry.load(terrain.geometry);
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: 5, gridY: 0, heightFeet: -12 },
+    speedFeet: 500,
+  });
+  for (let z = 0; z < 12; z++)
+    for (let x = 0; x < 12; x++)
+      if (terrain.interiorMask[z][x])
+        expect(getSurfaceRoute(range, x, z, { heightFeet: -12 })).not.toBeNull();
+  const body = (x, z) => ({
+    min: { x: x - 0.2, y: -11.9, z: z - 0.2 },
+    max: { x: x + 0.2, y: -7, z: z + 0.2 },
+  });
+  expect(geometry.isSpaceClear(body(0.5, 32.5))).toBe(true);
+  expect(geometry.isSpaceClear(body(2.5, 32.5))).toBe(true);
+  expect(geometry.isSpaceClear(body(27.5, 0.5))).toBe(true);
+  const { scene, context } = fixture();
+  const world = CampaignWorld.fromScene(
+    prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      biomeKey: 'cavern',
+      seed: 42,
+    }).scene,
+    context
+  );
+  expect(
+    world
+      .getObstacles({ mapId: 'map-main' })
+      .some((solid) => pointInsideSolid({ x: -0.5, y: -7, z: 32.5 }, solid))
+  ).toBe(true);
+});
+
+test.each(['rectangle', 'circle'])(
+  'a five-foot shaped %s cavern retains a usable entrance',
+  (kind) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'room',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 5,
+          depthFeet: 5,
+          shape: { parts: [{ kind, xFeet: 0, zFeet: 0, widthFeet: 5, depthFeet: 5 }] },
+        },
+      ],
+      connections: [
+        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 0 }] },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey: 'cavern',
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const passage = world.getLogicalPassages('map-main')[0];
+    const entry = logicalPassageEndpoint(world.getMap('map-main'), passage.ends[0]).world;
+    expect(world.getMap('map-main').grid.interiorMask).toEqual([[true]]);
+    expect(() => world.planLogicalPassage(passage.id, 'map-main', entry)).not.toThrow();
+  }
+);
 
 test.each([
   {
@@ -293,7 +744,7 @@ test.each([
     ],
   },
 ])(
-  '$name cavern floors support their grid without protruding rock cells',
+  'legacy $name cavern floors support their grid without protruding rock cells',
   ({ parts, size = 60 }) => {
     const area = {
       id: 'room',
@@ -312,7 +763,11 @@ test.each([
         { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 25 }] },
       ],
     };
-    const terrain = createInteriorAreaTerrain(plan, area.id, { biomeKey: 'cavern', seed: 42 });
+    const terrain = createInteriorAreaTerrain(plan, area.id, {
+      biomeKey: 'cavern',
+      seed: 42,
+      recipeVersion: 13,
+    });
     const geometry = new TerrainGeometry({
       widthFeet: area.widthFeet,
       depthFeet: area.depthFeet,
@@ -378,6 +833,7 @@ test('exterior cavern walls are physical outside the drawn floor and leave passa
     biomeKey: 'cavern',
     seed: 42,
   });
+  useLegacyShapedCaverns(prepared, plan);
   const world = CampaignWorld.fromScene(prepared.scene, context);
   const map = world.getMap('map-main');
   expect([map.grid.cols, map.grid.rows]).toEqual([6, 6]);
@@ -511,6 +967,7 @@ test.each(['rectangle', 'circle'])(
       biomeKey: 'cavern',
       seed: 42,
     });
+    useLegacyShapedCaverns(prepared, plan);
     const world = CampaignWorld.fromScene(prepared.scene, context);
     const assets = playerRenderAssets(world, 'map-main');
     expect(() => validatePlayerAssets(assets)).not.toThrow();
@@ -593,6 +1050,8 @@ test('version-12 shaped caverns retain their original walls in host and player v
     prepared.scene.maps.find(({ id }) => id === 'map-main').terrain,
     createInteriorAreaTerrain(plan, 'room', { biomeKey: 'cavern', seed: 42, recipeVersion: 12 })
   );
+  delete prepared.scene.maps.find(({ id }) => id === 'map-main').grid.interiorMask;
+  delete prepared.scene.maps.find(({ id }) => id === 'map-main').grid.exteriorWalls;
   const world = CampaignWorld.fromScene(prepared.scene, context);
   const assets = playerRenderAssets(world, 'map-main');
   expect(() => validatePlayerAssets(assets)).not.toThrow();
@@ -644,6 +1103,7 @@ test('a shared exterior wall still blocks sight outside its doorway', () => {
     biomeKey: 'cavern',
     seed: 42,
   });
+  useLegacyShapedCaverns(prepared, plan);
   const world = CampaignWorld.fromScene(prepared.scene, context);
   const floor = world.getMap('map-main').terrain.heights[0][0] * 1.5;
   const obstacles = world.getObstacles({ mapId: 'map-main' });
@@ -669,6 +1129,7 @@ test('a shared exterior wall still blocks sight outside its doorway', () => {
     biomeKey: 'cavern',
     seed: 42,
   });
+  useLegacyShapedCaverns(relocated, alternate);
   const otherWorld = CampaignWorld.fromScene(relocated.scene, context);
   const naturalCuts = (viewer) =>
     viewer
@@ -716,6 +1177,7 @@ test.each([
     biomeKey: 'cavern',
     seed,
     feetPerLevel,
+    recipeVersion: 13,
   });
   const inside = terrain.heights.flatMap((row, z) =>
     row.filter((_, x) => interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5))
@@ -770,6 +1232,151 @@ test.each([
     getSurfaceRoute(range, 2, 0, { heightFeet: terrain.heights[0][2] * feetPerLevel })
   ).not.toBeNull();
 });
+
+test('planned dungeon walls use the original modular kit without blocking drawn doorways', () => {
+  const { scene, context, plan } = fixture();
+  plan.areas[0].widthFeet = 30;
+  plan.areas[0].depthFeet = 20;
+  plan.areas[1].xFeet = 40;
+  plan.connections[0].ends[0] = { areaId: 'first', side: 'east', offsetFeet: 5 };
+  plan.connections[1].ends[0] = { areaId: 'first', side: 'west', offsetFeet: 5 };
+  const result = prepareDungeonInteriorScene(scene, context, plan, {
+    mapId: 'map-main',
+    seed: 42,
+    biomeKey: 'dungeon',
+  });
+  const world = CampaignWorld.fromScene(result.scene, context);
+  const geometry = world.getMapGeometry('map-main');
+  const wallSpecs = world.getExteriorInteriorWalls('map-main').specs;
+  expect(wallSpecs.length).toBeGreaterThan(4);
+  expect(wallSpecs.every((wall) => wall.appearance.facadeModelKey === 'source-dungeon-wall')).toBe(
+    true
+  );
+  const body = (x, z) => ({
+    min: { x: x - 0.3, y: 0.1, z: z - 0.3 },
+    max: { x: x + 0.3, y: 5, z: z + 0.3 },
+  });
+  expect(geometry.isSpaceClear(body(29.5, 7.5))).toBe(true);
+  expect(geometry.isSpaceClear(body(29.5, 2.5))).toBe(true);
+  expect(
+    world
+      .getObstacles({ mapId: 'map-main' })
+      .some((solid) => pointInsideSolid({ x: 30.5, y: 4, z: 2.5 }, solid))
+  ).toBe(true);
+  const assets = playerRenderAssets(world, 'map-main');
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  expect(new PublicPlayerLocation(assets).getExteriorInteriorWalls('map-main').specs).toEqual(
+    wallSpecs
+  );
+});
+
+test.each(CAVERN_BIOME_KEYS)(
+  '%s uses the original cavern terrain within a drawn room outside connection routes',
+  (biomeKey) => {
+    const area = {
+      id: 'room',
+      floorId: 'ground',
+      xFeet: 0,
+      zFeet: 0,
+      widthFeet: 60,
+      depthFeet: 60,
+      shape: {
+        parts: [
+          { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
+          { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
+        ],
+      },
+    };
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [area],
+      connections: [
+        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
+      ],
+    };
+    const original = createCavernInterior({
+      biomeKey,
+      seed: 42,
+      cols: 12,
+      rows: 12,
+      kind: 'chamber',
+      exits: [],
+      recipeVersion: 7,
+    });
+    const terrain = createInteriorAreaTerrain(plan, area.id, { biomeKey, seed: 42 });
+    const routes = new Set(
+      shapedInteriorRoutes(plan, area, terrain).map(({ min }) => `${min.x / 5}:${min.z / 5}`)
+    );
+    const unchanged = [];
+    for (let z = 0; z < 12; z++)
+      for (let x = 0; x < 12; x++)
+        if (
+          interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5) &&
+          !routes.has(`${x}:${z}`) &&
+          original.heights[z][x] <= -5
+        )
+          unchanged.push([terrain.heights[z][x], original.heights[z][x]]);
+    expect(unchanged.length).toBeGreaterThan(10);
+    expect(unchanged.every(([actual, expected]) => actual === expected)).toBe(true);
+    expect(terrain.geometry.volumes.some(({ id }) => id.includes(':shape:wall'))).toBe(false);
+  }
+);
+
+test.each(['joined', 'circle'])(
+  'original cavern terrain follows the drawn %s room on host and player views',
+  (kind) => {
+    const { scene, context } = fixture();
+    const parts =
+      kind === 'circle'
+        ? [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 55, depthFeet: 55 }]
+        : [
+            { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
+            { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
+          ];
+    const size = kind === 'circle' ? 55 : 60;
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'room',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: size,
+          depthFeet: size,
+          shape: { parts },
+        },
+      ],
+      connections: [
+        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 25 }] },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      biomeKey: 'cavern',
+      seed: 42,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const map = world.getMap('map-main');
+    expect(map.grid.interiorMask).toBeDefined();
+    expect(interiorFootprint(map, world.getMapGeometry('map-main'))).not.toBeNull();
+    expect(world.getExteriorInteriorWalls('map-main').kind).toBe('grid');
+    const assets = playerRenderAssets(world, 'map-main');
+    expect(() => validatePlayerAssets(assets)).not.toThrow();
+    const invalidAssets = JSON.parse(JSON.stringify(assets));
+    invalidAssets.maps[0].grid.interiorMask[0].pop();
+    expect(() => validatePlayerAssets(invalidAssets)).toThrow();
+    expectRoomViewFootprint(
+      world,
+      assets,
+      -2.4,
+      [2.5, 2.5],
+      kind === 'circle' ? [0.1, 0.1] : [9.5, 9.5]
+    );
+  }
+);
 
 test.each(CAVERN_BIOME_KEYS)(
   '%s shaped cavern relief keeps inset passages, shafts and scenery routes usable',
@@ -836,9 +1443,8 @@ test.each(CAVERN_BIOME_KEYS)(
       const values = map.terrain.heights.flatMap((row, z) =>
         row.filter((_, x) => interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5))
       );
-      expect(map.terrain.cavern.version).toBe(13);
-      expect(new Set(values.filter((height) => height <= -5)).size).toBeGreaterThan(1);
-      expect(values.every((height) => height <= -5)).toBe(true);
+      expect(map.terrain.cavern.version).toBe(14);
+      expect(new Set(values).size).toBeGreaterThan(1);
       expect(() =>
         planInteriorAreaScenery(
           {
@@ -926,13 +1532,76 @@ test.each(['dungeon', 'cavern'])(
       const view = logicalPassageSight(world, observer, [target]).find(
         (entry) => entry.targetMapId === targetId
       );
-      expect(view.virtualOrigin.x).toBeCloseTo(15);
+      expect(view.virtualOrigin.x).toBeCloseTo(20);
     }
     const assets = playerRenderAssets(world, 'map-main');
     expect(assets.logicalPassages.find(({ id }) => id === doorId).wallFeet).toBe(10);
     expect(() => validatePlayerAssets(assets)).not.toThrow();
   }
 );
+
+test('a cavern notch does not hide a connected room behind out-of-footprint rock', () => {
+  const { scene, context } = fixture();
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'joined',
+        floorId: 'ground',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 30,
+        depthFeet: 30,
+        shape: {
+          parts: [
+            { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 10 },
+            { kind: 'rectangle', xFeet: 0, zFeet: 10, widthFeet: 10, depthFeet: 20 },
+          ],
+        },
+      },
+      { id: 'vault', floorId: 'ground', xFeet: 40, zFeet: 10, widthFeet: 30, depthFeet: 15 },
+    ],
+    connections: [
+      {
+        id: 'passage',
+        kind: 'passage',
+        ends: [
+          { areaId: 'joined', side: 'east', offsetFeet: 15, wallFeet: 10 },
+          { areaId: 'vault', side: 'west', offsetFeet: 5 },
+        ],
+      },
+    ],
+  };
+  const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+    mapId: 'map-main',
+    seed: 42,
+    biomeKey: 'cavern',
+  });
+  const world = CampaignWorld.fromScene(prepared.scene, context);
+  const passage = world.getLogicalPassages('map-main')[0];
+  const source = logicalPassageEndpoint(world.getMap('map-main'), passage.ends[0]).world;
+  const targetId = passage.ends[1].mapId;
+  const targetMap = world.getMap(targetId);
+  const observer = { id: 'observer', mapId: 'map-main', pose: { kind: 'ground', world: source } };
+  const target = {
+    id: 'target',
+    mapId: targetId,
+    pose: {
+      kind: 'ground',
+      world: {
+        x: 4.5,
+        y: targetMap.terrain.heights[1][4] * targetMap.terrain.worldElevationUnit,
+        z: 1.5,
+      },
+    },
+  };
+  expect(
+    logicalPassageSight(world, observer, [target]).some((view) =>
+      view.creatures.some(({ id }) => id === target.id)
+    )
+  ).toBe(true);
+});
 
 test.each(['dungeon', 'cavern'])(
   'a non-cardinal curved-wall %s opening is traversable',
@@ -975,8 +1644,115 @@ test.each(['dungeon', 'cavern'])(
     expect(() => validatePlayerAssets(assets)).not.toThrow();
     if (biomeKey === 'cavern') {
       const publicWorld = new PublicPlayerLocation(assets);
-      expect(publicWorld.getExteriorCavernWalls('map-main')).not.toBeNull();
+      expect(publicWorld.getExteriorCavernWalls('map-main')).toBeNull();
+      expect(publicWorld.getMap('map-main').grid.interiorMask).toBeDefined();
     }
+  }
+);
+
+test.each(['dungeon', 'cavern'])(
+  'a %s circle doorway remains usable when its arc crosses a pixel boundary',
+  (biomeKey) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'round',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 80,
+          depthFeet: 80,
+          shape: {
+            parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 80, depthFeet: 80 }],
+          },
+        },
+      ],
+      connections: [
+        {
+          id: 'outside',
+          kind: 'outside',
+          ends: [
+            {
+              areaId: 'round',
+              side: 'east',
+              offsetFeet: 20,
+              wallFeet: 40 + Math.sqrt(40 ** 2 - 17.5 ** 2),
+            },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const passage = world.getLogicalPassages('map-main')[0];
+    const source = logicalPassageEndpoint(world.getMap('map-main'), passage.ends[0]).world;
+    expect(() => world.planLogicalPassage(passage.id, 'map-main', source)).not.toThrow();
+  }
+);
+
+test.each(['dungeon', 'cavern'])(
+  'a %s circle doorway preserves two-way sight across the pixel boundary',
+  (biomeKey) => {
+    const { scene, context } = fixture();
+    const plan = {
+      version: 1,
+      floors: [{ id: 'ground', elevationFeet: 0 }],
+      areas: [
+        {
+          id: 'round',
+          floorId: 'ground',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: 80,
+          depthFeet: 80,
+          shape: {
+            parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 80, depthFeet: 80 }],
+          },
+        },
+        { id: 'other', floorId: 'ground', xFeet: 90, zFeet: 20, widthFeet: 20, depthFeet: 20 },
+      ],
+      connections: [
+        {
+          id: 'door',
+          kind: 'door',
+          ends: [
+            {
+              areaId: 'round',
+              side: 'east',
+              offsetFeet: 20,
+              wallFeet: 40 + Math.sqrt(40 ** 2 - 17.5 ** 2),
+            },
+            { areaId: 'other', side: 'west', offsetFeet: 0 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+      biomeKey,
+    });
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const passage = world.getLogicalPassages('map-main')[0];
+    world.setDoorState(passage.id, { open: true });
+    const actors = passage.ends.map((end, index) => ({
+      id: `actor-${index}`,
+      mapId: end.mapId,
+      pose: { kind: 'ground', world: logicalPassageEndpoint(world.getMap(end.mapId), end).world },
+    }));
+    for (const [source, target] of [actors, [...actors].reverse()])
+      expect(
+        logicalPassageSight(world, source, [target]).some((view) =>
+          view.creatures.some(({ id }) => id === target.id)
+        )
+      ).toBe(true);
   }
 );
 
@@ -1015,8 +1791,10 @@ test('joined curved pieces must form a walkable opening rather than a tiny visua
 
 test.each([
   ['dungeon', 'standard'],
+  ['dungeon', 'hearthfold'],
   ['cavern', 'standard'],
   ['cavern', 'pure-poly'],
+  ['cavern', 'hearthfold'],
 ])('%s scenery from %s in a joined room stays inside its footprint', (biomeKey, assetPack) => {
   const area = {
     id: 'joined',
@@ -1056,11 +1834,218 @@ test.each([
   expect(scenery.length).toBeGreaterThan(0);
   if (assetPack === 'pure-poly')
     expect(scenery.some(({ modelKey }) => modelKey?.startsWith('pure-poly-'))).toBe(true);
+  if (assetPack === 'hearthfold' && biomeKey === 'cavern') {
+    expect(scenery.some(({ modelKey }) => modelKey?.startsWith('hearthfold-cave-wall-'))).toBe(
+      true
+    );
+    for (const tile of scenery.filter(({ modelKey }) =>
+      modelKey?.startsWith('hearthfold-cave-floor-')
+    )) {
+      const cells = /-(?:nw|ne|sw|se)$/.test(tile.modelKey)
+        ? [[0, 0]]
+        : [
+            [0, 0],
+            [1, 0],
+            [0, 1],
+            [1, 1],
+          ];
+      for (const [dx, dz] of cells)
+        expect(
+          interiorAreaContains(area, (tile.gridX + dx + 0.5) * 5, (tile.gridY + dz + 0.5) * 5)
+        ).toBe(true);
+    }
+  }
   expect(
-    scenery.every(({ gridX, gridY, gridOffsetX = 0, gridOffsetY = 0 }) =>
-      interiorAreaContains(area, (gridX + 0.5 + gridOffsetX) * 5, (gridY + 0.5 + gridOffsetY) * 5)
-    )
+    scenery.every(({ modelKey, gridX, gridY, gridOffsetX = 0, gridOffsetY = 0 }) => {
+      const partialFloor =
+        /^hearthfold-cave-floor-[ab]-(nw|ne|sw|se)$/.test(modelKey) ||
+        /^hearthfold-dungeon-floor-(nw|ne|sw|se)$/.test(modelKey);
+      return interiorAreaContains(
+        area,
+        (gridX + 0.5 + (partialFloor ? 0 : gridOffsetX)) * 5,
+        (gridY + 0.5 + (partialFloor ? 0 : gridOffsetY)) * 5
+      );
+    })
   ).toBe(true);
+});
+
+test('Hearthfold Dungeon floor tiles leave a planned shaft clear', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [{ id: 'room', floorId: 'ground', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 60 }],
+    connections: [
+      { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'west', offsetFeet: 0 }] },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, 'room', { biomeKey: 'dungeon', seed: 42 });
+  terrain.geometry.volumes.push({
+    id: 'room:shaft:opening:test',
+    source: 'generated',
+    operation: 'subtract',
+    throughTerrain: true,
+    layerId: 'ground',
+    bounds: { min: { x: 21, y: -10, z: 21 }, max: { x: 24, y: 1, z: 24 } },
+  });
+  const scenery = planInteriorAreaScenery(terrain, {
+    biomeKey: 'dungeon',
+    assetPack: 'hearthfold',
+    seed: 42,
+    densityMultiplier: 1,
+    plan,
+    areaId: 'room',
+  });
+  const floorCells = new Set();
+  for (const tile of scenery.filter(({ modelKey }) =>
+    modelKey?.startsWith('hearthfold-dungeon-floor')
+  )) {
+    const cells =
+      tile.modelKey === 'hearthfold-dungeon-floor'
+        ? [
+            [0, 0],
+            [1, 0],
+            [0, 1],
+            [1, 1],
+          ]
+        : [[0, 0]];
+    for (const [dx, dz] of cells) floorCells.add(`${tile.gridX + dx}:${tile.gridY + dz}`);
+  }
+  expect(floorCells.size).toBe(12 * 12 - 1);
+  expect(floorCells.has('4:4')).toBe(false);
+  expect(scenery.some(({ modelKey }) => modelKey === 'hearthfold-dungeon-torch')).toBe(true);
+  expect(scenery.some(({ modelKey }) => modelKey === 'source-dungeon-torch')).toBe(false);
+});
+
+test.each([
+  'town',
+  'ruinedTown',
+  'city',
+  'ruinedUrban',
+  'castle',
+  'cliffsideCastle',
+  'mountainCastle',
+  'ruinedCastle',
+])('planned %s rooms use Hearthfold torches while retaining their physical terrain', (biomeKey) => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'floor', elevationFeet: 0 }],
+    areas: [{ id: 'room', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 50, depthFeet: 50 }],
+    connections: [
+      { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'west', offsetFeet: 25 }] },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, 'room', { biomeKey, seed: 42 });
+  const before = JSON.parse(JSON.stringify(terrain));
+  const scenery = planInteriorAreaScenery(terrain, {
+    biomeKey,
+    assetPack: 'hearthfold',
+    seed: 42,
+    densityMultiplier: 1,
+    plan,
+    areaId: 'room',
+  });
+  expect(scenery.length).toBeGreaterThan(0);
+  expect(scenery.every(({ modelKey }) => modelKey === 'hearthfold-dungeon-torch')).toBe(true);
+  expect(terrain).toEqual(before);
+});
+
+test('Hearthfold walls cover the sides of an inset doorway but leave the opening clear', () => {
+  const area = {
+    id: 'joined',
+    floorId: 'ground',
+    xFeet: 0,
+    zFeet: 0,
+    widthFeet: 60,
+    depthFeet: 60,
+    shape: {
+      parts: [
+        { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 20 },
+        { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 20, depthFeet: 40 },
+      ],
+    },
+  };
+  const end = { areaId: 'joined', side: 'east', offsetFeet: 30, wallFeet: 20 };
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [area],
+    connections: [{ id: 'outside', kind: 'outside', ends: [end] }],
+  };
+  const terrain = createInteriorAreaTerrain(plan, area.id, { biomeKey: 'cavern', seed: 42 });
+  const scenery = planInteriorAreaScenery(terrain, {
+    biomeKey: 'cavern',
+    assetPack: 'hearthfold',
+    seed: 42,
+    densityMultiplier: 1,
+    plan,
+    areaId: area.id,
+  });
+  const coverage = hearthfoldCaveWallCoverage(
+    scenery
+      .filter(({ modelKey }) => modelKey?.startsWith('hearthfold-cave-wall-'))
+      .map((wall) => ({ ...wall, persistedScale: { x: 1, y: 1, z: 1 } })),
+    1
+  );
+  const { x, z } = interiorWallGridLocation(
+    { cols: 12, rows: 12, interiorMask: terrain.interiorMask || interiorAreaCellMask(area) },
+    end
+  );
+  expect(coverage.has(`v:${x + 1}:${z}`)).toBe(false);
+  expect(coverage.has(`v:${x + 1}:${z - 1}`)).toBe(true);
+  expect(coverage.has(`v:${x + 1}:${z + 1}`)).toBe(true);
+});
+
+test('Hearthfold cave floor tiles do not cover a small shaft opening', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [{ id: 'room', floorId: 'ground', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 60 }],
+    connections: [
+      {
+        id: 'outside',
+        kind: 'outside',
+        ends: [{ areaId: 'room', side: 'west', offsetFeet: 0 }],
+      },
+    ],
+  };
+  const terrain = createInteriorAreaTerrain(plan, 'room', { biomeKey: 'cavern', seed: 42 });
+  const options = {
+    biomeKey: 'cavern',
+    assetPack: 'hearthfold',
+    seed: 42,
+    densityMultiplier: 1,
+    plan,
+    areaId: 'room',
+  };
+  const initial = planInteriorAreaScenery(terrain, options);
+  const tile = initial.find(({ modelKey }) => modelKey?.startsWith('hearthfold-cave-floor-'));
+  expect(tile).toBeDefined();
+  const hole = {
+    min: { x: tile.gridX * 5 + 0.1, y: -50, z: tile.gridY * 5 + 0.1 },
+    max: { x: tile.gridX * 5 + 2.4, y: 50, z: tile.gridY * 5 + 2.4 },
+  };
+  terrain.geometry.volumes.push({
+    id: 'room:shaft:opening:test',
+    source: 'generated',
+    operation: 'subtract',
+    throughTerrain: true,
+    layerId: 'ground',
+    bounds: hole,
+  });
+  const next = planInteriorAreaScenery(terrain, options);
+  for (const floor of next.filter(({ modelKey }) =>
+    modelKey?.startsWith('hearthfold-cave-floor-')
+  )) {
+    const minX = floor.gridX * 5;
+    const minZ = floor.gridY * 5;
+    const size = /-(?:nw|ne|sw|se)$/.test(floor.modelKey) ? 5 : 10;
+    const overlaps =
+      minX < hole.max.x &&
+      minX + size > hole.min.x &&
+      minZ < hole.max.z &&
+      minZ + size > hole.min.z;
+    expect(overlaps).toBe(false);
+  }
 });
 
 test('prepares separate walled Dungeon rooms with real door and outside passages', () => {
@@ -1075,9 +2060,7 @@ test('prepares separate walled Dungeon rooms with real door and outside passages
   ]);
   expect(result.scene.maps[0].grid).toMatchObject({ cols: 1, rows: 2, plannedInterior: true });
   expect(result.scene.maps[1].grid).toMatchObject({ cols: 2, rows: 2, plannedInterior: true });
-  expect(result.scene.maps.slice(0, 2).every((map) => map.terrain.geometry.volumes.length)).toBe(
-    true
-  );
+  expect(result.scene.maps.slice(0, 2).every((map) => map.grid.exteriorWalls)).toBe(true);
   expect(result.scene.interiorLayouts).toEqual([
     expect.objectContaining({
       version: 1,
@@ -3342,6 +4325,39 @@ test.each([
   expect(decodeScene(encodeScene(result.scene, context), context)).toEqual(result.scene);
 });
 
+test.each([
+  'castle',
+  'cliffsideCastle',
+  'mountainCastle',
+  'ruinedCastle',
+  'town',
+  'city',
+  'ruinedTown',
+  'ruinedUrban',
+])('%s planned rooms use their original building wall and floor palette', (biomeKey) => {
+  const { scene, context, plan } = fixture();
+  const result = prepareDungeonInteriorScene(scene, context, plan, {
+    mapId: 'map-main',
+    seed: 42,
+    biomeKey,
+  });
+  const world = CampaignWorld.fromScene(result.scene, context);
+  const assets = playerRenderAssets(world, 'map-main');
+  for (const viewer of [world, new PublicPlayerLocation(assets)]) {
+    const map = viewer.getMap('map-main');
+    const expected = getConstructionAppearance(biomeKey, map.terrain.seed);
+    const wall = viewer.getExteriorInteriorWalls('map-main').cells[0];
+    expect(wall.materialColor).toBe(expected.wallColor);
+    expect(wall.materialStyle).toBe(expected.wallMaterial);
+    const appearance = getMapTerrainAppearance(viewer, map);
+    const floor = { id: 'terrain', layerId: 'ground' };
+    expect(appearance.getColor(2.5, 2.5, 0, floor)).toBe(expected.floorColor);
+    expect(appearance.getStyle(2.5, 2.5, 0, floor)).toBe(
+      CONSTRUCTION_MATERIALS[expected.floorMaterial]
+    );
+  }
+});
+
 test.each(CAVERN_BIOME_KEYS)(
   '%s creates separate natural chambers with positioned entrances and no random torches',
   (biomeKey) => {
@@ -3354,7 +4370,7 @@ test.each(CAVERN_BIOME_KEYS)(
     });
     const rooms = result.areas.map(({ mapId }) => result.scene.maps.find(({ id }) => id === mapId));
     expect(rooms.every((map) => map.terrain.biome === biomeKey)).toBe(true);
-    expect(rooms.every((map) => map.terrain.cavern.version === 9)).toBe(true);
+    expect(rooms.every((map) => map.terrain.cavern.version === 14)).toBe(true);
     expect(rooms.flatMap((map) => map.terrain.placeables)).toEqual([]);
     const world = CampaignWorld.fromScene(result.scene, context);
     const passage = world.getLogicalPassages('map-main').find(({ kind }) => kind === 'chamber');

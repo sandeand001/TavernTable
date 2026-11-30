@@ -229,12 +229,25 @@ test('DM cards create, drag, transfer and reopen the same character, with simpli
   await card.locator(':scope > summary').focus();
   await page.keyboard.press('Enter');
   await expect(card.locator('.character-roster-details')).toBeHidden();
-  await page.getByRole('tab', { name: /Terrain/ }).click();
+  await expect(page.getByRole('tab', { name: /Terrain/ })).toHaveCount(0);
+  const mapCreation = page.getByRole('tab', { name: /Map creation/ });
+  await mapCreation.click();
+  const panel = page.getByRole('tabpanel', { name: /Map creation/ });
+  await expect(panel.locator(':scope > .section > .section-title')).toHaveText([
+    'Maps & Generation',
+    'Grid Configuration',
+    'Terrain Tools',
+  ]);
+  await expect(page.getByRole('button', { name: 'Add map', exact: true })).toBeVisible();
   await page.locator('.terrain-mode .toggle-switch').click();
   await expect(page.locator('#terrain-construction')).toHaveCount(0);
   await expect(page.getByLabel('Show underground', { exact: true })).toBeVisible();
   await expect(page.locator('#terrain-placeables-root, .placeable-btn')).toHaveCount(0);
-  await page.getByRole('tab', { name: /Biomes/ }).click();
+  await mapCreation.click();
+  await expect(page.locator('#terrain-mode-toggle')).toBeChecked();
+  await page.getByRole('tab', { name: 'Characters', exact: true }).click();
+  await expect(page.locator('#terrain-mode-toggle')).not.toBeChecked();
+  await mapCreation.click();
   await expect(page.getByRole('button', { name: 'Add map', exact: true })).toBeVisible();
   await expect(page.locator('#tree-density-controls')).toHaveCount(0);
   await expect(page.locator('.campaign-map-controls form')).toHaveCount(0);
@@ -388,7 +401,7 @@ test('menu buttons and text entries share the same formatting across panels and 
         ))
     );
   };
-  for (const tab of [/Characters/, /Terrain/, /Biomes/, /Settings/, /Compendium/]) {
+  for (const tab of [/Characters/, /Map creation/, /Settings/, /Compendium/]) {
     await page.getByRole('tab', { name: tab }).click();
     await measure();
   }

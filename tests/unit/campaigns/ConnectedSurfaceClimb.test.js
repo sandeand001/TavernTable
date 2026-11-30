@@ -1,11 +1,16 @@
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
+import { validateScene } from '../../../src/campaigns/CampaignScene.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import {
   openingSurfaceGrip,
   planSurfaceClimb,
   isSurfaceGripValid,
+  platformClimbWalls,
+  wallClimbStarts,
 } from '../../../src/campaigns/CampaignSurfaceClimb.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { sceneState } from '../../helpers/sceneState.js';
 
 function fixture() {
   localStorage.clear();
@@ -21,6 +26,111 @@ function fixture() {
   const grip = openingSurfaceGrip(world, 'map-main', position, 'high-window');
   return { world, position, grip };
 }
+
+test.each([
+  [42, 0.3],
+  [2456572080, 0.3],
+  [2456572080, 0.27],
+])(
+  'a generated Hearthfold cave tier has a physical wall-climb route (seed %i, scale %s)',
+  (seed, elevationUnit) => {
+    const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+    const engine = new TerrainEngine(25, 25);
+    engine.configureGeometryScale(elevationUnit * 5);
+    engine.generateBiomeElevation('cavern', { seed, assetPack: 'hearthfold' });
+    const scene = sceneState();
+    scene.version = 2;
+    scene.creatures = [];
+    scene.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+    Object.assign(scene.terrain, {
+      heights: engine.save().heights,
+      biome: 'cavern',
+      cavern: engine.cavern,
+      geometry: engine.geometry.save(),
+      worldElevationUnit: elevationUnit,
+    });
+    const world = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
+    if (seed === 2456572080 && elevationUnit === 0.27) {
+      const source = world.getMap('map-main');
+      world.addLocation({
+        id: 'other-location',
+        name: 'Separate location',
+        map: {
+          id: 'other-map',
+          name: 'Other area',
+          originFeet: { x: 0, y: 0, z: 0 },
+          quarterTurns: 0,
+          base: 'ground',
+          grid: { ...source.grid },
+          terrain: {
+            heights: Array.from({ length: 25 }, () => Array(25).fill(0)),
+            biome: null,
+            seed: 42,
+            elevationScale: 8,
+            worldElevationUnit: elevationUnit,
+            treeDensity: 0,
+            richShading: {},
+            placeables: [],
+            geometry: {
+              version: 1,
+              volumes: [
+                {
+                  id: 'other-rock',
+                  layerId: 'ground',
+                  operation: 'add',
+                  bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 5, z: 5 } },
+                },
+              ],
+            },
+          },
+        },
+      });
+    }
+    const platform = engine.geometry
+      .save()
+      .volumes.find(({ id }) => id === 'generated-hearthfold-cave-terrace-platform');
+    const { min, max } = platform.bounds;
+    const x = seed === 2456572080 ? 10.5 : (min.x + 2.5) / 5;
+    const start = { x, y: -8 * elevationUnit, z: (min.z - 2.5) / 5 };
+    const target = {
+      mapId: 'map-main',
+      kind: 'floor',
+      point: { x, y: max.y / 5, z: (min.z + 2.5) / 5 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    const wall = platformClimbWalls(world, 'map-main', target).find(
+      ({ normal, point }) => normal.z === -1 && Math.abs(point.y - target.point.y) < 1e-6
+    );
+    expect(wall).toBeDefined();
+    const starts = wallClimbStarts(world, 'map-main', start, wall);
+    expect(starts.length).toBeGreaterThan(0);
+    const climb = planSurfaceClimb(world, 'map-main', starts[0].world, starts[0].grip, target, {
+      allowanceFeet: 100,
+    });
+    expect(climb.targetWorld.y).toBeCloseTo(target.point.y);
+    expect(climb.points.at(-1).pose.kind).toBe('ground');
+    for (const point of climb.points)
+      if (point.pose.kind === 'grip' && !point.transient)
+        expect(world.isSurfaceGripValid('map-main', point.world, point.pose.grip)).toBe(true);
+    if (seed === 2456572080 && elevationUnit === 0.27) {
+      const point = climb.points.find((entry) => entry.pose.kind === 'grip' && !entry.transient);
+      const saved = world.save();
+      const actor = sceneState().creatures[0];
+      actor.mapId = 'map-main';
+      actor.gridX = Math.floor(point.world.x);
+      actor.gridY = Math.floor(point.world.z);
+      actor.pose = point.pose;
+      saved.creatures = [actor];
+      expect(() => validateScene(saved, { ruleset: '2014', library })).not.toThrow();
+      world.addMap({
+        ...world.getMap('other-map'),
+        id: 'same-location-obstacle',
+        locationId: world.getLocationId('map-main'),
+      });
+      expect(world.isSurfaceGripValid('map-main', point.world, point.pose.grip)).toBe(false);
+    }
+  }
+);
 
 test('a saved wall grip is physical and independent of a window reference', () => {
   const { world, position, grip } = fixture();

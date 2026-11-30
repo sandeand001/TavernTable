@@ -153,21 +153,27 @@ export function createInteriorStairReliefGeometry({
       (volume) =>
         volume.operation === 'add' && volume.source === 'generated' && volume.id.startsWith(prefix)
     )
-    .map(({ id, operation, layerId, bounds, shape }) => ({
-      id,
-      operation,
-      layerId,
-      bounds,
-      ...(shape ? { shape } : {}),
-      materialRole: cavern ? 'rock' : 'masonry',
-      materialColor: id.includes(':trim:')
-        ? darkenColor(color, 0.35)
-        : id.includes(':step-')
-          ? lightenColor(color, 0.35)
-          : color,
-      materialStyle: cavern ? 'rock' : appearance.wallMaterial,
-      source: 'generated',
-    }));
+    .map(
+      ({ id, operation, layerId, bounds, shape, materialRole, materialColor, materialStyle }) => ({
+        id,
+        operation,
+        layerId,
+        bounds,
+        ...(shape ? { shape } : {}),
+        materialRole: materialRole === 'timber' ? materialRole : cavern ? 'rock' : 'masonry',
+        materialColor:
+          materialRole === 'timber'
+            ? materialColor
+            : id.includes(':trim:')
+              ? darkenColor(color, 0.35)
+              : id.includes(':step-')
+                ? lightenColor(color, 0.35)
+                : color,
+        materialStyle:
+          materialRole === 'timber' ? materialStyle : cavern ? 'rock' : appearance.wallMaterial,
+        source: 'generated',
+      })
+    );
   if (!volumes.length) return null;
   const geometry = new TerrainGeometry({
     widthFeet: lower.grid.cols * 5,

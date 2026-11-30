@@ -1,5 +1,8 @@
 import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
-import { getPurePolyAsset, isCaveFormationModel } from '../../config/assets/PurePolyAssets.js';
+import {
+  getBiomeSceneryAsset,
+  isBiomeSceneryFormation,
+} from '../../config/assets/BiomeSceneryAssets.js';
 import { requiresCavernRouteClearance } from '../../terrain/PlaceableCollision.js';
 import { isTerrainCellSupported } from '../../terrain/TerrainSupport.js';
 
@@ -41,8 +44,8 @@ export function resolveCavernSceneryClearance(
         (biomeKey === null || source.biomeKey === biomeKey) &&
         ((source.biomeKey === 'cavern' &&
           (/^rock-medium-[234]$/.test(source.modelKey || '') ||
-            getPurePolyAsset(source.modelKey)?.kind === 'rock')) ||
-          isCaveFormationModel(source.modelKey) ||
+            getBiomeSceneryAsset(source.modelKey)?.kind === 'rock')) ||
+          isBiomeSceneryFormation(source.modelKey) ||
           (routeCells.length && requiresCavernRouteClearance(source)))
       );
     });
@@ -62,8 +65,8 @@ export function resolveCavernSceneryClearance(
       const model = source.modelKey || '';
       const rock =
         source.biomeKey === 'cavern' &&
-        (/^rock-medium-[234]$/.test(model) || getPurePolyAsset(model)?.kind === 'rock');
-      const formation = isCaveFormationModel(model);
+        (/^rock-medium-[234]$/.test(model) || getBiomeSceneryAsset(model)?.kind === 'rock');
+      const formation = isBiomeSceneryFormation(model);
       mesh.getMatrixAt(index, matrix);
       matrix.premultiply(mesh.matrixWorld);
       const item = { key, index, source, bounds: bounds.clone().applyMatrix4(matrix) };

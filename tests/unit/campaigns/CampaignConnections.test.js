@@ -5,6 +5,8 @@ import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { visiblePlayerMapIds } from '../../../src/campaigns/CreatureVisibility.js';
 import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
+import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
+import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
 
 function fixture() {
   localStorage.clear();
@@ -83,6 +85,61 @@ test('opening, closing and locking a door updates physical sight and survives re
   reopened.setDoorState(door.id, { locked: false });
   reopened.setDoorState(door.id, { open: true });
   expect(reopened.getConnections()[0]).toMatchObject({ open: true, locked: false });
+});
+
+test('a door within one map opens, blocks sight when closed, and crosses from either side', () => {
+  const { world, door, context } = fixture();
+  const localDoor = {
+    ...door,
+    open: false,
+    ends: [
+      { mapId: 'map-main', positionFeet: { x: 2.5, y: 0, z: 12.5 } },
+      { mapId: 'map-main', positionFeet: { x: 7.5, y: 0, z: 12.5 } },
+    ],
+  };
+  world.addConnection(localDoor);
+  const left = { x: 0.5, y: 0, z: 2.5 };
+  const right = { x: 1.5, y: 0, z: 2.5 };
+  expect(world.hasLineOfSight({ x: 2.5, y: 0, z: 12.5 }, { x: 7.5, y: 0, z: 12.5 })).toBe(false);
+  expect(() => world.planConnection(localDoor.id, 'map-main', left)).toThrow(/closed/i);
+  world.setDoorState(localDoor.id, { open: true });
+  expect(world.hasLineOfSight({ x: 2.5, y: 0, z: 12.5 }, { x: 7.5, y: 0, z: 12.5 })).toBe(true);
+  expect(world.planConnection(localDoor.id, 'map-main', left)).toMatchObject({
+    targetMapId: 'map-main',
+    targetWorld: right,
+  });
+  expect(world.planConnection(localDoor.id, 'map-main', right)).toMatchObject({
+    targetMapId: 'map-main',
+    targetWorld: left,
+  });
+  const assets = playerRenderAssets(world, 'map-main', {
+    visibleMapIds: new Set(['map-main']),
+  });
+  expect(assets.doorPanels[0].mapIds).toEqual(['map-main']);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  const reopened = CampaignWorld.fromScene(
+    decodeScene(encodeScene(world.save(), context), context),
+    context
+  );
+  expect(reopened.getConnections('map-main')[0]).toMatchObject({
+    open: true,
+    ends: localDoor.ends,
+  });
+});
+
+test('a same-map door must straddle one real doorway without teleporting', () => {
+  const { world, door } = fixture();
+  const localDoor = {
+    ...door,
+    ends: [
+      { mapId: 'map-main', positionFeet: { x: 2.5, y: 0, z: 12.5 } },
+      { mapId: 'map-main', positionFeet: { x: 4, y: 0, z: 12.5 } },
+    ],
+  };
+  expect(() => world.addConnection(localDoor)).toThrow(/invalid physical map connections/i);
+  localDoor.ends[1].positionFeet.x = 7.5;
+  localDoor.pathFeet = [{ x: 20, y: 0, z: 20 }];
+  expect(() => world.addConnection(localDoor)).toThrow(/invalid physical map connections/i);
 });
 
 test('terrain surface sight targets the surface itself rather than imaginary creature heights', () => {

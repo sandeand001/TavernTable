@@ -1444,10 +1444,20 @@ test('real player radial cosmetics use authoritative availability and replay the
     const model = token.__threeMesh;
     const position = { ...token.world };
     const before = structuredClone(app.state.gameplay.ownedTokens[0]);
-    await app.input.applyRadial(token, 'action-wave');
+    const wave = await app.input.applyRadial(token, 'action-wave');
+    expect(wave.receipt).toMatchObject({
+      kind: 'emote',
+      actionId: 'action-wave',
+      animationKey: 'actionWave',
+    });
+    await wave.presentation;
     const data = gm.token3DAdapter._tokenAnimationData.get(token);
     expect(data.current).toBe('actionWave');
-    await app.input.applyRadial(token, 'emote-idle');
+    const waveTime = data.actions.actionWave.time;
+    gm.advanceFrame(0.25);
+    expect(data.actions.actionWave.time).toBeGreaterThan(waveTime);
+    const idle = await app.input.applyRadial(token, 'emote-idle');
+    await idle.presentation;
     const request = table.calls.filter((call) => call.operation === 'playerCommand').at(-1).args[1];
     expect(request.payload.animationKey).toMatch(/^idle(?:Variant[2-5])?$/);
     expect(data.current).toBe(request.payload.animationKey);
@@ -1506,9 +1516,10 @@ test.each([
   { name: 'committed checkpoints', pendingCheckpoints: false, redirect: false },
   { name: 'pending checkpoints', pendingCheckpoints: true, redirect: false },
   { name: 'mid-run redirects', pendingCheckpoints: true, redirect: true },
+  { name: 'layered redirects', pendingCheckpoints: true, redirect: true, layered: true },
 ])(
   'DM run turns preserve facing and live poses with $name',
-  async ({ pendingCheckpoints, redirect }) => {
+  async ({ pendingCheckpoints, redirect, layered = false }) => {
     const table = await createPlayerAuthorityTable({ activeTurn: false });
     const restoreFiles = installHumanoidAssetFiles();
     let milliseconds = 0;
@@ -1522,6 +1533,7 @@ test.each([
         identity: table.dm.identity,
         storageInfo: { kind: 'host' },
         readCharacters: (id) => table.dm.connection.call('readCharacters', [id]),
+        readScene: (id) => table.dm.connection.call('readScene', [id]),
         commitCharacters: (id, changes) =>
           table.dm.connection.call('commitCharacters', [id, changes]),
         commitScene: (id, changes) => table.dm.connection.call('commitScene', [id, changes]),
@@ -1553,6 +1565,12 @@ test.each([
       const token = gm.placedTokens[0];
       token.publicSizeMultiplier = 2;
       setTokenMovementSettings(token, { mode: 'run' });
+      if (layered)
+        gm.terrainEngine.addVolume({
+          id: 'raised-corner',
+          layerId: 'ground',
+          bounds: { min: { x: 20, y: 0, z: 20 }, max: { x: 25, y: 10, z: 25 } },
+        });
       autosave.changed('run test');
       await autosave.flush();
 

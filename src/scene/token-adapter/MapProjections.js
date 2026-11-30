@@ -9,6 +9,10 @@ function referenceId(value) {
   return referenceIds.get(value);
 }
 
+function projectionMapAuthorized(gm, mapId) {
+  return !gm.publicPlayerPresentation || gm.playerVisibleMapIds?.has(mapId) === true;
+}
+
 function projectionStateKey(adapter) {
   const gm = adapter.gameManager;
   const world = gm?.campaignWorld;
@@ -84,12 +88,24 @@ function syncMapProjectionTerrain() {
     (token) => token.id === gm.campaignView?.focusTokenId && token.mapId === gm.campaignMapId
   );
   const targets = [...this._mapProjectionVisible].filter(
-    (token) => this.isTokenProjection(token) && token.__threeMesh && gm.placedTokens.includes(token)
+    (token) =>
+      this.isTokenProjection(token) &&
+      projectionMapAuthorized(gm, token.mapId) &&
+      token.__threeMesh &&
+      gm.placedTokens.includes(token)
   );
   if (this._mapProjectionTerrain && this._mapProjectionTerrain.world !== gm.campaignWorld)
     this.disposeMapProjectionTerrain();
+  const localDoor = gm.campaignWorld
+    .getConnections?.()
+    .some(
+      (connection) =>
+        connection.kind === 'door' &&
+        gm.campaignWorld.sharesLocation(connection.feature.mapId, gm.campaignMapId)
+    );
   if (
     (targets.length ||
+      localDoor ||
       gm.playerVisibleMapIds ||
       Number.isFinite(gm.terrainEngine.geometry.terrainThicknessFeet) ||
       gm.campaignWorld.hasFloorMaps) &&
@@ -107,6 +123,7 @@ function isTokenProjection(token) {
 function isTokenProjectionVisible(token) {
   const gm = this.gameManager;
   if (gm.terrainEngine.cavern && this.isTokenProjection(token)) return false;
+  if (!projectionMapAuthorized(gm, token.mapId)) return false;
   if (gm.campaignWorld && !gm.campaignWorld.sharesLocation(token.mapId, gm.campaignMapId))
     return false;
   return !this.isTokenProjection(token) || this._mapProjectionVisible?.has(token) === true;
@@ -126,7 +143,11 @@ async function reconcileMapProjections() {
   let geometry = null;
   if (gm.publicPlayerPresentation) {
     for (const token of projections)
-      if (gm.publicPlayerPresentation.hasActor(token.id)) visible.add(token);
+      if (
+        projectionMapAuthorized(gm, token.mapId) &&
+        gm.publicPlayerPresentation.hasActor(token.id)
+      )
+        visible.add(token);
   } else if (
     observer &&
     projections.length &&

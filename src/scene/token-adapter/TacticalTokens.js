@@ -1,5 +1,8 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
-import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
+import {
+  getTokenDisplayName,
+  getTokenPortraitSource,
+} from '../../entities/creatures/creatureHelpers.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import TacticalOverview from './TacticalOverview.js';
 
@@ -22,11 +25,18 @@ function getTokenVisual(token) {
 }
 
 function refreshTokenAppearance(token, character) {
+  void this.refreshTokenWeapon(token, character).catch((error) =>
+    GameErrors.rendering(error, {
+      component: 'Token3DAdapter',
+      operation: 'refreshTokenWeapon',
+      tokenId: token?.id,
+    })
+  );
   const visual = this._tacticalTokens.get(token);
   if (!visual) return;
   const record = character ?? getTokenCharacterRecord(token);
   visual.characterId = token.characterSheetId || null;
-  const source = record?.portraitImage || token.publicPortraitImage || null;
+  const source = getTokenPortraitSource(token, record);
   if (visual.source === source) return;
   if (visual.loadingImage) {
     visual.loadingImage.onload = null;

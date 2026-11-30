@@ -48,6 +48,7 @@ assets/animated-sprites/source-packs/**/*.zip
 assets/animated-sprites/source-packs/**/contents/
 assets/Items/source-packs/**/*.zip
 assets/Items/source-packs/**/contents/
+assets/Hearthfold bundles/
 
 # Earlier representative models have end-product-only redistribution terms.
 # Preserve local copies, but never include them in the public repository.

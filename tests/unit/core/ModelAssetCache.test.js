@@ -1,6 +1,7 @@
 import ModelAssetCache from '../../../src/core/ModelAssetCache.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import * as three from 'three';
 import { LoadingManager } from 'three';
 
 test('a rejected in-flight model load is retired so the next request retries', async () => {
@@ -100,4 +101,31 @@ test('GLTF/GLB descriptors use the scene root and keep later variants retryable'
   );
   expect(cache._centerAndGround).toHaveBeenCalledWith(cache._three, root);
   expect(cache._pruneFBXArtifacts).not.toHaveBeenCalled();
+});
+
+test('Hearthfold modular floors retain their authored pivot and two-square footprint', () => {
+  const cache = new ModelAssetCache();
+  const model = new three.Group();
+  const mesh = new three.Mesh(new three.BoxGeometry(4, 0.3, 4), new three.MeshStandardMaterial());
+  mesh.position.set(1, 0.15, 0);
+  model.add(mesh);
+  const descriptor = cache.getModelDescriptor('hearthfold-cave-floor-a');
+  cache.prepareLoadedModel(three, model, 'hearthfold-cave-floor-a', descriptor);
+  const bounds = new three.Box3().setFromObject(model);
+  expect(bounds.max.x - bounds.min.x).toBeCloseTo(2);
+  expect(bounds.max.z - bounds.min.z).toBeCloseTo(2);
+  expect(bounds.min.x).toBeCloseTo(-0.5);
+});
+
+test('Hearthfold cave wall modules are positioned outside the playable boundary', () => {
+  const cache = new ModelAssetCache();
+  const model = new three.Group();
+  const mesh = new three.Mesh(new three.BoxGeometry(4, 4, 2), new three.MeshStandardMaterial());
+  mesh.position.y = 2;
+  model.add(mesh);
+  const descriptor = cache.getModelDescriptor('hearthfold-cave-wall-a');
+  cache.prepareLoadedModel(three, model, 'hearthfold-cave-wall-a', descriptor);
+  const bounds = new three.Box3().setFromObject(model);
+  expect(bounds.max.x - bounds.min.x).toBeCloseTo(2);
+  expect(bounds.max.z).toBeLessThan(0);
 });

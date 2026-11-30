@@ -59,6 +59,78 @@ test('public assets exclude rooms outside the active observer visibility set', (
   expect(JSON.stringify(assets)).not.toContain('UNENTERED ROOM');
 });
 
+test.each([
+  ['dungeon', 'hearthfold-dungeon-wall'],
+  ['town', 'hearthfold-mod-wall-plaster'],
+  ['city', 'hearthfold-mod-wall-brick'],
+  ['castle', 'hearthfold-mod-wall-stone'],
+])(
+  'a visible planned %s publishes only its Hearthfold wall style, not the private layout',
+  (biomeKey, modelKey) => {
+    const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+    const context = { ruleset: '2014', library };
+    const original = sceneState();
+    original.creatures = [];
+    original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
+    const plan = {
+      version: 1,
+      floors: [{ id: 'floor', elevationFeet: 0 }],
+      areas: [
+        { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 25 },
+        {
+          id: 'secret-room',
+          name: 'SECRET ROOM',
+          floorId: 'floor',
+          xFeet: 30,
+          zFeet: 0,
+          widthFeet: 25,
+          depthFeet: 25,
+        },
+      ],
+      connections: [
+        {
+          id: 'door',
+          kind: 'door',
+          ends: [
+            { areaId: 'entry', side: 'east', offsetFeet: 5 },
+            { areaId: 'secret-room', side: 'west', offsetFeet: 5 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(
+      CampaignWorld.fromScene(original, context).save(),
+      context,
+      plan,
+      { mapId: 'map-main', seed: 42, biomeKey }
+    );
+    prepared.scene.interiorLayouts[0].scenery = {
+      densityMultiplier: 1,
+      assetPack: 'hearthfold',
+      constructedAssetPack: 'hearthfold',
+    };
+    const world = CampaignWorld.fromScene(prepared.scene, context);
+    const assets = playerRenderAssets(world, 'map-main');
+    expect(assets.maps[0].terrain.exteriorWallModelKey).toBe(modelKey);
+    expect(JSON.stringify(assets)).not.toMatch(/SECRET ROOM|secret-room/);
+    expect(JSON.stringify(assets)).not.toContain(prepared.areas[1].mapId);
+    expect(() => validatePlayerAssets(assets)).not.toThrow();
+    const playerWalls = new PublicPlayerLocation(assets).getExteriorInteriorWalls('map-main');
+    expect(playerWalls).toEqual(world.getExteriorInteriorWalls('map-main'));
+    const malformed = JSON.parse(JSON.stringify(assets));
+    malformed.maps[0].terrain.exteriorWallModelKey = 'unapproved-model';
+    expect(() => validatePlayerAssets(malformed)).toThrow(/wall presentation/i);
+    malformed.maps[0].terrain.exteriorWallModelKey =
+      modelKey === 'hearthfold-mod-wall-brick'
+        ? 'hearthfold-mod-wall-stone'
+        : 'hearthfold-mod-wall-brick';
+    expect(() => validatePlayerAssets(malformed)).toThrow(/wall presentation/i);
+    malformed.maps[0].terrain.exteriorWallModelKey = modelKey;
+    malformed.maps[0].grid.exteriorWalls = false;
+    expect(() => validatePlayerAssets(malformed)).toThrow(/wall presentation/i);
+  }
+);
+
 test('a public closed hatch supports its visible floor without publishing the lower map', () => {
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const context = { ruleset: '2014', library };
@@ -159,6 +231,49 @@ test('public planned walls retain only the provenance needed for safe visual cut
   expect(volumes.find(({ id }) => id === 'room:opening:door').source).toBe('generated');
   expect(volumes.find(({ id }) => id === 'custom:wall:south')).not.toHaveProperty('source');
   expect(() => validatePlayerAssets(assets)).not.toThrow();
+});
+
+test('public cave assets retain only generated opening provenance needed for cutaways', () => {
+  const { world, maps, geometries } = fixture();
+  const geometry = geometries.get('outside');
+  for (const [id, source] of [
+    ['generated-hearthfold-cave-opening-north-lintel', 'generated'],
+    ['generated-hearthfold-cave-opening-south-left', 'manual'],
+    ['unrelated-generated-solid', 'generated'],
+  ])
+    geometry.addSolid({
+      id,
+      source,
+      bounds: { min: { x: 1, y: 1, z: 1 }, max: { x: 2, y: 2, z: 2 } },
+    });
+  maps.get('outside').terrain.placeables.push({
+    type: 'plant',
+    modelKey: 'hearthfold-cave-wall-a-full',
+    gridX: 1,
+    gridY: 1,
+    persistedScale: { x: 1, y: 1, z: 1 },
+    alignedCaveModules: true,
+    biomeSeed: 123,
+  });
+  const assets = playerRenderAssets(world, 'outside', { visibleMapIds: new Set(['outside']) });
+  const terrain = assets.maps[0].terrain;
+  expect(
+    terrain.geometry.volumes.find(
+      ({ id }) => id === 'generated-hearthfold-cave-opening-north-lintel'
+    ).source
+  ).toBe('generated');
+  expect(
+    terrain.geometry.volumes.find(({ id }) => id === 'generated-hearthfold-cave-opening-south-left')
+  ).not.toHaveProperty('source');
+  expect(
+    terrain.geometry.volumes.find(({ id }) => id === 'unrelated-generated-solid')
+  ).not.toHaveProperty('source');
+  expect(terrain.placeables[0].alignedCaveModules).toBe(true);
+  expect(terrain.placeables[0]).not.toHaveProperty('biomeSeed');
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  const invalid = JSON.parse(JSON.stringify(assets));
+  invalid.maps[0].terrain.placeables[0].alignedCaveModules = 'yes';
+  expect(() => validatePlayerAssets(invalid)).toThrow(/placeable/i);
 });
 
 test('a public player map preserves a physical through-terrain opening without private maps', () => {

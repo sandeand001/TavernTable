@@ -6543,21 +6543,12 @@ class CloudCampaignStore {
           ...(receipt.costFeet === undefined ? {} : { costFeet: receipt.costFeet }),
           ...(receipt.budget === undefined ? {} : { budget: receipt.budget }),
         };
-      else if (receipt.kind === 'emote') {
+      else if (receipt.kind === 'emote' || receipt.visual) {
         const scene = JSON.parse(next.scene);
-        const { sceneActorPlacement } = require('../../src/scene/token-adapter/SavedPlacements.js');
-        entry = {
-          commandId: command.commandId,
-          tokenId: receipt.tokenId,
-          kind: 'emote',
-          actionId: receipt.actionId,
-          animationKey: receipt.animationKey,
-          ...(receipt.from ? { from: receipt.from } : {}),
-          placement: sceneActorPlacement(
-            scene,
-            scene.creatures.find((actor) => actor.id === receipt.tokenId)
-          ),
-        };
+        const {
+          receiptVisualPresentation,
+        } = require('../../src/scene/token-adapter/SavedPlacements.js');
+        entry = receiptVisualPresentation(command.commandId, receipt, scene);
       }
       const presented =
         entry === null

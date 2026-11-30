@@ -138,6 +138,38 @@ test('shared snapshot geometry keeps sheets, image slots and hidden owned gamepl
   assert.deepEqual(f.state, original);
 });
 
+test('visible actors expose only the selected equipped weapon appearance, never private inventory', async (t) => {
+  const f = await fixture(t);
+  const sword = await f.library.add(f.second, 'item:longsword', { equip: true });
+  const axe = await f.library.add(f.second, 'item:battleaxe', { equip: true });
+  await f.library.edit(f.second, { visualWeaponId: axe });
+  const scene = decodeScene(f.state.scene, { ruleset: '2014', library: f.library });
+  const other = scene.creatures.find(({ id }) => id === 'token-2');
+  other.gridX = 1;
+  other.gridY = 2;
+  other.pose.world = { x: 1.5, y: 0, z: 2.5 };
+  const published = new PublishedMaps(path.resolve(__dirname, '..', '..'));
+  const options = {
+    scene,
+    library: f.library,
+    ownedIds: [f.first],
+    mapId: 'map-main',
+    observerTokenId: 'token-1',
+    presentationVersion: 1,
+  };
+  const actor = (view) => view.publicScene.actors.find(({ id }) => id === 'token-2');
+  const first = actor(await published.view(options));
+  assert.equal(first.weaponVisual, 'axe');
+  assert.equal(first.characterId, null);
+  assert.ok(!JSON.stringify(first).includes(axe));
+  assert.ok(!JSON.stringify(first).includes(sword));
+  assert.ok(!JSON.stringify(first).includes('equipment'));
+  await f.library.equip(f.second, axe, false);
+  assert.equal(actor(await published.view(options)).weaponVisual, 'sword');
+  await f.library.equip(f.second, sword, false);
+  assert.equal(actor(await published.view(options)).weaponVisual, undefined);
+});
+
 test('host projection reuses static map assets across actor-only scene changes and invalidates map edits', async (t) => {
   const f = await fixture(t);
   const root = path.resolve(__dirname, '..', '..');
@@ -253,7 +285,7 @@ test('cloud portal projection keeps the destination and its occupants private', 
   ]);
 });
 
-test('cloud shaped cavern walls do not disclose a neighboring room', async (t) => {
+test('cloud shaped cavern footprints do not disclose a neighboring room', async (t) => {
   const f = await fixture(t);
   const context = { ruleset: '2014', library: f.library };
   const original = decodeScene(f.state.scene, context);
@@ -340,11 +372,15 @@ test('cloud shaped cavern walls do not disclose a neighboring room', async (t) =
   assert.ok(!wire.includes('SECOND PRIVATE SHEET'));
   const assets = projected.state.publicScene.assets;
   validatePlayerAssets(assets);
-  assert.deepEqual(assets.maps[0].terrain.exteriorCavern.shape, plan.areas[0].shape);
+  assert.deepEqual(assets.maps[0].grid.interiorMask, [
+    [true, true, true, true],
+    [true, true, true, true],
+    [true, true, false, false],
+    [true, true, false, false],
+  ]);
+  assert.equal(assets.maps[0].terrain.exteriorCavern, undefined);
   const playerWorld = new PublicPlayerLocation(assets);
-  const shell = playerWorld.getExteriorCavernWalls('map-main');
-  assert.ok(shell);
-  assert.ok(shell.geometry.save().volumes.every(({ id }) => !id.includes(':shape:neighbor:')));
+  assert.equal(playerWorld.getExteriorCavernWalls('map-main'), null);
 });
 
 test('cloud upper stair relief never publishes the lower map or hidden occupants', async (t) => {

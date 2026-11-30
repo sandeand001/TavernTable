@@ -39,6 +39,26 @@ https://remos.itch.io/isometric-tree-sprites
 https://creativecommons.org/licenses/by/3.0/
 The sprite collection is not a license for unrelated 3D vegetation.
 
+Hearthfold biome preview
+Hearthfold Nature & Environment, Mines, Caves & Ruins, Harbor & Coast,
+Temple, Shrine & Graveyard, Dungeon, Modular Building, Furniture & Interiors,
+Village, Crafting Stations and Market
+by Bluefrost Lowpoly:
+https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-mines-caves-ruins-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-harbor-coast-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-temple-shrine-graveyard-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-dungeon-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-modular-building-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-furniture-interiors-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-village-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-crafting-stations-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-market-pack
+Selected encrypted models are used in a private pilot. The Hearthfold Asset
+License permits game and app use and modification, but prohibits standalone
+asset redistribution and AI training or datasets. Attribution is optional.
+Production distribution remains subject to review of the original terms.
+
 Tropical vegetation: owner-reported free use, November 14, 2026
 The nine current palm, banana, monstera and fern variants use the separate
 MZRa_Pack_M02P.fbx family and its textures. The project owner reports that
@@ -83,6 +103,18 @@ git-ignored. See SOURCE-PACK-MANIFEST.json and each pack's SOURCE-NOTICE.txt.
 
 Representative runtime imports
 Selected representative files from source packs are used in the application:
+- Characters - Fantasy Races and Bestiary - Dungeon Monsters by Quaternius,
+  Quaternius Asset License v1.0:
+  https://quaternius.com/license.html
+  The selected Elf, Orc, Imp and Puglin models are texture-reduced, encrypted
+  derivatives incorporated into the application, not standalone asset packs.
+- Universal Animation Library and Universal Animation Library 2 by Quaternius,
+  CC0 1.0: https://quaternius.itch.io/universal-animation-library
+  https://quaternius.itch.io/universal-animation-library-2
+  The runtime libraries contain selected animation clips.
+- Fantasy Props MegaKit by Quaternius, CC0 1.0:
+  https://quaternius.itch.io/fantasy-props-megakit
+  Sword, axe and pick models use embedded, reduced-resolution texture maps.
 - Low Poly Mining, Cave & Blacksmith Pack by Pure Poly, Fab Standard License:
   https://www.fab.com/listings/626d3388-33d2-4012-a944-cb512baf83b4
   https://www.fab.com/eula

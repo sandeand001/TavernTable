@@ -7,6 +7,7 @@ import { clipCell, pointInsideSolid, segmentIntersectsSolid } from '../terrain/C
 
 const finitePoint = (point) =>
   point && ['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis]));
+const exteriorObstacleCache = new WeakMap();
 
 export function mapSolidToCampaign(map, cell) {
   const bounds = campaignFeetBounds(map, cell.bounds);
@@ -39,6 +40,30 @@ export function mapSolidToCampaign(map, cell) {
 }
 
 export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
+  const outsideInterior = (x, z) =>
+    map.grid.interiorMask?.[Math.floor(z / 5)]?.[Math.floor(x / 5)] === false;
+  const hiddenExterior = (id, x, z) =>
+    (id === 'terrain' ||
+      (typeof id === 'string' &&
+        (id.startsWith('planned-cavern:wall:') || id.endsWith(':outside:block')))) &&
+    outsideInterior(x, z);
+  if (exterior?.kind === 'grid') {
+    const source = mapGeometryObstacles(map, geometry, cache);
+    let walls = exteriorObstacleCache.get(exterior);
+    if (!walls) {
+      const owner = {
+        ...map,
+        originFeet: {
+          ...map.originFeet,
+          x: map.originFeet.x - exterior.paddingFeet,
+          z: map.originFeet.z - exterior.paddingFeet,
+        },
+      };
+      walls = exterior.cells.map((cell) => mapSolidToCampaign(owner, cell));
+      exteriorObstacleCache.set(exterior, walls);
+    }
+    return [...source, ...walls];
+  }
   if (exterior) {
     let cached = cache.get(map.id);
     if (
@@ -81,7 +106,16 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     const cells = geometry.getSolidCells();
     let cached = cache.get(map.id);
     if (cached?.geometry !== geometry || cached.cells !== cells) {
-      const obstacles = cells.map((cell) => mapSolidToCampaign(map, cell));
+      const obstacles = cells.map((cell) => ({
+        ...mapSolidToCampaign(map, cell),
+        ...(hiddenExterior(
+          cell.id,
+          (cell.bounds.min.x + cell.bounds.max.x) / 2,
+          (cell.bounds.min.z + cell.bounds.max.z) / 2
+        )
+          ? { outsideInteriorFootprint: true }
+          : {}),
+      }));
       cached = { geometry, cells, obstacles };
       cache.set(map.id, cached);
     }
@@ -105,6 +139,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
           }),
           ...(span.layerId ? { layerId: span.layerId } : {}),
           ...(span.bottom === -Infinity ? { unboundedBelow: true } : {}),
+          ...(hiddenExterior(span.id, cx, cz) ? { outsideInteriorFootprint: true } : {}),
         });
     }
   return result;
@@ -127,6 +162,7 @@ export function localMapSupport(
   const z = Math.floor(world.z / map.grid.tileWorldSize);
   if (x < 0 || z < 0 || x >= map.grid.cols || z >= map.grid.rows)
     throw new Error('The creature support query is outside its own grid');
+  if (map.grid.exteriorWalls === true && !map.grid.interiorMask[z][x]) return null;
   const scale = 5 / map.grid.tileWorldSize;
   const support = geometry.findSupport(world.x * scale, world.z * scale, {
     belowFeet: world.y * scale + 1e-5,
@@ -153,6 +189,11 @@ export function supportBelowMaps(
     const x = local.x * scale;
     const z = local.z * scale;
     if (x < 0 || z < 0 || x >= map.grid.cols * 5 || z >= map.grid.rows * 5) continue;
+    if (
+      map.grid.exteriorWalls === true &&
+      !map.grid.interiorMask[Math.floor(z / 5)][Math.floor(x / 5)]
+    )
+      continue;
     const geometry = activeGeometry && map.id === mapId ? activeGeometry : getGeometry(map.id);
     const support = geometry.findSupport(x, z, { belowFeet: local.y * scale + 1e-6 });
     if (!support) continue;

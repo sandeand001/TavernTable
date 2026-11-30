@@ -47,6 +47,29 @@ describe('Exotic placeable appearance rules', () => {
     }
   });
 
+  test.each(['glacier', 'obsidianPlain'])(
+    '%s recolors Hearthfold rocks without changing legacy scenery or opacity',
+    (biomeKey) => {
+      expect(resolvePlaceableAppearance(biomeKey, context)).toBeNull();
+      const appearance = resolvePlaceableAppearance(biomeKey, {
+        ...context,
+        modelKey: 'hearthfold-flat-rock-01',
+      });
+      expect(appearance.tint).not.toBeNull();
+      expect(appearance.opacity).toBe(1);
+      const source = new MeshPhongMaterial({ map: new Texture() });
+      const result = preparePlaceableMaterials(three, source, appearance);
+      expect(result.map).toBe(source.map);
+      expect(result.transparent).toBe(false);
+      expect(result.depthWrite).toBe(true);
+    }
+  );
+
+  test('crystal cave wall and floor modules remain opaque', () => {
+    for (const modelKey of ['hearthfold-cave-wall-a', 'hearthfold-cave-floor-a'])
+      expect(resolvePlaceableAppearance('crystalSpires', { ...context, modelKey })).toBeNull();
+  });
+
   test('Astral transparency keeps natural diffuse colors, maps, and shader behavior', () => {
     const source = new MeshPhongMaterial({ color: 0x83b847, map: new Texture() });
     source.alphaTest = 0.05;

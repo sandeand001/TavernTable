@@ -349,6 +349,7 @@ class SceneryModels {
     if (
       descriptor.protectedKeyId !== undefined &&
       (!isProtectedAssetId(key) ||
+        !isProtectedAssetId(descriptor.protectedAssetId ?? key) ||
         !isProtectedAssetId(descriptor.protectedKeyId) ||
         descriptor.format !== 'GLB' ||
         !/^assets\/protected\/[a-z0-9][a-z0-9-]{0,79}\.ttasset$/.test(descriptor.path))
@@ -374,7 +375,7 @@ class SceneryModels {
           encrypted: bytes,
           key: keyValue,
           keyId: descriptor.protectedKeyId,
-          assetId: key,
+          assetId: descriptor.protectedAssetId ?? key,
           crypto: webcrypto,
         });
       }
@@ -466,7 +467,7 @@ class SceneryModels {
       const prepared = processor.prepareLoadedModel(three, root, key, descriptor);
       await Promise.resolve();
       await this.prepareTextureVisibility(prepared, descriptor);
-      return createPlaceableModelGeometry(three, prepared);
+      return createPlaceableModelGeometry(three, prepared, key);
     } finally {
       if (plaintext) new Uint8Array(plaintext).fill(0);
       root?.traverse((object) => object.geometry?.dispose());

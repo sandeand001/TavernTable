@@ -12,7 +12,7 @@ const { isProtectedAssetFile } = require('../public-files.js');
 const COMPATIBILITY = Object.freeze({ runtime: 1, participant: 1, privateCache: 1 });
 const GROUPS = [
   ['assets/protected', ['.ttasset']],
-  ['assets/animated-sprites', ['.fbx']],
+  ['assets/animated-sprites', ['.fbx', '.glb']],
   ['assets/terrain/3d Assets/OBJ', ['.obj']],
   ['assets/terrain/3d Assets/Textures', ['.png', '.jpg', '.jpeg']],
   ['assets/terrain/3d Assets/Tropical/textures', ['.png', '.jpg', '.jpeg']],
@@ -27,8 +27,10 @@ const RUNTIME_ASSET_SOURCES = [
   'src/core/ModelAssetCache.js',
   'src/core/ModelPostProcessing.js',
   'src/config/assets/PurePolyAssets.js',
+  'src/config/assets/HearthfoldAssets.js',
   'src/config/CharacterCatalog.js',
   'src/config/HumanoidActionCatalog.js',
+  'src/config/WeaponVisualCatalog.js',
   'src/config/token-adapter/CoverMetrics.js',
   'src/config/PlayerDiceCatalog.js',
 ];
@@ -162,6 +164,17 @@ async function runtimeAssetSelection(root) {
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
         throw invalid('A referenced protected model is missing: ' + source);
+      throw error;
+    }
+  }
+  for (const source of referenceValues.filter(
+    (value) => value.startsWith('assets/animated-sprites/') && value.endsWith('.glb')
+  )) {
+    try {
+      await sourceFile(root, source);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        throw invalid('A referenced character animation or weapon model is missing: ' + source);
       throw error;
     }
   }

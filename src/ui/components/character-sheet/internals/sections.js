@@ -1,6 +1,7 @@
 import { ABILITIES, SKILLS } from '../../../../entities/characters/CharacterLibrary.js';
 import { escapeHtml as escape } from '../../../characters/escapeHtml.js';
 import { characterActionOptions } from '../../../../entities/characters/combat/actions.js';
+import { weaponVisualForEntry } from '../../../../config/WeaponVisualCatalog.js';
 import {
   FALL_TRAITS_DEFAULTS,
   MOVEMENT_CONDITIONS,
@@ -188,6 +189,9 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
 
 export function renderEquipmentSection(context, character, stats) {
   const { library } = context.services;
+  const equippedWeapons = character.equipment.filter(
+    (item) => item.equipped && library.catalog.get(item.entryId)?.weapon
+  );
   return `
       <div class="sheet-drop-zone" data-drop-kind="inventory" role="region" aria-label="Equipment drop area">
         <h4>Inventory</h4><p>Drop items here to carry them. Equip to apply supported benefits.</p>
@@ -195,6 +199,22 @@ export function renderEquipmentSection(context, character, stats) {
       </div>
       <p>${stats.carriedWeight.toFixed(2)} lb listed weight${stats.unknownWeightItems ? `; ${stats.unknownWeightItems} entries have no listed weight` : ''}.
         Attuned: ${character.equipment.filter((item) => item.attuned).length}/3.</p>
+      ${
+        equippedWeapons.length
+          ? `<label class="sheet-field">Weapon shown on sprite
+              <select aria-label="Weapon shown on sprite" data-character-field="visualWeaponId">
+                <option value="" ${selected(!character.visualWeaponId)}>Automatic (first equipped)</option>
+                ${equippedWeapons
+                  .map(
+                    (item) =>
+                      `<option value="${escape(item.id)}" ${selected(character.visualWeaponId === item.id)}>${escape(library.catalog.get(item.entryId).name)}${weaponVisualForEntry(library.catalog.get(item.entryId)) ? '' : ' (no sprite model yet)'}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            <p class="sheet-reference">This is visual only; all equipped attacks remain available. Sword, axe and pick appearances are available; other weapon models are not yet included.</p>`
+          : ''
+      }
       <div class="sheet-inventory">
         ${
           character.equipment

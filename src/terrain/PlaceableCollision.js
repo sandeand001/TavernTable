@@ -1,4 +1,4 @@
-import { getPurePolyAsset } from '../config/assets/PurePolyAssets.js';
+import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
 
 const DECORATIVE_SCENERY = new Set([
   'source-cave-stalagmite',
@@ -13,9 +13,18 @@ export function blocksCreatureMovement(placeable) {
   if (type !== 'plant') return false;
   const model = placeable.modelKey ?? placeable.placeableId ?? placeable.variantKey;
   if (
-    ['formation', 'crystal', 'fungus', 'ore', 'treasure', 'light', 'grass', 'pebble'].includes(
-      getPurePolyAsset(model)?.kind
-    )
+    [
+      'formation',
+      'crystal',
+      'fungus',
+      'ore',
+      'treasure',
+      'light',
+      'grass',
+      'pebble',
+      'surface',
+      'wall-surface',
+    ].includes(getBiomeSceneryAsset(model)?.kind)
   )
     return false;
   return !DECORATIVE_SCENERY.has(model);
@@ -26,6 +35,6 @@ export function requiresCavernRouteClearance(placeable) {
   return (
     blocksCreatureMovement(placeable) ||
     DECORATIVE_SCENERY.has(model) ||
-    ['formation', 'crystal', 'fungus', 'ore', 'light'].includes(getPurePolyAsset(model)?.kind)
+    ['formation', 'crystal', 'fungus', 'ore', 'light'].includes(getBiomeSceneryAsset(model)?.kind)
   );
 }

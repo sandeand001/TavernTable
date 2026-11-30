@@ -2,6 +2,7 @@ import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 import { restoreCombat } from '../entities/characters/combat/persistence.js';
 import { copyRollSummary } from '../systems/dice/rollSummary.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
+import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { validateMovementEffects } from '../rules/falling.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
@@ -22,6 +23,10 @@ import {
 import { mapFeetToCampaign } from './CampaignCoordinates.js';
 import { normalizeCavernRecipe, CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
 import { sameJsonValue } from '../utils/JsonValue.js';
+import {
+  hearthfoldBuildingPlacements,
+  isHearthfoldBuilding,
+} from '../terrain/generation/HearthfoldCottage.js';
 import {
   TARGET_ALLEGIANCES,
   TARGET_CREATURE_TYPES,
@@ -82,9 +87,22 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
   if (
     !record(grid) ||
     (grid.plannedInterior !== undefined && typeof grid.plannedInterior !== 'boolean') ||
+    (grid.exteriorWalls !== undefined &&
+      (grid.exteriorWalls !== true || grid.plannedInterior !== true || !grid.interiorMask)) ||
     !integer(grid.cols, minimumCols, GRID_CONFIG.MAX_COLS) ||
     !integer(grid.rows, minimumRows, GRID_CONFIG.MAX_ROWS) ||
-    !finite(grid.tileWorldSize, 0.001, 1000)
+    !finite(grid.tileWorldSize, 0.001, 1000) ||
+    (grid.interiorMask !== undefined &&
+      (grid.plannedInterior !== true ||
+        !Array.isArray(grid.interiorMask) ||
+        grid.interiorMask.length !== grid.rows ||
+        grid.interiorMask.some(
+          (row) =>
+            !Array.isArray(row) ||
+            row.length !== grid.cols ||
+            row.some((value) => typeof value !== 'boolean')
+        ) ||
+        !grid.interiorMask.some((row) => row.some(Boolean))))
   )
     failure('grid dimensions');
   const inside = (x, y) => integer(x, 0, grid.cols - 1) && integer(y, 0, grid.rows - 1);
@@ -98,6 +116,10 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     ) ||
     (terrain.biome !== null && (typeof terrain.biome !== 'string' || terrain.biome.length > 150)) ||
     !integer(terrain.seed, 0, 0xffffffff) ||
+    (terrain.constructionVariant !== undefined &&
+      (grid.plannedInterior !== true ||
+        !PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(terrain.biome) ||
+        !integer(terrain.constructionVariant, 0, 0xffff))) ||
     !finite(terrain.elevationScale, 0, 10000) ||
     !finite(terrain.worldElevationUnit, 0, 1000) ||
     !finite(terrain.treeDensity, 0, 100) ||
@@ -163,6 +185,8 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
       };
     }
   } else if (version === 2) failure('map geometry');
+  for (const spec of physical?.geometry.getStructures() || [])
+    if (isHearthfoldBuilding(spec)) hearthfoldBuildingPlacements(spec, { grid, terrain });
   for (const placement of terrain.placeables) {
     if (
       !record(placement) ||
@@ -178,6 +202,8 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
             placement[key].length > 500 ||
             /(?:^https?:|^data:|^blob:|\.\.)/i.test(placement[key]))
       ) ||
+      (placement.alignedCaveModules !== undefined &&
+        typeof placement.alignedCaveModules !== 'boolean') ||
       (placement.heightOffset !== undefined && !finite(placement.heightOffset)) ||
       (placement.gridOffsetX === undefined) !== (placement.gridOffsetY === undefined) ||
       (placement.gridOffsetX !== undefined &&
@@ -366,6 +392,7 @@ export function validateScene(scene, { ruleset, library }) {
         for (const spec of owner.terrain.geometry?.structures || []) {
           if (!spec.building) continue;
           if (owner.building) failure('nested building assembly');
+          if (spec.building.interiorMode === 'separate') continue;
           for (const { id: floor } of buildingLevels(spec))
             if (!byId.has(buildingFloorId(owner.id, spec.id, floor)))
               failure('missing building storey');
@@ -375,11 +402,56 @@ export function validateScene(scene, { ruleset, library }) {
     validateConnections(scene.connections, scene.maps);
     validateLogicalPassages(scene.logicalPassages, scene.maps, scene.connections);
     validateInteriorLayouts(scene.interiorLayouts, scene);
+    for (const owner of scene.maps)
+      for (const spec of owner.terrain.geometry?.structures || []) {
+        if (spec.building?.interiorMode !== 'separate') continue;
+        const links = (scene.logicalPassages || []).filter(
+          (passage) =>
+            passage.version === 5 &&
+            passage.building?.ownerMapId === owner.id &&
+            passage.building.structureId === spec.id
+        );
+        if (
+          owner.building ||
+          links.length !== 1 ||
+          scene.maps.some(
+            (map) => map.building?.ownerMapId === owner.id && map.building.structureId === spec.id
+          )
+        )
+          failure('separate building doorway');
+        const ground = byId.get(links[0].ends[1].mapId);
+        for (const window of (scene.logicalPassages || []).filter(
+          (passage) =>
+            passage.version === 6 &&
+            passage.building.ownerMapId === owner.id &&
+            passage.building.structureId === spec.id
+        )) {
+          const target = byId.get(window.ends[1].mapId);
+          if (
+            !target ||
+            !(scene.interiorLayouts || []).some(
+              (layout) =>
+                layout.areas.some((area) => area.mapId === ground.id) &&
+                layout.areas.some((area) => area.mapId === target.id)
+            ) ||
+            Math.abs(
+              target.originFeet.y -
+                ground.originFeet.y -
+                buildingLevelElevation(spec, window.building.floor)
+            ) > 1e-5
+          )
+            failure('separate building window');
+        }
+      }
   } else {
     if (scene.logicalPassages !== undefined) failure('logical cavern passages');
     if (scene.interiorLayouts !== undefined) failure('interior layouts');
     validateCampaignLocations(scene);
     legacyBoard = validateBoard(scene.grid, scene.terrain, scene.version);
+    if (
+      scene.terrain.geometry?.structures?.some((spec) => spec.building?.interiorMode === 'separate')
+    )
+      failure('separate building interior requires connected maps');
   }
   const shaftHoles = new Map();
   for (const layout of scene.interiorLayouts || []) {
@@ -448,7 +520,12 @@ export function validateScene(scene, { ruleset, library }) {
       (scene.version !== 3 ||
         !isOpeningHoldValid(
           scene.maps,
-          scene.connections || [],
+          [
+            ...(scene.connections || []),
+            ...(scene.logicalPassages || [])
+              .filter((passage) => passage.version === 6 && passage.kind === 'window')
+              .map(mappedWindowConnection),
+          ],
           creature,
           (id) => boards.get(id)?.geometry
         ))
@@ -694,4 +771,4 @@ export function decodeScene(text, context) {
   return validateScene(JSON.parse(text), context);
 }
 import { mapLocationId, validateCampaignLocations } from './CampaignLocations.js';
-import { validateLogicalPassages } from './CampaignLogicalPassages.js';
+import { mappedWindowConnection, validateLogicalPassages } from './CampaignLogicalPassages.js';

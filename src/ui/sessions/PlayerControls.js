@@ -63,9 +63,7 @@ export default class PlayerControls {
     }
     this.hidden = [];
     const restricted = [
-      ...document.querySelectorAll(
-        '[data-tab="terrain"],[data-tab="biomes"],#terrain-panel,#biomes-panel'
-      ),
+      ...document.querySelectorAll('[data-tab="biomes"],#biomes-panel'),
       document.getElementById('creature-content')?.closest('.section'),
       document.getElementById('token-remove')?.closest('.section'),
       document.querySelector('#dice-log-panel .panel-footer'),

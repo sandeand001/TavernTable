@@ -1,6 +1,11 @@
 import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
 import { SHAPED_CAVERN_NATURAL_WALL_VERSION } from '../../terrain/generation/CavernInteriors.js';
 import { interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
+import {
+  HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_WALL_MOUNTED_FURNISHINGS,
+} from '../../config/assets/HearthfoldAssets.js';
+import { hearthfoldCaveWallCoverage, isHearthfoldCaveWallTile } from './HearthfoldCaveWalls.js';
 
 const FLOOR_SAMPLES = [
   [0.02, 0.02],
@@ -11,6 +16,25 @@ const FLOOR_SAMPLES = [
 ];
 const EPSILON = 1e-8;
 const TOP_DOWN_DIRECTION_Y = -Math.sin((80 * Math.PI) / 180);
+
+function segmentIntersectsBounds(segment, bounds) {
+  let first = 0;
+  let last = 1;
+  for (const [index, axis] of ['x', 'y', 'z'].entries()) {
+    const origin = segment[index];
+    const delta = segment[index + 3] - origin;
+    if (Math.abs(delta) <= EPSILON) {
+      if (origin < bounds.min[axis] || origin > bounds.max[axis]) return false;
+      continue;
+    }
+    const a = (bounds.min[axis] - origin) / delta;
+    const b = (bounds.max[axis] - origin) / delta;
+    first = Math.max(first, Math.min(a, b));
+    last = Math.min(last, Math.max(a, b));
+    if (first > last) return false;
+  }
+  return first < 1 - EPSILON && last > EPSILON;
+}
 
 export function dungeonBoundaryWalls({
   geometry,
@@ -102,7 +126,8 @@ export function dungeonBoundaryWalls({
     const horizontal = (min.z <= EPSILON || max.z >= depth - EPSILON) && max.z - min.z <= 3;
     if (!vertical && !horizontal) continue;
     volumeIds.add(volume.id);
-    if (!planned) structureIds.add(volume.structureId || volume.id.slice(0, -'-wall'.length));
+    if (volume.structureId || !planned)
+      structureIds.add(volume.structureId || volume.id.slice(0, -'-wall'.length));
     const firstX = Math.max(0, Math.floor((min.x + EPSILON) / 5));
     const lastX = Math.min(cols - 1, Math.floor((max.x - EPSILON) / 5));
     const firstZ = Math.max(0, Math.floor((min.z + EPSILON) / 5));
@@ -126,7 +151,16 @@ export function dungeonBoundaryWalls({
         cells[index] = 1;
         tops[index] = Math.max(tops[index], height * cavernRelief.elevationUnit);
       }
-  if (
+  if (plannedInterior && exteriorCavern?.kind === 'grid') {
+    volumeIds.add('exterior:wall');
+    for (const cell of exteriorCavern.cells) {
+      const x = Math.max(0, Math.min(cols - 1, cell.gridX));
+      const z = Math.max(0, Math.min(rows - 1, cell.gridZ));
+      const index = z * cols + x;
+      cells[index] = 1;
+      tops[index] = Math.max(tops[index], (cell.bounds.max.y * tileWorldSize) / 5);
+    }
+  } else if (
     plannedInterior &&
     exteriorCavern?.version >= SHAPED_CAVERN_NATURAL_WALL_VERSION &&
     exteriorCavern.shape
@@ -271,6 +305,7 @@ export class BoundaryWallCutaway {
     if (boundary && !this.wallCells.some((value) => value)) this.floors.length = 0;
     this.hidden = new Uint8Array(cols * rows);
     this.nextHidden = new Uint8Array(cols * rows);
+    this.floorRays = [];
     this.raycaster = new three.Raycaster();
     this.screen = new three.Vector2();
     this.floorPoint = new three.Vector3();
@@ -279,9 +314,12 @@ export class BoundaryWallCutaway {
     this.origin = new three.Vector3();
     this.cameraPlane = new three.Vector3();
     this.cameraDirection = new three.Vector3();
+    this.localCameraDirection = new three.Vector3();
     this.inverseWorld = new three.Matrix4();
     this.wallModels = [];
+    this.collectFloorRays = false;
     this.hideLintels = false;
+    this.lastFacing = null;
     this.lastMatrices = null;
   }
 
@@ -327,7 +365,14 @@ export class BoundaryWallCutaway {
     group.updateWorldMatrix(true, true);
     const inverse = new this.three.Matrix4().copy(this.mesh.matrixWorld).invert();
     const matrix = new this.three.Matrix4();
-    const cellsFor = (bounds) => {
+    const cellsFor = (bounds, id) => {
+      const exterior = /^exterior:wall:(?:north|east|south|west):(\d+):(\d+)$/.exec(id || '');
+      if (exterior) {
+        const x = Number(exterior[1]);
+        const z = Number(exterior[2]);
+        const index = z * this.cols + x;
+        return x < this.cols && z < this.rows && this.wallCells[index] ? [index] : [];
+      }
       const cells = [];
       const firstX = Math.max(0, Math.floor(bounds.min.x / this.tile));
       const lastX = Math.min(this.cols - 1, Math.floor(bounds.max.x / this.tile));
@@ -375,7 +420,7 @@ export class BoundaryWallCutaway {
           object.getMatrixAt(index, matrix);
           matrix.premultiply(object.matrixWorld).premultiply(inverse);
           const bounds = geometry.boundingBox.clone().applyMatrix4(matrix);
-          const cells = structureIds?.has(ids[index]) ? cellsFor(bounds) : [];
+          const cells = structureIds?.has(ids[index]) ? cellsFor(bounds, ids[index]) : [];
           const lintel = isLintel(ids[index], bounds);
           if (cells.length || lintel) instances.push({ index, cells, lintel });
         }
@@ -388,7 +433,7 @@ export class BoundaryWallCutaway {
       } else {
         matrix.copy(inverse).multiply(object.matrixWorld);
         const bounds = geometry.boundingBox.clone().applyMatrix4(matrix);
-        const cells = structureIds?.has(id) ? cellsFor(bounds) : [];
+        const cells = structureIds?.has(id) ? cellsFor(bounds, id) : [];
         const lintel = isLintel(id, bounds);
         if (cells.length || lintel)
           this.wallModels.push({ object, cells, lintel, visible: object.visible });
@@ -396,12 +441,233 @@ export class BoundaryWallCutaway {
     });
   }
 
-  _updateWallModels(hidden, hideLintels = false) {
+  attachSceneryWallModels(pool) {
+    if (!this.mesh || !pool?._groups || !pool?._metadata) return;
+    this.mesh.updateWorldMatrix(true, false);
+    this.inverseWorld.copy(this.mesh.matrixWorld).invert();
+    const transform = new this.three.Matrix4();
+    for (const [key, entries] of pool._metadata) {
+      const candidates = [...entries].filter(([, entry]) => {
+        const modelKey = entry.source?.modelKey;
+        return (
+          isHearthfoldCaveWallTile(modelKey) ||
+          /^hearthfold-cave-wall-opening(?:-aligned)?(?:-cap)?$/.test(modelKey || '') ||
+          HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) ||
+          HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(modelKey)
+        );
+      });
+      if (!candidates.length) continue;
+      const object = pool._groups.get(key)?.instancedMesh;
+      if (!object?.isInstancedMesh || !object.geometry)
+        throw new Error('A cave wall tile is missing its instanced geometry');
+      object.updateWorldMatrix(true, false);
+      const instances = [];
+      for (const [index, entry] of candidates) {
+        const wallFurniture = HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(entry.source.modelKey);
+        if (HEARTHFOLD_INTERIOR_WINDOWS.includes(entry.source.modelKey) || wallFurniture) {
+          const { gridX, gridY } = entry.source;
+          if (
+            !Number.isInteger(gridX) ||
+            !Number.isInteger(gridY) ||
+            gridX < 0 ||
+            gridY < 0 ||
+            gridX >= this.cols ||
+            gridY >= this.rows
+          )
+            throw new Error('Wall-mounted scenery has invalid cutaway metadata');
+          if (wallFurniture) {
+            const x = gridX + 0.5 + (entry.source.gridOffsetX ?? 0);
+            const z = gridY + 0.5 + (entry.source.gridOffsetY ?? 0);
+            if (Math.min(x, z, this.cols - x, this.rows - z) > 0.25 + EPSILON) continue;
+          }
+          const cell = gridY * this.cols + gridX;
+          if (this.wallCells[cell])
+            instances.push({
+              index,
+              entry,
+              position: entry.position,
+              cells: [cell],
+              lintel: false,
+              hideWhenAll: true,
+            });
+          continue;
+        }
+        const cells = new Set();
+        const faces = [];
+        if (/^hearthfold-cave-wall-opening(?:-aligned)?(?:-cap)?$/.test(entry.source.modelKey)) {
+          const { gridX, gridY, angleRadians } = entry.source;
+          const turns = Math.round(angleRadians / (Math.PI / 2));
+          if (
+            !Number.isInteger(gridX) ||
+            !Number.isInteger(gridY) ||
+            !Number.isFinite(angleRadians) ||
+            Math.abs(angleRadians - turns * (Math.PI / 2)) > 1e-6
+          )
+            throw new Error('A cave opening has invalid cutaway metadata');
+          const direction = ((turns % 4) + 4) % 4;
+          const neighbors =
+            direction === 0 || direction === 2
+              ? [
+                  [gridX - 1, gridY + (direction === 0 ? -1 : 1)],
+                  [gridX + 2, gridY + (direction === 0 ? -1 : 1)],
+                ]
+              : [
+                  [gridX + (direction === 1 ? -1 : 1), gridY - 1],
+                  [gridX + (direction === 1 ? -1 : 1), gridY + 2],
+                ];
+          for (const [x, z] of neighbors) {
+            if (x < 0 || z < 0 || x >= this.cols || z >= this.rows) continue;
+            const cell = z * this.cols + x;
+            if (this.wallCells[cell]) cells.add(cell);
+          }
+          if (cells.size)
+            faces.push({
+              cells: [...cells],
+              normal: { x: -Math.sin(angleRadians), z: -Math.cos(angleRadians) },
+              cutParallel: true,
+            });
+        }
+        const edges = hearthfoldCaveWallCoverage(
+          [{ ...entry.source, persistedScale: entry.scale }],
+          this.tile
+        );
+        for (const edge of edges) {
+          const [axis, xValue, zValue] = edge.split(':');
+          const x = Number(xValue);
+          const z = Number(zValue);
+          const neighbors =
+            axis === 'h'
+              ? [
+                  [x, z - 1],
+                  [x, z],
+                ]
+              : [
+                  [x - 1, z],
+                  [x, z],
+                ];
+          const owners = [];
+          for (const [side, [px, pz]] of neighbors.entries()) {
+            if (px < 0 || pz < 0 || px >= this.cols || pz >= this.rows) continue;
+            const cellIndex = pz * this.cols + px;
+            if (this.wallCells[cellIndex]) {
+              cells.add(cellIndex);
+              owners.push({ index: cellIndex, side });
+            }
+          }
+          if (owners.length) {
+            const sign = owners[0].side === 0 ? -1 : 1;
+            const floorAt = (px, pz) =>
+              px >= 0 &&
+              pz >= 0 &&
+              px < this.cols &&
+              pz < this.rows &&
+              this.heights[pz * this.cols + px] <= CAVERN_FLOOR_MAX_LEVEL;
+            let entranceNormal = null;
+            if (entry.source.alignedCaveModules && !entry.source.modelKey.includes('-corner-')) {
+              if (axis === 'v' && z < 2 && (floorAt(x - 1, 0) || floorAt(x, 0)))
+                entranceNormal = { x: 0, z: -1 };
+              else if (
+                axis === 'v' &&
+                z >= this.rows - 2 &&
+                (floorAt(x - 1, this.rows - 1) || floorAt(x, this.rows - 1))
+              )
+                entranceNormal = { x: 0, z: 1 };
+              else if (axis === 'h' && x < 2 && (floorAt(0, z - 1) || floorAt(0, z)))
+                entranceNormal = { x: -1, z: 0 };
+              else if (
+                axis === 'h' &&
+                x >= this.cols - 2 &&
+                (floorAt(this.cols - 1, z - 1) || floorAt(this.cols - 1, z))
+              )
+                entranceNormal = { x: 1, z: 0 };
+            }
+            faces.push({
+              cells: owners.map(({ index }) => index),
+              normal: entranceNormal ?? (axis === 'h' ? { x: 0, z: sign } : { x: sign, z: 0 }),
+              cutParallel: !entry.source.modelKey.includes('-corner-'),
+              hideOnFacing: !!entranceNormal,
+            });
+          }
+        }
+        if (cells.size) {
+          let occlusionBounds = null;
+          let occlusionCells = null;
+          if (entry.source.alignedCaveModules && entry.source.modelKey.includes('-corner-')) {
+            if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
+            if (!object.geometry.boundingBox || object.geometry.boundingBox.isEmpty())
+              throw new Error('A cave corner has no measurable cutaway bounds');
+            object.getMatrixAt(index, transform);
+            transform.premultiply(object.matrixWorld).premultiply(this.inverseWorld);
+            occlusionBounds = object.geometry.boundingBox.clone().applyMatrix4(transform);
+            this.collectFloorRays = true;
+            occlusionCells = [];
+            const firstX = Math.max(0, Math.floor(occlusionBounds.min.x / this.tile));
+            const lastX = Math.min(this.cols - 1, Math.floor(occlusionBounds.max.x / this.tile));
+            const firstZ = Math.max(0, Math.floor(occlusionBounds.min.z / this.tile));
+            const lastZ = Math.min(this.rows - 1, Math.floor(occlusionBounds.max.z / this.tile));
+            for (let z = firstZ; z <= lastZ; z++)
+              for (let x = firstX; x <= lastX; x++) {
+                const cell = z * this.cols + x;
+                if (this.wallCells[cell]) occlusionCells.push(cell);
+              }
+          }
+          instances.push({
+            index,
+            entry,
+            position: entry.position,
+            cells: [...cells],
+            faces,
+            occlusionBounds,
+            occlusionCells,
+            lintel: false,
+            hideWhenAll: true,
+          });
+        }
+      }
+      if (instances.length)
+        this.wallModels.push({
+          object,
+          instances,
+          pool,
+          key,
+          original: Float32Array.from(object.instanceMatrix.array),
+        });
+    }
+  }
+
+  _updateWallModels(hidden, hideLintels = false, direction = null) {
     const zero = new this.three.Matrix4().makeScale(0, 0, 0);
+    const angled = direction && Math.hypot(direction.x, direction.z) > EPSILON;
     for (const model of this.wallModels) {
       if (model.instances) {
         for (const instance of model.instances) {
-          if ((hideLintels && instance.lintel) || instance.cells.some((index) => hidden[index]))
+          if (
+            model.pool &&
+            (model.pool._groups.get(model.key)?.instancedMesh !== model.object ||
+              model.pool._metadata.get(model.key)?.get(instance.index) !== instance.entry ||
+              instance.entry.position !== instance.position)
+          )
+            continue;
+          if (
+            (hideLintels && instance.lintel) ||
+            (angled &&
+              instance.occlusionBounds &&
+              instance.occlusionCells.some((index) => hidden[index]) &&
+              this.floorRays.some((ray) =>
+                segmentIntersectsBounds(ray, instance.occlusionBounds)
+              )) ||
+            (direction && instance.faces?.length
+              ? instance.faces.some(({ cells, normal, cutParallel, hideOnFacing }) => {
+                  const facing = direction.x * normal.x + direction.z * normal.z;
+                  return (
+                    (facing < -EPSILON || (angled && cutParallel && Math.abs(facing) <= EPSILON)) &&
+                    (hideOnFacing || cells.some((index) => hidden[index]))
+                  );
+                })
+              : instance.hideWhenAll
+                ? instance.cells.every((index) => hidden[index])
+                : instance.cells.some((index) => hidden[index]))
+          )
             model.object.setMatrixAt(instance.index, zero);
           else
             model.object.instanceMatrix.array.set(
@@ -430,7 +696,9 @@ export class BoundaryWallCutaway {
       geometry.setDrawRange(0, this.indices.length);
     }
     this.hidden.fill(0);
+    this.floorRays.length = 0;
     this.hideLintels = false;
+    this.lastFacing = null;
     this.lastMatrices = null;
   }
 
@@ -447,10 +715,19 @@ export class BoundaryWallCutaway {
       return;
     this.lastMatrices = matrices;
     this.nextHidden.fill(0);
+    this.floorRays.length = 0;
     this.inverseWorld.copy(this.mesh.matrixWorld).invert();
     this.raycaster.setFromCamera(this.screen.set(0, 0), camera);
     this.cameraPlane.copy(this.raycaster.ray.origin);
     this.cameraDirection.copy(this.raycaster.ray.direction);
+    this.localCameraDirection.copy(this.cameraDirection).transformDirection(this.inverseWorld);
+    const facing = ['x', 'z']
+      .map((axis) =>
+        Math.abs(this.localCameraDirection[axis]) <= EPSILON
+          ? 0
+          : Math.sign(this.localCameraDirection[axis])
+      )
+      .join(':');
     const hideLintels = this.lintels.size > 0 && this.cameraDirection.y <= TOP_DOWN_DIRECTION_Y;
     for (const index of this.floors) {
       const x = index % this.cols;
@@ -479,17 +756,30 @@ export class BoundaryWallCutaway {
           this.origin.copy(this.worldPoint).addScaledVector(this.cameraDirection, distance);
         } else this.origin.copy(this.cameraPlane);
         this.origin.applyMatrix4(this.inverseWorld);
+        if (this.collectFloorRays)
+          this.floorRays.push([
+            this.origin.x,
+            this.origin.y,
+            this.origin.z,
+            this.floorPoint.x,
+            this.floorPoint.y,
+            this.floorPoint.z,
+          ]);
         this._markObstructions(this.origin, this.floorPoint);
       }
     }
     if (
       hideLintels === this.hideLintels &&
+      facing === this.lastFacing &&
       this.nextHidden.every((value, index) => value === this.hidden[index])
-    )
+    ) {
+      this._updateWallModels(this.hidden, hideLintels, this.localCameraDirection);
       return;
+    }
     this.hidden.set(this.nextHidden);
     this.hideLintels = hideLintels;
-    this._updateWallModels(this.hidden, hideLintels);
+    this.lastFacing = facing;
+    this._updateWallModels(this.hidden, hideLintels, this.localCameraDirection);
     const geometry = this.mesh.geometry;
     const destination = geometry.getIndex();
     let written = 0;
@@ -540,8 +830,9 @@ export class BoundaryWallCutaway {
         origin.y + (target.y - origin.y) * entry,
         origin.y + (target.y - origin.y) * exit
       );
-      if (this.wallCells[index] && lowestY <= this.wallTops[index] + EPSILON)
+      if (this.wallCells[index] && lowestY <= this.wallTops[index] + EPSILON) {
         this.nextHidden[index] = 1;
+      }
       if (exit >= end) break;
       if (nextX <= nextZ + EPSILON) x += stepX;
       if (nextZ <= nextX + EPSILON) z += stepZ;

@@ -4,8 +4,10 @@ import { validateConnections } from './CampaignConnections.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
-import { CAVERN_BIOME_KEYS } from '../config/biome/BiomeConstants.js';
+import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
+import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
+import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
 import {
   CAVERN_SIDES,
   SHAPED_CAVERN_EXTERIOR_VERSION,
@@ -23,6 +25,7 @@ import {
   validInteriorWallCoordinate,
 } from './InteriorAreaShape.js';
 import { EXOTIC_BIOME_APPEARANCES } from '../config/biome/ExoticBiomeAppearance.js';
+import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 
 export const PLAYER_PUBLIC_VERSION = 1;
 export const MAX_LOGICAL_GLIMPSES = 2000;
@@ -139,6 +142,7 @@ export function validatePlayerAssets(assets) {
         'heights',
         'biome',
         'seed',
+        'constructionVariant',
         'elevationScale',
         'worldElevationUnit',
         'treeDensity',
@@ -150,6 +154,7 @@ export function validatePlayerAssets(assets) {
         'placeables',
         'renderStyle',
         'exteriorCavern',
+        'exteriorWallModelKey',
       ])
     )
       invalid();
@@ -172,11 +177,68 @@ export function validatePlayerAssets(assets) {
     const geometry = map.terrain.geometry;
     if (
       geometry &&
-      (!only(geometry, ['version', 'volumes']) || ![1, 2, 4].includes(geometry.version))
+      (!only(geometry, ['version', 'volumes', 'structures']) ||
+        ![1, 2, 3, 4].includes(geometry.version))
     )
       invalid('The public geometry version or join data is not supported');
+    if (
+      geometry?.structures !== undefined &&
+      (map.grid?.plannedInterior !== true ||
+        !Array.isArray(geometry.structures) ||
+        geometry.structures.some((spec) => {
+          const dungeonWall =
+            map.terrain.biome === 'dungeon' &&
+            typeof spec?.id === 'string' &&
+            /:wall:(north|east|south|west)$/.test(spec.id) &&
+            spec.appearance?.facadeModelKey === 'source-dungeon-wall';
+          const nativeWall =
+            map.grid.exteriorWalls === true &&
+            typeof map.terrain.exteriorWallModelKey === 'string' &&
+            spec?.style === 'plain' &&
+            !spec.ruined &&
+            !spec.opening &&
+            !spec.wallStairs &&
+            spec.appearance?.facadeModelKey === map.terrain.exteriorWallModelKey &&
+            Object.keys(spec).every((key) =>
+              [
+                'id',
+                'kind',
+                'xFeet',
+                'zFeet',
+                'baseFeet',
+                'heightFeet',
+                'diameterFeet',
+                'lengthFeet',
+                'widthFeet',
+                'angleRadians',
+                'style',
+                'source',
+                'ruined',
+                'opening',
+                'appearance',
+              ].includes(key)
+            );
+          return (
+            spec?.source !== 'generated' || spec.kind !== 'wall' || !(dungeonWall || nativeWall)
+          );
+        }))
+    )
+      invalid('The public interior wall models are invalid');
     if (map.terrain.renderStyle !== undefined && map.terrain.renderStyle !== 'cavern') invalid();
+    if (
+      map.terrain.exteriorWallModelKey !== undefined &&
+      (!Object.hasOwn(HEARTHFOLD_INTERIOR_WALLS, map.terrain.biome) ||
+        map.terrain.exteriorWallModelKey !== HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome] ||
+        map.grid?.plannedInterior !== true ||
+        map.grid?.exteriorWalls !== true)
+    )
+      invalid('The public exterior wall presentation is invalid');
     validateMapBoard(map.grid, map.terrain, geometry ? 2 : 1, map.base);
+    if (
+      map.grid.exteriorWalls === true &&
+      (map.quarterTurns !== 0 || !PLANNED_INTERIOR_BIOMES.includes(map.terrain.biome))
+    )
+      invalid('The public exterior walls are invalid');
     const exterior = map.terrain.exteriorCavern;
     if (
       exterior !== undefined &&
@@ -205,12 +267,26 @@ export function validatePlayerAssets(assets) {
     if (map.floorContext) {
       const floor = map.floorContext;
       if (
-        !only(floor, ['ownerMapId', 'ceilingFeet', 'terrainThicknessFeet', 'floorAppearance']) ||
+        !only(floor, [
+          'ownerMapId',
+          'ceilingFeet',
+          'terrainThicknessFeet',
+          'floorAppearance',
+          'cottageShellId',
+        ]) ||
         map.base !== 'floor' ||
         !id(floor.ownerMapId) ||
         !(floor.ceilingFeet === null || Number.isFinite(floor.ceilingFeet)) ||
         !Number.isFinite(floor.terrainThicknessFeet) ||
         floor.terrainThicknessFeet <= 0 ||
+        (floor.cottageShellId !== undefined &&
+          (!id(floor.cottageShellId) ||
+            !floor.cottageShellId.endsWith('-shell') ||
+            !maps
+              .get(floor.ownerMapId)
+              ?.terrain.geometry?.volumes.some(
+                (volume) => volume.id === floor.cottageShellId && volume.operation === 'add'
+              ))) ||
         !(
           floor.floorAppearance === null ||
           (only(floor.floorAppearance, ['floorColor', 'floorMaterial']) &&
@@ -301,7 +377,11 @@ export function validatePlayerAssets(assets) {
     };
     const slot =
       wallArea && CAVERN_SIDES.includes(passage?.side)
-        ? side + interiorWallSlotSuffix(wallArea, passage)
+        ? side +
+          interiorWallSlotSuffix(wallArea, passage) +
+          (passage.kind === 'window' && passage.window?.exterior
+            ? `:window:${passage.window.sillFeet}`
+            : '')
         : side;
     if (portal) {
       if (
@@ -401,16 +481,88 @@ export function validatePlayerAssets(assets) {
       continue;
     }
     if (
-      !only(passage, ['id', 'mapId', 'side', 'offsetFeet', 'wallFeet', 'kind', 'open']) ||
+      !only(passage, [
+        'id',
+        'mapId',
+        'side',
+        'offsetFeet',
+        'wallFeet',
+        'heightFeet',
+        'kind',
+        'open',
+        'window',
+      ]) ||
       !id(passage.id) ||
       passageIds.has(passage.id) ||
       !map ||
       !CAVERN_SIDES.includes(passage.side) ||
       passageSides.has(side) ||
-      ((Object.hasOwn(passage, 'kind') || Object.hasOwn(passage, 'open')) &&
-        (passage.kind !== 'door' || typeof passage.open !== 'boolean' || !positioned)) ||
+      (passage.kind === 'window'
+        ? !positioned ||
+          Object.hasOwn(passage, 'open') ||
+          !only(passage.window, [
+            'exterior',
+            'sillFeet',
+            'heightFeet',
+            'widthFeet',
+            'centerFeet',
+            'faceFeet',
+            'centerNormalFeet',
+            'approachFeet',
+            'insideFaceFeet',
+            'maxCreatureSize',
+            'openingOutlineFeet',
+          ]) ||
+          typeof passage.window.exterior !== 'boolean' ||
+          !Number.isFinite(passage.window.sillFeet) ||
+          !Number.isFinite(passage.window.heightFeet) ||
+          !Number.isFinite(passage.window.widthFeet) ||
+          !Number.isFinite(passage.window.centerFeet) ||
+          !Number.isFinite(passage.window.faceFeet) ||
+          !Number.isFinite(passage.window.centerNormalFeet) ||
+          (passage.window.insideFaceFeet !== undefined &&
+            !Number.isFinite(passage.window.insideFaceFeet)) ||
+          (passage.window.maxCreatureSize !== undefined &&
+            !TARGET_CREATURE_SIZES.includes(passage.window.maxCreatureSize)) ||
+          (passage.window.openingOutlineFeet !== undefined &&
+            (passage.window.exterior ||
+              !Array.isArray(passage.window.openingOutlineFeet) ||
+              passage.window.openingOutlineFeet.length < 3 ||
+              passage.window.openingOutlineFeet.length > 64 ||
+              passage.window.openingOutlineFeet.some(
+                (point) =>
+                  !Array.isArray(point) ||
+                  point.length !== 2 ||
+                  !point.every(Number.isFinite) ||
+                  point[0] < 0 ||
+                  point[0] >
+                    5 *
+                      (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
+                  point[1] < 0 ||
+                  point[1] > 100
+              ))) ||
+          !only(passage.window.approachFeet, ['x', 'z']) ||
+          !['x', 'z'].every((axis) => Number.isFinite(passage.window.approachFeet[axis])) ||
+          passage.window.approachFeet.x < 0 ||
+          passage.window.approachFeet.z < 0 ||
+          passage.window.approachFeet.x >= map.grid.cols * 5 ||
+          passage.window.approachFeet.z >= map.grid.rows * 5 ||
+          passage.window.sillFeet < 0 ||
+          passage.window.heightFeet <= 0 ||
+          passage.window.widthFeet <= 0 ||
+          passage.window.centerFeet < 0 ||
+          passage.window.centerFeet >=
+            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
+          (!passage.window.exterior && passage.window.sillFeet + passage.window.heightFeet > 100)
+        : Object.hasOwn(passage, 'window') ||
+          ((Object.hasOwn(passage, 'kind') || Object.hasOwn(passage, 'open')) &&
+            (passage.kind !== 'door' || typeof passage.open !== 'boolean' || !positioned))) ||
       (passage.wallFeet !== undefined &&
         (!positioned || !validInteriorWallCoordinate(wallArea, passage))) ||
+      (passage.heightFeet !== undefined &&
+        (!positioned ||
+          !Number.isFinite(passage.heightFeet) ||
+          Math.abs(passage.heightFeet) > 1000000)) ||
       (map.terrain.exteriorCavern &&
         (!positioned || interiorWallPosition(wallArea, passage) === null)) ||
       (positioned &&
@@ -575,12 +727,30 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'movement',
       'animationKey',
       'from',
+      'visual',
     ]) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
   )
     invalid('The public command receipt contains unsupported or private data');
   if (receipt.budget) validateBudget(receipt.budget);
+  if (receipt.visual !== undefined) {
+    const action = getTokenCommand(receipt.visual?.actionId);
+    if (
+      receipt.kind !== 'action.use' ||
+      receipt.rerollRequired ||
+      !only(receipt.visual, ['actionId', 'animationKey']) ||
+      !action ||
+      ![
+        'action-punch',
+        'action-sword-strike',
+        'action-ranged-attack',
+        'action-cast-quick',
+      ].includes(action.id) ||
+      action.animation?.key !== receipt.visual.animationKey
+    )
+      invalid('The committed action has an invalid visual presentation');
+  }
   if (receipt.placement) validatePlayerPlacement(receipt.placement, maps);
   if (receipt.from !== undefined) {
     if (receipt.kind !== 'emote' || receipt.actionId !== 'action-cover') invalid();
@@ -865,6 +1035,7 @@ function validateLogicalGlimpses(glimpses) {
           'poseKind',
           'prone',
           'sizeMultiplier',
+          'weaponVisual',
           'hold',
         ]) ||
         !id(actor.id) ||
@@ -881,6 +1052,7 @@ function validateLogicalGlimpses(glimpses) {
         (actor.prone !== undefined && typeof actor.prone !== 'boolean') ||
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
+        (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
             !only(actor.hold, ['clip', 'time']) ||
@@ -999,6 +1171,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'owned',
         'characterId',
         'portraitImage',
+        'creatureSize',
+        'weaponVisual',
         'sizeMultiplier',
         'movement',
         'flags',
@@ -1011,6 +1185,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       typeof actor.owned !== 'boolean' ||
       (actor.owned ? !id(actor.characterId) : actor.characterId !== null) ||
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
+      (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
+      (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
       !only(actor.movement, ['mode', 'type']) ||

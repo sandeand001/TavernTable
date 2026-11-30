@@ -1,4 +1,6 @@
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import { combatVisualForUse } from '../../entities/characters/combat/ActionVisuals.js';
+import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 export async function rollForSheet(
   context,
@@ -224,11 +226,34 @@ async function executePlayAction(context, actionId, choice) {
       targetRolls
     );
     committed = true;
+    let visualWarning = '';
+    const adapter = context.gameManager.token3DAdapter;
+    if (adapter?.playTokenAction && context.gameManager.placedTokens.includes(token)) {
+      try {
+        const visual = combatVisualForUse(
+          used,
+          context.services.library.get(characterId),
+          context.services.library.catalog
+        );
+        if (visual) {
+          await token.__threeMeshPromise;
+          await adapter.playTokenAction(token, visual.actionId);
+        }
+      } catch (error) {
+        visualWarning = ` Animation unavailable: ${error.message}`;
+        GameErrors.rendering(error, {
+          component: 'CharacterPlayActions',
+          operation: 'combatVisual',
+          tokenId: token.id,
+        });
+      }
+    }
     if (used.kind === 'spell') context.slotLevels?.set(used.spellId, used.slotLevel);
     context.services.targeting?.finish();
     context.rollStatus.textContent =
       rolled?.text ||
       `${character.name}: used ${used.label}${selection?.targets.length ? ` on ${selection.targets.map((target) => target.name).join(', ')}` : ''}. Resolve damage, saves and other effects manually.`;
+    context.rollStatus.textContent += visualWarning;
     context._run(() => {}, 'Use and resource costs saved.');
     return used;
   } catch (error) {

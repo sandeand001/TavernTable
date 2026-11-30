@@ -65,6 +65,18 @@ Restart the local host after changing server code or bundled resource manifests.
   new biome generation uses Hearthfold scenery without a source selector. Local
   development key setup and cloud delivery are described in
   [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md#protected-model-delivery).
+- A **Hearthfold preview** is available for all selectable biomes when the
+  Hearthfold protected key is configured. Host previews clad generated building
+  walls, gabled roofs and some fortress walls; planned constructed-room walls
+  render for both host and player. Classic and planned Dungeon previews also use
+  Hearthfold floors and walls. Other roof shapes, towers, gates, stairs, some
+  ruined fortifications, and classic exterior, Dungeon and cavern player walls
+  still need replacement. Existing maps retain their original scenery.
+- Separate native-building pilots include a two-storey townhouse with a usable
+  staircase and an open-sided blacksmith with two entrances. They are not yet
+  part of selectable settlement generation. The smithy's authored workstations
+  are fixed, static fixtures; the townhouse retains opaque windows and the
+  existing functional procedural door.
 - Automatic biome flora uses concrete model-backed plants, not virtual family
   menu entries. Instance-group creation is shared per model and invalidated
   when a map is cleared or regenerated.
@@ -110,17 +122,18 @@ Restart the local host after changing server code or bundled resource manifests.
   information appear inside the expanded entry; item/spell plates remain
   draggable. Lists scroll without shrinking names, and expanded plates grow to
   fit their content. The selected destination shows its saved character name once.
-- **Biomes > Maps & Generation** contains Add map and generation controls.
+- **Map creation > Maps & Generation** contains Add map and generation controls.
   Room layouts offer Automatic and Manual. Automatic cave/Dungeon planning
   remains available; native automatic building layouts are explicitly unavailable
   until the Hearthfold building rollout is ready. The old Build panel and all
   terrain placeables controls are retired; saved scenery and shared generation
-  remain supported. Terrain retains **View > Show underground**.
+  remain supported. Grid Configuration and Terrain Tools sit below biome families
+  in **Map creation**, including **Terrain Tools > View > Show underground**.
 - Menu buttons and text entries share consistent typography, padding, borders
   and corners. Selected, disabled and destructive controls retain distinct
   states; radial geometry and native toggles keep their functional shapes.
 - Click a creature to select it and open its radial menu; right-click also works.
-  Menus retain emotes, add eight visual-only **Actions**, and open an in-app
+  Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
   disabled placeholder.
 - Dice can use one of seven player-selected CC BY dice colors. A single d4,
@@ -329,9 +342,9 @@ live canary or change IAM.
 ### Protected 3D assets
 
 The local implementation can package self-contained GLB models as encrypted
-files and obtain their keys through current cloud campaign membership. Rendering
-remains in each browser. It is not enabled for any real asset and no key
-service has been deployed. Encryption deters casual extraction, but a client
+files and obtain their keys through authorized local or cloud access. Selected
+scenery and character models use this mechanism. Rendering remains in each
+browser. Encryption deters casual extraction, but a client
 that renders a model can recover it; confirm each license separately.
 See the [protected asset procedure](./docs/ASSET-INGESTION.md#protected-model-delivery).
 
@@ -586,7 +599,8 @@ The active-character selector is wired into the authenticated player viewer.
 
 ## Terrain editing and walls
 
-Open **Terrain** and enable **Terrain Mode**. Elevation colors are an editing
+Open **Map creation**, scroll to **Terrain Tools** and enable **Terrain Mode**.
+Elevation colors are an editing
 aid only: turning the mode off restores the normal grid color or the selected
 biome palette while keeping the edited heights.
 
@@ -686,6 +700,9 @@ than five feet away, an open entrance lets the creature walk toward it using nor
 up to its remaining movement. If it cannot reach the entrance, it stops at the
 closest reachable point. If it reaches the entrance but cannot afford the
 remaining route, it stops without offering traversal.
+For a planned Hearthfold straight staircase, click its lower landing or bottom
+tread from below, or the opening from above. Individual stair treads do not
+display movement-range outlines; ramps retain theirs.
 
 Otherwise, a small popup asks for confirmation, with the cost on **Enter** /
 **Use stairs** and a **Cancel** button. Nearby clicks open this popup
@@ -802,8 +819,12 @@ Connected-map campaigns show a compact **Locations, areas & focus** tab for the 
 - **Location overview** opens a DM-only, connected top-down snapshot of the
   selected location. It includes linked cavern chambers, Dungeon walls and
   openings, creature markers, and labeled links between building levels.
-  Choose a location, scroll or zoom, and select an area to browse it without
-  moving creatures or other viewers. **Refresh** updates the snapshot.
+  Creature markers show their tactical portrait when one is available, or
+  their usual colored dot otherwise.
+  Floors are arranged to use the available window. Use the mouse wheel to zoom
+  around the pointer, drag to pan, and choose **Fit** to recenter. Select an
+  area to browse it without moving creatures or other viewers. **Refresh**
+  updates the snapshot.
 - **Focus creature** switches to that creature's actual map and centers it.
   **No focus - browse map** leaves the current map open without creature focus.
 - **Center selected creature** centers the currently selected sprite without
@@ -994,7 +1015,8 @@ and have real body clearance. A failed edit leaves the previous geometry intact.
 Ladders use the climbing animations and normal doubled vertical movement cost;
 long routes may need more movement or Dash.
 
-**Show underground** is available at the top of Build before selecting anything.
+**Show underground** is available under **Map creation > Terrain Tools > View**
+before selecting anything.
 It reveals the saved cellar outlines and changes the exterior to a faint wireframe
 while Terrain Mode is active. Click a revealed cellar to select it; **Level**
 chooses the underground floor shown with a grid and handles. The centre handle
@@ -1075,7 +1097,7 @@ editable construction, not painted room outlines.
 Real stairs connect **keep -> storage cellar -> dungeon**, with separate stairwells
 that preserve the keep's original entrances and above-ground stairs. Open the named
 **Storage cellar** or **Dungeon** area through **Locations, areas & focus**, or use
-**Terrain -> Build -> Show underground** to select and resize the Cellar.
+**Map creation -> Terrain Tools -> View -> Show underground** to select and resize the Cellar.
 Edit dungeon walls through the normal Build controls while viewing its floor.
 Seed-locked regeneration preserves the layout and existing room edits. A different
 seed or biome that would erase manually edited dungeon rooms is rejected rather
@@ -1089,12 +1111,14 @@ and does not change the map. Use **Apply palette only** to recolor it without
 resizing, or **Generate** to review generation choices.
 
 Some controls are hidden for variants where they cannot currently apply. Asset
-density is unavailable when a variant generates no flora. Salt Flats offers
-gentle, balanced and dramatic low relief with compatible moisture settings;
-new generation uses a versioned recipe while existing maps retain their terrain.
-Saved settings are retained. New Coast layouts center the
-shoreline at any orientation; River / Lake, Floodplain and Mangrove layouts
-provide raised banks for vegetation alongside low ground. Water-oriented areas
+density is unavailable when a variant generates no flora. Salt Flats, Pack Ice,
+Geyser Basin, Coral Reef, Petrified Forest and Bamboo Thicket are no longer
+available for new generation; existing maps retain their saved terrain and
+appearance. Frozen Lake, Mangrove, Eldritch Rift, Volcanic and Lava Fields are
+temporarily hidden from biome selectors; their code and existing maps remain.
+Saved settings are retained. New Coast layouts center the shoreline at any
+orientation; River / Lake and Floodplain layouts provide raised banks for
+vegetation alongside low ground, as do existing Mangrove maps. Water-oriented areas
 now render a translucent, biome-coloured surface over below-zero terrain,
 including visible projected surroundings. It is visual only and does not change
 movement, sight or ground picking. River / Lake can also place vegetation on
@@ -1191,6 +1215,21 @@ New Cavern generation checks transformed model bounds and omits formations that
 would intersect generated boulders; existing saved scenery is not rearranged.
 Fungal Grove also includes glowing purple mushroom clusters and giant red caps
 from the CC0 Asset Quest forest kit, with entrance passages kept clear.
+The Hearthfold Cavern preview builds its classic chamber on the pack's
+two-square modular grid, with varied wall insets, joined authored pieces and
+kit-width physical entrances. Most floor tiles retain only the source ground
+component, with occasional original rocky tiles; large automatic decorations
+are deferred. About half of suitable caves have a supported raised tier, either
+freestanding or along a wall. New caves do not generate the previous long ramp.
+DM-controlled creatures can climb a tier by selecting its wall or upper floor;
+from a wall hold, choose **Climb onto surface**. Player-controlled climbing still
+needs support. The straight Hearthfold ledge aligns the climber visually without
+changing physical grips or other wall faces. DMs can also drag creatures directly
+onto either supported floor level. Existing saved ramps remain supported. The tactical
+grid follows raised floors, and entrance routes remain clear. Planned rooms
+retain their existing footprints. This remains a pilot, not the finished
+replacement for every cave or underground biome. Player wall surfaces still
+need complete visibility-safe tile replacement.
 Existing prototype saves still load without silently altering authored content;
 individual saved formations can be removed with **Select / resize -> Remove**.
 
@@ -1227,7 +1266,7 @@ biome-aware palettes, including weathered forest stone and desert sandstone.
 Generated flora avoids structures, streets, plazas, stalls and garden fences.
 
 Lower-level terrain regeneration can preserve manually authored structures and
-the ground beneath them; the Biomes **Generate** control instead replaces the
+the ground beneath them; the Map creation **Generate** control instead replaces the
 active map as described above. Resizing a generated structure adopts it as manual
 work. Natural landmarks retain the eight-structure / 220-volume budget.
 Settlement budgets allow meaningful
@@ -1276,17 +1315,22 @@ selected floor later without clipping rooms. A larger lower-floor ghost remains
 visible outside the current floor. Use **Connect outside** for an entrance.
 Choose **Box** or **Circle** when drawing. Boxes that overlap or share an edge
 join into one room; corner-only contact stays separate. Circular pieces must
-overlap enough to leave a walkable opening. Normal views show the actual room
-footprint, including circular edges and holes in joined shapes. Select a joined room to resize its
+overlap enough to leave a walkable opening. Normal views show the room
+footprint, including holes in joined shapes; curves are approximated on the
+five-foot grid. Select a joined room to resize its
 individual pieces, Alt-drag a piece to move it, or use **Remove piece**. Invalid
 edits, blocked connections and changes that would overwrite occupied or authored
 rooms are refused. Right-click an exposed wall, including a notch or curved
 wall, to place a connection.
 Use **Biomes** to change a floor's biome or override it for a selected room;
 rooms without an override inherit their floor's biome. The initial choice is the
-biome selected in the generation review. Protected scenery applies to supported
-caverns; constructed rooms use built-in dressing. Unsupported protected-pack
-cavern choices must be changed or generated with built-in scenery.
+biome selected in the generation review. Hearthfold applies to supported cavern
+scenery and constructed-room walls; Dungeon rooms also use Hearthfold floors and
+loose scenery. Newly generated constructed rooms use Hearthfold torches; other
+constructed floors remain built-in. Pure Poly
+applies to supported caverns only. Unsupported protected-pack cavern choices
+must be changed or generated with built-in scenery. Existing mixed interiors
+retain their previously saved constructed-room appearance until regenerated.
 For **Connect floors**, click one square on the upper floor; the closest lower
 floor with a room directly beneath it is used, with a warning if floors are
 skipped. Choose the downward direction for stairs, spiral stairs or ramps.
@@ -1321,21 +1365,19 @@ If the scene changes while the choice is open, confirm again before generating.
 External links, shared physical areas or active area effects must be resolved
 before replacement. Added rooms and floors in an existing interior can use
 different biomes while retaining separate maps.
-The preview does not generate a building or castle exterior. Constructed
-rooms use simple torch dressing; natural chambers use the selected biome scenery and
-asset pack where available, with rocky boundaries even in narrow chambers. In
+The preview does not generate a building or castle exterior. Dungeon rooms use
+the original modular wall kit, including shaped rooms; settlement and castle rooms
+use their building wall and floor palettes. Constructed rooms use torch
+dressing. Natural chambers use the original cavern terrain and the selected
+biome scenery and asset pack where available. Walls sit outside the drawn
+playable footprint; natural chambers use up to two extra rows of rock. Planned
+doorways, portals and floor connectors stay accessible. In
 **Locations, areas & focus -> Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
-creatures or modified room contents are refused. Newly generated shaped cavern
-rooms have uneven physical floors and faceted rock walls extending up to five
-feet outside the drawn footprint, with irregular continuous profiles. The rock
-blocks movement and sight without filling neighboring rooms or projecting into
-the planned floor.
-Connections and narrow passages stay usable.
+creatures or modified room contents are refused.
 For older shaped caverns, **Update cavern relief** in the overview upgrades
-unchanged, unoccupied rooms. Recent generated scenery is kept when it can be
-supported safely; older scenery may be regenerated. Rooms with creatures or
-authored content are protected.
+unchanged, unoccupied rooms with the restored terrain and regenerates their
+scenery. Rooms with creatures or authored content are protected.
 
 Floor connectors use paid travel; controls show up or down from their actual
 landings. Access indicators and a minimizable legend appear only for the DM in
@@ -1382,9 +1424,10 @@ players load encrypted models through the existing authorized asset provider.
 Left- or right-click a creature and choose **Character Sheet** to open its sheet
 inside the app. Use **Pop out** in the sheet title bar to move the sheets to a
 separate browser window, which you can drag to another monitor. **Emotes** retain their existing
-animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Hit Reaction,
-Dodge and Cast Spell. Other unfinished commands are represented by one disabled
-**Not yet available** option.
+animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Sword Strike,
+Heavy Sword Combo, Ranged Attack, Hit Reaction, Dodge, Cast Spell and Quick
+Spell. Other unfinished commands are represented by one disabled **Not yet
+available** option.
 
 The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 (**Erika Archer**), Armored Knight (**Paladin J Nordstrom**) and Zombie
@@ -1392,6 +1435,11 @@ The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 climbing, ledge hangs and falling rules as Mannequin. They are appearances, not
 separate movement implementations. App labels describe appearances; source names
 remain provenance metadata.
+
+Female and male Elf and Orc appearances and the Imp and Puglin are also
+selectable. Their appearance is independent of the sheet's ancestry field. They
+require an authorized protected-asset provider with the
+`quaternius-character-v1` key; unavailable access is reported before placement.
 
 Zombie is the undead **Yaku J Ignite** appearance previously labeled Monk.
 Its legacy creature ID is preserved for saved boards; automatic token names
@@ -1406,7 +1454,7 @@ The new actions are animation previews, not combat or movement rules:
   the creature's back against the wall. It then holds the crouch. Moving,
   changing facing, or removing the wall releases cover. No armor/cover bonus
   is applied.
-- Jump, Punch, Hit Reaction, Dodge and Cast Spell return to idle when their
+- Jump, Punch, weapon strikes, Hit Reaction, Dodge and spell previews return to idle when their
   animation finishes. Jump is a complete jump in place, not the existing
   Rumba Dance animation.
 - Dodge now visibly sidesteps and then takes an authored recovery step back,
@@ -1421,6 +1469,24 @@ The new actions are animation previews, not combat or movement rules:
   interrupt a route, a climb, a held wall pose or a fall.
 - New clips load on first use. A failed or interrupted load is reported instead
   of being marked as successfully played.
+
+The sheet's **Equipment** section offers **Weapon shown on sprite** when a
+weapon is equipped. It defaults to the first equipped weapon and can select a
+different equipped item; unequipping or removing the selection returns to
+automatic. Sword, axe, dagger and pick visuals are available now, with
+approximate models for related types. Other weapons remain usable in the rules
+but do not yet have a 3D model. Imp and Puglin's embedded props are hidden to
+avoid duplicate weapons.
+
+Successful standing, grounded weapon attacks and spells also play the matching
+visual action after their rules and resource costs are committed. Unarmed
+strikes use Punch, melee weapons use a generic sword strike, ranged weapons use
+a generic ranged gesture, and spells use Quick Spell. These are presentation
+only; the chosen displayed weapon does not change which attack is used.
+Animations do not run for cancelled, failed or retried uses and are not yet
+available for prone or airborne attacks. Authorized players see visible
+creatures' weapon appearances and committed animations without receiving their
+private inventories.
 
 Adding another compatible character or action requires an asset and one catalog
 entry, not another creature class or command switch. See the
@@ -2330,15 +2396,15 @@ its population and appearance.
 
 | Biome             | Generated asset appearance                                                | Profile opacity |
 | ----------------- | ------------------------------------------------------------------------- | --------------- |
-| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%          |
-| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%          |
-| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%          |
-| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%          |
-| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%          |
-| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%          |
-| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%          |
-| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%          |
-| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%          |
+| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%        |
+| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%        |
+| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%        |
+| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%        |
+| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%        |
+| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%        |
+| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%        |
+| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%        |
+| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%        |
 
 Lower opacity means more see-through. Variation is stable for the same biome,
 seed, model, and position, so locking the seed also preserves the appearance
@@ -2356,8 +2422,6 @@ colors as well. Material copies are isolated from cached assets, so generating
 an exotic biome does not tint or fade a later ordinary biome.
 
 Where available, **Asset Density** scales generated trees, plants, and rocks.
-New Geyser Basin maps retain supported scenery sites across moisture choices;
-denser settings add more vegetation on those sites.
 Changing the biome through **Apply palette only** recolors the ground; regenerate
 to replace the assets.
 
@@ -2413,6 +2477,15 @@ Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
 the real-asset regressions remain required coverage, not optional replacements.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
+
+GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+Its **CI result** job fails if any required quality, installation, test, emulator
+or browser job fails, is cancelled or is skipped. Read that revision's result
+before merging; a green run on an older commit does not validate later work.
+Repository branch rules separately determine whether GitHub enforces that check.
+Hosted CI does not contain private artwork keys. Real protected-model/rig checks
+requiring a local keyring must also pass locally for related changes; the CI
+summary calls out that coverage limit instead of implying those checks ran.
 
 Prefer assertions about observable results and exact boundaries over permissive
 smoke checks. Consolidate overlapping cases around the public behavior they

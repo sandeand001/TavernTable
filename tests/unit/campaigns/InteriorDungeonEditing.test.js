@@ -61,7 +61,7 @@ test('changing a room shape regenerates its walls only when the room is safely e
   };
   const before = JSON.parse(JSON.stringify(f.scene));
   const edited = prepareDungeonInteriorEdit(f.scene, f.context, f.layoutId, next);
-  expect(edited.maps[0].terrain.geometry).not.toEqual(before.maps[0].terrain.geometry);
+  expect(edited.maps[0].grid.interiorMask).toEqual(before.maps[0].grid.interiorMask);
   expect(CampaignWorld.fromScene(edited, f.context).save().interiorLayouts[0].plan).toEqual(next);
   expect(f.scene).toEqual(before);
 
@@ -80,7 +80,7 @@ test('changing a room shape regenerates its walls only when the room is safely e
   expect(occupied).toEqual(original);
 });
 
-test.each([8, 9, 10, 11])(
+test.each([8, 9, 10, 11, 12, 13])(
   'upgrading a version-%s shaped cavern preserves its layout and safeguards',
   (version) => {
     const f = fixture();
@@ -134,13 +134,15 @@ test.each([8, 9, 10, 11])(
       connectorFixtureVersion: layout.connectorFixtureVersion,
     });
     Object.assign(shaped.terrain, legacy);
+    delete shaped.grid.interiorMask;
+    delete shaped.grid.exteriorWalls;
     const before = JSON.parse(JSON.stringify(prepared.scene));
     const unchanged = prepareDungeonInteriorEdit(before, f.context, layout.id, plan);
     expect(unchanged.maps[0].terrain.cavern.version).toBe(version);
     const upgraded = prepareDungeonInteriorEdit(before, f.context, layout.id, plan, {
       upgradeShapedCaverns: true,
     });
-    expect(upgraded.maps[0].terrain.cavern.version).toBe(13);
+    expect(upgraded.maps[0].terrain.cavern.version).toBe(14);
     expect(new Set(upgraded.maps[0].terrain.heights.flat()).size).toBeGreaterThan(1);
     expect(upgraded.maps[1]).toEqual(before.maps[1]);
     expect(upgraded.logicalPassages).toEqual(before.logicalPassages);
@@ -445,7 +447,7 @@ test('resizing and relinking an unedited planned cavern preserves natural entran
   const room = edited.maps.find(({ id }) => id === mapId);
   expect(room.grid).toMatchObject({ cols: 3, rows: 2 });
   expect(room.terrain.cavern).toMatchObject({
-    version: 9,
+    version: 14,
     openings: [
       { side: 'west', offsetFeet: 0 },
       { side: 'west', offsetFeet: 5 },

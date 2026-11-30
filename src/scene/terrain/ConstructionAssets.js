@@ -6,9 +6,157 @@ import {
   buildingLocalToFeet,
   buildingWallApertures,
   buildingWallPoint,
+  isHearthfoldJettyBuilding,
+  isHearthfoldNativeExtraVolume,
+  isHearthfoldSmithyRenderedVolume,
 } from '../../terrain/BuildingModel.js';
+import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
+import {
+  HEARTHFOLD_BUILDING_WALLS,
+  HEARTHFOLD_CARPENTER_KIT,
+  HEARTHFOLD_CHAPEL_KIT,
+  HEARTHFOLD_CHAPEL_VERSION,
+  HEARTHFOLD_COTTAGE_KIT,
+  HEARTHFOLD_DUNGEON_WALL,
+  HEARTHFOLD_HERBALIST_KIT,
+  HEARTHFOLD_LOG_HOME_KIT,
+  HEARTHFOLD_SMITHY_KIT,
+  HEARTHFOLD_SMITHY_VERSION,
+  HEARTHFOLD_TAVERN_VERSION,
+  HEARTHFOLD_TOWNHOUSE_KIT,
+  HEARTHFOLD_VILLAGE_SHOP_KIT,
+} from '../../config/assets/HearthfoldAssets.js';
+import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
+import { interiorAreaBoundary, interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
+import { structureRuinCuts } from '../../terrain/ConstructionBlueprints.js';
+import {
+  hearthfoldBuildingModules,
+  isHearthfoldBuilding,
+} from '../../terrain/generation/HearthfoldCottage.js';
+import { interiorFootprint } from './InteriorFootprint.js';
+import { createPlaceableModelGeometry } from './placeableModelGeometry.js';
 
 const VILLAGE_FACADE = 'source-medieval-wall-door';
+
+export function publicNativeBuildingModelsReady(map, pool) {
+  const expected = map.terrain.placeables.filter(
+    ({ type, modelKey }) =>
+      type === 'path' && getBiomeSceneryAsset(modelKey)?.kind === 'construction-piece'
+  );
+  const kits = [
+    HEARTHFOLD_COTTAGE_KIT,
+    HEARTHFOLD_LOG_HOME_KIT,
+    HEARTHFOLD_VILLAGE_SHOP_KIT,
+    HEARTHFOLD_TOWNHOUSE_KIT,
+    HEARTHFOLD_HERBALIST_KIT,
+    HEARTHFOLD_CHAPEL_KIT,
+  ];
+  const home =
+    expected.some(({ modelKey }) =>
+      [HEARTHFOLD_COTTAGE_KIT.floor, HEARTHFOLD_CHAPEL_KIT.floor].includes(modelKey)
+    ) &&
+    kits.some(
+      (kit) =>
+        expected.some(({ modelKey }) => modelKey === kit.wall) &&
+        expected.some(({ modelKey }) => modelKey === kit.windowWall)
+    );
+  const smithy = [HEARTHFOLD_SMITHY_KIT.base, HEARTHFOLD_SMITHY_KIT.quench].every((key) =>
+    expected.some(({ modelKey }) => modelKey === key)
+  );
+  if (!home && !smithy) return false;
+  const counts = (entries) =>
+    entries.reduce((result, { modelKey }) => {
+      result.set(modelKey, (result.get(modelKey) || 0) + 1);
+      return result;
+    }, new Map());
+  const needed = counts(expected);
+  const available = counts(
+    [...(pool?._metadata?.values() || [])].flatMap((entries) =>
+      [...entries.values()].map(({ source }) => source)
+    )
+  );
+  return [...needed].every(([modelKey, count]) => (available.get(modelKey) || 0) >= count);
+}
+
+export function hearthfoldSmithyReady(map, assets, pool) {
+  if (map?.building)
+    return !!(
+      assets?.userData.replacements?.some(
+        (replacement) =>
+          replacement.nativeInterior === true &&
+          replacement.structureId === map.building.structureId
+      ) &&
+      [HEARTHFOLD_SMITHY_KIT.base, HEARTHFOLD_SMITHY_KIT.quench].every((key) =>
+        assets.getObjectByName(`ConstructionAsset:${map.building.structureId}:${key}`)
+      )
+    );
+  return !!(
+    map?.floorContext &&
+    map.terrain.placeables.some(({ modelKey }) => modelKey === HEARTHFOLD_SMITHY_KIT.base) &&
+    publicNativeBuildingModelsReady(map, pool)
+  );
+}
+
+export function hearthfoldTownhouseStairReady(map, assets, pool) {
+  const modelKey = HEARTHFOLD_TOWNHOUSE_KIT.stairs;
+  if (map?.building)
+    return !!(
+      assets?.userData.replacements?.some(
+        (replacement) =>
+          replacement.nativeInterior === true &&
+          replacement.structureId === map.building.structureId
+      ) && assets.getObjectByName(`ConstructionAsset:${map.building.structureId}:${modelKey}`)
+    );
+  if (
+    !map?.floorContext ||
+    !map.terrain.placeables.some(
+      (placement) => placement.type === 'path' && placement.modelKey === modelKey
+    )
+  )
+    return false;
+  return [...(pool?._metadata?.values() || [])].some((entries) =>
+    [...entries.values()].some(
+      ({ source }) => source?.type === 'path' && source.modelKey === modelKey
+    )
+  );
+}
+
+export function hearthfoldInnGuestWallsReady(map, assets, pool) {
+  const modelKey = HEARTHFOLD_CARPENTER_KIT.barnWall;
+  if (map?.building)
+    return !!(
+      map.building.floor === 1 &&
+      assets?.userData.replacements?.some(
+        (replacement) =>
+          replacement.nativeInterior === true &&
+          replacement.structureId === map.building.structureId
+      ) &&
+      assets.getObjectByName(`ConstructionAsset:${map.building.structureId}:${modelKey}`)
+    );
+  return !!(
+    map?.floorContext &&
+    map.terrain.placeables.some(({ modelKey: key }) => key === modelKey) &&
+    map.terrain.placeables.some(({ modelKey: key }) => key === HEARTHFOLD_TOWNHOUSE_KIT.stairs) &&
+    publicNativeBuildingModelsReady(map, pool)
+  );
+}
+
+export function hearthfoldChapelFloorReady(map, assets, pool) {
+  const modelKey = HEARTHFOLD_CHAPEL_KIT.floor;
+  if (map?.building)
+    return !!(
+      assets?.userData.replacements?.some(
+        (replacement) =>
+          replacement.nativeInterior === true &&
+          replacement.structureId === map.building.structureId
+      ) && assets.getObjectByName(`ConstructionAsset:${map.building.structureId}:${modelKey}`)
+    );
+  return !!(
+    map?.floorContext &&
+    map.terrain.placeables.some(({ modelKey: key }) => key === modelKey) &&
+    publicNativeBuildingModelsReady(map, pool)
+  );
+}
 const VILLAGE_WALL_PANEL = 'source-medieval-wall-straight';
 const DUNGEON_WALL = 'source-dungeon-wall';
 const DUNGEON_WALL_MODULE_FEET = 10;
@@ -36,8 +184,12 @@ function rootBounds(three, model) {
 }
 
 export function isVillageExterior(spec) {
+  const hearthfold = Object.values(HEARTHFOLD_BUILDING_WALLS).includes(
+    spec.appearance?.facadeModelKey
+  );
   return (
-    spec.kind === 'building' && !spec.ruined && spec.appearance?.facadeModelKey === VILLAGE_FACADE
+    spec.kind === 'building' &&
+    (hearthfold || (!spec.ruined && spec.appearance?.facadeModelKey === VILLAGE_FACADE))
   );
 }
 
@@ -48,8 +200,168 @@ export function isDungeonWall(spec) {
     !spec.ruined &&
     !spec.wallStairs &&
     (!spec.openingShape || spec.openingShape === 'rectangular') &&
-    spec.appearance?.facadeModelKey === DUNGEON_WALL
+    [DUNGEON_WALL, HEARTHFOLD_DUNGEON_WALL].includes(spec.appearance?.facadeModelKey)
   );
+}
+
+export function isHearthfoldWall(spec) {
+  return (
+    spec.kind === 'wall' &&
+    !spec.ruined &&
+    !spec.opening &&
+    !spec.wallStairs &&
+    Object.values(HEARTHFOLD_BUILDING_WALLS).includes(spec.appearance?.facadeModelKey)
+  );
+}
+
+export function plannedDungeonWallSpec(spec, geometry) {
+  const match = spec?.id?.match(/^(.*):wall:(north|east|south|west)$/);
+  if (!match || !isDungeonWall(spec)) return spec;
+  const volumes = geometry.save().volumes;
+  const wall = volumes.find((volume) => volume.id === spec.id && volume.structureId === spec.id);
+  if (!wall) return spec;
+  const axis = ['north', 'south'].includes(match[2]) ? 'x' : 'z';
+  const center = axis === 'x' ? spec.xFeet : spec.zFeet;
+  const visualOpenings = volumes
+    .filter(
+      (volume) =>
+        volume.operation === 'subtract' &&
+        volume.source === 'generated' &&
+        volume.id.startsWith(`${match[1]}:opening:`) &&
+        ['x', 'y', 'z'].every(
+          (key) =>
+            volume.bounds.min[key] < wall.bounds.max[key] - EPSILON &&
+            volume.bounds.max[key] > wall.bounds.min[key] + EPSILON
+        )
+    )
+    .map(({ bounds }) => ({
+      low: Math.max(-spec.lengthFeet / 2, bounds.min[axis] - center),
+      high: Math.min(spec.lengthFeet / 2, bounds.max[axis] - center),
+      bottom: Math.max(0, bounds.min.y - spec.baseFeet),
+      top: Math.min(spec.heightFeet, bounds.max.y - spec.baseFeet),
+    }));
+  return { ...spec, visualOpenings };
+}
+
+export function plannedDungeonShapeWallSpecs(map, geometry) {
+  if (map?.grid?.plannedInterior !== true || map.terrain.biome !== 'dungeon') return [];
+  const footprint = interiorFootprint(map, geometry);
+  if (!footprint?.shapes) return [];
+  const volumes = geometry.save().volumes;
+  const wall = volumes.find(
+    (volume) =>
+      volume.operation === 'add' &&
+      volume.source === 'generated' &&
+      volume.id.endsWith(':shape:wall')
+  );
+  if (!wall) throw new Error('The planned Dungeon room is missing its shaped wall');
+  const prefix = wall.id.slice(0, -'shape:wall'.length);
+  const area = {
+    widthFeet: map.grid.cols * 5,
+    depthFeet: map.grid.rows * 5,
+    shape: {
+      parts: footprint.shapes.map((shape) =>
+        shape.kind === 'circle'
+          ? {
+              kind: 'circle',
+              xFeet: shape.x - shape.radius,
+              zFeet: shape.z - shape.radius,
+              widthFeet: shape.radius * 2,
+              depthFeet: shape.radius * 2,
+            }
+          : {
+              kind: 'rectangle',
+              xFeet: shape.minX,
+              zFeet: shape.minZ,
+              widthFeet: shape.maxX - shape.minX,
+              depthFeet: shape.maxZ - shape.minZ,
+            }
+      ),
+    },
+  };
+  const openings = volumes.filter(
+    (volume) => volume.operation === 'subtract' && volume.id.startsWith(`${prefix}opening:`)
+  );
+  const segments = [];
+  let previous = null;
+  for (const [x1, z1, x2, z2] of interiorAreaBoundary(area)) {
+    if (
+      openings.some(
+        ({ bounds }) =>
+          Math.max(x1, x2) >= bounds.min.x - EPSILON &&
+          Math.min(x1, x2) <= bounds.max.x + EPSILON &&
+          Math.max(z1, z2) >= bounds.min.z - EPSILON &&
+          Math.min(z1, z2) <= bounds.max.z + EPSILON
+      )
+    ) {
+      previous = null;
+      continue;
+    }
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const length = Math.hypot(dx, dz);
+    const px = previous?.x2 - previous?.x1;
+    const pz = previous?.z2 - previous?.z1;
+    const previousLength = Math.hypot(px, pz);
+    if (
+      previous &&
+      Math.hypot(previous.x2 - x1, previous.z2 - z1) < EPSILON &&
+      previous.length + length <= DUNGEON_WALL_MODULE_FEET &&
+      (px * dx + pz * dz) / (previousLength * length) > 0.99
+    ) {
+      previous.x2 = x2;
+      previous.z2 = z2;
+      previous.length += length;
+    } else {
+      previous = { x1, z1, x2, z2, length };
+      segments.push(previous);
+    }
+  }
+  const isWall = (x, z) =>
+    x >= 0 &&
+    z >= 0 &&
+    x < area.widthFeet &&
+    z < area.depthFeet &&
+    geometry
+      .getSolidSpansAt(x, z)
+      .some((span) => span.id === wall.id && span.top > wall.bounds.min.y);
+  const appearance = {
+    ...getConstructionAppearance('dungeon', map.terrain.seed),
+    facadeModelKey: DUNGEON_WALL,
+  };
+  return segments.flatMap(({ x1, z1, x2, z2 }, index) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const lengthFeet = Math.hypot(dx, dz);
+    const x = (x1 + x2) / 2;
+    const z = (z1 + z2) / 2;
+    let nx = -dz / lengthFeet;
+    let nz = dx / lengthFeet;
+    if (!interiorAreaContains(area, x + nx * 0.5, z + nz * 0.5)) {
+      nx = -nx;
+      nz = -nz;
+    }
+    const inside = isWall(x + nx * 0.5, z + nz * 0.5);
+    const outside = isWall(x - nx * 0.5, z - nz * 0.5);
+    if (!inside && !outside) return [];
+    const direction = inside ? 1 : -1;
+    return [
+      {
+        id: `${prefix}shape:detail:${index + 1}`,
+        kind: 'wall',
+        style: 'plain',
+        source: 'generated',
+        xFeet: x + nx * direction * 0.5,
+        zFeet: z + nz * direction * 0.5,
+        baseFeet: wall.bounds.min.y,
+        heightFeet: wall.bounds.max.y - wall.bounds.min.y,
+        lengthFeet,
+        widthFeet: 1.02,
+        angleRadians: Math.atan2(dz, dx),
+        appearance,
+      },
+    ];
+  });
 }
 
 export function clipConstructionReplacementFace({ source, points, replacements } = {}) {
@@ -57,8 +369,35 @@ export function clipConstructionReplacementFace({ source, points, replacements }
   const replacement = replacements?.find((entry) => entry.structureId === source.structureId);
   if (!replacement?.fullExterior) return [points];
   const spec = replacement.spec;
-  if (isDungeonWall(spec)) return source.id === `${spec.id}-wall` ? [] : [points];
-  if (source.layerId === 'roof' && spec.building?.roof === 'gable') return [];
+  if (
+    (isHearthfoldJettyBuilding(spec) ||
+      [HEARTHFOLD_TAVERN_VERSION, HEARTHFOLD_CHAPEL_VERSION].includes(spec.appearance?.kit)) &&
+    (source.id === `${spec.id}-shell` || isHearthfoldNativeExtraVolume(source.id, spec.id))
+  )
+    return [];
+  if (
+    spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION &&
+    isHearthfoldSmithyRenderedVolume(source.id, spec.id)
+  )
+    return [];
+  if (isDungeonWall(spec))
+    return source.id === `${spec.id}-wall` || source.id === spec.id ? [] : [points];
+  if (isHearthfoldWall(spec)) {
+    if (source.id !== `${spec.id}-wall`) return [points];
+    const local = points.map((point) =>
+      buildingFeetToLocal(
+        spec,
+        Array.isArray(point) ? { x: point[0], y: point[1], z: point[2] } : point
+      )
+    );
+    return [-1, 1].some((sign) =>
+      local.every((point) => Math.abs(point.z - (sign * spec.widthFeet) / 2) < 1e-5)
+    )
+      ? []
+      : [points];
+  }
+  if (source.layerId === 'roof' && spec.building?.roof === 'gable' && !replacement.preserveRoof)
+    return [];
   if (source.layerId === 'balcony' && replacement.replaceRails && source.id.endsWith('-rail'))
     return [];
   if (source.id !== `${spec.id}-shell`) return [points];
@@ -135,6 +474,7 @@ function instanceRepeatedMeshes(three, group) {
 export function releaseConstructionAssets(group) {
   group?.traverse((node) => {
     if (node.isInstancedMesh) node.dispose();
+    if (node.userData.ownedConstructionGeometry) node.geometry.dispose();
   });
   group?.removeFromParent();
 }
@@ -173,6 +513,44 @@ function placeRoof({ three, model, spec, worldUnitsPerFoot }) {
     },
     worldUnitsPerFoot
   );
+}
+
+function addHearthfoldRoof({ group, three, source, spec, modelKey, worldUnitsPerFoot }) {
+  const asset = getBiomeSceneryAsset(modelKey);
+  const moduleSpan = 2 * asset?.unitScale;
+  const size = rootBounds(three, source).getSize(new three.Vector3());
+  if (
+    asset?.kind !== 'roof-surface' ||
+    !Number.isFinite(moduleSpan) ||
+    moduleSpan <= 0 ||
+    ![size.x, size.y, size.z].every((value) => Number.isFinite(value) && value > 0)
+  )
+    throw new Error(`Construction roof model "${modelKey}" has invalid source bounds`);
+  const count = Math.ceil(spec.lengthFeet / 5);
+  const width = spec.lengthFeet / count;
+  for (const side of [-1, 1])
+    for (let index = 0; index < count; index++) {
+      const model = source.clone(true);
+      model.scale.multiply(
+        new three.Vector3(
+          (width * worldUnitsPerFoot) / moduleSpan,
+          (spec.building.roofRiseFeet * worldUnitsPerFoot) / moduleSpan,
+          (side * spec.widthFeet * worldUnitsPerFoot) / (2 * moduleSpan)
+        )
+      );
+      model.rotation.y = -spec.angleRadians;
+      const origin = buildingLocalToFeet(spec, {
+        x: -spec.lengthFeet / 2 + width * index,
+        y: spec.heightFeet,
+        z: (side * spec.widthFeet) / 2,
+      });
+      model.position.set(
+        origin.x * worldUnitsPerFoot,
+        origin.y * worldUnitsPerFoot,
+        origin.z * worldUnitsPerFoot
+      );
+      addExteriorModule(group, model, spec, modelKey);
+    }
 }
 
 function placeRoofEnd({ three, model, spec, worldUnitsPerFoot, end }) {
@@ -256,18 +634,56 @@ function addDungeonWall({ group, three, source, spec, worldUnitsPerFoot }) {
   const openingWidth = spec.openingWidthFeet ?? 7.5;
   const openingHeight = spec.openingHeightFeet ?? Math.min(8, spec.heightFeet - 1);
   const sideWidth = (spec.lengthFeet - openingWidth) / 2;
-  const pieces = spec.opening
-    ? [
-        { x: -(openingWidth + sideWidth) / 2, y: 0, width: sideWidth, height: spec.heightFeet },
-        { x: (openingWidth + sideWidth) / 2, y: 0, width: sideWidth, height: spec.heightFeet },
-        {
-          x: 0,
-          y: openingHeight,
-          width: openingWidth,
-          height: spec.heightFeet - openingHeight,
-        },
-      ]
-    : [{ x: 0, y: 0, width: spec.lengthFeet, height: spec.heightFeet }];
+  let pieces;
+  if (Array.isArray(spec.visualOpenings)) {
+    pieces = [];
+    const cuts = [
+      ...new Set([
+        -spec.lengthFeet / 2,
+        spec.lengthFeet / 2,
+        ...spec.visualOpenings.flatMap(({ low, high }) => [low, high]),
+      ]),
+    ].sort((a, b) => a - b);
+    for (let index = 1; index < cuts.length; index++) {
+      const low = cuts[index - 1];
+      const high = cuts[index];
+      if (high - low <= EPSILON) continue;
+      const openings = spec.visualOpenings
+        .filter((entry) => entry.low < high - EPSILON && entry.high > low + EPSILON)
+        .sort((a, b) => a.bottom - b.bottom);
+      let bottom = 0;
+      for (const opening of openings) {
+        if (opening.bottom > bottom + EPSILON)
+          pieces.push({
+            x: (low + high) / 2,
+            y: bottom,
+            width: high - low,
+            height: opening.bottom - bottom,
+          });
+        bottom = Math.max(bottom, opening.top);
+      }
+      if (bottom < spec.heightFeet - EPSILON)
+        pieces.push({
+          x: (low + high) / 2,
+          y: bottom,
+          width: high - low,
+          height: spec.heightFeet - bottom,
+        });
+    }
+  } else {
+    pieces = spec.opening
+      ? [
+          { x: -(openingWidth + sideWidth) / 2, y: 0, width: sideWidth, height: spec.heightFeet },
+          { x: (openingWidth + sideWidth) / 2, y: 0, width: sideWidth, height: spec.heightFeet },
+          {
+            x: 0,
+            y: openingHeight,
+            width: openingWidth,
+            height: spec.heightFeet - openingHeight,
+          },
+        ]
+      : [{ x: 0, y: 0, width: spec.lengthFeet, height: spec.heightFeet }];
+  }
   for (const piece of pieces) {
     const count = Math.ceil(piece.width / DUNGEON_WALL_MODULE_FEET);
     const width = piece.width / count;
@@ -291,7 +707,7 @@ function addDungeonWall({ group, three, source, spec, worldUnitsPerFoot }) {
         }),
         worldUnitsPerFoot
       );
-      addExteriorModule(group, model, spec, DUNGEON_WALL);
+      addExteriorModule(group, model, spec, spec.appearance.facadeModelKey);
     }
   }
 }
@@ -332,6 +748,32 @@ function prepareWallPanel(three, model) {
         }
       : null,
   };
+}
+
+function ruinApertures(spec) {
+  const result = [];
+  for (const { min, max } of structureRuinCuts(spec))
+    for (const side of BUILDING_SIDES) {
+      const horizontal = side === 'north' || side === 'south';
+      const along = horizontal ? 'x' : 'z';
+      const across = horizontal ? 'z' : 'x';
+      const sign = side === 'north' || side === 'west' ? -1 : 1;
+      const plane = (sign * (horizontal ? spec.widthFeet : spec.lengthFeet)) / 2;
+      if (min[across] > plane || max[across] < plane) continue;
+      const span = sideSpan(spec, side);
+      const end = span / 2 + FACADE_OFFSET_FEET;
+      const low = Math.max(-end, min[along]);
+      const high = Math.min(end, max[along]);
+      if (high <= low) continue;
+      result.push({
+        side,
+        u: 0.5 + (low + high) / (2 * span),
+        widthFeet: high - low,
+        bottom: min.y - spec.baseFeet,
+        top: max.y - spec.baseFeet,
+      });
+    }
+  return result;
 }
 
 function addWallSide({ group, three, panel, spec, side, levels, apertures, worldUnitsPerFoot }) {
@@ -382,7 +824,7 @@ function addWallSide({ group, three, panel, spec, side, levels, apertures, world
     if (top - bottom <= EPSILON || high - low <= EPSILON) return;
     const u = 0.5 + (low + high) / (2 * span);
     const yaw = SIDE_YAW[side] - spec.angleRadians;
-    if (fullPanel) {
+    if (fullPanel || panel.useModelForInfill) {
       const model = panel.model.clone(true);
       model.scale.multiply(
         new three.Vector3(
@@ -398,7 +840,7 @@ function addWallSide({ group, three, panel, spec, side, levels, apertures, world
         buildingLocalToFeet(spec, buildingWallPoint(spec, side, u, panel.offset, bottom)),
         worldUnitsPerFoot
       );
-      addExteriorModule(group, model, spec, VILLAGE_WALL_PANEL);
+      addExteriorModule(group, model, spec, panel.modelKey ?? VILLAGE_WALL_PANEL);
     } else {
       // Panels from the pack have fixed apertures. Use the same plaster at the exact lintel/sill.
       plane(u, high - low, bottom, top, yaw, FACADE_OFFSET_FEET, panel.material);
@@ -429,7 +871,7 @@ function addWallSide({ group, three, panel, spec, side, levels, apertures, world
         (opening) => opening.low < high - EPSILON && opening.high > low + EPSILON
       );
       if (!holes.length) {
-        const count = Math.ceil((high - low) / WALL_PANEL_WIDTH_FEET);
+        const count = Math.ceil((high - low) / (panel.moduleWidthFeet ?? WALL_PANEL_WIDTH_FEET));
         const width = (high - low) / count;
         for (let j = 0; j < count; j++)
           place(low + j * width, low + (j + 1) * width, bottom, top, true);
@@ -462,7 +904,16 @@ export async function buildConstructionAssets({
   group.userData.renderOnly = true;
   group.userData.replacements = [];
   if (!Number.isFinite(worldUnitsPerFoot) || worldUnitsPerFoot <= 0 || !modelAssetCache?.getModel) {
-    if (strict && specs.some((spec) => isVillageExterior(spec) || isDungeonWall(spec)))
+    if (
+      strict &&
+      specs.some(
+        (spec) =>
+          isVillageExterior(spec) ||
+          isDungeonWall(spec) ||
+          isHearthfoldWall(spec) ||
+          isHearthfoldBuilding(spec)
+      )
+    )
       throw new Error('Construction model preparation requires a model cache and a valid scale');
     return group;
   }
@@ -473,20 +924,80 @@ export async function buildConstructionAssets({
   if (!wallVisible && !roofVisible && !balconyVisible && !dungeonVisible) return group;
 
   const exteriors = specs.filter(isVillageExterior);
+  const legacyExteriors = exteriors.filter(
+    (spec) => spec.appearance.facadeModelKey === VILLAGE_FACADE
+  );
+  const hearthfoldExteriors = exteriors.filter(
+    (spec) => spec.appearance.facadeModelKey !== VILLAGE_FACADE
+  );
   const dungeonWalls = dungeonVisible ? specs.filter(isDungeonWall) : [];
-  if (!exteriors.length && !dungeonWalls.length) return group;
-  const [modules, dungeonModel] = await Promise.all([
-    exteriors.length && (wallVisible || roofVisible || balconyVisible)
+  const hearthfoldWalls = dungeonVisible ? specs.filter(isHearthfoldWall) : [];
+  const nativeBuildings = specs.filter(isHearthfoldBuilding).map((spec) => ({
+    spec,
+    parts: hearthfoldBuildingModules(spec, { interior: spec.nativeInterior === true }).filter(
+      ({ layer }) => (layer === 'roof' ? roofVisible : wallVisible)
+    ),
+  }));
+  if (
+    !exteriors.length &&
+    !dungeonWalls.length &&
+    !hearthfoldWalls.length &&
+    !nativeBuildings.length
+  )
+    return group;
+  const dungeonKeys = [...new Set(dungeonWalls.map((spec) => spec.appearance.facadeModelKey))];
+  const hearthfoldKeys = wallVisible
+    ? hearthfoldExteriors.map((spec) => spec.appearance.facadeModelKey)
+    : [];
+  if (roofVisible)
+    hearthfoldKeys.push(
+      ...hearthfoldExteriors
+        .filter((spec) => !spec.ruined && spec.building?.roof === 'gable')
+        .map((spec) => spec.appearance.roofModelKey)
+        .filter(Boolean)
+    );
+  if (dungeonVisible)
+    hearthfoldKeys.push(...hearthfoldWalls.map((spec) => spec.appearance.facadeModelKey));
+  const uniqueHearthfoldKeys = [...new Set(hearthfoldKeys)];
+  const nativeKeys = [
+    ...new Set(nativeBuildings.flatMap(({ parts }) => parts.map(({ modelKey }) => modelKey))),
+  ];
+  const [modules, dungeonEntries, hearthfoldEntries, nativeEntries] = await Promise.all([
+    legacyExteriors.length && (wallVisible || roofVisible || balconyVisible)
       ? loadVillageModules(modelAssetCache, strict)
       : null,
-    dungeonWalls.length ? modelAssetCache.getModel(DUNGEON_WALL) : null,
+    Promise.all(dungeonKeys.map(async (key) => [key, await modelAssetCache.getModel(key)])),
+    Promise.all(
+      uniqueHearthfoldKeys.map(async (key) => [key, await modelAssetCache.getModel(key)])
+    ),
+    Promise.all(
+      nativeKeys.map(async (key) => [
+        key,
+        await modelAssetCache.getModel(getBiomeSceneryAsset(key)?.geometrySource ?? key),
+      ])
+    ),
   ]);
-  if (strict && dungeonWalls.length && !dungeonModel)
-    throw new Error(`Missing construction model: ${DUNGEON_WALL}`);
+  const dungeonModels = new Map(dungeonEntries);
+  const missingDungeonModels = dungeonEntries.filter(([, model]) => !model).map(([key]) => key);
+  if (strict && missingDungeonModels.length)
+    throw new Error(`Missing construction models: ${missingDungeonModels.join(', ')}`);
+  const hearthfoldModels = new Map(hearthfoldEntries);
+  const missingHearthfoldModels = hearthfoldEntries
+    .filter(([, model]) => !model)
+    .map(([key]) => key);
+  const missingRoofs = missingHearthfoldModels.filter((key) =>
+    hearthfoldExteriors.some((spec) => spec.appearance.roofModelKey === key)
+  );
+  if ((strict && missingHearthfoldModels.length) || missingRoofs.length)
+    throw new Error(`Missing construction models: ${missingHearthfoldModels.join(', ')}`);
+  const nativeModels = new Map(nativeEntries);
+  const missingNativeModels = nativeEntries.filter(([, model]) => !model).map(([key]) => key);
+  if (missingNativeModels.length)
+    throw new Error(`Missing construction models: ${missingNativeModels.join(', ')}`);
   const panel =
     modules && wallVisible ? prepareWallPanel(three, modules[VILLAGE_WALL_PANEL]) : null;
 
-  for (const spec of modules ? exteriors : []) {
+  for (const spec of modules ? legacyExteriors : []) {
     if (panel) {
       const levels = buildingLevels(spec, { includeDeck: false });
       const apertures = buildingWallApertures(spec);
@@ -535,16 +1046,158 @@ export async function buildConstructionAssets({
       replaceRails: balconyVisible,
     });
   }
-  if (dungeonModel)
-    for (const spec of dungeonWalls) {
+  for (const spec of hearthfoldExteriors) {
+    const modelKey = spec.appearance.facadeModelKey;
+    const model = hearthfoldModels.get(modelKey);
+    const wallReady = !!(model && wallVisible);
+    if (wallReady) {
+      const size = rootBounds(three, model).getSize(new three.Vector3());
+      if (![size.x, size.y, size.z].every((value) => Number.isFinite(value) && value > 0))
+        throw new Error(`Construction model "${modelKey}" has invalid source bounds`);
+      const hearthfoldPanel = {
+        model,
+        size,
+        offset: FACADE_OFFSET_FEET + WALL_PANEL_DEPTH_FEET / 2,
+        moduleWidthFeet: 5,
+        modelKey,
+        useModelForInfill: true,
+      };
+      const levels = buildingLevels(spec, { includeDeck: false });
+      const apertures = [...buildingWallApertures(spec), ...ruinApertures(spec)];
+      for (const side of BUILDING_SIDES)
+        addWallSide({
+          group,
+          three,
+          panel: hearthfoldPanel,
+          spec,
+          side,
+          levels,
+          apertures,
+          worldUnitsPerFoot,
+        });
+    }
+    const roofModelKey =
+      roofVisible && !spec.ruined && spec.building?.roof === 'gable'
+        ? spec.appearance.roofModelKey
+        : null;
+    const roof = roofModelKey && hearthfoldModels.get(roofModelKey);
+    if (roof)
+      addHearthfoldRoof({
+        group,
+        three,
+        source: roof,
+        spec,
+        modelKey: roofModelKey,
+        worldUnitsPerFoot,
+      });
+    if (!wallReady && !roof) continue;
+    group.userData.replacements.push({
+      structureId: spec.id,
+      spec,
+      fullExterior: wallReady,
+      modelKey,
+      ...(roof ? { roofModelKey } : {}),
+      preserveRoof: true,
+      replaceRails: false,
+    });
+  }
+  for (const { spec, parts } of nativeBuildings) {
+    for (const part of parts) {
+      const source = nativeModels.get(part.modelKey);
+      const asset = getBiomeSceneryAsset(part.modelKey);
+      const size = rootBounds(three, source).getSize(new three.Vector3());
+      if (
+        asset?.kind !== 'construction-piece' ||
+        !Number.isFinite(asset.unitScale) ||
+        asset.unitScale <= 0 ||
+        ![size.x, size.y, size.z].every((value) => Number.isFinite(value) && value > 0)
+      )
+        throw new Error(`Hearthfold building model "${part.modelKey}" has invalid source bounds`);
+      let model;
+      if (asset.meshClipY || asset.meshComponentBounds) {
+        source.updateMatrixWorld(true);
+        const prepared = createPlaceableModelGeometry(three, source, part.modelKey);
+        model = new three.Mesh(prepared.geometry, prepared.material);
+        model.userData.ownedConstructionGeometry = true;
+      } else model = source.clone(true);
+      model.scale.multiplyScalar(((10 / 3) * worldUnitsPerFoot) / asset.unitScale);
+      model.rotation.y = part.angleRadians - spec.angleRadians;
+      const origin = buildingLocalToFeet(spec, part.positionFeet);
+      model.position.set(
+        origin.x * worldUnitsPerFoot,
+        origin.y * worldUnitsPerFoot,
+        origin.z * worldUnitsPerFoot
+      );
+      addExteriorModule(group, model, spec, part.modelKey);
+    }
+    if (parts.length)
+      group.userData.replacements.push(
+        spec.nativeInterior === true
+          ? {
+              structureId: spec.id,
+              nativeInterior: true,
+              ...(spec.nativeContext === true ? { nativeContext: true } : {}),
+            }
+          : {
+              structureId: spec.id,
+              spec,
+              fullExterior: true,
+              preserveRoof: !roofVisible,
+              replaceRails: false,
+            }
+      );
+  }
+  for (const spec of hearthfoldWalls) {
+    const modelKey = spec.appearance.facadeModelKey;
+    const source = hearthfoldModels.get(modelKey);
+    if (!source) continue;
+    const size = rootBounds(three, source).getSize(new three.Vector3());
+    if (![size.x, size.y, size.z].every((value) => Number.isFinite(value) && value > 0))
+      throw new Error(`Construction model "${modelKey}" has invalid source bounds`);
+    const count = Math.ceil(spec.lengthFeet / 5);
+    const width = spec.lengthFeet / count;
+    for (const sign of [-1, 1])
+      for (let index = 0; index < count; index++) {
+        const model = source.clone(true);
+        model.scale.multiply(
+          new three.Vector3(
+            (width * worldUnitsPerFoot) / size.x,
+            (spec.heightFeet * worldUnitsPerFoot) / size.y,
+            (WALL_PANEL_DEPTH_FEET * worldUnitsPerFoot) / size.z
+          )
+        );
+        model.rotation.y = (sign < 0 ? Math.PI : 0) - spec.angleRadians;
+        seatModel(
+          three,
+          model,
+          buildingLocalToFeet(spec, {
+            x: -spec.lengthFeet / 2 + width * (index + 0.5),
+            y: 0,
+            z: sign * (spec.widthFeet / 2 + FACADE_OFFSET_FEET + WALL_PANEL_DEPTH_FEET / 2),
+          }),
+          worldUnitsPerFoot
+        );
+        addExteriorModule(group, model, spec, modelKey);
+      }
+    group.userData.replacements.push({
+      structureId: spec.id,
+      spec,
+      fullExterior: true,
+      modelKey,
+    });
+  }
+  for (const spec of dungeonWalls) {
+    const dungeonModel = dungeonModels.get(spec.appearance.facadeModelKey);
+    if (dungeonModel) {
       addDungeonWall({ group, three, source: dungeonModel, spec, worldUnitsPerFoot });
       group.userData.replacements.push({
         structureId: spec.id,
         spec,
         fullExterior: true,
-        modelKey: DUNGEON_WALL,
+        modelKey: spec.appearance.facadeModelKey,
       });
     }
+  }
   instanceRepeatedMeshes(three, group);
   return group;
 }

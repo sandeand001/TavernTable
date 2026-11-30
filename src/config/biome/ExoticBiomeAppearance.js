@@ -45,3 +45,16 @@ export const EXOTIC_BIOME_APPEARANCES = {
     glow: 0.22,
   },
 };
+
+export const HEARTHFOLD_BIOME_APPEARANCES = {
+  glacier: {
+    colors: [0xd6edf5, 0xb9dce9, 0xe9f7fc],
+    opacities: [1],
+    glow: 0,
+  },
+  obsidianPlain: {
+    colors: [0x272831, 0x393a45, 0x1d1f27],
+    opacities: [1],
+    glow: 0,
+  },
+};

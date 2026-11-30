@@ -51,7 +51,7 @@ test('players see only assigned PC and NPC cards, with no creation or next-sprit
   expect(roster.querySelector('[data-character-group="npc-friendly"]')).not.toBeNull();
   expect(roster.querySelector('form')).toBeNull();
   expect(roster.querySelector('[data-player-appearance]')).toBeNull();
-  expect(document.querySelector('[data-tab="terrain"]').hidden).toBe(true);
+  expect(document.querySelector('[data-tab="terrain"]')).toBeNull();
   expect(document.querySelector('[data-tab="biomes"]').hidden).toBe(true);
   expect(document.querySelectorAll('[data-dice]')).toHaveLength(6);
 });
@@ -173,7 +173,7 @@ test('DM controls remain hidden under the real application CSS', () => {
   styles.textContent = `${readFileSync(path.join(root, 'src', 'ui', 'styles.css'), 'utf8')}\n${readFileSync(path.join(root, 'src', 'ui', 'sessions', 'player.css'), 'utf8')}`;
   document.head.append(styles);
   controls = new PlayerControls({ identity: { role: 'player' }, library });
-  expect(getComputedStyle(document.querySelector('[data-tab="terrain"]')).display).toBe('none');
+  expect(getComputedStyle(document.querySelector('[data-tab="biomes"]')).display).toBe('none');
   expect(
     getComputedStyle(document.getElementById('token-remove').closest('.section')).display
   ).toBe('none');

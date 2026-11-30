@@ -1,6 +1,7 @@
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
+import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import CampaignAutosave from '../../../src/campaigns/CampaignAutosave.js';
 import { placeSavedCharacter } from '../../../src/campaigns/SavedCharacterPlacement.js';
 import { getTokenCharacter } from '../../../src/ui/characters/characterServices.js';
@@ -365,6 +366,47 @@ function rosterInput() {
   };
   return coordinator;
 }
+
+test('a generic creature drop respects a raised floor in a legacy campaign', async () => {
+  const coordinator = rosterInput();
+  expect(gm.campaignWorld).toBeFalsy();
+  gm.tileWidth = 64;
+  gm.tileHeight = 32;
+  gm.terrainEngine.geometry.addSolid({
+    id: 'raised-floor',
+    bounds: { min: { x: 15, y: 0, z: 15 }, max: { x: 20, y: 10, z: 20 } },
+  });
+  gm.pickingService.pickGround.mockResolvedValue({
+    grid: { gx: 3, gy: 3 },
+    world: { x: 3.5, y: 2, z: 3.5 },
+    surface: { kind: 'floor', point: { x: 3.5, y: 2, z: 3.5 } },
+  });
+
+  expect(await coordinator.handleTokenDrop('mannequin', 120, 80)).toBe(true);
+  const token = gm.placedTokens.find((entry) => entry.gridX === 3 && entry.gridY === 3);
+  expect(token.world.y).toBe(2);
+  await expect(autosave.flush({ waitForScene: false })).resolves.toBeUndefined();
+});
+
+test('a grid placement uses current terrain height before the campaign snapshot catches up', async () => {
+  const coordinator = rosterInput();
+  gm.tileWidth = 64;
+  gm.tileHeight = 32;
+  gm.campaignWorld = CampaignWorld.fromScene(sceneState({ ruleset: '2024' }), {
+    ruleset: '2024',
+    library: services.library,
+  });
+  gm.campaignMapId = 'map-main';
+  gm.campaignView = gm.campaignWorld.createView();
+  gm.placedTokens[0].mapId = 'map-main';
+  gm.selectedTokenType = 'mannequin';
+  gm.terrainEngine.setHeightAt(3, 3, 2);
+
+  await coordinator.handleTokenInteraction(3, 3);
+  const token = gm.placedTokens.find((entry) => entry.gridX === 3 && entry.gridY === 3);
+  expect(token?.world.y).toBeCloseTo(0.6);
+  await expect(autosave.flush({ waitForScene: false })).resolves.toBeUndefined();
+});
 
 test('real click/drop input retrieves a saved identity and stale duplicate placement only focuses the same token', async () => {
   const coordinator = rosterInput();

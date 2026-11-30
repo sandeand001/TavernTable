@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "purpose": "Preserve unintegrated terrain and prop source packs for later biome ingestion.",
-  "runtimeIntegrated": false,
+  "purpose": "Catalog terrain and prop source packs and selected runtime derivatives.",
+  "runtimeIntegrated": true,
   "packs": [
     {
       "id": "fantasy-tavern-cerberies3d",
@@ -31,7 +31,15 @@
       "license": "CC0 1.0",
       "licenseFile": "contents/License_Standard.txt",
       "biomeTargets": ["settlement", "village", "market", "dungeon", "ruins", "tavern"],
-      "status": "downloaded-and-extracted"
+      "runtime": {
+        "weaponModels": [
+          "assets/animated-sprites/Weapon-Sword.glb",
+          "assets/animated-sprites/Weapon-Axe.glb",
+          "assets/animated-sprites/Weapon-Pickaxe.glb"
+        ],
+        "preparation": "Selected glTF geometry with embedded texture maps reduced to 512px."
+      },
+      "status": "runtime-integrated-selected-weapons"
     },
     {
       "id": "low-poly-mining-cave-dglopez",

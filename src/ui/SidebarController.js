@@ -297,7 +297,7 @@ class SidebarController {
       this._syncRichShadingControlsFromState();
     }
     window.gameManager?.terrainEngine?.setPlaceablesPanelVisible?.(false);
-    if (tabId !== 'terrain') this._ensureTerrainModeToggleOff();
+    if (tabId !== 'biomes') this._ensureTerrainModeToggleOff();
   }
 
   _ensureTerrainModeToggleOff() {

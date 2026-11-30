@@ -138,7 +138,7 @@ async function setSelectedToken(tokenEntry, { restorePlayerSnapshot = false } = 
   }
 }
 
-function updateTokenOrientation(tokenEntry) {
+function updateTokenOrientation(tokenEntry, { record = true } = {}) {
   if (!tokenEntry) return;
   const normalized = this._normalizeAngle(
     Number.isFinite(tokenEntry.facingAngle) ? tokenEntry.facingAngle : 0
@@ -152,7 +152,7 @@ function updateTokenOrientation(tokenEntry) {
   }
 
   this._applyOrientationImmediate(tokenEntry, normalized);
-  this.recordStablePlacement?.(tokenEntry);
+  if (record) this.recordStablePlacement?.(tokenEntry);
   if (state) {
     state.pendingFacingAngle = undefined;
   }
@@ -416,9 +416,23 @@ function _updateSelectionIndicatorTransform(tokenEntry) {
     const manualOffset = Number.isFinite(mesh.userData?.__ttManualVerticalOffset)
       ? mesh.userData.__ttManualVerticalOffset
       : 0;
-    marker.position.x = 0;
-    marker.position.y = baseY - manualOffset;
-    marker.position.z = 0;
+    const tileSize = this.gameManager.spatial?.tileWorldSize || 1;
+    const gridOffset = this.gameManager.threeSceneManager?._gridOverlayLineOffset;
+    const floorOffset = Number.isFinite(gridOffset) ? gridOffset + tileSize * 0.002 : 0;
+    if (floorOffset > baseY) {
+      const world = this.getTokenViewPosition(tokenEntry);
+      const anchor = (marker.userData.__ttGroundProjection ||= marker.position.clone());
+      const surfaceOffset = mesh.userData?.__ttSurfaceGripOffset;
+      anchor.set(
+        world.x + (surfaceOffset?.x ?? 0),
+        world.y + floorOffset,
+        world.z + (surfaceOffset?.z ?? 0)
+      );
+      mesh.updateWorldMatrix(true, false);
+      marker.position.copy(mesh.worldToLocal(anchor));
+    } else {
+      marker.position.set(0, baseY - manualOffset, 0);
+    }
     marker.rotation.x = -Math.PI / 2;
     marker.rotation.y = 0;
     marker.rotation.z = 0;

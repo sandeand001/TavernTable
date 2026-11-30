@@ -140,6 +140,7 @@ class PublishedMaps {
       { isCaveFormationModel },
       { openingHoldVisualClip },
       { isSightPlaceable },
+      { equippedWeaponVisual },
     ] = await Promise.all([
       import(
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'LogicalPassageSight.js')).href
@@ -169,6 +170,7 @@ class PublishedMaps {
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CampaignOpeningClimb.js')).href
       ),
       import(pathToFileURL(path.join(this.root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
+      import(pathToFileURL(path.join(this.root, 'src', 'config', 'WeaponVisualCatalog.js')).href),
     ]);
     const pending = logicalPassageSight(world, observer, creatures, { sourceObstacles });
     const groups = new Map();
@@ -227,6 +229,9 @@ class PublishedMaps {
                   time: 0,
                 };
               } else if (token.pose.kind === 'grip') hold = { clip: 'climbWall', time: 0 };
+              const weapon = token.characterId
+                ? equippedWeaponVisual(library.get(token.characterId), library.catalog)
+                : null;
               return {
                 id: token.id,
                 name: token.name,
@@ -237,6 +242,7 @@ class PublishedMaps {
                 poseKind: token.pose.kind,
                 prone: conditionsFor(token, library).includes('prone'),
                 sizeMultiplier: sizeMultiplier(token),
+                ...(weapon ? { weaponVisual: weapon } : {}),
                 ...(hold ? { hold } : {}),
               };
             });
@@ -545,6 +551,9 @@ class PublishedMaps {
     const { sizeEffectMultiplier } = await import(
       pathToFileURL(path.join(this.root, 'src', 'rules', 'targeting', 'size.js')).href
     );
+    const { equippedWeaponVisual } = await import(
+      pathToFileURL(path.join(this.root, 'src', 'config', 'WeaponVisualCatalog.js')).href
+    );
     if (presentationVersion !== null && presentationVersion !== 1)
       throw Object.assign(new Error('Unsupported player presentation version'), {
         status: 400,
@@ -721,6 +730,7 @@ class PublishedMaps {
       const projection = world.projectCreature(token.id, selected.id);
       const character = token.characterId ? library.get(token.characterId) : null;
       const sizeMultiplier = sizeEffectMultiplier(token, sizeEffects);
+      const weapon = character ? equippedWeaponVisual(character, library.catalog) : null;
       return {
         id: token.id,
         name: token.name,
@@ -729,6 +739,7 @@ class PublishedMaps {
         world: projection.world,
         facingAngle: projection.facingAngle,
         allegiance: token.allegiance || 'neutral',
+        creatureSize: token.creatureSize || 'medium',
         pose: token.pose.kind,
         mapId: token.mapId,
         gridX: token.gridX,
@@ -741,6 +752,7 @@ class PublishedMaps {
           pose: JSON.parse(JSON.stringify(token.pose)),
         },
         portraitImage: character?.portraitImage || null,
+        ...(weapon ? { weaponVisual: weapon } : {}),
         ...(sizeMultiplier !== 1 ? { sizeMultiplier } : {}),
         movement: { mode: token.movement.mode, type: token.movement.type },
         flags: {
@@ -797,6 +809,8 @@ class PublishedMaps {
           pose: token.placement.pose,
           facingAngle: token.placement.facingAngle,
           portraitImage: token.portraitImage,
+          creatureSize: token.creatureSize,
+          ...(token.weaponVisual ? { weaponVisual: token.weaponVisual } : {}),
           ...(token.sizeMultiplier !== undefined ? { sizeMultiplier: token.sizeMultiplier } : {}),
           movement: token.movement,
           flags: token.flags,

@@ -9,5 +9,5 @@ Included full terms: contents/Bestiary - Dungeon Monsters Kit[Standard]/License_
 
 Commercial incorporation is permitted without attribution. The raw or modified
 asset files may not be resold or redistributed as standalone assets, templates,
-libraries, or packs. Models are not registered until rig, weapon, scale, and
-animation contracts are verified.
+libraries, or packs. Imp and Puglin are registered as encrypted, texture-reduced
+derivatives using the shared humanoid rig and motion pipeline.

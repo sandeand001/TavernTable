@@ -32,6 +32,7 @@ function protectedLocation(relative) {
   if (assets < 0) return false;
   const assetPath = parts.slice(assets);
   const privateDirectories = [
+    ['assets', 'hearthfold bundles'],
     ['assets', 'terrain', 'source-packs'],
     ['assets', 'animated-sprites', 'source-packs'],
     ['assets', 'items', 'source-packs'],

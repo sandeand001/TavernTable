@@ -155,8 +155,8 @@ Backlog status (reconciled 2026-11-29):
       ownership, viewpoint changes and revoked or replaced observers. Remaining
       gameplay regressions, exploration and release acceptance are tracked under
       [Local Hosting, Backups and Multiplayer](#local-hosting-backups-and-multiplayer).
-      A raw generic-token fixture logged a focus error before its first connected-world
-      checkpoint; the corresponding manual-placement path needs direct verification.
+      Generic placement now waits for its first connected-world checkpoint before
+      focusing; a real browser regression verifies the placement path.
 - [x] **Render synchronized cross-grid projections** - Render visible off-map
       characters at their translated position, facing and animation. Resolve
       clicks and targeting to their original ID; do not duplicate state or grant
@@ -605,7 +605,7 @@ props, not just the four initial shelf finishes.
         and additional supplies. Real-model access checks pass for both
         merchant floors, the herbalist and chapel. A separate, persisted
         **Hearthfold Interior Correction Review** retains all 17 exteriors
-        without creatures. The remaining furnishing rollout is implemented and validated:
+        without creatures.         The remaining furnishing rollout is implemented and validated:
         five booths span the tavern's usable left
         wall, the inn has seven fully seated downstairs tables and a small
         upstairs shared lounge without changing its four guest rooms. The
@@ -769,7 +769,7 @@ props, not just the four initial shelf finishes.
       - [x] Modest cottage.
       - [x] Compact log home.
       - [ ] Family cottage.
-      - [x] Farmhouse with food storage and a yard (implemented; visual review pending).
+      - [x] Farmhouse with food storage and a yard (visually accepted).
       - [ ] Longhouse with shared living space.
     - **Village trades**
       - [x] General shop with counter and goods.
@@ -785,8 +785,8 @@ props, not just the four initial shelf finishes.
       - [ ] Inn with guest rooms (size review in progress: HF-BIOMES).
       - [ ] Tavern with common room (L-shape review pending: HF-BIOMES).
       - [ ] Barn with hay and equipment (in progress: HF-BIOMES).
-      - [x] Stable with animal stalls (implemented; visual review pending).
-      - [x] Granary (implemented; visual review pending).
+      - [x] Stable with animal stalls (visually accepted).
+      - [x] Granary (visually accepted).
       - [ ] Storehouse.
       - [ ] Shrine.
       - [ ] Chapel (in progress: HF-BIOMES).
@@ -826,26 +826,59 @@ props, not just the four initial shelf finishes.
       - [ ] Public stable.
       - [ ] Gatehouse.
       - [ ] City walls.
-            The Village, Modular Building, Market, Furniture, Crafting and Castle
-            packs provide candidate pieces and props; each type still needs a
-            kit-native layout, connected interiors and physical/visibility review.
-            The farmhouse, stable and granary review batch is implemented using
-            purpose/capacity briefs, native-kit composition and purpose-specific
-            stock. The separate, creature-free **Hearthfold Farm Buildings Review**
-            preserves the existing three review campaigns. Real-model checks pass
-            for furniture access, all four stalls, every window round trip,
-            internal doors, raised granary access, host/player rendering and
-            player movement. Save/reopen and a portable backup are verified;
-            the original 17-building overview and window-travel regressions also
-            pass. This does not enable automatic settlement generation.
-            Approved briefs: a single-storey farmhouse for a family of 4-6 with
-            cooking/dining, two sleeping areas, pantry storage and a working yard;
-            a native covered stable with four stalls plus tack/feed storage and no
-            expanded interior; and a raised granary with one storage floor and
-            supported entrance access.
-    - [ ] **Farm batch visual acceptance** - Review the saved farmhouse,
-          stable and granary together; implementation/automated validation
-          does not count as user approval of their final appearance.
+        The Village, Modular Building, Market, Furniture, Crafting and Castle
+        packs provide candidate pieces and props; each type still needs a
+        kit-native layout, connected interiors and physical/visibility review.
+        The farmhouse, stable and granary review batch is implemented using
+        purpose/capacity briefs, native-kit composition and purpose-specific
+        stock. The separate, creature-free **Hearthfold Farm Stock and Yard Review**
+        applies the realistic-use corrections while preserving earlier review
+        campaigns. Real-model checks pass
+        for furniture access, all four stalls, every window round trip,
+        internal doors, raised granary access, host/player rendering and
+        player movement. Save/reopen and a portable backup are verified;
+        the original 17-building overview and window-travel regressions also
+        pass. This does not enable automatic settlement generation.
+        Approved briefs: a single-storey farmhouse for a family of 4-6 with
+        cooking/dining, two sleeping areas, pantry storage and a working yard;
+        a native covered stable with four stalls plus tack/feed storage and no
+        expanded interior; and a raised granary with one storage floor and
+        supported entrance access.
+    - [x] **Farm batch visual acceptance** - User approved the final
+          **Hearthfold Farm Stock and Yard Review** on November 30. The
+          farmhouse interior, practical yard grouping, revised stable hay and
+          watering, and granary's varied corner/wall stock are accepted.
+          Preserve these arrangements during later work.
+    - [x] **Farm realistic-use corrections** -
+          The first visual review rejected the granary's regular stock rows,
+          per-stall stone troughs, a wall-facing hearth and unrealistic bed/
+          ladder placement. Replaced rows with distinct sack clusters and
+          varied-height supported crate stacks; moved two shared troughs
+          outside; wall-placed the beds and hearth by their measured authored
+          faces, with both ladders and a bedside physically accessible.
+          Preserved footprints, capacity and usable circulation. Strengthened
+          the standards and actual-model regression checks; host/player
+          rendering, movement, all window round trips and exact save/reopen
+          pass. Saved a separate corrected review and portable backup without
+          altering any of the four existing campaigns. Visual acceptance
+          remains pending above.
+    - [x] **Farm stock and yard revision** -
+          The second review still found regimented sack directions, unused
+          back corners, barrels away from walls, an implausibly duplicated
+          hay-pile stack and detached farmhouse yard furniture. Revised sack
+          headings across visibly different directions and asymmetric groups;
+          added stacked crates and loose sacks to both back corners; moved
+          barrel piles against walls; removed the raised duplicate hay pile;
+          and replaced the outdoor table/crockery/open sack with compact
+          wall-side crates and a sheaf. The new review copies the accepted
+          farmhouse's latest saved interior grid and terrain exactly, rather
+          than regenerating its seed, shading or furnishing state.
+          Focused unit checks, actual-model stock/wall/corner access checks,
+          all farm window round trips and player movement pass, as do scoped
+          lint, layering and contracts. Inspected detailed stock/stable/yard
+          views. Separate review and portable backup pass exact database
+          close/reopen; all five earlier campaigns are unchanged. Latest
+          granary, stable hay and farmhouse yard were subsequently accepted.
   - [ ] **Kit metadata and composition (in progress: HF-BIOMES)** - Catalog required Village, Modular
         Building, Market, Castle and Furniture assets, pivots, dimensions,
         openings, collisions, compatible pieces and animation states. Secure the
@@ -1010,16 +1043,12 @@ props, not just the four initial shelf finishes.
       Moisture direction is corrected where supported and hidden elsewhere.
       Existing saved settings are retained, and locked-seed heightfields no longer
       depend on the previous biome's elevation scale. Density is hidden for
-      variants without generated flora. Salt Flats now has versioned, walkable
-      low-relief choices and independently meaningful moisture; legacy terrain
-      and recipes remain unchanged. Tundra, Pack Ice and Scree Slope respond to
+      variants without generated flora. Tundra and Scree Slope respond to
       all relief settings without changing their balanced defaults. Centered coastlines and
       raised River / Lake, Floodplain and Mangrove banks restore supported flora
       and meaningful density on sampled seeds and sizes. New Dead Forest, Ash
       Wastes and Wasteland terrain retains dry ground; those variants and
-      Graveyard can populate supported zero-height cells. Geyser Basin now retains
-      supported planting ground across moisture choices, with meaningful density
-      on sampled 12, 25 and 50-square grids. Blood Marsh now retains shallow,
+      Graveyard can populate supported zero-height cells. Blood Marsh retains shallow,
       supported planting sites, including on the smallest wet maps. Swamp and
       Wetlands now retain shallow scenery sites and a wet pocket across sampled
       relief, moisture and density settings. Steppe and Tundra can populate level
@@ -1030,7 +1059,7 @@ props, not just the four initial shelf finishes.
       Village / Town generation and existing placements stay unchanged. River /
       Lake now permits supported zero-height shoreline while keeping scenery out
       of below-zero water, and dense compact Graveyards no longer round to the
-      sparse count. All 47 flora-bearing variants now show increased planned
+      sparse count. Flora-bearing variants show increased planned
       density at 12 and 25 squares across three sampled seeds without structures;
       this is not full visual or structure-enabled coverage. Further calibration
       and visual acceptance remain open. With the protected scenery pack,
@@ -1608,8 +1637,9 @@ props, not just the four initial shelf finishes.
       altering unaffected areas.
       Progress: floor defaults and room overrides are supported in the planner
       and saved-layout editor. New rooms inherit their floor biome, existing
-      rooms retain overrides, and protected scenery remains limited to supported
-      caverns while constructed rooms use built-in dressing. Browser tests cover
+      rooms retain overrides. Hearthfold walls and torches now cover new planned
+      constructed rooms and Dungeon floors; other constructed floors remain built-in. Pure Poly
+      scenery remains limited to supported caverns. Browser tests cover
       mixed generation, adding a chamber, editing, reopening and authorized player
       sight across different room biomes; broader visual acceptance remains open.
 - [ ] **DM group or party transfers (later)** - Add explicit controls to move
@@ -1969,10 +1999,16 @@ do not equate passing physical tests with satisfying the artistic requirement.
       cavern examples across levels and save/reopen.
       Progress: Maps & focus now opens a DM-only, refreshable overview with
       connected cavern chambers, Dungeon floor plans, creature markers, distinct
-      building levels and labeled stairs/ladder links. Layout is deterministic
-      across reopening and does not change gameplay coordinates or player data.
-      Natural multi-depth connections and visual acceptance remain open. The user
-      is considering a rework; defer overview changes until they provide direction.
+      building levels and labeled stairs/ladder links. Floors are arranged to fit
+      the available viewport, with cursor-centered wheel zoom, drag panning and
+      Fit recentering; focused unit and browser tests cover these interactions.
+      Layout does not change gameplay coordinates or player data. Natural
+      multi-depth connections and user visual acceptance remain open.
+- [x] **Portraits in the location overview** - Show the same character portrait
+      used by the top-down sprite when one is provided, while retaining the
+      existing marker for sprites without an image. Verify portrait updates and
+      overview navigation across rooms and floors. Portraits stay upright on
+      rotated maps; failed image loads are reported and fall back to a dot.
 - [ ] **S5d - DM-controlled area access locks** - Let the DM lock/unlock access
       to internal areas independently of physical door/window state. Players
       cannot bypass an access restriction by changing camera, browsed area or
@@ -2002,6 +2038,11 @@ do not equate passing physical tests with satisfying the artistic requirement.
       strict room boundaries and single floor-surface ownership remove doorway
       texture/cap artifacts. Gates, hatches, glass/shutters and unlock/pick/force
       adjudication remain pending.
+- [ ] **Reusable hidden doors and passages** - Explore hidden entrances usable
+      across areas, including a chapel trap door concealed by a sliding altar.
+      Consider Perception checks for discovery and Sleight of Hand or other
+      interactions for operating mechanisms; leave the rules and DM controls
+      open for design. Preserve host-authoritative visibility and persistence.
 - [ ] **S6 - Designed castle and dungeon interiors** - After S5, create interiors
       that feel like complete encounter maps: entrance/guard rooms, throne or
       great halls, barracks, kitchens, storage, stairs, corridors, secret routes
@@ -2060,6 +2101,50 @@ do not equate passing physical tests with satisfying the artistic requirement.
 
 Completed items have regression coverage and actual-FBX browser replays described
 in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
+
+- [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
+      over a ledge and standing or walking. Verify the complete visible animation
+      and supported landing during ordinary and redirected movement.
+- [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
+      outline on accessible upper floors and climbable cave walls while the
+      creature is below, respecting movement costs and real physical surfaces.
+- [ ] **Automatic same-area climbing** - A click on a reachable destination in
+      the current area should continue through its wall climb and mantle without
+      stopping for a climb-up confirmation. Retain confirmation for transitions
+      into another area, such as climbing through a window. If a gap can cause
+      damage and a valid alternative exists, offer Drop and re-grab or Go around;
+      charge the full actual distance for the route chosen.
+- [ ] **Walking descents and running falls** - Walking off an edge should animate
+      the ledge descent and controlled wall climb; running off should fall, land
+      and become prone before rolling and applying damage. Do not pause before
+      the fall unless an available ability or spell can slow or prevent it.
+- [ ] **Walk-off-ledge movement error** - Reproduce and fix the reported first
+      descent error, including the live-actor conflict and unreachable-route
+      warning, without losing the creature's saved placement.
+- [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
+      with crawl animation and apply the appropriate D&D movement costs and
+      available-speed rules. The user requested this for later.
+- [ ] **Deferred: climb confirmation distance** - Check the feet shown in
+      remaining traversal confirmations against the actual charged distance;
+      the reported climb-up value appeared too high. The user requested this
+      investigation for later.
+
+**Investigation handoff** (not yet reproduced): layered `buildSurfaceRange`
+currently returns no wall ranges, and `beginSurfaceSegment` treats a large
+descent as a fall without checking Walk versus Run. `FallingController.begin`
+rolls damage before the descent. Physical-grip mantles go from `climb` to
+`walk` without the separate `climbRecover` stage used by the heightfield wall
+path. `CampaignTraversalPopup` intercepts floor clicks while holding a wall;
+preserve the cross-area and damaging-gap exceptions described above. The
+preview console showed `Refresh the live actor before continuing movement`
+and `No supported approach and clear wall route is reachable with this
+movement`; the pasted attachment itself was not exposed to this assistant.
+Relevant regressions are in
+[SurfaceMotion.test.js](./tests/unit/scene/token-adapter/movement/SurfaceMotion.test.js),
+[FallingController.test.js](./tests/unit/ui/FallingController.test.js),
+[CampaignOpeningClimb.test.js](./tests/integration/ui/CampaignOpeningClimb.test.js),
+and the Hearthfold cave cases in
+[local-host-smoke.spec.js](./tests/browser/local-host-smoke.spec.js).
 
 - [x] **Climb, crouch-to-stand, and fall alignment** — Correct root-space scale/rotation, continuous wall and mantle motion, authored recovery poses, foot grounding, and contact-timed landings for click and keyboard control.
 - [x] **High-wall animation cycle continuity** - Keep the wall action running
@@ -2147,7 +2232,9 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
 - [x] **Clean up and normalize menus** - Put
       existing campaign character cards first and DM-only creation below them.
       Remove the obsolete Trees and Build menus, retaining Show underground in
-      Terrain. Centralize Add map and biome generation, remove passage lists,
+      **Map creation > Terrain Tools > View**. Centralize Add map and biome generation,
+      move Grid Configuration and Terrain Tools below biome families, and retire
+      the separate Terrain tab. Remove passage lists,
       inline asset density, scenery-model choices and biome-family images.
       Keep only Automatic and Manual room layouts; buildings use the new native
       Hearthfold layouts when ready, while caves and Dungeons retain automatic
@@ -2311,6 +2398,38 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
 
 ## Visual Features
 
+- [ ] **Galder's Tower spell effect** - Create a spell effect for
+      [Galder's Tower](https://dnd5e.wikidot.com/spell:galders-tower).
+- [x] **Integrate character races from the asset packs** - Inventory the
+      available character models and make the supported races selectable as
+      sprites, with compatible animation and reliable placement/rendering.
+      The downloaded standard Fantasy Races pack contains female and male Elf
+      and Orc models; the standard bestiary contains Imp and Puglin. Their models
+      use mapped rigs, protected delivery and the shared motion pipeline.
+      Sprite appearance is selected independently of sheet ancestry.
+      Protected player placement is preflighted; an arrival refresh cannot
+      overwrite the newly committed observer while its receipt is pending.
+- [ ] **Character pack variants and expanded source models** - The downloaded
+      Standard packs include three color variants per model, which are not yet
+      selectable. The creators list additional species in their paid Source
+      packs; integrate those only if the user supplies or authorizes them.
+      Discuss Universal Base Characters customization separately.
+- [ ] **Integrate weapons and combat animations** - Add weapon visuals and
+      expand attack and spellcasting animations using the available assets;
+      follow character-sheet equipment, provide a choice when several weapons
+      are equipped, and play animations for actual attacks and spells as well
+      as manual previews. Verify actual rigs, gameplay integration and
+      participant views.
+      The two CC0 animation libraries include sword and spell clips. The
+      downloaded weapon pack has seven models; review its restrictions on
+      reusable tools before relying on it for the application.
+      Progress: equipped sword, axe, dagger and pick visuals follow the sheet's
+      selectable weapon; standing, grounded committed attacks and spells and
+      manual previews use synchronized visual-only clips. Other weapon models,
+      more specialized attack motions, and prone/airborne combat animation
+      remain open. User visual acceptance is still needed.
+      The handaxe, battleaxe and greataxe blades were reoriented after the
+      first preview; confirm their appearance with the user.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,
@@ -2347,22 +2466,18 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
 - [ ] **Tree variety** — Review and fix tree variety across generated biomes.
       Manual family buttons now select actual variants rather than a fallback.
       The Pure Poly set adds fir, broadleaf, autumn birch and leafless
-      trees to suitable forest, highland and dry-land biomes. New Dead and Petrified
-      Forests no longer generate the crimson-leafed legacy model labeled bare;
+      trees to suitable forest, highland and dry-land biomes. New Dead Forests
+      no longer generate the crimson-leafed legacy model labeled bare;
       protected Dead Forest generation also mixes six purchased leafless shapes.
       Staged density increases across 36 sampled size/seed cases in the corrected
-      forest and protected dry-land profiles. Petrified stone appearance and
-      visual review remain open.
-      Bamboo Thicket currently samples generic tall, columnar and small plants;
-      the audited inventory contains no model named bamboo. Review a suitable
-      model and its license before replacing that biome's scenery.
+      forest and protected dry-land profiles. Visual review remains open.
 - [ ] **Unintended biome transparency** — Fix trees and other biome assets appearing transparent in biomes where they should remain opaque.
       Several exotic biomes currently have explicitly documented translucent
       appearances; confirm the intended exceptions before changing them.
 - [ ] **Water visuals** — Add visual water rendering for water-type biome tiles
       (rivers, lakes, swamps). Could include animated surface, transparency/depth
       effects, shoreline blending, and reflections.
-      Progress: rivers/lakes, coasts, oceans, reefs, wetlands, swamps, marshes and
+      Progress: rivers/lakes, coasts, oceans, legacy reefs, wetlands, swamps, marshes and
       oases now render a translucent biome-coloured surface over below-zero
       terrain. It follows terrain edits and view opacity without changing physical
       movement, sight or picking; host/player and reopening are covered. Connected
@@ -2525,18 +2640,21 @@ tracked below; this is not a claim of production readiness.
 - [ ] **Authoritative player gameplay commands: remaining acceptance** - Movement,
       turns, attacks, casting/targeting and flight already use permission-checked
       host commands. Complete remaining targeting and full-session acceptance;
-      integrate the separate regression fixes below. Preserve range/cover
+      the rotated connected-origin regression below is resolved. Preserve range/cover
       and 2014/2024 rules, action economy, shared movement,
       falling/Prone/standing, flight, concentration and caster-turn durations.
       Sending unrestricted scene saves from player clients is not acceptable.
-- [ ] **Regression: player Wave remains idle (integration pending)** -
-      A separate session fixed the stale test timing assumption in
-      [PlayerAuthorityInterop.test.js](./tests/integration/ui/PlayerAuthorityInterop.test.js).
-      That test correction is not included in the menu commit; integrate it
-      separately before closing this item on the committed branch.
+- [x] **Regression: player Wave remains idle** - Fixed a stale test timing
+      assumption in
+      [PlayerAuthorityInterop.test.js](./tests/integration/ui/PlayerAuthorityInterop.test.js),
+      where command acknowledgement precedes asynchronous shared presentation.
+      The test now waits for the receipt's presentation promise and verifies
+      that the accepted native `actionWave` clip advances. Exact idle variants,
+      model identity, host eligibility and unchanged movement/action budgets
+      remain covered. Application code was unchanged.
       Verify: `npm test -- --runInBand --runTestsByPath tests\integration\ui\PlayerAuthorityInterop.test.js --testNamePattern "real player radial cosmetics"`.
-- [ ] **Regression: rotated connected-origin spell fails player state (integration pending)** -
-      A separate session fixed the invalid fixture in
+- [x] **Regression: rotated connected-origin spell fails player state** -
+      Fixed an invalid fixture in
       [PlayerGameplay.test.js](./tests/integration/PlayerGameplay.test.js).
       Detached rotated rooms now use supported map-local solid walls and real
       doorway openings instead of retaining axis-aligned planned exterior-wall
@@ -2544,8 +2662,9 @@ tracked below; this is not a claim of production readiness.
       closed-door and total-cover denials, saved targets/Undo and hidden-room/
       creature privacy are verified; denials assert the actual client error
       rather than accepting a host failure.
-      These fixture changes are not included in the menu commit; integrate them
-      separately before closing this item on the committed branch.
+      Verified: 271 tests across five affected/related suites, followed by all
+      13 focused Wave/area-spell cases. Targeted lint/format and protocol type
+      checks pass.
       Verify: `npm test -- --runInBand --runTestsByPath tests\integration\PlayerGameplay.test.js --testNamePattern "an area spell respects.*rotated"`.
 - [x] **Movement presentation and reconnect recovery (core workflow)** - Synchronize approved
       routes/poses rather than animation frames, interpolate remote movement,
@@ -2553,7 +2672,7 @@ tracked below; this is not a claim of production readiness.
       charging unfinished actions twice.
       Verified: native approved-motion and fresh-authority reconnect suites pass,
       including continued routes, duplicate receipts and unchanged local
-      movement costs. Integrate the separate regression fixes above; performance
+      movement costs. Cosmetic playback regressions are resolved above; performance
       budgets and full-session release acceptance are separate gates.
 - [ ] **Secure internet access to the locally hosted game** - Test locally
       first, then configure an explicit HTTPS public origin through a trusted
@@ -2598,6 +2717,135 @@ tracked below; this is not a claim of production readiness.
 
 ## Developer Tooling and Delivery
 
+- [ ] **Codebase-wide obsolete-code audit (needs review: isolated cleanup batch; OBSOLETE-AUDIT)** - Review application, tooling and
+      tests for unused or superseded implementations and commented-out code.
+      Verify dynamic references and supported behavior before removing anything;
+      retain code still in use and run targeted regression tests.
+      Owner: [Obsolete-code audit session](agent-host-session://ahp-session/08d92644-6ff3-4526-8d11-d5216c03fd4e).
+      First pass covered 822 JavaScript files, all three application stylesheets
+      and HTML entry points. Findings were presented before edits and the user
+      approved recording them here and beginning cleanup with rollback commits.
+      Use an isolated branch/worktree, not a branch switch or shared-index commit
+      in the other sessions' checkout. Revalidate references against that branch's
+      baseline before removing code. Start with independent dice work; defer
+      active menu/camera and Hearthfold/native-building areas. Mark each subtask
+      In progress only while implementing or validating it, then Complete,
+      Needs review or Blocked with evidence. Make small validated commits.
+      The user selected a private checkpoint of the current working tree as the
+      baseline, including existing uncommitted work. Label that snapshot separately
+      from cleanup commits; leave the shared branch and index unchanged.
+      Baseline checkpoint: `checkpoint/obsolete-audit-baseline-20261130`
+      (`4120c72`). The snapshot was created with a private Git index; the shared
+      branch, HEAD and staging entries were verified unchanged. This is a
+      work-in-progress baseline, not a verified release.
+      The independent cleanup is committed on `chore/obsolete-code-audit-20261130`.
+      Completion statuses below apply to that isolated branch, not already-integrated
+      shared code. Detailed evidence is in the
+      [isolated audit backlog](../Taverntable.worktrees/and-how-do-we-do-that/TODO.md).
+      Rollback commits: `c4afd4b` (dice), `10e18ac` (conventions), `43dbf4c`
+      (helpers/imports), `6b2321e` (inert dragging). Review and integrate individual
+      cleanup commits after coordination, not the entire work-in-progress baseline.
+      The shared source, branch and staging entries remain unchanged; this update
+      synchronizes only the audit's own tracking. No audit work remains In progress
+      while the independent batch awaits review.
+  - [x] **Audit A0 - Record findings and coordinate ownership** - The findings
+        below are recorded. The active menu/camera and resumed Hearthfold-building
+        sessions have been notified; their work and live Git index stay untouched.
+  - [x] **Audit A1 - Remove unused dice path and snap helpers** - Removed the
+        unconsumed ricochet, random-waypoint and path-extension implementations in
+        [DicePhysics.js](./src/systems/dice/DicePhysics.js) and snapping helpers in
+        [DiceAnimationScheduler.js](./src/systems/dice/DiceAnimationScheduler.js).
+        Removed their orphaned cosmetic ground adjustment too; physical sampling,
+        collision, calibration and actual settled-face reading are unchanged.
+        Verified on the isolated branch: seven dice suites, 72 tests; lint,
+        formatting and protocol type checks pass.
+  - [x] **Audit A2 - Retire inert legacy sprite dragging** - Removed the unbound
+        legacy sprite-drag module and its unnecessary [HTML script entry](./index.html).
+        Verified on the isolated branch: the existing real-Chrome DM startup,
+        native card-drag placement, transfer and campaign-reopen workflow passes.
+  - [ ] **Audit A3 - Remove seven unused private methods (blocked: active menu/camera work)** -
+        Two forwarding methods in [GameManager.js](./src/core/GameManager.js),
+        four in [InteractionManager.js](./src/managers/InteractionManager.js),
+        and the unused overlay-refresh method in
+        [SidebarController.js](./src/ui/SidebarController.js) have no callers in
+        the first-pass scan. Remove only unused methods/import bindings after
+        coordination; retain the underlying live initialization and picking helpers.
+  - [x] **Audit A4 - Remove unused brush styling** - Removed the unconsumed
+        highlight-style helpers, defaults and layer hint in
+        [BrushCommon.js](./src/terrain/brush/BrushCommon.js). Existing brush-preview
+        and overlay tests pass; current colors, sizing and footprint math remain.
+  - [x] **Audit A5 - Remove unused terrain material fallback** - Removed the
+        unused factory and fake-material fallback in
+        [TerrainMaterialFactory.js](./src/scene/terrain/TerrainMaterialFactory.js).
+        Construction-appearance and native floor-projection tests pass. The two
+        pre-existing public-floor fixture failures remain unchanged; see Audit A14.
+  - [ ] **Audit A6 - Remove small unconsumed declarations (blocked: active building geometry)** -
+        Preserve live physical-fall and layout logic and avoid the active
+        connected-building work.
+    - [x] **Unused landing thresholds and color helper** - Removed the three
+          unconsumed thresholds in
+          [MannequinConfig.js](./src/config/token-adapter/MannequinConfig.js)
+          and the unused helper in [ColorUtils.js](./src/utils/color/ColorUtils.js).
+          Existing color/falling-controller and native Slow Fall checks pass.
+    - [ ] **Stair-endpoint wrapper (blocked: active building geometry)** -
+          Recheck [InteriorStairGeometry.js](./src/campaigns/InteriorStairGeometry.js)
+          after the other session's connected-building work is ready.
+  - [ ] **Audit A7 - Prune retired construction-control styles (blocked: active menu work)** -
+        Eight families in [styles.css](./src/ui/styles.css) have no current
+        runtime producers: sizing forms, actions, building/level/feature controls,
+        palettes, cards and cutaway controls. Preserve Show underground,
+        construction/map labels and dynamically generated overview/access classes.
+        Recheck the current menu baseline and verify remaining rendered controls.
+  - [ ] **Audit A8 - Remove commented-out imports (blocked: active core/menu work)** -
+        Delete the three disabled manager imports in
+        [GameManager.js](./src/core/GameManager.js), including the removed
+        GridRenderer reference. Retain the actual dynamic manager wiring.
+  - [x] **Audit A9 - Remove unused integration-test imports** - Removed only
+        addPhysicalTerrain, addPointerView and the unused Three.js import from
+        [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
+        Assertions and shared fixtures are unchanged. Targeted lint and the
+        native floor-projection case pass; the two existing public-floor mock
+        failures reproduce before and after cleanup.
+  - [ ] **Audit A10 - Reconcile retired Wall/Build UI expectations (blocked: behavior review and active menu work)** -
+        The unchanged
+        [UIControllerWallTool.test.js](./tests/unit/ui/UIControllerWallTool.test.js)
+        produced four failures and two passes. It expects eight removed Build
+        cards, numeric style/height inputs and data-build-kind controls, while
+        the live Wall button still selects construction-wall mode. Clarify the
+        remaining Wall behavior and update the relevant expectations; do not
+        restore the retired Build panel just for tests, skip the suite or discard
+        valid wall, keyboard, attachment and Undo/Redo coverage.
+  - [ ] **Audit A11 - Review the standalone legacy player viewer (blocked: compatibility review)** -
+        [PublishedMapViewer.js](./src/ui/sessions/PublishedMapViewer.js) is imported
+        only by its dedicated unit tests; current player startup uses the shared
+        native client. Confirm supported legacy-client requirements before retiring
+        the viewer and viewer-only tests. Keep shared host publication, physical
+        visibility, protocol support and authorized player rendering.
+  - [ ] **Audit A12 - Consolidate old renderer/view bridges (blocked: active menu/camera work)** -
+        [HybridRenderToggle.js](./src/ui/controls/HybridRenderToggle.js) still runs
+        although its toggle/stats nodes are absent and normal startup already
+        awaits renderer initialization.
+        [SettingsViewToggle.js](./src/ui/controls/SettingsViewToggle.js) overlaps
+        [Hybrid3DControls.js](./src/ui/controls/Hybrid3DControls.js). Preserve
+        startup/failure feedback, accessibility, camera state and synchronization
+        when retiring redundant wiring; verify actual browser behavior.
+  - [x] **Audit A13 - Correct obsolete terrain conventions** - Updated
+        [CONVENTIONS.md](./CONVENTIONS.md) on the isolated branch to match completed
+        [ADR-0001](./docs/adr/ADR-0001-terrain-engine-event-seam.md) and the actual
+        wiring-only coordinator. Deletion evidence now includes HTML, dynamic
+        imports, registries, saved data and manual tools. Documentation only.
+  - [ ] **Audit A14 - Review pre-existing public-floor fixture failures (needs review)** -
+        The pre-cleanup selection produced 52 passes and two failures in
+        [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
+        Its public-floor mocks omit grid data and fail in the existing
+        planned-interior check. Both failures reproduce unchanged after cleanup;
+        no assertions were skipped/weakened and no production fallback was added.
+      Independent helper checks: 34 focused tests and two native integration
+      cases pass. Targeted lint/format, contract types and layering pass.
+      Retain saved-campaign/geometry compatibility, active Hearthfold registries,
+      shared cloud/player modules and manual authority/traversal test harnesses.
+      The 105 export flags and static CSS candidates from the first pass are
+      investigation inputs, not a mass-deletion list.
 - [x] **Refresh stale regression fixtures** - Player movement expectations now
       include the existing dice color, and the terrain performance mesh stub
       supports logical-passage marker lookups. Both suites pass.
@@ -2609,6 +2857,15 @@ tracked below; this is not a claim of production readiness.
       local-host smoke creates, renders and reopens a campaign with installed
       Chrome; CI retains failure traces. Expand scenarios incrementally rather
       than turning the full ten-client benchmark into a per-PR gate.
+- [ ] **Current integration publication and CI verification (in progress)** -
+      Commit/push the approved shared changes and completed obsolete-code audit
+      after its private baseline; exclude the paused NPC implementation and
+      all private keys, raw source packs and campaign data. CI had last run on
+      the November 23 pushed commit while newer work remained local. Added
+      a final **CI result** job that rejects failed/cancelled/skipped prerequisite
+      jobs and explicitly reports keyless hosted coverage limits. Complete
+      the current PR's full CI before merging. Main currently has no enforced
+      branch rule; repository permission changes are separate from this job.
 - [x] **Incremental type safety for shared contracts** - Started with `checkJs`
       and JSDoc or targeted TypeScript modules at persistence, protocol and
       command seams. Type scene, command, receipt and snapshot contracts first;

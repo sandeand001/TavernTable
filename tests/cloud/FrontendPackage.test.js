@@ -8,6 +8,11 @@ const { JSDOM } = require('jsdom');
 const { buildCloudFrontend, verifyCloudFrontend } = require('../../tools/cloud/build-frontend.js');
 const { resolvePublicFile } = require('../../tools/public-files.js');
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
+const { syntheticGlb } = require('../helpers/protectedModel.js');
+const {
+  HEARTHFOLD_SCENERY_ASSETS,
+  HEARTHFOLD_CAVE_TILES,
+} = require('../../src/config/assets/HearthfoldAssets.js');
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const disk = (root, relative) => path.join(root, ...relative.split('/'));
@@ -72,8 +77,10 @@ async function fixture(t) {
     "export const model = 'assets/animated-sprites/Fixture.fbx';\n"
   );
   await write('src/config/token-adapter/CoverMetrics.js', 'export const metrics = {};\n');
+  await write('src/config/WeaponVisualCatalog.js', 'export const weapons = [];\n');
   await write('src/config/PlayerDiceCatalog.js', 'export const dice = {};\n');
   await write('src/config/assets/PurePolyAssets.js', 'export const assets = [];\n');
+  await write('src/config/assets/HearthfoldAssets.js', 'export const assets = [];\n');
   for (const relative of [
     'assets/animated-sprites/Fixture.fbx',
     'assets/animated-sprites/Unused.fbx',
@@ -310,6 +317,29 @@ test('a deterministic static-only package contains only reachable code, approved
   }
 });
 
+test('referenced GLB animation and weapon assets are included without unrelated GLBs', async (t) => {
+  const f = await fixture(t);
+  await f.write(
+    'src/config/HumanoidActionCatalog.js',
+    "export const animation = 'assets/animated-sprites/Combat.glb';\n"
+  );
+  await f.write(
+    'src/config/WeaponVisualCatalog.js',
+    "export const weapon = 'assets/animated-sprites/Weapon.glb';\n"
+  );
+  for (const name of ['Combat.glb', 'Weapon.glb', 'Unused.glb'])
+    await f.write(`assets/animated-sprites/${name}`, 'Synthetic GLB');
+  const result = await f.build('glb-assets');
+  assert.ok(result.files.some((file) => file.source === 'assets/animated-sprites/Combat.glb'));
+  assert.ok(result.files.some((file) => file.source === 'assets/animated-sprites/Weapon.glb'));
+  assert.ok(!result.files.some((file) => file.source === 'assets/animated-sprites/Unused.glb'));
+  await f.write(
+    'src/config/HumanoidActionCatalog.js',
+    "export const animation = 'assets/animated-sprites/Missing.glb';\n"
+  );
+  await assert.rejects(f.build('missing-glb'), /referenced character animation.*missing/i);
+});
+
 test('only referenced encrypted envelopes are published and private source folders are not served', async (t) => {
   const f = await fixture(t);
   const json = Buffer.from('{"asset":{"version":"2.0"},"scenes":[{"nodes":[]}]} ');
@@ -336,6 +366,18 @@ test('only referenced encrypted envelopes are published and private source folde
     'src/config/assets/PurePolyAssets.js',
     "export const selected = 'assets/protected/manifest-model.ttasset';\n"
   );
+  await f.write(
+    'src/config/assets/HearthfoldAssets.js',
+    "export const selected = 'assets/protected/hearthfold-model.ttasset';\n"
+  );
+  await f.write(
+    'assets/protected/hearthfold-model.ttasset',
+    encryptProtectedAsset(glb, {
+      key: randomBytes(32),
+      keyId: 'fixture-hearthfold-v1',
+      assetId: 'hearthfold-model',
+    })
+  );
   await f.write('assets/protected/unused.ttasset', encrypted);
   await f.write('assets/protected/plaintext.glb', 'PRIVATE_MODEL_SENTINEL');
   await f.write('assets/protected/keys.json', 'PRIVATE_KEY_SENTINEL');
@@ -344,6 +386,8 @@ test('only referenced encrypted envelopes are published and private source folde
     'assets/terrain/source-packs/example/contents/model.glb',
     'assets/animated-sprites/source-packs/source.zip',
     'assets/Items/source-packs/source.zip',
+    'assets/Hearthfold bundles/source.zip',
+    'assets/Hearthfold bundles/extracted/model.glb',
   ])
     await f.write(relative, 'PRIVATE_MODEL_SENTINEL');
   const registry = disk(f.root, 'src/core/ModelAssetCache.js');
@@ -355,6 +399,9 @@ test('only referenced encrypted envelopes are published and private source folde
   const build = await f.build('protected');
   assert.ok(build.files.some((file) => file.source === 'assets/protected/fixture-model.ttasset'));
   assert.ok(build.files.some((file) => file.source === 'assets/protected/manifest-model.ttasset'));
+  assert.ok(
+    build.files.some((file) => file.source === 'assets/protected/hearthfold-model.ttasset')
+  );
   for (const source of [
     'assets/protected/unused.ttasset',
     'assets/protected/plaintext.glb',
@@ -375,6 +422,8 @@ test('only referenced encrypted envelopes are published and private source folde
     '/assets\\..\\.env',
     '/assets/animated-sprites/source-packs/source.zip',
     '/assets/Items/source-packs/source.zip',
+    '/assets/Hearthfold bundles/source.zip',
+    '/assets/Hearthfold bundles/extracted/model.glb',
     '/assets/terrain/representatives/cave/Stalagmite Cluster.glb',
     '/assets/terrain/representatives/chest/SM_Chest_Iron_M_01.glb',
   ])
@@ -385,6 +434,81 @@ test('only referenced encrypted envelopes are published and private source folde
   );
   await fs.appendFile(registry, "\nexport const badModel = 'assets/protected/fake.ttasset';\n");
   await assert.rejects(f.build('bad-protected'), /protected/i);
+});
+
+test('the real Hearthfold catalog packages its protected cottage and construction models', async (t) => {
+  const f = await fixture(t);
+  const source = await fs.readFile(
+    path.resolve('src', 'config', 'assets', 'HearthfoldAssets.js'),
+    'utf8'
+  );
+  await f.write('src/config/assets/HearthfoldAssets.js', source);
+  const key = randomBytes(32);
+  const models = new Map(
+    [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES].map((asset) => [
+      asset.path,
+      asset.protectedAssetId ?? asset.id,
+    ])
+  );
+  for (const [assetPath, assetId] of models)
+    await f.write(
+      assetPath,
+      encryptProtectedAsset(syntheticGlb(), { key, keyId: 'fixture-hearthfold-v1', assetId })
+    );
+  const result = await f.build('real-hearthfold-catalog');
+  for (const asset of [
+    'hearthfold-cottage-door-wall',
+    'hearthfold-cottage-floor',
+    'hearthfold-cottage-bed',
+    'hearthfold-cottage-woven-rug',
+    'hearthfold-log-home-door-wall',
+    'hearthfold-log-home-slate-eave',
+    'hearthfold-village-shop-shopfront',
+    'hearthfold-village-shop-counter',
+    'hearthfold-bakery-oven',
+    'hearthfold-bakery-sign',
+    'hearthfold-carpenter-barn-wall',
+    'hearthfold-carpenter-workbench',
+    'hearthfold-cooper-slate-hip',
+    'hearthfold-cooper-bench',
+    'hearthfold-weaver-slate-mid',
+    'hearthfold-weaver-loom',
+    'hearthfold-tailor-tile-hip',
+    'hearthfold-tailor-table',
+    'hearthfold-herbalist-stone-door-wall',
+    'hearthfold-inn-jetty-beam',
+    'hearthfold-inn-jetty-corner',
+    'hearthfold-tavern-tile-valley',
+    'hearthfold-healer-glass-cabinet',
+    'hearthfold-healer-stone-basin',
+    'hearthfold-tavern-bar-stool',
+    'hearthfold-tavern-mugs',
+    'hearthfold-tavern-chandelier',
+    'hearthfold-tavern-interior-window',
+    'hearthfold-merchant-apples',
+    'hearthfold-merchant-scales',
+    'hearthfold-barn-stud-wall',
+    'hearthfold-barn-hay-bale',
+    'hearthfold-barn-straw-crate',
+    'hearthfold-barn-wheat-sheaf',
+    'hearthfold-chapel-wall',
+    'hearthfold-chapel-door-frame',
+    'hearthfold-chapel-window-wall',
+    'hearthfold-chapel-buttress',
+    'hearthfold-chapel-rose-gable',
+    'hearthfold-chapel-slate-roof',
+    'hearthfold-chapel-nave-floor',
+    'hearthfold-chapel-entrance-steps',
+    'hearthfold-chapel-altar',
+    'hearthfold-chapel-pew',
+    'hearthfold-chapel-votive-rack',
+    'hearthfold-herbalist-distiller',
+    'hearthfold-mod-wall-plaster',
+    'hearthfold-mod-roof-thatch',
+  ])
+    assert.ok(
+      result.files.some(({ source: entry }) => entry === `assets/protected/${asset}.ttasset`)
+    );
 });
 
 test('a referenced protected model must exist before a frontend release can be built', async (t) => {

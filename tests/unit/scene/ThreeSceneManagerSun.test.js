@@ -114,48 +114,54 @@ describe('ThreeSceneManager sun controls', () => {
     }
   );
 
-  test('local lights follow current placements, stay bounded, and disappear on an outdoor map', () => {
-    const manager = new ThreeSceneManager({ cols: 20, rows: 20, spatial: { tileWorldSize: 1 } });
-    manager.scene = new three.Scene();
-    manager.three = three;
-    const entries = new Map(
-      Array.from({ length: 12 }, (_, index) => [
-        index,
-        {
-          source: { modelKey: 'source-dungeon-torch', gridX: index, gridY: 2 },
-          position: { x: index + 0.5, y: 0, z: 2.5 },
-          scale: { x: 1, y: 1, z: 1 },
-        },
-      ])
-    );
-    const pool = {
-      _revision: 0,
-      _metadata: new Map([['source-dungeon-torch', entries]]),
-      applyLightingProfile: jest.fn(),
-    };
-    manager.registerPlaceablePool(pool);
-    manager.setSceneLightingBiome('dungeon');
-    manager.refreshLocalLighting();
-    const lights = () => manager.scene.getObjectByName('UndergroundLocalLights')?.children || [];
-    expect(lights()).toHaveLength(8);
-    expect(lights().every((light) => light.isPointLight && !light.castShadow)).toBe(true);
-    const priorPositions = lights().map((light) => light.position.x);
-    entries.clear();
-    entries.set(20, {
-      source: { modelKey: 'source-dungeon-torch', gridX: 15, gridY: 2 },
-      position: { x: 15.5, y: 1, z: 2.5 },
-      scale: { x: 1, y: 1, z: 1 },
-    });
+  test.each(['source-dungeon-torch', 'hearthfold-dungeon-torch'])(
+    '%s local lights follow placements and disappear on an outdoor map',
+    (modelKey) => {
+      const manager = new ThreeSceneManager({ cols: 20, rows: 20, spatial: { tileWorldSize: 1 } });
+      manager.scene = new three.Scene();
+      manager.three = three;
+      const entries = new Map(
+        Array.from({ length: 12 }, (_, index) => [
+          index,
+          {
+            source: { modelKey, gridX: index, gridY: 2 },
+            position: { x: index + 0.5, y: 0, z: 2.5 },
+            scale: { x: 1, y: 1, z: 1 },
+          },
+        ])
+      );
+      const pool = {
+        _revision: 0,
+        _metadata: new Map([[modelKey, entries]]),
+        applyLightingProfile: jest.fn(),
+      };
+      manager.registerPlaceablePool(pool);
+      manager.setSceneLightingBiome('dungeon');
+      manager.refreshLocalLighting();
+      const lights = () => manager.scene.getObjectByName('UndergroundLocalLights')?.children || [];
+      expect(lights()).toHaveLength(8);
+      expect(lights().every((light) => light.isPointLight && !light.castShadow)).toBe(true);
+      expect(
+        lights().every((light) => light.userData.kind === 'torch' && light.intensity === 3)
+      ).toBe(true);
+      const priorPositions = lights().map((light) => light.position.x);
+      entries.clear();
+      entries.set(20, {
+        source: { modelKey, gridX: 15, gridY: 2 },
+        position: { x: 15.5, y: 1, z: 2.5 },
+        scale: { x: 1, y: 1, z: 1 },
+      });
 
-    pool._revision++;
-    manager.refreshLocalLighting();
-    expect(lights()).toHaveLength(1);
-    expect(lights()[0].position.x).toBe(15.5);
-    expect(lights()[0].position.y).toBeGreaterThan(1);
-    expect(priorPositions).not.toContain(15.5);
-    manager.setSceneLightingBiome('grassland');
-    expect(lights()).toHaveLength(0);
-  });
+      pool._revision++;
+      manager.refreshLocalLighting();
+      expect(lights()).toHaveLength(1);
+      expect(lights()[0].position.x).toBe(15.5);
+      expect(lights()[0].position.y).toBeGreaterThan(1);
+      expect(priorPositions).not.toContain(15.5);
+      manager.setSceneLightingBiome('grassland');
+      expect(lights()).toHaveLength(0);
+    }
+  );
 
   test('tinted crystal formations emit local light without making ordinary cavern rocks glow', () => {
     const manager = new ThreeSceneManager({ spatial: { tileWorldSize: 1 } });
@@ -248,6 +254,40 @@ describe('ThreeSceneManager sun controls', () => {
     expect(manager.scene.getObjectByName('UndergroundLocalLights').children).toHaveLength(8);
     entries.clear();
     torches.clear();
+    pool._revision++;
+    manager.refreshLocalLighting();
+    expect(manager.scene.getObjectByName('UndergroundLocalLights').children).toHaveLength(0);
+    manager.disposeLocalLighting();
+  });
+
+  test('structural Hearthfold caves retain directional lighting without decorative rocks', () => {
+    const manager = new ThreeSceneManager({ spatial: { tileWorldSize: 1 } });
+    manager.scene = new three.Scene();
+    manager.three = three;
+    const entries = new Map([
+      [
+        0,
+        {
+          source: { modelKey: 'hearthfold-cave-wall-a-full' },
+          position: { x: 2, y: -2, z: 2 },
+          scale: { x: 1, y: 1, z: 1 },
+        },
+      ],
+    ]);
+    const pool = {
+      _revision: 0,
+      _metadata: new Map([['wall', entries]]),
+      applyLightingProfile: jest.fn(),
+    };
+    manager.registerPlaceablePool(pool);
+    manager.setSceneLightingBiome('cavern');
+    manager.refreshLocalLighting();
+    expect(
+      manager.scene
+        .getObjectByName('UndergroundLocalLights')
+        .children.some((light) => light.isDirectionalLight)
+    ).toBe(true);
+    entries.clear();
     pool._revision++;
     manager.refreshLocalLighting();
     expect(manager.scene.getObjectByName('UndergroundLocalLights').children).toHaveLength(0);

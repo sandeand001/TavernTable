@@ -328,7 +328,7 @@ test('restore updates automatic zombie names but preserves custom and saved char
   Object.defineProperty(gm, 'placedTokens', { get: () => gm.tokenManager.placedTokens });
   gm.resizeGrid = jest.fn();
   gm.notifyTerrainHeightsChanged = jest.fn();
-  gm.placeableMeshPool = { restorePlacements: jest.fn(async () => {}) };
+  gm.placeableMeshPool = { clearAll: jest.fn(), restorePlacements: jest.fn(async () => {}) };
   gm.ensureInstancing = () => gm.placeableMeshPool;
   gm.threeSceneManager.restoreView = jest.fn();
   gm.stateCoordinator = { setViewMode: jest.fn() };
@@ -367,7 +367,7 @@ test('restoration uses the actual token lifecycle API and restores an empty save
   Object.defineProperty(gm, 'placedTokens', { get: () => gm.tokenManager.placedTokens });
   gm.resizeGrid = jest.fn();
   gm.notifyTerrainHeightsChanged = jest.fn();
-  gm.placeableMeshPool = { restorePlacements: jest.fn(async () => {}) };
+  gm.placeableMeshPool = { clearAll: jest.fn(), restorePlacements: jest.fn(async () => {}) };
   gm.ensureInstancing = () => gm.placeableMeshPool;
   gm.threeSceneManager.restoreView = jest.fn();
   gm.stateCoordinator = { setViewMode: jest.fn() };

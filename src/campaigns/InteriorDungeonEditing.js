@@ -17,7 +17,7 @@ import { sameJsonMultiset, sameJsonValue } from '../utils/JsonValue.js';
 import { hash32 } from '../utils/SeededRNG.js';
 import {
   oppositeCavernSide,
-  SHAPED_CAVERN_RECIPE_VERSION,
+  PLANNED_CAVERN_HEIGHTFIELD_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { portalPassageEntries } from './CampaignLogicalPassages.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
@@ -92,6 +92,14 @@ export function prepareDungeonInteriorEdit(
   validateInteriorLayout(nextPlan);
   const layout = input.interiorLayouts?.find(({ id }) => id === layoutId);
   if (!layout) throw new Error('The saved interior layout is no longer available');
+  if (
+    layout.connections.some(({ passageId }) =>
+      input.logicalPassages.some((passage) => passage.id === passageId && passage.version === 5)
+    )
+  )
+    throw new Error(
+      'Editing an interior linked to a separate building doorway is not supported yet'
+    );
   nextPlan = preserveLegacyInteriorBiomes(nextPlan, layout, input.maps);
   const defaultBiome =
     layout.defaultBiome ?? input.maps.find(({ id }) => id === layout.areas[0].mapId).terrain.biome;
@@ -227,7 +235,7 @@ export function prepareDungeonInteriorEdit(
             return (
               area?.shape &&
               CAVERN_BIOME_KEYS.includes(interiorAreaBiome(nextPlan, area, defaultBiome)) &&
-              map.terrain.cavern?.version < SHAPED_CAVERN_RECIPE_VERSION
+              map.terrain.cavern?.version < PLANNED_CAVERN_HEIGHTFIELD_VERSION
             );
           })
           .map(({ areaId }) => areaId)
@@ -342,7 +350,7 @@ export function prepareDungeonInteriorEdit(
     const generated = createInteriorAreaTerrain(nextPlan, area.id, {
       ...terrainOptions(template, areaSeed, layout.connectorFixtureVersion ?? 0, areaBiome),
       ...(area.shape && CAVERN_BIOME_KEYS.includes(areaBiome)
-        ? { recipeVersion: SHAPED_CAVERN_RECIPE_VERSION }
+        ? { recipeVersion: PLANNED_CAVERN_HEIGHTFIELD_VERSION }
         : {}),
     });
     scene.locations.push({ id: locationId, name });
@@ -353,7 +361,14 @@ export function prepareDungeonInteriorEdit(
       originFeet: { x: area.xFeet, y: floor.elevationFeet, z: area.zFeet },
       quarterTurns: 0,
       base: 'ground',
-      grid: { cols, rows, tileWorldSize: template.grid.tileWorldSize, plannedInterior: true },
+      grid: {
+        cols,
+        rows,
+        tileWorldSize: template.grid.tileWorldSize,
+        plannedInterior: true,
+        ...(generated.interiorMask ? { interiorMask: generated.interiorMask } : {}),
+        ...(generated.interiorMask ? { exteriorWalls: true } : {}),
+      },
       terrain: {
         heights: generated.heights,
         biome: areaBiome,
@@ -421,6 +436,8 @@ export function prepareDungeonInteriorEdit(
                 const sourceMap = scene.maps.find(({ id }) => id === areaMaps.get(internal.areaId));
                 const grid = { ...sourceMap.grid, ...gridSize };
                 delete grid.plannedInterior;
+                delete grid.interiorMask;
+                delete grid.exteriorWalls;
                 destination = addBlankLocationMap(scene, sourceMap, 'Outside area', {
                   grid,
                   originFeet: { x: 0, y: sourceMap.originFeet.y, z: 0 },
@@ -459,6 +476,8 @@ export function prepareDungeonInteriorEdit(
             rows: Math.max(5, map.grid.rows, ['east', 'west'].includes(side) ? required : 5),
           };
           delete grid.plannedInterior;
+          delete grid.interiorMask;
+          delete grid.exteriorWalls;
           destination = addBlankLocationMap(scene, map, 'Outside area', {
             grid,
             originFeet: { x: 0, y: map.originFeet.y, z: 0 },
@@ -506,8 +525,17 @@ export function prepareDungeonInteriorEdit(
     }
     const generated = createInteriorAreaTerrain(nextPlan, areaId, {
       ...terrainOptions(map, undefined, layout.connectorFixtureVersion ?? 0, areaBiome),
-      ...(upgradedCaverns.has(areaId) ? { recipeVersion: SHAPED_CAVERN_RECIPE_VERSION } : {}),
+      ...(area.shape && CAVERN_BIOME_KEYS.includes(areaBiome)
+        ? { recipeVersion: PLANNED_CAVERN_HEIGHTFIELD_VERSION }
+        : {}),
     });
+    if (generated.interiorMask) {
+      map.grid.interiorMask = generated.interiorMask;
+      map.grid.exteriorWalls = true;
+    } else {
+      delete map.grid.interiorMask;
+      delete map.grid.exteriorWalls;
+    }
     map.terrain.biome = areaBiome;
     map.terrain.heights = generated.heights;
     map.terrain.geometry = generated.geometry;

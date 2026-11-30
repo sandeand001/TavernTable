@@ -121,6 +121,26 @@ export function sceneActorPlacement(scene, actor) {
   };
 }
 
+export function receiptVisualPresentation(commandId, receipt, scene) {
+  const visual =
+    receipt.kind === 'emote'
+      ? { actionId: receipt.actionId, animationKey: receipt.animationKey }
+      : receipt.kind === 'action.use'
+        ? receipt.visual
+        : null;
+  if (!visual) return null;
+  const actor = scene.creatures.find(({ id }) => id === receipt.tokenId);
+  if (!actor) throw new Error('The visual presentation has no committed creature');
+  return {
+    commandId,
+    tokenId: receipt.tokenId,
+    kind: 'emote',
+    ...visual,
+    ...(receipt.from ? { from: receipt.from } : {}),
+    placement: sceneActorPlacement(scene, actor),
+  };
+}
+
 export function coalesceMovementPresentations(presentations) {
   const unique = new Map(
     presentations.map((entry) => [
@@ -619,7 +639,10 @@ function flightGround(adapter, token, world) {
   if (gm.campaignWorld) {
     const support = gm.campaignWorld.findSupportBelow(
       gm.campaignWorld.toCampaignPosition(token.mapId, world),
-      { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
+      {
+        mapId: gm.campaignMapId,
+        geometry: gm.terrainEngine.geometry,
+      }
     );
     return support ? gm.campaignWorld.toMapPosition(token.mapId, support.positionFeet).y : null;
   }
@@ -652,6 +675,7 @@ function getStablePlacement(token) {
           {
             mapId: gm.campaignMapId,
             geometry: gm.terrainEngine.geometry,
+            creatureSize: token.creatureSize || 'medium',
           }
         )
       )
@@ -693,7 +717,11 @@ function getStablePlacement(token) {
         token.mapId,
         saved.placement.pose.world,
         saved.placement.pose.openingId,
-        { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
+        {
+          mapId: gm.campaignMapId,
+          geometry: gm.terrainEngine.geometry,
+          creatureSize: token.creatureSize || 'medium',
+        }
       )
     )
       throw new SceneNotReadyError('Waiting for a valid physical opening hold');
@@ -788,6 +816,7 @@ function assertSurfaceGrip(adapter, token, placement) {
       world.listLocationMaps(token.mapId).map(({ id }) => world.getMap(id)),
       {
         mapId: token.mapId,
+        creatureSize: token.creatureSize || 'medium',
         pose: placement.pose,
       },
       (id) => (id === gm.campaignMapId ? gm.terrainEngine.geometry : world.getMapGeometry(id))
@@ -862,6 +891,7 @@ async function restoreStablePlacement(token, placement) {
       !gm.campaignWorld?.isOpeningHoldValid(token.mapId, world, placement.pose.openingId, {
         mapId: gm.campaignMapId,
         geometry: gm.terrainEngine.geometry,
+        creatureSize: token.creatureSize || 'medium',
       })
     )
       throw new Error('The saved opening hold has no physical attachment');

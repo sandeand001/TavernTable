@@ -12,6 +12,7 @@ import {
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
 import { configureConstructionMaterial } from '../../scene/terrain/ConstructionMaterials.js';
 import { PlaceableMeshPool } from '../../scene/terrain/PlaceableMeshPool.js';
+import { physicalTerrainSightObstacles } from '../../campaigns/CreatureVisibility.js';
 
 export default class PublicPlayerRuntime {
   constructor({ gameManager }) {
@@ -141,7 +142,7 @@ export default class PublicPlayerRuntime {
       },
     };
     gm.playerVisibleMapIds = new Set(this.location.listMaps().map(({ id }) => id));
-    gm.playerSightObstacles = this.location.getObstacles({ mapId });
+    gm.playerSightObstacles = physicalTerrainSightObstacles(this.location, mapId);
     if (changingMap) {
       gm.token3DAdapter.disposeMapProjectionTerrain();
       gm.token3DAdapter.disposeTacticalTokens();
@@ -231,12 +232,15 @@ export default class PublicPlayerRuntime {
           movementSettings: { ...actor.movement },
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
+          publicWeaponVisual: actor.weaponVisual ?? null,
           publicSizeMultiplier: actor.sizeMultiplier ?? 1,
+          creatureSize: actor.creatureSize || 'medium',
           owned: actor.owned,
         });
         if (actor.owned && actor.characterId)
           linkTokenCharacter(token, gm.characterServices.library, actor.characterId);
         else unlinkTokenCharacter(token, actor.movement);
+        await adapter.refreshTokenWeapon?.(token);
         continue;
       }
       if (moving) gm.token3DAdapter.cancelApprovedMovement(token);
@@ -253,7 +257,9 @@ export default class PublicPlayerRuntime {
         movementSettings: { ...actor.movement },
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
+        publicWeaponVisual: actor.weaponVisual ?? null,
         publicSizeMultiplier: actor.sizeMultiplier ?? 1,
+        creatureSize: actor.creatureSize || 'medium',
         owned: actor.owned,
       });
       if (actor.owned && actor.characterId)
@@ -266,6 +272,7 @@ export default class PublicPlayerRuntime {
         pose: presented.pose,
       };
       await gm.token3DAdapter.onTokenAdded(token, placement);
+      await gm.token3DAdapter.refreshTokenWeapon?.(token);
       if (!current()) {
         if (!this.visibleIds.has(token.id)) {
           if (gm.placedTokens.includes(token)) gm.tokenManager.removeToken(token);
@@ -347,7 +354,7 @@ export default class PublicPlayerRuntime {
     gm.campaignView = { mapId: map.id, focusTokenId: null };
     gm.publicPlayerPresentation = this;
     gm.playerVisibleMapIds = new Set(this.location.listMaps().map(({ id }) => id));
-    gm.playerSightObstacles = this.location.getObstacles({ mapId: map.id });
+    gm.playerSightObstacles = physicalTerrainSightObstacles(this.location, map.id);
     if (changingMap) {
       gm.token3DAdapter.disposeMapProjectionTerrain();
       gm.token3DAdapter.disposeTacticalTokens();
@@ -513,6 +520,7 @@ export default class PublicPlayerRuntime {
         actor.poseKind,
         actor.prone,
         actor.hold,
+        actor.weaponVisual,
       ]);
       let entry = this.logicalActors.get(key);
       if (!entry) {
@@ -531,6 +539,7 @@ export default class PublicPlayerRuntime {
           movementSettings: { mode: 'walk', type: 'default' },
           conditions: actor.prone ? ['prone'] : [],
           publicSizeMultiplier: actor.sizeMultiplier,
+          publicWeaponVisual: actor.weaponVisual ?? null,
           presentationOnly: true,
         };
         entry = { token, signature: null };
@@ -550,7 +559,9 @@ export default class PublicPlayerRuntime {
         name: actor.name,
         gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
         gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
+        publicWeaponVisual: actor.weaponVisual ?? null,
       });
+      await adapter.refreshTokenWeapon?.(entry.token);
       await adapter.updatePresentationToken(entry.token, {
         world: actor.world,
         facingAngle: actor.facingAngle,

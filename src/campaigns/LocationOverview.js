@@ -91,9 +91,15 @@ function placeBeside(source, target, sourceEnd, targetEnd, placed) {
   throw new Error('The location overview could not arrange its connected areas');
 }
 
-export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
+export function buildLocationOverview(
+  scene,
+  locationId = DEFAULT_LOCATION_ID,
+  { aspectRatio = 1 } = {}
+) {
   if (!scene || !Array.isArray(scene.maps) || !scene.maps.length)
     throw new Error('A location overview requires campaign maps');
+  if (!Number.isFinite(aspectRatio) || aspectRatio <= 0)
+    throw new Error('A location overview requires a valid viewport aspect ratio');
   const byId = new Map(scene.maps.map((map) => [map.id, map]));
   const includedLocations = new Set([locationId]);
   if (![...byId.values()].some((map) => mapLocationId(map) === locationId))
@@ -193,9 +199,7 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
   const usePlan =
     !!layout && nodes.some((node) => positions.has(node.id) && positions.get(node.id));
   const levels = [...new Set(nodes.map((node) => node.level))].sort((a, b) => b - a);
-  const levelLayouts = [];
-  let yOffset = OUTER_MARGIN;
-  let totalWidth = 0;
+  const levelGroups = [];
   for (const level of levels) {
     const members = nodes.filter((node) => node.level === level);
     const planned = usePlan ? members.filter((node) => positions.get(node.id)) : [];
@@ -242,14 +246,56 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
     const minY = Math.min(...members.map((node) => node.y));
     const maxX = Math.max(...members.map((node) => node.x + node.width));
     const maxY = Math.max(...members.map((node) => node.y + node.height));
-    for (const node of members) {
-      node.x += OUTER_MARGIN - minX;
-      node.y += yOffset + LEVEL_HEADING - minY;
-    }
-    levelLayouts.push({ level, y: yOffset });
-    yOffset += LEVEL_HEADING + maxY - minY + GAP;
-    totalWidth = Math.max(totalWidth, maxX - minX);
+    levelGroups.push({
+      level,
+      members,
+      minX,
+      minY,
+      width: Math.max(100, maxX - minX),
+      height: LEVEL_HEADING + maxY - minY,
+    });
   }
+  let best = null;
+  for (let columns = 1; columns <= levelGroups.length; columns++) {
+    const columnWidths = Array(columns).fill(0);
+    const rowHeights = Array(Math.ceil(levelGroups.length / columns)).fill(0);
+    for (const [index, group] of levelGroups.entries()) {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      columnWidths[column] = Math.max(columnWidths[column], group.width);
+      rowHeights[row] = Math.max(rowHeights[row], group.height);
+    }
+    const width =
+      OUTER_MARGIN * 2 + columnWidths.reduce((sum, value) => sum + value, 0) + GAP * (columns - 1);
+    const height =
+      OUTER_MARGIN * 2 +
+      rowHeights.reduce((sum, value) => sum + value, 0) +
+      GAP * (rowHeights.length - 1);
+    const score = Math.min(aspectRatio / width, 1 / height);
+    if (!best || score > best.score)
+      best = { columns, columnWidths, rowHeights, width, height, score };
+  }
+  const columnOffsets = [];
+  const rowOffsets = [];
+  let offset = OUTER_MARGIN;
+  for (const width of best.columnWidths) {
+    columnOffsets.push(offset);
+    offset += width + GAP;
+  }
+  offset = OUTER_MARGIN;
+  for (const height of best.rowHeights) {
+    rowOffsets.push(offset);
+    offset += height + GAP;
+  }
+  const levelLayouts = levelGroups.map((group, index) => {
+    const x = columnOffsets[index % best.columns];
+    const y = rowOffsets[Math.floor(index / best.columns)];
+    for (const node of group.members) {
+      node.x += x - group.minX;
+      node.y += y + LEVEL_HEADING - group.minY;
+    }
+    return { level: group.level, x, y };
+  });
   const edges = connections.map((connection) => ({
     ...connection,
     points: connection.ends.map((end) =>
@@ -260,7 +306,7 @@ export function buildLocationOverview(scene, locationId = DEFAULT_LOCATION_ID) {
     nodes,
     edges,
     levels: levelLayouts,
-    width: totalWidth + OUTER_MARGIN * 2,
-    height: yOffset + OUTER_MARGIN,
+    width: best.width,
+    height: best.height,
   };
 }

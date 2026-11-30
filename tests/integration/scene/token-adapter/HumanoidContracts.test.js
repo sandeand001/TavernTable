@@ -15,7 +15,12 @@ import { createCreature } from '../../../../src/entities/creatures/CreatureFacto
 import { getCreatureTypeLabel } from '../../../../src/entities/creatures/creatureHelpers.js';
 import { setTokenMovementSettings } from '../../../../src/entities/creatures/TokenMovement.js';
 import { applyTokenCommand } from '../../../../src/core/game-manager/internals/tokenCommands.js';
-import { cloneHumanoidRig } from '../../../../src/scene/token-adapter/HumanoidRig.js';
+import {
+  HUMANOID_HIPS,
+  cloneHumanoidRig,
+  normalizeQuaterniusRig,
+} from '../../../../src/scene/token-adapter/HumanoidRig.js';
+import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
@@ -23,6 +28,7 @@ import {
   humanoidBounds,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
   wallSurface,
 } from '../../../helpers/humanoid-fixture.js';
 
@@ -176,6 +182,41 @@ test('a failed eager animation reports the error and a later character load can 
   }
 });
 
+(process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip)(
+  'revoking protected character access during preparation prevents placement',
+  async () => {
+    const f = await fixture({ type: 'quaternius-elf-female', animationKeys: ['idle'] });
+    const cache = f.gm.modelAssetCache;
+    const load = cache.loadProtectedGltf.bind(cache);
+    let allowed = true;
+    let version = 1;
+    let started;
+    let release;
+    const loading = new Promise((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    cache.hasProtectedAssetKeyProvider = () => allowed;
+    Object.defineProperty(cache, 'protectedAccessVersion', { get: () => version });
+    cache.loadProtectedGltf = async (...args) => {
+      const gltf = await load(...args);
+      started();
+      await gate;
+      return gltf;
+    };
+    f.adapter._modelCache = new Map();
+    const pending = f.adapter.prepareTokenAppearance('quaternius-elf-female');
+    await loading;
+    allowed = false;
+    version++;
+    release();
+    await expect(pending).rejects.toThrow(/access changed/i);
+  },
+  120000
+);
+
 test('the actual mannequin body is precisely selectable after model setup', async () => {
   const f = await fixture({ type: 'mannequin', height: 0 });
   f.mesh.updateMatrixWorld(true);
@@ -216,7 +257,38 @@ test('unsupported and independent same-named rigs fail explicitly', () => {
   expect(() => cloneHumanoidRig(root, three)).toThrow(/Ambiguous humanoid bone/);
 });
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => [id]))('%s actual-FBX contract', (type) => {
+test('a Quaternius skeleton maps to the shared humanoid contract and uses its pelvis for motion', () => {
+  const container = new three.Group();
+  const bone = (name, parent) => {
+    const node = new three.Bone();
+    node.name = name;
+    parent.add(node);
+    return node;
+  };
+  const root = bone('root', container);
+  const pelvis = bone('pelvis', root);
+  const spine = bone('spine_03', bone('spine_02', bone('spine_01', pelvis)));
+  bone('Head', bone('neck_01', spine));
+  for (const side of ['l', 'r']) {
+    bone(
+      `hand_${side}`,
+      bone(`lowerarm_${side}`, bone(`upperarm_${side}`, bone(`clavicle_${side}`, spine)))
+    );
+    bone(`ball_${side}`, bone(`foot_${side}`, bone(`calf_${side}`, bone(`thigh_${side}`, pelvis))));
+  }
+  normalizeQuaterniusRig(container);
+  expect(cloneHumanoidRig(container, three).skeleton.getBoneByName(HUMANOID_HIPS)).toBeTruthy();
+  container.userData.__ttMotionRootName = HUMANOID_HIPS;
+  const token = { id: 'mapped-root' };
+  const adapter = new Token3DAdapter({});
+  adapter._registerRootBones(token, container);
+  expect(adapter._rootBones.get(token)[0].bone).toBe(pelvis);
+  const duplicate = bone('pelvis', container);
+  expect(() => normalizeQuaterniusRig(container)).toThrow(/Ambiguous humanoid bone/);
+  expect(duplicate.name).toBe('pelvis');
+});
+
+describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (type) => {
   test('has grounded feet, a one-square footprint and the complete shared locomotion family', async () => {
     const f = await fixture({ type });
     const bounds = humanoidBounds(f);

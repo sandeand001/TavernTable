@@ -21,6 +21,7 @@ import {
 } from '../../src/campaigns/CampaignLocations.js';
 import { prepareDungeonInteriorScene } from '../../src/campaigns/InteriorDungeonAssembly.js';
 import { prepareDungeonInteriorEdit } from '../../src/campaigns/InteriorDungeonEditing.js';
+import { createShapedInteriorAreaWalls } from '../../src/campaigns/InteriorDungeonWalls.js';
 import { createInteriorAreaTerrain } from '../../src/campaigns/InteriorAreaTerrain.js';
 import { interiorStairLayout } from '../../src/campaigns/InteriorStairGeometry.js';
 import {
@@ -2018,6 +2019,29 @@ test.each([
     hit: true,
   },
   {
+    label: 'a rotated connected-room destination beyond a closed doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: false,
+    remoteOrigin: true,
+    rotated: true,
+    accepted: false,
+  },
+  {
+    label: 'a rotated connected-room destination hidden by total cover',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    blocked: true,
+    remoteOrigin: true,
+    rotated: true,
+    accepted: false,
+  },
+  {
     label: 'a destination beyond a closed doorway',
     ruleset: '2014',
     spellEntry: 'spell:fireball',
@@ -2132,6 +2156,32 @@ test.each([
         doorId = prepared.connections[0].passageId;
         if (rotated) {
           delete prepared.scene.interiorLayouts;
+          // Detached rotated rooms use local walls, not axis-aligned planned exterior walls.
+          const localWallPlan = {
+            ...plan,
+            areas: plan.areas.map((area) => ({
+              ...area,
+              shape: {
+                parts: [
+                  {
+                    kind: 'rectangle',
+                    xFeet: 0,
+                    zFeet: 0,
+                    widthFeet: area.widthFeet,
+                    depthFeet: area.depthFeet,
+                  },
+                ],
+              },
+            })),
+          };
+          for (const { areaId, mapId } of prepared.areas) {
+            const map = prepared.scene.maps.find(({ id }) => id === mapId);
+            map.terrain.geometry = createShapedInteriorAreaWalls(localWallPlan, areaId, {
+              biomeKey: 'dungeon',
+            });
+            delete map.grid.exteriorWalls;
+            delete map.grid.interiorMask;
+          }
           Object.assign(
             prepared.scene.maps.find(({ id }) => id === 'map-main'),
             {
@@ -2217,7 +2267,9 @@ test.each([
         },
       ]);
       if (!accepted) {
-        expect(cast.status).not.toBe(200);
+        expect(cast.status).toBe(400);
+        if (rotated)
+          expect(cast.body.error).toBe('Choose a visible connected-room floor destination');
         const after = await state();
         expect(after.body.result.sceneRevision).toBe(snapshot.body.result.sceneRevision);
         const wire = JSON.stringify({ cast: cast.body, state: after.body });
@@ -5862,6 +5914,7 @@ test('a prone owned attacker uses canonical disadvantage with two physical dice 
     if (!used.body.result.receipt.rerollRequired) break;
   }
   expect(used.body.result.receipt.roll.mode).toBe('disadvantage');
+  expect(used.body.result.receipt.visual).toBeUndefined();
   expect(used.body.result.receipt.roll.physics).toHaveLength(2);
   expect(used.body.result.receipt.roll.values).toEqual(
     used.body.result.receipt.roll.physics.map((entry) => entry.value)
@@ -5914,8 +5967,14 @@ test('Scorching Ray resolves every allocated physical attack before one canonica
       },
     ]);
     expect(used.status).toBe(200);
+    if (used.body.result.receipt.rerollRequired)
+      expect(used.body.result.receipt.visual).toBeUndefined();
     if (!used.body.result.receipt.rerollRequired) break;
   }
+  expect(used.body.result.receipt.visual).toEqual({
+    actionId: 'action-cast-quick',
+    animationKey: 'actionCastQuick',
+  });
   const rolls = used.body.result.receipt.rolls;
   expect(rolls).toHaveLength(3);
   for (const roll of rolls) {

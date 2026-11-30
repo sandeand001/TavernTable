@@ -120,6 +120,13 @@ export function prepareDungeonInteriorScene(
       feetPerLevel: (source.terrain.worldElevationUnit * 5) / source.grid.tileWorldSize,
       connectorFixtureVersion: CONNECTOR_FIXTURE_VERSION,
     });
+    const grid = { ...source.grid, cols, rows, plannedInterior: true };
+    delete grid.interiorMask;
+    delete grid.exteriorWalls;
+    if (generated.interiorMask) {
+      grid.interiorMask = generated.interiorMask;
+      grid.exteriorWalls = true;
+    }
     const map = {
       ...copy(source),
       id,
@@ -128,7 +135,7 @@ export function prepareDungeonInteriorScene(
       originFeet: { x: area.xFeet, y: floor.elevationFeet, z: area.zFeet },
       quarterTurns: 0,
       base: 'ground',
-      grid: { ...source.grid, cols, rows, plannedInterior: true },
+      grid,
       terrain: {
         ...copy(source.terrain),
         heights: generated.heights,
@@ -176,6 +183,8 @@ export function prepareDungeonInteriorScene(
           if (outside) {
             const grid = { ...source.grid, ...gridSize };
             delete grid.plannedInterior;
+            delete grid.interiorMask;
+            delete grid.exteriorWalls;
             const internal = connection.ends.find((end) => end.areaId);
             const floor = floors.get(
               plan.areas.find((area) => area.id === internal.areaId).floorId
@@ -217,6 +226,8 @@ export function prepareDungeonInteriorScene(
       const rows = Math.max(5, source.grid.rows, ['east', 'west'].includes(side) ? required : 5);
       const grid = { ...source.grid, cols, rows };
       delete grid.plannedInterior;
+      delete grid.interiorMask;
+      delete grid.exteriorWalls;
       const area = plan.areas.find(({ id: areaId }) => areaId === connection.ends[0].areaId);
       const floor = floors.get(area.floorId);
       const outsideId = addBlankLocationMap(

@@ -16,6 +16,7 @@ import {
   placementPose,
 } from '../campaigns/SavedCharacterPlacement.js';
 import { queueCampaignOperation } from '../campaigns/SceneWorld.js';
+import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 
 // ── InputCoordinator Class ───────────────────────────────
 export class InputCoordinator {
@@ -77,6 +78,7 @@ export class InputCoordinator {
       }
 
       let targetCoords = null;
+      let ground = null;
       const canUse3D =
         typeof gm.is3DModeActive === 'function' &&
         gm.is3DModeActive() &&
@@ -84,17 +86,13 @@ export class InputCoordinator {
         typeof gm.pickingService.pickGround === 'function';
 
       if (canUse3D) {
-        try {
-          const ground = await gm.pickingService.pickGround(clientX, clientY);
-          if (ground?.grid) {
-            const gx = Math.round(ground.grid.gx);
-            const gy = Math.round(ground.grid.gy);
-            if (Number.isFinite(gx) && Number.isFinite(gy)) {
-              targetCoords = { gridX: gx, gridY: gy };
-            }
+        ground = await gm.pickingService.pickGround(clientX, clientY);
+        if (ground?.grid) {
+          const gx = Math.round(ground.grid.gx);
+          const gy = Math.round(ground.grid.gy);
+          if (Number.isFinite(gx) && Number.isFinite(gy)) {
+            targetCoords = { gridX: gx, gridY: gy };
           }
-        } catch (_) {
-          /* fallback to 2D */
         }
       }
 
@@ -106,7 +104,29 @@ export class InputCoordinator {
         return false;
       }
 
-      return this._placeDraggedToken(tokenType, targetCoords.gridX, targetCoords.gridY);
+      const definition = getCharacterDefinition(tokenType);
+      if (definition?.model.protectedKeyId) {
+        if (!gm.token3DAdapter?.prepareTokenAppearance)
+          throw new Error('Protected character model loading is unavailable');
+        await gm.token3DAdapter.prepareTokenAppearance(definition.id);
+      }
+      let placement = null;
+      if (
+        canUse3D &&
+        tokenType !== 'remove' &&
+        (gm.campaignWorld || gm.terrainEngine?.geometry?.hasVolumes)
+      ) {
+        if (!ground?.surface && !Number.isFinite(ground?.world?.y))
+          throw new Error('Choose a supported floor inside the current area');
+        const existing = this.findExistingTokenAt(targetCoords.gridX, targetCoords.gridY);
+        placement = this._resolveTokenFloor(
+          targetCoords.gridX,
+          targetCoords.gridY,
+          ground.surface || { kind: 'floor', point: ground.world, mapId: gm.campaignMapId },
+          existing?.id ?? null
+        );
+      }
+      return this._placeDraggedToken(tokenType, targetCoords.gridX, targetCoords.gridY, placement);
     } catch (error) {
       GameErrors.input(error, {
         stage: 'handleTokenDrop',
@@ -294,9 +314,11 @@ export class InputCoordinator {
    * @param {number} gridX - Grid X coordinate
    * @param {number} gridY - Grid Y coordinate
    */
-  handleTokenInteraction(gridX, gridY) {
+  handleTokenInteraction(gridX, gridY, surface = null) {
     const gm = this.gameManager;
     const mapId = gm.campaignMapId;
+    const selectedType = gm.selectedTokenType;
+    const definition = getCharacterDefinition(selectedType);
     const failure = (error) =>
       GameErrors.input(error, {
         stage: 'queuedTokenInteraction',
@@ -306,7 +328,16 @@ export class InputCoordinator {
       const result = queueCampaignOperation(gm, 'pointer', () => {
         if (gm.campaignMapId !== mapId)
           throw new Error('The map changed before the queued token edit could run');
-        return this._handleTokenInteractionNow(gridX, gridY);
+        if (definition?.model.protectedKeyId) {
+          if (!gm.token3DAdapter?.prepareTokenAppearance)
+            throw new Error('Protected character model loading is unavailable');
+          return gm.token3DAdapter.prepareTokenAppearance(definition.id).then(() => {
+            if (gm.campaignMapId !== mapId || gm.selectedTokenType !== selectedType)
+              throw new Error('The map or selected appearance changed before placement');
+            return this._handleTokenInteractionNow(gridX, gridY, surface);
+          });
+        }
+        return this._handleTokenInteractionNow(gridX, gridY, surface);
       });
       return typeof result?.then === 'function' ? result.catch(failure) : result;
     } catch (error) {
@@ -314,7 +345,7 @@ export class InputCoordinator {
     }
   }
 
-  _handleTokenInteractionNow(gridX, gridY) {
+  _handleTokenInteractionNow(gridX, gridY, surface = null) {
     try {
       this._assertTokenInputIdle();
       if (this.gameManager.tokenManager?.selectedSavedCharacterId)
@@ -337,12 +368,9 @@ export class InputCoordinator {
 
       const existingToken = this.findExistingTokenAt(gridX, gridY);
 
-      if (existingToken) {
-        this.removeToken(existingToken);
-      }
-
       // If remove mode is selected, only remove tokens
       if (this.gameManager.selectedTokenType === 'remove') {
+        if (existingToken) this.removeToken(existingToken);
         return;
       }
 
@@ -352,7 +380,9 @@ export class InputCoordinator {
         throw new Error(`Invalid creature type: ${creatureValidation.errors.join(', ')}`);
       }
 
-      this.placeNewToken(gridX, gridY);
+      const placement = this._resolveTokenFloor(gridX, gridY, surface, existingToken?.id ?? null);
+      if (existingToken) this.removeToken(existingToken);
+      this.placeNewToken(gridX, gridY, placement);
     } catch (error) {
       GameErrors.input(error, {
         stage: 'handleTokenInteraction',
@@ -428,7 +458,7 @@ export class InputCoordinator {
    * @param {number} gridX - Grid X coordinate
    * @param {number} gridY - Grid Y coordinate
    */
-  placeNewToken(gridX, gridY) {
+  placeNewToken(gridX, gridY, placement = null) {
     this._assertTokenInputIdle();
     // Defensive: also check here in case placeNewToken is called programmatically.
     const terrain = this.gameManager.terrainEngine;
@@ -442,15 +472,17 @@ export class InputCoordinator {
     }
 
     if (this.gameManager.tokenManager) {
-      this.gameManager.tokenManager.placeNewToken(gridX, gridY, null);
+      const floor = placement ?? this._resolveTokenFloor(gridX, gridY);
+      const placed = this.gameManager.tokenManager.placeNewToken(gridX, gridY, null, floor);
       // Update global array for backward compatibility
       window.placedTokens = this.gameManager.placedTokens;
+      return placed;
     } else {
       logger.debug('Cannot place token: TokenManager not available');
     }
   }
 
-  _placeDraggedToken(tokenType, gridX, gridY) {
+  _placeDraggedToken(tokenType, gridX, gridY, placement = null) {
     this._assertTokenInputIdle();
     const coordValidation = GameValidators.coordinates(gridX, gridY);
     if (!coordValidation.isValid) {
@@ -458,11 +490,8 @@ export class InputCoordinator {
     }
 
     const existingToken = this.findExistingTokenAt(gridX, gridY);
-    if (existingToken) {
-      this.removeToken(existingToken);
-    }
-
     if (tokenType === 'remove') {
+      if (existingToken) this.removeToken(existingToken);
       return true;
     }
 
@@ -477,8 +506,12 @@ export class InputCoordinator {
       return false;
     }
 
+    const floor =
+      placement ?? this._resolveTokenFloor(gridX, gridY, null, existingToken?.id ?? null);
+    if (existingToken) this.removeToken(existingToken);
+    let placed;
     if (typeof tm.placeTokenOfType === 'function') {
-      tm.placeTokenOfType(tokenType, gridX, gridY, null);
+      placed = tm.placeTokenOfType(tokenType, gridX, gridY, null, floor);
     } else {
       const previousType =
         typeof tm.getSelectedTokenType === 'function'
@@ -489,7 +522,7 @@ export class InputCoordinator {
       } else {
         this.gameManager.selectedTokenType = tokenType;
       }
-      this.placeNewToken(gridX, gridY);
+      placed = this.placeNewToken(gridX, gridY, floor);
       if (typeof tm.setSelectedTokenType === 'function') {
         tm.setSelectedTokenType(previousType);
       } else {
@@ -501,7 +534,7 @@ export class InputCoordinator {
       window.placedTokens = this.gameManager.placedTokens;
     }
 
-    return true;
+    return placed !== false;
   }
 
   // ── Coordinate Conversion ───────────────────────────────

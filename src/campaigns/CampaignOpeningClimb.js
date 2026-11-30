@@ -5,6 +5,7 @@ import {
   connectionOpeningAxis,
   connectionApertureBounds,
   connectionGroundEntry,
+  windowCreatureDimensions,
 } from './CampaignConnectionGeometry.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
 import {
@@ -23,6 +24,8 @@ const unavailable = (message) => {
 };
 
 export function isOpeningHoldValid(maps, connections, creature, geometryForMap) {
+  const dimensions = windowCreatureDimensions(creature.creatureSize);
+  const radius = dimensions.width / 2;
   const connection = connections.find((entry) => entry.id === creature.pose?.openingId);
   if (!connection || connection.kind !== 'window' || connection.outsideMapId !== creature.mapId)
     return false;
@@ -46,19 +49,19 @@ export function isOpeningHoldValid(maps, connections, creature, geometryForMap) 
   const outsideEnd = connection.ends.find((end) => end.mapId === creature.mapId);
   const outside = mapFeetToCampaign(outsideMap, outsideEnd.positionFeet);
   const sign = outside[thin] < (bounds.min[thin] + bounds.max[thin]) / 2 ? -1 : 1;
-  const grip = (sign < 0 ? bounds.min[thin] : bounds.max[thin]) + sign * 0.5;
+  const grip = (sign < 0 ? bounds.min[thin] : bounds.max[thin]) + sign * radius;
   const point = localWorldToCampaign(outsideMap, creature.pose.world);
   if (
     Math.abs(point[thin] - grip) > 1e-4 ||
-    point.y > bounds.min.y - 5 + EPSILON ||
-    point[wide] < bounds.min[wide] - 0.5 - EPSILON ||
-    point[wide] > bounds.max[wide] + 0.5 + EPSILON
+    point.y > bounds.min.y - dimensions.height + EPSILON ||
+    point[wide] < bounds.min[wide] - radius - EPSILON ||
+    point[wide] > bounds.max[wide] + radius + EPSILON
   )
     return false;
   const hand = campaignToMapFeet(owner, {
     ...point,
     [thin]: (bounds.min[thin] + bounds.max[thin]) / 2,
-    y: point.y + 5 - EPSILON,
+    y: point.y + dimensions.height - EPSILON,
   });
   if (hand.x < 0 || hand.z < 0 || hand.x >= owner.grid.cols * 5 || hand.z >= owner.grid.rows * 5)
     return false;
@@ -71,14 +74,14 @@ export function isOpeningHoldValid(maps, connections, creature, geometryForMap) 
   const exterior = geometryForMap(outsideMap.id);
   if (exterior) {
     const a = campaignToMapFeet(outsideMap, {
-      x: point.x - 0.5,
+      x: point.x - radius,
       y: point.y + EPSILON,
-      z: point.z - 0.5,
+      z: point.z - radius,
     });
     const b = campaignToMapFeet(outsideMap, {
-      x: point.x + 0.5,
-      y: point.y + 5 - EPSILON,
-      z: point.z + 0.5,
+      x: point.x + radius,
+      y: point.y + dimensions.height - EPSILON,
+      z: point.z + radius,
     });
     const body = {
       min: { x: Math.max(0, Math.min(a.x, b.x)), y: a.y, z: Math.max(0, Math.min(a.z, b.z)) },
@@ -95,6 +98,8 @@ export function isOpeningHoldValid(maps, connections, creature, geometryForMap) 
 }
 
 export function openingFrame(world, connection, options = {}, start = null) {
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const radius = dimensions.width / 2;
   const bounds = connectionFeatureBounds(world, connection, options)[0];
   const thin = connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, bounds);
   const wide = thin === 'x' ? 'z' : 'x';
@@ -102,7 +107,7 @@ export function openingFrame(world, connection, options = {}, start = null) {
   if (!outsideEnd) throw new Error('The window has no exterior attachment');
   const insideEnd = connection.ends.find((end) => end !== outsideEnd);
   const positioned = (end) =>
-    start
+    start && !connection.publicWindowPreview
       ? world.toCampaignPosition(
           end.mapId,
           connectionGroundEntry(
@@ -114,18 +119,53 @@ export function openingFrame(world, connection, options = {}, start = null) {
           )
         )
       : connectionEndpointFeet(world, end);
-  const outside = positioned(outsideEnd);
-  const inside = positioned(insideEnd);
+  let outside = positioned(outsideEnd);
+  const outsideSign = outside[thin] < (bounds.min[thin] + bounds.max[thin]) / 2 ? -1 : 1;
+  const outsideFace = outsideSign < 0 ? bounds.min[thin] : bounds.max[thin];
+  if (
+    start &&
+    options.mapId === connection.outsideMapId &&
+    (start.y > outside.y + EPSILON ||
+      (connection.mappedWindow && Math.abs(start[thin] - outsideFace) <= radius + 0.1 + EPSILON))
+  ) {
+    const support = world.findSupportBelow(start, options);
+    if (
+      support &&
+      Math.abs(support.positionFeet.y - start.y) <= EPSILON &&
+      Math.max(Math.abs(start.x - outside.x), Math.abs(start.z - outside.z)) <= 5 + EPSILON
+    )
+      outside = { ...start };
+  }
+  let inside = connection.mappedWindow
+    ? mapFeetToCampaign(world.getMap(connection.feature.mapId), connection.mappedWindow.facade)
+    : positioned(insideEnd);
+  if (connection.mappedWindow && start && !options.centerMappedWindow)
+    inside = {
+      ...inside,
+      [wide]: Math.max(bounds.min[wide] + radius, Math.min(bounds.max[wide] - radius, start[wide])),
+    };
+  if (
+    connection.mappedWindow &&
+    start &&
+    options.mapId === connection.outsideMapId &&
+    !options.openingHold &&
+    !options.surfaceGrip &&
+    bounds.min.y - dimensions.height <= outside.y + EPSILON
+  )
+    outside = { ...outside, [wide]: inside[wide] };
   const sign = outside[thin] < (bounds.min[thin] + bounds.max[thin]) / 2 ? -1 : 1;
   const center = inside[wide];
   const grip = {
     ...outside,
-    [thin]: (sign < 0 ? bounds.min[thin] : bounds.max[thin]) + sign * 0.5,
+    [thin]: (sign < 0 ? bounds.min[thin] : bounds.max[thin]) + sign * radius,
     [wide]: center,
-    y: bounds.min.y - 5,
+    y: bounds.min.y - dimensions.height,
   };
   const sill = { ...grip, y: bounds.min.y };
-  const inner = { ...sill, [thin]: sign < 0 ? bounds.max[thin] : bounds.min[thin] };
+  const inner = {
+    ...sill,
+    [thin]: sign < 0 ? bounds.max[thin] + radius : bounds.min[thin] - radius,
+  };
   return {
     bounds,
     thin,
@@ -154,13 +194,21 @@ export function openingHoldVisualClip(world, connection, mapId, localWorld, opti
 }
 
 function assertClear(world, route, options) {
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const radius = dimensions.width / 2;
   const obstacles = world.getObstacles(options);
   for (const actor of options.occupants || []) {
     if (!world.sharesLocation(actor.mapId, options.mapId)) continue;
     const position = world.toCampaignPosition(actor.mapId, actor.world);
+    const other = windowCreatureDimensions(actor.creatureSize);
+    const otherRadius = (other.height / 5) * 2;
     obstacles.push({
-      min: { x: position.x - 2, y: position.y + EPSILON, z: position.z - 2 },
-      max: { x: position.x + 2, y: position.y + 5 - EPSILON, z: position.z + 2 },
+      min: { x: position.x - otherRadius, y: position.y + EPSILON, z: position.z - otherRadius },
+      max: {
+        x: position.x + otherRadius,
+        y: position.y + other.height - EPSILON,
+        z: position.z + otherRadius,
+      },
     });
   }
   for (let i = 1; i < route.length; i++) {
@@ -168,14 +216,14 @@ function assertClear(world, route, options) {
       b = route[i];
     const body = {
       min: {
-        x: Math.min(a.x, b.x) - 0.5,
+        x: Math.min(a.x, b.x) - radius,
         y: Math.min(a.y, b.y) + EPSILON,
-        z: Math.min(a.z, b.z) - 0.5,
+        z: Math.min(a.z, b.z) - radius,
       },
       max: {
-        x: Math.max(a.x, b.x) + 0.5,
-        y: Math.max(a.y, b.y) + 5 - EPSILON,
-        z: Math.max(a.z, b.z) + 0.5,
+        x: Math.max(a.x, b.x) + radius,
+        y: Math.max(a.y, b.y) + dimensions.height - EPSILON,
+        z: Math.max(a.z, b.z) + radius,
       },
     };
     if (obstacles.some((bounds) => boundsIntersectSolid(body, bounds, EPSILON)))
@@ -321,9 +369,12 @@ function crossingFrame(frame, direction) {
 }
 
 function directEntryFrame(world, connection, frame, start, options) {
+  const body = windowCreatureDimensions(options.creatureSize);
+  const radius = body.width / 2;
   if (
-    start[frame.wide] < frame.bounds.min[frame.wide] + 0.5 - EPSILON ||
-    start[frame.wide] > frame.bounds.max[frame.wide] - 0.5 + EPSILON ||
+    (options.centerMappedWindow && Math.abs(start[frame.wide] - frame.center) > EPSILON) ||
+    start[frame.wide] < frame.bounds.min[frame.wide] + radius - EPSILON ||
+    start[frame.wide] > frame.bounds.max[frame.wide] - radius + EPSILON ||
     Math.abs(start[frame.thin] - frame.grip[frame.thin]) > 2 ||
     start.y > frame.grip.y + EPSILON
   )
@@ -332,7 +383,7 @@ function directEntryFrame(world, connection, frame, start, options) {
   const sample = campaignToMapFeet(owner, {
     ...start,
     [frame.thin]: (frame.bounds.min[frame.thin] + frame.bounds.max[frame.thin]) / 2,
-    y: start.y + 5 - EPSILON,
+    y: start.y + body.height - EPSILON,
   });
   const top = frame.bounds.min.y - owner.originFeet.y - EPSILON;
   const geometry =
@@ -355,6 +406,7 @@ function directEntryFrame(world, connection, frame, start, options) {
 }
 
 export function planWindowClimb(world, connection, mapId, localWorld, options = {}) {
+  const body = windowCreatureDimensions(options.creatureSize);
   const action = options.action || 'cross';
   if (!['cross', 'down', 'drop'].includes(action))
     throw new Error('Unknown window climbing action');
@@ -362,8 +414,8 @@ export function planWindowClimb(world, connection, mapId, localWorld, options = 
   const frame = openingFrame(world, connection, options, start);
   if (
     action === 'cross' &&
-    (frame.bounds.max[frame.wide] - frame.bounds.min[frame.wide] < 1 - EPSILON ||
-      frame.bounds.max.y - frame.bounds.min.y < 5 - EPSILON)
+    (frame.bounds.max[frame.wide] - frame.bounds.min[frame.wide] < body.width - EPSILON ||
+      frame.bounds.max.y - frame.bounds.min.y < body.height - EPSILON)
   )
     unavailable('This window is too small for the creature; it needs body clearance');
   if (
@@ -487,7 +539,7 @@ export function planWindowClimb(world, connection, mapId, localWorld, options = 
   if (mapId !== frame.insideEnd.mapId) throw new Error('The window is not on this creature map');
   if (distance(start, frame.inside) > 5 + EPSILON)
     unavailable('Move within 5 feet of the window first');
-  const landingPoint = { ...frame.outside, [frame.wide]: frame.center, y: frame.bounds.min.y };
+  const landingPoint = { ...frame.grip, [frame.wide]: frame.center, y: frame.bounds.min.y };
   const landing = world.findSupportBelow(landingPoint, options);
   const holds = !landing || landing.positionFeet.y < frame.grip.y - EPSILON;
   const targetFeet = holds ? frame.grip : landing.positionFeet;
@@ -496,7 +548,13 @@ export function planWindowClimb(world, connection, mapId, localWorld, options = 
   const pose = holds
     ? { kind: 'ledge', openingId: connection.id }
     : { kind: 'ground', surfaceId: landing.surfaceId };
-  const cost = distance(start, frame.inside) + FEET_PER_GRID_SQUARE;
+  const rise = Math.max(0, frame.grip.y - frame.inside.y);
+  const foot = { ...frame.inner, y: frame.inside.y };
+  const upper = { ...foot, y: frame.grip.y };
+  const cost =
+    distance(start, frame.inside) +
+    (rise > EPSILON ? distance(frame.inside, foot) + 2 * rise : 0) +
+    FEET_PER_GRID_SQUARE;
   return climbPlan(
     world,
     connection,
@@ -505,10 +563,16 @@ export function planWindowClimb(world, connection, mapId, localWorld, options = 
       targetMapId,
       targetFeet,
       pose,
-      routeFeet,
+      routeFeet:
+        rise > EPSILON
+          ? [start, frame.inside, foot, upper, frame.inner, frame.sill, targetFeet]
+          : routeFeet,
       costFeet: cost,
       label: 'Climb out',
-      crossing: crossingFrame(frame, 'out'),
+      crossing: {
+        ...crossingFrame(frame, 'out'),
+        ...(rise > EPSILON ? { insideClimb: true } : {}),
+      },
     },
     options
   );

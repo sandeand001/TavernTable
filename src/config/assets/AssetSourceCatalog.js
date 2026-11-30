@@ -1,5 +1,6 @@
 import { ASSET_CATALOG_VERSION } from './AssetCatalog.js';
 import { PURE_POLY_ASSETS } from './PurePolyAssets.js';
+import { HEARTHFOLD_CAVE_TILES, HEARTHFOLD_SCENERY_ASSETS } from './HearthfoldAssets.js';
 
 const SOURCE_PACKS = [
   {
@@ -461,6 +462,272 @@ const SOURCE_PACKS = [
         role: 'fungal-cave-scenery',
         consumer: 'src/terrain/flora/BiomePopulation.js',
         detail: 'Glowing purple mushroom clusters and giant red caps',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-nature-environment',
+    group: 'biome-forest',
+    name: 'Hearthfold Nature & Environment',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 209,
+    distinctAssets: 104,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-nature-environment'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            HEARTHFOLD_SCENERY_ASSETS.filter(
+              ({ sourcePack }) => sourcePack === 'hearthfold-nature-environment'
+            ).flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-scenery',
+        consumer: 'src/terrain/flora/BiomePopulation.js',
+        detail: 'Selected trees, undergrowth, rocks and fungi for the initial pilot',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-mines-caves-ruins',
+    group: 'biome-caves',
+    name: 'Hearthfold Mines, Caves & Ruins',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-mines-caves-ruins-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 229,
+    distinctAssets: 93,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES]
+      .filter(({ sourcePack }) => sourcePack === 'hearthfold-mines-caves-ruins')
+      .map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            [...HEARTHFOLD_SCENERY_ASSETS, ...HEARTHFOLD_CAVE_TILES]
+              .filter(({ sourcePack }) => sourcePack === 'hearthfold-mines-caves-ruins')
+              .flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-cave-scenery',
+        consumer: 'src/terrain/flora/BiomePopulation.js',
+        detail: 'Selected cave modules, crystals, rocks and ruins for private previews',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-harbor-coast',
+    group: 'biome-water',
+    name: 'Hearthfold Harbor & Coast',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-harbor-coast-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 193,
+    distinctAssets: 80,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-harbor-coast'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            HEARTHFOLD_SCENERY_ASSETS.filter(
+              ({ sourcePack }) => sourcePack === 'hearthfold-harbor-coast'
+            ).flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-coastal-scenery',
+        consumer: 'src/terrain/flora/BiomePopulation.js',
+        detail: 'Selected palms, dune grass, beach rocks and underwater vegetation',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-temple-graveyard',
+    group: 'biome-graveyard',
+    name: 'Hearthfold Temple, Shrine & Graveyard',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-temple-shrine-graveyard-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 173,
+    distinctAssets: 70,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-temple-graveyard'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            HEARTHFOLD_SCENERY_ASSETS.filter(
+              ({ sourcePack }) => sourcePack === 'hearthfold-temple-graveyard'
+            ).flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-graveyard-scenery',
+        consumer: 'src/terrain/flora/BiomePopulation.js',
+        detail: 'Selected gravestones, thorn shrubs and gnarled trees',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-dungeon',
+    group: 'biome-dungeons',
+    name: 'Hearthfold Dungeon',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-dungeon-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 231,
+    distinctAssets: 82,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-dungeon'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            HEARTHFOLD_SCENERY_ASSETS.filter(
+              ({ sourcePack }) => sourcePack === 'hearthfold-dungeon'
+            ).flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-dungeon-scenery',
+        consumer: 'src/terrain/flora/BiomePopulation.js',
+        detail: 'Selected mushrooms, Dungeon surfaces and constructed-room torches',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-modular-building',
+    group: 'biome-structures',
+    name: 'Hearthfold Modular Building',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-modular-building-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 205,
+    distinctAssets: 93,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-modular-building'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: [
+          ...new Set(
+            HEARTHFOLD_SCENERY_ASSETS.filter(
+              ({ sourcePack }) => sourcePack === 'hearthfold-modular-building'
+            ).flatMap(({ generatedBiomes }) => generatedBiomes)
+          ),
+        ],
+        role: 'private-pilot-building-surfaces',
+        consumer: 'src/scene/terrain/ConstructionAssets.js',
+        detail: 'Selected walls and gable roof modules for physically aligned building exteriors',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-furniture-interior',
+    group: 'biome-structures',
+    name: 'Hearthfold Furniture & Interiors',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-furniture-interiors-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 229,
+    distinctAssets: 88,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-furniture-interior'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town'],
+        role: 'private-pilot-building-furnishings',
+        consumer: 'src/terrain/generation/HearthfoldCottage.js',
+        detail: 'Selected furnishings for native homes and village workshops',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-village',
+    group: 'biome-structures',
+    name: 'Hearthfold Village',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-village-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 195,
+    distinctAssets: 80,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-village'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town'],
+        role: 'private-pilot-workshop',
+        consumer: 'src/terrain/generation/HearthfoldCottage.js',
+        detail: 'Open-sided blacksmith workshop and village yard furnishings',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-crafting-stations',
+    group: 'biome-structures',
+    name: 'Hearthfold Crafting Stations',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-crafting-stations-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 215,
+    distinctAssets: 70,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-crafting-stations'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town'],
+        role: 'private-pilot-workshop-fixtures',
+        consumer: 'src/terrain/generation/HearthfoldCottage.js',
+        detail: 'Crafting stations and tools for the native village trade pilots',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-market',
+    group: 'biome-structures',
+    name: 'Hearthfold Market',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-market-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 208,
+    distinctAssets: 84,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-market'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town'],
+        role: 'private-pilot-trade-goods',
+        consumer: 'src/terrain/generation/HearthfoldCottage.js',
+        detail: 'Goods, signs and storage for the native village trade and workshop pilots',
       },
     ],
   },

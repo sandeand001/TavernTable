@@ -209,6 +209,7 @@ export class CharacterLibrary {
       spells: [],
       notes: '',
       equipment: [],
+      visualWeaponId: '',
     };
   }
 
@@ -253,6 +254,7 @@ export class CharacterLibrary {
       'slotsUsed',
       'slotOverrides',
       'notes',
+      'visualWeaponId',
       'characterKind',
       'tokenAppearance',
       'disposition',
@@ -514,6 +516,7 @@ export class CharacterLibrary {
       }
     }
     item.equipped = equipped;
+    if (!equipped && character.visualWeaponId === item.id) character.visualWeaponId = '';
   }
 
   attune(id, itemId, attuned) {
@@ -557,6 +560,7 @@ export class CharacterLibrary {
     }
     character.equipment = character.equipment.filter((entry) => entry.id !== instanceId);
     character.spells = character.spells.filter((entry) => entry.id !== instanceId);
+    if (character.visualWeaponId === instanceId) character.visualWeaponId = '';
     if (character.concentration === instanceId) character.concentration = '';
     this._save(character);
   }
@@ -780,6 +784,7 @@ export class CharacterLibrary {
       'spells',
       'notes',
       'equipment',
+      'visualWeaponId',
       'characterKind',
       'tokenAppearance',
       'disposition',

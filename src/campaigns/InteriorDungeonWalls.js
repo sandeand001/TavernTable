@@ -4,6 +4,7 @@ import {
   PLANNED_CONSTRUCTED_INTERIOR_BIOMES,
 } from '../config/biome/BiomeConstants.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
+import { createStructure } from '../terrain/ConstructionBlueprints.js';
 import {
   cavernRidgeElevation,
   cavernRockColor,
@@ -380,7 +381,7 @@ export function createShapedInteriorAreaWalls(
     depthFeet: depth,
     getTerrainHeightFeet: () => floorFeet,
   });
-  const appearance = cavern ? null : getConstructionAppearance(biomeKey);
+  const appearance = cavern ? null : getConstructionAppearance(biomeKey, seed);
   geometry.addSolid({
     id: `${area.id}:shape:wall`,
     layerId: 'ground',
@@ -693,13 +694,13 @@ export function createExteriorCavernAreaWalls(
   return geometry.save();
 }
 
-export function createDungeonAreaWalls(plan, areaId, { biomeKey = 'dungeon' } = {}) {
+export function createDungeonAreaWalls(plan, areaId, { biomeKey = 'dungeon', seed = 0 } = {}) {
   validateInteriorLayout(plan);
   if (!PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(biomeKey))
     throw new Error('Choose a supported constructed interior');
   const area = plan.areas.find(({ id }) => id === areaId);
   if (!area) throw new Error('Choose a room from the interior layout');
-  if (area.shape) return createShapedInteriorAreaWalls(plan, areaId, { biomeKey });
+  if (area.shape) return createShapedInteriorAreaWalls(plan, areaId, { biomeKey, seed });
   const width = area.widthFeet;
   const depth = area.depthFeet;
   const geometry = new TerrainGeometry({
@@ -707,7 +708,7 @@ export function createDungeonAreaWalls(plan, areaId, { biomeKey = 'dungeon' } = 
     depthFeet: depth,
     getTerrainHeightFeet: () => 0,
   });
-  const appearance = getConstructionAppearance(biomeKey);
+  const appearance = getConstructionAppearance(biomeKey, seed);
   const wallBounds = (side, start, end, height) => {
     const horizontal = ['north', 'south'].includes(side);
     const normal =
@@ -745,5 +746,31 @@ export function createDungeonAreaWalls(plan, areaId, { biomeKey = 'dungeon' } = 
       source: 'generated',
     });
   }
-  return geometry.save();
+  const saved = geometry.save();
+  if (biomeKey !== 'dungeon') return saved;
+  const structures = ['north', 'east', 'south', 'west'].map((side) => {
+    const horizontal = ['north', 'south'].includes(side);
+    const lengthFeet = horizontal ? width : depth;
+    const bounds = wallBounds(side, 0, lengthFeet, WALL_HEIGHT_FEET);
+    return createStructure({
+      id: `${area.id}:wall:${side}`,
+      kind: 'wall',
+      source: 'generated',
+      xFeet: (bounds.min.x + bounds.max.x) / 2,
+      zFeet: (bounds.min.z + bounds.max.z) / 2,
+      lengthFeet,
+      widthFeet: WALL_THICKNESS_FEET,
+      heightFeet: WALL_HEIGHT_FEET,
+      angleRadians: horizontal ? 0 : Math.PI / 2,
+      appearance: { ...appearance, facadeModelKey: 'source-dungeon-wall' },
+    });
+  });
+  const ids = new Set(structures.map(({ id }) => id));
+  return {
+    version: 3,
+    structures,
+    volumes: saved.volumes.map((volume) =>
+      ids.has(volume.id) ? { ...volume, structureId: volume.id } : volume
+    ),
+  };
 }

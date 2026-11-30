@@ -1,6 +1,7 @@
 import {
   logicalPassageElevationFeet,
   logicalPassageEndpoint,
+  logicalPassageWallPlane,
 } from './CampaignLogicalPassageTravel.js';
 import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { physicalSightObstacles } from './CreatureVisibility.js';
@@ -22,9 +23,8 @@ function boundaryFeet(map, end, widthFeet = 5) {
     y: (world.y * 5) / map.grid.tileWorldSize,
     z: (gridY + 0.5) * 5,
   };
-  const { axis, direction } = SIDES[end.side];
-  if (end.wallFeet === undefined) point[axis] += direction * 2.5;
-  else point[axis] = end.wallFeet;
+  const { axis } = SIDES[end.side];
+  point[axis] = logicalPassageWallPlane(map, end);
   const along = axis === 'x' ? 'z' : 'x';
   point[along] += (widthFeet - 5) / 2;
   return point;
@@ -409,8 +409,12 @@ export function logicalPassageSight(
       const axis = normal.x ? 'x' : 'z';
       const direction = normal[axis];
       const wallDepth = Math.max(
-        world.getExteriorCavernWalls?.(source.id)?.paddingFeet ?? 0,
-        world.getExteriorCavernWalls?.(target.id)?.paddingFeet ?? 0
+        world.getExteriorInteriorWalls?.(source.id)?.passageDepthFeet ??
+          world.getExteriorCavernWalls?.(source.id)?.paddingFeet ??
+          0,
+        world.getExteriorInteriorWalls?.(target.id)?.passageDepthFeet ??
+          world.getExteriorCavernWalls?.(target.id)?.paddingFeet ??
+          0
       );
       virtualOrigin[axis] += direction * wallDepth;
       const along = axis === 'x' ? 'z' : 'x';

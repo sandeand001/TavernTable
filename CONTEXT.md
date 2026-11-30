@@ -1543,6 +1543,23 @@ Sparse layouts cap automatic windows at two per facade/floor, and generated
 castle turret sides are chosen by their physical inward normals. Manual window
 definitions override the automatic pattern and remain editable on any wall.
 
+An optional ground-floor `building.entryDoor` records the south-wall position,
+width and height; absent records retain the original centered five-foot door.
+The experimental `hearthfold-cottage-v1` is one fixed 20-by-20-foot modular
+cottage. `hearthfold-log-home-v1` is a compact 6-by-4-metre log house, and
+`hearthfold-village-shop-v1` is a longer 8-by-4-metre shop with a shopfront.
+These are fixed, versioned building pilots, not yet a settlement generator.
+Authored model proportions, physical openings and linked floors stay aligned;
+opaque window panes are closed walls. Their floors rise 1.5 feet above level
+ground with a solid intermediate step. The showcase aligns step edges to grid
+lines so the neighboring cell centers remain clear and within entry reach.
+Entry connections use the saved step height so older pilot geometry remains
+valid. Procedural doors lie at the outside face of each physical opening; the
+kit's animated doors are not yet integrated. Native wall visuals are derived
+from saved structures, and public clients receive only visible-map render
+placements, not private building definitions. The physical wall is never removed
+when its rendered face is replaced.
+
 The exterior remains the shell owner; interior maps own their slabs and stairs,
 not duplicated upper floors in exterior geometry. Small interiors use the normal
 minimum tactical grid dimensions with unused margins physically carved away.

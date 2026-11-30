@@ -10,6 +10,9 @@ import {
 } from '../config/assets/BiomeSceneryAssets.js';
 import { validateShaftOpenings } from './InteriorShaftGeometry.js';
 import { validateInteriorStairLayouts } from './InteriorStairGeometry.js';
+import { interiorAreaCellMask } from './InteriorAreaShape.js';
+import { PLANNED_CAVERN_HEIGHTFIELD_VERSION } from '../terrain/generation/CavernInteriors.js';
+import { sameJsonValue } from '../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const only = (value, keys) =>
@@ -55,13 +58,16 @@ export function validateInteriorLayouts(layouts, scene) {
       !Array.isArray(layout.connections) ||
       !Array.isArray(layout.outsideMaps) ||
       (layout.scenery !== undefined &&
-        (!only(layout.scenery, ['densityMultiplier', 'assetPack']) ||
+        (!only(layout.scenery, ['densityMultiplier', 'assetPack', 'constructedAssetPack']) ||
           !Number.isFinite(layout.scenery.densityMultiplier) ||
           layout.scenery.densityMultiplier < 0 ||
           layout.scenery.densityMultiplier > 100 ||
           !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(
             layout.scenery.assetPack
-          )))
+          ) ||
+          (layout.scenery.constructedAssetPack !== undefined &&
+            (layout.scenery.constructedAssetPack !== 'hearthfold' ||
+              layout.scenery.assetPack !== 'hearthfold'))))
     )
       invalid();
     layoutIds.add(layout.id);
@@ -101,6 +107,10 @@ export function validateInteriorLayouts(layouts, scene) {
         map.quarterTurns !== 0 ||
         map.grid.cols * 5 !== area.widthFeet ||
         map.grid.rows * 5 !== area.depthFeet ||
+        (map.grid.exteriorWalls === true ||
+        (map.terrain.cavern?.version === PLANNED_CAVERN_HEIGHTFIELD_VERSION && area.shape)
+          ? !sameJsonValue(map.grid.interiorMask, interiorAreaCellMask(area))
+          : map.grid.interiorMask !== undefined) ||
         map.originFeet.y !== floors.get(area.floorId).elevationFeet ||
         (selectedBiome !== undefined && map.terrain.biome !== selectedBiome) ||
         (layout.scenery &&
@@ -138,15 +148,16 @@ export function validateInteriorLayouts(layouts, scene) {
       const kind = planned.kind === 'passage' ? 'chamber' : planned.kind;
       const vertical = INTERIOR_VERTICAL_CONNECTION_KINDS.includes(kind);
       const portal = kind === 'portal';
+      const buildingDoor = kind === 'outside' && passage.version === 5;
       if (
         !['door', 'chamber', 'outside', 'portal', ...INTERIOR_VERTICAL_CONNECTION_KINDS].includes(
           kind
         ) ||
-        passage.version !== (portal ? 4 : vertical ? 3 : 2) ||
-        passage.kind !== kind ||
+        passage.version !== (buildingDoor ? 5 : portal ? 4 : vertical ? 3 : 2) ||
+        passage.kind !== (buildingDoor ? 'door' : kind) ||
         (portal && passage.bidirectional !== !planned.oneWay) ||
         planned.ends.some((end, index) => {
-          const actual = passage.ends[index];
+          const actual = passage.ends[buildingDoor ? 1 : index];
           return (
             !actual ||
             actual.mapId !==
@@ -163,7 +174,7 @@ export function validateInteriorLayouts(layouts, scene) {
       )
         invalid();
       if (kind === 'outside') {
-        const target = passage.ends[1]?.mapId;
+        const target = passage.ends[buildingDoor ? 0 : 1]?.mapId;
         if (!layout.outsideMaps.includes(target) || [...areaMaps.values()].includes(target))
           invalid();
         outside.add(target);

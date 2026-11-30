@@ -16,13 +16,13 @@ import {
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
-function fixture(key = 'cavern', seed = 42, cols = 25, rows = 25) {
+function fixture(key = 'cavern', seed = 42, cols = 25, rows = 25, assetPack = undefined) {
   localStorage.clear();
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
   const context = { ruleset: '2014', library },
     engine = new TerrainEngine(cols, rows);
   engine.configureGeometryScale(1.5);
-  engine.generateBiomeElevation(key, { seed });
+  engine.generateBiomeElevation(key, { seed, ...(assetPack ? { assetPack } : {}) });
   const scene = sceneState();
   scene.version = 2;
   scene.creatures = [];
@@ -52,6 +52,19 @@ function assertConnections(scene, context) {
       ).toBeCloseTo(5);
     }
 }
+
+test('kit-width Hearthfold entrances retain physical connected-area travel and saving', () => {
+  const { scene, context } = fixture('cavern', 42, 25, 25, 'hearthfold');
+  const root = scene.maps.find(({ id }) => id === 'map-main');
+  expect(root.terrain.cavern.entranceWidth).toBe(2);
+  expect(
+    root.terrain.geometry.volumes.filter(({ id }) =>
+      id.startsWith('generated-hearthfold-cave-opening-')
+    )
+  ).toHaveLength(root.terrain.cavern.exits.length * 3);
+  assertConnections(scene, context);
+  expect(decodeScene(encodeScene(scene, context), context)).toEqual(copy(scene));
+});
 
 test.each(['cavern', 'fungalGrove', 'crystalFields', 'crystalSpires', 'eldritchRift'])(
   '%s connects elevation-based chambers with native paid passages and no procedural formations',

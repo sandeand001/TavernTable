@@ -1,13 +1,14 @@
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
-import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
+import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_DUNGEON_TORCH } from '../../config/assets/HearthfoldAssets.js';
 
 const MAX_LOCAL_LIGHTS = 8;
 
 function sourceProfile(biomeKey, source, group) {
   const model = source?.modelKey || source?.placeableId || '';
-  if (model === 'source-dungeon-torch')
+  if (model === 'source-dungeon-torch' || model === HEARTHFOLD_DUNGEON_TORCH)
     return { kind: 'torch', color: 0xffad5c, intensity: 3, radius: 7, height: 0.9 };
-  if (getPurePolyAsset(model)?.kind === 'light')
+  if (getBiomeSceneryAsset(model)?.kind === 'light')
     return { kind: 'lantern', color: 0xffbd70, intensity: 2, radius: 5, height: 0.35 };
   if (biomeKey === 'fungalGrove' && model === 'mushroom-glow')
     return { kind: 'fungus', color: 0xc69cff, intensity: 2, radius: 4, height: 0.4 };
@@ -16,11 +17,11 @@ function sourceProfile(biomeKey, source, group) {
   if (
     ['crystalFields', 'crystalSpires'].includes(biomeKey) &&
     (/^(?:rock-|pebble-|source-cave-(?:stalagmite|column)$)/.test(model) ||
-      getPurePolyAsset(model)?.kind === 'crystal')
+      getBiomeSceneryAsset(model)?.kind === 'crystal')
   )
     return {
       kind: 'crystal',
-      color: group.appearance?.tint ?? getPurePolyAsset(model)?.lightColor ?? 0x82b9ff,
+      color: group.appearance?.tint ?? getBiomeSceneryAsset(model)?.lightColor ?? 0x82b9ff,
       intensity: 3,
       radius: 5,
       height: 0.8,
@@ -95,10 +96,13 @@ export function refreshLocalLighting() {
   for (const [key, entries] of pool?._metadata || []) {
     const group = pool._groups?.get(key) || {};
     for (const entry of entries.values()) {
+      const asset = getBiomeSceneryAsset(entry.source?.modelKey);
       if (
         this._sceneLightingBiome === 'cavern' &&
         !entry.source?.metricsOnly &&
-        ['formation', 'rock'].includes(getPurePolyAsset(entry.source?.modelKey)?.kind)
+        (['formation', 'rock'].includes(asset?.kind) ||
+          (asset?.sourcePack === 'hearthfold-mines-caves-ruins' &&
+            ['surface', 'wall-surface'].includes(asset.kind)))
       )
         caveFill = true;
       const profile = sourceProfile(this._sceneLightingBiome, entry.source, group);

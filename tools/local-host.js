@@ -19,6 +19,7 @@ const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
 const { SceneryModels } = require('./scenery-models.js');
 const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
+const { receiptVisualPresentation } = require('../src/scene/token-adapter/SavedPlacements.js');
 
 const operations = new Map([
   ['create', 1],
@@ -429,6 +430,11 @@ async function startLocalHost({
               afterCommit: async (committed) => {
                 if (committed.duplicate) return;
                 const receipt = committed.response.receipt;
+                const visual = receiptVisualPresentation(
+                  committed.response.commandId,
+                  receipt,
+                  committed.snapshot
+                );
                 const presentations = receipt.motion
                   ? [
                       {
@@ -440,7 +446,9 @@ async function startLocalHost({
                         motion: receipt.motion,
                       },
                     ]
-                  : [];
+                  : visual
+                    ? [visual]
+                    : [];
                 const shared = players.rememberPresentations(
                   identity.campaignId,
                   presentations,
@@ -456,7 +464,7 @@ async function startLocalHost({
                     applied: committed.response.applied,
                     receipt,
                   });
-                if (presentations.length)
+                if (receipt.motion)
                   await broadcastLive(
                     identity.campaignId,
                     identity.id,

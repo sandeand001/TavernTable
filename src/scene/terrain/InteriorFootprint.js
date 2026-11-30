@@ -21,11 +21,46 @@ function part(vertices) {
   };
 }
 
+export function clipPlannedInteriorFace(map, footprint, source, points) {
+  if (map?.grid?.exteriorWalls === true) {
+    if (source?.id?.endsWith(':outside:block')) return [];
+    if ((map.terrain.cavern || map.terrain.renderStyle === 'cavern') && source?.id === 'terrain') {
+      const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+      const top = source.top ?? source.bounds?.max.y;
+      if (Number.isFinite(top) && top > CAVERN_FLOOR_MAX_LEVEL * feetPerLevel) return [];
+    }
+  }
+  return footprint ? clipInteriorFootprint(footprint, points) : [points];
+}
+
 export function interiorFootprint(map, geometry) {
   if (map?.grid?.plannedInterior !== true || !geometry) return null;
   const cacheable = Number.isSafeInteger(geometry.revision) && geometry.revision >= 0;
+  const mask = map.grid.interiorMask;
+  const maskSignature = mask ? JSON.stringify(mask) : null;
   const cached = cacheable ? footprints.get(geometry) : null;
-  if (cached && cached.revision === geometry.revision) return cached.value;
+  if (
+    cached &&
+    cached.revision === geometry.revision &&
+    (cached.maskSignature ?? null) === maskSignature
+  )
+    return cached.value;
+  if (mask) {
+    const rectangles = interiorMaskRectangles(mask);
+    const value = {
+      signature: `cells:${maskSignature}`,
+      parts: rectangles.map(({ minX, maxX, minZ, maxZ }) =>
+        part([
+          { x: minX * 5, z: minZ * 5 },
+          { x: maxX * 5, z: minZ * 5 },
+          { x: maxX * 5, z: maxZ * 5 },
+          { x: minX * 5, z: maxZ * 5 },
+        ])
+      ),
+    };
+    if (cacheable) footprints.set(geometry, { revision: geometry.revision, maskSignature, value });
+    return value;
+  }
   const volumes = geometry.save().volumes;
   const walls = volumes.filter(
     (volume) =>
@@ -69,6 +104,7 @@ export function interiorFootprint(map, geometry) {
   });
   const value = {
     signature: JSON.stringify(shapes),
+    shapes,
     parts: shapes.map((shape) => {
       if (shape.kind === 'circle')
         return part(
@@ -205,3 +241,5 @@ export function clipInteriorFootprintLine(footprint, first, second) {
   });
   return merged.map(([start, end]) => [at(start), at(end)]);
 }
+import { interiorMaskRectangles } from '../../campaigns/InteriorAreaShape.js';
+import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';

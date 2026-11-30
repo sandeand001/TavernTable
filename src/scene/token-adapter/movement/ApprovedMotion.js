@@ -318,6 +318,7 @@ async function playApprovedMovement(token, motion) {
       state,
       kind: motion.kind || 'walk',
       sourceKind: motion.from.pose.kind,
+      sourcePose: copy(motion.from.pose),
       route: copy(motion.route),
       index: 0,
       resolve,
@@ -444,8 +445,17 @@ function advanceApprovedMovement(delta) {
         if (job.falling) position.y = job.start.y + (job.target.y - job.start.y) * progress ** 2;
         this._syncTokenAndMeshWorld(job.state, position);
         this._applyTokenGridFromWorld(token, token.world);
+        const target = job.route[job.index];
+        const fromGrip = job.sourcePose.kind === 'grip' ? job.sourcePose.grip : null;
+        const toGrip = target.pose.kind === 'grip' ? target.pose.grip : null;
+        if (fromGrip || toGrip) {
+          const weight = fromGrip && toGrip ? 1 : toGrip ? progress : 1 - progress;
+          this._setSurfaceGripVisualOffset(token, toGrip || fromGrip, weight);
+          this._applyMeshWorldPosition(job.state.mesh, position);
+          this._updateSelectionIndicatorTransform(token);
+        }
         if (progress < 1) break;
-        const target = job.route[job.index++];
+        job.index++;
         token.mapId = target.mapId;
         token.gridX = target.gridX;
         token.gridY = target.gridY;
@@ -453,6 +463,7 @@ function advanceApprovedMovement(delta) {
         token.flightActive = target.pose.kind === 'flight';
         token.world = { ...target.pose.world };
         job.sourceKind = target.pose.kind;
+        job.sourcePose = target.pose;
         this._positionMesh(token.__threeMesh, token);
         this._applyOrientationImmediate(token, target.facingAngle);
         if (job.index === job.route.length) {
@@ -540,6 +551,13 @@ function cancelApprovedMovement(token, error = null) {
   job.state.phase = 'idle';
   job.state.pathActive = false;
   this._unlockTokenWorldAuthority(job.state);
+  if (token.__threeMesh?.userData?.__ttSurfaceGripOffset) {
+    this._setSurfaceGripVisualOffset(token, token.surfaceHold);
+    if (token.mapId === this.gameManager.campaignMapId) {
+      this._applyMeshWorldPosition(token.__threeMesh, token.world);
+      this._updateSelectionIndicatorTransform(token);
+    }
+  }
   if (error) job.reject(error);
   else job.resolve({ completed: false, reason: 'presentation-replaced' });
 }

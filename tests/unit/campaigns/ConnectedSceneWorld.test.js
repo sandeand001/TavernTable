@@ -109,6 +109,8 @@ test('a planned five-foot room restores, displays and captures its exact grid wi
   const scene = CampaignWorld.fromScene(sceneState(), { ruleset: '2014', library }).save();
   Object.assign(scene.maps[0].grid, { cols: 1, rows: 1, plannedInterior: true });
   scene.maps[0].terrain.heights = [[0]];
+  scene.maps[0].terrain.biome = 'town';
+  scene.maps[0].terrain.constructionVariant = 0;
   scene.creatures[0].gridX = 0;
   scene.creatures[0].gridY = 0;
   scene.creatures[0].pose = { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } };
@@ -126,6 +128,7 @@ test('a planned five-foot room restores, displays and captures its exact grid wi
     expect(gm.placedTokens).toHaveLength(1);
     const captured = await captureCampaignScene(gm, library);
     expect(captured.maps[0].grid).toMatchObject({ cols: 1, rows: 1, plannedInterior: true });
+    expect(captured.maps[0].terrain.constructionVariant).toBe(0);
     expect(captured.creatures[0]).toMatchObject({ gridX: 0, gridY: 0 });
     gm.resizeGrid(1, 1);
     expect([gm.cols, gm.rows]).toEqual([5, 5]);

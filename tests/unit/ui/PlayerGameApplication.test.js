@@ -12,6 +12,7 @@ import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { characterActionOptions } from '../../../src/entities/characters/combat/actions.js';
 import { installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
+import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 
 async function waitFor(condition, message = 'Condition was not reached') {
   const deadline = Date.now() + 1000;
@@ -1422,6 +1423,67 @@ test('a rebased emote still plays when its final assigned placement matches', as
   );
   expect(play).toHaveBeenCalledTimes(1);
   await app.destroy();
+});
+
+test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  const visual = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const dice = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const report = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+  const receipt = {
+    state: next,
+    applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+    receipt: {
+      kind: 'action.use',
+      tokenId: state.observerTokenId,
+      visual: { actionId: 'action-punch', animationKey: 'actionPunch' },
+      roll: {
+        version: 1,
+        expression: '1d20',
+        values: [14],
+        total: 14,
+        summary: 'd20 14',
+        text: '14',
+      },
+    },
+  };
+  const command = {
+    commandId: '00000000-0000-4000-8000-0000000000ab',
+    kind: 'action.use',
+    tokenId: state.observerTokenId,
+    observerTokenId: state.observerTokenId,
+  };
+  try {
+    await app.receiveReceipt(receipt, { animate: true, command });
+    expect(visual).toHaveBeenCalledWith(
+      expect.objectContaining({ id: state.observerTokenId }),
+      expect.objectContaining({ commandId: command.commandId, actionId: 'action-punch' })
+    );
+    expect(dice).toHaveBeenCalledTimes(1);
+    await app.receiveReceipt(receipt, { animate: false, command });
+    expect(visual).toHaveBeenCalledTimes(1);
+    expect(dice).toHaveBeenCalledTimes(1);
+    visual.mockRejectedValueOnce(new Error('Model unavailable'));
+    await app.receiveReceipt(receipt, {
+      animate: true,
+      command: { ...command, commandId: '00000000-0000-4000-8000-0000000000aa' },
+    });
+    expect(dice).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Model unavailable' }),
+      expect.objectContaining({ operation: 'combatVisual' })
+    );
+    expect(app.controls.status.textContent).toContain('Action saved');
+  } finally {
+    report.mockRestore();
+    await app.destroy();
+  }
 });
 
 test('a rebased authoritative roll still presents its accepted face and log entry', async () => {

@@ -10,11 +10,33 @@ import {
   Vector3,
 } from 'three';
 import * as three from 'three';
+import fs from 'node:fs';
+import path from 'node:path';
+import { webcrypto } from 'node:crypto';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
+import { getBiomeSceneryAsset } from '../../../../src/config/assets/BiomeSceneryAssets.js';
+import {
+  HEARTHFOLD_CAVE_GRID_LINE_OFFSET,
+  HEARTHFOLD_GENERATION_BIOMES,
+  HEARTHFOLD_SCENERY_ASSETS,
+} from '../../../../src/config/assets/HearthfoldAssets.js';
+import { normalizeBiomeGenerationChoices } from '../../../../src/config/biome/BiomeGenerationFamilies.js';
 import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
 import { ThreeSceneManager } from '../../../../src/scene/ThreeSceneManager.js';
 import { createPlaceableModelGeometry } from '../../../../src/scene/terrain/placeableModelGeometry.js';
 import { prepareBiomePlacements } from '../../../../src/scene/terrain/PrepareBiomePlacements.js';
+import ModelAssetCache from '../../../../src/core/ModelAssetCache.js';
+import { decryptProtectedAsset } from '../../../../src/core/ProtectedAsset.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+import { expandHearthfoldWallStoreys } from '../../../../src/terrain/flora/BiomePopulation.js';
+import { installHumanoidAssetFiles } from '../../../helpers/humanoid-fixture.js';
+import { loadProtectedAssetKeys } from '../../../../tools/cloud/protected-assets.js';
+import { mappedWindowView } from '../../../../src/campaigns/CampaignLogicalPassages.js';
+import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
+import { buildExteriorCavernWallGeometry } from '../../../../src/scene/terrain/ExteriorCavernWallView.js';
+import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
 
 function preparationFixture() {
   const model = new Mesh(new BoxGeometry(0.5, 2, 0.5), new MeshStandardMaterial());
@@ -53,41 +75,1047 @@ function preparationFixture() {
 }
 
 describe('Instanced model transforms', () => {
-  test('planned torches retain their wall offsets through save and restore', async () => {
+  const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
+
+  test.each([
+    ['hearthfold-tavern-interior-window', -0.0725],
+    ['hearthfold-chapel-interior-window', 0.0105],
+  ])('the %s pane faces into the room from its wall-plane pivot', (modelKey, paneDepth) => {
+    const geometry = new three.PlaneGeometry(0.4, 0.8)
+      .rotateY(Math.PI)
+      .translate(0, 0.4, paneDepth);
+    const material = new MeshStandardMaterial({ side: three.DoubleSide });
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const prepared = createPlaceableModelGeometry(three, root, modelKey);
+    try {
+      prepared.geometry.computeBoundingBox();
+      const bounds = prepared.geometry.boundingBox;
+      expect((bounds.min.z + bounds.max.z) / 2).toBeCloseTo(0);
+      expect(prepared.geometry.getAttribute('normal').getZ(0)).toBeCloseTo(1);
+      expect(prepared.supportBounds.getCenter(new Vector3()).z).toBeCloseTo(0);
+      expect(prepared.sightBounds.getCenter(new Vector3()).z).toBeCloseTo(0);
+    } finally {
+      prepared.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  test('chapel interior trim is shallow without shrinking the window face', () => {
+    const geometry = new BoxGeometry(0.8, 1.4, 0.2).translate(0, 0.7, 0.0105);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const prepared = createPlaceableModelGeometry(three, root, 'hearthfold-chapel-interior-window');
+    try {
+      prepared.geometry.computeBoundingBox();
+      const size = prepared.geometry.boundingBox.getSize(new Vector3());
+      expect(size.x).toBeCloseTo(0.8);
+      expect(size.y).toBeCloseTo(1.4);
+      expect(size.z).toBeCloseTo(0.1);
+    } finally {
+      prepared.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  protectedTest(
+    'the chapel window opposite the entrance leaves no gaps in its wall opening',
+    async () => {
+      const restoreFiles = installHumanoidAssetFiles();
+      let prepared;
+      let walls;
+      const wallMaterial = new MeshStandardMaterial({ side: three.DoubleSide });
+      try {
+        const cache = new ModelAssetCache();
+        const keys = await loadProtectedAssetKeys(
+          path.resolve('.'),
+          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+        );
+        const key = keys.get('hearthfold-v1');
+        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
+        cache.setThree(three);
+        cache.setProtectedAssetKeyProvider(async () => key);
+        cache.loadProtectedGltf = async (id, descriptor) => {
+          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
+          const plaintext = await decryptProtectedAsset({
+            encrypted,
+            key,
+            keyId: descriptor.protectedKeyId,
+            assetId: descriptor.protectedAssetId ?? id,
+            crypto: webcrypto,
+          });
+          const bytes = Uint8Array.from(new Uint8Array(plaintext));
+          return new GLTFLoader().parseAsync(bytes.buffer, '');
+        };
+        const modelKey = 'hearthfold-chapel-interior-window';
+        const model = await cache.getModel(modelKey);
+        if (!model) throw new Error('The chapel interior window model is unavailable');
+        prepared = createPlaceableModelGeometry(three, model, modelKey);
+        const pane = new Mesh(prepared.geometry, prepared.material);
+        pane.scale.setScalar(0.8);
+        pane.position.set(2.5, 0, 0.005);
+        pane.updateMatrixWorld(true);
+        const map = {
+          id: 'chapel',
+          grid: {
+            cols: 10,
+            rows: 8,
+            tileWorldSize: 1,
+            exteriorWalls: true,
+            interiorMask: Array.from({ length: 8 }, () => Array(10).fill(true)),
+          },
+          terrain: {
+            biome: 'castle',
+            seed: 42,
+            worldElevationUnit: 0.3,
+            heights: Array.from({ length: 8 }, () => Array(10).fill(0)),
+            placeables: [
+              {
+                modelKey,
+                gridX: 2,
+                gridY: 0,
+                gridOffsetX: 0,
+                gridOffsetY: -0.495,
+                heightOffset: 0,
+                angleRadians: 0,
+                persistedScale: { x: 0.8, y: 0.8, z: 0.8 },
+              },
+            ],
+          },
+        };
+        const end = { mapId: map.id, side: 'north', offsetFeet: 10, wallFeet: 0 };
+        const passage = {
+          version: 6,
+          kind: 'window',
+          ends: [{ mapId: 'outside', side: 'south' }, end],
+          building: { ownerMapId: 'outside', apertureId: 'window' },
+          window: { sillFeet: 2.5, heightFeet: 5, interior: { x: 12.5, y: 0, z: 2.5 } },
+        };
+        const world = {
+          getMap: () => map,
+          getMapGeometry: () => ({
+            getVolume: () => ({
+              bounds: { min: { x: 10.5, y: 2.5, z: -1 }, max: { x: 14.5, y: 7.5, z: 0 } },
+            }),
+          }),
+        };
+        const shell = createInteriorExteriorWalls(
+          map,
+          [{ ...end, window: mappedWindowView(world, passage, map.id) }],
+          { assetPack: 'hearthfold' }
+        );
+        walls = buildExteriorCavernWallGeometry({
+          world: { getExteriorInteriorWalls: () => shell },
+          map,
+          three,
+        });
+        const wall = new Mesh(walls, wallMaterial);
+        const gaps = [];
+        for (const x of Array.from({ length: 40 }, (_, index) => (index + 0.5) / 10 - 2))
+          for (const y of Array.from({ length: 50 }, (_, index) => (index + 0.5) / 10 + 2.5)) {
+            const ray = new three.Raycaster(
+              new Vector3((12.5 + x) / 5, y / 5, 1),
+              new Vector3(0, 0, -1)
+            );
+            if (!ray.intersectObjects([pane, wall]).length) gaps.push({ x, y });
+          }
+        expect(gaps).toEqual([]);
+        const solidAt = (x, y) =>
+          shell.cells.some((cell) =>
+            pointInsideSolid(
+              {
+                x: x + shell.paddingFeet,
+                y,
+                z: shell.paddingFeet - 0.5,
+              },
+              { ...cell.bounds, planes: cell.planes }
+            )
+          );
+        expect(solidAt(11.25, 7.25)).toBe(true);
+        expect(solidAt(13.75, 7.25)).toBe(true);
+        expect(solidAt(12.5, 4)).toBe(false);
+      } finally {
+        prepared?.geometry.dispose();
+        walls?.dispose();
+        wallMaterial.dispose();
+        restoreFiles();
+      }
+    }
+  );
+
+  test('cottage furniture preserves its authored pivot, offset and rotation', async () => {
+    const { gameManager, plan } = preparationFixture();
+    plan.biomeKey = 'town';
+    plan.heights = plan.heights.map((row) => row.map(() => 0));
+    plan.placements = [
+      {
+        type: 'structure',
+        modelKey: 'hearthfold-cottage-chair',
+        placeableId: 'hearthfold-cottage-chair',
+        gridX: 2,
+        gridY: 3,
+        gridOffsetX: 0.3,
+        gridOffsetY: -0.2,
+        angleRadians: Math.PI / 2,
+        persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+      },
+    ];
+    const result = await prepareBiomePlacements(gameManager, plan, { captureVisibility: true });
+    expect(result.placements[0]).toMatchObject({
+      gridOffsetX: 0.3,
+      gridOffsetY: -0.2,
+      angleRadians: Math.PI / 2,
+      persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+    });
+    expect(result.coverBounds).toHaveLength(1);
+    expect(result.coverBounds[0].min.x).toBeLessThan(2.8);
+    expect(result.coverBounds[0].max.x).toBeGreaterThan(2.8);
+  });
+
+  test('plain cave floors retain the authored base without the separate stones', () => {
+    const base = new BoxGeometry(2, 0.2, 2).translate(0, 0.1, 0);
+    const stone = new BoxGeometry(0.3, 0.3, 0.3).translate(0.4, 0.35, 0.3);
+    const geometry = mergeGeometries([base, stone]);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const plain = createPlaceableModelGeometry(three, root, 'hearthfold-cave-floor-a-plain');
+    try {
+      plain.geometry.computeBoundingBox();
+      expect(plain.geometry.boundingBox.min.x).toBeCloseTo(-1);
+      expect(plain.geometry.boundingBox.max.x).toBeCloseTo(1);
+      expect(plain.geometry.boundingBox.max.y).toBeCloseTo(0.2);
+      expect(plain.geometry.getAttribute('uv')).toBeDefined();
+    } finally {
+      plain.geometry.dispose();
+      geometry.dispose();
+      base.dispose();
+      stone.dispose();
+      material.dispose();
+    }
+  });
+
+  test('the smithy roof and open interior split the authored model without losing texture coordinates', () => {
+    const root = new Mesh(new BoxGeometry(2, 4, 2).translate(0, 2, 0), new MeshStandardMaterial());
+    root.updateMatrixWorld(true);
+    const base = createPlaceableModelGeometry(three, root, 'hearthfold-smithy-base');
+    const roof = createPlaceableModelGeometry(three, root, 'hearthfold-smithy-roof');
+    try {
+      base.geometry.computeBoundingBox();
+      roof.geometry.computeBoundingBox();
+      expect(base.geometry.boundingBox.min.y).toBeCloseTo(0);
+      expect(base.geometry.boundingBox.max.y).toBeCloseTo(1.35);
+      expect(roof.geometry.boundingBox.min.y).toBeCloseTo(1.35);
+      expect(roof.geometry.boundingBox.max.y).toBeCloseTo(4);
+      expect(base.geometry.getAttribute('uv')).toBeDefined();
+      expect(roof.geometry.getAttribute('uv')).toBeDefined();
+    } finally {
+      base.geometry.dispose();
+      roof.geometry.dispose();
+      root.geometry.dispose();
+      root.material.dispose();
+    }
+  });
+
+  test('Dungeon floor tiles retain texture coordinates while staying below grid and actors', () => {
+    const root = new Mesh(new BoxGeometry(2, 0.2, 2), new MeshStandardMaterial());
+    root.updateMatrixWorld(true);
+    const tile = createPlaceableModelGeometry(three, root, 'hearthfold-dungeon-floor');
+    try {
+      tile.geometry.computeBoundingBox();
+      expect(tile.geometry.boundingBox.min.y).toBeCloseTo(0);
+      expect(tile.geometry.boundingBox.max.y).toBeCloseTo(0);
+      expect(tile.geometry.getAttribute('uv')).toBeDefined();
+    } finally {
+      tile.geometry.dispose();
+      root.geometry.dispose();
+      root.material.dispose();
+    }
+  });
+
+  test('the chapel floor has one flattened surface instead of overlapping top and bottom faces', () => {
+    const material = new MeshStandardMaterial({ side: three.DoubleSide });
+    const root = new Mesh(new BoxGeometry(1, 0.2, 1), material);
+    root.updateMatrixWorld(true);
+    const tile = createPlaceableModelGeometry(three, root, 'hearthfold-chapel-interior-floor');
+    const floor = new Mesh(tile.geometry, material);
+    floor.updateMatrixWorld(true);
+    try {
+      const ray = new three.Raycaster(new Vector3(0.17, 1, 0.21), new Vector3(0, -1, 0));
+      expect(ray.intersectObject(floor)).toHaveLength(1);
+      expect(tile.geometry.getAttribute('uv')).toBeDefined();
+    } finally {
+      tile.geometry.dispose();
+      root.geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  protectedTest.each(['forestTemperate', 'forestConifer', 'cavern'])(
+    'real Hearthfold %s scenery is prepared without placeholder models',
+    async (biomeKey) => {
+      const restoreFiles = installHumanoidAssetFiles();
+      try {
+        const cache = new ModelAssetCache();
+        const keys = await loadProtectedAssetKeys(
+          path.resolve('.'),
+          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+        );
+        const key = keys.get('hearthfold-v1');
+        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
+        cache.setThree(three);
+        cache.setProtectedAssetKeyProvider(async () => key);
+        cache.loadProtectedGltf = async (id, descriptor) => {
+          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
+          const plaintext = await decryptProtectedAsset({
+            encrypted,
+            key,
+            keyId: descriptor.protectedKeyId,
+            assetId: descriptor.protectedAssetId ?? id,
+            crypto: webcrypto,
+          });
+          const bytes = Uint8Array.from(new Uint8Array(plaintext));
+          return new GLTFLoader().parseAsync(bytes.buffer, '');
+        };
+        const size = biomeKey === 'cavern' ? 25 : 15;
+        const engine = new TerrainEngine(size, size);
+        const plan = engine.planBiomeGeneration(biomeKey, {
+          seed: 42,
+          assetPack: 'hearthfold',
+          structures: true,
+        });
+        const gameManager = {
+          modelAssetCache: cache,
+          spatial: {
+            tileWorldSize: 1,
+            elevationUnit: 0.3,
+            gridToWorld: (x, y) => ({ x, y: 0, z: y }),
+          },
+        };
+        const prepared = await prepareBiomePlacements(gameManager, plan, {
+          captureVisibility: true,
+        });
+        expect(prepared.placements.length).toBeGreaterThan(0);
+        expect(
+          prepared.placements.every(({ modelKey }) => modelKey?.startsWith('hearthfold-'))
+        ).toBe(true);
+        if (biomeKey === 'forestConifer') {
+          expect(prepared.sightBounds.length).toBeGreaterThan(0);
+          const treeModels = prepared.visibilityModels.filter(({ modelKey }) =>
+            /^hearthfold-(pine|spruce)-/.test(modelKey)
+          );
+          expect(treeModels.length).toBeGreaterThan(0);
+          expect(treeModels.every(({ sightBounds }) => sightBounds)).toBe(true);
+          for (const asset of HEARTHFOLD_SCENERY_ASSETS.filter(
+            ({ targetHeight, protectedAssetId }) =>
+              Number.isFinite(targetHeight) && !protectedAssetId
+          )) {
+            const model = await cache.getModel(asset.id);
+            const bounds = new three.Box3().setFromObject(model, true);
+            expect(bounds.isEmpty()).toBe(false);
+            expect(bounds.max.y - bounds.min.y).toBeCloseTo(asset.targetHeight, 3);
+          }
+        }
+        if (biomeKey === 'cavern') {
+          expect(
+            prepared.placements.some(({ modelKey }) =>
+              modelKey.startsWith('hearthfold-cave-floor-')
+            )
+          ).toBe(true);
+          expect(
+            prepared.placements.some(({ modelKey }) => modelKey.startsWith('hearthfold-cave-wall-'))
+          ).toBe(true);
+          expect(
+            prepared.placements.some(({ modelKey }) => modelKey === 'hearthfold-cave-floor-ramp')
+          ).toBe(false);
+          expect(
+            prepared.placements.some(
+              ({ modelKey }) => modelKey === 'hearthfold-cave-wall-opening-aligned-cap'
+            )
+          ).toBe(true);
+          expect(
+            prepared.placements.some(({ modelKey }) =>
+              modelKey.startsWith('hearthfold-cave-ledge-')
+            )
+          ).toBe(true);
+          const tile = prepared.placements.find(
+            ({ modelKey, heightOffset }) =>
+              modelKey === 'hearthfold-cave-floor-a-plain' && heightOffset < 0
+          );
+          const ground = createPlaceableModelGeometry(
+            three,
+            await cache.getModel('hearthfold-cave-floor-a'),
+            'hearthfold-cave-floor-a-plain'
+          );
+          const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+          const mesh = new three.Mesh(ground.geometry, material);
+          mesh.updateMatrixWorld(true);
+          try {
+            ground.geometry.computeBoundingBox();
+            expect(ground.geometry.boundingBox.max.y + tile.heightOffset).toBeLessThan(
+              HEARTHFOLD_CAVE_GRID_LINE_OFFSET
+            );
+            const ray = new three.Raycaster();
+            for (let x = -0.95; x <= 0.95; x += 0.1)
+              for (let z = -0.95; z <= 0.95; z += 0.1) {
+                ray.set(new Vector3(x, 2, z), new Vector3(0, -1, 0));
+                const hit = ray.intersectObject(mesh)[0];
+                expect(hit).toBeDefined();
+                expect(hit.point.y + tile.heightOffset).toBeGreaterThan(0.002);
+              }
+          } finally {
+            ground.geometry.dispose();
+            material.dispose();
+          }
+          const seamPlan = new TerrainEngine(25, 25).planBiomeGeneration('cavern', {
+            seed: 2456572080,
+            assetPack: 'hearthfold',
+            structures: true,
+          });
+          const seamTiles = expandHearthfoldWallStoreys(seamPlan.placements, {
+            tileWorldSize: 1,
+            elevationUnit: 0.3,
+            getHeight: (x, z) => seamPlan.heights[z][x],
+          })
+            .filter(
+              (tile) =>
+                tile.wallBaseLevel !== undefined &&
+                tile.gridY === 1 &&
+                tile.angleRadians === 0 &&
+                tile.heightOffset === 0 &&
+                (/wall-[ab]-full$/.test(tile.modelKey) ||
+                  tile.modelKey.endsWith('opening-aligned') ||
+                  tile.modelKey === 'hearthfold-cave-ledge-straight-full')
+            )
+            .sort((a, b) => a.gridX - b.gridX);
+          const seamMaterial = new three.MeshBasicMaterial({ side: three.DoubleSide });
+          const meshes = [];
+          try {
+            for (const tile of seamTiles) {
+              const asset = getBiomeSceneryAsset(tile.modelKey);
+              const root = await cache.getModel(asset.geometrySource ?? tile.modelKey);
+              const preparedTile = createPlaceableModelGeometry(three, root, tile.modelKey);
+              const mesh = new Mesh(preparedTile.geometry, seamMaterial);
+              mesh.position.set(
+                tile.gridX + 0.5 + tile.gridOffsetX,
+                0,
+                tile.gridY + 0.5 + tile.gridOffsetY
+              );
+              mesh.updateMatrixWorld(true);
+              meshes.push({ tile, mesh });
+            }
+            let joins = 0;
+            for (let index = 1; index < meshes.length; index++) {
+              const left = meshes[index - 1];
+              const right = meshes[index];
+              if (right.tile.gridX - left.tile.gridX !== 2) continue;
+              joins++;
+              for (const y of [0.2, 0.5, 0.9, 1.2, 1.7]) {
+                const hit = (mesh, x) =>
+                  new three.Raycaster(
+                    new Vector3(x, y, 3),
+                    new Vector3(0, 0, -1),
+                    0,
+                    5
+                  ).intersectObject(mesh)[0];
+                const first = hit(left.mesh, right.tile.gridX - 0.01);
+                const second = hit(right.mesh, right.tile.gridX + 0.01);
+                expect(first).toBeDefined();
+                expect(second).toBeDefined();
+                expect(Math.abs(first.point.z - second.point.z)).toBeLessThan(0.08);
+              }
+            }
+            expect(joins).toBeGreaterThanOrEqual(2);
+          } finally {
+            for (const { mesh } of meshes) mesh.geometry.dispose();
+            seamMaterial.dispose();
+          }
+          for (const shape of ['inner', 'outer']) {
+            const id = `hearthfold-cave-wall-corner-${shape}`;
+            const root = await cache.getModel(id);
+            const whole = createPlaceableModelGeometry(three, root, id);
+            const halves = ['x', 'z'].map((part) =>
+              createPlaceableModelGeometry(three, root, `${id}-${part}`)
+            );
+            const cornerMaterial = new three.MeshBasicMaterial({ side: three.DoubleSide });
+            try {
+              const original = new Mesh(whole.geometry, cornerMaterial);
+              const split = halves.map(({ geometry }) => new Mesh(geometry, cornerMaterial));
+              for (const along of [-0.75, -0.25, 0.25, 0.75])
+                for (const height of [0.4, 1, 1.6])
+                  for (const [axis, sign] of [
+                    ['x', -1],
+                    ['x', 1],
+                    ['z', -1],
+                    ['z', 1],
+                  ]) {
+                    const origin =
+                      axis === 'x'
+                        ? new Vector3(sign * 3, height, along)
+                        : new Vector3(along, height, sign * 3);
+                    const direction =
+                      axis === 'x' ? new Vector3(-sign, 0, 0) : new Vector3(0, 0, -sign);
+                    const ray = new three.Raycaster(origin, direction);
+                    const expected = ray.intersectObject(original)[0];
+                    const actual = ray
+                      .intersectObjects(split)
+                      .sort((a, b) => a.distance - b.distance)[0];
+                    if (!expected) {
+                      expect(actual).toBeUndefined();
+                      continue;
+                    }
+                    expect(actual).toBeDefined();
+                    expect(actual.distance).toBeCloseTo(expected.distance, 4);
+                    expect(actual.uv.distanceTo(expected.uv)).toBeLessThan(1e-4);
+                  }
+            } finally {
+              whole.geometry.dispose();
+              for (const half of halves) half.geometry.dispose();
+              cornerMaterial.dispose();
+            }
+          }
+        }
+      } finally {
+        restoreFiles();
+      }
+    },
+    30000
+  );
+
+  protectedTest(
+    'every enabled Hearthfold biome prepares its real protected scenery',
+    async () => {
+      const restoreFiles = installHumanoidAssetFiles();
+      try {
+        const cache = new ModelAssetCache();
+        const keys = await loadProtectedAssetKeys(
+          path.resolve('.'),
+          process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+        );
+        const key = keys.get('hearthfold-v1');
+        if (!key) throw new Error('The Hearthfold pilot test key is unavailable');
+        cache.setThree(three);
+        cache.setProtectedAssetKeyProvider(async () => key);
+        cache.loadProtectedGltf = async (id, descriptor) => {
+          const encrypted = Uint8Array.from(fs.readFileSync(path.resolve(descriptor.path)));
+          const plaintext = await decryptProtectedAsset({
+            encrypted,
+            key,
+            keyId: descriptor.protectedKeyId,
+            assetId: descriptor.protectedAssetId ?? id,
+            crypto: webcrypto,
+          });
+          const bytes = Uint8Array.from(new Uint8Array(plaintext));
+          return new GLTFLoader().parseAsync(bytes.buffer, '');
+        };
+        const gameManager = {
+          modelAssetCache: cache,
+          spatial: {
+            tileWorldSize: 1,
+            elevationUnit: 0.3,
+            gridToWorld: (x, y) => ({ x, y: 0, z: y }),
+          },
+        };
+        for (const biomeKey of HEARTHFOLD_GENERATION_BIOMES) {
+          const engine = new TerrainEngine(25, 25);
+          const plan = engine.planBiomeGeneration(biomeKey, {
+            ...normalizeBiomeGenerationChoices(biomeKey, {
+              variant: biomeKey,
+              assetPack: 'hearthfold',
+            }),
+            seed: 42,
+            structures: false,
+          });
+          const prepared = await prepareBiomePlacements(gameManager, plan, {
+            captureVisibility: true,
+          });
+          if (!prepared.placements.length)
+            throw new Error(
+              `${biomeKey} prepared no scenery from ${plan.placements.length} placements`
+            );
+          expect(
+            prepared.placements.every(({ modelKey }) => modelKey?.startsWith('hearthfold-'))
+          ).toBe(true);
+          expect(prepared.visibilityModels.length).toBeGreaterThan(0);
+        }
+      } finally {
+        restoreFiles();
+      }
+    },
+    120000
+  );
+
+  test('Hearthfold cave tiles retain their scale, offsets, and orientation after reopening', async () => {
     const { gameManager, model } = preparationFixture();
-    model.material.name = 'Fire';
     gameManager.is3DModeActive = () => true;
-    gameManager.getTerrainHeight = () => 0;
-    gameManager.terrainEngine = { biomeKey: 'dungeon', biomeSeed: 42 };
+    gameManager.getTerrainHeight = () => -8;
+    gameManager.terrainEngine = { biomeKey: 'cavern', biomeSeed: 42 };
+    gameManager.spatial = {
+      tileWorldSize: 2,
+      elevationUnit: 0.3,
+      gridToWorld: (x, y) => ({ x: x * 2, y: 0, z: y * 2 }),
+    };
     const pool = new PlaceableMeshPool({ gameManager });
-    const torch = {
+    const base = {
       type: 'plant',
-      modelKey: 'source-dungeon-torch',
-      placeableId: 'source-dungeon-torch',
       generatedBiome: true,
-      biomeKey: 'dungeon',
+      biomeKey: 'cavern',
       biomeSeed: 42,
       gridX: 2,
-      gridY: 0,
-      gridOffsetX: 0,
-      gridOffsetY: -0.28,
+      gridY: 2,
     };
     try {
-      const handle = await pool.addPlaceable(torch, { strict: true });
-      const matrix = new three.Matrix4();
-      pool._groups.get(handle.key).instancedMesh.getMatrixAt(handle.index, matrix);
-      expect(matrix.elements[14]).toBeCloseTo(0.22);
-      const [saved] = await pool.snapshotPlacements();
-      expect(saved).toMatchObject({ gridOffsetX: 0, gridOffsetY: -0.28 });
-      await pool.restorePlacements([saved]);
-      const [restored] = await pool.snapshotPlacements();
-      expect(restored).toEqual(saved);
+      await pool.addPlaceable(
+        {
+          ...base,
+          modelKey: 'hearthfold-cave-floor-a',
+          placeableId: 'hearthfold-cave-floor-a',
+          gridOffsetX: 0.5,
+          gridOffsetY: 0.5,
+          angleRadians: Math.PI / 2,
+        },
+        { strict: true }
+      );
+      await pool.addPlaceable(
+        {
+          ...base,
+          modelKey: 'hearthfold-cave-wall-a',
+          placeableId: 'hearthfold-cave-wall-a',
+          gridOffsetX: 0,
+          gridOffsetY: -0.5,
+          angleRadians: 0,
+          tileSpan: 1,
+          wallHeightLevels: 16,
+          alignedCaveModules: true,
+        },
+        { strict: true }
+      );
+      const saved = await pool.snapshotPlacements();
+      expect(saved[0]).toMatchObject({
+        gridOffsetX: 0.5,
+        gridOffsetY: 0.5,
+        angleRadians: Math.PI / 2,
+        persistedScale: { x: 2, y: 2, z: 2 },
+      });
+      expect(saved[1].persistedScale.x).toBeCloseTo(1);
+      expect(saved[1].persistedScale.y).toBeCloseTo(2.4);
+      expect(saved[1].persistedScale.z).toBeCloseTo(2);
+      expect(saved[1].alignedCaveModules).toBe(true);
+      expect(pool.sightBlockingBounds()).toEqual([]);
+      await pool.restorePlacements(saved);
+      expect(await pool.snapshotPlacements()).toEqual(saved);
     } finally {
       pool.dispose();
       model.geometry.dispose();
       model.material.dispose();
     }
   });
+
+  test('partial cave floor modules align with their playable squares at every rotation', async () => {
+    const plan = new TerrainEngine(25, 25).planBiomeGeneration('cavern', {
+      seed: 42,
+      assetPack: 'hearthfold',
+      structures: false,
+    });
+    const model = new Mesh(new BoxGeometry(2, 0.2, 2), new MeshStandardMaterial());
+    model.position.y = 0.1;
+    model.updateMatrixWorld(true);
+    const gameManager = {
+      is3DModeActive: () => true,
+      getTerrainHeight: (x, z) => plan.heights[z][x],
+      terrainEngine: { biomeKey: 'cavern', biomeSeed: 42 },
+      threeSceneManager: { scene: new Scene() },
+      modelAssetCache: { getModel: async () => model },
+      spatial: {
+        tileWorldSize: 1,
+        elevationUnit: 0.3,
+        gridToWorld: (x, z) => ({ x, y: 0, z }),
+      },
+    };
+    const pool = new PlaceableMeshPool({ gameManager });
+    const fragments = plan.placements.filter(({ modelKey }) =>
+      /^hearthfold-cave-floor-[ab]-(nw|ne|sw|se)$/.test(modelKey)
+    );
+    try {
+      expect(new Set(fragments.map(({ angleRadians }) => angleRadians)).size).toBe(4);
+      for (const fragment of fragments) {
+        const handle = await pool.addPlaceable(fragment, { strict: true });
+        const mesh = pool._groups.get(handle.key).instancedMesh;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const transform = new three.Matrix4();
+        mesh.getMatrixAt(handle.index, transform);
+        const bounds = mesh.geometry.boundingBox.clone().applyMatrix4(transform);
+        expect(bounds.min.x).toBeCloseTo(fragment.gridX);
+        expect(bounds.max.x).toBeCloseTo(fragment.gridX + 1);
+        expect(bounds.min.z).toBeCloseTo(fragment.gridY);
+        expect(bounds.max.z).toBeCloseTo(fragment.gridY + 1);
+      }
+      const saved = await pool.snapshotPlacements();
+      await pool.restorePlacements(saved);
+      expect(await pool.snapshotPlacements()).toEqual(saved);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('cave wall modules keep their proportions and aligned storeys over uneven ground', async () => {
+    const model = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
+    model.position.y = 1;
+    model.updateMatrixWorld(true);
+    const gameManager = {
+      modelAssetCache: { getModel: async () => model },
+      spatial: {
+        tileWorldSize: 1,
+        elevationUnit: 0.5,
+        gridToWorld: (x, z) => ({ x, y: 0, z }),
+      },
+    };
+    const wall = {
+      type: 'plant',
+      modelKey: 'hearthfold-cave-wall-a-full',
+      placeableId: 'hearthfold-cave-wall-a-full',
+      generatedBiome: true,
+      biomeKey: 'cavern',
+      gridY: 0,
+      gridOffsetX: 0.5,
+      gridOffsetY: -0.5,
+      angleRadians: 0,
+      tileSpan: 2,
+      wallBaseLevel: -8,
+      wallTopLevel: 8,
+    };
+    try {
+      const prepared = await prepareBiomePlacements(gameManager, {
+        biomeKey: 'cavern',
+        seed: 42,
+        heights: [[-8, -7]],
+        placements: [
+          { ...wall, gridX: 0 },
+          { ...wall, gridX: 1 },
+        ],
+      });
+      expect(prepared.placements).toHaveLength(8);
+      for (const x of [0, 1]) {
+        const layers = prepared.placements.filter(({ gridX }) => gridX === x);
+        expect(layers.map(({ persistedScale }) => persistedScale)).toEqual(
+          Array(4).fill({ x: 1, y: 1, z: 1 })
+        );
+        expect(
+          layers.map(({ heightOffset }) => heightOffset + [-8, -7][x] * 0.5).sort((a, b) => a - b)
+        ).toEqual([-4, -2, 0, 2]);
+      }
+      gameManager.is3DModeActive = () => true;
+      gameManager.getTerrainHeight = (x) => [-8, -7][x];
+      gameManager.terrainEngine = { biomeKey: 'cavern', biomeSeed: 42 };
+      gameManager.threeSceneManager = { scene: new Scene() };
+      const pool = new PlaceableMeshPool({ gameManager });
+      try {
+        await pool.restorePlacements(prepared.placements);
+        expect(await pool.snapshotPlacements()).toEqual(prepared.placements);
+      } finally {
+        pool.dispose();
+      }
+    } finally {
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('partial cave walls meet their physical grid edges at every rotation', async () => {
+    const plan = new TerrainEngine(25, 25).planBiomeGeneration('cavern', {
+      seed: 42,
+      assetPack: 'hearthfold',
+      structures: true,
+    });
+    const model = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
+    model.position.y = 1;
+    model.updateMatrixWorld(true);
+    const gameManager = {
+      is3DModeActive: () => true,
+      getTerrainHeight: (x, z) => plan.heights[z][x],
+      terrainEngine: { biomeKey: 'cavern', biomeSeed: 42 },
+      threeSceneManager: { scene: new Scene() },
+      modelAssetCache: { getModel: async () => model },
+      spatial: {
+        tileWorldSize: 1,
+        elevationUnit: 0.3,
+        gridToWorld: (x, z) => ({ x, y: 0, z }),
+      },
+    };
+    const pool = new PlaceableMeshPool({ gameManager });
+    const walls = plan.placements.filter(({ modelKey }) =>
+      /^hearthfold-cave-wall-[ab]-(?:recess-)?(left|right)$/.test(modelKey)
+    );
+    try {
+      expect(new Set(walls.map(({ angleRadians }) => angleRadians)).size).toBe(4);
+      for (const wall of walls) {
+        const [base] = expandHearthfoldWallStoreys([wall], {
+          ...gameManager.spatial,
+          getHeight: gameManager.getTerrainHeight,
+        });
+        const handle = await pool.addPlaceable(base, { strict: true });
+        const mesh = pool._groups.get(handle.key).instancedMesh;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        const transform = new three.Matrix4();
+        mesh.getMatrixAt(handle.index, transform);
+        const bounds = mesh.geometry.boundingBox.clone().applyMatrix4(transform);
+        const horizontal = Math.abs(Math.cos(wall.angleRadians)) > 0.5;
+        const axis = horizontal ? 'x' : 'z';
+        const first = horizontal ? wall.gridX : wall.gridY;
+        expect(bounds.min[axis]).toBeCloseTo(first);
+        expect(bounds.max[axis]).toBeCloseTo(first + 1);
+      }
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('cave wall relief varies surface depth while leaving modular joins and extents intact', () => {
+    const geometry = new three.PlaneGeometry(2, 2, 8, 8).translate(0, 1, 0.25);
+    geometry.attributes.position.setZ(0, 0.65);
+    geometry.attributes.position.setZ(8, -1);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const base = createPlaceableModelGeometry(three, root, 'hearthfold-cave-wall-a-full');
+    const variants = [1, 2, 3].map((profile) =>
+      createPlaceableModelGeometry(three, root, `hearthfold-cave-wall-a-relief-${profile}-full`)
+    );
+    try {
+      const source = base.geometry.getAttribute('position');
+      const signatures = new Set();
+      for (const variant of variants) {
+        const positions = variant.geometry.getAttribute('position');
+        let maximumChange = 0;
+        const depths = [];
+        for (let index = 0; index < source.count; index++) {
+          const x = source.getX(index);
+          const y = source.getY(index);
+          const original = source.getZ(index);
+          const depth = positions.getZ(index);
+          const change = Math.abs(depth - original);
+          maximumChange = Math.max(maximumChange, change);
+          depths.push(depth.toFixed(5));
+          expect(depth).toBeGreaterThanOrEqual(-1 - 1e-6);
+          expect(depth).toBeLessThanOrEqual(0.65 + 1e-6);
+          if (Math.abs(x) === 1 || y === 0 || y === 2) expect(depth).toBeCloseTo(original, 6);
+        }
+        expect(maximumChange).toBeGreaterThan(0.2);
+        expect(maximumChange).toBeLessThanOrEqual(0.45);
+        signatures.add(depths.join(','));
+      }
+      expect(signatures.size).toBe(3);
+      const positions = variants[0].geometry.getAttribute('position');
+      const normals = variants[0].geometry.getAttribute('normal');
+      const at = (x, y) => {
+        for (let index = 0; index < positions.count; index++)
+          if (positions.getX(index) === x && positions.getY(index) === y) return index;
+        throw new Error('The wall relief fixture is missing a sample point');
+      };
+      const point = (x, y) => new Vector3().fromBufferAttribute(positions, at(x, y));
+      const tangentX = point(0.75, 0.5).sub(point(0.25, 0.5));
+      const tangentY = point(0.5, 0.75).sub(point(0.5, 0.25));
+      const expectedNormal = tangentX.cross(tangentY).normalize();
+      const actualNormal = new Vector3().fromBufferAttribute(normals, at(0.5, 0.5));
+      expect(actualNormal.dot(expectedNormal)).toBeGreaterThan(0.95);
+    } finally {
+      base.geometry.dispose();
+      for (const variant of variants) variant.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  test('relief preserves the cut seam of partial cave wall modules', () => {
+    const geometry = new three.PlaneGeometry(2, 2, 7, 8).translate(0, 1, 0.25);
+    geometry.attributes.position.setZ(0, 0.65);
+    geometry.attributes.position.setZ(7, -1);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const base = createPlaceableModelGeometry(three, root, 'hearthfold-cave-wall-a-left');
+    const relief = createPlaceableModelGeometry(
+      three,
+      root,
+      'hearthfold-cave-wall-a-relief-1-left'
+    );
+    try {
+      const source = base.geometry.getAttribute('position');
+      const modified = relief.geometry.getAttribute('position');
+      expect(modified.count).toBe(source.count);
+      let seamVertices = 0;
+      for (let index = 0; index < source.count; index++) {
+        if (Math.abs(source.getX(index)) > 1e-6) continue;
+        seamVertices++;
+        expect(modified.getZ(index)).toBeCloseTo(source.getZ(index), 6);
+      }
+      expect(seamVertices).toBeGreaterThan(0);
+    } finally {
+      base.geometry.dispose();
+      relief.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  test('route-side cave walls remain entirely outside the playable edge', () => {
+    const geometry = new BoxGeometry(2, 2, 1.3).translate(0, 1, 0);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const wall = createPlaceableModelGeometry(
+      three,
+      root,
+      'hearthfold-cave-wall-a-recess-relief-1-full'
+    );
+    try {
+      wall.geometry.computeBoundingBox();
+      expect(wall.geometry.boundingBox.max.z).toBeLessThanOrEqual(0);
+    } finally {
+      wall.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  test('generated cave corners provide separately cuttable wall arms at every storey', () => {
+    const corner = {
+      modelKey: 'hearthfold-cave-wall-corner-inner',
+      placeableId: 'hearthfold-cave-wall-corner-inner',
+      gridX: 1,
+      gridY: 1,
+      gridOffsetX: -0.5,
+      gridOffsetY: -0.5,
+      angleRadians: Math.PI / 2,
+      wallBaseLevel: -8,
+      wallTopLevel: 8,
+    };
+    const expanded = expandHearthfoldWallStoreys([corner], {
+      tileWorldSize: 1,
+      elevationUnit: 0.5,
+      getHeight: () => -8,
+    });
+    expect(expanded).toHaveLength(8);
+    for (const height of [0, 2, 4, 6])
+      expect(
+        expanded
+          .filter(({ heightOffset }) => heightOffset === height)
+          .map(({ modelKey }) => modelKey)
+          .sort()
+      ).toEqual(['hearthfold-cave-wall-corner-inner-x', 'hearthfold-cave-wall-corner-inner-z']);
+  });
+
+  test.each(['inner', 'outer'])('split %s corners retain the original wall surface', (shape) => {
+    const geometry = new BoxGeometry(2, 2, 2).translate(0, 1, 0);
+    const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const id = `hearthfold-cave-wall-corner-${shape}`;
+    const whole = createPlaceableModelGeometry(three, root, id);
+    const pieces = ['x', 'z'].map((part) =>
+      createPlaceableModelGeometry(three, root, `${id}-${part}`)
+    );
+    try {
+      const original = new Mesh(whole.geometry, material);
+      const split = pieces.map(({ geometry: piece }) => new Mesh(piece, material));
+      for (const along of [-0.75, -0.25, 0.25, 0.75])
+        for (const height of [0.4, 1, 1.6])
+          for (const fromX of [true, false]) {
+            const origin = fromX ? new Vector3(3, height, along) : new Vector3(along, height, 3);
+            const direction = fromX ? new Vector3(-1, 0, 0) : new Vector3(0, 0, -1);
+            const ray = new three.Raycaster(origin, direction);
+            const expected = ray.intersectObject(original)[0];
+            const actual = ray.intersectObjects(split).sort((a, b) => a.distance - b.distance)[0];
+            expect(expected).toBeDefined();
+            expect(actual).toBeDefined();
+            expect(actual.distance).toBeCloseTo(expected.distance, 5);
+          }
+    } finally {
+      whole.geometry.dispose();
+      for (const piece of pieces) piece.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
+
+  test('Hearthfold cave columns keep their authored proportions when generated', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => -8;
+    gameManager.terrainEngine = { biomeKey: 'cavern', biomeSeed: 42 };
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      await pool.addPlaceable(
+        {
+          type: 'plant',
+          modelKey: 'hearthfold-cave-column-01',
+          placeableId: 'hearthfold-cave-column-01',
+          generatedBiome: true,
+          biomeKey: 'cavern',
+          biomeSeed: 42,
+          gridX: 2,
+          gridY: 2,
+        },
+        { strict: true }
+      );
+      const [saved] = await pool.snapshotPlacements();
+      expect(saved.persistedScale.x).toBeCloseTo(saved.persistedScale.y);
+      expect(saved.persistedScale.y).toBeCloseTo(saved.persistedScale.z);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test.each([
+    ['source-dungeon-torch', true],
+    ['hearthfold-dungeon-torch', false],
+  ])(
+    '%s planned torches retain their wall offsets through save and restore',
+    async (modelKey, generatedBiome) => {
+      const { gameManager, model } = preparationFixture();
+      model.material.name = 'Fire';
+      gameManager.is3DModeActive = () => true;
+      gameManager.getTerrainHeight = () => 0;
+      gameManager.terrainEngine = { biomeKey: 'dungeon', biomeSeed: 42 };
+      const pool = new PlaceableMeshPool({ gameManager });
+      const torch = {
+        type: 'plant',
+        modelKey,
+        placeableId: modelKey,
+        ...(generatedBiome ? { generatedBiome: true } : { persistedScale: { x: 1, y: 1, z: 1 } }),
+        biomeKey: 'dungeon',
+        biomeSeed: 42,
+        gridX: 2,
+        gridY: 0,
+        gridOffsetX: 0,
+        gridOffsetY: -0.28,
+      };
+      try {
+        const handle = await pool.addPlaceable(torch, { strict: true });
+        const matrix = new three.Matrix4();
+        pool._groups.get(handle.key).instancedMesh.getMatrixAt(handle.index, matrix);
+        expect(matrix.elements[14]).toBeCloseTo(0.22);
+        const [saved] = await pool.snapshotPlacements();
+        expect(saved).toMatchObject({ gridOffsetX: 0, gridOffsetY: -0.28 });
+        await pool.restorePlacements([saved]);
+        const [restored] = await pool.snapshotPlacements();
+        expect(restored).toEqual(saved);
+      } finally {
+        pool.dispose();
+        model.geometry.dispose();
+        model.material.dispose();
+      }
+    }
+  );
 
   test('saved scenery carries its actual transformed bounds for connected-room visibility', async () => {
     const { gameManager, model } = preparationFixture();

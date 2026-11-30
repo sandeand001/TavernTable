@@ -2786,6 +2786,57 @@ test(
 );
 
 test(
+  'cloud-committed-spell-visual reaches the owner and member exactly once',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { cleanup: true });
+    await f.library.edit(f.hero, { classId: 'wizard', level: 5 });
+    const spellId = await f.library.add(f.hero, 'spell:mage-hand');
+    await f.library.prepare(f.hero, spellId, true);
+    const owner = await f.openOwner();
+    assert.equal((await owner.next()).value.kind, 'owner-checkpoint');
+    const member = await f.openMember();
+    const checkpoint = (await member.next()).value.checkpoint;
+    const connection = f.track(
+      new CloudPlayerSessionConnection({
+        store: f.member.client,
+        campaignId: f.campaign.id,
+        access: f.grant.access,
+        sessionId: f.live.sessionId,
+      })
+    );
+    await connection.open({ observerTokenId: 'token-1', mapId: 'map-main' });
+    const command = playerMove(f, checkpoint).command;
+    command.kind = 'action.use';
+    command.payload = {
+      actionId: `spell:${spellId}`,
+      targeting: { origin: { x: 7.5, y: 0, z: 12.5 } },
+    };
+    const accepted = await connection.call('playerCommand', [f.campaign.id, command]);
+    assert.deepEqual(accepted.receipt.visual, {
+      actionId: 'action-cast-quick',
+      animationKey: 'actionCastQuick',
+    });
+    const ownerChange = (await owner.next()).value;
+    const memberChange = (await member.next()).value;
+    for (const change of [ownerChange, memberChange]) {
+      const visual = change.delta.presentations[0];
+      assert.equal(visual.commandId, command.commandId);
+      assert.equal(visual.actionId, 'action-cast-quick');
+      assert.equal(visual.animationKey, 'actionCastQuick');
+      assert.equal(JSON.stringify(visual).includes(spellId), false);
+    }
+    const repeated = await f.member.client.commitWorldCommand(
+      f.campaign.id,
+      { sessionId: f.live.sessionId, command },
+      f.grant.access
+    );
+    assert.equal(repeated.outcome, 'duplicate');
+    assert.equal(repeated.presentation, null);
+  }
+);
+
+test(
   'cloud visual actions never disclose a hidden actor or replay its action when a room becomes visible',
   { timeout: 60000 },
   async (t) => {

@@ -4,7 +4,7 @@ import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
 import { createInteriorCutaway, clipFloorSurfaceOverlap } from './InteriorCutaway.js';
 import { getMapTerrainAppearance } from './TerrainMaterialFactory.js';
 import TerrainSightMask from './TerrainSightMask.js';
-import { interiorFootprint, clipInteriorFootprint } from './InteriorFootprint.js';
+import { interiorFootprint, clipPlannedInteriorFace } from './InteriorFootprint.js';
 import { buildExteriorCavernWallGeometry } from './ExteriorCavernWallView.js';
 
 export function buildPlayerTerrainView({ world, map, observer, visibleMapIds, obstacles, three }) {
@@ -42,7 +42,9 @@ export function buildPlayerTerrainView({ world, map, observer, visibleMapIds, ob
         worldUnitsPerFoot: map.grid.tileWorldSize / 5,
         recordRoofSurfaces: true,
         ...(footprint
-          ? { clipFace: (_source, points) => clipInteriorFootprint(footprint, points) }
+          ? {
+              clipFace: (source, points) => clipPlannedInteriorFace(map, footprint, source, points),
+            }
           : {}),
         ...getMapTerrainAppearance(world, map),
       })
@@ -167,7 +169,10 @@ export function buildLogicalPassageTerrainView({
       three,
       worldUnitsPerFoot: target.grid.tileWorldSize / 5,
       ...(footprint
-        ? { clipFace: (_source, points) => clipInteriorFootprint(footprint, points) }
+        ? {
+            clipFace: (source, points) =>
+              clipPlannedInteriorFace(target, footprint, source, points),
+          }
         : {}),
       ...getMapTerrainAppearance(world, target),
     });

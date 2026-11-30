@@ -8,6 +8,8 @@ import { PickingService } from '../../../../src/scene/picking/PickingService.js'
 import { sceneState } from '../../../helpers/sceneState.js';
 import { createDomeVolumes } from '../../../../src/terrain/StructureShapes.js';
 import { reconcileBuildingScene } from '../../../../src/campaigns/BuildingAssembly.js';
+import { playerRenderAssets } from '../../../../src/campaigns/PlayerPresentation.js';
+import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
 import { getBuildingFloorAppearance } from '../../../../src/scene/terrain/TerrainMaterialFactory.js';
 import {
   CONSTRUCTION_MATERIALS,
@@ -215,6 +217,95 @@ test('idle floor projection frames reuse meshes without copying map boards', asy
     get.mockRestore();
   } finally {
     for (const token of gm.placedTokens) adapter.onTokenRemoved(token);
+    adapter.disposeMapProjectionTerrain();
+    adapter.disposeMovementRange();
+  }
+});
+
+test('a same-map door renders for the DM even without connected floor maps', async () => {
+  const { gm, adapter, observer } = fixture();
+  const originalTokens = [...gm.placedTokens];
+  try {
+    const scene = sceneState();
+    scene.terrain.heights = scene.terrain.heights.map((row) => row.map(() => 0));
+    const geometry = new TerrainGeometry({
+      widthFeet: 25,
+      depthFeet: 25,
+      getTerrainHeightFeet: () => 0,
+    });
+    geometry.addSolid({
+      id: 'wall',
+      bounds: { min: { x: 5, y: 0, z: 5 }, max: { x: 6, y: 10, z: 20 } },
+    });
+    geometry.carve({
+      id: 'opening',
+      bounds: { min: { x: 4.5, y: 0, z: 10 }, max: { x: 6.5, y: 8, z: 15 } },
+    });
+    scene.version = 2;
+    scene.terrain.geometry = geometry.save();
+    const world = CampaignWorld.fromScene(scene, {
+      ruleset: '2014',
+      library: gm.characterServices.library,
+    });
+    world.addConnection({
+      id: 'local-door',
+      name: 'Guest room',
+      kind: 'door',
+      open: false,
+      feature: { mapId: 'map-main', volumeIds: ['opening'] },
+      ends: [
+        { mapId: 'map-main', positionFeet: { x: 2.5, y: 0, z: 12.5 } },
+        { mapId: 'map-main', positionFeet: { x: 7.5, y: 0, z: 12.5 } },
+      ],
+      pathFeet: [],
+    });
+    gm.campaignWorld = world;
+    gm.campaignMapId = 'map-main';
+    gm.campaignView = world.createView({ focusTokenId: observer.id });
+    gm.placedTokens = [observer];
+    gm.terrainEngine.geometry.load(geometry.save());
+    await adapter.syncMapProjections();
+    const closed = gm.threeSceneManager.scene.getObjectByName('MapDoors:local-door');
+    expect(closed?.visible).toBe(true);
+    const closedBounds = new three.Box3().setFromObject(closed);
+    world.setDoorState('local-door', { open: true });
+    await adapter.syncMapProjections();
+    const opened = gm.threeSceneManager.scene.getObjectByName('MapDoors:local-door');
+    expect(opened?.visible).toBe(true);
+    expect(new three.Box3().setFromObject(opened).equals(closedBounds)).toBe(false);
+  } finally {
+    for (const token of originalTokens) adapter.onTokenRemoved(token);
+    adapter.disposeMapProjectionTerrain();
+    adapter.disposeMovementRange();
+  }
+});
+
+test('a player transition hides stale tokens from an area no longer authorized in the snapshot', async () => {
+  const { gm, adapter, window } = fixture();
+  const originalWorld = gm.campaignWorld;
+  const assets = playerRenderAssets(originalWorld, 'map-main', {
+    visibleMapIds: new Set(['map-main']),
+  });
+  gm.campaignWorld = new PublicPlayerLocation(assets);
+  gm.publicPlayerPresentation = { hasActor: (id) => id === window.id };
+  gm.playerVisibleMapIds = new Set(['map-main']);
+  window.__threeMesh = new three.Group();
+  gm.threeSceneManager.scene.add(window.__threeMesh);
+  try {
+    await expect(adapter.syncMapProjections()).resolves.not.toThrow();
+    expect(adapter.isTokenProjectionVisible(window)).toBe(false);
+    expect(window.__threeMesh.visible).toBe(false);
+    gm.campaignWorld = new PublicPlayerLocation(
+      playerRenderAssets(originalWorld, 'map-main', {
+        visibleMapIds: new Set(['map-main', 'inside']),
+      })
+    );
+    gm.playerVisibleMapIds.add('inside');
+    await adapter.syncMapProjections();
+    expect(adapter.isTokenProjectionVisible(window)).toBe(true);
+    expect(window.__threeMesh.visible).toBe(true);
+  } finally {
+    for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
     adapter.disposeMapProjectionTerrain();
     adapter.disposeMovementRange();
   }

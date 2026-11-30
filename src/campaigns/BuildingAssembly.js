@@ -10,6 +10,7 @@ import {
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import {
   buildingDimensions,
+  buildingEntryDoor,
   buildingWindows,
   buildingWindowSections,
   buildingWallPoint,
@@ -18,13 +19,25 @@ import {
   buildingIdentity,
   buildingSignature,
   buildingStairs,
+  isHearthfoldJettyBuilding,
+  hearthfoldSmithyFixtures,
+  HEARTHFOLD_SMITHY_ENTRIES,
   buildingLevels,
   buildingLevelElevation,
   cellarAccessLayout,
   structureDisplayName,
 } from '../terrain/BuildingModel.js';
+import {
+  HEARTHFOLD_INN_VERSION,
+  HEARTHFOLD_SMITHY_VERSION,
+  HEARTHFOLD_TAVERN_VERSION,
+} from '../config/assets/HearthfoldAssets.js';
 import { cellarConnectionFits } from '../terrain/CellarConnections.js';
 import { isBuildingJoinConnection } from '../terrain/BuildingSnaps.js';
+import {
+  isHearthfoldBuilding,
+  isHearthfoldOpenBuildingEntry,
+} from '../terrain/generation/HearthfoldCottage.js';
 import {
   mapFeetToCampaign,
   campaignToMapFeet,
@@ -247,6 +260,25 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
     ['south', offset.z + width, rows * 5],
   ])
     if (high - low > EPS) cut(name, { x: 0, y: -1000, z: low }, { x: cols * 5, y: 1000, z: high });
+  if (isHearthfoldJettyBuilding(spec) && floor === 0) {
+    const inset = 10 / 3;
+    cut(
+      'jetty-north',
+      { x: offset.x, y: -1000, z: offset.z },
+      { x: offset.x + length, y: 1000, z: offset.z + inset }
+    );
+    cut(
+      'jetty-south',
+      { x: offset.x, y: -1000, z: offset.z + width - inset },
+      { x: offset.x + length, y: 1000, z: offset.z + width }
+    );
+  }
+  if (spec.appearance?.kit === HEARTHFOLD_TAVERN_VERSION && floor === 0)
+    cut(
+      'tavern-notch',
+      { x: offset.x + length / 2, y: -1000, z: offset.z + width / 2 },
+      { x: offset.x + length, y: 1000, z: offset.z + width }
+    );
   if (spec.kind === 'turret') {
     const rect = [
       { x: 0, z: 0 },
@@ -300,6 +332,42 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
         id: `${prefix}${step.id}`,
         layerId: 'stairs',
         bounds: { min: move(step.bounds.min), max: move(step.bounds.max) },
+      });
+  if (spec.appearance?.kit === HEARTHFOLD_INN_VERSION && floor === 1) {
+    const feet = (metres) => (metres * 10) / 3;
+    for (const [index, x] of [4, 8].entries()) {
+      geometry.addSolid({
+        id: `${prefix}inn-guest-wall-${index}`,
+        layerId: 'ground',
+        bounds: {
+          min: move({ x: feet(x) - 0.5, y: 0, z: 0 }),
+          max: move({ x: feet(x) + 0.5, y: 10, z: feet(6) }),
+        },
+      });
+      cut(
+        `inn-guest-opening-${index}`,
+        move({ x: feet(x) - 0.75, y: 0, z: feet(2.9) }),
+        move({ x: feet(x) + 0.75, y: 8, z: feet(5.3) })
+      );
+    }
+  }
+  if (spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION && floor === 0)
+    for (const fixture of hearthfoldSmithyFixtures())
+      geometry.addSolid({
+        id: `${prefix}smithy-fixture-${fixture.id}`,
+        layerId: 'ground',
+        bounds: {
+          min: move({
+            ...fixture.bounds.min,
+            x: fixture.bounds.min.x + length / 2,
+            z: fixture.bounds.min.z + width / 2,
+          }),
+          max: move({
+            ...fixture.bounds.max,
+            x: fixture.bounds.max.x + length / 2,
+            z: fixture.bounds.max.z + width / 2,
+          }),
+        },
       });
   const saved = geometry.save();
   if (!previous && spec.building.cellarLayout) {
@@ -427,6 +495,33 @@ function featureConnection(owner, spec, maps, kind, id, side, u, floor, featureI
         owner.terrain.worldElevationUnit *
         5) /
       owner.grid.tileWorldSize;
+  else if (
+    kind === 'entry' &&
+    isHearthfoldBuilding(spec) &&
+    spec.appearance?.kit !== HEARTHFOLD_SMITHY_VERSION
+  ) {
+    if (spec.building.entranceStyle === 'level') {
+      const ground =
+        (owner.terrain.heights[Math.floor(outer.z / 5)][Math.floor(outer.x / 5)] *
+          owner.terrain.worldElevationUnit *
+          5) /
+        owner.grid.tileWorldSize;
+      if (Math.abs(ground - spec.baseFeet) > 1e-5)
+        throw new Error('A level Hearthfold entrance must meet the outside ground');
+      outer.y = spec.baseFeet;
+    } else {
+      const porch = owner.terrain.geometry.volumes.find(({ id }) => id === `${spec.id}-porch`);
+      if (!porch || porch.operation !== 'add' || !Number.isFinite(porch.bounds.max.y))
+        throw new Error('The Hearthfold entry requires its physical step');
+      outer.y = porch.bounds.max.y;
+    }
+  } else if (kind === 'entry' && spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION) {
+    outer.y =
+      (owner.terrain.heights[Math.floor(outer.z / 5)][Math.floor(outer.x / 5)] *
+        owner.terrain.worldElevationUnit *
+        5) /
+      owner.grid.tileWorldSize;
+  }
   return {
     id: `${buildingIdentity(owner.id, spec.id)}-${id}`,
     name:
@@ -434,8 +529,17 @@ function featureConnection(owner, spec, maps, kind, id, side, u, floor, featureI
         ? `Floor ${floor + 1} window`
         : kind === 'balcony'
           ? `Floor ${floor + 1} balcony`
-          : 'Building entrance',
-    kind: kind === 'window' ? 'window' : 'door',
+          : kind === 'entry' && isHearthfoldOpenBuildingEntry(spec)
+            ? id === 'entry-east'
+              ? 'Side workshop opening'
+              : 'Workshop opening'
+            : 'Building entrance',
+    kind:
+      kind === 'window'
+        ? 'window'
+        : kind === 'entry' && isHearthfoldOpenBuildingEntry(spec)
+          ? 'opening'
+          : 'door',
     ...(kind === 'window' ? { outsideMapId: owner.id } : {}),
     building: { ownerMapId: owner.id, structureId: spec.id, floor, kind, featureId: id },
     feature: { mapId: owner.id, volumeIds: [featureId] },
@@ -709,6 +813,15 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
   for (const owner of owners) {
     for (const spec of owner.terrain.geometry?.structures || []) {
       if (!spec.building) continue;
+      if (spec.building.interiorMode === 'separate') {
+        if (
+          [...previous.values()].some(
+            (map) => map.building?.ownerMapId === owner.id && map.building.structureId === spec.id
+          )
+        )
+          throw new Error('A separate interior cannot replace existing building floors');
+        continue;
+      }
       const floors = [];
       for (const { id: floor } of buildingLevels(spec)) {
         const id = buildingFloorId(owner.id, spec.id, floor);
@@ -730,20 +843,27 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
         floors.push(map);
         maps.push(map);
       }
-      if (spec.kind !== 'cellar' && !entryUsesBuildingJoin(owner, spec))
-        connections.push(
-          featureConnection(
-            owner,
-            spec,
-            floors,
-            'entry',
-            'entry',
-            'south',
-            0.5,
-            0,
-            `${spec.id}-entry-door`
-          )
-        );
+      if (spec.kind !== 'cellar' && !entryUsesBuildingJoin(owner, spec)) {
+        const entry = buildingEntryDoor(spec);
+        const entries =
+          spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION
+            ? HEARTHFOLD_SMITHY_ENTRIES
+            : [{ id: 'entry', u: entry.u }];
+        for (const opening of entries)
+          connections.push(
+            featureConnection(
+              owner,
+              spec,
+              floors,
+              'entry',
+              opening.id,
+              entry.side,
+              opening.u,
+              0,
+              `${spec.id}-${opening.id === 'entry' ? 'entry-door' : opening.id}`
+            )
+          );
+      }
       for (const window of buildingWindows(spec))
         for (const section of buildingWindowSections(spec, window)) {
           const connection = featureConnection(

@@ -1,12 +1,14 @@
 import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
 import { BRUSH_COLORS } from '../../terrain/brush/BrushCommon.js';
+import { expandHearthfoldWallStoreys } from '../../terrain/flora/BiomePopulation.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { validateConstructionEdit } from '../../campaigns/CampaignConstruction.js';
 import { CampaignBuildingEditor } from '../../campaigns/CampaignBuildingEditor.js';
 import { getModelSupportBounds } from '../../core/ModelPostProcessing.js';
-import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
+import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
 import { fitTreeScale } from './treeSupport.js';
 import { resolveCavernSceneryClearance } from './CavernSceneryClearance.js';
+import { isHearthfoldCaveWallTile } from './HearthfoldCaveWalls.js';
 import {
   cavernRecipeEntrances,
   cavernRecipeRoutes,
@@ -161,7 +163,7 @@ export class TerrainEngineSceneAdapter {
       /^tree-/.test(id || '') ||
       TERRAIN_PLACEABLES[id]?.type === 'plant-family' ||
       ['cactus', 'rock', 'prop', 'ore', 'treasure', 'light', 'tree'].includes(
-        getPurePolyAsset(id)?.kind
+        getBiomeSceneryAsset(id)?.kind
       )
     );
   }
@@ -226,8 +228,13 @@ export class TerrainEngineSceneAdapter {
     const gm = this.gameManager;
     const pool = gm.placeableMeshPool;
     if (!pool) return;
+    const expanded = expandHearthfoldWallStoreys(placements, {
+      tileWorldSize: gm.spatial?.tileWorldSize,
+      elevationUnit: gm.spatial?.elevationUnit,
+      getHeight: (x, y) => gm.getTerrainHeight(x, y),
+    });
     pool.purgeAll();
-    for (const placement of placements) pool.addPlaceable(placement);
+    for (const placement of expanded) pool.addPlaceable(placement);
     if (pool.whenSettled) {
       const epoch = pool._clearEpoch;
       void pool
@@ -248,6 +255,8 @@ export class TerrainEngineSceneAdapter {
             checkSupport: true,
             biomeKey: this.engine.biomeKey,
           });
+          if (placements.some(({ modelKey }) => isHearthfoldCaveWallTile(modelKey)))
+            gm.terrainRebuilder?.request();
         })
         .catch((error) => {
           GameErrors.gameState(error, {

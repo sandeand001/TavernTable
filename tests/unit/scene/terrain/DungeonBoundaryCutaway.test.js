@@ -541,6 +541,68 @@ test('perimeter and overhead lintel models are hidden independently and restored
   }
 });
 
+test('planned exterior wall panels outside the grid follow their owning boundary cutaway', () => {
+  const cells = new Uint8Array(25 * 25);
+  const tops = new Float64Array(25 * 25);
+  for (let x = 0; x < 25; x++) {
+    cells[x] = cells[24 * 25 + x] = 1;
+    tops[x] = tops[24 * 25 + x] = 2;
+  }
+  const cutaway = new BoundaryWallCutaway({
+    cols: 25,
+    rows: 25,
+    getHeight: () => 0,
+    tileWorldSize: 1,
+    elevationUnit: 0.3,
+    three,
+    boundary: { cells, tops, includesSpan: () => false, lintels: new Map() },
+  });
+  const terrain = new three.BufferGeometry();
+  terrain.setAttribute(
+    'position',
+    new three.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1], 3)
+  );
+  terrain.setAttribute('boundaryWallCell', new three.Float32BufferAttribute([0, 0, 0], 1));
+  const terrainMaterial = new three.MeshBasicMaterial();
+  const mesh = new three.Mesh(terrain, terrainMaterial);
+  const assets = new three.Group();
+  const geometry = new three.BoxGeometry(1, 2, 0.2);
+  const material = new three.MeshBasicMaterial();
+  const models = new three.InstancedMesh(geometry, material, 2);
+  models.userData.structureIds = ['exterior:wall:south:12:24', 'exterior:wall:north:12:0'];
+  models.setMatrixAt(0, new three.Matrix4().makeTranslation(12.5, 1, 25.2));
+  models.setMatrixAt(1, new three.Matrix4().makeTranslation(12.5, 1, -0.2));
+  assets.add(models);
+  mesh.add(assets);
+  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
+  const matrix = new three.Matrix4();
+  try {
+    cutaway.attach(mesh);
+    cutaway.attachWallModels(assets, new Set(models.userData.structureIds));
+    camera.position.set(12.5, 5, 36);
+    camera.lookAt(12.5, 0, 23.5);
+    camera.updateProjectionMatrix();
+    cutaway.update(camera);
+    models.getMatrixAt(0, matrix);
+    expect(matrix.elements[0]).toBe(0);
+    models.getMatrixAt(1, matrix);
+    expect(matrix.elements[0]).toBe(1);
+    camera.position.set(12.5, 5, -11);
+    camera.lookAt(12.5, 0, 1.5);
+    cutaway.update(camera);
+    models.getMatrixAt(0, matrix);
+    expect(matrix.elements[0]).toBe(1);
+    models.getMatrixAt(1, matrix);
+    expect(matrix.elements[0]).toBe(0);
+  } finally {
+    terrain.dispose();
+    terrainMaterial.dispose();
+    geometry.dispose();
+    material.dispose();
+    models.dispose();
+  }
+});
+
 test.each([2, 42])('generated Dungeon seed %i reveals doorway centers but not jambs', (seed) => {
   const engine = new TerrainEngine(18, 18);
   engine.generateBiomeElevation('dungeon', { seed, dungeonRoomCount: 6 });

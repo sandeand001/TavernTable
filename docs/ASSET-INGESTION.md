@@ -2,6 +2,8 @@
 
 This is the repeatable contract for bringing new model packs into TavernTable.
 `TODO.md` owns active pack-specific work; this file defines the common process.
+Building composition, furnishing, window playability and purposeful color
+variation must also follow [BUILDING-STANDARDS.md](./BUILDING-STANDARDS.md).
 
 ## 1. Source record
 
@@ -16,6 +18,51 @@ Before copying an asset into runtime folders, record:
 
 Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
+
+The Hearthfold bundle folder is ignored by Git and blocked by newly started
+local hosts. Ten Hearthfold packs have 180 selected encrypted models for
+the current private biome previews and native building pilots; source details and
+fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
+`hearthfold-v1` key in an access-restricted keyring outside the checkout.
+Derived cave tile fragments and sparse ground authenticate the original model
+envelope and adapt its geometry in memory; no separate plaintext models are
+distributed.
+Restart older local hosts to apply the source-folder restriction. Production
+delivery requires separate review of the included license and the VTT use case.
+The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
+candidates, gaps and current preview status; it does not imply visual approval
+or production distribution permission.
+The native townhouse pilot uses a straight 15-tread Furniture kit staircase and
+a matching, tile-aligned upper-floor opening; its physical steps remain the
+traversal and collision authority.
+The village trade pilots use a bake oven, woodworking stations and Market goods
+with a barn-opening workshop and a hipped-roof cooperage. Their separate
+showcase does not replace existing maps or the selectable village generator.
+The weaver pilot reuses the measured straight stair for two connected floors;
+the tailor and herbalist pilots use distinct roofs and trade-specific furnishings.
+The venue pilots add a healer, a two-storey inn with a supported jetty and an
+L-shaped tavern with a native roof valley. The inn's guest-room entrances are
+open passages, not closable doors.
+The landmark pilots add a jettied shop and residence, an open barn and a
+chapel assembled on the Temple kit's 4 m grid. The chapel's protected door
+frame is derived in memory from the animated source with the leaves removed;
+the existing procedural door controls opening and closing.
+The open smithy pilot uses the Village workshop with roof and roofless views
+clipped in memory, plus a Crafting Stations quench trough. Its authored forge,
+anvil and other built-in workstations are static fixtures with physical bounds.
+
+Standing shop shelves support saved `hearthfold-shelf-finish-*` variants:
+original green, natural wood, dusty blue and muted burgundy. The original
+`modelKey` remains unchanged. Painting combines measured normalized frame
+coordinates with the source atlas strip and green pigment; the merchandise jar
+shares that strip and must not be recolored. Material-owned shader uniforms
+retain texture detail, UVs, alpha, unpainted wood and geometry fingerprints.
+Building recipes assign restrained themes once and preserve saved choices.
+Existing reviews are not recolored automatically.
+Tailor cloth stock uses saved `hearthfold-cloth-palette-*` variants with four
+measured fabric atlas regions. The supporting crate, hardware and wooden
+spindle ends retain their source materials. Palette sets are examples of
+purposeful merchandise variation, not a limit on future suitable colors.
 
 ## Protected model delivery
 
@@ -76,7 +123,9 @@ development host may explicitly load a private keyring using
 direct loopback requests only, not forwarded or public-origin requests. This is
 for local development, not a substitute for the central online key service.
 Without a configured keyring the built-in scenery remains available, protected
-scenery is disabled, and no plaintext fallback is used. Local servers already
+scenery and the protected Elf, Orc, Imp and Puglin appearances are disabled,
+and no plaintext fallback is used. Those six character models require the
+`quaternius-character-v1` key in the configured keyring. Local servers already
 running before this change must be restarted to load keys and enforce the latest
 static-file restrictions.
 
@@ -94,6 +143,10 @@ npm start
 
 The value is a private file path, not the key itself. The key service must be
 configured separately for cloud campaigns and remote players.
+
+Tests using the real encrypted humanoid rigs require the same environment
+variable. Without it, the focused rig suites exercise unprotected models and
+synthetic protected-access checks, but skip the six encrypted source rigs.
 
 Use a new key ID when rotating a key, retain older IDs while their frontend
 releases remain usable, and re-encrypt under the new ID. Keyrings are read once
@@ -115,6 +168,22 @@ For each approved model:
 6. Decide collision, cover, sight blocking, shadow and cutaway behavior.
 7. Preview from exterior, top-down, close zoom and player viewpoints.
 8. Verify save/reload identity and replacement fallback.
+
+Derived modular pieces can apply `meshOffsetZ`, `meshScaleZ` and `meshRotationY`
+after component selection, in that order. Calibrate these intrinsic corrections
+against the actual model's pane or mounting plane, rather than changing logical
+door/window directions. Support and sight bounds follow the same correction.
+Authored instances retain uniform saved scale; shallow interior trim is prepared
+in the asset geometry rather than by distorting individual placements.
+The chapel's extracted arched pane also needs a matching physical wall surround.
+Its measured glass arch is transformed with the saved pane scale and elevation.
+Generated masonry fills the rectangular opening outside that outline while
+retaining the existing centred climbing-body reveal beneath the stone frame.
+Climbing approaches align to that centre when the interior arch is narrower
+than its exterior aperture; rectangular mapped windows retain their existing
+approach behavior.
+Do not seal those gaps with non-colliding decorative patches or alter exterior
+travel dimensions to compensate for the interior representation.
 
 ## 3. Pack-to-use catalog
 
@@ -160,7 +229,7 @@ with their CC0 notice and source fingerprints included alongside runtime copies.
 
 ## Asset audit: 2026-11-21
 
-The [asset inventory](./ASSET-INVENTORY.csv) records 3,722 entries across
+The [asset inventory](./ASSET-INVENTORY.csv) records 4,332 entries across
 downloaded packs and legacy models, including individual castle-kit nodes,
 animation clips and dice. The original 1,125-entry audit groups alternate file
 formats and tavern LODs. The 2,597 Pure Poly entries each represent one
@@ -169,7 +238,9 @@ therefore not a count of unique models. Roles and candidate biome variants are
 planning classifications, **not** permission to place or generate an asset.
 Runtime status, the allowed biomes of manual placeables and current generation
 variants are listed separately. Update the inventory when an asset's
-registration or suitability changes.
+registration or suitability changes. Inventory eligibility includes temporarily
+hidden variants whose generation code is retained; the biome coverage list
+identifies which of those variants are not currently selectable.
 
 The original nine downloaded terrain packs contain 1,559 model files but 685
 distinct models or addressable modules. Ten of those models are now
@@ -298,7 +369,8 @@ but not automatically in natural Cavern.
 New Dead Forests use leafless legacy trees with a small chance of green survivors.
 The protected profile also mixes in six reviewed leafless Pure Poly shapes.
 The previously dominant legacy “bare” model has a crimson canopy and is no longer
-generated in Dead or Petrified Forests. Existing placements are unchanged.
+generated in Dead Forest. Petrified Forest is no longer available for new
+generation. Existing placements are unchanged.
 The other 2,400 variants remain source-only candidates. Production distribution
 and user visual acceptance remain open.
 

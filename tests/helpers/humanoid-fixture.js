@@ -1,24 +1,41 @@
 import fs from 'fs';
 import path from 'path';
-import { TextDecoder } from 'util';
+import { TextDecoder, TextEncoder } from 'util';
+import { webcrypto } from 'crypto';
 import * as three from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Token3DAdapter } from '../../src/scene/Token3DAdapter.js';
 import { TOKEN_3D_MODELS } from '../../src/config/token-adapter/MannequinConfig.js';
+import { CHARACTER_DEFINITIONS } from '../../src/config/CharacterCatalog.js';
+import { decryptProtectedAsset } from '../../src/core/ProtectedAsset.js';
+import { loadProtectedAssetKeys } from '../../tools/cloud/protected-assets.js';
 
 const projectRoot = path.resolve(__dirname, '..', '..');
 const models = new Map();
 const clips = new Map();
 const sources = new Map();
 
+export const testedHumanoidTypes = CHARACTER_DEFINITIONS.filter(
+  ({ model }) => !model.protectedKeyId || process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+).map(({ id }) => id);
+
 export function installHumanoidAssetFiles() {
   const decoder = globalThis.TextDecoder;
+  const encoder = globalThis.TextEncoder;
   const createObjectURL = window.URL.createObjectURL;
+  const revokeObjectURL = window.URL.revokeObjectURL;
   globalThis.TextDecoder = TextDecoder;
+  globalThis.TextEncoder = TextEncoder;
   let imageId = 0;
   window.URL.createObjectURL = () => `blob:humanoid-fixture-${imageId++}`;
+  window.URL.revokeObjectURL = () => {};
   const textures = jest
     .spyOn(three.TextureLoader.prototype, 'load')
-    .mockImplementation(() => new three.Texture());
+    .mockImplementation((_url, onLoad) => {
+      const texture = new three.Texture();
+      queueMicrotask(() => onLoad?.(texture));
+      return texture;
+    });
   const files = jest
     .spyOn(three.FileLoader.prototype, 'load')
     .mockImplementation(function (url, onLoad, onProgress, onError) {
@@ -33,7 +50,7 @@ export function installHumanoidAssetFiles() {
       }
       const data =
         this.responseType === 'arraybuffer'
-          ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+          ? Uint8Array.from(bytes).buffer
           : bytes.toString('utf8');
       queueMicrotask(() => onLoad(data));
     });
@@ -42,8 +59,12 @@ export function installHumanoidAssetFiles() {
     textures.mockRestore();
     if (decoder === undefined) delete globalThis.TextDecoder;
     else globalThis.TextDecoder = decoder;
+    if (encoder === undefined) delete globalThis.TextEncoder;
+    else globalThis.TextEncoder = encoder;
     if (createObjectURL === undefined) delete window.URL.createObjectURL;
     else window.URL.createObjectURL = createObjectURL;
+    if (revokeObjectURL === undefined) delete window.URL.revokeObjectURL;
+    else window.URL.revokeObjectURL = revokeObjectURL;
     models.clear();
     clips.clear();
     sources.clear();
@@ -88,6 +109,31 @@ export async function createHumanoidFixture({
   adapter._animationSourceCache = sources;
   gm.token3DAdapter = adapter;
   const config = TOKEN_3D_MODELS[type];
+  if (config.protectedKeyId) {
+    const keyring = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE;
+    if (!keyring) throw new Error('Protected humanoid tests require a private asset keyring');
+    const keys = await loadProtectedAssetKeys(projectRoot, keyring);
+    gm.modelAssetCache = {
+      hasProtectedAssetKeyProvider: () => true,
+      protectedAccessVersion: 1,
+      async loadProtectedGltf(id, descriptor) {
+        const key = keys.get(descriptor.protectedKeyId);
+        if (!key) throw new Error(`The protected humanoid test key is unavailable: ${id}`);
+        const encrypted = Uint8Array.from(
+          fs.readFileSync(path.resolve(projectRoot, descriptor.path))
+        );
+        const plaintext = await decryptProtectedAsset({
+          encrypted,
+          key,
+          keyId: descriptor.protectedKeyId,
+          assetId: id,
+          crypto: webcrypto,
+        });
+        const bytes = Uint8Array.from(new Uint8Array(plaintext));
+        return new GLTFLoader().parseAsync(bytes.buffer, '');
+      },
+    };
+  }
   const animations = animationKeys
     ? Object.fromEntries(animationKeys.map((key) => [key, config.animations[key]]))
     : config.animations;

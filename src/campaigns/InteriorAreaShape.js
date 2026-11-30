@@ -109,6 +109,58 @@ export function interiorAreaContains(area, x, z) {
   });
 }
 
+export function interiorAreaCellMask(area) {
+  const cols = area.widthFeet / CELL_FEET;
+  const rows = area.depthFeet / CELL_FEET;
+  return Array.from({ length: rows }, (_, z) =>
+    Array.from({ length: cols }, (_, x) => {
+      const minX = x * CELL_FEET;
+      const maxX = minX + CELL_FEET;
+      const minZ = z * CELL_FEET;
+      const maxZ = minZ + CELL_FEET;
+      return interiorAreaParts(area).some((part) => {
+        if (part.kind === 'circle') {
+          const centerX = part.xFeet + part.widthFeet / 2;
+          const centerZ = part.zFeet + part.depthFeet / 2;
+          return (
+            Math.hypot(centerX - (minX + maxX) / 2, centerZ - (minZ + maxZ) / 2) <=
+            part.widthFeet / 2 + EPS
+          );
+        }
+        return (
+          minX < part.xFeet + part.widthFeet &&
+          maxX > part.xFeet &&
+          minZ < part.zFeet + part.depthFeet &&
+          maxZ > part.zFeet
+        );
+      });
+    })
+  );
+}
+
+export function interiorMaskRectangles(mask) {
+  const rectangles = [];
+  let active = new Map();
+  for (const [z, row] of mask.entries()) {
+    const next = new Map();
+    for (let x = 0; x < row.length;) {
+      if (!row[x]) {
+        x++;
+        continue;
+      }
+      const start = x;
+      while (x < row.length && row[x]) x++;
+      const key = `${start}:${x}`;
+      const rectangle = active.get(key) ?? { minX: start, maxX: x, minZ: z, maxZ: z };
+      rectangle.maxZ = z + 1;
+      next.set(key, rectangle);
+      if (!active.has(key)) rectangles.push(rectangle);
+    }
+    active = next;
+  }
+  return rectangles;
+}
+
 export function interiorAreaFootprintPlanes(area) {
   return interiorAreaParts(area).map((part) => {
     if (part.kind === 'circle') {
@@ -220,6 +272,34 @@ export function interiorWallCell(area, end) {
     : Math.floor((normal - CELL_FEET / 2) / CELL_FEET);
   const along = end.offsetFeet / CELL_FEET;
   return horizontal ? { x: along, z: across } : { x: across, z: along };
+}
+
+export function interiorWallGridLocation(grid, end) {
+  const directions = {
+    north: [0, -1],
+    east: [1, 0],
+    south: [0, 1],
+    west: [-1, 0],
+  };
+  const direction = directions[end.side];
+  if (!direction || !Array.isArray(grid.interiorMask))
+    throw new Error('A planned wall needs a valid room footprint and direction');
+  const area = { widthFeet: grid.cols * CELL_FEET, depthFeet: grid.rows * CELL_FEET };
+  let { x, z } = interiorWallCell(area, end);
+  if (!grid.interiorMask[z]?.[x]) throw new Error('An opening does not meet the room footprint');
+  while (grid.interiorMask[z + direction[1]]?.[x + direction[0]]) {
+    x += direction[0];
+    z += direction[1];
+  }
+  const wallFeet =
+    end.side === 'north'
+      ? z * CELL_FEET
+      : end.side === 'south'
+        ? (z + 1) * CELL_FEET
+        : end.side === 'west'
+          ? x * CELL_FEET
+          : (x + 1) * CELL_FEET;
+  return { x, z, wallFeet };
 }
 
 export function validInteriorWallCoordinate(area, end) {

@@ -13,6 +13,7 @@ import { sceneState } from '../../helpers/sceneState.js';
 import * as biomePlacements from '../../../src/scene/terrain/PrepareBiomePlacements.js';
 import { removeMapCreatures } from '../../../src/campaigns/CampaignBiomePlan.js';
 import { createInteriorAreaTerrain } from '../../../src/campaigns/InteriorAreaTerrain.js';
+import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExteriorWalls.js';
 
 const plan = {
   version: 1,
@@ -34,6 +35,18 @@ async function fixture() {
   await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
   library.flush = jest.fn(async () => {});
   return { gm, library };
+}
+
+function provideWallModels(gm) {
+  const { Mesh, BoxGeometry, MeshBasicMaterial } = gm.threeSceneManager.three;
+  const geometry = new BoxGeometry(1, 1.5, 0.2);
+  const material = new MeshBasicMaterial();
+  const model = new Mesh(geometry, material);
+  gm.modelAssetCache = { getModel: jest.fn(async () => model) };
+  return () => {
+    geometry.dispose();
+    material.dispose();
+  };
 }
 
 function dispose(gm) {
@@ -137,6 +150,8 @@ test.each([10, 11, 12])(
           connectorFixtureVersion: layout.connectorFixtureVersion,
         })
       );
+      delete map.grid.interiorMask;
+      delete map.grid.exteriorWalls;
       await restoreCampaignScene(gm, legacy, library, gm.characterServices.combat);
       const before = await captureCampaignScene(gm, library);
       library.sceneRevision = 1;
@@ -145,13 +160,9 @@ test.each([10, 11, 12])(
       library.store = {
         readScene: jest.fn(async () => ({ revision: 1, scene: 'previous-scene' })),
       };
-      const prepare = jest.spyOn(biomePlacements, 'prepareBiomePlacements').mockResolvedValueOnce({
-        placements: [{ type: 'plant', gridX: 1, gridY: 1 }],
-        sightBounds: [],
-        coverBounds: [],
-        visibilityModels: [],
-        visibilityOwners: [],
-      });
+      const prepare = jest
+        .spyOn(biomePlacements, 'prepareBiomePlacements')
+        .mockRejectedValueOnce(new Error('Scenery generation failed'));
       const savesBefore = library.saveScene.mock.calls.length;
       try {
         await expect(
@@ -159,7 +170,7 @@ test.each([10, 11, 12])(
             expectedPlan: shaped,
             upgradeShapedCaverns: true,
           })
-        ).rejects.toThrow(/scenery cannot be kept safely/i);
+        ).rejects.toThrow('Scenery generation failed');
         expect(library.saveScene).toHaveBeenCalledTimes(savesBefore);
         expect(await captureCampaignScene(gm, library)).toEqual(before);
       } finally {
@@ -181,8 +192,8 @@ test.each([10, 11, 12])(
           upgradeShapedCaverns: true,
         })
       ).resolves.toBe(true);
-      expect(saved.scene.maps.find(({ id }) => id === 'map-main').terrain.cavern.version).toBe(13);
-      expect(gm.campaignWorld.getMap('map-main').terrain.cavern.version).toBe(13);
+      expect(saved.scene.maps.find(({ id }) => id === 'map-main').terrain.cavern.version).toBe(14);
+      expect(gm.campaignWorld.getMap('map-main').terrain.cavern.version).toBe(14);
       expect(saved.scene.interiorLayouts[0].plan).toEqual(shaped);
     } finally {
       dispose(gm);
@@ -798,8 +809,38 @@ test('a missing cavern scenery model leaves the original campaign unchanged', as
   }
 });
 
-test('a protected pack is used for cavern rooms while constructed rooms use built-in dressing', async () => {
+test('planned Hearthfold walls cannot commit when their protected model is unavailable', async () => {
   const { gm, library } = await fixture();
+  const before = await captureCampaignScene(gm, library);
+  library.saveScene = jest.fn();
+  gm.modelAssetCache = { getModel: jest.fn(async () => null) };
+  const prepare = jest.spyOn(biomePlacements, 'prepareBiomePlacements').mockResolvedValue({
+    placements: [],
+    sightBounds: [],
+    coverBounds: [],
+    visibilityModels: [],
+    visibilityOwners: [],
+  });
+  try {
+    await expect(
+      replaceCampaignDungeonInterior(gm, plan, {
+        seed: 42,
+        biomeKey: 'city',
+        densityMultiplier: 1,
+        assetPack: 'hearthfold',
+      })
+    ).rejects.toThrow(/missing construction models.*hearthfold-mod-wall-brick/i);
+    expect(await captureCampaignScene(gm, library)).toEqual(before);
+    expect(library.saveScene).not.toHaveBeenCalled();
+  } finally {
+    prepare.mockRestore();
+    dispose(gm);
+  }
+});
+
+test('planned Hearthfold Dungeon rooms retain their floors and wall style after editing and reopening', async () => {
+  const { gm, library } = await fixture();
+  const disposeWallModels = provideWallModels(gm);
   library.saveScene = jest.fn(async (capture) => capture(library));
   const prepare = jest.spyOn(biomePlacements, 'prepareBiomePlacements').mockResolvedValue({
     placements: [],
@@ -808,64 +849,224 @@ test('a protected pack is used for cavern rooms while constructed rooms use buil
     visibilityModels: [],
     visibilityOwners: [],
   });
-  const mixed = {
-    version: 1,
-    floors: [{ id: 'floor', elevationFeet: 0 }],
-    areas: [
-      { id: 'cave', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 125, depthFeet: 125 },
-      {
-        id: 'vault',
-        floorId: 'floor',
-        xFeet: 135,
-        zFeet: 0,
-        widthFeet: 20,
-        depthFeet: 20,
-        biomeKey: 'dungeon',
-      },
-    ],
-    connections: [
-      {
-        id: 'door',
-        kind: 'door',
-        ends: [
-          { areaId: 'cave', side: 'east', offsetFeet: 5 },
-          { areaId: 'vault', side: 'west', offsetFeet: 5 },
-        ],
-      },
-    ],
-  };
+  const dungeon = JSON.parse(JSON.stringify(plan));
+  dungeon.areas[0].widthFeet = 60;
+  dungeon.areas[0].depthFeet = 60;
+  dungeon.connections[0].ends[0].offsetFeet = 25;
   try {
-    await replaceCampaignDungeonInterior(gm, mixed, {
+    await replaceCampaignDungeonInterior(gm, dungeon, {
       seed: 42,
-      biomeKey: 'cavern',
-      densityMultiplier: 1.65,
-      assetPack: 'pure-poly',
+      biomeKey: 'dungeon',
+      densityMultiplier: 1,
+      assetPack: 'hearthfold',
     });
-    const staged = prepare.mock.calls.map(([, options]) => options);
-    const cavern = staged.find(({ biomeKey }) => biomeKey === 'cavern');
-    const dungeon = staged.find(({ biomeKey }) => biomeKey === 'dungeon');
-    expect(cavern.assetPack).toBe('pure-poly');
-    expect(cavern.placements.some(({ modelKey }) => modelKey?.startsWith('pure-poly-'))).toBe(true);
-    expect(dungeon.assetPack).toBe('standard');
-    expect(dungeon.placements.some(({ modelKey }) => modelKey?.startsWith('pure-poly-'))).toBe(
-      false
-    );
-    const layout = gm.campaignWorld.save().interiorLayouts[0];
-    const unchangedCave = (await captureCampaignScene(gm, library)).maps.find(
-      ({ id }) => id === 'map-main'
-    );
-    const editedPlan = JSON.parse(JSON.stringify(mixed));
-    editedPlan.areas.find(({ id }) => id === 'vault').biomeKey = 'town';
+    const staged = prepare.mock.calls[0][1];
+    expect(staged.assetPack).toBe('hearthfold');
+    expect(
+      staged.placements.some(({ modelKey }) => modelKey?.startsWith('hearthfold-dungeon-floor'))
+    ).toBe(true);
+    const world = gm.campaignWorld;
+    const map = world.getMap('map-main');
+    const openings = world
+      .getLogicalPassages(map.id)
+      .flatMap(({ ends }) => ends.filter((end) => end.mapId === map.id && end.side));
+    const walls = world.getExteriorInteriorWalls(map.id);
+    expect(walls.cells).toEqual(createInteriorExteriorWalls(map, openings).cells);
+    expect(
+      walls.specs.every(({ appearance }) => appearance.facadeModelKey === 'hearthfold-dungeon-wall')
+    ).toBe(true);
+    expect(walls.specs.some(({ baseFeet }) => baseFeet === 8)).toBe(true);
+    const layout = world.save().interiorLayouts[0];
+    const edited = JSON.parse(JSON.stringify(dungeon));
+    edited.areas[0].widthFeet = 65;
     prepare.mockClear();
-    await editCampaignDungeonInterior(gm, layout.id, editedPlan);
-    expect(gm.campaignWorld.getMap('map-main')).toEqual(unchangedCave);
-    expect(prepare).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[0][1]).toMatchObject({ biomeKey: 'town', assetPack: 'standard' });
+    await editCampaignDungeonInterior(gm, layout.id, edited);
+    expect(prepare.mock.calls[0][1].assetPack).toBe('hearthfold');
+    const reopened = CampaignWorld.fromScene(gm.campaignWorld.save(), { ruleset: '2014', library });
+    expect(
+      reopened
+        .getExteriorInteriorWalls(map.id)
+        .specs.every(({ appearance }) => appearance.facadeModelKey === 'hearthfold-dungeon-wall')
+    ).toBe(true);
   } finally {
     prepare.mockRestore();
+    disposeWallModels();
     dispose(gm);
   }
 });
+
+test.each([
+  ['town', 'hearthfold-mod-wall-plaster'],
+  ['ruinedTown', 'hearthfold-mod-wall-plaster'],
+  ['city', 'hearthfold-mod-wall-brick'],
+  ['ruinedUrban', 'hearthfold-mod-wall-brick'],
+  ['castle', 'hearthfold-mod-wall-stone'],
+  ['cliffsideCastle', 'hearthfold-mod-wall-stone'],
+  ['mountainCastle', 'hearthfold-mod-wall-stone'],
+  ['ruinedCastle', 'hearthfold-mod-wall-stone'],
+])(
+  'planned %s rooms use Hearthfold wall cladding without changing their physical walls',
+  async (biomeKey, modelKey) => {
+    const { gm, library } = await fixture();
+    const disposeWallModels = provideWallModels(gm);
+    library.saveScene = jest.fn(async (capture) => capture(library));
+    const prepare = jest.spyOn(biomePlacements, 'prepareBiomePlacements').mockResolvedValue({
+      placements: [],
+      sightBounds: [],
+      coverBounds: [],
+      visibilityModels: [],
+      visibilityOwners: [],
+    });
+    const interior = JSON.parse(JSON.stringify(plan));
+    interior.areas[0].widthFeet = 50;
+    interior.areas[0].depthFeet = 50;
+    interior.connections[0].ends[0].offsetFeet = 20;
+    try {
+      await replaceCampaignDungeonInterior(gm, interior, {
+        seed: 42,
+        biomeKey,
+        densityMultiplier: 1,
+        assetPack: 'hearthfold',
+      });
+      expect(prepare.mock.calls[0][1].assetPack).toBe('hearthfold');
+      expect(prepare.mock.calls[0][1].placements.length).toBeGreaterThan(0);
+      expect(
+        prepare.mock.calls[0][1].placements.every(
+          ({ modelKey }) => modelKey === 'hearthfold-dungeon-torch'
+        )
+      ).toBe(true);
+      const world = gm.campaignWorld;
+      const map = world.getMap('map-main');
+      const openings = world
+        .getLogicalPassages(map.id)
+        .flatMap(({ ends }) => ends.filter((end) => end.mapId === map.id && end.side));
+      const walls = world.getExteriorInteriorWalls(map.id);
+      expect(walls.cells).toEqual(createInteriorExteriorWalls(map, openings).cells);
+      expect(walls.specs.length).toBeGreaterThan(0);
+      expect(walls.specs.every(({ appearance }) => appearance.facadeModelKey === modelKey)).toBe(
+        true
+      );
+      expect(walls.specs.some(({ baseFeet }) => baseFeet === 8)).toBe(true);
+    } finally {
+      prepare.mockRestore();
+      disposeWallModels();
+      dispose(gm);
+    }
+  }
+);
+
+test.each([
+  ['pure-poly', 'standard'],
+  ['hearthfold', 'hearthfold'],
+])(
+  'a mixed interior applies %s scenery only to supported rooms',
+  async (assetPack, dungeonPack) => {
+    const { gm, library } = await fixture();
+    const disposeWallModels = assetPack === 'hearthfold' ? provideWallModels(gm) : null;
+    library.saveScene = jest.fn(async (capture) => capture(library));
+    const prepare = jest.spyOn(biomePlacements, 'prepareBiomePlacements').mockResolvedValue({
+      placements: [],
+      sightBounds: [],
+      coverBounds: [],
+      visibilityModels: [],
+      visibilityOwners: [],
+    });
+    const mixed = {
+      version: 1,
+      floors: [{ id: 'floor', elevationFeet: 0 }],
+      areas: [
+        { id: 'cave', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 125, depthFeet: 125 },
+        {
+          id: 'vault',
+          floorId: 'floor',
+          xFeet: 135,
+          zFeet: 0,
+          widthFeet: 20,
+          depthFeet: 20,
+          biomeKey: 'dungeon',
+        },
+      ],
+      connections: [
+        {
+          id: 'door',
+          kind: 'door',
+          ends: [
+            { areaId: 'cave', side: 'east', offsetFeet: 5 },
+            { areaId: 'vault', side: 'west', offsetFeet: 5 },
+          ],
+        },
+      ],
+    };
+    try {
+      await replaceCampaignDungeonInterior(gm, mixed, {
+        seed: 42,
+        biomeKey: 'cavern',
+        densityMultiplier: 1.65,
+        assetPack,
+      });
+      const staged = prepare.mock.calls.map(([, options]) => options);
+      const cavern = staged.find(({ biomeKey }) => biomeKey === 'cavern');
+      const dungeon = staged.find(({ biomeKey }) => biomeKey === 'dungeon');
+      expect(cavern.assetPack).toBe(assetPack);
+      expect(cavern.placements.some(({ modelKey }) => modelKey?.startsWith(`${assetPack}-`))).toBe(
+        true
+      );
+      expect(dungeon.assetPack).toBe(dungeonPack);
+      expect(
+        dungeon.placements.some(({ modelKey }) => modelKey?.startsWith('hearthfold-dungeon-floor'))
+      ).toBe(assetPack === 'hearthfold');
+      const layout = gm.campaignWorld.save().interiorLayouts[0];
+      if (assetPack === 'hearthfold') {
+        expect(layout.scenery.constructedAssetPack).toBe('hearthfold');
+        const vault = layout.areas.find(({ areaId }) => areaId === 'vault').mapId;
+        const previous = gm.campaignWorld.save();
+        delete previous.interiorLayouts[0].scenery.constructedAssetPack;
+        const legacy = CampaignWorld.fromScene(previous, { ruleset: '2014', library });
+        expect(legacy.getExteriorInteriorWalls(vault).specs.length).toBeGreaterThan(0);
+        expect(
+          legacy
+            .getExteriorInteriorWalls(vault)
+            .specs.every(({ appearance }) => appearance.facadeModelKey === 'source-dungeon-wall')
+        ).toBe(true);
+        const invalid = gm.campaignWorld.save();
+        invalid.interiorLayouts[0].scenery.constructedAssetPack = 'pure-poly';
+        expect(() => CampaignWorld.fromScene(invalid, { ruleset: '2014', library })).toThrow(
+          /invalid interior layout/i
+        );
+      }
+      const unchangedCave = (await captureCampaignScene(gm, library)).maps.find(
+        ({ id }) => id === 'map-main'
+      );
+      const editedPlan = JSON.parse(JSON.stringify(mixed));
+      editedPlan.areas.find(({ id }) => id === 'vault').biomeKey = 'town';
+      prepare.mockClear();
+      await editCampaignDungeonInterior(gm, layout.id, editedPlan);
+      expect(gm.campaignWorld.getMap('map-main')).toEqual(unchangedCave);
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(prepare.mock.calls[0][1]).toMatchObject({
+        biomeKey: 'town',
+        assetPack: assetPack === 'hearthfold' ? 'hearthfold' : 'standard',
+      });
+      if (assetPack === 'hearthfold') {
+        const previous = gm.campaignWorld.save();
+        delete previous.interiorLayouts[0].scenery.constructedAssetPack;
+        gm.campaignWorld.acceptCheckpoint(previous);
+        const restoredPlan = JSON.parse(JSON.stringify(editedPlan));
+        restoredPlan.areas.find(({ id }) => id === 'vault').biomeKey = 'dungeon';
+        prepare.mockClear();
+        await editCampaignDungeonInterior(gm, layout.id, restoredPlan);
+        expect(prepare.mock.calls[0][1]).toMatchObject({
+          biomeKey: 'dungeon',
+          assetPack: 'standard',
+        });
+      }
+    } finally {
+      prepare.mockRestore();
+      disposeWallModels?.();
+      dispose(gm);
+    }
+  }
+);
 
 test('a protected pack cannot be silently ignored when an interior has no cavern rooms', async () => {
   const { gm, library } = await fixture();

@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { TERRAIN_CONFIG } from '../../../../src/config/terrain/TerrainConstants.js';
 import {
   BIOME_GENERATION_FAMILIES,
@@ -12,7 +11,6 @@ import {
 } from '../../../../src/terrain/generation/BiomeElevationGenerator.js';
 import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 import { structureBounds } from '../../../../src/terrain/ConstructionBlueprints.js';
-import { buildSurfaceRange, getSurfaceRoute } from '../../../../src/terrain/SurfaceNavigation.js';
 
 function allWithin(arr, min, max) {
   for (let y = 0; y < arr.length; y++) {
@@ -72,6 +70,10 @@ describe('BiomeElevationGenerator', () => {
     expect(arr.length).toBe(rows);
     expect(arr[0].length).toBe(cols);
     expect(allWithin(arr, TERRAIN_CONFIG.MIN_HEIGHT, TERRAIN_CONFIG.MAX_HEIGHT)).toBe(true);
+  });
+
+  test('retiring variants preserves generation with legacy biome aliases', () => {
+    expect(generateBiomeElevationField('forest', 5, 5, { seed: 42 })).toHaveLength(5);
   });
 
   test('builds an unsmoothed field with one height matrix and identical output', () => {
@@ -146,7 +148,7 @@ describe('BiomeElevationGenerator', () => {
     expect(allWithin(rugged, TERRAIN_CONFIG.MIN_HEIGHT, TERRAIN_CONFIG.MAX_HEIGHT)).toBe(true);
   });
 
-  test.each(['tundra', 'packIce', 'screeSlope'])(
+  test.each(['tundra', 'screeSlope'])(
     'terrain relief changes the actual elevation range of %s',
     (biomeKey) => {
       for (const size of [25, 50]) {
@@ -173,167 +175,10 @@ describe('BiomeElevationGenerator', () => {
     }
   );
 
-  test.each(['dry', 'balanced', 'wet'])(
-    'Salt Flats relief changes the actual terrain while remaining flat in %s conditions',
-    (moisture) => {
-      for (const size of [5, 12, 25, 50])
-        for (const seed of [0, 1, 2, 3, 7, 42, 99, 12345]) {
-          const generate = (relief) =>
-            new TerrainEngine(size, size).planBiomeGeneration('saltFlats', {
-              ...normalizeBiomeGenerationChoices('saltFlats', {
-                variant: 'saltFlats',
-                relief,
-                moisture,
-              }),
-              seed,
-              structures: false,
-            }).heights;
-          const gentle = generate('gentle');
-          const balanced = generate('balanced');
-          const dramatic = generate('dramatic');
-          const balancedCells = balanced.flat();
-          const dramaticCells = dramatic.flat();
-          expect(
-            gentle.flat().filter((height, index) => height !== balancedCells[index]).length
-          ).toBeGreaterThan(size * size * 0.05);
-          expect(
-            balancedCells.filter((height, index) => height !== dramaticCells[index]).length
-          ).toBeGreaterThan(size * size * 0.05);
-          expect(
-            gentle.flat().filter((height, index) => height !== dramaticCells[index]).length
-          ).toBeGreaterThan(size * size * 0.1);
-          expect(averageSlope(dramatic)).toBeGreaterThan(averageSlope(gentle));
-          expect(Math.max(...dramaticCells) - Math.min(...dramaticCells)).toBeLessThanOrEqual(4);
-          let maxStep = 0;
-          for (let y = 0; y < size; y++)
-            for (let x = 0; x < size; x++) {
-              if (x > 0) maxStep = Math.max(maxStep, Math.abs(dramatic[y][x] - dramatic[y][x - 1]));
-              if (y > 0) maxStep = Math.max(maxStep, Math.abs(dramatic[y][x] - dramatic[y - 1][x]));
-            }
-          expect(maxStep).toBeLessThanOrEqual(1);
-        }
-    }
-  );
-
-  test.each(['gentle', 'balanced', 'dramatic'])(
-    'Salt Flats moisture stays directional at %s relief',
-    (relief) => {
-      for (const size of [5, 25])
-        for (const seed of [0, 7, 42, 99]) {
-          const generate = (moisture) =>
-            new TerrainEngine(size, size).planBiomeGeneration('saltFlats', {
-              ...normalizeBiomeGenerationChoices('saltFlats', {
-                variant: 'saltFlats',
-                relief,
-                moisture,
-              }),
-              seed,
-              structures: false,
-            }).heights;
-          expect(averageHeight(generate('wet'))).toBeLessThan(averageHeight(generate('balanced')));
-          expect(averageHeight(generate('balanced'))).toBeLessThan(averageHeight(generate('dry')));
-        }
-    }
-  );
-
-  test('Salt Flats save their calibrated recipe without changing legacy terrain', () => {
-    const seed = 42;
-    const engine = new TerrainEngine(25, 25);
-    const legacy = engine.planBiomeGeneration('saltFlats', {
-      seed,
-      relief: 1,
-      waterBias: 0,
-      structures: false,
-    });
-    expect(createHash('sha256').update(JSON.stringify(legacy.heights.flat())).digest('hex')).toBe(
-      'a8ab08772a0c254ff51dcd914634d701fe5776f2ba0beb553f8f27f0c213fda6'
-    );
-    engine.generateBiomeElevation('saltFlats', {
-      seed,
-      relief: 1,
-      waterBias: 0,
-      structures: false,
-    });
-    const oldSave = engine.save();
-    const reopened = new TerrainEngine(1, 1);
-    reopened.load(oldSave);
-    expect(reopened.save()).toEqual(oldSave);
-    expect(reopened.generationRecipe.values).not.toHaveProperty('saltFlatReliefVersion');
-
-    const calibrated = normalizeBiomeGenerationChoices('saltFlats', {
-      variant: 'saltFlats',
-      relief: 'balanced',
-      moisture: 'balanced',
-    });
-    expect(calibrated.saltFlatReliefVersion).toBe(1);
-    engine.generateBiomeElevation('saltFlats', { ...calibrated, seed, structures: false });
-    const newSave = engine.save();
-    reopened.load(newSave);
-    expect(reopened.save()).toEqual(newSave);
-    expect(reopened.generationRecipe.values.saltFlatReliefVersion).toBe(1);
-    expect(newSave.heights.flat().some((height) => !Number.isInteger(height))).toBe(true);
-    expect(
-      reopened.planBiomeGeneration('saltFlats', {
-        ...reopened.generationRecipe.values,
-        seed,
-        structures: false,
-      }).heights
-    ).toEqual(newSave.heights);
-    const height = reopened.getHeightAt(12, 12);
-    reopened.setBrushSize(1);
-    reopened.setTool('raise');
-    reopened.beginBrushStroke(12, 12);
-    reopened.commitBrushStroke();
-    expect(reopened.getHeightAt(12, 12)).toBeGreaterThan(height);
-    reopened.undo();
-    expect(reopened.getHeightAt(12, 12)).toBe(height);
-    const invalid = JSON.parse(JSON.stringify(newSave));
-    invalid.generationRecipe.values.saltFlatReliefVersion = 2;
-    expect(() => reopened.load(invalid)).toThrow(/generation recipe/i);
-    expect(reopened.save()).toEqual(newSave);
-  });
-
-  test.each([
-    ['saltFlats', { saltFlatReliefVersion: 2 }],
-    ['saltFlats', { saltFlatReliefVersion: 1, relief: -1 }],
-    ['saltFlats', { saltFlatReliefVersion: 1, waterBias: 'wet' }],
-    ['dungeon', { saltFlatReliefVersion: 1 }],
-  ])('invalid calibrated relief options for %s fail explicitly', (biomeKey, options) => {
-    expect(() => generateBiomeElevationField(biomeKey, 5, 5, options)).toThrow(/salt flats/i);
-  });
-
-  test.each([5, 25])('Salt Flats remain walkable on a %i-square map', (size) => {
-    const engine = new TerrainEngine(size, size);
-    engine.configureGeometryScale(1.5);
-    for (const relief of ['gentle', 'balanced', 'dramatic'])
-      for (const moisture of ['dry', 'wet']) {
-        engine.generateBiomeElevation('saltFlats', {
-          ...normalizeBiomeGenerationChoices('saltFlats', {
-            variant: 'saltFlats',
-            relief,
-            moisture,
-          }),
-          seed: 7,
-          structures: false,
-        });
-        const center = Math.floor(size / 2);
-        const range = buildSurfaceRange({
-          geometry: engine.geometry,
-          start: {
-            gridX: center,
-            gridY: center,
-            heightFeet: engine.getHeightAt(center, center) * 1.5,
-          },
-          speedFeet: size * 15,
-        });
-        for (const [x, z] of [
-          [0, 0],
-          [size - 1, 0],
-          [0, size - 1],
-          [size - 1, size - 1],
-        ])
-          expect(getSurfaceRoute(range, x, z)).not.toBeNull();
-      }
+  test('retired Salt Flats settings cannot be used for new terrain', () => {
+    expect(() =>
+      generateBiomeElevationField('grassland', 5, 5, { saltFlatReliefVersion: 1 })
+    ).toThrow(/salt flats/i);
   });
 
   test.each(variantsWithControl('relief'))(
@@ -544,11 +389,10 @@ describe('BiomeElevationGenerator', () => {
         for (const seed of [1, 7, 42]) {
           const generate = (density) =>
             engine.planBiomeGeneration('mangrove', {
-              ...normalizeBiomeGenerationChoices('mangrove', {
-                variant: 'mangrove',
-                density,
-                moisture,
-              }),
+              relief: 1,
+              roughness: 1,
+              waterBias: { dry: 0.25, balanced: 0, wet: -0.25 }[moisture],
+              densityMultiplier: density === 'sparse' ? 0.55 : 1.65,
               seed,
               structures: false,
             });
@@ -758,34 +602,6 @@ describe('BiomeElevationGenerator', () => {
       true
     );
   });
-
-  test.each(['dry', 'balanced', 'wet'])(
-    '%s Geyser Basin retains supported scenery and responds to density',
-    (moisture) => {
-      for (const size of [12, 25, 50]) {
-        const engine = new TerrainEngine(size, size);
-        for (const seed of [1, 7, 39, 42]) {
-          const generate = (density) =>
-            engine.planBiomeGeneration('geyserBasin', {
-              ...normalizeBiomeGenerationChoices('geyserBasin', {
-                variant: 'geyserBasin',
-                density,
-                moisture,
-              }),
-              seed,
-              structures: false,
-            });
-          const sparse = generate('sparse');
-          const dense = generate('dense');
-          expect(dense.placements.length).toBeGreaterThan(sparse.placements.length);
-          expect(dense.heights.flat().some((height) => height < 0)).toBe(true);
-          for (const { gridX, gridY } of dense.placements)
-            expect(dense.heights[gridY][gridX]).toBeGreaterThanOrEqual(0);
-          expect(generate('dense')).toEqual(dense);
-        }
-      }
-    }
-  );
 
   test.each(['deadForest', 'ashWastes', 'wasteland', 'graveyard'])(
     '%s generates dry-ground scenery that responds to density',

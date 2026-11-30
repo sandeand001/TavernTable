@@ -1,11 +1,14 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import {
   ConnectionUnavailableError,
+  connectionEndpointIndex,
   connectionEndpointFeet as endpoint,
   connectionFeatureBounds,
   connectionOpeningAxis,
   connectionGroundEntry,
   connectionWideCoordinate,
+  windowCreatureDimensions,
+  windowCreatureFitsSize,
 } from './CampaignConnectionGeometry.js';
 import { planWindowClimb } from './CampaignOpeningClimb.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
@@ -37,6 +40,10 @@ export function validateConnections(connections, maps) {
   const byId = new Map(maps.map((map) => [map.id, map]));
   const ids = new Set();
   for (const connection of connections) {
+    const sameMap =
+      Array.isArray(connection?.ends) &&
+      connection.ends.length === 2 &&
+      connection.ends[0]?.mapId === connection.ends[1]?.mapId;
     if (
       !identifier(connection?.id) ||
       ids.has(connection.id) ||
@@ -52,7 +59,13 @@ export function validateConnections(connections, maps) {
       (connection.open === true && connection.locked === true) ||
       !Array.isArray(connection.ends) ||
       connection.ends.length !== 2 ||
-      connection.ends[0]?.mapId === connection.ends[1]?.mapId ||
+      (sameMap &&
+        (connection.kind !== 'door' ||
+          connection.feature?.mapId !== connection.ends[0]?.mapId ||
+          connection.building !== undefined ||
+          connection.cavern !== undefined ||
+          connection.outsideMapId !== undefined ||
+          connection.pathFeet?.length !== 0)) ||
       !Array.isArray(connection.pathFeet) ||
       connection.pathFeet.length > 256 ||
       connection.pathFeet.some((value) => !point(value))
@@ -154,6 +167,33 @@ export function validateConnections(connections, maps) {
         ))
     )
       invalid();
+    if (sameMap) {
+      if (feature.volumeIds.length !== 1) invalid();
+      const opening = owner.terrain.geometry.volumes.find(
+        (volume) => volume.id === feature.volumeIds[0]
+      );
+      const [first, second] = connection.ends.map((end) => end.positionFeet);
+      const xSpan = opening.bounds.max.x - opening.bounds.min.x;
+      const zSpan = opening.bounds.max.z - opening.bounds.min.z;
+      if (Math.abs(xSpan - zSpan) <= EPSILON) invalid();
+      const normal = xSpan < zSpan ? 'x' : 'z';
+      const along = normal === 'x' ? 'z' : 'x';
+      if (
+        Math.abs(first.y - second.y) > EPSILON ||
+        Math.abs(first[along] - second[along]) > EPSILON ||
+        first[along] < opening.bounds.min[along] + 0.5 - EPSILON ||
+        first[along] > opening.bounds.max[along] - 0.5 + EPSILON ||
+        first.y < opening.bounds.min.y - EPSILON ||
+        first.y + 5 > opening.bounds.max.y + EPSILON ||
+        !(
+          (first[normal] <= opening.bounds.min[normal] + EPSILON &&
+            second[normal] >= opening.bounds.max[normal] - EPSILON) ||
+          (second[normal] <= opening.bounds.min[normal] + EPSILON &&
+            first[normal] >= opening.bounds.max[normal] - EPSILON)
+        )
+      )
+        invalid();
+    }
     ids.add(connection.id);
   }
 }
@@ -176,27 +216,34 @@ export function connectionEntryDistance(world, connection, mapId, localWorld, op
 }
 
 export function connectionFlightEntry(world, connection, mapId, localWorld, options = {}) {
-  const end = connection.ends.find((entry) => entry.mapId === mapId);
-  if (!end) throw new Error('The connection is not attached to this map');
+  const body =
+    connection.kind === 'window'
+      ? windowCreatureDimensions(options.creatureSize)
+      : { height: 5, width: 1 };
+  const index =
+    options.endpointIndex ?? connectionEndpointIndex(world, connection, mapId, localWorld);
+  const end = connection.ends[index];
+  if (!end || end.mapId !== mapId) throw new Error('The connection is not attached to this map');
   const position = endpoint(world, end);
   const current = world.toCampaignPosition(mapId, localWorld);
   if (connection.kind === 'stairs')
     return world.toMapPosition(mapId, { ...position, y: current.y });
   let closest = null;
   for (const bounds of connectionFeatureBounds(world, connection, options)) {
-    if (bounds.max.y - bounds.min.y < 5 - EPSILON) continue;
+    if (bounds.max.y - bounds.min.y < body.height - EPSILON) continue;
     const wide =
       connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, bounds) === 'x'
         ? 'z'
         : 'x';
-    if (bounds.max[wide] - bounds.min[wide] < 1 - EPSILON) continue;
+    if (bounds.max[wide] - bounds.min[wide] < body.width - EPSILON) continue;
     const center = connectionWideCoordinate(
       world.getMap(connection.feature.mapId),
       connection,
       bounds,
-      current
+      current,
+      body.width / 2
     );
-    const ceiling = bounds.max.y - 5;
+    const ceiling = bounds.max.y - body.height;
     const floors = connection.ends.map((side) => {
       const point = endpoint(world, side);
       const support = world.findSupportBelow({ ...point, [wide]: center, y: ceiling }, options);
@@ -219,7 +266,8 @@ export function connectionFlightEntry(world, connection, mapId, localWorld, opti
     world.getMap(connection.feature.mapId),
     connection,
     closest.bounds,
-    current
+    current,
+    body.width / 2
   );
   return world.toMapPosition(mapId, { ...position, y: closest.height });
 }
@@ -281,14 +329,28 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     throw new Error('Connection travel requires a ground or flying movement mode');
   const flying = options.travelMode === 'fly';
   const ladder = connection.kind === 'ladder';
+  const dimensions =
+    connection.kind === 'window'
+      ? windowCreatureDimensions(options.creatureSize)
+      : { height: 5, width: 1 };
   if (connection.enabled === false) unavailable('This connection is unavailable');
   if (connection.kind === 'door' && connection.open !== true)
     unavailable(connection.locked ? 'This door is locked' : 'Open the closed door before crossing');
   const featureBounds = connectionFeatureBounds(world, connection, options);
+  if (connection.kind === 'window' && (options.action || 'cross') === 'cross') {
+    const bounds = featureBounds[0];
+    const axis = connectionOpeningAxis(world.getMap(connection.feature.mapId), connection, bounds);
+    const wide = axis === 'x' ? 'z' : 'x';
+    if (
+      !windowCreatureFitsSize(options.creatureSize, connection.mappedWindow?.maxCreatureSize) ||
+      bounds.max.y - bounds.min.y < dimensions.height - EPSILON ||
+      bounds.max[wide] - bounds.min[wide] < dimensions.width - EPSILON
+    )
+      unavailable('This window is too small for the creature');
+  }
   if (connection.kind === 'window' && !flying)
     return planWindowClimb(world, connection, mapId, localWorld, options);
-  const index = connection.ends.findIndex((end) => end.mapId === mapId);
-  if (index < 0) throw new Error('This connection is not on the creature grid');
+  const index = connectionEndpointIndex(world, connection, mapId, localWorld);
   let entry = endpoint(world, connection.ends[index]);
   let exit = endpoint(world, connection.ends[1 - index]);
   const start = world.toCampaignPosition(mapId, localWorld);
@@ -314,7 +376,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
         connection,
         destinationMapId,
         world.toMapPosition(destinationMapId, start),
-        options
+        { ...options, endpointIndex: 1 - index }
       )
     );
     if (Math.abs(entry.y - start.y) > EPSILON)
@@ -327,7 +389,8 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     connection.kind !== 'stairs' &&
     !ladder &&
     !featureBounds.some(
-      (bounds) => start.y >= bounds.min.y - EPSILON && start.y + 5 <= bounds.max.y + EPSILON
+      (bounds) =>
+        start.y >= bounds.min.y - EPSILON && start.y + dimensions.height <= bounds.max.y + EPSILON
     )
   )
     unavailable('Fly to an elevation where the creature fits through this opening');
@@ -344,9 +407,16 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     .filter((actor) => world.sharesLocation(actor.mapId, mapId))
     .map((actor) => {
       const position = world.toCampaignPosition(actor.mapId, actor.world);
+      const other =
+        connection.kind === 'window' ? windowCreatureDimensions(actor.creatureSize) : { height: 5 };
+      const radius = (other.height / 5) * 2;
       return {
-        min: { x: position.x - 2, y: position.y + EPSILON, z: position.z - 2 },
-        max: { x: position.x + 2, y: position.y + 5 - EPSILON, z: position.z + 2 },
+        min: { x: position.x - radius, y: position.y + EPSILON, z: position.z - radius },
+        max: {
+          x: position.x + radius,
+          y: position.y + other.height - EPSILON,
+          z: position.z + radius,
+        },
       };
     });
   let cost = 0;
@@ -379,14 +449,14 @@ export function planConnection(world, connection, mapId, localWorld, options = {
       EPSILON;
     const body = {
       min: {
-        x: Math.min(previous.x, current.x) - 0.5,
+        x: Math.min(previous.x, current.x) - dimensions.width / 2,
         y: bottom,
-        z: Math.min(previous.z, current.z) - 0.5,
+        z: Math.min(previous.z, current.z) - dimensions.width / 2,
       },
       max: {
-        x: Math.max(previous.x, current.x) + 0.5,
-        y: Math.max(previous.y, current.y) + 5 - EPSILON,
-        z: Math.max(previous.z, current.z) + 0.5,
+        x: Math.max(previous.x, current.x) + dimensions.width / 2,
+        y: Math.max(previous.y, current.y) + dimensions.height - EPSILON,
+        z: Math.max(previous.z, current.z) + dimensions.width / 2,
       },
     };
     const intersects = (bounds) => boundsIntersectSolid(body, bounds, 0);

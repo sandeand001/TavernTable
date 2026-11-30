@@ -938,6 +938,7 @@ function releaseOpeningHold(token) {
 function dropFlight(state, { point = null } = {}) {
   const token = state.token;
   const world = this._resolveTokenWorldPosition(token);
+  const releaseGripVisualOffset = token.__threeMesh?.userData?.__ttSurfaceGripOffset;
   const gm = this.gameManager;
   const support = gm.campaignWorld?.findSupportBelow(
     gm.campaignWorld.toCampaignPosition(token.mapId, world),
@@ -1006,6 +1007,7 @@ function dropFlight(state, { point = null } = {}) {
     fallTriggerProgress: 0,
     ignoreFlight: true,
     landingVariant: 'fall',
+    ...(releaseGripVisualOffset ? { releaseGripVisualOffset: { ...releaseGripVisualOffset } } : {}),
     ...(campaignLanding ? { campaignLanding } : {}),
     ...(hatchLanding ? { hatchLanding } : {}),
     ...(point

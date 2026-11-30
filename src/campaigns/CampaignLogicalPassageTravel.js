@@ -1,13 +1,22 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
-import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
+import {
+  boundsIntersectSolid,
+  cellIntersectsSolid,
+  sweptBodyCell,
+} from '../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
 import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
 import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
 import { localWorldToCampaign } from './CampaignCoordinates.js';
 import { localMapSupport } from './PhysicalMapQueries.js';
+import { planMappedWindow } from './CampaignMappedWindow.js';
 import { interiorStairTravelCost } from './InteriorStairGeometry.js';
-import { interiorWallCell, validInteriorWallCoordinate } from './InteriorAreaShape.js';
+import {
+  interiorWallCell,
+  interiorWallGridLocation,
+  validInteriorWallCoordinate,
+} from './InteriorAreaShape.js';
 
 const EPS = 1e-6;
 const point = (value) => value && ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis]));
@@ -38,7 +47,7 @@ export function logicalPassageEndpoint(
   getTerrainHeight = null,
   elevationUnit = map?.terrain?.worldElevationUnit
 ) {
-  const { side, offsetFeet, wallFeet, xFeet, zFeet } =
+  const { side, offsetFeet, wallFeet, xFeet, zFeet, heightFeet } =
     typeof sideOrEnd === 'string' ? { side: sideOrEnd } : sideOrEnd || {};
   if (!map?.grid) throw new Error('A connection requires a valid map');
   const { cols, rows, tileWorldSize } = map.grid;
@@ -88,12 +97,14 @@ export function logicalPassageEndpoint(
     : map.terrain.heights[gridY][gridX];
   if (!Number.isFinite(height) || !Number.isFinite(elevationUnit) || elevationUnit < 0)
     throw new Error('The cavern entrance height is invalid');
+  if (heightFeet !== undefined && !Number.isFinite(heightFeet))
+    throw new Error('The passage entrance elevation is invalid');
   return {
     gridX,
     gridY,
     world: {
       x: (gridX + 0.5) * tileWorldSize,
-      y: height * elevationUnit,
+      y: heightFeet === undefined ? height * elevationUnit : (heightFeet * tileWorldSize) / 5,
       z: (gridY + 0.5) * tileWorldSize,
     },
   };
@@ -102,6 +113,16 @@ export function logicalPassageEndpoint(
 export function logicalPassageElevationFeet(map, end, getTerrainHeight = null, elevationUnit) {
   const { world } = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
   return localWorldToCampaign(map, world).y;
+}
+
+export function logicalPassageWallPlane(map, end) {
+  if (map.grid.exteriorWalls === true) return interiorWallGridLocation(map.grid, end).wallFeet;
+  return (
+    end.wallFeet ??
+    (['north', 'west'].includes(end.side)
+      ? 0
+      : (['north', 'south'].includes(end.side) ? map.grid.rows : map.grid.cols) * 5)
+  );
 }
 
 export function logicalStairLowerEntry(map, flight, floorWorld) {
@@ -430,11 +451,12 @@ function doorwayBody(world, map, end, entryWorld) {
   const normal = horizontal ? 'z' : 'x';
   const along = horizontal ? 'x' : 'z';
   const extent = (horizontal ? map.grid.rows : map.grid.cols) * 5;
-  const plane = end.wallFeet ?? (['north', 'west'].includes(end.side) ? 0 : extent);
+  const plane = logicalPassageWallPlane(map, end);
   const min = { ...center };
   const max = { ...center };
-  min[normal] = Math.max(0, Math.min(center[normal], plane) - 0.5);
-  max[normal] = Math.min(extent, Math.max(center[normal], plane) + 0.5);
+  const outside = map.grid.exteriorWalls === true ? 1 : 0;
+  min[normal] = Math.max(-outside, Math.min(center[normal], plane) - 0.5);
+  max[normal] = Math.min(extent + outside, Math.max(center[normal], plane) + 0.5);
   min[along] = center[along] - 0.5;
   max[along] = center[along] + 0.5;
   min.y += EPS;
@@ -449,10 +471,11 @@ function requireDoorwaySupport(world, map, end, entryWorld, geometry) {
   const tile = map.grid.tileWorldSize;
   const margin = (EPS * tile) / 5;
   const edge = { ...entryWorld };
-  if (end.side === 'north') edge.z = ((end.wallFeet ?? 0) * tile) / 5 + margin;
-  if (end.side === 'south') edge.z = ((end.wallFeet ?? map.grid.rows * 5) * tile) / 5 - margin;
-  if (end.side === 'west') edge.x = ((end.wallFeet ?? 0) * tile) / 5 + margin;
-  if (end.side === 'east') edge.x = ((end.wallFeet ?? map.grid.cols * 5) * tile) / 5 - margin;
+  const plane = logicalPassageWallPlane(map, end);
+  if (end.side === 'north') edge.z = (plane * tile) / 5 + margin;
+  if (end.side === 'south') edge.z = (plane * tile) / 5 - margin;
+  if (end.side === 'west') edge.x = (plane * tile) / 5 + margin;
+  if (end.side === 'east') edge.x = (plane * tile) / 5 - margin;
   const start = world.toCampaignPosition(map.id, entryWorld);
   const finish = world.toCampaignPosition(map.id, edge);
   const samples = Math.max(1, Math.ceil(distance(start, finish) / 0.5));
@@ -472,6 +495,8 @@ function requireDoorwaySupport(world, map, end, entryWorld, geometry) {
 }
 
 export function planLogicalPassage(world, passage, mapId, localWorld, options = {}) {
+  if (passage.version === 6 && passage.kind === 'window')
+    return planMappedWindow(world, passage, mapId, localWorld, options);
   if (!point(localWorld)) throw new Error('Cavern travel requires a valid creature position');
   if (['door', 'trap-door'].includes(passage.kind) && passage.open !== true)
     unavailable('The door is closed');
@@ -487,6 +512,9 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
     throw new Error('The cavern passage is not on this map');
   const sourceMap = world.getMap(mapId);
   const targetMap = world.getMap(target.mapId);
+  const doorway = passage.version === 2 || passage.version === 5;
+  const entranceName = passage.version === 5 ? 'building doorway' : 'cavern entrance';
+  const passageName = passage.version === 5 ? 'building doorway' : 'cavern passage';
   let sourceEntry = logicalPassageEndpoint(
     sourceMap,
     source,
@@ -523,13 +551,21 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   const targetSupport = localMapSupport(targetMap, targetGeometry, targetEntry.world, {
     clearanceFeet: 5,
   });
-  if (!sourceSupport || Math.abs(sourceSupport.heightWorld - sourceEntry.world.y) > EPS)
-    unavailable('The cavern entrance has no clear supported floor');
-  if (!targetSupport || Math.abs(targetSupport.heightWorld - targetEntry.world.y) > EPS)
+  const supported = (support, entry, map) => {
+    if (!support) return false;
+    const differenceFeet = ((entry.world.y - support.heightWorld) * 5) / map.grid.tileWorldSize;
+    return passage.version === 5
+      ? differenceFeet >= -EPS && differenceFeet <= MAX_STEP_HEIGHT_FEET + EPS
+      : Math.abs(differenceFeet) <= EPS;
+  };
+  if (!supported(sourceSupport, sourceEntry, sourceMap))
+    unavailable(`The ${entranceName} has no clear supported floor`);
+  if (!supported(targetSupport, targetEntry, targetMap))
     unavailable('The destination passage has no clear supported landing');
 
   const sourceWorld = { ...sourceEntry.world };
   const targetWorld = { ...targetEntry.world };
+  if (passage.version === 5) targetWorld.y = targetSupport.heightWorld;
   if (flying) {
     const heightFeet = (localWorld.y - sourceWorld.y) * (5 / sourceMap.grid.tileWorldSize);
     if (heightFeet < -EPS) unavailable('Fly above the entrance floor before crossing');
@@ -539,10 +575,13 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   const start = world.toCampaignPosition(mapId, localWorld);
   const entry = world.toCampaignPosition(mapId, sourceWorld);
   const exit = world.toCampaignPosition(target.mapId, targetWorld);
-  const approach = distance(start, entry);
+  const approach =
+    passage.version === 5 && !flying
+      ? Math.max(Math.abs(start.x - entry.x), Math.abs(start.z - entry.z))
+      : distance(start, entry);
   if (approach > 5 + EPS) unavailable('Move within 5 feet of this entrance first');
   if (!flying && Math.abs(start.y - entry.y) > MAX_STEP_HEIGHT_FEET + EPS)
-    unavailable('The cavern entrance requires a supported step');
+    unavailable(`The ${entranceName} requires a supported step`);
   if (!flying) {
     const samples = Math.max(1, Math.ceil(approach / 0.5));
     for (let index = 0; index <= samples; index++) {
@@ -556,17 +595,31 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
         { mapId, geometry: sourceGeometry }
       );
       if (!support || support.positionFeet.y < Math.min(start.y, entry.y) - EPS)
-        unavailable('The cavern entrance crosses unsupported ground');
+        unavailable(`The ${entranceName} crosses unsupported ground`);
     }
   }
   const occupants = options.occupants || [];
   const sourceBodies = [
     bodyBetween(start, entry),
-    ...(passage.version === 2 ? [doorwayBody(world, sourceMap, source, sourceWorld)] : []),
+    ...(doorway ? [doorwayBody(world, sourceMap, source, sourceWorld)] : []),
   ];
   const destinationBodies = [
     bodyBetween(exit, exit),
-    ...(passage.version === 2 ? [doorwayBody(world, targetMap, target, targetWorld)] : []),
+    ...(doorway
+      ? [
+          doorwayBody(
+            world,
+            targetMap,
+            target,
+            passage.version === 5
+              ? {
+                  ...targetWorld,
+                  y: targetWorld.y + targetEntry.world.y - targetSupport.heightWorld,
+                }
+              : targetWorld
+          ),
+        ]
+      : []),
   ];
   const curvedTop = fromTop && sourceGeometry.isCurvedSupport(sourceSupport.id);
   const sourceObstacles = world.getObstacles({
@@ -596,25 +649,37 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
     for (const bounds of cover) sourceObstacles.push(world.toCampaignBounds(mapId, bounds));
   }
   const destinationObstacles = world.getObstacles({ mapId: target.mapId });
+  const approachSweep =
+    flight && Math.abs(start.x - entry.x) > EPS && Math.abs(start.z - entry.z) > EPS
+      ? sweptBodyCell(
+          start,
+          entry,
+          0.5,
+          Math.max(start.y, entry.y) + EPS,
+          Math.max(start.y, entry.y) + 5 - EPS
+        )
+      : null;
+  const intersectsSource = (solid) =>
+    sourceBodies.some(
+      (body, index) =>
+        boundsIntersectSolid(body, solid, 0) &&
+        (index !== 0 || !approachSweep || cellIntersectsSolid(approachSweep, solid))
+    );
   if (
-    sourceObstacles.some((solid) =>
-      sourceBodies.some((body) => boundsIntersectSolid(body, solid, 0))
-    ) ||
+    sourceObstacles.some(intersectsSource) ||
     destinationObstacles.some((solid) =>
       destinationBodies.some((body) => boundsIntersectSolid(body, solid, 0))
     )
   )
-    unavailable('A wall or low ceiling blocks this cavern passage');
+    unavailable(`A wall or low ceiling blocks this ${passageName}`);
   if (
-    occupantBounds(world, mapId, occupants).some((bounds) =>
-      sourceBodies.some((body) => boundsIntersectSolid(body, bounds, 0))
-    ) ||
+    occupantBounds(world, mapId, occupants).some(intersectsSource) ||
     occupantBounds(world, target.mapId, occupants).some((bounds) =>
       destinationBodies.some((body) => boundsIntersectSolid(body, bounds, 0))
     )
   )
-    unavailable('Another creature blocks this cavern passage');
-  if (!flying && passage.version === 2) {
+    unavailable(`Another creature blocks this ${passageName}`);
+  if (!flying && doorway) {
     requireDoorwaySupport(world, sourceMap, source, sourceWorld, sourceGeometry);
     requireDoorwaySupport(world, targetMap, target, targetWorld, targetGeometry);
   }

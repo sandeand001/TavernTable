@@ -1,6 +1,9 @@
 import GameManager from '../../../src/core/GameManager.js';
+import { applyMapTerrain } from '../../../src/campaigns/SceneWorld.js';
 import { TerrainEngineSceneAdapter } from '../../../src/scene/terrain/TerrainEngineSceneAdapter.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { TerrainHeightUtils } from '../../../src/utils/terrain/TerrainHeightUtils.js';
+import { sceneState } from '../../helpers/sceneState.js';
 
 test('loading saved terrain retains its configured physical scale while restoring perception settings', () => {
   const previousPixels = TerrainHeightUtils.getElevationUnit();
@@ -38,5 +41,132 @@ test('loading saved terrain retains its configured physical scale while restorin
     adapter.detach();
     gm.terrainCoordinator.dispose();
     TerrainHeightUtils.setElevationUnit(previousPixels);
+  }
+});
+
+test.each(['hearthfold-cave-wall-b-recess-relief-3-left', 'hearthfold-cave-wall-corner-inner-x'])(
+  'restoring %s refreshes terrain after the wall model finishes loading',
+  async (modelKey) => {
+    const { grid, terrain } = sceneState();
+    terrain.placeables = [{ modelKey }];
+    let finishLoading;
+    const loading = new Promise((resolve) => {
+      finishLoading = resolve;
+    });
+    const pool = { restorePlacements: jest.fn(() => loading) };
+    const gm = {
+      spatial: { tileWorldSize: 1, elevationUnit: 0.3 },
+      terrainEngine: new TerrainEngine(5, 5),
+      terrainRebuilder: { request: jest.fn() },
+      resizeGrid: jest.fn(),
+      notifyTerrainHeightsChanged: jest.fn(),
+      ensureInstancing: () => pool,
+    };
+    const previousBiome = window.selectedBiome;
+    const previousShading = window.richShadingSettings;
+    try {
+      const restored = applyMapTerrain(gm, { grid, terrain, base: 'ground' });
+      expect(pool.restorePlacements).toHaveBeenCalledWith(terrain.placeables);
+      expect(gm.terrainRebuilder.request).not.toHaveBeenCalled();
+      finishLoading();
+      await restored;
+      expect(gm.terrainRebuilder.request).toHaveBeenCalledTimes(1);
+    } finally {
+      window.selectedBiome = previousBiome;
+      window.richShadingSettings = previousShading;
+    }
+  }
+);
+
+test('restoring a public chapel floor refreshes terrain only after its models load', async () => {
+  const { grid, terrain } = sceneState();
+  terrain.placeables = [{ modelKey: 'hearthfold-chapel-nave-floor' }];
+  let finishLoading;
+  const loading = new Promise((resolve) => {
+    finishLoading = resolve;
+  });
+  const pool = { restorePlacements: jest.fn(() => loading) };
+  const gm = {
+    spatial: { tileWorldSize: 1, elevationUnit: 0.3 },
+    terrainEngine: new TerrainEngine(5, 5),
+    terrainRebuilder: { request: jest.fn() },
+    publicPlayerPresentation: {},
+    resizeGrid: jest.fn(),
+    notifyTerrainHeightsChanged: jest.fn(),
+    ensureInstancing: () => pool,
+  };
+  const previousBiome = window.selectedBiome;
+  const previousShading = window.richShadingSettings;
+  try {
+    const restored = applyMapTerrain(gm, { grid, terrain, base: 'floor' });
+    expect(gm.terrainRebuilder.request).not.toHaveBeenCalled();
+    finishLoading();
+    await restored;
+    expect(gm.terrainRebuilder.request).toHaveBeenCalledTimes(1);
+  } finally {
+    window.selectedBiome = previousBiome;
+    window.richShadingSettings = previousShading;
+  }
+});
+
+test('generating Hearthfold cave walls refreshes terrain after models finish loading', async () => {
+  const previousPixels = TerrainHeightUtils.getElevationUnit();
+  const previousBiome = window.selectedBiome;
+  const previousShading = window.richShadingSettings;
+  window.richShadingSettings = {};
+  const gm = new GameManager({ cols: 25, rows: 25 });
+  gm.renderMode = '3d';
+  gm.threeSceneManager = {
+    canvas: document.createElement('canvas'),
+    scene: {},
+    isReady: () => true,
+    clearTerrainBrushPreview() {},
+  };
+  let finishLoading;
+  const loading = new Promise((resolve) => {
+    finishLoading = resolve;
+  });
+  const pool = {
+    _clearEpoch: 0,
+    _groups: new Map(),
+    _metadata: new Map(),
+    purgeAll: jest.fn(),
+    addPlaceable: jest.fn(),
+    whenSettled: jest.fn(() => loading),
+  };
+  gm.placeableMeshPool = pool;
+  gm.terrainRebuilder = { request: jest.fn() };
+  gm.notifyTerrainHeightsChanged = jest.fn();
+  gm.sync3DElevationScaling = jest.fn();
+  const adapter = new TerrainEngineSceneAdapter({
+    engine: gm.terrainEngine,
+    gameManager: gm,
+    threeSceneManager: gm.threeSceneManager,
+  });
+  adapter.attach();
+  try {
+    expect(
+      gm.terrainEngine.generateBiomeElevation('cavern', {
+        seed: 42,
+        assetPack: 'hearthfold',
+        structures: true,
+      })
+    ).toBe(true);
+    expect(
+      pool.addPlaceable.mock.calls.some(([placement]) =>
+        placement.modelKey?.startsWith('hearthfold-cave-wall-')
+      )
+    ).toBe(true);
+    expect(gm.terrainRebuilder.request).not.toHaveBeenCalled();
+    finishLoading();
+    await loading;
+    await Promise.resolve();
+    expect(gm.terrainRebuilder.request).toHaveBeenCalledTimes(1);
+  } finally {
+    adapter.detach();
+    gm.terrainCoordinator.dispose();
+    TerrainHeightUtils.setElevationUnit(previousPixels);
+    window.selectedBiome = previousBiome;
+    window.richShadingSettings = previousShading;
   }
 });

@@ -251,12 +251,14 @@ export function validateInteriorLayout(plan, { requireComplete = true } = {}) {
 
   for (const connection of plan.connections) {
     if (
-      !only(connection, ['id', 'kind', 'ends', 'downDirection', 'oneWay']) ||
+      !only(connection, ['id', 'kind', 'ends', 'downDirection', 'oneWay', 'stairProfile']) ||
       !identifier(connection.id) ||
       connectionIds.has(connection.id) ||
       (connection.downDirection !== undefined &&
         (!INTERIOR_DIRECTIONAL_CONNECTION_KINDS.includes(connection.kind) ||
           !SIDES.includes(connection.downDirection))) ||
+      (connection.stairProfile !== undefined &&
+        (connection.kind !== 'stairs' || connection.stairProfile !== 'hearthfold-straight')) ||
       (connection.kind === 'portal'
         ? typeof connection.oneWay !== 'boolean'
         : connection.oneWay !== undefined) ||

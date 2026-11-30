@@ -11,6 +11,23 @@ function visualClip(key, file, loop = 'once') {
   return { key, ...clip(file, loop), lazy: true, retarget: true };
 }
 
+function combatClip(key, path, clipName) {
+  return {
+    key,
+    path,
+    clipName,
+    format: 'GLB',
+    rig: 'quaternius',
+    loop: 'once',
+    clampWhenFinished: true,
+    lazy: true,
+    retarget: true,
+  };
+}
+
+const UAL1_COMBAT = 'assets/animated-sprites/UAL1-Combat.glb';
+const UAL2_COMBAT = 'assets/animated-sprites/UAL2-Combat.glb';
+
 const LOCOMOTION_ANIMATIONS = {
   idle: clip('Standing Idle'),
   idleVariant2: clip('idle (2)'),
@@ -199,6 +216,39 @@ export const MANUAL_ACTIONS = [
     revertTo: 'idle',
   },
   {
+    id: 'action-sword-strike',
+    group: 'actions',
+    label: 'Sword Strike',
+    description: 'Preview a weapon strike. Does not attack or deal damage.',
+    icon: '\u2694\uFE0F',
+    accent: '#fb923c',
+    animation: combatClip('actionSwordStrike', UAL2_COMBAT, 'Sword_Regular_A'),
+    playback: VISUAL_PLAYBACK,
+    revertTo: 'idle',
+  },
+  {
+    id: 'action-sword-heavy',
+    group: 'actions',
+    label: 'Heavy Sword Combo',
+    description: 'Preview a heavy weapon combo. Does not attack or deal damage.',
+    icon: '\u2694\uFE0F',
+    accent: '#f87171',
+    animation: combatClip('actionSwordHeavy', UAL2_COMBAT, 'Sword_Heavy_Combo'),
+    playback: VISUAL_PLAYBACK,
+    revertTo: 'idle',
+  },
+  {
+    id: 'action-ranged-attack',
+    group: 'actions',
+    label: 'Ranged Attack',
+    description: 'Preview a generic ranged attack. Does not attack or deal damage.',
+    icon: '\uD83C\uDFF9',
+    accent: '#fdba74',
+    animation: combatClip('actionRangedAttack', UAL1_COMBAT, 'Pistol_Shoot'),
+    playback: VISUAL_PLAYBACK,
+    revertTo: 'idle',
+  },
+  {
     id: 'action-hit',
     group: 'actions',
     label: 'Hit Reaction',
@@ -235,6 +285,17 @@ export const MANUAL_ACTIONS = [
     icon: '\u2728',
     accent: '#d8b4fe',
     animation: visualClip('actionCast', 'Standing 2H Magic Attack 01'),
+    playback: VISUAL_PLAYBACK,
+    revertTo: 'idle',
+  },
+  {
+    id: 'action-cast-quick',
+    group: 'actions',
+    label: 'Quick Spell',
+    description: 'Preview a quick spell gesture. No spell effects or rules are applied.',
+    icon: '\u2728',
+    accent: '#a78bfa',
+    animation: combatClip('actionCastQuick', UAL1_COMBAT, 'Spell_Simple_Shoot'),
     playback: VISUAL_PLAYBACK,
     revertTo: 'idle',
   },

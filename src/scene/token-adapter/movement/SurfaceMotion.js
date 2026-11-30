@@ -87,6 +87,12 @@ export function navigationGeometry(gm) {
     },
     findSupport(x, z, options) {
       refresh();
+      const map = world?.getMapSnapshot?.(mapId);
+      if (
+        map?.grid.exteriorWalls === true &&
+        !map.grid.interiorMask[Math.floor(z / 5)]?.[Math.floor(x / 5)]
+      )
+        return null;
       const key = `${x}:${z}:${options.belowFeet}:${options.clearanceFeet ?? 0}:${options.surfaceId ?? ''}`;
       if (supports.has(key)) return supports.get(key);
       let support = gm.terrainEngine.geometry.findSupport(x, z, options);
@@ -338,7 +344,8 @@ function beginSurfaceSegment(state, job) {
   const riseFeet =
     ((point.world.y - start.y) * FEET_PER_GRID_SQUARE) / this.gameManager.spatial.tileWorldSize;
   const stepLimit = MAX_STEP_HEIGHT_FEET + 1e-7;
-  this._applyOrientationImmediate(state.token, facingAngleFromDirection(dx, dz));
+  state.token.facingAngle = facingAngleFromDirection(dx, dz);
+  this._applyOrientationImmediate(state.token, state.token.facingAngle);
   state.surfaceMotion = {
     start,
     target: point.world,

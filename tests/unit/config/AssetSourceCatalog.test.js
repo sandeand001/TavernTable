@@ -9,13 +9,15 @@ import {
 } from '../../../src/config/assets/AssetSourceCatalog.js';
 import { ALL_BIOMES } from '../../../src/config/biome/BiomeConstants.js';
 import { PURE_POLY_ASSETS } from '../../../src/config/assets/PurePolyAssets.js';
+import { HEARTHFOLD_SCENERY_ASSETS } from '../../../src/config/assets/HearthfoldAssets.js';
+import { CHARACTER_DEFINITIONS } from '../../../src/config/CharacterCatalog.js';
 import ModelAssetCache from '../../../src/core/ModelAssetCache.js';
 
 test('all downloaded terrain source packs are represented in the source catalog', () => {
   const downloaded = ASSET_SOURCE_CATALOG.filter(({ id }) => id !== 'assetquest-forest');
-  expect(downloaded).toHaveLength(12);
+  expect(downloaded).toHaveLength(22);
   expect(new Set(ASSET_SOURCE_CATALOG.map(({ id }) => id)).size).toBe(ASSET_SOURCE_CATALOG.length);
-  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(4159);
+  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(6246);
   expect(
     downloaded.every(
       (pack) =>
@@ -29,8 +31,8 @@ test('all downloaded terrain source packs are represented in the source catalog'
 
 test('source packs retain representative biome use and legal metadata', () => {
   const byGroup = Object.groupBy(ASSET_SOURCE_CATALOG, ({ group }) => group);
-  expect(byGroup['biome-caves']).toHaveLength(4);
-  expect(byGroup['biome-dungeons']).toHaveLength(1);
+  expect(byGroup['biome-caves']).toHaveLength(5);
+  expect(byGroup['biome-dungeons']).toHaveLength(2);
   expect(byGroup['biome-settlements']).toHaveLength(1);
   expect(byGroup.props.some((pack) => pack.id === 'jampot-3d-chests')).toBe(true);
   expect(byGroup['biome-structures'][0].license).toMatch(/CC0/i);
@@ -57,6 +59,11 @@ test('source packs retain representative biome use and legal metadata', () => {
   expect(getRepresentativeSourcePack('source-medieval-wall-door').id).toBe(
     'medieval-village-megakit-quaternius'
   );
+  expect(getRepresentativeSourcePack('hearthfold-smithy-base').id).toBe('hearthfold-village');
+  expect(getRepresentativeSourcePack('hearthfold-smithy-quench-trough').id).toBe(
+    'hearthfold-crafting-stations'
+  );
+  expect(getRepresentativeSourcePack('hearthfold-bakery-sign').id).toBe('hearthfold-market');
   const fungal = getRepresentativeSourcePack('mushroom-glow');
   expect(fungal.id).toBe('assetquest-forest');
   expect(fungal.license).toMatch(/CC0/i);
@@ -243,9 +250,59 @@ test('selected Pure Poly models are encrypted and match their source and integri
       format: 'GLB',
       protectedKeyId: manifest.keyId,
     });
+
     const bytes = fs.readFileSync(path.resolve(...asset.path.split('/')));
     expect(bytes.subarray(0, 4).toString('ascii')).toBe('TTA1');
     expect(bytes.length).toBe(entry.bytes);
     expect(createHash('sha256').update(bytes).digest('hex')).toBe(entry.sha256);
+  }
+});
+
+test('Hearthfold scenery is registered and matches its encrypted provenance', () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(
+      path.resolve('assets', 'terrain', 'source-packs', 'hearthfold', 'ENCRYPTED-MODELS.json')
+    )
+  );
+  const cache = new ModelAssetCache();
+  const assets = HEARTHFOLD_SCENERY_ASSETS.filter(({ protectedAssetId }) => !protectedAssetId);
+  expect(assets.length).toBeGreaterThan(0);
+  for (const asset of assets) {
+    const entry = manifest.files.find(({ assetId }) => assetId === asset.id);
+    expect(entry).toMatchObject({ source: `${asset.source}.glb`, path: asset.path });
+    expect(cache._loadRegistryEntry(asset.id)).toMatchObject({
+      path: asset.path,
+      format: 'GLB',
+      protectedKeyId: manifest.keyId,
+    });
+    const bytes = fs.readFileSync(path.resolve(...asset.path.split('/')));
+    expect(bytes.subarray(0, 4).toString('ascii')).toBe('TTA1');
+    expect(bytes.length).toBe(entry.bytes);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(entry.sha256);
+  }
+});
+
+test('protected character appearances match their encrypted provenance records', () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(
+      path.resolve(
+        'assets',
+        'animated-sprites',
+        'source-packs',
+        'characters',
+        'ENCRYPTED-CHARACTERS.json'
+      )
+    )
+  );
+  const characters = CHARACTER_DEFINITIONS.filter(
+    ({ model }) => model.protectedKeyId === manifest.keyId
+  );
+  expect(characters).toHaveLength(manifest.files.length);
+  for (const { id, model } of characters) {
+    const record = manifest.files.find(({ assetId }) => assetId === id);
+    expect(record.path).toBe(model.path);
+    const bytes = fs.readFileSync(path.resolve(...model.path.split('/')));
+    expect(bytes.subarray(0, 4).toString('ascii')).toBe('TTA1');
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(record.encryptedSha256);
   }
 });

@@ -207,6 +207,191 @@ test('a player access target uses the exact fractional stair landing', () => {
   expect(target.position.z).toBeCloseTo(8.2 / 5);
 });
 
+test.each([
+  ['spiral-stairs', false],
+  ['spiral-stairs', true],
+  ['stairs', false],
+  ['stairs', true],
+])(
+  'visible upper %s treads are clickable across the opening for player view %s',
+  (kind, player) => {
+    const mesh = new three.Group();
+    const map = {
+      id: 'upper',
+      grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+      terrain: {
+        heights: Array.from({ length: 5 }, () => Array(5).fill(0)),
+        worldElevationUnit: 0.3,
+      },
+    };
+    const opening = {
+      id: 'stair-opening',
+      throughTerrain: true,
+      bounds: { min: { x: 10, y: -1, z: 10 }, max: { x: 15, y: 1, z: 15 } },
+    };
+    const gm = {
+      ...(player ? { playerInput: {} } : {}),
+      campaignMapId: map.id,
+      campaignWorld: {
+        getMap: () => map,
+        getLogicalPassages: () => [
+          {
+            id: 'spiral',
+            mapId: map.id,
+            kind,
+            direction: 'down',
+            xFeet: 5,
+            zFeet: 5,
+            openingId: opening.id,
+          },
+        ],
+      },
+      terrainEngine: { getHeightAt: () => 0, geometry: { save: () => ({ volumes: [opening] }) } },
+    };
+    updateLogicalPassageMarkers(mesh, gm, three);
+    mesh.updateMatrixWorld(true);
+    const targets = mesh.getObjectByName('LogicalPassageHitTargets').children;
+    for (const [x, z] of [
+      [2.15, 2.15],
+      [2.85, 2.85],
+    ]) {
+      const ray = new three.Raycaster(new three.Vector3(x, 2, z), new three.Vector3(0, -1, 0));
+      expect(ray.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe('spiral');
+    }
+  }
+);
+
+test('a lower stair landing remains clickable near the edge of its grid square', () => {
+  const mesh = new three.Group();
+  const map = {
+    id: 'lower',
+    grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 5 }, () => Array(5).fill(0)),
+      worldElevationUnit: 0.3,
+    },
+  };
+  const gm = {
+    playerInput: {},
+    campaignMapId: map.id,
+    campaignWorld: {
+      getMap: () => map,
+      getLogicalPassages: () => [
+        {
+          id: 'spiral',
+          mapId: map.id,
+          kind: 'spiral-stairs',
+          direction: 'up',
+          xFeet: 5,
+          zFeet: 5,
+          stairEntry: { x: 7.5, z: 7.5 },
+        },
+      ],
+    },
+    terrainEngine: { getHeightAt: () => 0 },
+  };
+  updateLogicalPassageMarkers(mesh, gm, three);
+  mesh.updateMatrixWorld(true);
+  const ray = new three.Raycaster(new three.Vector3(1.9, 2, 1.5), new three.Vector3(0, -1, 0));
+  const targets = mesh.getObjectByName('LogicalPassageHitTargets').children;
+  expect(ray.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe('spiral');
+});
+
+test.each([false, true])(
+  'an authored straight stair is selectable only at its lower landing for player view %s',
+  (player) => {
+    const mesh = new three.Group();
+    const map = {
+      id: 'lower',
+      grid: { cols: 8, rows: 8, tileWorldSize: 1 },
+      terrain: {
+        heights: Array.from({ length: 8 }, () => Array(8).fill(0)),
+        worldElevationUnit: 0.3,
+        placeables: [
+          {
+            type: 'path',
+            modelKey: 'hearthfold-townhouse-straight-stairs',
+            gridX: 1,
+            gridY: 5,
+            gridOffsetY: -0.5,
+          },
+        ],
+      },
+    };
+    const gm = {
+      ...(player ? { playerInput: {} } : {}),
+      campaignMapId: map.id,
+      campaignWorld: {
+        getMap: () => map,
+        getLogicalPassages: () => [
+          {
+            id: 'stairs',
+            mapId: map.id,
+            kind: 'stairs',
+            direction: 'up',
+            xFeet: 5,
+            zFeet: 25,
+            stairEntry: { x: 7.5, z: 27.5 },
+            stairTop: { x: 7.5, y: 10, z: 12.5 },
+          },
+        ],
+      },
+      terrainEngine: { getHeightAt: () => 0 },
+    };
+    updateLogicalPassageMarkers(mesh, gm, three);
+    mesh.updateMatrixWorld(true);
+    const targets = mesh.getObjectByName('LogicalPassageHitTargets').children;
+    const hits = [5.5, 5, 4, 2.5].map((z) => {
+      const ray = new three.Raycaster(new three.Vector3(1.5, 5, z), new three.Vector3(0, -1, 0));
+      return ray.intersectObjects(targets, false)[0]?.object.userData.passageId;
+    });
+    expect(hits).toEqual(['stairs', 'stairs', undefined, undefined]);
+  }
+);
+
+test('a native stair does not change the click targets of another staircase on the same map', () => {
+  const mesh = new three.Group();
+  const map = {
+    id: 'lower',
+    grid: { cols: 8, rows: 8, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 8 }, () => Array(8).fill(0)),
+      worldElevationUnit: 0.3,
+      placeables: [
+        {
+          type: 'path',
+          modelKey: 'hearthfold-townhouse-straight-stairs',
+          gridX: 1,
+          gridY: 5,
+          gridOffsetY: -0.5,
+        },
+      ],
+    },
+  };
+  const passages = [7.5, 27.5].map((x, index) => ({
+    id: index ? 'other' : 'native',
+    mapId: map.id,
+    kind: 'stairs',
+    direction: 'up',
+    xFeet: x - 2.5,
+    zFeet: 25,
+    stairEntry: { x, z: 27.5 },
+    stairTop: { x, y: 10, z: 12.5 },
+  }));
+  updateLogicalPassageMarkers(
+    mesh,
+    {
+      campaignMapId: map.id,
+      campaignWorld: { getMap: () => map, getLogicalPassages: () => passages },
+      terrainEngine: { getHeightAt: () => 0 },
+    },
+    three
+  );
+  expect(mesh.getObjectByName('LogicalStairFootHit:native')).toBeDefined();
+  expect(mesh.getObjectByName('LogicalPassageTopHit:other')).toBeDefined();
+  expect(mesh.getObjectByName('LogicalStairFootHit:other')).toBeUndefined();
+});
+
 test('players see an opaque portal fixture without a floor access indicator', () => {
   const mesh = new three.Group();
   const map = {

@@ -145,6 +145,12 @@ class PlayerCampaigns {
             });
         }
       });
+    const previousProjection = this.liveProjections.get(session);
+    const previousView =
+      previousProjection?.campaignId === profile.campaignId &&
+      previousProjection.view.observerTokenId === view.observerTokenId
+        ? previousProjection.view
+        : null;
     view.publicScene.updates = await visibleMovementPresentations({
       root: this.root,
       scene,
@@ -153,6 +159,7 @@ class PlayerCampaigns {
       updates,
       state,
       sinceSceneRevision: options.sinceSceneRevision,
+      previousView,
       world,
     });
     const currentProfile = this.authority.profile(session);

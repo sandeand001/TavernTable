@@ -74,6 +74,36 @@ test('windows support a small real aperture and a large aperture spanning multip
   ).toMatchObject({ min: { y: 2 }, max: { y: 37 } });
 });
 
+test('window validation uses the actual off-center entrance', () => {
+  const engine = fixture();
+  const building = engine.geometry.getStructures()[0].building;
+  const window = {
+    id: 'front',
+    floor: 0,
+    side: 'south',
+    u: 0.5,
+    widthFeet: 4,
+    heightFeet: 3,
+    sillFeet: 3,
+  };
+  const entryDoor = { u: 0.75, widthFeet: 3, heightFeet: 7 };
+  expect(() =>
+    engine.resizeStructure('house', {
+      building: { ...building, autoWindows: false, windows: [window], entryDoor },
+    })
+  ).not.toThrow();
+  expect(() =>
+    engine.resizeStructure('house', {
+      building: {
+        ...building,
+        autoWindows: false,
+        windows: [{ ...window, u: 0.73 }],
+        entryDoor,
+      },
+    })
+  ).toThrow(/wall post.*entrance/i);
+});
+
 test('a tall custom window replaces overlapping automatic windows on every affected floor', () => {
   const engine = fixture();
   const spec = engine.geometry.getStructures()[0];

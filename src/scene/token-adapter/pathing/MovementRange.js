@@ -224,7 +224,16 @@ function refreshMovementRange() {
         tileSize
       );
     }
-    this._movementRangeOverlay.update(range, gm.spatial, (x, y) => gm.getTerrainHeight(x, y));
+    const gridOffset = manager._gridOverlayLineOffset;
+    const floorOffset = Number.isFinite(gridOffset)
+      ? Math.max(tileSize * 0.008, gridOffset + tileSize * 0.002)
+      : tileSize * 0.008;
+    this._movementRangeOverlay.update(
+      range,
+      gm.spatial,
+      (x, y) => gm.getTerrainHeight(x, y),
+      floorOffset
+    );
     return range;
   } catch (error) {
     this._movementRange = null;

@@ -7,6 +7,14 @@ import {
   SceneNotReadyError,
 } from '../scene/token-adapter/SavedPlacements.js';
 import { readPlaceablePlacements, captureCameraView } from '../scene/SceneSnapshotReaders.js';
+import { isHearthfoldCaveWallTile } from '../scene/terrain/HearthfoldCaveWalls.js';
+import {
+  HEARTHFOLD_CHAPEL_KIT,
+  HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_SMITHY_KIT,
+  HEARTHFOLD_TOWNHOUSE_KIT,
+  HEARTHFOLD_WALL_MOUNTED_FURNISHINGS,
+} from '../config/assets/HearthfoldAssets.js';
 import { snapshotCombat } from '../entities/characters/combat/persistence.js';
 import { validateScene } from './CampaignScene.js';
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
@@ -271,8 +279,19 @@ export function captureReadyCampaignScene(
     map.grid = {
       ...scene.grid,
       ...(map.grid.plannedInterior === true ? { plannedInterior: true } : {}),
+      ...(map.grid.interiorMask
+        ? { interiorMask: map.grid.interiorMask.map((row) => [...row]) }
+        : {}),
+      ...(map.grid.exteriorWalls === true ? { exteriorWalls: true } : {}),
     };
-    map.terrain = scene.terrain;
+    const constructionVariant =
+      map.grid.plannedInterior === true && map.terrain.biome === scene.terrain.biome
+        ? map.terrain.constructionVariant
+        : undefined;
+    map.terrain = {
+      ...scene.terrain,
+      ...(constructionVariant === undefined ? {} : { constructionVariant }),
+    };
     saved.creatures = creatures;
     saved.tokenCounters = scene.tokenCounters;
     saved.combat = savedCombat;
@@ -647,6 +666,8 @@ export async function applyMapTerrain(gm, map) {
   gm.terrainEngine.configureGeometryScale(
     (terrain.worldElevationUnit * 5) / map.grid.tileWorldSize
   );
+  // Loading geometry can rebuild immediately, before the destination scenery is restored.
+  gm.placeableMeshPool?.clearAll();
   gm.terrainEngine.load({
     heights: terrain.heights,
     biomeKey: terrain.biome,
@@ -667,7 +688,24 @@ export async function applyMapTerrain(gm, map) {
   const pool = gm.ensureInstancing();
   if (!pool && terrain.placeables.length)
     throw new Error('The saved terrain placement renderer is unavailable');
-  if (pool) await pool.restorePlacements(terrain.placeables);
+  if (pool) {
+    await pool.restorePlacements(terrain.placeables);
+    if (
+      terrain.placeables.some(
+        ({ modelKey }) =>
+          isHearthfoldCaveWallTile(modelKey) ||
+          HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) ||
+          HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(modelKey) ||
+          (gm.publicPlayerPresentation &&
+            [
+              HEARTHFOLD_TOWNHOUSE_KIT.stairs,
+              HEARTHFOLD_SMITHY_KIT.base,
+              HEARTHFOLD_CHAPEL_KIT.floor,
+            ].includes(modelKey))
+      )
+    )
+      gm.terrainRebuilder?.request();
+  }
 }
 
 async function restoreMapVisuals(gm, checkpoint, mapId) {

@@ -1,11 +1,35 @@
-import { EXOTIC_BIOME_APPEARANCES } from '../../../config/biome/ExoticBiomeAppearance.js';
+import {
+  EXOTIC_BIOME_APPEARANCES,
+  HEARTHFOLD_BIOME_APPEARANCES,
+} from '../../../config/biome/ExoticBiomeAppearance.js';
 import { hash32 } from '../../../terrain/flora/floraHelpers.js';
+import { getBiomeSceneryAsset } from '../../../config/assets/BiomeSceneryAssets.js';
+import {
+  getHearthfoldShelfFinish,
+  getHearthfoldClothPalette,
+  HEARTHFOLD_CLOTH_PAINT_MASKS,
+  HEARTHFOLD_SHELF_PAINT_MASK,
+  HEARTHFOLD_TAILOR_KIT,
+  HEARTHFOLD_VILLAGE_SHOP_KIT,
+} from '../../../config/assets/HearthfoldAssets.js';
 
 // ── Appearance Selection ──────────────────────────────────────────
 
 export function resolvePlaceableAppearance(biomeKey, placement = {}) {
-  if (!Object.prototype.hasOwnProperty.call(EXOTIC_BIOME_APPEARANCES, biomeKey)) return null;
-  const profile = EXOTIC_BIOME_APPEARANCES[biomeKey];
+  const modelKey = placement.modelKey || placement.variantKey || '';
+  if (typeof modelKey !== 'string') throw new TypeError('The scenery model identifier is invalid');
+  const shelfFinish = getHearthfoldShelfFinish(placement.variantKey);
+  const clothPalette = getHearthfoldClothPalette(placement.variantKey);
+  if (shelfFinish && modelKey !== HEARTHFOLD_VILLAGE_SHOP_KIT.shelves)
+    throw new Error('A Hearthfold shelf finish requires the standing shop shelf model');
+  if (clothPalette && modelKey !== HEARTHFOLD_TAILOR_KIT.cloth)
+    throw new Error('A Hearthfold cloth palette requires the cloth-bolt crate model');
+  if (['surface', 'wall-surface'].includes(getBiomeSceneryAsset(modelKey)?.kind)) return null;
+  const hearthfold = modelKey.startsWith('hearthfold-') && HEARTHFOLD_BIOME_APPEARANCES[biomeKey];
+  const profile =
+    hearthfold ||
+    (Object.hasOwn(EXOTIC_BIOME_APPEARANCES, biomeKey) && EXOTIC_BIOME_APPEARANCES[biomeKey]);
+  if (!profile && !shelfFinish && !clothPalette) return null;
   const seed = Number.isFinite(placement.biomeSeed) ? placement.biomeSeed >>> 0 : 0;
   const identity = [
     biomeKey,
@@ -14,17 +38,25 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
     placement.gridY ?? 0,
     placement.modelKey || placement.variantKey || '',
   ].join(':');
-  const count = Math.max(profile.colors?.length || 0, profile.opacities.length);
-  const variant = placement.appearanceVariant ?? hash32(identity) % count;
+  const count = profile ? Math.max(profile.colors?.length || 0, profile.opacities.length) : 1;
+  const variant = profile ? (placement.appearanceVariant ?? hash32(identity) % count) : 0;
   if (!Number.isInteger(variant) || variant < 0 || variant >= count)
     throw new Error('The scenery appearance variant is invalid');
   return {
-    key: `exotic:${biomeKey}:${variant}`,
+    key: [
+      profile && `exotic:${biomeKey}:${variant}`,
+      shelfFinish?.variantKey,
+      clothPalette?.variantKey,
+    ]
+      .filter(Boolean)
+      .join('|'),
     biomeKey,
     variant,
-    tint: profile.colors ? profile.colors[variant % profile.colors.length] : null,
-    opacity: profile.opacities[variant % profile.opacities.length],
-    glow: profile.glow,
+    tint: profile?.colors ? profile.colors[variant % profile.colors.length] : null,
+    opacity: profile ? profile.opacities[variant % profile.opacities.length] : 1,
+    glow: profile ? profile.glow : 0,
+    shelfFinish,
+    clothPalette,
   };
 }
 
@@ -39,8 +71,10 @@ export function preparePlaceableMaterials(three, source, appearance = null) {
     if (!appearance) return material;
 
     material.opacity *= appearance.opacity;
-    material.transparent = true;
-    material.depthWrite = false;
+    if (appearance.opacity < 1) {
+      material.transparent = true;
+      material.depthWrite = false;
+    }
     // Alpha-test thresholds include opacity; scale them to retain the authored cutout.
     material.alphaTest *= appearance.opacity;
     material.userData.exoticAppearance = { ...appearance };
@@ -50,8 +84,10 @@ export function preparePlaceableMaterials(three, source, appearance = null) {
         material.emissive.setHex(appearance.tint);
         material.emissiveIntensity = appearance.glow;
       }
-      if (material.map) installTextureTint(three, material);
     }
+    const shelfPaint = appearance.shelfFinish?.color;
+    if (shelfPaint != null || appearance.clothPalette || (appearance.tint !== null && material.map))
+      installTextureAppearance(three, material, appearance);
     material.needsUpdate = true;
     return material;
   };
@@ -73,16 +109,51 @@ export function compensateCrystalOpacity(three, materials) {
 
 // ── Texture Detail Preservation ───────────────────────────────────
 
-function installTextureTint(three, material) {
+function installTextureAppearance(three, material, appearance) {
+  const shelfPaint = appearance.shelfFinish?.color;
+  const cloth = appearance.clothPalette;
+  const tint = appearance.tint !== null;
+  const paint = shelfPaint != null;
+  const masks = HEARTHFOLD_CLOTH_PAINT_MASKS;
+  if (cloth && cloth.colors.length !== masks.length)
+    throw new Error('The cloth palette does not match its measured fabric regions');
   const marker = 'diffuseColor *= sampledDiffuseColor;';
   const source = three.ShaderChunk?.map_fragment;
   if (!source?.includes(marker)) {
-    throw new Error('Exotic placeable tinting requires the Three.js diffuse map shader chunk');
+    throw new Error('Placeable coloring requires the Three.js diffuse map shader chunk');
   }
-  // Tint texture brightness, not its original hue; keep UVs and alpha untouched.
+  const paintChunk = paint
+    ? `
+    bool shelfUv = all(greaterThanEqual(vMapUv, uShelfPaintUv.xy))
+      && all(lessThanEqual(vMapUv, uShelfPaintUv.zw));
+    bool shelfFrame = abs(vShelfPaintPosition.x) >= uShelfPaintFrame.x
+      || vShelfPaintPosition.y >= uShelfPaintFrame.y
+      || vShelfPaintPosition.y <= uShelfPaintFrame.z;
+    if (shelfUv && shelfFrame
+      && sampledDiffuseColor.g > max(sampledDiffuseColor.r, sampledDiffuseColor.b) * 1.05) {
+      float shade = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))
+        / uShelfPaintLuminance;
+      sampledDiffuseColor.rgb = uShelfPaintColor * shade;
+    }
+    `
+    : '';
+  const clothChunk = cloth
+    ? `
+    for (int region = 0; region < ${masks.length}; region++) {
+      if (all(greaterThanEqual(vMapUv, uClothPaintRects[region].xy))
+        && all(lessThanEqual(vMapUv, uClothPaintRects[region].zw))) {
+        float clothShade = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))
+          / uClothPaintLuminance[region];
+        sampledDiffuseColor.rgb = uClothPaintColors[region] * clothShade;
+        break;
+      }
+    }
+    `
+    : '';
+  // Keep texture brightness, UVs and alpha; biome tinting composes after shelf paint.
   const chunk = source.replace(
     marker,
-    `sampledDiffuseColor.rgb = vec3(dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+    `${paintChunk}${clothChunk}${tint ? 'sampledDiffuseColor.rgb = vec3(dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));' : ''}
     ${marker}`
   );
   const originalCompile = material.onBeforeCompile;
@@ -90,9 +161,48 @@ function installTextureTint(three, material) {
   material.onBeforeCompile = function (shader, renderer) {
     originalCompile.call(this, shader, renderer);
     if (!shader.fragmentShader.includes('#include <map_fragment>')) {
-      throw new Error('Exotic placeable material is missing its diffuse map shader seam');
+      throw new Error('Placeable material is missing its diffuse map shader seam');
+    }
+    if (cloth) {
+      if (!this.map) throw new Error('Cloth recoloring requires its authored diffuse texture');
+      shader.uniforms.uClothPaintColors = {
+        value: cloth.colors.map((color) => new three.Color(color)),
+      };
+      shader.uniforms.uClothPaintRects = {
+        value: masks.map((mask) => new three.Vector4(...mask.uvMin, ...mask.uvMax)),
+      };
+      shader.uniforms.uClothPaintLuminance = { value: masks.map((mask) => mask.luminance) };
+      shader.fragmentShader = `
+      uniform vec3 uClothPaintColors[${masks.length}];
+      uniform vec4 uClothPaintRects[${masks.length}];
+      uniform float uClothPaintLuminance[${masks.length}];
+      ${shader.fragmentShader}`;
+    }
+    if (paint) {
+      if (!this.map) throw new Error('Shelf painting requires its authored diffuse texture');
+      if (!shader.vertexShader.includes('#include <begin_vertex>'))
+        throw new Error('Shelf painting requires the model-position shader seam');
+      const mask = HEARTHFOLD_SHELF_PAINT_MASK;
+      shader.uniforms.uShelfPaintColor = { value: new three.Color(shelfPaint) };
+      shader.uniforms.uShelfPaintUv = { value: new three.Vector4(...mask.uvMin, ...mask.uvMax) };
+      shader.uniforms.uShelfPaintFrame = {
+        value: new three.Vector3(mask.sideX, mask.topY, mask.baseY),
+      };
+      shader.uniforms.uShelfPaintLuminance = { value: mask.referenceLuminance };
+      shader.vertexShader = `varying vec3 vShelfPaintPosition;\n${shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvShelfPaintPosition = position;'
+      )}`;
+      shader.fragmentShader = `
+      varying vec3 vShelfPaintPosition;
+      uniform vec3 uShelfPaintColor;
+      uniform vec4 uShelfPaintUv;
+      uniform vec3 uShelfPaintFrame;
+      uniform float uShelfPaintLuminance;
+      ${shader.fragmentShader}`;
     }
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', chunk);
   };
-  material.customProgramCacheKey = () => `${originalKey}|exotic-map-luma-v1`;
+  material.customProgramCacheKey = () =>
+    `${originalKey}${tint ? '|exotic-map-luma-v1' : ''}${paint ? '|hearthfold-shelf-paint-v1' : ''}${cloth ? `|hearthfold-cloth-palette-v1:${masks.length}` : ''}`;
 }

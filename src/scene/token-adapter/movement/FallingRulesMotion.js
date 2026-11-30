@@ -74,6 +74,7 @@ function _resolveRuleLanding(state, finish) {
         }
         if (this._movementStates.get(state.token) !== state) return;
         if (hatchLanding) this.recordStablePlacement(state.token);
+        if (!this._movementRoutes.has(state.token)) this.publishSharedMovementFinish(state.token);
         state.phase = 'fall';
         state.fallRules = null;
         state.fallLandingPending = false;

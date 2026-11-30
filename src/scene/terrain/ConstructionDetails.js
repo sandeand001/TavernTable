@@ -6,6 +6,7 @@ import {
 } from '../../terrain/BuildingModel.js';
 import { CONSTRUCTION_MATERIALS } from '../../config/biome/ConstructionPalettes.js';
 import { wallOpeningProfile } from '../../terrain/ConstructionBlueprints.js';
+import { isHearthfoldBuilding } from '../../terrain/generation/HearthfoldCottage.js';
 
 export function buildConstructionDetails({
   specs,
@@ -76,7 +77,12 @@ export function buildConstructionDetails({
     );
   };
   for (const spec of specs) {
-    if (!spec.appearance || spec.ruined || !['building', 'turret', 'wall'].includes(spec.kind))
+    if (
+      !spec.appearance ||
+      spec.ruined ||
+      isHearthfoldBuilding(spec) ||
+      !['building', 'turret', 'wall'].includes(spec.kind)
+    )
       continue;
     const appearance = spec.appearance;
     if (spec.kind === 'wall') {

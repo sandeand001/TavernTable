@@ -160,22 +160,14 @@
           &#128218; Compendium
         </button>
         <button
-          class="tab-button"
-          data-tab="terrain"
-          role="tab"
-          aria-selected="false"
-          aria-controls="terrain-panel"
-        >
-          🏔️ Terrain
-        </button>
-        <button
+          id="biomes-tab"
           class="tab-button"
           data-tab="biomes"
           role="tab"
           aria-selected="false"
           aria-controls="biomes-panel"
         >
-          🌍 Biomes
+          🌍 Map creation
         </button>
         <button
           class="tab-button"
@@ -236,9 +228,96 @@
           </div>
         </div>
 
-        <!-- Terrain Panel -->
-        <div id="terrain-panel" class="tab-panel" role="tabpanel" aria-labelledby="terrain-tab">
-          <div class="panel-header">🏔️ Terrain Tools</div>
+        <!-- Map Creation Panel -->
+        <div id="biomes-panel" class="tab-panel" role="tabpanel" aria-labelledby="biomes-tab">
+          <div class="panel-header">🌍 Map creation</div>
+          <div class="section">
+            <div class="section-title">Maps & Generation</div>
+            <div id="map-creation-controls"></div>
+            <!-- Consolidated toolbar: palette mode, generation & seed controls -->
+            <div
+              class="setting-row biome-toolbar"
+              style="
+                display: flex;
+                gap: 0.5rem;
+                align-items: flex-end;
+                flex-wrap: wrap;
+                margin-bottom: 0.75rem;
+              "
+            >
+              <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap">
+                <button
+                  id="generate-map"
+                  type="button"
+                  class="primary-button"
+                  title="Generate terrain and place assets for the selected biome"
+                >
+                  Generate
+                </button>
+                <button
+                  id="dungeon-next-layout"
+                  type="button"
+                  class="action-button"
+                  title="Replace this Dungeon with another layout and seed, even when the seed is locked"
+                  hidden
+                >
+                  Next Dungeon layout
+                </button>
+                <button
+                  id="biome-apply-palette"
+                  type="button"
+                  class="action-button"
+                  title="Apply the selected biome colors without generating terrain"
+                >
+                  Apply palette only
+                </button>
+                <label
+                  title="Include a small, seeded set of biome-appropriate structures and landmarks"
+                >
+                  <input type="checkbox" id="biome-structures-toggle" checked />
+                  Structures &amp; landmarks
+                </label>
+                <label
+                  class="toggle-switch"
+                  for="biome-seed-lock"
+                  title="Lock seed so repeated generate uses same pattern"
+                >
+                  <input type="checkbox" id="biome-seed-lock" />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Lock seed</span>
+                </label>
+                <label
+                  class="toggle-switch"
+                  for="biome-replacement-warning"
+                  title="Show a confirmation before replacing map content"
+                >
+                  <input type="checkbox" id="biome-replacement-warning" checked />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Warn before replacing</span>
+                </label>
+                <button
+                  id="biome-reseed"
+                  type="button"
+                  class="action-button"
+                  title="Pick a new random seed"
+                >
+                  Reseed
+                </button>
+              </div>
+              <small
+                id="biome-generation-status"
+                class="small-text"
+                role="status"
+                aria-live="polite"
+                style="flex-basis: 100%"
+                >Choose a family, then Generate.</small
+              >
+            </div>
+            <div class="section-subtitle" style="margin: 0 0 0.25rem">Biome Families</div>
+            <div id="biome-menu-root" class="biome-menu" aria-label="Biome selection menu">
+              <!-- Biome group buttons injected at runtime -->
+            </div>
+          </div>
 
           <!-- Grid Configuration -->
           <div class="section">
@@ -465,98 +544,6 @@
                   🔄 Clear Grid
                 </button>
               </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Biomes Panel (sibling to terrain/settings panels) -->
-        <div id="biomes-panel" class="tab-panel" role="tabpanel" aria-labelledby="biomes-tab">
-          <div class="panel-header">🌍 Biomes</div>
-          <div class="section">
-            <div class="section-title">Maps & Generation</div>
-            <div id="map-creation-controls"></div>
-            <!-- Consolidated toolbar: palette mode, generation & seed controls -->
-            <div
-              class="setting-row biome-toolbar"
-              style="
-                display: flex;
-                gap: 0.5rem;
-                align-items: flex-end;
-                flex-wrap: wrap;
-                margin-bottom: 0.75rem;
-              "
-            >
-              <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap">
-                <button
-                  id="generate-map"
-                  type="button"
-                  class="primary-button"
-                  title="Generate terrain and place assets for the selected biome"
-                >
-                  Generate
-                </button>
-                <button
-                  id="dungeon-next-layout"
-                  type="button"
-                  class="action-button"
-                  title="Replace this Dungeon with another layout and seed, even when the seed is locked"
-                  hidden
-                >
-                  Next Dungeon layout
-                </button>
-                <button
-                  id="biome-apply-palette"
-                  type="button"
-                  class="action-button"
-                  title="Apply the selected biome colors without generating terrain"
-                >
-                  Apply palette only
-                </button>
-                <label
-                  title="Include a small, seeded set of biome-appropriate structures and landmarks"
-                >
-                  <input type="checkbox" id="biome-structures-toggle" checked />
-                  Structures &amp; landmarks
-                </label>
-                <label
-                  class="toggle-switch"
-                  for="biome-seed-lock"
-                  title="Lock seed so repeated generate uses same pattern"
-                >
-                  <input type="checkbox" id="biome-seed-lock" />
-                  <span class="toggle-slider"></span>
-                  <span class="toggle-label">Lock seed</span>
-                </label>
-                <label
-                  class="toggle-switch"
-                  for="biome-replacement-warning"
-                  title="Show a confirmation before replacing map content"
-                >
-                  <input type="checkbox" id="biome-replacement-warning" checked />
-                  <span class="toggle-slider"></span>
-                  <span class="toggle-label">Warn before replacing</span>
-                </label>
-                <button
-                  id="biome-reseed"
-                  type="button"
-                  class="action-button"
-                  title="Pick a new random seed"
-                >
-                  Reseed
-                </button>
-              </div>
-              <small
-                id="biome-generation-status"
-                class="small-text"
-                role="status"
-                aria-live="polite"
-                style="flex-basis: 100%"
-                >Choose a family, then Generate.</small
-              >
-            </div>
-            <div class="section-subtitle" style="margin: 0 0 0.25rem">Biome Families</div>
-            <div id="biome-menu-root" class="biome-menu" aria-label="Biome selection menu">
-              <!-- Biome group buttons injected at runtime -->
             </div>
           </div>
         </div>

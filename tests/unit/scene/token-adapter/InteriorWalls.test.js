@@ -7,11 +7,32 @@ import {
 } from '../../../../src/campaigns/SceneWorld.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+import { buildingStairs } from '../../../../src/terrain/BuildingModel.js';
+import { reconcileBuildingScene } from '../../../../src/campaigns/BuildingAssembly.js';
+import {
+  createHearthfoldInn,
+  createHearthfoldChapel,
+  createHearthfoldLogHome,
+  createHearthfoldSmithy,
+  createHearthfoldTownhouse,
+  createHearthfoldVillageShop,
+} from '../../../../src/terrain/generation/HearthfoldCottage.js';
+import { getBiomeSceneryAsset } from '../../../../src/config/assets/BiomeSceneryAssets.js';
+import {
+  HEARTHFOLD_CARPENTER_KIT,
+  HEARTHFOLD_CHAPEL_KIT,
+  HEARTHFOLD_SMITHY_KIT,
+  HEARTHFOLD_TOWNHOUSE_KIT,
+} from '../../../../src/config/assets/HearthfoldAssets.js';
 import { createCampaignBoard } from '../../../helpers/campaignBoard.js';
 import { sceneState } from '../../../helpers/sceneState.js';
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
 import MapProjectionTerrain from '../../../../src/scene/token-adapter/MapProjectionTerrain.js';
+import { prepareHearthfoldCottageLayout } from '../../../../src/campaigns/HearthfoldCottagePilot.js';
+import { playerRenderAssets } from '../../../../src/campaigns/PlayerPresentation.js';
+import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
 
 async function fixture({
   interiorOwnsShell = false,
@@ -149,6 +170,671 @@ test('an interior doorway shows the actual exterior ground without needing an ex
     expect(ground[0].point.y).toBeCloseTo(0);
   } finally {
     terrain?.dispose();
+    dispose(gm);
+  }
+});
+
+test('a loaded cottage kit replaces projected wall faces without changing physical walls', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const input = sceneState();
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const scene = prepareHearthfoldCottageLayout(input, { ruleset: '2014', library });
+  const floor = scene.maps.find((map) => map.building);
+  const gm = createCampaignBoard(library);
+  let projection;
+  const marker = new three.Group();
+  marker.name = 'ConstructionAssets';
+  marker.userData.replacements = [
+    { structureId: 'hearthfold-cottage-pilot', nativeInterior: true },
+  ];
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    const saved = gm.campaignWorld.save();
+    projection = new MapProjectionTerrain(gm);
+    projection.update(null, []);
+    const ray = () => hits(projection.walls, [3.5, 1, 1.93], [1, 0, 0]);
+    expect(ray().length).toBeGreaterThan(0);
+    gm.threeSceneManager.scene.add(marker);
+    projection.update(null, []);
+    expect(ray()).toHaveLength(0);
+    expect(gm.campaignWorld.save()).toEqual(saved);
+    marker.removeFromParent();
+    projection.update(null, []);
+    expect(ray().length).toBeGreaterThan(0);
+    projection.dispose();
+    const assets = playerRenderAssets(gm.campaignWorld, floor.id, {
+      visibleMapIds: new Set(['map-main', floor.id]),
+    });
+    const publicFloor = assets.maps.find(({ id }) => id === floor.id);
+    const modules = publicFloor.terrain.placeables.filter(({ modelKey }) =>
+      modelKey.startsWith('hearthfold-cottage-')
+    );
+    const metadata = new Map(modules.slice(0, -1).map((source, index) => [index, { source }]));
+    gm.campaignWorld = new PublicPlayerLocation(assets);
+    gm.playerVisibleMapIds = new Set(['map-main', floor.id]);
+    gm.placeableMeshPool = {
+      _metadata: new Map([['cottage', metadata]]),
+      targetingCoverBounds: () => [],
+    };
+    projection = new MapProjectionTerrain(gm);
+    projection.update(null, []);
+    expect(ray().length).toBeGreaterThan(0);
+    metadata.set(modules.length - 1, { source: modules.at(-1) });
+    projection.update(null, []);
+    expect(ray()).toHaveLength(0);
+  } finally {
+    marker.removeFromParent();
+    projection?.dispose();
+    dispose(gm);
+  }
+});
+
+test.each([
+  ['log home', createHearthfoldLogHome, 0],
+  ['shop', createHearthfoldVillageShop, 0],
+  ['townhouse upper floor', createHearthfoldTownhouse, 1],
+])(
+  'the player %s retains physical walls until all native wall models are ready',
+  async (_, create, level) => {
+    localStorage.clear();
+    const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+    const context = { ruleset: '2014', library };
+    const input = sceneState();
+    input.version = 2;
+    input.creatures = [];
+    input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+    input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+    const engine = new TerrainEngine(25, 25);
+    engine.placeStructure(create({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 1.5 }));
+    input.terrain.geometry = engine.geometry.save();
+    const scene = reconcileBuildingScene(input, context);
+    const floor = scene.maps.find((map) => map.building?.floor === level);
+    const gm = createCampaignBoard(library);
+    let projection;
+    try {
+      await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+      await changeCampaignView(gm, { mapId: floor.id });
+      const privateWorld = gm.campaignWorld;
+      const saved = privateWorld.save();
+      const assets = playerRenderAssets(privateWorld, floor.id, {
+        visibleMapIds: new Set(['map-main', floor.id]),
+      });
+      const publicFloor = assets.maps.find(({ id }) => id === floor.id);
+      const modules = publicFloor.terrain.placeables.filter(
+        ({ modelKey }) => getBiomeSceneryAsset(modelKey)?.kind === 'construction-piece'
+      );
+      const metadata = new Map(modules.slice(0, -1).map((source, index) => [index, { source }]));
+      gm.campaignWorld = new PublicPlayerLocation(assets);
+      gm.playerVisibleMapIds = new Set(['map-main', floor.id]);
+      gm.placeableMeshPool = {
+        _metadata: new Map([['native', metadata]]),
+        targetingCoverBounds: () => [],
+      };
+      projection = new MapProjectionTerrain(gm);
+      const ray = () =>
+        hits(
+          projection.walls,
+          [
+            (floor.building.offsetX + floor.building.lengthFeet - 2) / 5,
+            1,
+            (floor.building.offsetZ + floor.building.widthFeet / 2) / 5,
+          ],
+          [1, 0, 0]
+        );
+      const lowerShell = () =>
+        hits(
+          projection.root,
+          [
+            (floor.building.offsetX + floor.building.lengthFeet - 2) / 5,
+            -1,
+            (floor.building.offsetZ + floor.building.widthFeet / 2) / 5,
+          ],
+          [1, 0, 0]
+        );
+      projection.update(null, []);
+      expect(ray().length).toBeGreaterThan(0);
+      if (level === 1) expect(lowerShell().length).toBeGreaterThan(0);
+      metadata.set(modules.length - 1, { source: modules.at(-1) });
+      projection.update(null, []);
+      expect(ray()).toHaveLength(0);
+      if (level === 1) {
+        expect(lowerShell()).toHaveLength(0);
+        metadata.delete(modules.length - 1);
+        projection.update(null, []);
+        expect(lowerShell().length).toBeGreaterThan(0);
+      }
+      expect(privateWorld.save()).toEqual(saved);
+    } finally {
+      projection?.dispose();
+      dispose(gm);
+    }
+  }
+);
+
+test('native townhouse treads replace their visible physical faces only after loading and remain pickable', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const input = sceneState();
+  input.version = 2;
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const engine = new TerrainEngine(25, 25);
+  engine.placeStructure(
+    createHearthfoldTownhouse({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+  );
+  input.terrain.geometry = engine.geometry.save();
+  const scene = reconcileBuildingScene(input, context);
+  const floor = scene.maps.find((map) => map.building?.floor === 0);
+  const point = buildingStairs(engine.geometry.getStructures()[0]).path[5];
+  const gm = createCampaignBoard(library);
+  let release;
+  const ready = new Promise((resolve) => {
+    release = resolve;
+  });
+  const model = new three.Group();
+  model.scale.setScalar(0.5);
+  model.add(new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial()));
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    gm.modelAssetCache = {
+      getModel: async () => {
+        await ready;
+        return model.clone(true);
+      },
+    };
+    const rebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    const terrain = rebuilder.rebuild({ three });
+    const ray = new three.Raycaster(
+      new three.Vector3(
+        (floor.building.offsetX + point.x) / 5,
+        (point.y + 0.2) / 5,
+        (floor.building.offsetZ + point.z) / 5
+      ),
+      new three.Vector3(0, -1, 0)
+    );
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(point.y);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    rebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(terrain.getObjectByName('HearthfoldTownhouseStairSurfaces')?.visible).toBe(false);
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(0);
+    expect(ray.intersectObject(terrain, true)[0].point.y * 5).toBeCloseTo(point.y);
+
+    const assets = playerRenderAssets(gm.campaignWorld, floor.id, {
+      visibleMapIds: new Set([floor.id]),
+    });
+    const publicMap = assets.maps[0];
+    const stair = publicMap.terrain.placeables.find(
+      ({ modelKey }) => modelKey === HEARTHFOLD_TOWNHOUSE_KIT.stairs
+    );
+    const metadata = new Map();
+    gm.campaignWorld = new PublicPlayerLocation(assets);
+    gm.publicPlayerPresentation = {};
+    gm.placeableMeshPool = {
+      _metadata: new Map([['stairs', metadata]]),
+      targetingCoverBounds: () => [],
+    };
+    const publicRebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    publicRebuilder.rebuild({ three });
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(point.y);
+    metadata.set(0, { source: stair });
+    publicRebuilder.rebuild({ three });
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(0);
+    expect(ray.intersectObject(terrain, true)[0].point.y * 5).toBeCloseTo(point.y);
+    metadata.clear();
+    publicRebuilder.rebuild({ three });
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(point.y);
+  } finally {
+    release?.();
+    dispose(gm);
+  }
+});
+
+test('a loaded upper townhouse replaces its projected lower shell without changing collision', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const input = sceneState();
+  input.version = 2;
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const engine = new TerrainEngine(25, 25);
+  engine.placeStructure(
+    createHearthfoldTownhouse({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+  );
+  input.terrain.geometry = engine.geometry.save();
+  const scene = reconcileBuildingScene(input, context);
+  const floor = scene.maps.find((map) => map.building?.floor === 1);
+  const gm = createCampaignBoard(library);
+  const marker = new three.Group();
+  marker.name = 'ConstructionAssets';
+  marker.userData.replacements = [
+    { structureId: 'native', nativeInterior: true, nativeContext: true },
+  ];
+  let projection;
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    const saved = gm.campaignWorld.save();
+    projection = new MapProjectionTerrain(gm);
+    const ray = () =>
+      hits(
+        projection.root,
+        [
+          (floor.building.offsetX + floor.building.lengthFeet - 2) / 5,
+          -1,
+          (floor.building.offsetZ + floor.building.widthFeet / 2) / 5,
+        ],
+        [1, 0, 0]
+      );
+    projection.update(null, []);
+    expect(ray().length).toBeGreaterThan(0);
+    gm.threeSceneManager.scene.add(marker);
+    projection.update(null, []);
+    expect(ray()).toHaveLength(0);
+    expect(gm.campaignWorld.save()).toEqual(saved);
+  } finally {
+    marker.removeFromParent();
+    projection?.dispose();
+    dispose(gm);
+  }
+});
+
+test('inn guest walls retain fallback and pickable collision while native models load for host and player', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const input = sceneState();
+  input.version = 2;
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const engine = new TerrainEngine(25, 25);
+  engine.placeStructure(createHearthfoldInn({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 1.5 }));
+  input.terrain.geometry = engine.geometry.save();
+  const scene = reconcileBuildingScene(input, context);
+  const floor = scene.maps.find(
+    (map) => map.building?.structureId === 'native' && map.building.floor === 1
+  );
+  const wall = floor.terrain.geometry.volumes.find(({ id }) =>
+    id.endsWith(':auto:inn-guest-wall-0')
+  );
+  const gm = createCampaignBoard(library);
+  const model = new three.Group();
+  model.scale.setScalar(0.5);
+  model.add(new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial()));
+  let release;
+  const ready = new Promise((resolve) => {
+    release = resolve;
+  });
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    const saved = gm.campaignWorld.save();
+    gm.modelAssetCache = {
+      getModel: async () => {
+        await ready;
+        return model.clone(true);
+      },
+    };
+    const rebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    const terrain = rebuilder.rebuild({ three });
+    const ray = new three.Raycaster(
+      new three.Vector3((wall.bounds.min.x - 1) / 5, 1, (floor.building.offsetZ + 5) / 5),
+      new three.Vector3(1, 0, 0),
+      0,
+      0.6
+    );
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false).length).toBeGreaterThan(0);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    rebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false)).toHaveLength(0);
+    expect(ray.intersectObject(terrain, true).length).toBeGreaterThan(0);
+    expect(gm.campaignWorld.save()).toEqual(saved);
+
+    const assets = playerRenderAssets(gm.campaignWorld, floor.id, {
+      visibleMapIds: new Set(['map-main', floor.id]),
+    });
+    const publicMap = assets.maps.find(({ id }) => id === floor.id);
+    const parts = publicMap.terrain.placeables.filter(
+      ({ type, modelKey }) =>
+        type === 'path' && getBiomeSceneryAsset(modelKey)?.kind === 'construction-piece'
+    );
+    const missing = parts.findIndex(
+      ({ modelKey }) => modelKey === HEARTHFOLD_CARPENTER_KIT.barnWall
+    );
+    expect(missing).toBeGreaterThanOrEqual(0);
+    const metadata = new Map(parts.map((source, index) => [index, { source }]));
+    metadata.delete(missing);
+    gm.campaignWorld = new PublicPlayerLocation(assets);
+    gm.publicPlayerPresentation = {};
+    gm.playerVisibleMapIds = new Set(['map-main', floor.id]);
+    gm.placeableMeshPool = {
+      _metadata: new Map([['inn', metadata]]),
+      targetingCoverBounds: () => [],
+    };
+    const publicRebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    publicRebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false).length).toBeGreaterThan(0);
+    metadata.set(missing, { source: parts[missing] });
+    publicRebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false)).toHaveLength(0);
+    expect(ray.intersectObject(terrain, true).length).toBeGreaterThan(0);
+    metadata.delete(missing);
+    publicRebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false).length).toBeGreaterThan(0);
+  } finally {
+    release?.();
+    dispose(gm);
+  }
+});
+
+test('chapel floor stays pickable and uses its physical fallback until native tiles load for host and player', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const input = sceneState();
+  input.version = 2;
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const engine = new TerrainEngine(25, 25);
+  engine.placeStructure(
+    createHearthfoldChapel({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 2 / 3 })
+  );
+  input.terrain.geometry = engine.geometry.save();
+  const scene = reconcileBuildingScene(input, context);
+  const floor = scene.maps.find((map) => map.building?.structureId === 'native');
+  const gm = createCampaignBoard(library);
+  const model = new three.Group();
+  model.scale.setScalar(0.5);
+  model.add(new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial()));
+  const corner = new three.Group();
+  corner.scale.setScalar(0.5);
+  corner.add(new three.Mesh(new three.BoxGeometry(0.4, 1, 0.4), new three.MeshBasicMaterial()));
+  const tall = new three.Group();
+  tall.scale.setScalar(0.5);
+  tall.add(
+    new three.Mesh(
+      new three.BoxGeometry(2, 12, 2).translate(0, 6, 0),
+      new three.MeshBasicMaterial()
+    )
+  );
+  let release;
+  const ready = new Promise((resolve) => {
+    release = resolve;
+  });
+  let projection;
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    const saved = gm.campaignWorld.save();
+    gm.modelAssetCache = {
+      getModel: async (key) => {
+        await ready;
+        return (
+          key === HEARTHFOLD_CHAPEL_KIT.gableSource
+            ? tall
+            : key === HEARTHFOLD_CHAPEL_KIT.corner
+              ? corner
+              : model
+        ).clone(true);
+      },
+    };
+    const rebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    const terrain = rebuilder.rebuild({ three });
+    const ray = new three.Raycaster(
+      new three.Vector3((floor.building.offsetX + 13) / 5, 1, (floor.building.offsetZ + 13) / 5),
+      new three.Vector3(0, -1, 0),
+      0,
+      2
+    );
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false)[0].point.y).toBeCloseTo(0);
+    projection = new MapProjectionTerrain(gm);
+    const backWall = () =>
+      hits(
+        projection.walls,
+        [(floor.building.offsetX + 13) / 5, 1, (floor.building.offsetZ + 13) / 5],
+        [0, 0, -1]
+      );
+    projection.update(null, []);
+    expect(backWall().length).toBeGreaterThan(0);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    rebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false).every(({ point }) => point.y < -0.01)).toBe(true);
+    expect(ray.intersectObject(terrain, true)[0].point.y).toBeCloseTo(0);
+    projection.update(null, []);
+    expect(backWall()).toHaveLength(0);
+    expect(gm.campaignWorld.save()).toEqual(saved);
+
+    projection.dispose();
+    const assets = playerRenderAssets(gm.campaignWorld, floor.id, {
+      visibleMapIds: new Set(['map-main', floor.id]),
+    });
+    const publicMap = assets.maps.find(({ id }) => id === floor.id);
+    const parts = publicMap.terrain.placeables.filter(
+      ({ type, modelKey }) =>
+        type === 'path' && getBiomeSceneryAsset(modelKey)?.kind === 'construction-piece'
+    );
+    const missing = parts.findIndex(({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.floor);
+    expect(missing).toBeGreaterThanOrEqual(0);
+    const metadata = new Map(parts.map((source, index) => [index, { source }]));
+    metadata.delete(missing);
+    gm.campaignWorld = new PublicPlayerLocation(assets);
+    gm.publicPlayerPresentation = {};
+    gm.playerVisibleMapIds = new Set(['map-main', floor.id]);
+    gm.placeableMeshPool = {
+      _metadata: new Map([['chapel', metadata]]),
+      targetingCoverBounds: () => [],
+    };
+    const publicRebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    projection = new MapProjectionTerrain(gm);
+    publicRebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false)[0].point.y).toBeCloseTo(0);
+    expect(backWall().length).toBeGreaterThan(0);
+    metadata.set(missing, { source: parts[missing] });
+    publicRebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false).every(({ point }) => point.y < -0.01)).toBe(true);
+    expect(ray.intersectObject(terrain, true)[0].point.y).toBeCloseTo(0);
+    expect(backWall()).toHaveLength(0);
+  } finally {
+    release?.();
+    projection?.dispose();
+    dispose(gm);
+  }
+});
+
+test('smithy fixture and wall fallbacks remain physical and pickable until both native models load', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const input = sceneState();
+  input.version = 2;
+  input.creatures = [];
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+  const engine = new TerrainEngine(25, 25);
+  engine.placeStructure(
+    createHearthfoldSmithy({ id: 'native', xFeet: 60, zFeet: 60, baseFeet: 8 / 15 })
+  );
+  input.terrain.geometry = engine.geometry.save();
+  const scene = reconcileBuildingScene(input, context);
+  const floor = scene.maps.find((map) => map.building?.structureId === 'native');
+  const fixture = floor.terrain.geometry.volumes.find(({ id }) =>
+    id.endsWith(':auto:smithy-fixture-anvil')
+  );
+  const gm = createCampaignBoard(library);
+  const model = new three.Group();
+  model.scale.setScalar(0.5);
+  model.add(
+    new three.Mesh(new three.BoxGeometry(2, 8, 2).translate(0, 4, 0), new three.MeshBasicMaterial())
+  );
+  let release;
+  const ready = new Promise((resolve) => {
+    release = resolve;
+  });
+  let projection;
+  try {
+    await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+    await changeCampaignView(gm, { mapId: floor.id });
+    const saved = gm.campaignWorld.save();
+    gm.modelAssetCache = {
+      getModel: async () => {
+        await ready;
+        return model.clone(true);
+      },
+    };
+    const rebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    const terrain = rebuilder.rebuild({ three });
+    const point = {
+      x: (fixture.bounds.min.x + fixture.bounds.max.x) / 10,
+      z: (fixture.bounds.min.z + fixture.bounds.max.z) / 10,
+      y: (fixture.bounds.max.y + 0.2) / 5,
+    };
+    const ray = new three.Raycaster(
+      new three.Vector3(point.x, point.y, point.z),
+      new three.Vector3(0, -1, 0)
+    );
+    terrain.updateMatrixWorld(true);
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(fixture.bounds.max.y);
+    projection = new MapProjectionTerrain(gm);
+    const backWall = () =>
+      hits(
+        projection.walls,
+        [
+          (floor.building.offsetX + floor.building.lengthFeet / 2) / 5,
+          1,
+          (floor.building.offsetZ + floor.building.widthFeet / 2) / 5,
+        ],
+        [0, 0, -1]
+      );
+    projection.update(null, []);
+    expect(backWall().length).toBeGreaterThan(0);
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    rebuilder.rebuild({ three });
+    terrain.updateMatrixWorld(true);
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false)).toHaveLength(0);
+    expect(ray.intersectObject(terrain, true)[0].point.y * 5).toBeCloseTo(fixture.bounds.max.y);
+    expect(backWall()).toHaveLength(0);
+    expect(gm.campaignWorld.save()).toEqual(saved);
+
+    projection.dispose();
+    const assets = playerRenderAssets(gm.campaignWorld, floor.id, {
+      visibleMapIds: new Set(['map-main', floor.id]),
+    });
+    const publicMap = assets.maps.find(({ id }) => id === floor.id);
+    const parts = publicMap.terrain.placeables.filter(({ modelKey }) =>
+      [HEARTHFOLD_SMITHY_KIT.base, HEARTHFOLD_SMITHY_KIT.quench].includes(modelKey)
+    );
+    const metadata = new Map([[0, { source: parts[0] }]]);
+    gm.campaignWorld = new PublicPlayerLocation(assets);
+    gm.publicPlayerPresentation = {};
+    gm.playerVisibleMapIds = new Set(['map-main', floor.id]);
+    gm.placeableMeshPool = {
+      _metadata: new Map([['smithy', metadata]]),
+      targetingCoverBounds: () => [],
+    };
+    const publicRebuilder = new TerrainRebuilder({
+      gameManager: gm,
+      builder: new TerrainMeshBuilder({
+        tileWorldSize: 1,
+        elevationUnit: gm.spatial.elevationUnit,
+      }),
+      debounceMs: 0,
+    });
+    projection = new MapProjectionTerrain(gm);
+    publicRebuilder.rebuild({ three });
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(fixture.bounds.max.y);
+    expect(backWall().length).toBeGreaterThan(0);
+    metadata.set(1, { source: parts[1] });
+    publicRebuilder.rebuild({ three });
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false)).toHaveLength(0);
+    expect(ray.intersectObject(terrain, true)[0].point.y * 5).toBeCloseTo(fixture.bounds.max.y);
+    expect(backWall()).toHaveLength(0);
+    metadata.delete(1);
+    publicRebuilder.rebuild({ three });
+    projection.update(null, []);
+    expect(ray.intersectObject(terrain, false)[0].point.y * 5).toBeCloseTo(fixture.bounds.max.y);
+    expect(backWall().length).toBeGreaterThan(0);
+  } finally {
+    release?.();
+    projection?.dispose();
     dispose(gm);
   }
 });

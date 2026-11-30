@@ -108,6 +108,35 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('only committed attacks and spells start their corresponding creature visuals', async () => {
+  session.targeting = null;
+  context.services.targeting = null;
+  gm.token3DAdapter.playTokenAction = jest.fn().mockResolvedValue(true);
+  rollDiceExpression.mockResolvedValueOnce({ cancelled: true, text: 'Cancelled' });
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
+  expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
+  const commit = jest
+    .spyOn(session, 'commitAction')
+    .mockRejectedValueOnce(new Error('Save failed'));
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
+  expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
+  commit.mockRestore();
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch');
+  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  expect(await performPlayAction(context, `attack:${sword}`)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-sword-strike');
+  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
+  expect(await performPlayAction(context, `attack:${bow}`)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    'action-ranged-attack'
+  );
+  const spell = addSpell('spell:mage-hand');
+  expect(await performPlayAction(context, spell)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick');
+});
+
 test('two free-play characters finish independent sheet actions while the first roll is still pending', async () => {
   session.targeting = null;
   context.services.targeting = null;

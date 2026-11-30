@@ -7,6 +7,5 @@ License: CC0 1.0 Universal
 License URL: https://creativecommons.org/publicdomain/zero/1.0/
 Included license: contents/Universal Animation Library 2[Standard]/License.txt
 
-Standard is a partial free tier. The files are not registered as TavernTable
-animations; each clip first requires Mixamo-style bone mapping, timing, root
-motion, and gameplay contract validation.
+Standard is a partial free tier. Selected in-place sword clips are included in
+UAL2-Combat.glb and mapped to the humanoid rig at runtime.

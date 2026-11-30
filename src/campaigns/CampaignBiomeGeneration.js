@@ -20,8 +20,7 @@ import {
   removePlannedInterior,
 } from './CampaignBiomePlan.js';
 import { encodeScene, validateScene } from './CampaignScene.js';
-import { sameJsonMultiset, sameJsonValue } from '../utils/JsonValue.js';
-import { SHAPED_CAVERN_RECIPE_VERSION } from '../terrain/generation/CavernInteriors.js';
+import { sameJsonValue } from '../utils/JsonValue.js';
 import { manualCavernExits } from './CavernAssembly.js';
 import { verifyRejectedSceneSave } from './CampaignSaveOutcome.js';
 import CampaignWorld from './CampaignWorld.js';
@@ -30,9 +29,33 @@ import { prepareDungeonInteriorScene } from './InteriorDungeonAssembly.js';
 import { prepareDungeonInteriorEdit } from './InteriorDungeonEditing.js';
 import { planInteriorAreaScenery, shapedInteriorRoutes } from './InteriorAreaTerrain.js';
 import { prepareBiomePlacements } from '../scene/terrain/PrepareBiomePlacements.js';
+import {
+  buildConstructionAssets,
+  releaseConstructionAssets,
+} from '../scene/terrain/ConstructionAssets.js';
 import { logicalPassageEndpoint, logicalStairLowerEntry } from './CampaignLogicalPassageTravel.js';
 import { portalPassageEntries } from './CampaignLogicalPassages.js';
 import { addBlankLocationMap, ensureCampaignLocations } from './CampaignLocations.js';
+import {
+  prepareHearthfoldBuildingShowcase,
+  prepareHearthfoldAllBuildingsOverview,
+  prepareHearthfoldFarmBuildingsShowcase,
+  prepareHearthfoldSmithyShowcase,
+  prepareHearthfoldTradeShowcase,
+  prepareHearthfoldWorkshopShowcase,
+  prepareHearthfoldVenueShowcase,
+  prepareHearthfoldLandmarkShowcase,
+  prepareHearthfoldPlayableChapel,
+  prepareHearthfoldPlayableChapelUpdate,
+  prepareHearthfoldCompactInteriorShowcase,
+  prepareHearthfoldPlayableInn,
+  prepareHearthfoldPlayableInnUpdate,
+  prepareHearthfoldPlayableShop,
+  prepareHearthfoldPlayableTavern,
+  prepareHearthfoldPlayableTavernUpdate,
+  prepareHearthfoldTownhouseShowcase,
+  prepareHearthfoldCottagePilot,
+} from './HearthfoldCottagePilot.js';
 
 function generationSignature(gm) {
   return JSON.stringify({
@@ -95,6 +118,131 @@ export async function addCampaignBiome(
     locationName: locationName.trim(),
     expectedScene,
   });
+}
+
+async function generateHearthfoldPilot(gm, prepare, subject) {
+  const library = gm?.characterServices?.library;
+  const combat = gm?.characterServices?.combat;
+  if (!library?.saveScene || !combat) throw new Error('Open a saved campaign before generating');
+  await gm.sceneAutosave?.flush({ waitForScene: false });
+  await library.flush?.();
+  const engine = gm.terrainEngine;
+  assertBiomeGenerationReady(gm, engine);
+  const captureOptions = {
+    completedActionsOnly: true,
+    rollLog: gm.sceneAutosave?.getRollLog() || [],
+  };
+  const before = await captureCampaignScene(gm, library, captureOptions);
+  const scene = await prepare(before, { ruleset: library.ruleset, library }, gm);
+  const current = await captureCampaignScene(gm, library, captureOptions);
+  assertBiomeGenerationReady(gm, engine);
+  if (gm.terrainEngine !== engine || !sameJsonValue(before, current))
+    throw new Error(`The active map changed while the ${subject} was being prepared`);
+  return commitPreparedCampaignBiome(
+    gm,
+    library,
+    engine,
+    { before, scene },
+    {
+      subject,
+      change: subject,
+      restore: `${subject} restored`,
+    }
+  );
+}
+
+export async function generateHearthfoldCottagePilot(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldCottagePilot, 'cottage pilot');
+}
+
+export async function generateHearthfoldBuildingShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldBuildingShowcase, 'building showcase');
+}
+
+export async function generateHearthfoldAllBuildingsOverview(gm, options = {}) {
+  return generateHearthfoldPilot(
+    gm,
+    (scene, context, manager) =>
+      prepareHearthfoldAllBuildingsOverview(scene, context, manager, options),
+    'all-buildings overview'
+  );
+}
+
+export async function generateHearthfoldFarmBuildingsShowcase(gm, options = {}) {
+  return generateHearthfoldPilot(
+    gm,
+    (scene, context, manager) =>
+      prepareHearthfoldFarmBuildingsShowcase(scene, context, manager, options),
+    'farm-buildings showcase'
+  );
+}
+
+export async function generateHearthfoldTownhouseShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldTownhouseShowcase, 'townhouse showcase');
+}
+
+export async function generateHearthfoldSmithyShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldSmithyShowcase, 'blacksmith showcase');
+}
+
+export async function generateHearthfoldTradeShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldTradeShowcase, 'trade showcase');
+}
+
+export async function generateHearthfoldWorkshopShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldWorkshopShowcase, 'workshop showcase');
+}
+
+export async function generateHearthfoldVenueShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldVenueShowcase, 'venue showcase');
+}
+
+export async function generateHearthfoldLandmarkShowcase(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldLandmarkShowcase, 'landmark showcase');
+}
+
+export async function generateHearthfoldPlayableChapel(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableChapel, 'playable chapel pilot');
+}
+
+export async function updateHearthfoldPlayableChapel(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldPlayableChapelUpdate,
+    'chapel seating update'
+  );
+}
+
+export async function generateHearthfoldPlayableShop(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableShop, 'playable shop pilot');
+}
+
+export async function generateHearthfoldCompactInteriorShowcase(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCompactInteriorShowcase,
+    'compact interior showcase'
+  );
+}
+
+export async function generateHearthfoldPlayableInn(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableInn, 'playable inn pilot');
+}
+
+export async function updateHearthfoldPlayableInn(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableInnUpdate, 'inn interior update');
+}
+
+export async function generateHearthfoldPlayableTavern(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableTavern, 'playable tavern pilot');
+}
+
+export async function updateHearthfoldPlayableTavern(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldPlayableTavernUpdate,
+    'tavern interior update'
+  );
 }
 
 async function commitCampaignBiome(gm, options, size, destination = {}) {
@@ -258,7 +406,7 @@ async function commitInteriorPlan(gm, plan, prepare, options = {}) {
   return commitPreparedCampaignBiome(gm, library, engine, { before, scene }, commitOptions);
 }
 
-async function stageInteriorScenery(gm, scene, layout, context, preservedPlacements = null) {
+async function stageInteriorScenery(gm, scene, layout, context) {
   if (!layout.scenery) return;
   const cache = gm.modelAssetCache;
   const modelAssetCache = cache?.getModel
@@ -270,6 +418,30 @@ async function stageInteriorScenery(gm, scene, layout, context, preservedPlaceme
         },
       }
     : cache;
+  if (layout.scenery.constructedAssetPack === 'hearthfold') {
+    const world = CampaignWorld.fromScene(scene, context);
+    const examples = new Map();
+    for (const { mapId } of layout.areas) {
+      const map = world.getMap(mapId);
+      const modelKey = HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome];
+      if (!modelKey || examples.has(modelKey)) continue;
+      const spec = world
+        .getExteriorInteriorWalls(mapId)
+        ?.specs.find(({ appearance }) => appearance?.facadeModelKey === modelKey);
+      if (!spec) throw new Error('The planned Hearthfold room is missing its wall presentation');
+      examples.set(modelKey, spec);
+    }
+    if (examples.size) {
+      const construction = await buildConstructionAssets({
+        specs: [...examples.values()],
+        three: gm.threeSceneManager?.three,
+        worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
+        modelAssetCache,
+        strict: true,
+      });
+      releaseConstructionAssets(construction);
+    }
+  }
   const staged = new Set();
   for (const mapping of layout.areas) {
     if (mapping.scenery) continue;
@@ -278,20 +450,22 @@ async function stageInteriorScenery(gm, scene, layout, context, preservedPlaceme
       heights: map.terrain.heights,
       geometry: map.terrain.geometry ?? { version: 1, volumes: [] },
       cavern: map.terrain.cavern,
+      interiorMask: map.grid.interiorMask,
     };
     const options = {
       biomeKey: map.terrain.biome,
       seed: map.terrain.seed,
-      ...layout.scenery,
-      ...(!CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
-      layout.scenery.assetPack !== 'hearthfold'
-        ? { assetPack: 'standard' }
-        : {}),
+      densityMultiplier: layout.scenery.densityMultiplier,
+      assetPack:
+        CAVERN_BIOME_KEYS.includes(map.terrain.biome) ||
+        (Object.hasOwn(HEARTHFOLD_INTERIOR_WALLS, map.terrain.biome) &&
+          layout.scenery.constructedAssetPack === 'hearthfold')
+          ? layout.scenery.assetPack
+          : 'standard',
       plan: layout.plan,
       areaId: mapping.areaId,
     };
-    const previous = preservedPlacements?.get(mapping.mapId);
-    const placements = previous ?? planInteriorAreaScenery(terrain, options);
+    const placements = planInteriorAreaScenery(terrain, options);
     const area = layout.plan.areas.find(({ id }) => id === mapping.areaId);
     const cavernRouteCells =
       area.shape && terrain.cavern?.version >= 10
@@ -309,8 +483,6 @@ async function stageInteriorScenery(gm, scene, layout, context, preservedPlaceme
         captureVisibility: true,
       }
     );
-    if (previous && !sameJsonMultiset(previous, scenery.placements))
-      throw new Error('The existing cavern scenery cannot be kept safely on the corrected floor');
     map.terrain.treeDensity = layout.scenery.densityMultiplier;
     map.terrain.placeables = scenery.placements;
     map.terrain.sightBounds = scenery.sightBounds;
@@ -405,6 +577,7 @@ async function prepareGeneratedInterior(
     layout.scenery = {
       densityMultiplier: densityMultiplier ?? 1,
       assetPack: assetPack ?? 'standard',
+      ...(assetPack === 'hearthfold' ? { constructedAssetPack: 'hearthfold' } : {}),
     };
     validateScene(prepared.scene, context);
     await stageInteriorScenery(gm, prepared.scene, layout, context);
@@ -472,6 +645,8 @@ export async function addCampaignDungeonInterior(
         rows: Math.max(source.grid.rows, GRID_CONFIG.MIN_ROWS),
       };
       delete grid.plannedInterior;
+      delete grid.interiorMask;
+      delete grid.exteriorWalls;
       const newMapId = addBlankLocationMap(addition, source, locationName.trim(), { grid });
       addition.view.cameras ||= [];
       const previous = addition.view.cameras.find((camera) => camera.mapId === mapId);
@@ -516,23 +691,11 @@ export async function editCampaignDungeonInterior(
       const edited = prepareDungeonInteriorEdit(scene, context, layoutId, requested, {
         upgradeShapedCaverns,
       });
-      const preservedPlacements = new Map();
-      if (upgradeShapedCaverns && sameJsonValue(layout.plan, requested))
-        for (const { mapId } of layout.areas) {
-          const previous = scene.maps.find(({ id }) => id === mapId);
-          const next = edited.maps.find(({ id }) => id === mapId);
-          if (
-            [10, 11, 12].includes(previous.terrain.cavern?.version) &&
-            next?.terrain.cavern?.version === SHAPED_CAVERN_RECIPE_VERSION
-          )
-            preservedPlacements.set(mapId, previous.terrain.placeables);
-        }
       await stageInteriorScenery(
         gm,
         edited,
         edited.interiorLayouts.find(({ id }) => id === layoutId),
-        context,
-        preservedPlacements
+        context
       );
       return edited;
     },

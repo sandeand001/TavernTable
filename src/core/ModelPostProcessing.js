@@ -5,7 +5,7 @@
 
 // ── Imports & Constants ─────────────────────────────────────────
 import logger, { LOG_CATEGORY } from '../utils/logger/Logger.js';
-import { getPurePolyAsset } from '../config/assets/PurePolyAssets.js';
+import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
 
 const MODEL_LOG_CATEGORY = LOG_CATEGORY.CACHE;
 const DEFAULT_TEXTURE_BASE = 'assets/terrain/3d Assets/Textures';
@@ -303,8 +303,20 @@ export function postProcessModel(cache, three, root, key, path, kind, descriptor
   } catch (traverseErr) {
     // ignore traversal issues (model still may be usable)
   }
-  const targetH = computeTargetHeight(key);
-  autoScaleModel(three, root, targetH);
+  const asset = getBiomeSceneryAsset(key);
+  if (asset?.unitScale !== undefined) {
+    if (!Number.isFinite(asset.unitScale) || asset.unitScale <= 0)
+      throw new Error('Model unit scale must be finite and positive');
+    root.scale.multiplyScalar(asset.unitScale);
+    if (asset.pivotOffsetZ !== undefined) {
+      if (!Number.isFinite(asset.pivotOffsetZ))
+        throw new Error('Model pivot offset must be finite');
+      root.position.z += asset.pivotOffsetZ;
+    }
+    root.updateMatrixWorld(true);
+  } else {
+    autoScaleModel(three, root, computeTargetHeight(key));
+  }
   try {
     if (!cache.__loggedKeys) cache.__loggedKeys = new Set();
     if (!cache.__loggedKeys.has(key)) {
@@ -329,8 +341,10 @@ export function postProcessModel(cache, three, root, key, path, kind, descriptor
  * These values preserve natural relative proportions (tree > bush > flower > pebble).
  */
 export function computeTargetHeight(key) {
-  const purchased = getPurePolyAsset(key);
-  if (purchased) return purchased.targetHeight;
+  const purchased = getBiomeSceneryAsset(key);
+  if (purchased?.targetHeight !== undefined) return purchased.targetHeight;
+  if (purchased?.unitScale !== undefined)
+    throw new Error('Authored modular models use their source-unit scale');
   if (key === 'source-medieval-wall-door') return 10;
   if (/^source-medieval-wall-(?:straight|window-wide|window-thin)$/.test(key)) return 10;
   if (key === 'source-medieval-roof') return 5;

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "purpose": "Preserve unintegrated character and animation source packs for later token ingestion.",
-  "runtimeIntegrated": false,
+  "purpose": "Catalog character and animation source packs and selected runtime derivatives.",
+  "runtimeIntegrated": true,
   "packs": [
     {
       "id": "universal-animation-library-quaternius",
@@ -16,8 +16,12 @@
       "license": "CC0 1.0",
       "licenseFile": "contents/Universal Animation Library[Standard]/License.txt",
       "intendedUse": ["humanoid-locomotion", "combat", "emotes"],
-      "integrationNotes": "Requires bone-name mapping or retargeting validation against TavernTable's Mixamo-style rig contract.",
-      "status": "downloaded-and-extracted"
+      "runtime": {
+        "path": "assets/animated-sprites/UAL1-Combat.glb",
+        "clips": ["Pistol_Shoot", "Spell_Simple_Shoot"]
+      },
+      "integrationNotes": "Selected in-place spell and ranged clips are packaged in UAL1-Combat.glb and retargeted to the humanoid catalog.",
+      "status": "runtime-integrated"
     },
     {
       "id": "universal-animation-library-2-quaternius",
@@ -32,8 +36,12 @@
       "license": "CC0 1.0",
       "licenseFile": "contents/Universal Animation Library 2[Standard]/License.txt",
       "intendedUse": ["humanoid-combat", "parkour", "farming", "fishing", "zombie-locomotion"],
-      "integrationNotes": "Requires bone-name mapping or retargeting validation against TavernTable's Mixamo-style rig contract.",
-      "status": "downloaded-and-extracted"
+      "runtime": {
+        "path": "assets/animated-sprites/UAL2-Combat.glb",
+        "clips": ["Sword_Regular_A", "Sword_Heavy_Combo"]
+      },
+      "integrationNotes": "Selected in-place sword clips are packaged in UAL2-Combat.glb and retargeted to the humanoid catalog.",
+      "status": "runtime-integrated"
     },
     {
       "id": "fantasy-races-quaternius",
@@ -48,8 +56,9 @@
       "license": "Quaternius Asset License (QAL) v1.0",
       "licenseFile": "contents/Characters - Fantasy Races Kit[Standard]/License_Standard.txt",
       "intendedUse": ["player-character-roster", "humanoid-npcs"],
-      "integrationNotes": "Rigged models only. Verify bone names, rest pose, scale, embedded textures, and retargeted animation contracts before registration.",
-      "status": "downloaded-and-extracted"
+      "integrationNotes": "Four standard models use protected, texture-reduced GLBs and mapped humanoid rigs. Additional paid models are not included.",
+      "runtimeManifest": "characters/ENCRYPTED-CHARACTERS.json",
+      "status": "runtime-integrated-protected"
     },
     {
       "id": "dungeon-monsters-quaternius",
@@ -64,8 +73,9 @@
       "license": "Quaternius Asset License (QAL) v1.0",
       "licenseFile": "contents/Bestiary - Dungeon Monsters Kit[Standard]/License_Standard.txt",
       "intendedUse": ["dungeon-enemies", "cavern-enemies", "humanoid-npcs"],
-      "integrationNotes": "Rigged models only. Verify scale, weapons, bone names, texture variants, and animation retargeting before registration.",
-      "status": "downloaded-and-extracted"
+      "integrationNotes": "Imp and Puglin use protected, texture-reduced GLBs and mapped humanoid rigs. Additional paid models are not included.",
+      "runtimeManifest": "characters/ENCRYPTED-CHARACTERS.json",
+      "status": "runtime-integrated-protected"
     }
   ]
 }

@@ -172,6 +172,19 @@ test('a chosen descent direction is cardinal, directional and aligned across flo
   expect(() => validateInteriorLayout(plan)).toThrow(/connection/i);
 });
 
+test('the authored straight stair profile applies only to stairs', () => {
+  const plan = layout();
+  const flight = plan.connections[2];
+  flight.kind = 'stairs';
+  flight.stairProfile = 'hearthfold-straight';
+  expect(validateInteriorLayout(plan)).toBe(plan);
+  flight.kind = 'spiral-stairs';
+  expect(() => validateInteriorLayout(plan)).toThrow(/connection/i);
+  flight.kind = 'stairs';
+  flight.stairProfile = 'unknown';
+  expect(() => validateInteriorLayout(plan)).toThrow(/connection/i);
+});
+
 test('incomplete drafts can be edited but cannot be generated', () => {
   const draft = {
     version: 1,

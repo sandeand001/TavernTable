@@ -116,6 +116,54 @@ function fixture() {
   return { library, ownedId, gameManager, runtime, state };
 }
 
+test('visible weapon appearances update and clear without exposing a foreign sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const refresh = jest
+    .spyOn(gameManager.token3DAdapter, 'refreshTokenWeapon')
+    .mockResolvedValue(true);
+  try {
+    state.publicScene.actors[1].weaponVisual = 'axe';
+    await runtime.update(state);
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    expect(foreign.publicWeaponVisual).toBe('axe');
+    expect(foreign.characterSheetId).toBeFalsy();
+    expect(refresh).toHaveBeenCalledWith(foreign);
+    delete state.publicScene.actors[1].weaponVisual;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(foreign.publicWeaponVisual).toBeNull();
+    state.publicScene.actors[1].weaponVisual = 'assets/private.glb';
+    state.sceneRevision++;
+    await expect(runtime.update(state)).rejects.toThrow();
+    expect(foreign.publicWeaponVisual).toBeNull();
+  } finally {
+    refresh.mockRestore();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('visible creature sizes are applied without exposing a foreign character sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  try {
+    state.publicScene.actors[0].creatureSize = 'small';
+    state.publicScene.actors[1].creatureSize = 'large';
+    await runtime.update(state);
+    const own = gameManager.placedTokens.find(({ id }) => id === 'canonical-scout');
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    expect(own.creatureSize).toBe('small');
+    expect(foreign.creatureSize).toBe('large');
+    expect(foreign.characterSheetId).toBeFalsy();
+    state.publicScene.actors[0].creatureSize = 'large';
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(own.creatureSize).toBe('large');
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
 test('public size updates resize a visible foreign creature and restore its model without exposing its sheet', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
   try {

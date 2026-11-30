@@ -1,6 +1,68 @@
 import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
 import { getMapTerrainAppearance } from '../../../../src/scene/terrain/TerrainMaterialFactory.js';
 import { GRID_CONFIG } from '../../../../src/config/GameConstants.js';
+import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
+import { TerrainVolumeMeshBuilder } from '../../../../src/scene/terrain/TerrainVolumeMeshBuilder.js';
+import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
+import {
+  cavernRockColor,
+  getCavernSurfaceColor,
+} from '../../../../src/terrain/generation/CavernInteriors.js';
+import * as three from 'three';
+
+test.each([false, true])(
+  'cavern walls retain their original heightfield color with curved geometry: %s',
+  (curved) => {
+    const heights = [[6, -8, 6]];
+    const map = {
+      id: 'room',
+      grid: { cols: 3, rows: 1, tileWorldSize: 1, plannedInterior: true },
+      terrain: { biome: 'cavern', cavern: { version: 14 }, worldElevationUnit: 0.3 },
+    };
+    const geometry = new TerrainGeometry({
+      widthFeet: 15,
+      depthFeet: 5,
+      getTerrainHeightFeet: (x) => heights[0][Math.floor(x / 5)] * 1.5,
+    });
+    if (curved)
+      geometry.addSolid({
+        id: 'formation',
+        layerId: 'ground',
+        bounds: { min: { x: 12, y: 10, z: 1 }, max: { x: 14, y: 12, z: 4 } },
+        shape: { kind: 'cylinder', axis: 'y', segments: 16 },
+      });
+    const naturalColor = (x, z, height) =>
+      getCavernSurfaceColor(x * 5, z * 5, height, { materialColor: cavernRockColor('cavern') });
+    const original = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit: 0.3 }).build({
+      cols: 3,
+      rows: 1,
+      getHeight: (x) => heights[0][x],
+      getBiomeColor: naturalColor,
+      getWallColor: naturalColor,
+      three,
+    });
+    const withConnectors = new TerrainVolumeMeshBuilder().build({
+      geometry,
+      three,
+      worldUnitsPerFoot: 0.2,
+      ...getMapTerrainAppearance({ getMap: () => map }, map),
+    });
+    const wallColor = (mesh) => {
+      const position = mesh.getAttribute('position');
+      const normal = mesh.getAttribute('normal');
+      const color = mesh.getAttribute('color');
+      for (let index = 0; index < position.count; index++)
+        if (Math.abs(position.getX(index) - 1) < 1e-6 && Math.abs(normal.getX(index)) > 0.9)
+          return [color.getX(index), color.getY(index), color.getZ(index)];
+      throw new Error('The cavern wall is missing');
+    };
+    const before = wallColor(original);
+    const after = wallColor(withConnectors);
+    for (let index = 0; index < 3; index++) expect(after[index]).toBeCloseTo(before[index], 5);
+    original.dispose();
+    withConnectors.dispose();
+  }
+);
 
 describe('TerrainRebuilder biome color fallback', () => {
   const neutralColor = GRID_CONFIG.TILE_COLOR;

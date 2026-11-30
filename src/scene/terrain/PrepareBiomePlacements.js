@@ -5,6 +5,7 @@ import {
   cavernRecipeEntrances,
   cavernSceneryRouteCells,
 } from '../../terrain/generation/CavernInteriors.js';
+import { expandHearthfoldWallStoreys } from '../../terrain/flora/BiomePopulation.js';
 
 export async function prepareBiomePlacements(
   gameManager,
@@ -99,8 +100,13 @@ export async function prepareBiomePlacements(
     captureVisibility,
   });
   try {
+    const placements = expandHearthfoldWallStoreys(plan.placements, {
+      tileWorldSize: spatial.tileWorldSize,
+      elevationUnit: worldElevationUnit,
+      getHeight: stagedManager.getTerrainHeight,
+    });
     const results = await Promise.allSettled(
-      plan.placements.map((placement) => pool.addPlaceable({ ...placement }, { strict: true }))
+      placements.map((placement) => pool.addPlaceable({ ...placement }, { strict: true }))
     );
     const failed = results.find((result) => result.status === 'rejected');
     if (failed) {

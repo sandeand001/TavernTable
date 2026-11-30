@@ -1,5 +1,10 @@
 import { lerpColor } from '../../utils/color/ColorUtils.js';
 import { getAssetDefinition } from '../assets/AssetCatalog.js';
+import {
+  HEARTHFOLD_BUILDING_ROOFS,
+  HEARTHFOLD_BUILDING_WALLS,
+  HEARTHFOLD_BUILDING_VERSIONS,
+} from '../assets/HearthfoldAssets.js';
 import { getSettlementProfile } from './SettlementProfiles.js';
 
 export const CONSTRUCTION_MATERIALS = Object.freeze({
@@ -151,12 +156,12 @@ export function normalizeConstructionAppearance(value) {
   const colors = ['wallColor', 'roofColor', 'trimColor', 'accentColor', 'floorColor'];
   const materials = ['wallMaterial', 'roofMaterial', 'floorMaterial'];
   const keys = [...colors, ...materials, 'detail'];
-  const optionalKeys = ['facadeModelKey'];
+  const optionalKeys = ['facadeModelKey', 'roofModelKey'];
   if (
     !value ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
-    Object.keys(value).some((key) => ![...keys, ...optionalKeys].includes(key)) ||
+    Object.keys(value).some((key) => ![...keys, ...optionalKeys, 'kit'].includes(key)) ||
     colors.some(
       (key) => !Number.isInteger(value[key]) || value[key] < 0 || value[key] > 0xffffff
     ) ||
@@ -164,14 +169,22 @@ export function normalizeConstructionAppearance(value) {
       (key) => !Object.hasOwn(CONSTRUCTION_MATERIALS, value[key]) || value[key] === 'none'
     ) ||
     !['timber', 'masonry', 'fortress'].includes(value.detail) ||
-    (value.facadeModelKey !== undefined &&
-      getAssetDefinition(value.facadeModelKey)?.provenance.status !== 'reviewed')
+    optionalKeys.some(
+      (key) =>
+        value[key] !== undefined && getAssetDefinition(value[key])?.provenance.status !== 'reviewed'
+    ) ||
+    (value.kit !== undefined && !HEARTHFOLD_BUILDING_VERSIONS.includes(value.kit)) ||
+    (value.roofModelKey !== undefined &&
+      !Object.entries(HEARTHFOLD_BUILDING_WALLS).some(
+        ([kind, wall]) =>
+          value.facadeModelKey === wall && value.roofModelKey === HEARTHFOLD_BUILDING_ROOFS[kind]
+      ))
   )
     throw new Error(
       'A building appearance requires valid colours, materials and architectural detail'
     );
   return Object.fromEntries(
-    [...keys, ...optionalKeys]
+    [...keys, ...optionalKeys, 'kit']
       .filter((key) => value[key] !== undefined)
       .map((key) => [key, value[key]])
   );

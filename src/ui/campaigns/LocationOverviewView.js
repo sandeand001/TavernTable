@@ -4,7 +4,7 @@ import { captureCampaignScene } from '../../campaigns/SceneWorld.js';
 import { buildLocationOverview } from '../../campaigns/LocationOverview.js';
 import {
   CAVERN_FLOOR_MAX_LEVEL,
-  SHAPED_CAVERN_RECIPE_VERSION,
+  PLANNED_CAVERN_HEIGHTFIELD_VERSION,
 } from '../../terrain/generation/CavernInteriors.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
@@ -14,11 +14,13 @@ import { preserveLegacyInteriorBiomes } from '../../campaigns/InteriorLayoutPlan
 import { interiorAreaBoundary, interiorAreaParts } from '../../campaigns/InteriorAreaShape.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
 import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
+import { getTokenPortraitSource } from '../../entities/creatures/creatureHelpers.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
 const PIXELS_PER_FOOT = 2;
 const SAMPLE_FEET = 2.5;
 let shapeClipId = 0;
+let portraitClipId = 0;
 
 function element(name, attributes = {}) {
   const node = document.createElementNS(SVG, name);
@@ -114,7 +116,7 @@ function surfacePaths(world, map) {
   return paths;
 }
 
-function drawMap(svg, world, node, creatures, openArea) {
+function drawMap(svg, world, node, creatures, portraitFor, openArea) {
   const map = node.map;
   const width = map.grid.cols * 5 * PIXELS_PER_FOOT;
   const height = map.grid.rows * 5 * PIXELS_PER_FOOT;
@@ -174,10 +176,13 @@ function drawMap(svg, world, node, creatures, openArea) {
   }
   for (const creature of creatures.filter((entry) => entry.mapId === map.id)) {
     const position = creature.pose.world;
+    const x = (position.x * 5 * PIXELS_PER_FOOT) / map.grid.tileWorldSize;
+    const y = (position.z * 5 * PIXELS_PER_FOOT) / map.grid.tileWorldSize;
+    const portrait = portraitFor(creature);
     const marker = element('circle', {
-      cx: (position.x * 5 * PIXELS_PER_FOOT) / map.grid.tileWorldSize,
-      cy: (position.z * 5 * PIXELS_PER_FOOT) / map.grid.tileWorldSize,
-      r: 4,
+      cx: x,
+      cy: y,
+      r: portrait ? 10 : 4,
       class: `overview-creature overview-creature-${creature.characterId ? 'friendly' : creature.allegiance || 'neutral'}`,
       'data-overview-creature': creature.id,
     });
@@ -185,6 +190,37 @@ function drawMap(svg, world, node, creatures, openArea) {
     label.textContent = creature.name;
     marker.append(label);
     group.append(marker);
+    if (portrait) {
+      const id = `overview-portrait-clip-${++portraitClipId}`;
+      const clip = element('clipPath', { id });
+      clip.append(element('circle', { cx: x, cy: y, r: 8.5 }));
+      const defs = element('defs');
+      defs.append(clip);
+      const image = element('image', {
+        x: x - 8.5,
+        y: y - 8.5,
+        width: 17,
+        height: 17,
+        href: portrait,
+        'clip-path': `url(#${id})`,
+        'pointer-events': 'none',
+        preserveAspectRatio: 'xMidYMid slice',
+        transform: `rotate(${-map.quarterTurns * 90} ${x} ${y})`,
+        'data-overview-portrait': creature.id,
+      });
+      image.addEventListener('error', () => {
+        if (!image.isConnected) return;
+        marker.setAttribute('r', '4');
+        defs.remove();
+        image.remove();
+        GameErrors.rendering(new Error(`Could not display the portrait for ${creature.name}`), {
+          component: 'LocationOverviewView',
+          operation: 'loadPortrait',
+          tokenId: creature.id,
+        });
+      });
+      group.append(defs, image);
+    }
   }
   if (node.plannedArea?.shape)
     group.append(
@@ -259,6 +295,9 @@ export default class LocationOverviewView {
     this.browsing = false;
     this.editing = false;
     this.zoom = 1;
+    this.fitted = true;
+    this.pan = null;
+    this.suppressClick = false;
     this.root = document.createElement('section');
     this.root.className = 'location-overview';
     this.root.hidden = true;
@@ -279,11 +318,11 @@ export default class LocationOverviewView {
         <button type="button" aria-label="Edit interior layout" hidden>Edit layout</button>
         <button type="button" aria-label="Update cavern relief" hidden>Update cavern relief</button>
       </div>
-      <p>Scroll to pan. Select an area to browse without moving creatures. Gold marks connections; refresh updates this snapshot.</p>
+      <p>Use the mouse wheel to zoom and drag to pan. Select an area to browse without moving creatures. Gold marks connections; refresh updates this snapshot.</p>
       <p data-scenery-visibility hidden></p>
       <output role="status" aria-live="polite"></output>
       <div class="location-overview-content">
-        <div class="location-overview-viewport" role="region" aria-label="Connected area map" tabindex="0"></div>
+        <div class="location-overview-viewport location-overview-map-viewport" role="region" aria-label="Connected area map" tabindex="0"><div class="location-overview-map-canvas"></div></div>
         <aside>
           <strong>Areas</strong>
           <ul data-overview-areas></ul>
@@ -294,6 +333,7 @@ export default class LocationOverviewView {
     </div>`;
     this.location = this.root.querySelector('[aria-label="Overview location"]');
     this.viewport = this.root.querySelector('[aria-label="Connected area map"]');
+    this.canvas = this.viewport.querySelector('.location-overview-map-canvas');
     this.areaList = this.root.querySelector('[data-overview-areas]');
     this.linkList = this.root.querySelector('[data-overview-links]');
     this.sceneryVisibility = this.root.querySelector('[data-scenery-visibility]');
@@ -313,13 +353,82 @@ export default class LocationOverviewView {
       }
     });
     this.root.querySelector('[aria-label="Zoom out overview"]').addEventListener('click', () => {
-      this.zoom = Math.max(0.03, this.zoom / 1.25);
-      this.applyZoom();
+      this.zoomAtCenter(this.zoom / 1.25);
     });
     this.root.querySelector('[aria-label="Zoom in overview"]').addEventListener('click', () => {
-      this.zoom = Math.min(3, this.zoom * 1.25);
-      this.applyZoom();
+      this.zoomAtCenter(this.zoom * 1.25);
     });
+    this.viewport.addEventListener(
+      'wheel',
+      (event) => {
+        if (!event.deltaY) return;
+        event.preventDefault();
+        const unit =
+          event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.viewport.clientHeight : 1;
+        const delta = Math.max(-120, Math.min(120, event.deltaY * unit));
+        this.zoomAt(this.zoom * Math.exp(-delta * 0.002), event.clientX, event.clientY);
+      },
+      { passive: false }
+    );
+    this.viewport.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || this.pan) return;
+      this.pan = {
+        pointerId: event.pointerId,
+        target: event.target,
+        x: event.clientX,
+        y: event.clientY,
+        left: this.viewport.scrollLeft,
+        top: this.viewport.scrollTop,
+        moved: false,
+      };
+      event.target.setPointerCapture?.(event.pointerId);
+    });
+    this.viewport.addEventListener('pointermove', (event) => {
+      if (!this.pan || event.pointerId !== this.pan.pointerId) return;
+      const dx = event.clientX - this.pan.x;
+      const dy = event.clientY - this.pan.y;
+      if (!this.pan.moved && Math.hypot(dx, dy) < 4) return;
+      this.pan.moved = true;
+      this.viewport.classList.add('is-panning');
+      event.preventDefault();
+      this.viewport.scrollLeft = this.pan.left - dx;
+      this.viewport.scrollTop = this.pan.top - dy;
+      this.fitted = false;
+    });
+    const finishPan = (event, canceled = false) => {
+      if (!this.pan || event.pointerId !== this.pan.pointerId) return;
+      const pan = this.pan;
+      this.pan = null;
+      this.viewport.classList.remove('is-panning');
+      if (pan.target.hasPointerCapture?.(pan.pointerId))
+        pan.target.releasePointerCapture(pan.pointerId);
+      if (pan.moved && !canceled) {
+        this.suppressClick = true;
+        setTimeout(() => {
+          this.suppressClick = false;
+        }, 0);
+      }
+    };
+    this.viewport.addEventListener('pointerup', (event) => finishPan(event));
+    this.viewport.addEventListener('pointercancel', (event) => finishPan(event, true));
+    this.viewport.addEventListener('lostpointercapture', (event) => finishPan(event, true));
+    this.viewport.addEventListener(
+      'click',
+      (event) => {
+        if (!this.suppressClick) return;
+        this.suppressClick = false;
+        event.preventDefault();
+        event.stopPropagation();
+      },
+      true
+    );
+    this.resizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            if (!this.root.hidden && this.scene) this.resizeViewport();
+          })
+        : null;
+    this.resizeObserver?.observe(this.viewport);
     this.root
       .querySelector('[aria-label="Fit overview"]')
       .addEventListener('click', () => this.fitZoom());
@@ -392,8 +501,12 @@ export default class LocationOverviewView {
   }
 
   render() {
-    const overview = buildLocationOverview(this.scene, this.location.value);
+    const width = this.viewport.clientWidth;
+    const height = this.viewport.clientHeight;
+    const aspectRatio = width > 0 && height > 0 ? width / height : 1;
+    const overview = buildLocationOverview(this.scene, this.location.value, { aspectRatio });
     this.overview = overview;
+    this.layoutAspectRatio = aspectRatio;
     this.layout = (this.scene.interiorLayouts || []).find((entry) =>
       entry.areas.some(({ mapId }) => this.world.getLocationId(mapId) === this.location.value)
     );
@@ -444,7 +557,7 @@ export default class LocationOverviewView {
       return (
         area?.shape &&
         CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
-        map.terrain.cavern?.version < SHAPED_CAVERN_RECIPE_VERSION
+        map.terrain.cavern?.version < PLANNED_CAVERN_HEIGHTFIELD_VERSION
       );
     });
     this.upgradeButton.hidden = !oldCavern || player || !gm.characterServices?.library?.saveScene;
@@ -456,8 +569,8 @@ export default class LocationOverviewView {
       'aria-label': 'Top-down connected areas',
     });
     const nodes = new Map(overview.nodes.map((node) => [node.id, node]));
-    for (const { level, y } of overview.levels) {
-      const heading = element('text', { x: 24, y: y + 15, class: 'overview-level-label' });
+    for (const { level, x, y } of overview.levels) {
+      const heading = element('text', { x, y: y + 15, class: 'overview-level-label' });
       heading.textContent = levelName(level);
       svg.append(heading);
     }
@@ -471,14 +584,20 @@ export default class LocationOverviewView {
         })
       );
     }
+    const tokens = new Map((gm.placedTokens || []).map((token) => [token.id, token]));
+    const portraitFor = (creature) =>
+      getTokenPortraitSource(
+        tokens.get(creature.id),
+        creature.characterId ? gm.characterServices.library.get(creature.characterId) : null
+      );
     for (const node of overview.nodes)
-      drawMap(svg, this.world, node, this.scene.creatures, (id) => this.browse(id));
+      drawMap(svg, this.world, node, this.scene.creatures, portraitFor, (id) => this.browse(id));
     for (const edge of overview.edges) {
       const [first, second] = edge.ends.map(({ mapId }) => nodes.get(mapId));
       connectionIcon(svg, edge.points[0], edge, first, second, (id) => this.browse(id));
       connectionIcon(svg, edge.points[1], edge, second, first, (id) => this.browse(id));
     }
-    this.viewport.replaceChildren(svg);
+    this.canvas.replaceChildren(svg);
     this.areaList.replaceChildren(
       ...overview.nodes.map((node) => {
         const item = document.createElement('li');
@@ -601,10 +720,13 @@ export default class LocationOverviewView {
       const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
       if (!world.listLocations().some((location) => location.id === selected))
         throw new Error('The selected location is no longer available');
+      const center = this.fitted ? null : this.viewportCenter();
       this.scene = scene;
       this.world = world;
       this.populateLocations(selected);
       this.render();
+      if (this.fitted) this.fitZoom();
+      else if (center) this.centerViewportOn(center);
       this.status.textContent = 'Overview updated.';
       return true;
     } catch (error) {
@@ -618,20 +740,96 @@ export default class LocationOverviewView {
   applyZoom() {
     const svg = this.viewport.querySelector('svg');
     if (!svg || !this.overview) return;
-    svg.setAttribute('width', String(this.overview.width * this.zoom));
-    svg.setAttribute('height', String(this.overview.height * this.zoom));
+    const width = this.overview.width * this.zoom;
+    const height = this.overview.height * this.zoom;
+    const viewportWidth = this.viewport.clientWidth;
+    const viewportHeight = this.viewport.clientHeight;
+    const contentWidth = Math.max(viewportWidth, width);
+    const contentHeight = Math.max(viewportHeight, height);
+    svg.setAttribute('width', String(width));
+    svg.setAttribute('height', String(height));
+    const left = viewportWidth + (contentWidth - width) / 2;
+    const top = viewportHeight + (contentHeight - height) / 2;
+    svg.style.left = `${left}px`;
+    svg.style.top = `${top}px`;
+    this.canvas.style.width = `${contentWidth + viewportWidth * 2}px`;
+    this.canvas.style.height = `${contentHeight + viewportHeight * 2}px`;
+    this.viewportLayout = { width: viewportWidth, height: viewportHeight, left, top };
+  }
+
+  zoomAt(zoom, clientX, clientY) {
+    const svg = this.viewport.querySelector('svg');
+    if (!svg || !this.overview) return;
+    const next = Math.max(0.03, Math.min(3, zoom));
+    if (next === this.zoom) return;
+    const before = svg.getBoundingClientRect();
+    const x = (clientX - before.left) / this.zoom;
+    const y = (clientY - before.top) / this.zoom;
+    this.zoom = next;
+    this.fitted = false;
+    this.applyZoom();
+    const after = svg.getBoundingClientRect();
+    this.viewport.scrollLeft += after.left + x * next - clientX;
+    this.viewport.scrollTop += after.top + y * next - clientY;
+  }
+
+  zoomAtCenter(zoom) {
+    const bounds = this.viewport.getBoundingClientRect();
+    this.zoomAt(zoom, bounds.left + bounds.width / 2, bounds.top + bounds.height / 2);
+  }
+
+  viewportCenter() {
+    const layout = this.viewportLayout;
+    if (!layout) return null;
+    return {
+      x: (this.viewport.scrollLeft + layout.width / 2 - layout.left) / this.zoom,
+      y: (this.viewport.scrollTop + layout.height / 2 - layout.top) / this.zoom,
+    };
+  }
+
+  centerViewportOn({ x, y }) {
+    const layout = this.viewportLayout;
+    this.viewport.scrollLeft = layout.left + x * this.zoom - layout.width / 2;
+    this.viewport.scrollTop = layout.top + y * this.zoom - layout.height / 2;
+  }
+
+  resizeViewport() {
+    const previous = this.viewportLayout;
+    const width = this.viewport.clientWidth;
+    const height = this.viewport.clientHeight;
+    if (!previous || !width || !height) return;
+    if (previous.width === width && previous.height === height) return;
+    if (this.fitted) {
+      this.fitZoom();
+      return;
+    }
+    const center = this.viewportCenter();
+    this.applyZoom();
+    this.centerViewportOn(center);
   }
 
   fitZoom() {
     const width = this.viewport.clientWidth;
     const height = this.viewport.clientHeight;
     if (width > 0 && height > 0 && this.overview) {
+      const aspectRatio = width / height;
+      if (Math.abs(aspectRatio - this.layoutAspectRatio) > 1e-6) this.render();
       this.zoom = Math.max(
         0.03,
         Math.min(3, (width - 8) / this.overview.width, (height - 8) / this.overview.height)
       );
     }
+    this.fitted = true;
     this.applyZoom();
+    const svg = this.viewport.querySelector('svg');
+    if (svg) {
+      const bounds = svg.getBoundingClientRect();
+      const viewport = this.viewport.getBoundingClientRect();
+      this.viewport.scrollLeft +=
+        bounds.left + bounds.width / 2 - (viewport.left + viewport.width / 2);
+      this.viewport.scrollTop +=
+        bounds.top + bounds.height / 2 - (viewport.top + viewport.height / 2);
+    }
   }
 
   async browse(id) {
@@ -654,12 +852,19 @@ export default class LocationOverviewView {
 
   close() {
     this.generation++;
+    const pan = this.pan;
+    this.pan = null;
+    if (pan?.target.hasPointerCapture?.(pan.pointerId))
+      pan.target.releasePointerCapture(pan.pointerId);
+    this.suppressClick = false;
+    this.viewport.classList.remove('is-panning');
     this.root.hidden = true;
     this.returnFocus?.focus?.();
   }
 
   dispose() {
     this.close();
+    this.resizeObserver?.disconnect();
     this.root.remove();
     this.scene = null;
     this.world = null;

@@ -16,6 +16,38 @@ const { decryptProtectedAsset } = require('../../src/core/ProtectedAsset.js');
 const { default: ModelAssetCache } = require('../../src/core/ModelAssetCache.js');
 const { SceneryModels } = require('../../tools/scenery-models.js');
 const {
+  buildConstructionAssets,
+  releaseConstructionAssets,
+} = require('../../src/scene/terrain/ConstructionAssets.js');
+const {
+  createStructure,
+  structureVolumes,
+} = require('../../src/terrain/ConstructionBlueprints.js');
+const {
+  createHearthfoldCarpenter,
+  createHearthfoldBarn,
+  createHearthfoldChapel,
+  createHearthfoldCottage,
+  createHearthfoldCooper,
+  createHearthfoldInn,
+  createHearthfoldHerbalist,
+  createHearthfoldLogHome,
+  createHearthfoldMerchantResidence,
+  createHearthfoldSmithy,
+  createHearthfoldTailor,
+  createHearthfoldTavern,
+  createHearthfoldTownhouse,
+  createHearthfoldVillageShop,
+  createHearthfoldWeaver,
+} = require('../../src/terrain/generation/HearthfoldCottage.js');
+const {
+  buildingStairs,
+  hearthfoldSmithyFixtures,
+  HEARTHFOLD_SMITHY_ENTRIES,
+} = require('../../src/terrain/BuildingModel.js');
+const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
+const { pointInsideSolid } = require('../../src/terrain/ConvexGeometry.js');
+const {
   createPlaceableModelGeometry,
 } = require('../../src/scene/terrain/placeableModelGeometry.js');
 const {
@@ -39,6 +71,1175 @@ const {
   CLOUD_ACCESS_SEAT_HEADER,
   CLOUD_ACCESS_GENERATION_HEADER,
 } = require('../../src/campaigns/CloudProtocol.js');
+
+test(
+  'real protected cottage pieces align the doorway and keep the floor above the terrain',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    let exterior;
+    let interior;
+    try {
+      const spec = createStructure(
+        createHearthfoldCottage({ id: 'real-cottage', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+      );
+      exterior = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      exterior.updateMatrixWorld(true);
+      const door = exterior.getObjectByName(
+        'ConstructionAsset:real-cottage:hearthfold-cottage-door-wall'
+      );
+      assert.ok(door);
+      const hitDoorWall = (offset) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (spec.xFeet + 1 / 3 + offset) * 0.2,
+            (spec.baseFeet + 3.5) * 0.2,
+            (spec.zFeet + 11.5) * 0.2
+          ),
+          new three.Vector3(0, 0, -1),
+          0,
+          1
+        );
+        const hits = [];
+        door.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        return hits.length > 0;
+      };
+      assert.equal(hitDoorWall(0), false);
+      assert.equal(hitDoorWall(1.5), false);
+      assert.equal(hitDoorWall(2.3), true);
+      interior = await buildConstructionAssets({
+        specs: [
+          { ...spec, xFeet: 10, zFeet: 10, baseFeet: 0, angleRadians: 0, nativeInterior: true },
+        ],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      const floor = interior.getObjectByName(
+        'ConstructionAsset:real-cottage:hearthfold-cottage-floor'
+      );
+      const floorTop = new three.Box3().setFromObject(floor, true).max.y;
+      assert.ok(floorTop > 0 && floorTop < 0.045, `Unexpected floor height: ${floorTop}`);
+    } finally {
+      releaseConstructionAssets(exterior);
+      releaseConstructionAssets(interior);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected log, shop and townhouse doorways match their physical openings',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    try {
+      for (const [create, key] of [
+        [createHearthfoldLogHome, 'hearthfold-log-home-door-wall'],
+        [createHearthfoldVillageShop, 'hearthfold-village-shop-door-wall'],
+        [createHearthfoldTownhouse, 'hearthfold-townhouse-brick-door-wall'],
+        [createHearthfoldWeaver, 'hearthfold-village-shop-door-wall'],
+        [createHearthfoldTailor, 'hearthfold-village-shop-door-wall'],
+        [createHearthfoldHerbalist, 'hearthfold-herbalist-stone-door-wall'],
+        [createHearthfoldMerchantResidence, 'hearthfold-village-shop-door-wall'],
+      ]) {
+        const spec = createStructure(
+          create({ id: 'real-building', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+        );
+        const assets = await buildConstructionAssets({
+          specs: [spec],
+          three,
+          worldUnitsPerFoot: 0.2,
+          modelAssetCache: cache,
+          strict: true,
+        });
+        try {
+          assets.updateMatrixWorld(true);
+          const wall = assets.getObjectByName(`ConstructionAsset:real-building:${key}`);
+          assert.ok(wall);
+          const center = spec.xFeet + (spec.building.entryDoor.u - 0.5) * spec.lengthFeet;
+          const hit = (offset) => {
+            const ray = new three.Raycaster(
+              new three.Vector3(
+                (center + offset) * 0.2,
+                (spec.baseFeet + 3.5) * 0.2,
+                (spec.zFeet + spec.widthFeet / 2 + 1.5) * 0.2
+              ),
+              new three.Vector3(0, 0, -1),
+              0,
+              1.5
+            );
+            const hits = [];
+            wall.traverse((mesh) => {
+              if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+            });
+            return hits.length > 0;
+          };
+          assert.equal(hit(0), false);
+          assert.equal(hit(1.5), false);
+          assert.equal(hit(2.3), true);
+        } finally {
+          releaseConstructionAssets(assets);
+        }
+      }
+    } finally {
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected carpenter opening and cooper roof match their physical geometry',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const build = async (spec) =>
+      buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+    let carpenter;
+    let cooper;
+    try {
+      const workshop = createStructure(
+        createHearthfoldCarpenter({ id: 'real-carpenter', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+      );
+      carpenter = await build(workshop);
+      carpenter.updateMatrixWorld(true);
+      const wall = carpenter.getObjectByName(
+        'ConstructionAsset:real-carpenter:hearthfold-carpenter-barn-wall'
+      );
+      assert.ok(wall);
+      const center = workshop.xFeet + (workshop.building.entryDoor.u - 0.5) * workshop.lengthFeet;
+      const wallHit = (offset) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (center + offset) * 0.2,
+            (workshop.baseFeet + 5) * 0.2,
+            (workshop.zFeet + workshop.widthFeet / 2 + 1.5) * 0.2
+          ),
+          new three.Vector3(0, 0, -1),
+          0,
+          1
+        );
+        const hits = [];
+        wall.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        return hits.length > 0;
+      };
+      for (const offset of [-3.5, 0, 3.5]) assert.equal(wallHit(offset), false);
+      for (const offset of [-4.5, 4.5]) assert.equal(wallHit(offset), true);
+
+      const shed = createStructure(
+        createHearthfoldCooper({ id: 'real-cooper', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+      );
+      cooper = await build(shed);
+      cooper.updateMatrixWorld(true);
+      const roof = [];
+      cooper.traverse((object) => {
+        if (
+          object.name.startsWith('ConstructionAsset:real-cooper:') &&
+          [
+            'hearthfold-cooper-slate-hip',
+            'hearthfold-log-home-slate-eave',
+            'hearthfold-log-home-slate-ridge',
+          ].some((key) => object.name.endsWith(key))
+        )
+          roof.push(object);
+      });
+      assert.equal(roof.filter((object) => object.name.endsWith('slate-hip')).length, 4);
+      const engine = new TerrainEngine(25, 25);
+      engine.placeStructure(shed);
+      for (const [x, z] of [
+        [-2, 0],
+        [0, -1],
+        [0, 0],
+        [0, 1],
+        [2, 0],
+      ]) {
+        const xFeet = shed.xFeet + (x * 10) / 3;
+        const zFeet = shed.zFeet + (z * 10) / 3;
+        const ray = new three.Raycaster(
+          new three.Vector3(xFeet * 0.2, 10, zFeet * 0.2),
+          new three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        for (const object of roof)
+          object.traverse((mesh) => {
+            if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+          });
+        const visual = Math.max(...hits.map((hit) => hit.point.y)) / 0.2;
+        const physical = engine.geometry.findSupport(xFeet, zFeet, { belowFeet: 40 }).heightFeet;
+        assert.ok(
+          Number.isFinite(visual) && Math.abs(physical - visual) < 1.5,
+          `The cooper roof does not match physical support at ${x}, ${z}: ${visual} / ${physical}`
+        );
+      }
+    } finally {
+      releaseConstructionAssets(carpenter);
+      releaseConstructionAssets(cooper);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected inn jetty beams and corner brackets have physical collision without blocking open air',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldInn({ id: 'real-jetty', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+    );
+    let assets;
+    try {
+      assets = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      assets.updateMatrixWorld(true);
+      const engine = new TerrainEngine(25, 25);
+      engine.placeStructure(spec);
+      const cells = engine.geometry.getSolidCells();
+      const occupied = (point) =>
+        cells.some((cell) => pointInsideSolid(point, { ...cell.bounds, planes: cell.planes }));
+      for (const [key, xs] of [
+        ['hearthfold-inn-jetty-beam', [-5.25, -5, -4.75, -4.25]],
+        ['hearthfold-inn-jetty-corner', [-6.1, -6, -5.9]],
+      ]) {
+        const pieces = assets.getObjectsByProperty('name', `ConstructionAsset:real-jetty:${key}`);
+        let sampled = 0;
+        for (const x of xs)
+          for (const z of [-3.1, -2.9, -2.7, -2.5, -2.3, -2.1, 2.1, 2.3, 2.5, 2.7, 2.9, 3.1]) {
+            const ray = new three.Raycaster(
+              new three.Vector3(
+                (spec.xFeet + (x * 10) / 3) * 0.2,
+                (spec.baseFeet + 15) * 0.2,
+                (spec.zFeet + (z * 10) / 3) * 0.2
+              ),
+              new three.Vector3(0, -1, 0)
+            );
+            const hits = [];
+            for (const piece of pieces)
+              piece.traverse((mesh) => {
+                if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+              });
+            for (const hit of hits) {
+              const point = {
+                x: hit.point.x / 0.2,
+                y: hit.point.y / 0.2 - 0.02,
+                z: hit.point.z / 0.2,
+              };
+              if (point.y >= spec.baseFeet + 9.4) continue;
+              sampled++;
+              assert.ok(occupied(point), `${key} lacks collision at ${x}, ${z}, ${point.y}`);
+            }
+          }
+        assert.ok(sampled > 0, `No ${key} surfaces were sampled below the deck`);
+      }
+      assert.equal(
+        occupied({
+          x: spec.xFeet - (4.5 * 10) / 3,
+          y: spec.baseFeet + 7.5,
+          z: spec.zFeet + (2.5 * 10) / 3,
+        }),
+        false
+      );
+    } finally {
+      releaseConstructionAssets(assets);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected barn opening matches its physical wide entrance',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldBarn({ id: 'real-barn', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+    );
+    let assets;
+    try {
+      assets = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      assets.updateMatrixWorld(true);
+      const wall = assets.getObjectByName(
+        'ConstructionAsset:real-barn:hearthfold-carpenter-barn-wall'
+      );
+      assert.ok(wall);
+      const center = spec.xFeet + (spec.building.entryDoor.u - 0.5) * spec.lengthFeet;
+      const hit = (offset) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (center + offset) * 0.2,
+            (spec.baseFeet + 5) * 0.2,
+            (spec.zFeet + spec.widthFeet / 2 + 1.5) * 0.2
+          ),
+          new three.Vector3(0, 0, -1),
+          0,
+          1
+        );
+        const hits = [];
+        wall.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        return hits.length > 0;
+      };
+      for (const offset of [-3.5, 0, 3.5]) assert.equal(hit(offset), false);
+      for (const offset of [-4.5, 4.5]) assert.equal(hit(offset), true);
+    } finally {
+      releaseConstructionAssets(assets);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected chapel frame, roof and steps match the playable physical structure',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const registry = new ModelAssetCache();
+    const cornerKey = 'hearthfold-chapel-buttress';
+    const rawCornerKey = 'hearthfold-chapel-buttress-source-test';
+    const models = new SceneryModels({
+      root,
+      registry: {
+        resolveModelKey: (key) =>
+          key === rawCornerKey ? rawCornerKey : registry.resolveModelKey(key),
+        getModelDescriptor: (key) =>
+          key === rawCornerKey
+            ? { ...registry.getModelDescriptor(cornerKey), protectedAssetId: cornerKey }
+            : registry.getModelDescriptor(key),
+      },
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key === cornerKey ? rawCornerKey : key);
+        const mesh = new three.Mesh(model.geometry, model.material);
+        if (key === cornerKey) mesh.scale.setScalar(5 / 12);
+        return mesh;
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldChapel({
+        id: 'real-chapel',
+        xFeet: 60,
+        zFeet: 60,
+        baseFeet: 2 / 3,
+      })
+    );
+    let assets;
+    try {
+      assets = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      assets.updateMatrixWorld(true);
+      const door = assets.getObjectByName(
+        'ConstructionAsset:real-chapel:hearthfold-chapel-door-frame'
+      );
+      const steps = assets.getObjectByName(
+        'ConstructionAsset:real-chapel:hearthfold-chapel-entrance-steps'
+      );
+      assert.ok(door && steps);
+      const center = spec.xFeet + (spec.building.entryDoor.u - 0.5) * spec.lengthFeet;
+      const doorHit = (offset) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (center + offset) * 0.2,
+            (spec.baseFeet + 4) * 0.2,
+            (spec.zFeet + spec.widthFeet / 2 + 4) * 0.2
+          ),
+          new three.Vector3(0, 0, -1),
+          0,
+          2
+        );
+        const hits = [];
+        door.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        return hits.length > 0;
+      };
+      for (const offset of [-2.5, 0, 2.5]) assert.equal(doorHit(offset), false);
+      for (const offset of [-4, 4]) assert.equal(doorHit(offset), true);
+      const roofs = assets.getObjectsByProperty(
+        'name',
+        'ConstructionAsset:real-chapel:hearthfold-chapel-slate-roof'
+      );
+      const gableWalls = assets.getObjectsByProperty(
+        'name',
+        'ConstructionAsset:real-chapel:hearthfold-chapel-rose-gable-wall'
+      );
+      const gableRoofs = assets.getObjectsByProperty(
+        'name',
+        'ConstructionAsset:real-chapel:hearthfold-chapel-rose-gable-roof'
+      );
+      assert.equal(roofs.length, 2);
+      assert.equal(gableWalls.length, 2);
+      assert.equal(gableRoofs.length, 2);
+      const corners = assets.getObjectsByProperty(
+        'name',
+        'ConstructionAsset:real-chapel:hearthfold-chapel-buttress'
+      );
+      assert.equal(corners.length, 4);
+      for (const corner of corners) {
+        const pivot = corner.getWorldPosition(new three.Vector3());
+        const bounds = new three.Box3().setFromObject(corner, true);
+        const extentX = Math.max(pivot.x - bounds.min.x, bounds.max.x - pivot.x) / 0.2;
+        const extentZ = Math.max(pivot.z - bounds.min.z, bounds.max.z - pivot.z) / 0.2;
+        assert.ok(
+          extentX < 3 && extentZ < 3,
+          `The chapel corner projects too far into or beyond its walls: ${extentX}, ${extentZ}`
+        );
+        const uv = corner.geometry.getAttribute('uv');
+        for (let index = 0; index < uv.count; index++)
+          assert.ok(
+            uv.getX(index) <= 0.75 || uv.getY(index) >= 0.15,
+            'The repeated moss should not remain on the fitted corner post'
+          );
+      }
+      const preparedCorner = await models.get(cornerKey);
+      assert.equal(
+        preparedCorner.geometry.getAttribute('position').count,
+        corners[0].geometry.getAttribute('position').count
+      );
+      const eave = spec.baseFeet + 16;
+      for (const wall of gableWalls)
+        assert.ok(Math.abs(new three.Box3().setFromObject(wall, true).max.y / 0.2 - eave) < 0.03);
+      for (const roof of gableRoofs)
+        assert.ok(Math.abs(new three.Box3().setFromObject(roof, true).min.y / 0.2 - eave) < 0.03);
+      const engine = new TerrainEngine(25, 25);
+      engine.placeStructure(spec);
+      const height = (objects, x, z, y = 15) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(x * 0.2, y, z * 0.2),
+          new three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        for (const object of objects)
+          object.traverse((mesh) => {
+            if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+          });
+        return hits.length ? Math.max(...hits.map(({ point }) => point.y)) / 0.2 : null;
+      };
+      for (const [x, z] of [
+        [-2.7, -3.1],
+        [-1, -1.2],
+        [1, 0.2],
+        [2.7, 3.1],
+      ]) {
+        const px = spec.xFeet + (x * 10) / 3,
+          pz = spec.zFeet + (z * 10) / 3;
+        const visual = height(roofs, px, pz);
+        const physical = engine.geometry.findSupport(px, pz, { belowFeet: 70 }).heightFeet;
+        assert.ok(
+          visual !== null && Math.abs(visual - physical) < 1.7,
+          `The chapel roof mismatches at ${x}, ${z}: ${visual} / ${physical}`
+        );
+      }
+      for (const offset of [3, 4.5, 6]) {
+        const z = spec.zFeet + spec.widthFeet / 2 + offset;
+        const visual = height([steps], center, z, 2);
+        const physical = engine.geometry.findSupport(center, z, { belowFeet: 4 }).heightFeet;
+        assert.ok(
+          visual !== null && Math.abs(visual - physical) < 0.12,
+          `The chapel entry step mismatches at ${offset}: ${visual} / ${physical}`
+        );
+      }
+    } finally {
+      releaseConstructionAssets(assets);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected L-shaped tavern roof follows the physical roof and leaves the notch open',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldTavern({ id: 'real-tavern', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+    );
+    let assets;
+    try {
+      assets = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      assets.updateMatrixWorld(true);
+      const roofs = [];
+      assets.traverse((object) => {
+        if (
+          [
+            'hearthfold-village-shop-tile-eave',
+            'hearthfold-village-shop-tile-ridge',
+            'hearthfold-tavern-tile-valley',
+          ].some((key) => object.name === `ConstructionAsset:real-tavern:${key}`)
+        )
+          roofs.push(object);
+      });
+      const engine = new TerrainEngine(25, 25);
+      engine.placeStructure(spec);
+      const visualHeight = (x, z) => {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (spec.xFeet + (x * 10) / 3) * 0.2,
+            15,
+            (spec.zFeet + (z * 10) / 3) * 0.2
+          ),
+          new three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        for (const roof of roofs)
+          roof.traverse((mesh) => {
+            if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+          });
+        return hits.length ? Math.max(...hits.map(({ point }) => point.y)) / 0.2 : null;
+      };
+      for (const [x, z] of [
+        [-3.1, -3.2],
+        [-1.1, -2.7],
+        [1.1, -3.2],
+        [3.1, -2.7],
+        [-3.1, 1.2],
+        [-1.1, 2.7],
+        [-0.4, -0.4],
+        [-0.4, 0.4],
+      ]) {
+        const visual = visualHeight(x, z);
+        const physical = engine.geometry.findSupport(
+          spec.xFeet + (x * 10) / 3,
+          spec.zFeet + (z * 10) / 3,
+          { belowFeet: 70 }
+        ).heightFeet;
+        assert.ok(
+          visual !== null && Math.abs(physical - visual) < 1.7,
+          `The tavern roof mismatches at ${x}, ${z}: ${visual} / ${physical}`
+        );
+      }
+      assert.equal(visualHeight(2, 2), null);
+      assert.ok(
+        engine.geometry.findSupport(spec.xFeet + 20 / 3, spec.zFeet + 20 / 3, {
+          belowFeet: 70,
+        }).heightFeet < spec.baseFeet
+      );
+    } finally {
+      releaseConstructionAssets(assets);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected workshop roofs track their physical roof support',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    try {
+      for (const [create, roofKeys, tolerance] of [
+        [
+          createHearthfoldWeaver,
+          [
+            'hearthfold-weaver-slate-mid',
+            'hearthfold-log-home-slate-eave',
+            'hearthfold-log-home-slate-ridge',
+          ],
+          1.7,
+        ],
+        [
+          createHearthfoldTailor,
+          [
+            'hearthfold-tailor-tile-hip',
+            'hearthfold-village-shop-tile-eave',
+            'hearthfold-village-shop-tile-ridge',
+          ],
+          1.5,
+        ],
+        [
+          createHearthfoldHerbalist,
+          ['hearthfold-log-home-slate-eave', 'hearthfold-log-home-slate-ridge'],
+          1.7,
+        ],
+        [
+          createHearthfoldBarn,
+          [
+            'hearthfold-log-home-slate-eave',
+            'hearthfold-weaver-slate-mid',
+            'hearthfold-log-home-slate-ridge',
+          ],
+          1.7,
+        ],
+        [
+          createHearthfoldMerchantResidence,
+          [
+            'hearthfold-village-shop-tile-eave',
+            'hearthfold-townhouse-tile-mid',
+            'hearthfold-village-shop-tile-ridge',
+          ],
+          1.7,
+        ],
+      ]) {
+        const spec = createStructure(
+          create({ id: 'real-workshop', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+        );
+        const assets = await buildConstructionAssets({
+          specs: [spec],
+          three,
+          worldUnitsPerFoot: 0.2,
+          modelAssetCache: cache,
+          strict: true,
+        });
+        try {
+          assets.updateMatrixWorld(true);
+          const roof = [];
+          assets.traverse((object) => {
+            if (roofKeys.some((key) => object.name === `ConstructionAsset:real-workshop:${key}`))
+              roof.push(object);
+          });
+          const engine = new TerrainEngine(25, 25);
+          engine.placeStructure(spec);
+          for (const [x, z] of [
+            [-2.1, 0.2],
+            [0.2, -1.2],
+            [0.2, 0.2],
+            [0.2, 1.2],
+            [2.1, 0.2],
+          ]) {
+            const xFeet = spec.xFeet + (x * 10) / 3;
+            const zFeet = spec.zFeet + (z * 10) / 3;
+            const ray = new three.Raycaster(
+              new three.Vector3(xFeet * 0.2, 15, zFeet * 0.2),
+              new three.Vector3(0, -1, 0)
+            );
+            const hits = [];
+            for (const object of roof)
+              object.traverse((mesh) => {
+                if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+              });
+            const visual = Math.max(...hits.map((hit) => hit.point.y)) / 0.2;
+            const physical = engine.geometry.findSupport(xFeet, zFeet, {
+              belowFeet: 70,
+            }).heightFeet;
+            assert.ok(
+              Number.isFinite(visual) && Math.abs(physical - visual) < tolerance,
+              `${spec.name} roof mismatch at ${x}, ${z}: ${visual} / ${physical}`
+            );
+          }
+        } finally {
+          releaseConstructionAssets(assets);
+        }
+      }
+    } finally {
+      models.dispose();
+    }
+  }
+);
+
+for (const [label, create, floorChecks] of [
+  [
+    'townhouse',
+    createHearthfoldTownhouse,
+    [
+      [23, 7, false],
+      [19, 7, true],
+      [23, 16, true],
+    ],
+  ],
+  [
+    'inn',
+    createHearthfoldInn,
+    [
+      [20, 10, false],
+      [10, 10, true],
+      [20, 17, true],
+    ],
+  ],
+  [
+    'merchant',
+    createHearthfoldMerchantResidence,
+    [
+      [13, 10, false],
+      [23, 10, true],
+      [13, 17, true],
+    ],
+  ],
+])
+  test(
+    `real protected ${label} stairs and floor tiles align with the physical route and opening`,
+    { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+    async () => {
+      const root = path.resolve('.');
+      const keys = await loadProtectedAssetKeys(
+        root,
+        process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+      );
+      if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+      const models = new SceneryModels({
+        root,
+        registry: new ModelAssetCache(),
+        protectedAssetKeys: keys,
+      });
+      const cache = {
+        async getModel(key) {
+          const model = await models.get(key);
+          return new three.Mesh(model.geometry, model.material);
+        },
+      };
+      const spec = createStructure(
+        create({ id: `real-${label}`, xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+      );
+      const stairs = buildingStairs(spec);
+      const interior = {
+        ...spec,
+        xFeet: spec.lengthFeet / 2,
+        zFeet: spec.widthFeet / 2,
+        baseFeet: 0,
+        angleRadians: 0,
+        nativeInterior: true,
+      };
+      let ground;
+      let upper;
+      try {
+        ground = await buildConstructionAssets({
+          specs: [{ ...interior, nativeFloor: 0 }],
+          three,
+          worldUnitsPerFoot: 0.2,
+          modelAssetCache: cache,
+          strict: true,
+        });
+        upper = await buildConstructionAssets({
+          specs: [{ ...interior, nativeFloor: 1 }],
+          three,
+          worldUnitsPerFoot: 0.2,
+          modelAssetCache: cache,
+          strict: true,
+        });
+        ground.updateMatrixWorld(true);
+        upper.updateMatrixWorld(true);
+        const model = ground.getObjectByName(
+          `ConstructionAsset:real-${label}:hearthfold-townhouse-straight-stairs`
+        );
+        assert.ok(model);
+        for (const point of stairs.path) {
+          const ray = new three.Raycaster(
+            new three.Vector3(point.x * 0.2, (point.y + 0.2) * 0.2, point.z * 0.2),
+            new three.Vector3(0, -1, 0),
+            0,
+            0.08
+          );
+          const hits = [];
+          model.traverse((mesh) => {
+            if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+          });
+          assert.ok(
+            hits.some((hit) => Math.abs(hit.point.y / 0.2 - point.y) < 0.03),
+            `The model does not meet the physical tread at ${point.y} feet`
+          );
+        }
+        const floorTiles = upper.getObjectsByProperty(
+          'name',
+          `ConstructionAsset:real-${label}:hearthfold-cottage-floor`
+        );
+        const floorAt = (x, z) => {
+          const ray = new three.Raycaster(
+            new three.Vector3(x * 0.2, 0.5, z * 0.2),
+            new three.Vector3(0, -1, 0),
+            0,
+            1
+          );
+          const hits = [];
+          for (const tile of floorTiles)
+            tile.traverse((mesh) => {
+              if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+            });
+          return hits.length > 0;
+        };
+        for (const [x, z, expected] of floorChecks) assert.equal(floorAt(x, z), expected);
+      } finally {
+        releaseConstructionAssets(ground);
+        releaseConstructionAssets(upper);
+        models.dispose();
+      }
+    }
+  );
+
+test(
+  'real protected inn guest-wall openings match the physical room entrances',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldInn({ id: 'real-rooms', xFeet: 60, zFeet: 60, baseFeet: 1.5 })
+    );
+    let assets;
+    try {
+      assets = await buildConstructionAssets({
+        specs: [
+          {
+            ...spec,
+            xFeet: spec.lengthFeet / 2,
+            zFeet: spec.widthFeet / 2,
+            baseFeet: 0,
+            angleRadians: 0,
+            nativeInterior: true,
+            nativeFloor: 1,
+          },
+        ],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      assets.updateMatrixWorld(true);
+      const walls = [
+        ...assets.getObjectsByProperty(
+          'name',
+          'ConstructionAsset:real-rooms:hearthfold-cottage-wall'
+        ),
+        ...assets.getObjectsByProperty(
+          'name',
+          'ConstructionAsset:real-rooms:hearthfold-carpenter-barn-wall'
+        ),
+      ];
+      const hitWall = (x, z) => {
+        const ray = new three.Raycaster(
+          new three.Vector3((x - 3) * 0.2, 1, z * 0.2),
+          new three.Vector3(1, 0, 0),
+          0,
+          1.2
+        );
+        const hits = [];
+        for (const wall of walls)
+          wall.traverse((mesh) => {
+            if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+          });
+        return hits.length > 0;
+      };
+      for (const x of [40 / 3, 80 / 3]) {
+        assert.equal(hitWall(x, 5), true);
+        assert.equal(hitWall(x, 13), false);
+        assert.equal(hitWall(x, 18.5), true);
+      }
+    } finally {
+      releaseConstructionAssets(assets);
+      models.dispose();
+    }
+  }
+);
+
+test(
+  'real protected smithy sections retain their authored open workshop and roof alignment',
+  { skip: !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE },
+  async () => {
+    const root = path.resolve('.');
+    const keys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    if (!keys?.get('hearthfold-v1')) throw new Error('The Hearthfold pilot key is unavailable');
+    const models = new SceneryModels({
+      root,
+      registry: new ModelAssetCache(),
+      protectedAssetKeys: keys,
+    });
+    const cache = {
+      async getModel(key) {
+        const model = await models.get(key);
+        return new three.Mesh(model.geometry, model.material);
+      },
+    };
+    const spec = createStructure(
+      createHearthfoldSmithy({ id: 'real-smithy', xFeet: 60, zFeet: 60, baseFeet: 8 / 15 })
+    );
+    let exterior;
+    let interior;
+    try {
+      exterior = await buildConstructionAssets({
+        specs: [spec],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      interior = await buildConstructionAssets({
+        specs: [
+          {
+            ...spec,
+            xFeet: spec.lengthFeet / 2,
+            zFeet: spec.widthFeet / 2,
+            baseFeet: 0,
+            angleRadians: 0,
+            nativeInterior: true,
+          },
+        ],
+        three,
+        worldUnitsPerFoot: 0.2,
+        modelAssetCache: cache,
+        strict: true,
+      });
+      const base = exterior.getObjectByName('ConstructionAsset:real-smithy:hearthfold-smithy-base');
+      const roof = exterior.getObjectByName('ConstructionAsset:real-smithy:hearthfold-smithy-roof');
+      assert.ok(base && roof);
+      const baseBounds = new three.Box3().setFromObject(base, true);
+      const roofBounds = new three.Box3().setFromObject(roof, true);
+      assert.ok(Math.abs(baseBounds.max.y - roofBounds.min.y) < 0.001);
+      assert.ok(base.geometry.getAttribute('uv'));
+      assert.ok(roof.geometry.getAttribute('uv'));
+      const engine = new TerrainEngine(25, 25);
+      engine.placeStructure(spec);
+      exterior.updateMatrixWorld(true);
+      for (const z of [-2, -1, 0, 1, 2]) {
+        const xFeet = spec.xFeet - 20 / 3;
+        const zFeet = spec.zFeet + (z * 10) / 3;
+        const ray = new three.Raycaster(
+          new three.Vector3(xFeet * 0.2, 10, zFeet * 0.2),
+          new three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        roof.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        const visual = Math.max(...hits.map((hit) => hit.point.y)) / 0.2;
+        const physical = engine.geometry.findSupport(xFeet, zFeet, { belowFeet: 40 }).heightFeet;
+        assert.ok(Number.isFinite(visual) && Math.abs(physical - visual) < 0.25);
+      }
+      const quench = exterior.getObjectByName(
+        'ConstructionAsset:real-smithy:hearthfold-smithy-quench-trough'
+      );
+      for (const fixture of hearthfoldSmithyFixtures()) {
+        const { min, max } = fixture.bounds;
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (spec.xFeet + (min.x + max.x) / 2) * 0.2,
+            (spec.baseFeet + max.y + 1) * 0.2,
+            (spec.zFeet + (min.z + max.z) / 2) * 0.2
+          ),
+          new three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        (fixture.id === 'quench' ? quench : base).traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        const visible = Math.max(...hits.map((hit) => hit.point.y)) / 0.2;
+        assert.ok(
+          visible > spec.baseFeet + 1 && visible <= spec.baseFeet + max.y + 0.15,
+          `The physical ${fixture.id} does not cover its visible model`
+        );
+      }
+      for (const post of structureVolumes(spec).filter(({ id }) =>
+        id.startsWith(`${spec.id}-post-`)
+      )) {
+        const { min, max } = post.bounds;
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (max.x + 1) * 0.2,
+            ((min.y + max.y) / 2) * 0.2,
+            ((min.z + max.z) / 2) * 0.2
+          ),
+          new three.Vector3(-1, 0, 0),
+          0,
+          (max.x - min.x + 2) * 0.2
+        );
+        const hits = [];
+        base.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        assert.ok(hits.length, `The physical ${post.id} has no matching support post`);
+      }
+      for (const entry of HEARTHFOLD_SMITHY_ENTRIES) {
+        const ray = new three.Raycaster(
+          new three.Vector3(
+            (spec.xFeet + (entry.u - 0.5) * spec.lengthFeet) * 0.2,
+            (spec.baseFeet + 5) * 0.2,
+            (spec.zFeet + 26 / 3) * 0.2
+          ),
+          new three.Vector3(0, 0, -1),
+          0,
+          0.4
+        );
+        const hits = [];
+        base.traverse((mesh) => {
+          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+        });
+        assert.equal(hits.length, 0, `The visible ${entry.id} is not an open bay`);
+      }
+      assert.ok(interior.getObjectByName('ConstructionAsset:real-smithy:hearthfold-smithy-base'));
+      assert.equal(
+        interior.getObjectByName('ConstructionAsset:real-smithy:hearthfold-smithy-roof'),
+        undefined
+      );
+    } finally {
+      releaseConstructionAssets(exterior);
+      releaseConstructionAssets(interior);
+      models.dispose();
+    }
+  }
+);
 
 test('a protected embedded model decrypts for the real GLTF loader and rejects tampering or another identity', async () => {
   const key = randomBytes(32);
@@ -306,6 +1507,232 @@ test('host visibility uses encrypted models only in memory and matches the autho
   browser.geometry.dispose();
   models.dispose();
   unavailable.dispose();
+});
+
+test('derived cave tiles authenticate their source envelope and match host visibility geometry', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-derived-tile-'));
+  const originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const key = randomBytes(32);
+  const baseId = 'hearthfold-cave-floor-a';
+  const source = glb({
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: 3,
+        type: 'VEC3',
+        min: [-2, 0, -2],
+        max: [2, 0, 2],
+      },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2' },
+    ],
+  });
+  const binaryOffset = 28 + source.readUInt32LE(12);
+  [-2, 0, -2, 2, 0, -2, -2, 0, 2].forEach((value, index) =>
+    source.writeFloatLE(value, binaryOffset + index * 4)
+  );
+  const encrypted = encryptProtectedAsset(source, {
+    key,
+    keyId: 'hearthfold-v1',
+    assetId: baseId,
+  });
+  const folder = path.join(directory, 'assets', 'protected');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, `${baseId}.ttasset`), encrypted);
+  globalThis.fetch = async () => new Response(encrypted);
+  const registry = new ModelAssetCache();
+  registry.setProtectedAssetKeyProvider(async () => key.toString('base64'));
+  const models = new SceneryModels({
+    root: directory,
+    protectedAssetKeys: { get: (id) => (id === 'hearthfold-v1' ? key.toString('base64') : null) },
+  });
+  try {
+    for (const tileId of [
+      'hearthfold-cave-floor-a-ne',
+      'hearthfold-cave-floor-a-plain',
+      'hearthfold-cave-floor-a-plain-ne',
+    ]) {
+      const browser = createPlaceableModelGeometry(three, await registry.getModel(tileId), tileId);
+      try {
+        const host = await models.get(tileId);
+        assert.deepEqual(
+          Array.from(host.geometry.getAttribute('position').array),
+          Array.from(browser.geometry.getAttribute('position').array)
+        );
+      } finally {
+        browser.geometry.dispose();
+      }
+    }
+    const tileId = 'hearthfold-cave-floor-a-ne';
+    const wrongIdentity = new ModelAssetCache();
+    wrongIdentity._registry[tileId] = {
+      ...registry.getModelDescriptor(tileId),
+      protectedAssetId: 'another-model',
+    };
+    wrongIdentity.setProtectedAssetKeyProvider(async () => key.toString('base64'));
+    await assert.rejects(wrongIdentity.getModel(tileId), /integrity|invalid/i);
+  } finally {
+    models.dispose();
+  }
+});
+
+test('derived smithy sections use the same protected geometry for host and player', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-derived-smithy-'));
+  const originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const key = randomBytes(32);
+  const source = glb({
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: 3,
+        type: 'VEC3',
+        min: [0, 0, 0],
+        max: [1, 8, 1],
+      },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2' },
+    ],
+  });
+  const binaryOffset = 28 + source.readUInt32LE(12);
+  [0, 0, 0, 1, 0, 0, 0, 8, 1].forEach((value, index) =>
+    source.writeFloatLE(value, binaryOffset + index * 4)
+  );
+  const encrypted = encryptProtectedAsset(source, {
+    key,
+    keyId: 'hearthfold-v1',
+    assetId: 'hearthfold-smithy-source',
+  });
+  const folder = path.join(directory, 'assets', 'protected');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, 'hearthfold-smithy-source.ttasset'), encrypted);
+  globalThis.fetch = async () => new Response(encrypted);
+  const registry = new ModelAssetCache();
+  registry.setProtectedAssetKeyProvider(async () => key.toString('base64'));
+  const models = new SceneryModels({
+    root: directory,
+    protectedAssetKeys: { get: (id) => (id === 'hearthfold-v1' ? key.toString('base64') : null) },
+  });
+  try {
+    for (const id of ['hearthfold-smithy-base', 'hearthfold-smithy-roof']) {
+      const browser = createPlaceableModelGeometry(
+        three,
+        await registry.getModel('hearthfold-smithy-source'),
+        id
+      );
+      try {
+        const host = await models.get(id);
+        for (const attribute of ['position', 'uv'])
+          assert.deepEqual(
+            Array.from(host.geometry.getAttribute(attribute).array),
+            Array.from(browser.geometry.getAttribute(attribute).array)
+          );
+      } finally {
+        browser.geometry.dispose();
+      }
+    }
+  } finally {
+    models.dispose();
+  }
+});
+
+test('cave wall relief has the same protected geometry on host and browser', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-wall-relief-'));
+  const originalFetch = globalThis.fetch;
+  t.after(async () => {
+    globalThis.fetch = originalFetch;
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const source = glb({
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: 3,
+        type: 'VEC3',
+        min: [-2, 0, -2],
+        max: [2, 4, 1.3],
+      },
+      { bufferView: 1, componentType: 5126, count: 3, type: 'VEC2' },
+    ],
+  });
+  const binaryOffset = 28 + source.readUInt32LE(12);
+  [-2, 0, -2, -1, 2, 0, 2, 4, 1.3].forEach((value, index) =>
+    source.writeFloatLE(value, binaryOffset + index * 4)
+  );
+  const key = randomBytes(32);
+  const baseId = 'hearthfold-cave-wall-a';
+  const encrypted = encryptProtectedAsset(source, {
+    key,
+    keyId: 'hearthfold-v1',
+    assetId: baseId,
+  });
+  const cornerId = 'hearthfold-cave-wall-corner-inner';
+  const encryptedCorner = encryptProtectedAsset(source, {
+    key,
+    keyId: 'hearthfold-v1',
+    assetId: cornerId,
+  });
+  const folder = path.join(directory, 'assets', 'protected');
+  await fs.mkdir(folder, { recursive: true });
+  await fs.writeFile(path.join(folder, `${baseId}.ttasset`), encrypted);
+  await fs.writeFile(path.join(folder, `${cornerId}.ttasset`), encryptedCorner);
+  globalThis.fetch = async (url) =>
+    new Response(String(url).includes(cornerId) ? encryptedCorner : encrypted);
+  const registry = new ModelAssetCache();
+  registry.setProtectedAssetKeyProvider(async () => key.toString('base64'));
+  const models = new SceneryModels({
+    root: directory,
+    protectedAssetKeys: { get: (id) => (id === 'hearthfold-v1' ? key.toString('base64') : null) },
+  });
+  try {
+    for (const tileId of [
+      'hearthfold-cave-wall-a-relief-1-full',
+      'hearthfold-cave-wall-a-relief-1-left',
+      'hearthfold-cave-wall-a-recess-relief-1-full',
+      'hearthfold-cave-wall-a-recess-relief-1-left',
+      `${cornerId}-x`,
+      `${cornerId}-z`,
+    ]) {
+      const browser = createPlaceableModelGeometry(three, await registry.getModel(tileId), tileId);
+      try {
+        const host = await models.get(tileId);
+        for (const name of ['position', 'normal', 'uv']) {
+          const actual = host.geometry.getAttribute(name);
+          const expected = browser.geometry.getAttribute(name);
+          assert.equal(Boolean(actual), Boolean(expected));
+          if (actual) assert.deepEqual(Array.from(actual.array), Array.from(expected.array));
+        }
+        if (!tileId.startsWith(cornerId)) {
+          const positions = host.geometry.getAttribute('position');
+          const offset = tileId.includes('-recess-') ? -0.66 : 0;
+          assert.ok(
+            Array.from({ length: positions.count }, (_, index) => index).some(
+              (index) =>
+                Math.abs(positions.getX(index) + 0.5) < 1e-6 &&
+                Math.abs(positions.getY(index) - 1) < 1e-6 &&
+                positions.getZ(index) > offset + 0.1
+            )
+          );
+          if (offset) {
+            host.geometry.computeBoundingBox();
+            assert.ok(host.geometry.boundingBox.max.z <= 0);
+          }
+        }
+      } finally {
+        browser.geometry.dispose();
+      }
+    }
+  } finally {
+    models.dispose();
+  }
 });
 
 test('host visibility can prepare textured FBX models without browser globals', async () => {

@@ -197,11 +197,11 @@ export class TokenManager {
    * @param {number} gridY - Grid Y coordinate
    * @param {Object} gridContainer - Grid container to add token to
    */
-  placeNewToken(gridX, gridY, gridContainer) {
-    return _placeNewToken(this, gridX, gridY, gridContainer);
+  placeNewToken(gridX, gridY, gridContainer, placement = null) {
+    return _placeNewToken(this, gridX, gridY, gridContainer, placement);
   }
 
-  placeTokenOfType(tokenType, gridX, gridY, gridContainer) {
+  placeTokenOfType(tokenType, gridX, gridY, gridContainer, placement = null) {
     const normalizedType = normalizeTokenType(tokenType);
     const previousType = this.selectedTokenType;
     const hadWindow = typeof window !== 'undefined';
@@ -213,7 +213,7 @@ export class TokenManager {
     }
 
     try {
-      return _placeNewToken(this, gridX, gridY, gridContainer);
+      return _placeNewToken(this, gridX, gridY, gridContainer, placement);
     } finally {
       this.selectedTokenType = previousType;
       if (hadWindow) {
@@ -244,6 +244,7 @@ export class TokenManager {
    * @param {string} selectedTokenType - Currently selected token type
    * @param {Array} placedTokens - Array to add token to
    * @param {Object|null} checkpoint - Validated campaign placement, before rendering begins
+   * @param {Object|null} placement - Validated floor pose for a new token
    */
   addTokenToCollection(
     creature,
@@ -251,7 +252,8 @@ export class TokenManager {
     gridY,
     selectedTokenType = null,
     placedTokens = null,
-    checkpoint = null
+    checkpoint = null,
+    placement = null
   ) {
     return _addTokenToCollection(
       this,
@@ -260,7 +262,8 @@ export class TokenManager {
       gridY,
       selectedTokenType,
       placedTokens,
-      checkpoint
+      checkpoint,
+      placement
     );
   }
 }

@@ -83,6 +83,48 @@ test('real campaign sheets acknowledge creation, edits, equipment, recovery and 
 }, 30000);
 
 test.each(['2014', '2024'])(
+  'the %s equipment sheet saves a choice among equipped sprite weapons',
+  async (ruleset) => {
+    const workspace = await CampaignWorkspace.load({
+      storage: 'browser',
+      fetch: fetchBundledResource,
+      indexedDB: testIndexedDB(),
+      crypto: webcrypto,
+    });
+    const campaign = await workspace.create({ name: 'Weapon choice', ruleset });
+    const services = await workspace.open(campaign.id);
+    const id = await services.library.create('Weapon bearer');
+    const sword = await services.library.add(id, 'item:longsword', { equip: true });
+    const axe = await services.library.add(id, 'item:battleaxe', { equip: true });
+    const token = { id: 'hero', type: 'knight', name: 'Weapon bearer', characterSheetId: id };
+    const gameManager = {
+      placedTokens: [token],
+      campaignContext: services,
+      token3DAdapter: { setSelectedToken: jest.fn(), getSelectedToken: () => token },
+    };
+    const sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
+    try {
+      await sheets.open(token);
+      sheets.root.querySelector('[data-sheet-section="equipment"]').click();
+      const select = sheets.root.querySelector('[aria-label="Weapon shown on sprite"]');
+      expect([...select.options].map((option) => option.value)).toEqual(['', sword, axe]);
+      select.value = axe;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      await services.library.flush();
+      expect(services.library.get(id).visualWeaponId).toBe(axe);
+      const reopened = await workspace.open(campaign.id);
+      expect(reopened.library.get(id).visualWeaponId).toBe(axe);
+    } finally {
+      await services.library.flush();
+      sheets.destroy();
+      workspace.close();
+      document.body.replaceChildren();
+    }
+  },
+  30000
+);
+
+test.each(['2014', '2024'])(
   'the %s information card acknowledges edits and restores all identity values after reopening',
   async (ruleset) => {
     const workspace = await CampaignWorkspace.load({

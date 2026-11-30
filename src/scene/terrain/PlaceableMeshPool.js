@@ -18,7 +18,15 @@ import { fitTreeScale } from './treeSupport.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
 import { hash32 } from '../../utils/SeededRNG.js';
-import { getPurePolyAsset, isCaveFormationModel } from '../../config/assets/PurePolyAssets.js';
+import {
+  getBiomeSceneryAsset,
+  isBiomeSceneryFormation,
+} from '../../config/assets/BiomeSceneryAssets.js';
+import {
+  HEARTHFOLD_CAVE_FLOOR_OFFSET,
+  HEARTHFOLD_DUNGEON_TORCH,
+} from '../../config/assets/HearthfoldAssets.js';
+import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
 import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
 import {
   disposePlaceableMaterials,
@@ -529,14 +537,31 @@ export class PlaceableMeshPool {
     let offsetX = 0;
     let offsetZ = 0;
     let hasGridOffset = false;
-    const formation = profile === 'model' && isCaveFormationModel(modelKey);
+    const formation = profile === 'model' && isBiomeSceneryFormation(modelKey);
+    const surface = profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'surface';
+    const surfaceOffset = surface
+      ? (getBiomeSceneryAsset(modelKey)?.surfaceOffset ?? HEARTHFOLD_CAVE_FLOOR_OFFSET)
+      : null;
+    if (surface && !Number.isFinite(surfaceOffset))
+      throw new Error('A terrain surface has an invalid visual offset');
+    const wallSurface =
+      profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'wall-surface';
+    const authoredPiece =
+      profile === 'model' &&
+      ['construction-piece', 'furniture'].includes(getBiomeSceneryAsset(modelKey)?.kind);
+    if (
+      authoredPiece &&
+      placeable.persistedScale &&
+      (Math.abs(scale.x - scale.y) > 1e-8 || Math.abs(scale.x - scale.z) > 1e-8)
+    )
+      throw new Error('Authored modular models require a saved uniform scale');
     const torch =
       profile === 'model' &&
-      modelKey === 'source-dungeon-torch' &&
-      placeable.generatedBiome === true;
+      ((modelKey === 'source-dungeon-torch' && placeable.generatedBiome === true) ||
+        modelKey === HEARTHFOLD_DUNGEON_TORCH);
     const hasX = placeable.gridOffsetX !== undefined;
     const hasZ = placeable.gridOffsetY !== undefined;
-    if ((formation || torch) && (hasX || hasZ)) {
+    if ((formation || torch || surface || wallSurface || authoredPiece) && (hasX || hasZ)) {
       if (
         hasX !== hasZ ||
         ![placeable.gridOffsetX, placeable.gridOffsetY].every(Number.isFinite) ||
@@ -560,10 +585,14 @@ export class PlaceableMeshPool {
           throw new Error('Cave formations require a valid tile size');
         const variation = hash32(`${identity}:height`) / 0x100000000;
         const width = 0.34 + 0.3 * Math.sqrt(variation);
-        scale.x = scale.z = tileSize * width;
-        scale.y =
-          tileSize *
-          (biomeKey === 'crystalSpires' ? 0.65 + variation * 1.7 : 0.35 + variation * 1.5);
+        if (getBiomeSceneryAsset(modelKey)?.preserveProportions) {
+          scale.x = scale.y = scale.z = tileSize * (0.8 + variation * 0.4);
+        } else {
+          scale.x = scale.z = tileSize * width;
+          scale.y =
+            tileSize *
+            (biomeKey === 'crystalSpires' ? 0.65 + variation * 1.7 : 0.35 + variation * 1.5);
+        }
         if (!hasGridOffset) {
           const margin = Math.min(0.18, Math.max(0, 0.48 - width * 0.74));
           offsetX = (2 * (hash32(`${identity}:offsetX`) / 0x100000000) - 1) * margin;
@@ -571,7 +600,30 @@ export class PlaceableMeshPool {
           hasGridOffset = true;
         }
       }
-    } else if (profile === 'model' && getPurePolyAsset(modelKey)?.kind === 'tree') {
+    } else if (surface || wallSurface || authoredPiece) {
+      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
+        throw new Error('Saved modular model orientation is invalid');
+      placementAngle = placeable.angleRadians ?? 0;
+      if (!placeable.persistedScale) {
+        if (authoredPiece) throw new Error('Authored modular models require a saved uniform scale');
+        const tileSize = gm.spatial?.tileWorldSize;
+        if (!Number.isFinite(tileSize) || tileSize <= 0)
+          throw new Error('Cave tiles require a valid tile size');
+        scale.x = scale.y = scale.z = tileSize;
+        if (wallSurface && !placeable.authoredWallScale) {
+          if (
+            ![1, 2].includes(placeable.tileSpan) ||
+            !Number.isFinite(placeable.wallHeightLevels) ||
+            placeable.wallHeightLevels <= 0 ||
+            !Number.isFinite(gm.spatial.elevationUnit) ||
+            gm.spatial.elevationUnit <= 0
+          )
+            throw new Error('Cave wall tiles require valid dimensions and elevation');
+          scale.x *= placeable.tileSpan / 2;
+          scale.y = (placeable.wallHeightLevels * gm.spatial.elevationUnit) / 2;
+        }
+      }
+    } else if (profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'tree') {
       if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
         throw new Error('Saved tree orientation is invalid');
       if (placeable.generatedBiome || placeable.angleRadians !== undefined) {
@@ -586,13 +638,13 @@ export class PlaceableMeshPool {
       (placeable.generatedBiome === true || fitManualTree) &&
       (/^tree-/.test(placeable.placeableId || '') ||
         ['cactus', 'rock', 'prop', 'ore', 'treasure', 'light', 'tree'].includes(
-          getPurePolyAsset(placeable.placeableId)?.kind
+          getBiomeSceneryAsset(placeable.placeableId)?.kind
         ))
     ) {
       let fit;
       try {
         const support =
-          getPurePolyAsset(modelKey)?.kind === 'tree' && placementAngle !== null
+          getBiomeSceneryAsset(modelKey)?.kind === 'tree' && placementAngle !== null
             ? group.supportBounds
                 .clone()
                 .applyMatrix4(new three.Matrix4().makeRotationY(placementAngle))
@@ -613,7 +665,7 @@ export class PlaceableMeshPool {
           const error = Object.assign(
             new Error(
               ['cactus', 'rock', 'prop', 'ore', 'treasure', 'light'].includes(
-                getPurePolyAsset(placeable.placeableId)?.kind
+                getBiomeSceneryAsset(placeable.placeableId)?.kind
               )
                 ? 'This scenery needs more supported, level ground'
                 : 'The tree trunk needs more supported, level ground'
@@ -640,11 +692,15 @@ export class PlaceableMeshPool {
     placeable.__worldScale = scale;
     const heightOffset = Number.isFinite(placeable?.heightOffset)
       ? placeable.heightOffset
-      : profile === 'ground'
-        ? 0.005
-        : 0;
+      : surface
+        ? surfaceOffset * gm.spatial.tileWorldSize
+        : profile === 'ground'
+          ? 0.005
+          : 0;
     const supportOffset =
-      profile === 'model' && group.supportBounds ? group.supportBounds.min.y * (scale.y ?? 1) : 0;
+      profile === 'model' && group.supportBounds && !getBiomeSceneryAsset(modelKey)?.groundPivot
+        ? group.supportBounds.min.y * (scale.y ?? 1)
+        : 0;
     const index = this._allocateIndex(group);
     if (index < 0) return unavailable(`Terrain asset "${modelKey}" exceeds its instance capacity`);
     const { instancedMesh } = group;
@@ -718,6 +774,7 @@ export class PlaceableMeshPool {
       'placeableId',
       'generatedBiome',
       'metricsOnly',
+      'alignedCaveModules',
     ]) {
       if (placeable[property] !== undefined) source[property] = placeable[property];
     }
@@ -865,7 +922,8 @@ export class PlaceableMeshPool {
         let modelGeom = null;
         let modelMat = null;
         try {
-          const modelRoot = await this.gameManager.modelAssetCache.getModel(modelKey);
+          const sourceKey = getBiomeSceneryAsset(modelKey)?.geometrySource ?? modelKey;
+          const modelRoot = await this.gameManager.modelAssetCache.getModel(sourceKey);
           if (!modelRoot) {
             logger.warn(
               '[PlaceableMeshPool] requested model is unavailable',
@@ -874,7 +932,7 @@ export class PlaceableMeshPool {
             );
             return null;
           }
-          const prepared = createPlaceableModelGeometry(three, modelRoot);
+          const prepared = createPlaceableModelGeometry(three, modelRoot, modelKey);
           modelGeom = prepared.geometry;
           if (modelGeom && prepared.material) {
             modelMat = preparePlaceableMaterials(three, prepared.material, appearance);
@@ -943,7 +1001,7 @@ export class PlaceableMeshPool {
               ? { r: modelMat.color.r, g: modelMat.color.g, b: modelMat.color.b }
               : null;
             let depthPrepass = null;
-            if (appearance?.biomeKey === 'crystalSpires' && isCaveFormationModel(modelKey)) {
+            if (appearance?.biomeKey === 'crystalSpires' && isBiomeSceneryFormation(modelKey)) {
               // Resolve the nearest surface because transparent instances cannot be sorted.
               compensateCrystalOpacity(three, modelMat);
               const depthMaterial = new three.MeshBasicMaterial({
@@ -988,7 +1046,7 @@ export class PlaceableMeshPool {
             { key, modelKey, error: modelErr.message },
             LOG_CATEGORY.RENDERING
           );
-          if (getPurePolyAsset(modelKey))
+          if (getBiomeSceneryAsset(modelKey))
             throw new Error(`Protected terrain asset "${modelKey}" failed: ${modelErr.message}`, {
               cause: modelErr,
             });
@@ -1232,7 +1290,7 @@ export class PlaceableMeshPool {
         { key, type, error: err.message },
         LOG_CATEGORY.RENDERING
       );
-      if (getPurePolyAsset(placeable?.modelKey)) throw err;
+      if (getBiomeSceneryAsset(placeable?.modelKey)) throw err;
       // Capture error for diagnostics and attempt a fallback lightweight group so tests can proceed
       try {
         this._lastGroupCreateError = (err && err.message) || 'unknown';
@@ -1427,8 +1485,9 @@ export class PlaceableMeshPool {
   /** Recompute Y positions for all live instances (call after terrain height changes). */
   async resyncHeights() {
     const start = (typeof performance !== 'undefined' && performance.now()) || Date.now();
+    const gm = this.gameManager;
+    let resynced = false;
     try {
-      const gm = this.gameManager;
       if (!gm || !gm.is3DModeActive?.()) return;
       const three = await this._ensureThree();
       if (!three) return;
@@ -1492,6 +1551,7 @@ export class PlaceableMeshPool {
         }
       }
       this._revision += 1;
+      resynced = true;
     } catch (_) {
       /* ignore */
     } finally {
@@ -1509,6 +1569,12 @@ export class PlaceableMeshPool {
         /* ignore */
       }
     }
+    // Resync replaces hidden matrices, so the cutaway must recapture and reapply them.
+    if (
+      resynced &&
+      gm.threeSceneManager?._boundaryWallCutaway?.wallModels.some((model) => model.pool === this)
+    )
+      gm.terrainRebuilder?.request();
   }
 
   // ── Delegated methods (extracted to PlaceablePoolLifecycle.js) ──────────────

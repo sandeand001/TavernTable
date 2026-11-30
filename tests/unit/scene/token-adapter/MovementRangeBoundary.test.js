@@ -80,6 +80,43 @@ describe('Reachable-area perimeter geometry', () => {
     );
   });
 
+  test('the reachable floor is outlined without outlining individual stair steps', () => {
+    const cells = [
+      { gridX: 0, gridY: 0, height: 0, heightFeet: 0, layerId: 'ground' },
+      { gridX: 1, gridY: 0, height: 1, heightFeet: 1.5, layerId: 'stairs' },
+      { gridX: 1, gridY: 0, height: 2, heightFeet: 3, layerId: 'stairs' },
+    ];
+    overlay.update(
+      { layered: true, tiles: new Map(cells.map((cell, index) => [String(index), cell])) },
+      spatial
+    );
+    const lines = segments(scene);
+    expect(lines).toHaveLength(4);
+    expect(lines.flat().every((point) => Math.abs(point.y - 0.008) < 1e-6)).toBe(true);
+  });
+
+  test('a reachable sloped ramp keeps its movement outline', () => {
+    const cell = {
+      gridX: 1,
+      gridY: 0,
+      height: 1,
+      heightFeet: 1.5,
+      layerId: 'stairs',
+      surfaceId: 'ramp',
+    };
+    overlay.update(
+      {
+        layered: true,
+        geometry: { isCurvedSupport: (id) => id === 'ramp' },
+        tiles: new Map([['ramp', cell]]),
+      },
+      spatial
+    );
+    const lines = segments(scene);
+    expect(lines).toHaveLength(4);
+    expect(lines.flat().every((point) => Math.abs(point.y - 0.508) < 1e-6)).toBe(true);
+  });
+
   test('boundary edges follow terrain height and connect vertically at a ledge', () => {
     overlay.update(
       range([

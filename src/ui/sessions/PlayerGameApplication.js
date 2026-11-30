@@ -502,9 +502,13 @@ export default class PlayerGameApplication {
           ...receipt.receipt.motion,
         }
       : null;
+    const visual =
+      receipt.receipt.kind === 'emote'
+        ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
+        : receipt.receipt.visual;
     const alreadyRenderedVisual =
       this.connection.kind === 'cloud-player' &&
-      receipt.receipt.kind === 'emote' &&
+      visual &&
       this.runtime.revision === receipt.state.sceneRevision &&
       this.state.sceneRevision === receipt.state.sceneRevision &&
       this.state.revision === receipt.state.revision;
@@ -544,30 +548,37 @@ export default class PlayerGameApplication {
       }
       return result;
     }
-    if (
-      animate &&
-      receipt.receipt.kind === 'emote' &&
-      samePresentedPlacement(after, receipt.receipt.placement || after)
-    ) {
+    if (animate && visual && samePresentedPlacement(after, receipt.receipt.placement || after)) {
       const actor = receipt.state.publicScene.actors.find((actor) => actor.id === command.tokenId);
-      return this.gameManager.token3DAdapter.playApprovedVisual(
-        this.gameManager.placedTokens.find((token) => token.id === command.tokenId),
-        {
-          commandId: command.commandId,
+      try {
+        const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
+          this.gameManager.placedTokens.find((token) => token.id === command.tokenId),
+          {
+            commandId: command.commandId,
+            tokenId: command.tokenId,
+            kind: 'emote',
+            actionId: visual.actionId,
+            animationKey: visual.animationKey,
+            ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
+            placement: receipt.receipt.placement || {
+              mapId: actor.mapId,
+              gridX: actor.gridX,
+              gridY: actor.gridY,
+              facingAngle: actor.facingAngle,
+              pose: actor.pose,
+            },
+          }
+        );
+        if (receipt.receipt.kind === 'emote') return presented;
+      } catch (error) {
+        if (receipt.receipt.kind === 'emote') throw error;
+        this.controls.status.textContent = `Action saved, but its animation failed: ${error.message}`;
+        GameErrors.rendering(error, {
+          component: 'PlayerGameApplication',
+          operation: 'combatVisual',
           tokenId: command.tokenId,
-          kind: 'emote',
-          actionId: receipt.receipt.actionId,
-          animationKey: receipt.receipt.animationKey,
-          ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
-          placement: receipt.receipt.placement || {
-            mapId: actor.mapId,
-            gridX: actor.gridX,
-            gridY: actor.gridY,
-            facingAngle: actor.facingAngle,
-            pose: actor.pose,
-          },
-        }
-      );
+        });
+      }
     }
     if (
       animate &&
@@ -787,15 +798,6 @@ export default class PlayerGameApplication {
       } catch (error) {
         if (version !== this.selectionVersion)
           return { applied: false, reason: 'superseded-selection' };
-        if (error.code === 'character-already-placed' && this.placementGrantId && recovery < 2) {
-          this.placementGrantId = null;
-          this.observerId = null;
-          this.mapId = null;
-          recovery++;
-          options = {};
-          await this._clearWorldPresentation();
-          continue;
-        }
         if (error.code === 'character-already-placed' && this.placementGrantId && recovery < 2) {
           this.placementGrantId = null;
           this.observerId = null;

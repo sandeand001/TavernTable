@@ -8,6 +8,11 @@ import {
 import { normalizeBuilding, buildingVolumes, createWindowLayout } from './BuildingModel.js';
 import { WALL_STAIR_FIELDS, validateWallStairs, wallStairVolumes } from './WallStairs.js';
 import { normalizeConstructionAppearance } from '../config/biome/ConstructionPalettes.js';
+import {
+  hearthfoldBuildingFloorRiseFeet,
+  isHearthfoldBuilding,
+  validateHearthfoldBuilding,
+} from './generation/HearthfoldCottage.js';
 
 export const STRUCTURE_TYPES = Object.freeze([
   { kind: 'wall', label: 'Wall', heightFeet: 10, diameterFeet: 30, lengthFeet: 30, widthFeet: 2 },
@@ -256,7 +261,31 @@ export function createStructure(input, { legacy = false } = {}) {
     );
   } else if (input.building !== undefined)
     throw new Error('Only buildings and turrets have storeys and roofs');
+  validateHearthfoldBuilding(spec);
   return spec;
+}
+
+export function structureRuinCuts(spec) {
+  if (!spec.ruined) return [];
+  const round = isRoundStructure(spec);
+  const width = round ? spec.diameterFeet : spec.lengthFeet;
+  const depth = round ? spec.diameterFeet : spec.widthFeet;
+  const top =
+    spec.baseFeet +
+    spec.heightFeet +
+    (spec.building?.roof !== 'none' ? (spec.building?.roofRiseFeet ?? 0) : 0);
+  return [
+    {
+      suffix: 'breach',
+      min: { x: -width * 0.18, y: spec.baseFeet, z: -depth / 2 - 0.1 },
+      max: { x: width * 0.08, y: top + 3.1, z: depth * 0.2 },
+    },
+    {
+      suffix: 'broken-crown',
+      min: { x: width * 0.15, y: spec.baseFeet + spec.heightFeet * 0.55, z: -depth / 2 - 0.1 },
+      max: { x: width / 2 + 0.1, y: top + 3.1, z: depth / 2 + 0.1 },
+    },
+  ];
 }
 
 export function structureVolumes(input) {
@@ -283,7 +312,15 @@ export function structureVolumes(input) {
       profileVersion: spec.rockProfileVersion ?? 1,
     });
   } else if (spec.building) {
-    volumes = buildingVolumes(spec);
+    volumes = buildingVolumes(
+      spec,
+      isHearthfoldBuilding(spec)
+        ? {
+            porchBottomFeet: spec.baseFeet - hearthfoldBuildingFloorRiseFeet(spec),
+            porchTopFeet: spec.baseFeet - hearthfoldBuildingFloorRiseFeet(spec) / 2,
+          }
+        : undefined
+    );
   } else if (spec.kind === 'wall') {
     volumes =
       spec.style === 'battlement'
@@ -372,28 +409,8 @@ export function structureVolumes(input) {
       )
     );
   }
-  if (spec.ruined) {
-    const top =
-      spec.baseFeet +
-      spec.heightFeet +
-      (spec.building?.roof !== 'none' ? (spec.building?.roofRiseFeet ?? 0) : 0);
-    volumes.push(
-      box(
-        'breach',
-        { x: -width * 0.18, y: spec.baseFeet, z: -depth / 2 - 0.1 },
-        { x: width * 0.08, y: top + 3.1, z: depth * 0.2 },
-        'subtract'
-      )
-    );
-    volumes.push(
-      box(
-        'broken-crown',
-        { x: width * 0.15, y: spec.baseFeet + spec.heightFeet * 0.55, z: -depth / 2 - 0.1 },
-        { x: width / 2 + 0.1, y: top + 3.1, z: depth / 2 + 0.1 },
-        'subtract'
-      )
-    );
-  }
+  for (const { suffix, min, max } of structureRuinCuts(spec))
+    volumes.push(box(suffix, min, max, 'subtract'));
   // Exact cardinal bases keep coincident wall and opening edges identical.
   const [cosine, sine] = [Math.cos(spec.angleRadians), Math.sin(spec.angleRadians)].map((value) =>
     Math.abs(value) < 1e-12 ? 0 : value

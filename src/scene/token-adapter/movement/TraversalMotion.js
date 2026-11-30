@@ -74,6 +74,26 @@ function at(motion, time) {
   };
 }
 
+function plantedRecoveryFoot(motion, tile) {
+  const scores = [0, 1].map((index) => {
+    let distance = 0;
+    let contacts = 0;
+    for (let frame = 1; frame < motion.samples.length; frame++) {
+      const previous = motion.samples[frame - 1];
+      const current = motion.samples[frame];
+      if (previous.feet[index].y > tile * 0.03 || current.feet[index].y > tile * 0.03) continue;
+      distance += Math.hypot(
+        current.forward - previous.forward + current.feet[index].z - previous.feet[index].z,
+        current.lateral - previous.lateral + current.feet[index].x - previous.feet[index].x
+      );
+      contacts++;
+    }
+    return contacts ? distance / contacts : Infinity;
+  });
+  if (!scores.some(Number.isFinite)) throw new Error('Recovery animation has no supported foot');
+  return scores[0] <= scores[1] ? 0 : 1;
+}
+
 function _prepareTraversalData(token, data, rawClimb, three) {
   if (!data.actions.vault || !data.actions.hopDown || !rawClimb) return null;
   const root = this._rootBones.get(token)[0];
@@ -170,6 +190,7 @@ function _startShortTraversal(token, cell, kind) {
   const tile = spatial.tileWorldSize;
   const phases = [];
   const walkSpeed = job.settings.mode === 'run' ? data.profile.runSpeed : data.profile.walkSpeed;
+  let ledge = null;
   const ground = (from, to) => {
     const length = Math.hypot(to.x - from.x, to.z - from.z);
     if (length > EPSILON) phases.push({ from, to, duration: length / Math.max(walkSpeed, 0.1) });
@@ -208,6 +229,12 @@ function _startShortTraversal(token, cell, kind) {
     const low = ascent ? start : goal;
     const high = ascent ? goal : start;
     const towardWall = ascent ? direction : { x: -direction.x, z: -direction.z };
+    ledge = {
+      axis: dx ? 'x' : 'z',
+      plane,
+      sign: dx ? towardWall.x : towardWall.z,
+      highY: high.y,
+    };
     const foot = { ...low };
     if (dx) foot.x = plane - towardWall.x * tile * 0.38;
     else foot.z = plane - towardWall.z * tile * 0.38;
@@ -251,7 +278,9 @@ function _startShortTraversal(token, cell, kind) {
           x: lip.x - recoveryTravel.x,
           z: lip.z - recoveryTravel.z,
         };
-        clip('recoverShort', lip, hanging, recovery.duration, 0);
+        clip('recoverShort', lip, hanging, recovery.duration, 0, {
+          plantedFoot: plantedRecoveryFoot(recovery, tile),
+        });
         clip('climbShort', hanging, foot, climb.duration, begin);
         ground(foot, goal);
       }
@@ -264,6 +293,7 @@ function _startShortTraversal(token, cell, kind) {
     elapsed: 0,
     goal,
     direction,
+    ledge,
     facing,
     originalFacing: token.facingAngle || 0,
     turnDuration:
@@ -426,6 +456,66 @@ function _advanceShortTraversal(state, delta) {
             world.y = Math.max(world.y, phase.from.y + phase.rise + tile * 0.02 - foot.y);
         }
       }
+      if (
+        phase.plantedFoot !== undefined ||
+        (['climbShort', 'hopDown'].includes(phase.key) && motion.ledge)
+      ) {
+        this._applyMeshWorldPosition(state.mesh, world);
+        state.mesh.updateMatrixWorld(true);
+        const feet = this._rootBones.get(state.token)?.[0]?.footBones;
+        if (!feet?.length) throw new Error('Traversal requires the character foot bones');
+        if (phase.plantedFoot !== undefined) {
+          const names = ['mixamorigLeftToeBase', 'mixamorigRightToeBase'];
+          let foot = feet.find((bone) => bone.name === names[phase.plantedFoot]);
+          const other = feet.find((bone) => bone.name === names[1 - phase.plantedFoot]);
+          if (!foot || !other) throw new Error('Recovery requires both character foot bones');
+          const height = motion.ledge.highY + this.gameManager.spatial.tileWorldSize * 0.02;
+          if (foot.matrixWorld.elements[13] > height && other.matrixWorld.elements[13] <= height) {
+            const previous = this._resolveTokenWorldPosition(state.token);
+            phase.plantedFoot = 1 - phase.plantedFoot;
+            foot = other;
+            phase.plantedAt = {
+              x: foot.matrixWorld.elements[12] + previous.x - world.x,
+              z: foot.matrixWorld.elements[14] + previous.z - world.z,
+            };
+          }
+          const position = foot.matrixWorld.elements;
+          phase.plantedAt ||= { x: position[12], z: position[14] };
+          world.x += phase.plantedAt.x - position[12];
+          world.z += phase.plantedAt.z - position[14];
+        } else {
+          const { axis, plane, sign, highY } = motion.ledge;
+          const tile = this.gameManager.spatial.tileWorldSize;
+          const base = { ...world };
+          for (const foot of feet) {
+            const position = foot.matrixWorld.elements;
+            const offset = position[axis === 'x' ? 12 : 14] - base[axis];
+            const footHeight = position[13] - base.y;
+            if ((world[axis] + offset - plane) * sign < -tile * 0.02) continue;
+            if (world.y + footHeight >= highY - tile * 0.02) continue;
+            if (motion.kind === 'climb-low') {
+              const limit = plane - offset - sign * tile * 0.02;
+              world[axis] = sign > 0 ? Math.min(world[axis], limit) : Math.max(world[axis], limit);
+            } else {
+              world.y = Math.max(world.y, highY + tile * 0.02 - footHeight);
+            }
+          }
+          const previous = this._resolveTokenWorldPosition(state.token);
+          const horizontal = Math.hypot(world.x - previous.x, world.z - previous.z);
+          const speed =
+            (Math.hypot(phase.to.x - phase.from.x, phase.to.z - phase.from.z) /
+              Math.max(phase.duration, EPSILON)) *
+            3;
+          const maximum = Math.max(speed, tile * 0.5) * used;
+          if (horizontal > maximum && horizontal > EPSILON) {
+            world.x = mix(previous.x, world.x, maximum / horizontal);
+            world.z = mix(previous.z, world.z, maximum / horizontal);
+          }
+          const verticalSpeed =
+            (Math.abs(phase.to.y - phase.from.y) / Math.max(phase.duration, EPSILON)) * 3;
+          world.y = Math.max(world.y, previous.y - Math.max(verticalSpeed, tile * 0.5) * used);
+        }
+      }
     } else {
       motion.sample = null;
     }
@@ -437,6 +527,14 @@ function _advanceShortTraversal(state, delta) {
       Math.hypot(world.x - phase.to.x, world.y - phase.to.y, world.z - phase.to.z) > 1e-5
     )
       break;
+    if (
+      ['climbShort', 'hopDown'].includes(phase.key) &&
+      motion.ledge &&
+      Math.hypot(world.x - phase.to.x, world.y - phase.to.y, world.z - phase.to.z) > 1e-5
+    )
+      break;
+    if (phase.plantedFoot !== undefined && motion.phases[motion.index + 1])
+      motion.phases[motion.index + 1].from = { ...world };
     motion.elapsed = 0;
     motion.index++;
   }

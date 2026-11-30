@@ -14,6 +14,10 @@ import {
   isAssetAllowedInBiome,
 } from '../../../src/config/assets/BiomeAssetMatrix.js';
 import { PURE_POLY_ASSETS } from '../../../src/config/assets/PurePolyAssets.js';
+import {
+  HEARTHFOLD_CAVE_TILES,
+  HEARTHFOLD_SCENERY_ASSETS,
+} from '../../../src/config/assets/HearthfoldAssets.js';
 
 test('the versioned catalog covers every concrete legacy terrain asset', () => {
   const concrete = Object.entries(TERRAIN_PLACEABLES).filter(
@@ -46,9 +50,24 @@ test('accepted profile weights have no biome suitability violations', () => {
   expect(violations).toEqual([]);
   expect(assetCatalogCoverage()).toMatchObject({
     catalogedAssets: LEGACY_ASSET_CATALOG.length,
-    reviewedAssets: 9 + PURE_POLY_ASSETS.length,
-    unreviewedLegacyAssets: LEGACY_ASSET_CATALOG.length - 9 - PURE_POLY_ASSETS.length,
+    reviewedAssets:
+      9 + PURE_POLY_ASSETS.length + HEARTHFOLD_SCENERY_ASSETS.length + HEARTHFOLD_CAVE_TILES.length,
+    unreviewedLegacyAssets:
+      LEGACY_ASSET_CATALOG.length -
+      9 -
+      PURE_POLY_ASSETS.length -
+      HEARTHFOLD_SCENERY_ASSETS.length -
+      HEARTHFOLD_CAVE_TILES.length,
   });
+});
+
+test('Hearthfold scenery is limited to its intended pilot biomes', () => {
+  for (const asset of HEARTHFOLD_SCENERY_ASSETS) {
+    for (const biome of asset.generatedBiomes) {
+      expect(isAssetAllowedInBiome(asset.id, biome)).toBe(true);
+    }
+    expect(isAssetAllowedInBiome(asset.id, 'dungeon')).toBe(asset.biomes.includes('dungeon'));
+  }
 });
 
 test('protected asset categories have explicit, biome-specific suitability', () => {

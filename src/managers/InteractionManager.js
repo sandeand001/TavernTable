@@ -10,7 +10,14 @@ import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 import { CoordinateUtils } from '../utils/coordinates/CoordinateUtils.js';
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
-import { KEYBOARD_TOKEN_CONTROLS_ENABLED } from '../config/TokenMovementConfig.js';
+import {
+  FEET_PER_GRID_SQUARE,
+  KEYBOARD_TOKEN_CONTROLS_ENABLED,
+} from '../config/TokenMovementConfig.js';
+import {
+  hasHearthfoldStraightStair,
+  isWithinStairFlight,
+} from '../campaigns/InteriorStairGeometry.js';
 import { TokenFacingGesture } from './interaction-manager/internals/facing.js';
 import { queueCampaignOperation } from '../campaigns/SceneWorld.js';
 import {
@@ -51,6 +58,67 @@ import {
   pickTokenBySprite as _pickBySprite,
   get3DTokenScreenPosition as _get3DScreenPos,
 } from './interaction-manager/internals/target-resolution.js';
+
+function isAuthoredStairFlightSurface(gm, surface, actor) {
+  const world = gm.campaignWorld;
+  const mapId = gm.campaignMapId;
+  const geometry = gm.terrainEngine?.geometry;
+  const volume = geometry?.getVolume?.(surface?.surfaceId);
+  if (
+    !world ||
+    !geometry ||
+    !surface?.point ||
+    (surface.mapId && surface.mapId !== mapId) ||
+    (volume?.layerId !== 'stairs' && surface.kind !== 'wall')
+  )
+    return false;
+  const map = world.getMap(mapId);
+  const unit = FEET_PER_GRID_SQUARE / map.grid.tileWorldSize;
+  const point = { x: surface.point.x * unit, z: surface.point.z * unit };
+  const inAuthoredFlight = world.getLogicalPassages(mapId).some((passage) => {
+    if (passage.kind !== 'stairs') return false;
+    const flight = world.getPlannedStairLayout?.(passage.id);
+    if (flight && flight.lowerMapId !== mapId) return false;
+    if (!flight && passage.direction !== 'up') return false;
+    const lower = flight ? flight.lowerPath[0] : passage.stairEntry;
+    const upper = flight ? flight.lowerPath.at(-2) : passage.stairTop;
+    return (
+      isWithinStairFlight(point, lower, upper) && hasHearthfoldStraightStair(map, lower, upper)
+    );
+  });
+  if (!inAuthoredFlight) return false;
+  const stairVolume = (entry) =>
+    entry?.layerId === 'stairs' && !geometry.isCurvedSupport?.(entry.id);
+  let onStairs = stairVolume(volume);
+  if (!onStairs && surface.kind === 'wall' && surface.normal) {
+    const height = surface.point.y * unit;
+    onStairs = [-1, 1].some((direction) => {
+      const x = surface.point.x * unit + direction * surface.normal.x * 0.01;
+      const z = surface.point.z * unit + direction * surface.normal.z * 0.01;
+      if (
+        x < 0 ||
+        z < 0 ||
+        (Number.isFinite(geometry.widthFeet) && x > geometry.widthFeet) ||
+        (Number.isFinite(geometry.depthFeet) && z > geometry.depthFeet)
+      )
+        return false;
+      return geometry
+        .getSolidSpansAt?.(x, z)
+        .some(
+          (span) => stairVolume(span) && height >= span.bottom - 0.01 && height <= span.top + 0.01
+        );
+    });
+  }
+  if (!onStairs) return false;
+  const position = actor.world;
+  if (position && [position.x, position.y, position.z].every(Number.isFinite)) {
+    const support = geometry.findSupport?.(position.x * unit, position.z * unit, {
+      belowFeet: position.y * unit + 1e-6,
+    });
+    if (support?.layerId === 'stairs') return false;
+  }
+  return true;
+}
 
 export class InteractionManager {
   // ── Constructor ─────────────────────────────────────────────
@@ -470,6 +538,24 @@ export class InteractionManager {
           const selectedToken = intent.token;
           const is3D = gm?.is3DModeActive?.();
           if (is3D && (gridX == null || gridY == null)) return;
+          const actor =
+            selectedToken ||
+            (gm.playerInput &&
+              gm.placedTokens?.find((token) => token.id === gm.campaignView?.focusTokenId));
+          if (
+            is3D &&
+            actor &&
+            !actor.flightActive &&
+            isAuthoredStairFlightSurface(gm, safeTarget.wallSurface, actor)
+          ) {
+            logger.log(
+              'Stair selection is limited to the lower landing',
+              LOG_LEVEL.INFO,
+              LOG_CATEGORY.INTERACTION,
+              { tokenId: actor.id, mapId: gm.campaignMapId }
+            );
+            return;
+          }
           if (gm.playerInput && is3D) return gm.playerInput.requestMove(selectedToken, safeTarget);
           const canNavigate =
             selectedToken &&

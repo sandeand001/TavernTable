@@ -16,7 +16,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 // ── Mesh Creation ───────────────────────────────────────────────
 
-function _ensureTokenMesh(tokenEntry, scene) {
+function _ensureTokenMesh(tokenEntry, scene, { recordOrientation = true } = {}) {
   if (!tokenEntry || tokenEntry.__threeMesh) return;
   const gm = this.gameManager;
   if (this.isTokenProjection(tokenEntry) && !this.isTokenProjectionVisible(tokenEntry)) return;
@@ -43,12 +43,12 @@ function _ensureTokenMesh(tokenEntry, scene) {
   const config = TOKEN_3D_MODELS[typeKey] || null;
 
   if (config) {
-    const promise = this._create3DToken(tokenEntry, scene, config);
+    const promise = this._create3DToken(tokenEntry, scene, config, { recordOrientation });
     this._attachPromise(tokenEntry, promise);
     return promise;
   }
 
-  const promise = this._createBillboardToken(tokenEntry, scene);
+  const promise = this._createBillboardToken(tokenEntry, scene, { recordOrientation });
   this._attachPromise(tokenEntry, promise);
   return promise;
 }
@@ -67,7 +67,7 @@ function _attachPromise(tokenEntry, promise) {
   }
 }
 
-async function _createBillboardToken(tokenEntry, scene) {
+async function _createBillboardToken(tokenEntry, scene, { recordOrientation = true } = {}) {
   const three = await this._getThree();
   if (!three) return null;
   try {
@@ -79,7 +79,7 @@ async function _createBillboardToken(tokenEntry, scene) {
     scene.add(mesh);
     tokenEntry.__threeMesh = mesh;
     this._syncTokenSize(tokenEntry);
-    this.updateTokenOrientation(tokenEntry);
+    this.updateTokenOrientation(tokenEntry, { record: recordOrientation });
     this._refreshVisualState(tokenEntry);
     return mesh;
   } catch (error) {
@@ -87,15 +87,29 @@ async function _createBillboardToken(tokenEntry, scene) {
   }
 }
 
-async function _create3DToken(tokenEntry, scene, config) {
+async function _create3DToken(tokenEntry, scene, config, { recordOrientation = true } = {}) {
   let container;
+  const protectedCache = config.protectedKeyId ? this.gameManager?.modelAssetCache : null;
+  const accessVersion = protectedCache?.protectedAccessVersion;
+  const requireProtectedAccess = () => {
+    if (
+      config.protectedKeyId &&
+      (this.gameManager?.modelAssetCache !== protectedCache ||
+        !protectedCache?.hasProtectedAssetKeyProvider?.() ||
+        protectedCache.protectedAccessVersion !== accessVersion)
+    )
+      throw new Error('Protected character model access changed while loading');
+  };
   try {
     const typeKey = (tokenEntry.type || tokenEntry.creature?.type || '').toLowerCase();
     const templateBundle = await this._loadModelTemplate(typeKey, config);
+    requireProtectedAccess();
     if (!templateBundle) throw new Error(`Unable to load character model: ${config.path}`);
     const clone = await this._cloneTemplate(templateBundle.template);
+    requireProtectedAccess();
     if (!clone) throw new Error(`Unable to clone character model: ${config.path}`);
     const three = await this._getThree();
+    requireProtectedAccess();
     if (!three) return null;
 
     container = new three.Group();
@@ -142,6 +156,7 @@ async function _create3DToken(tokenEntry, scene, config) {
       baseYaw: config.baseRotation?.y || 0,
     });
 
+    if (config.motionRootName) container.userData.__ttMotionRootName = config.motionRootName;
     this._registerRootBones(tokenEntry, container);
 
     container.userData.__ttTintMaterials = this._collectTintTargets(container);
@@ -149,10 +164,21 @@ async function _create3DToken(tokenEntry, scene, config) {
     scene.add(container);
     tokenEntry.__threeMesh = container;
     this._syncTokenSize(tokenEntry);
-    this.updateTokenOrientation(tokenEntry);
+    this.updateTokenOrientation(tokenEntry, { record: recordOrientation });
     this._refreshVisualState(tokenEntry);
 
     await this._setupAnimationSet(tokenEntry, container, config, templateBundle);
+    requireProtectedAccess();
+    try {
+      await this.refreshTokenWeapon(tokenEntry);
+    } catch (error) {
+      GameErrors.rendering(error, {
+        component: 'Token3DAdapter',
+        operation: 'refreshTokenWeapon',
+        tokenId: tokenEntry.id,
+      });
+    }
+    requireProtectedAccess();
 
     // Loading can cache skin bounds before animation setup refreshes the bind matrices.
     container.updateMatrixWorld(true);
@@ -240,6 +266,15 @@ async function _getFBXLoaderCtor() {
     })();
   }
   return this._fbxCtorPromise;
+}
+
+async function _getGLTFLoaderCtor() {
+  if (!this._gltfCtorPromise) {
+    this._gltfCtorPromise = import('three/examples/jsm/loaders/GLTFLoader.js').then(
+      (module) => module.GLTFLoader
+    );
+  }
+  return this._gltfCtorPromise;
 }
 
 async function _getSkeletonUtils() {
@@ -604,6 +639,7 @@ export function installMeshFactoryMethods(prototype) {
   prototype._collectTintTargets = _collectTintTargets;
   prototype._getThree = _getThree;
   prototype._getFBXLoaderCtor = _getFBXLoaderCtor;
+  prototype._getGLTFLoaderCtor = _getGLTFLoaderCtor;
   prototype._getSkeletonUtils = _getSkeletonUtils;
   prototype._buildPathVariants = _buildPathVariants;
   prototype.prepareTokenAppearance = prepareTokenAppearance;

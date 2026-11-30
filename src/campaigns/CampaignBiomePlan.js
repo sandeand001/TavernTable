@@ -6,6 +6,7 @@ import { prepareBiomePlacements } from '../scene/terrain/PrepareBiomePlacements.
 import {
   buildConstructionAssets,
   isDungeonWall,
+  isHearthfoldWall,
   isVillageExterior,
   releaseConstructionAssets,
 } from '../scene/terrain/ConstructionAssets.js';
@@ -28,6 +29,7 @@ import {
 } from './CampaignLocations.js';
 import { ConnectionUnavailableError } from './CampaignConnections.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
+import { isHearthfoldBuilding } from '../terrain/generation/HearthfoldCottage.js';
 import { isTerrainCellSupported } from '../terrain/TerrainSupport.js';
 import {
   createLogicalCavernNetwork,
@@ -97,6 +99,12 @@ export function removeMapCreatures(scene, mapIds) {
 export function removePlannedInterior(scene, layout, activeMapId) {
   const areaIds = new Set(layout.areas.map(({ mapId }) => mapId));
   const passageIds = new Set(layout.connections.map(({ passageId }) => passageId));
+  if (
+    (scene.logicalPassages || []).some(
+      (passage) => passage.version === 5 && passageIds.has(passage.id)
+    )
+  )
+    throw new Error('An interior linked to a separate building doorway cannot be replaced yet');
   const locations = new Set(
     scene.maps.filter(({ id }) => areaIds.has(id)).map((map) => mapLocationId(map))
   );
@@ -275,6 +283,8 @@ export async function planCampaignBiomeReplacement(
     if (!source) throw new Error('The active map is no longer available');
     const grid = { ...source.grid, cols, rows };
     delete grid.plannedInterior;
+    delete grid.interiorMask;
+    delete grid.exteriorWalls;
     ownerId = addBlankLocationMap(original, source, locationName.trim(), { grid });
     original.view.cameras ||= [];
     const previous = original.view.cameras.find((camera) => camera.mapId === activeId);
@@ -299,6 +309,8 @@ export async function planCampaignBiomeReplacement(
     removePlannedInterior(original, interior, ownerId);
     owner = original.maps.find((map) => map.id === ownerId);
     delete owner.grid.plannedInterior;
+    delete owner.grid.interiorMask;
+    delete owner.grid.exteriorWalls;
   }
   const isBuildingArea = !!owner.building;
   const isCavernArea = !!owner.cavern?.parentMapId;
@@ -427,7 +439,15 @@ export async function planCampaignBiomeReplacement(
     isTerrainSupported,
   });
   const specs = terrain.geometry.structures || [];
-  if (specs.some((spec) => isVillageExterior(spec) || isDungeonWall(spec))) {
+  if (
+    specs.some(
+      (spec) =>
+        isVillageExterior(spec) ||
+        isDungeonWall(spec) ||
+        isHearthfoldWall(spec) ||
+        isHearthfoldBuilding(spec)
+    )
+  ) {
     const construction = await buildConstructionAssets({
       specs,
       three: gm.threeSceneManager?.three,

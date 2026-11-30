@@ -161,6 +161,29 @@ export default class PlayerInputController {
     return this.commands.send('movement.settings', token.id, settings);
   }
 
+  async requestPhysicalDrop(token) {
+    if (!this.gameManager.placedTokens.includes(token))
+      throw new Error('Choose the active assigned character before dropping');
+    const availability = this.commands.availability('flight.drop', token.id);
+    if (!availability.allowed)
+      throw Object.assign(new Error(availability.reason || availability.code), {
+        code: availability.code,
+      });
+    if (!window.confirm('Drop and let the host resolve the actual fall, damage and landing?'))
+      return { cancelled: true };
+    const character = this.gameManager.characterServices.library.get(token.characterSheetId);
+    const canSlowFall =
+      character.classId === 'monk' &&
+      character.level >= 4 &&
+      this.ownedToken(token).economy.reactions > 0;
+    const useSlowFall =
+      canSlowFall && window.confirm('Use your available Slow Fall reaction for this fall?');
+    return this.commands.send('flight.drop', token.id, {
+      useSlowFall,
+      diceColor: readPlayerDiceColor(),
+    });
+  }
+
   async applyRadial(token, actionId) {
     const action = getTokenCommand(actionId);
     if (!action || action.disabled || action.subActions?.length || actionId === 'character-sheet')
@@ -174,18 +197,7 @@ export default class PlayerInputController {
         ),
         { code: available.code }
       );
-    if (kind === 'flight.drop') {
-      if (!window.confirm('Drop and let the host resolve the actual fall, damage and landing?'))
-        return { cancelled: true };
-      const character = this.gameManager.characterServices.library.get(token.characterSheetId);
-      const canSlowFall =
-        character.classId === 'monk' &&
-        character.level >= 4 &&
-        this.ownedToken(token).economy.reactions > 0;
-      const useSlowFall =
-        canSlowFall && window.confirm('Use your available Slow Fall reaction for this fall?');
-      return this.commands.send(kind, token.id, { useSlowFall, diceColor: readPlayerDiceColor() });
-    }
+    if (kind === 'flight.drop') return this.requestPhysicalDrop(token);
     let animationKey;
     if (kind === 'emote' && action.choices) {
       const choices = action.choices.filter((key) =>

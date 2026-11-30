@@ -137,6 +137,7 @@ export function addCavernArea(
   parent.terrain.heights = sculptCavernPassage(parent.terrain.heights, side, {
     seed: parent.terrain.cavern.seed,
     recipeVersion: parent.terrain.cavern.version,
+    entranceWidth: parent.terrain.cavern.entranceWidth ?? 3,
   });
   parent.terrain.cavern.exits = [...new Set([...parent.terrain.cavern.exits, side])];
   scene.maps.push(area);

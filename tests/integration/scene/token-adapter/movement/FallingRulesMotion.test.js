@@ -1,4 +1,4 @@
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
+import * as three from 'three';
 import { CharacterLibrary } from '../../../../../src/entities/characters/CharacterLibrary.js';
 import {
   linkTokenCharacter,
@@ -14,6 +14,7 @@ import {
   humanoidBodyHeading,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -85,7 +86,7 @@ async function finish(f, observe = () => {}) {
   for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
 }
 
-test.each(CHARACTER_DEFINITIONS.map(({ id }) => id))(
+test.each(testedHumanoidTypes)(
   '%s: a real ledge fall commits HP at impact, stops the route, holds Prone and gets up for half movement',
   async (type) => {
     const f = await setup(type);
@@ -119,7 +120,20 @@ test.each(CHARACTER_DEFINITIONS.map(({ id }) => id))(
     expect(f.token.facingAngle).toBeCloseTo(0);
     const proneBounds = humanoidBounds(f);
     expect(proneBounds.min.y).toBeCloseTo(0, 2);
-    expect(proneBounds.max.y).toBeLessThan(idleHeight * 0.65);
+    if (type === 'quaternius-puglin') {
+      const skeleton = f.skins[0].skeleton;
+      const head = skeleton.getBoneByName('mixamorigHead').getWorldPosition(new three.Vector3());
+      const feet = skeleton
+        .getBoneByName('mixamorigLeftToeBase')
+        .getWorldPosition(new three.Vector3())
+        .add(skeleton.getBoneByName('mixamorigRightToeBase').getWorldPosition(new three.Vector3()))
+        .multiplyScalar(0.5);
+      const body = head.sub(feet);
+      expect(Math.abs(body.y)).toBeLessThan(body.length() * 0.5);
+      expect(proneBounds.max.y).toBeLessThan(idleHeight);
+    } else {
+      expect(proneBounds.max.y).toBeLessThan(idleHeight * 0.65);
+    }
     for (let frame = 0; frame < 90; frame++) stepHumanoid(f, 1 / 30);
     expect(f.data.current).toBe('prone');
     expect(f.services.combat.status(f.token)).toMatchObject({

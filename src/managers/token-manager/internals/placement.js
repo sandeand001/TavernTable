@@ -7,7 +7,7 @@ import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../../../utils/err
 
 // ── Token Placement ────────────────────────────────────────────
 
-export function placeNewToken(c, gridX, gridY) {
+export function placeNewToken(c, gridX, gridY, _gridContainer, placement = null) {
   try {
     const hasBlockingPlaceable = (gx, gy) => {
       try {
@@ -33,7 +33,7 @@ export function placeNewToken(c, gridX, gridY) {
           { gridX, gridY },
           LOG_CATEGORY.USER
         );
-        return; // do not place when occupied
+        return false; // do not place when occupied
       }
 
       // Also prevent placing tokens on tiles that contain blocking placeables (trees/plants or structures)
@@ -47,7 +47,7 @@ export function placeNewToken(c, gridX, gridY) {
             { gridX, gridY },
             LOG_CATEGORY.USER
           );
-          return; // disallow overlapping trees/structures
+          return false; // disallow overlapping trees/structures
         }
       }
     } catch (_) {
@@ -56,7 +56,7 @@ export function placeNewToken(c, gridX, gridY) {
 
     const creature = c.createCreatureByType(c.selectedTokenType);
     if (!creature) {
-      return;
+      return false;
     }
 
     const iso = CoordinateUtils.gridToIsometric(
@@ -80,12 +80,14 @@ export function placeNewToken(c, gridX, gridY) {
       // 2D sprite attachment removed; Token3DAdapter handles 3D mesh placement.
     }
 
-    c.addTokenToCollection(creature, gridX, gridY);
+    c.addTokenToCollection(creature, gridX, gridY, null, null, null, placement);
+    return true;
   } catch (error) {
     const errorHandler = new ErrorHandler();
     errorHandler.handle(error, ERROR_SEVERITY.ERROR, ERROR_CATEGORY.TOKEN, {
       stage: 'placeNewToken',
       coordinates: { gridX, gridY },
     });
+    return false;
   }
 }

@@ -11,6 +11,7 @@ import { installManualActionMotionMethods } from './token-adapter/ManualActionMo
 import { installTraversalMotionMethods } from './token-adapter/movement/TraversalMotion.js';
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
+import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
 
 import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
@@ -174,7 +175,16 @@ export class Token3DAdapter {
           }
 
           try {
-            for (const token of gmRef.placedTokens || []) this._syncTokenSize(token);
+            for (const token of gmRef.placedTokens || []) {
+              this._syncTokenSize(token);
+              const data = this._tokenAnimationData.get(token);
+              if (
+                token.surfaceHold?.pointFeet &&
+                data &&
+                data.gripSceneryRevision !== (gmRef.placeableMeshPool?._revision ?? 0)
+              )
+                this.syncSurfaceGripVisual(token);
+            }
             void this.requestMapProjectionSync().catch((error) => {
               GameErrors.rendering(error, {
                 component: 'MapProjections',
@@ -239,7 +249,7 @@ export class Token3DAdapter {
     if (!scene) return;
     if (gm.campaignWorld && tokenEntry.mapId !== gm.campaignMapId) return;
     if (!checkpoint) this.recordStablePlacement(tokenEntry);
-    return this._ensureTokenMesh(tokenEntry, scene);
+    return this._ensureTokenMesh(tokenEntry, scene, { recordOrientation: !checkpoint });
   }
 
   async updatePresentationToken(token, { world, facingAngle, poseKind, prone, hold = null }) {
@@ -693,6 +703,7 @@ export class Token3DAdapter {
 
   releaseTokenVisual(tokenEntry) {
     if (!tokenEntry) return;
+    this.releaseTokenWeapon(tokenEntry);
     this._discardTacticalToken(tokenEntry);
     if (!tokenEntry.__threeMesh) {
       delete tokenEntry.__threeMeshPromise;
@@ -863,6 +874,7 @@ installManualActionMotionMethods(Token3DAdapter.prototype);
 installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);
+installWeaponVisualMethods(Token3DAdapter.prototype);
 installPathingLoggerMethods(Token3DAdapter.prototype);
 installClimbMethods(Token3DAdapter.prototype);
 installWallMovementMethods(Token3DAdapter.prototype);

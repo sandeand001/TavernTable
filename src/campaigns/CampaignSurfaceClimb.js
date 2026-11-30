@@ -3,7 +3,10 @@ import {
   localWorldToCampaign,
   mapFeetToCampaign,
 } from './CampaignCoordinates.js';
-import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
+import {
+  ConnectionUnavailableError,
+  windowCreatureDimensions,
+} from './CampaignConnectionGeometry.js';
 import { openingFrame } from './CampaignOpeningClimb.js';
 import {
   boundsIntersectSolid,
@@ -12,10 +15,9 @@ import {
 } from '../terrain/ConvexGeometry.js';
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { isFloorSurface } from '../terrain/SurfaceNavigation.js';
+import { mapLocationId } from './CampaignLocations.js';
 
 const EPSILON = 1e-5;
-const BODY_FEET = 5;
-const OFFSET_FEET = 0.5;
 const axes = ['x', 'y', 'z'];
 const length = (a, b) => Math.max(...axes.map((axis) => Math.abs(a[axis] - b[axis])));
 const unavailable = (message, code = 'unavailable') => {
@@ -46,8 +48,8 @@ export function validGripReference(grip) {
     grip &&
     typeof grip.mapId === 'string' &&
     Number.isFinite(grip.offsetFeet) &&
-    grip.offsetFeet >= OFFSET_FEET &&
-    grip.offsetFeet <= 2 &&
+    grip.offsetFeet >= 0.125 &&
+    grip.offsetFeet <= 2 * Math.SQRT2 &&
     axes.every(
       (axis) => Number.isFinite(grip.pointFeet?.[axis]) && Number.isFinite(grip.normal?.[axis])
     ) &&
@@ -56,7 +58,7 @@ export function validGripReference(grip) {
   );
 }
 
-function frame(maps, grip) {
+function frame(maps, grip, creatureSize) {
   const owner = maps.find((map) => map.id === grip.mapId);
   if (!owner || !validGripReference(grip)) return null;
   const contact = mapFeetToCampaign(owner, grip.pointFeet);
@@ -75,18 +77,25 @@ function frame(maps, grip) {
     contact,
     normal,
     offsetFeet: grip.offsetFeet,
+    creatureSize,
   };
 }
 
 export function isSurfaceGripValid(maps, creature, geometryForMap) {
+  const dimensions = windowCreatureDimensions(creature.creatureSize);
+  const radius = dimensions.width / 2;
   const grip = creature.pose?.grip;
-  const attachment = frame(maps, grip);
   const map = maps.find((entry) => entry.id === creature.mapId);
-  if (!attachment || !map) return false;
+  if (!map) return false;
+  const locationId = mapLocationId(map);
+  const localMaps = maps.filter((entry) => mapLocationId(entry) === locationId);
+  const attachment = frame(localMaps, grip, creature.creatureSize);
+  if (!attachment) return false;
   const { owner, contact, normal } = attachment;
   const feet = localWorldToCampaign(map, creature.pose.world);
   if (
-    Math.abs(feet.y + BODY_FEET - contact.y) > EPSILON ||
+    grip.offsetFeet < radius - EPSILON ||
+    Math.abs(feet.y + dimensions.height - contact.y) > EPSILON ||
     Math.abs(feet.x - contact.x - normal.x * grip.offsetFeet) > EPSILON ||
     Math.abs(feet.z - contact.z - normal.z * grip.offsetFeet) > EPSILON
   )
@@ -108,18 +117,18 @@ export function isSurfaceGripValid(maps, creature, geometryForMap) {
       .some((span) => span.bottom <= point.y && span.top >= point.y)
   )
     return false;
-  for (const candidate of maps) {
+  for (const candidate of localMaps) {
     const physical = geometryForMap(candidate.id);
     if (!physical) continue;
     const a = campaignToMapFeet(candidate, {
-      x: feet.x - OFFSET_FEET + EPSILON,
+      x: feet.x - radius + EPSILON,
       y: feet.y + EPSILON,
-      z: feet.z - OFFSET_FEET + EPSILON,
+      z: feet.z - radius + EPSILON,
     });
     const b = campaignToMapFeet(candidate, {
-      x: feet.x + OFFSET_FEET - EPSILON,
-      y: feet.y + BODY_FEET - EPSILON,
-      z: feet.z + OFFSET_FEET - EPSILON,
+      x: feet.x + radius - EPSILON,
+      y: feet.y + dimensions.height - EPSILON,
+      z: feet.z + radius - EPSILON,
     });
     const bounds = {
       min: { x: Math.max(0, Math.min(a.x, b.x)), y: a.y, z: Math.max(0, Math.min(a.z, b.z)) },
@@ -140,7 +149,10 @@ export function isSurfaceGripValid(maps, creature, geometryForMap) {
 }
 
 export function openingSurfaceGrip(world, mapId, position, openingId, options = {}) {
-  const connection = world.getConnections().find((entry) => entry.id === openingId);
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const connection =
+    world.getConnections().find((entry) => entry.id === openingId) ||
+    world.getOpeningConnection?.(mapId, openingId, options);
   if (!connection) throw new Error('The held opening no longer exists');
   const opening = openingFrame(world, connection, options);
   const feet = world.toCampaignPosition(mapId, position);
@@ -156,12 +168,21 @@ export function openingSurfaceGrip(world, mapId, position, openingId, options = 
       .map((end) => end.mapId),
   ];
   for (const ownerId of new Set(owners))
-    for (let offsetFeet = OFFSET_FEET; offsetFeet <= 2; offsetFeet += 0.25) {
-      const grip = gripAt(world, mapId, feet, { owner: world.getMap(ownerId), normal, offsetFeet });
+    for (let offsetFeet = dimensions.width / 2; offsetFeet <= 2 * Math.SQRT2; offsetFeet += 0.25) {
+      const grip = gripAt(world, mapId, feet, {
+        owner: world.getMap(ownerId),
+        normal,
+        offsetFeet,
+        creatureSize: options.creatureSize,
+      });
       if (
         isSurfaceGripValid(
           mapsOf(world, mapId),
-          { mapId, pose: { kind: 'grip', world: position, grip } },
+          {
+            mapId,
+            creatureSize: options.creatureSize,
+            pose: { kind: 'grip', world: position, grip },
+          },
           (id) => geometryFor(world, options, id)
         )
       )
@@ -172,10 +193,11 @@ export function openingSurfaceGrip(world, mapId, position, openingId, options = 
 
 export function gripAt(world, mapId, feet, attachment) {
   const owner = attachment.owner;
-  const offsetFeet = attachment.offsetFeet ?? OFFSET_FEET;
+  const dimensions = windowCreatureDimensions(attachment.creatureSize);
+  const offsetFeet = attachment.offsetFeet ?? dimensions.width / 2;
   const contact = {
     x: feet.x - attachment.normal.x * offsetFeet,
-    y: feet.y + BODY_FEET,
+    y: feet.y + dimensions.height,
     z: feet.z - attachment.normal.z * offsetFeet,
   };
   const local = campaignToMapFeet(owner, contact);
@@ -209,6 +231,7 @@ function validAt(world, mapId, feet, attachment, options) {
     mapsOf(world, mapId),
     {
       mapId,
+      creatureSize: options.creatureSize,
       pose: poseAt(world, mapId, feet, attachment),
     },
     (id) => geometryFor(world, options, id)
@@ -216,6 +239,7 @@ function validAt(world, mapId, feet, attachment, options) {
 }
 
 function columnIntervals(world, attachment, feet, options) {
+  const { height } = windowCreatureDimensions(options.creatureSize);
   const local = campaignToMapFeet(attachment.owner, {
     ...feet,
     x: feet.x - attachment.normal.x * (attachment.offsetFeet + EPSILON),
@@ -223,12 +247,14 @@ function columnIntervals(world, attachment, feet, options) {
   });
   const geometry = geometryFor(world, options, attachment.owner.id);
   return geometry.getSolidSpansAt(local.x, local.z).map((span) => ({
-    low: span.bottom + attachment.owner.originFeet.y - BODY_FEET + EPSILON * 2,
-    high: span.top + attachment.owner.originFeet.y - BODY_FEET,
+    low: span.bottom + attachment.owner.originFeet.y - height + EPSILON * 2,
+    high: span.top + attachment.owner.originFeet.y - height,
   }));
 }
 
 export function wallClimbStarts(world, mapId, startWorld, surface, options = {}) {
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const radius = dimensions.width / 2;
   const viewed = options.mapId || mapId;
   const owner = world.getMap(surface.mapId || viewed);
   const hit = world.toCampaignPosition(viewed, surface.point);
@@ -243,14 +269,14 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
     z: normalPoint.z - hit.z,
   });
   const tangent = tangentOf(normal);
-  const bodyOffset = OFFSET_FEET * (Math.abs(normal.x) + Math.abs(normal.z));
+  const bodyOffset = radius * (Math.abs(normal.x) + Math.abs(normal.z));
   const offsetFeet = surface.gripOffsetFeet ?? bodyOffset;
-  if (!Number.isFinite(offsetFeet) || offsetFeet < OFFSET_FEET || offsetFeet > 2)
+  if (!Number.isFinite(offsetFeet) || offsetFeet < radius || offsetFeet > 2 * Math.SQRT2)
     throw new Error('The requested wall grip has an invalid reach');
-  const attachment = { owner, normal, offsetFeet };
+  const attachment = { owner, normal, offsetFeet, creatureSize: options.creatureSize };
   const target = {
     x: hit.x + normal.x * offsetFeet,
-    y: hit.y - BODY_FEET,
+    y: hit.y - dimensions.height,
     z: hit.z + normal.z * offsetFeet,
   };
   const intervals = columnIntervals(world, attachment, target, options);
@@ -270,7 +296,7 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
       const local = campaignToMapFeet(owner, target);
       local[axis] = value;
       const campaign = mapFeetToCampaign(owner, local);
-      for (const offset of [-0.5, 0.5]) candidates.push(dot(campaign, tangent) + offset);
+      for (const offset of [-radius, radius]) candidates.push(dot(campaign, tangent) + offset);
     }
   const starts = [];
   for (const lateral of new Set(candidates)) {
@@ -292,7 +318,7 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
       grip: gripAt(world, mapId, position, attachment),
       destination: {
         ...surface,
-        point: world.toMapPosition(viewed, { ...target, y: target.y + BODY_FEET }),
+        point: world.toMapPosition(viewed, { ...target, y: target.y + dimensions.height }),
       },
       distance: length(start, position) + length(position, target) * 2,
     });
@@ -301,6 +327,7 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
 }
 
 export function platformClimbWalls(world, mapId, surface, options = {}) {
+  const { height } = windowCreatureDimensions(options.creatureSize);
   const viewed = options.mapId || mapId;
   const target = world.toCampaignPosition(viewed, surface.point);
   const candidates = [];
@@ -309,7 +336,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
     for (const volume of geometryFor(world, options, owner.id).save().volumes) {
       if (
         volume.operation !== 'add' ||
-        volume.bounds.min.y > localTarget.y - BODY_FEET + EPSILON ||
+        volume.bounds.min.y > localTarget.y - height + EPSILON ||
         volume.bounds.max.y < localTarget.y - EPSILON
       )
         continue;
@@ -322,10 +349,10 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
           const low = Math.min(...face.vertices.map((p) => dot(p, tangent))) + EPSILON;
           const high = Math.max(...face.vertices.map((p) => dot(p, tangent))) - EPSILON;
           const along = Math.max(low, Math.min(high, dot(localTarget, tangent)));
-          for (const lift of [-BODY_FEET, 0, BODY_FEET]) {
+          for (const lift of [-height, 0, height]) {
             const contact = {
               x: normal.x * face.plane.distance + tangent.x * along,
-              y: localTarget.y + lift + BODY_FEET,
+              y: localTarget.y + lift + height,
               z: normal.z * face.plane.distance + tangent.z * along,
             };
             const physical = mapFeetToCampaign(owner, contact);
@@ -356,15 +383,15 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
           const wide = thin === 'x' ? 'z' : 'x';
           const contact = {
             ...localTarget,
-            y: localTarget.y - BODY_FEET,
+            y: localTarget.y - height,
             [thin]: sign < 0 ? volume.bounds.min[thin] : volume.bounds.max[thin],
             [wide]: Math.max(
               volume.bounds.min[wide] + EPSILON,
               Math.min(volume.bounds.max[wide] - EPSILON, localTarget[wide])
             ),
           };
-          for (const lift of [-BODY_FEET, 0, BODY_FEET]) {
-            contact.y = localTarget.y + lift + BODY_FEET;
+          for (const lift of [-height, 0, height]) {
+            contact.y = localTarget.y + lift + height;
             const physical = mapFeetToCampaign(owner, contact);
             const outward = mapFeetToCampaign(owner, { ...contact, [thin]: contact[thin] + sign });
             const point = world.toMapPosition(viewed, physical);
@@ -389,21 +416,22 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
 }
 
 function assertBodyRoute(world, start, end, options, obstacles) {
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const radius = dimensions.width / 2;
   const body = {
     min: {
-      x: Math.min(start.x, end.x) - OFFSET_FEET + EPSILON,
+      x: Math.min(start.x, end.x) - radius + EPSILON,
       y: Math.min(start.y, end.y) + EPSILON,
-      z: Math.min(start.z, end.z) - OFFSET_FEET + EPSILON,
+      z: Math.min(start.z, end.z) - radius + EPSILON,
     },
     max: {
-      x: Math.max(start.x, end.x) + OFFSET_FEET - EPSILON,
-      y: Math.max(start.y, end.y) + BODY_FEET - EPSILON,
-      z: Math.max(start.z, end.z) + OFFSET_FEET - EPSILON,
+      x: Math.max(start.x, end.x) + radius - EPSILON,
+      y: Math.max(start.y, end.y) + dimensions.height - EPSILON,
+      z: Math.max(start.z, end.z) + radius - EPSILON,
     },
   };
   const diagonal = Math.abs(end.x - start.x) > EPSILON && Math.abs(end.z - start.z) > EPSILON;
-  const swept =
-    diagonal && sweptBodyCell(start, end, OFFSET_FEET - EPSILON, body.min.y, body.max.y);
+  const swept = diagonal && sweptBodyCell(start, end, radius - EPSILON, body.min.y, body.max.y);
   if (
     obstacles.some((bounds) =>
       swept ? cellIntersectsSolid(swept, bounds) : boundsIntersectSolid(body, bounds, EPSILON)
@@ -413,12 +441,14 @@ function assertBodyRoute(world, start, end, options, obstacles) {
   for (const actor of options.occupants || []) {
     if (!world.sharesLocation(actor.mapId, options.mapId)) continue;
     const position = world.toCampaignPosition(actor.mapId, actor.world);
+    const other = windowCreatureDimensions(actor.creatureSize);
+    const otherRadius = (other.height / 5) * 2;
     if (
-      position.x + 2 > body.min.x &&
-      position.x - 2 < body.max.x &&
-      position.z + 2 > body.min.z &&
-      position.z - 2 < body.max.z &&
-      position.y + BODY_FEET > body.min.y &&
+      position.x + otherRadius > body.min.x &&
+      position.x - otherRadius < body.max.x &&
+      position.z + otherRadius > body.min.z &&
+      position.z - otherRadius < body.max.z &&
+      position.y + other.height > body.min.y &&
       position.y < body.max.y
     )
       unavailable('Another creature blocks the climbing route');
@@ -515,12 +545,13 @@ function attachedRoute(world, mapId, start, end, attachment, options) {
 }
 
 function raisedPlatformRoute(world, mapId, start, end, attachment, options, obstacles) {
+  const { height: bodyHeight } = windowCreatureDimensions(options.creatureSize);
   const floor = world.findSupportBelow({ ...end, y: end.y + EPSILON }, options);
   if (!floor || floor.mapId !== mapId || Math.abs(floor.positionFeet.y - end.y) > EPSILON)
     unavailable('This platform has no supported landing beside the climbing wall');
   const minimum = Math.max(start.y, end.y);
   const heights = [...new Set([minimum, ...obstacles.map((bounds) => bounds.max.y)])]
-    .filter((height) => height >= minimum - EPSILON && height <= end.y + BODY_FEET + EPSILON)
+    .filter((height) => height >= minimum - EPSILON && height <= end.y + bodyHeight + EPSILON)
     .sort((a, b) => a - b);
   for (const height of heights) {
     const raised = { ...end, y: height };
@@ -543,6 +574,7 @@ function raisedPlatformRoute(world, mapId, start, end, attachment, options, obst
 
 export function planSurfaceClimb(world, mapId, startWorld, grip, destination, options = {}) {
   options = { mapId, ...options };
+  const { height: bodyHeight } = windowCreatureDimensions(options.creatureSize);
   if (!world.sharesLocation(mapId, options.mapId))
     throw new Error('Climbing cannot cross independent locations');
   if (
@@ -556,7 +588,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     throw new Error('Climbing requires a finite floor or wall intersection');
   if (!validGripReference(grip))
     throw new Error('Physical climbing requires a valid wall attachment');
-  const attachment = frame(mapsOf(world, mapId), grip);
+  const attachment = frame(mapsOf(world, mapId), grip, options.creatureSize);
   if (!attachment) throw new Error('The climbing wall no longer exists');
   const start = world.toCampaignPosition(mapId, startWorld);
   if (!validAt(world, mapId, start, attachment, options))
@@ -565,7 +597,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
   const supported = isFloorSurface(destination);
   if (!supported && Math.abs(destination.normal.y) >= 0.45)
     unavailable('Choose a wall handhold or a supported floor, not a ceiling');
-  if (!supported) target.y -= BODY_FEET;
+  if (!supported) target.y -= bodyHeight;
   if (
     !supported &&
     Math.abs(dot(target, attachment.normal) - dot(attachment.contact, attachment.normal)) >
@@ -608,7 +640,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
         });
       else route.push({ point: { ...previous, y: target.y }, kind: 'ground', support });
     } else if (supported) {
-      const lip = { ...end, y: target.y - BODY_FEET };
+      const lip = { ...end, y: target.y - bodyHeight };
       if (!validAt(world, mapId, lip, attachment, options))
         unavailable(
           'This platform needs a reachable solid climbing face, not an unsupported overhang'
