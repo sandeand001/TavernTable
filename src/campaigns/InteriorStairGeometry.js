@@ -242,7 +242,7 @@ function hearthfoldStraightTemplate(rise) {
   };
 }
 
-function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = false) {
+function findInteriorStairLayouts(plan, connection) {
   if (
     !['stairs', 'spiral-stairs', 'ramp'].includes(connection?.kind) ||
     connection.ends?.length !== 2
@@ -259,8 +259,6 @@ function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = fals
   const lower = upper === a ? b : a;
   const lowerArea = areas.get(lower.areaId);
   const upperArea = areas.get(upper.areaId);
-  if (onlyAreaId && onlyAreaId !== lower.areaId && onlyAreaId !== upper.areaId)
-    throw new Error('The stairway endpoint must belong to the requested area');
   const rise = floors.get(upperArea.floorId) - floors.get(lowerArea.floorId);
   if (!Number.isFinite(rise) || rise < 5 || rise > 100)
     throw new Error('Stairs and ramps require a floor rise from 5 to 100 feet');
@@ -291,7 +289,6 @@ function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = fals
   const dz = top.z - template.exit.z;
   const baseDirection = Math.abs(dx) >= Math.abs(dz) ? (dx > 0 ? 0 : 2) : dz > 0 ? 1 : 3;
   const directions = ['east', 'south', 'west', 'north'];
-  const allowedTurns = [];
   const layouts = [];
   for (let turns = 0; turns < 4; turns++) {
     if (
@@ -346,20 +343,14 @@ function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = fals
           insideShape(area, x, z)
       );
     if (
-      ((!onlyAreaId || onlyAreaId === lower.areaId) &&
-        (steps.some((step) => !inside(lowerArea, step.bounds)) ||
-          !insidePath(lowerArea, lowerPath) ||
-          steps.some((step) => lowerReserved.some((bounds) => overlaps(step.bounds, bounds))))) ||
-      ((!onlyAreaId || onlyAreaId === upper.areaId) &&
-        (!inside(upperArea, upperOpening) ||
-          !insidePath(upperArea, upperPath) ||
-          upperReserved.some((bounds) => overlaps(upperOpening, bounds))))
+      steps.some((step) => !inside(lowerArea, step.bounds)) ||
+      !insidePath(lowerArea, lowerPath) ||
+      steps.some((step) => lowerReserved.some((bounds) => overlaps(step.bounds, bounds))) ||
+      !inside(upperArea, upperOpening) ||
+      !insidePath(upperArea, upperPath) ||
+      upperReserved.some((bounds) => overlaps(upperOpening, bounds))
     )
       continue;
-    if (onlyAreaId) {
-      allowedTurns.push(turns);
-      continue;
-    }
     const layout = {
       lowerAreaId: lower.areaId,
       upperAreaId: upper.areaId,
@@ -371,21 +362,16 @@ function findInteriorStairLayout(plan, connection, onlyAreaId = null, all = fals
       lowerPath,
       upperPath,
     };
-    if (!all) return layout;
     layouts.push(layout);
   }
-  return onlyAreaId ? allowedTurns : all ? layouts : null;
-}
-
-export function interiorStairEndpointTurns(plan, connection, areaId) {
-  return findInteriorStairLayout(plan, connection, areaId);
+  return layouts;
 }
 
 function stairLayouts(plan) {
   const choices = [];
   for (const connection of plan.connections) {
     if (!['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind)) continue;
-    const layouts = findInteriorStairLayout(plan, connection, null, true);
+    const layouts = findInteriorStairLayouts(plan, connection);
     if (!layouts.length)
       return {
         issue:
