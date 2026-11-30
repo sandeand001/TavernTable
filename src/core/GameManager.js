@@ -30,11 +30,7 @@ import { SpatialCoordinator } from '../scene/picking/SpatialCoordinator.js';
 import { TerrainEngine } from '../terrain/TerrainEngine.js';
 import ModelAssetCache from './ModelAssetCache.js';
 
-import {
-  enableHybridRender as enableHybridRenderImpl,
-  isTestEnvironment as isTestEnvironmentImpl,
-  ensureTestThreeSceneFallback as ensureTestThreeSceneFallbackImpl,
-} from './game-manager/internals/init.js';
+import { enableHybridRender as enableHybridRenderImpl } from './game-manager/internals/init.js';
 import {
   ensureInstancing as ensureInstancingImpl,
   enableInstancedPlaceables as enableInstancedPlaceablesImpl,
@@ -67,12 +63,6 @@ import {
 } from '../utils/error/ErrorHandler.js';
 import { Sanitizers } from '../utils/Validation.js';
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
-
-// Import existing managers
-// Managers are created dynamically within StateCoordinator to avoid circular dependencies
-// import { TokenManager } from '../managers/TokenManager.js';
-// import { InteractionManager } from '../managers/InteractionManager.js';
-// import { GridRenderer } from '../managers/GridRenderer.js';
 
 /**
  * TavernTable Game Manager
@@ -695,14 +685,6 @@ class GameManager {
 
   _playIdleEmote(tokenEntry) {
     return _playIdleEmoteImpl(this, tokenEntry);
-  }
-
-  _isTestEnvironment() {
-    return isTestEnvironmentImpl(this);
-  }
-
-  _ensureTestThreeSceneFallbackReady() {
-    return ensureTestThreeSceneFallbackImpl(this);
   }
 
   // ── Cleanup ────────────────────────────────────────────────

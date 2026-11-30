@@ -53,10 +53,6 @@ import {
   resolvePointerTarget as _resolveTarget,
   tryCaptureRadialTrigger as _captureRadial,
   dispatchRadialMenuRequest as _dispatchRadial,
-  pick3DTarget as _pick3D,
-  pickSpriteTarget as _pickSprite,
-  pickTokenBySprite as _pickBySprite,
-  get3DTokenScreenPosition as _get3DScreenPos,
 } from './interaction-manager/internals/target-resolution.js';
 
 function isAuthoredStairFlightSurface(gm, surface, actor) {
@@ -818,22 +814,6 @@ export class InteractionManager {
 
   _dispatchRadialMenuRequest(context) {
     return _dispatchRadial(this, context);
-  }
-
-  _pick3DTarget(event) {
-    return _pick3D(this, event);
-  }
-
-  _pickSpriteTarget(event) {
-    return _pickSprite(this, event);
-  }
-
-  _pickTokenBySprite(event) {
-    return _pickBySprite(this, event);
-  }
-
-  _get3DTokenScreenPosition(tokenEntry) {
-    return _get3DScreenPos(this, tokenEntry);
   }
 
   // ── Token Selection ─────────────────────────────────────────────

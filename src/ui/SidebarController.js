@@ -861,18 +861,6 @@ class SidebarController {
     }
   }
 
-  _refreshTerrainOverlayIfActive() {
-    try {
-      const gm = window.gameManager;
-      if (gm?.terrainEngine && !gm.terrainEngine.isActive) {
-        const enabled = !!window.richShadingSettings?.enabled;
-        gm.terrainEngine.setRichShadingEnabled(enabled);
-      }
-    } catch (e) {
-      /* ignore */
-    }
-  }
-
   buildBiomeMenuSafely() {
     if (this._biomesBuilt) return;
     const lifecycle = this._lifecycle;
