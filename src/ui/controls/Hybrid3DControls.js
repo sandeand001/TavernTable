@@ -1,4 +1,4 @@
-// Hybrid3DControls.js - Adds streamlined experimental 3D controls into the Settings panel.
+// Hybrid3DControls.js - Camera and grid controls for the Settings panel.
 
 import { logger, LOG_CATEGORY, LOG_LEVEL } from '../../utils/logger/Logger.js';
 
@@ -146,10 +146,14 @@ function attach3DControls() {
   const viewToggle = el('topdown-view-toggle');
   if (viewToggle) {
     viewToggle.setAttribute('data-viewmode-toggle', 'true');
-    const gm = window.gameManager;
-    const getCurrentMode = () => (gm?.getViewMode ? gm.getViewMode() : 'isometric');
+    const toggleLabel = viewToggle.closest('.toggle-switch')?.querySelector('.toggle-label');
+    const getCurrentMode = () => {
+      const gm = window.gameManager;
+      return gm?.getViewMode ? gm.getViewMode() : 'isometric';
+    };
 
     const setViewMode = (mode) => {
+      const gm = window.gameManager;
       if (!gm) return;
       const current = getCurrentMode();
       if (current === mode) return;
@@ -161,7 +165,15 @@ function attach3DControls() {
     };
 
     const syncToggle = (mode) => {
-      viewToggle.checked = mode === 'topdown';
+      const topDown = mode === 'topdown';
+      viewToggle.checked = topDown;
+      viewToggle.setAttribute('aria-checked', String(topDown));
+      viewToggle.setAttribute(
+        'aria-label',
+        topDown ? 'Disable top-down view' : 'Enable top-down view'
+      );
+      if (toggleLabel)
+        toggleLabel.textContent = topDown ? 'Top-Down View Enabled' : 'Top-Down View';
     };
 
     syncToggle(getCurrentMode());
@@ -184,8 +196,9 @@ function attach3DControls() {
 
     window.addEventListener('viewmode:changed', (event) => {
       const detail = event?.detail;
-      if (!detail || detail.error) return;
+      if (!detail) return;
       syncToggle(detail.mode);
+      if (detail.error) return;
       if (detail.mode !== detail.previous) {
         applyTopDownLock(detail.mode === 'topdown');
         const message =
