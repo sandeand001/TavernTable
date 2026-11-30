@@ -820,6 +820,7 @@ test('public floor materials consume the exact floorContext wire without a priva
   const floorAppearance = { floorColor: 0x756957, floorMaterial: 'stone' };
   const publicWorld = {
     getMap: () => ({
+      grid: { cols: 6, rows: 4, tileWorldSize: 1 },
       floorContext: {
         ownerMapId: 'public-owner',
         structureId: 'public-keep',
@@ -848,6 +849,7 @@ test('public floor materials consume the exact floorContext wire without a priva
 test('public floor readers reject a private building alias instead of accepting two wire formats', () => {
   const publicWorld = {
     getMap: () => ({
+      grid: { cols: 6, rows: 4, tileWorldSize: 1 },
       building: { ownerMapId: 'private-owner', structureId: 'private-keep', floor: 0 },
     }),
     getBuildingFloorRenderContext: () => ({
