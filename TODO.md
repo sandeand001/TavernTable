@@ -2946,20 +2946,33 @@ tracked below; this is not a claim of production readiness.
       menus, movement, portals, privacy, terrain editing, water and persistence
       remain covered. Shared player startup waits for the finished application,
       and the existing all-biome scenery matrix is split by family without
-      dropping its current variants. Current versioned loaders, protocol
+      dropping its current variants. Heavy Underground variants are independently
+      scheduled rather than sharing a six-minute multi-generation deadline.
+      The existing CI-only half-pixel-ratio profile now applies consistently to
+      host and player contexts, preserving the CSS viewport and all geometry,
+      layout and fixed-size pixel assertions. Functional CPU-rendering CI omits
+      untested shadow maps; normal desktop rendering is unchanged. Initial model
+      opening has a dedicated 120-second CI budget while ordinary actions still
+      fail after 30 seconds. The 45 real-asset integration files are partitioned
+      into two isolated serial shards (23 + 22, verified with no overlap or
+      omissions) rather than one 44.7-minute serial job; both remain required.
+      Current versioned loaders, protocol
       rejection and supported 2014/2024 rules are not obsolete visual workflows.
       Fixed replacement carrying stale scenery-owner indices into cleared room
       data; the existing regression now reproduces it with current native plans.
       DM travel bookkeeping is saved before the next player action. The Scree
       fixture uses the normal 25-square map to provide supported sites for the
       current authored rock footprints, without relaxing density or grounding
-      assertions. All 116 current browser cases pass with the real encrypted
-      assets, and 588 focused retained unit checks pass. Full exact-head CI
+      assertions. Complete desktop acceptance passed with the real encrypted
+      assets before the CI workload partition, and 588 focused retained unit
+      checks pass. The same browser coverage now registers as 120 independently
+      scheduled cases instead of 116. Full exact-head CI
       remains required before merging PR #29.
       A software-WebGL cross-check also exposed an old hardware-only assumption:
       scene checks treated the supported renderer-fallback warning as an
       application failure. Only that exact severity/category/context/message is
-      allowed; every unexpected warning and error remains a failure.
+      allowed; every unexpected warning and error remains a failure. The cottage
+      uses the same diagnostic helper rather than a separate raw warning check.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

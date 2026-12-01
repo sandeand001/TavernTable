@@ -4,9 +4,23 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { createCanvas, loadImage } = require('canvas');
-const { test, expect } = require('@playwright/test');
+const { test: baseTest, expect } = require('@playwright/test');
 // Keep the CSS viewport while reducing software rendering work on hosted runners.
-const wetTest = test.extend({ deviceScaleFactor: process.env.CI ? 0.5 : 1 });
+const browserContextOptions = {
+  viewport: { width: 1280, height: 900 },
+  deviceScaleFactor: process.env.CI ? 0.5 : 1,
+};
+const modelOpeningTimeout = process.env.CI ? 120000 : 60000;
+function disableShadows() {
+  window.__TT_ENABLE_SHADOWS__ = false;
+}
+const test = baseTest.extend({
+  ...browserContextOptions,
+  context: async ({ context }, use) => {
+    if (process.env.CI) await context.addInitScript(disableShadows);
+    await use(context);
+  },
+});
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
 const { HEARTHFOLD_DUNGEON_WALL } = require('../../src/config/assets/HearthfoldAssets.js');
@@ -85,13 +99,19 @@ async function stopFixtureHost(childProcess) {
   }
 }
 
+async function createBrowserContext(browser) {
+  const context = await browser.newContext(browserContextOptions);
+  if (process.env.CI) await context.addInitScript(disableShadows);
+  return context;
+}
+
 async function openPlayerPage(target, url) {
   await target.goto(url);
   await target.waitForFunction(() => !!window.gameManager?.playerApplication, null, {
-    timeout: 60000,
+    timeout: modelOpeningTimeout,
   });
   await expect(target.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-    timeout: 60000,
+    timeout: modelOpeningTimeout,
   });
 }
 
@@ -1842,7 +1862,7 @@ test('shaped caverns generate natural relief without blocking passages or floor 
     await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
     return invitation.invite;
   });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const playerContext = await createBrowserContext(browser);
   try {
     const player = await playerContext.newPage();
     observeShaderErrors(player);
@@ -2044,7 +2064,7 @@ test('a player can use a visible portal without seeing its hidden destination', 
       targetMapId: layout.areas.find(({ areaId }) => areaId === 'secret').mapId,
     };
   });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await createBrowserContext(browser);
   try {
     const player = await context.newPage();
     await openPlayerPage(
@@ -3018,7 +3038,7 @@ test('replacing an occupied interior clears the removed player viewpoint', async
     ]);
     return { invite: invitation.invite, sheetId };
   });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await createBrowserContext(browser);
   try {
     const player = await context.newPage();
     await openPlayerPage(
@@ -3790,7 +3810,7 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
       pointSpellId,
     };
   });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const playerContext = await createBrowserContext(browser);
   try {
     const player = await playerContext.newPage();
     await openPlayerPage(
@@ -4167,7 +4187,7 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
     await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
     return invitation.invite;
   });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await createBrowserContext(browser);
   try {
     const player = await context.newPage();
     await openPlayerPage(player, `${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
@@ -4413,7 +4433,7 @@ test('a player sees only authorized content through a physical shaft', async ({
     ]);
     return { invite: invitation.invite, lowerId, observerId, visibleId };
   });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const playerContext = await createBrowserContext(browser);
   try {
     const player = await playerContext.newPage();
     await openPlayerPage(
@@ -4638,7 +4658,7 @@ test('a physical trap door updates both host and player views and survives reope
     ]);
     return { invite: invitation.invite, lowerId, hatchId };
   });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const playerContext = await createBrowserContext(browser);
   try {
     const player = await playerContext.newPage();
     await openPlayerPage(
@@ -5173,7 +5193,7 @@ test('partly visible encrypted scenery stays clipped and disappears when its doo
       ]);
       return { invite: invitation.invite, roomId, doorId };
     });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     await playerContext.route('**/assets/protected/pure-poly-stalagmite-0*.ttasset', intercept);
     const player = await playerContext.newPage();
     await openPlayerPage(
@@ -5402,7 +5422,7 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
       await library.store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, id, true]);
       return { invitation: invite.invite, tokenId: token.id };
     }, pilot);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const outsidePlayer = await playerContext.newPage();
     await openPlayerPage(
       outsidePlayer,
@@ -5475,7 +5495,7 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
       manager.renderer.render(manager.scene, manager.camera);
     });
     await page.screenshot({ path: testInfo.outputPath('cottage-interior.png') });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -5524,13 +5544,7 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
       null,
       { timeout: 60000 }
     );
-    const renderErrors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler
-        .getErrors()
-        .map(({ message, context, stack }) => ({ message, context, stack }));
-    });
-    expect(renderErrors).toEqual([]);
+    await expectNoSceneErrors(page);
     const restored = await page.evaluate(() => {
       const gm = window.gameManager;
       const floor = gm.campaignWorld.getMap(gm.campaignMapId);
@@ -5736,7 +5750,7 @@ test('the native building showcase has distinct enterable homes and a shop for h
         },
         { characterId: current.characterId, index }
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -5918,7 +5932,7 @@ test('the native townhouse has enterable, furnished floors and usable stairs for
     );
     await viewBuildingInteriorFromAbove(page);
     await page.screenshot({ path: testInfo.outputPath('townhouse-ground.png') });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -6180,7 +6194,7 @@ test('the native village trade trio has enterable furnished buildings for host a
         },
         { characterId: current.characterId, index }
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -6399,7 +6413,7 @@ test('the native weaver tailor and herbalist are playable for host and player', 
         },
         { characterId: current.characterId, index }
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -6454,7 +6468,7 @@ test('the native weaver tailor and herbalist are playable for host and player', 
       },
       { floorId: showcase.cases[0].floorId, stairsId: showcase.stairsId }
     );
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -6728,7 +6742,7 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
         },
         { characterId: current.characterId, index }
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -6783,7 +6797,7 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
       },
       { floorId: showcase.cases[1].floorId, stairsId: showcase.stairsId }
     );
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -7212,7 +7226,7 @@ test('the L-shaped tavern has a furnished, traversable separate interior for hos
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, fixture.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
@@ -7685,7 +7699,7 @@ test('a compact inn exterior opens into a larger furnished interior for host and
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, fixture.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
@@ -7828,7 +7842,7 @@ test('a compact inn exterior opens into a larger furnished interior for host and
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, stairVisitor.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const upstairsPlayer = await playerContext.newPage();
     await openPlayerPage(
       upstairsPlayer,
@@ -8339,7 +8353,7 @@ test('a larger chapel keeps its stained glass, seating and clear aisle for host 
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, fixture.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
@@ -8561,7 +8575,7 @@ test('a larger village shop has visible windows and a usable counter for host an
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, fixture.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
@@ -8857,7 +8871,7 @@ test('expanded compact interiors support real-model traversal and player movemen
         await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
         return invite.invite;
       }, visitor.characterId);
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -9671,7 +9685,7 @@ test('Hearthfold farm buildings have real-model access, stocked rooms and a dura
           mapId: audit.mapId,
         };
       }, audit);
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(
         player,
@@ -11115,7 +11129,7 @@ for (const scenario of [
         },
         scenario
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       const clickWindow = async () => {
         const projected = await player.evaluate(
@@ -11343,7 +11357,7 @@ for (const release of ['climb down', 'let go']) {
           invite: invite.invite,
         };
       });
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(
         player,
@@ -11554,7 +11568,7 @@ test('a player can use a level entrance and a guarded proportional staircase', a
       await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
       return invite.invite;
     }, fixture.characterId);
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
@@ -11936,7 +11950,7 @@ test('the native merchant, barn and chapel are playable for host and player', as
         },
         { characterId: current.characterId, index }
       );
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
@@ -12016,7 +12030,7 @@ test('the native merchant, barn and chapel are playable for host and player', as
       },
       { floorId: showcase.cases[0].floorId, stairsId: showcase.stairsId }
     );
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -12265,7 +12279,7 @@ test('the native open smithy has usable entrances and a roofless workshop for ho
     );
     await viewBuildingInteriorFromAbove(page);
     await page.screenshot({ path: testInfo.outputPath('smithy-interior.png') });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -12509,7 +12523,7 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
         return invitation.invite;
       });
       await page.screenshot({ path: testInfo.outputPath(`${biomeKey}-host.png`) });
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+      playerContext = await createBrowserContext(browser);
       const player = await playerContext.newPage();
       await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invite)}`);
       await player.waitForFunction(rendered, wallModel, { timeout: 60000 });
@@ -12633,7 +12647,7 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
       await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
       return invitation.invite;
     });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(
       player,
@@ -12700,7 +12714,9 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     await page.waitForFunction(
       () =>
         window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+        window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+      null,
+      { timeout: modelOpeningTimeout }
     );
     const after = await page.evaluate(() => {
       const scene = window.gameManager.campaignWorld.save();
@@ -12729,7 +12745,18 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
   }
 });
 
-for (const family of BIOME_GENERATION_FAMILIES) {
+const sceneryCases = BIOME_GENERATION_FAMILIES.flatMap((family) =>
+  family.key === 'underground'
+    ? family.variants.map((variant) => ({
+        ...family,
+        key: `${family.key}-${variant.key}`,
+        label: `${family.label}: ${variant.label}`,
+        variants: [variant],
+      }))
+    : [family]
+);
+
+for (const family of sceneryCases) {
   test(`Hearthfold ${family.label} scenery stages and renders for every selectable variant`, async ({
     page,
   }, testInfo) => {
@@ -12929,7 +12956,7 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
       await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
       return invitation.invite;
     });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    playerContext = await createBrowserContext(browser);
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(
@@ -14717,7 +14744,7 @@ test('water surfaces render for host and player without changing terrain picking
     setup.terrain
   );
 
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const context = await createBrowserContext(browser);
   try {
     const player = await context.newPage();
     await openPlayerPage(
@@ -15015,15 +15042,9 @@ test('wet Blood Marsh retains supported density-controlled scenery', async ({ pa
   expect(signature(restored.placements)).toEqual(signature(result.small.placements));
 });
 
-wetTest('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ page, browser }) => {
+test('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ page, browser }) => {
   // Four generated maps and three character loads take longer on software WebGL.
   setBrowserTestTimeout(process.env.CI ? 720000 : 120000);
-  // This scenario tests grounding and persistence, not software-rendered shadows.
-  if (process.env.CI) {
-    await page.addInitScript(() => {
-      window.__TT_ENABLE_SHADOWS__ = false;
-    });
-  }
   const campaignName = 'Playwright wetland scenery';
   await page.goto(hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
@@ -15128,16 +15149,8 @@ wetTest('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ pag
     await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
     return invitation.invite;
   });
-  const playerContext = await browser.newContext({
-    viewport: { width: 1280, height: 900 },
-    deviceScaleFactor: process.env.CI ? 0.5 : 1,
-  });
+  const playerContext = await createBrowserContext(browser);
   try {
-    if (process.env.CI) {
-      await playerContext.addInitScript(() => {
-        window.__TT_ENABLE_SHADOWS__ = false;
-      });
-    }
     const player = await playerContext.newPage();
     await openPlayerPage(player, `${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(

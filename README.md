@@ -2457,6 +2457,9 @@ Its **CI result** job fails if any required quality, installation, test, emulato
 or browser job fails, is cancelled or is skipped. Read that revision's result
 before merging; a green run on an older commit does not validate later work.
 Repository branch rules separately determine whether GitHub enforces that check.
+Real-asset integration files run across two isolated hosted shards, serially
+within each shard. Their combined selection covers the complete integration
+suite, and both are required by the aggregate result.
 Trusted browser CI uses the private repository Actions secret
 `TAVERNTABLE_HEARTHFOLD_KEY`: the base64 value for `hearthfold-v1` from the existing
 private keyring, not the whole JSON file. Never commit that value or paste it into
@@ -2472,8 +2475,16 @@ Ordinary browser actions have a 30-second deadline so missing controls fail
 promptly; longer generation/render waits must declare their own bounded budgets.
 Player startup waits for the real application and its opening dialog to finish,
 not just the first model to appear. The Hearthfold scenery matrix is partitioned
-by current biome family so each failure identifies its variants and independent
-families can use the existing CI shards.
+by current biome family, with each heavier Underground variant independently
+sharded; the same 48 current variants remain covered. CI uses the existing
+half-device-pixel-ratio software-rendering profile consistently for host and
+player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
+fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
+the normal pixel ratio and shadows. Functional software-WebGL CI disables shadow
+maps, as the Wetlands check already did; it does not certify shadow quality or GPU
+performance. Each initial player-application/model-opening phase has a bounded
+120-second CI budget, or 60 seconds locally. Ordinary actions retain their
+30-second deadline.
 Software WebGL is supported. Scene-diagnostic assertions allow only the known
 renderer-fallback warning; unexpected warnings, asset failures and application
 errors still fail acceptance.

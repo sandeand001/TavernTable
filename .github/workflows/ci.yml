@@ -56,9 +56,12 @@ jobs:
           - name: Unit
             command: npm run test:unit -- --runInBand --ci --json --outputFile=test-results/unit.json
             artifact: unit
-          - name: Integration
-            command: npm run test:integration -- --runInBand --ci --json --outputFile=test-results/integration.json
-            artifact: integration
+          - name: Integration 1/2
+            command: npm run test:integration -- --runInBand --shard=1/2 --ci --json --outputFile=test-results/integration.json
+            artifact: integration-1
+          - name: Integration 2/2
+            command: npm run test:integration -- --runInBand --shard=2/2 --ci --json --outputFile=test-results/integration.json
+            artifact: integration-2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
