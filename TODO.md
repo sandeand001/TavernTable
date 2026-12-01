@@ -2923,6 +2923,14 @@ tracked below; this is not a claim of production readiness.
       acknowledgements, use legal spell origins and current access/map controls,
       while legacy grid/network/tree compatibility remains covered through its
       supported APIs rather than restoring retired UI.
+      The complete local real-artwork run reached 136/138 passing; the remaining
+      two legacy fixtures now await save readiness and use the retained removal
+      API. Hosted font overflow is reproduced with wider text and fixed by
+      wrapping inspector action rows without relaxing fit bounds. Multi-client
+      checks activate the observed UI and await terminal command/visual
+      checkpoints before comparing canonical revisions. Heavy initial model
+      restoration and layout regeneration have explicit bounded wait budgets,
+      separate from ordinary control-action deadlines.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

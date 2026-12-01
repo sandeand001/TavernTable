@@ -204,6 +204,7 @@ async function clickLogicalAccess(target, id) {
 }
 
 async function waitForHostSceneRevision(target, revision) {
+  await target.bringToFront();
   await expect
     .poll(
       () =>
@@ -1211,6 +1212,9 @@ test('the interior planner fits the window and can zoom and pan a large floor', 
   });
   const dialog = page.getByRole('dialog', { name: 'Interior layout planner' });
   const grid = dialog.getByLabel('Interior planning grid');
+  await page.addStyleTag({
+    content: '.interior-layout-planner aside button { font-size: 22px !important; }',
+  });
   for (const viewportSize of [
     { width: 1280, height: 720 },
     { width: 1024, height: 600 },
@@ -3619,7 +3623,9 @@ test('planned cavern scenery survives reopening and safely regenerates on layout
   await page.mouse.move(handle.x + handle.width / 2 - cellX, handle.y + handle.height / 2);
   await page.mouse.up();
   await planner.getByRole('button', { name: 'Use interior plan' }).click();
-  await expect(overview.getByRole('status')).toContainText('Interior layout saved.');
+  await expect(overview.getByRole('status')).toContainText('Interior layout saved.', {
+    timeout: 60000,
+  });
   const after = await page.evaluate(() => {
     const scene = window.gameManager.campaignWorld.save();
     const layout = scene.interiorLayouts[0];
@@ -4254,6 +4260,7 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
       await library.edit(id, { conditions: ['prone'] });
       await library.flush();
     }, fixture.visibleId);
+    await player.bringToFront();
     await player.waitForFunction((id) => {
       const runtime = window.gameManager?.publicPlayerPresentation;
       const entry = [...(runtime?.logicalActors.values() || [])].find(
@@ -4266,6 +4273,7 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
       await library.edit(id, { conditions: ['invisible'] });
       await library.flush();
     }, fixture.visibleId);
+    await player.bringToFront();
     await player.waitForFunction(() => {
       const sight =
         window.gameManager?.threeSceneManager?.scene.getObjectByName('AuthorizedLogicalSight');
@@ -4401,17 +4409,22 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
   try {
     const player = await context.newPage();
     await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.waitForFunction(() => {
-      const gm = window.gameManager;
-      return (
-        gm?.playerApplication?.state?.observerTokenId &&
-        gm?.publicPlayerPresentation?.revision >= 0 &&
-        gm?.threeSceneManager?.scene.visible &&
-        gm.placedTokens.some(({ id }) => id === gm.playerApplication.state.observerTokenId) &&
-        gm?.campaignWorld?.getPlannedStairNavigationPoints?.(gm.campaignMapId).length &&
-        gm?.threeSceneManager?.scene.getObjectByName('TerrainMesh')
-      );
-    });
+    await player.bringToFront();
+    await player.waitForFunction(
+      () => {
+        const gm = window.gameManager;
+        return (
+          gm?.playerApplication?.state?.observerTokenId &&
+          gm?.publicPlayerPresentation?.revision >= 0 &&
+          gm?.threeSceneManager?.scene.visible &&
+          gm.placedTokens.some(({ id }) => id === gm.playerApplication.state.observerTokenId) &&
+          gm?.campaignWorld?.getPlannedStairNavigationPoints?.(gm.campaignMapId).length &&
+          gm?.threeSceneManager?.scene.getObjectByName('TerrainMesh')
+        );
+      },
+      null,
+      { timeout: 60000 }
+    );
     const lowerLanding = await player.evaluate(() => {
       const gm = window.gameManager;
       const passage = gm.campaignWorld.getLogicalPassages(gm.campaignMapId)[0];
@@ -15655,7 +15668,10 @@ test('legacy cavern generation creates blank linked maps that a player can trave
     async ({ characterId, cell }) => {
       const gm = window.gameManager;
       const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-      await placeSavedCharacter(gm, characterId, cell.x, cell.y, { appearance: 'mannequin' });
+      const { token } = await placeSavedCharacter(gm, characterId, cell.x, cell.y, {
+        appearance: 'mannequin',
+      });
+      await token.__threeMeshPromise;
       await gm.sceneAutosave.flush();
     },
     { characterId, cell: network.actorCell }
@@ -15673,6 +15689,7 @@ test('legacy cavern generation creates blank linked maps that a player can trave
   const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const player = await playerContext.newPage();
   await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
+  await player.bringToFront();
   await player.waitForFunction(
     () =>
       !!window.gameManager?.playerApplication?.state?.observerTokenId &&
@@ -15713,6 +15730,9 @@ test('legacy cavern generation creates blank linked maps that a player can trave
       window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
     network.target.mapId
   );
+  await player.evaluate(async () => {
+    await window.gameManager.playerApplication.commands.idle;
+  });
   const arrived = await player.evaluate(() => window.gameManager.playerApplication.state);
   expect(arrived.publicScene.assets.maps.map((map) => map.id)).toEqual([network.target.mapId]);
   await page.waitForFunction(
@@ -15723,6 +15743,7 @@ test('legacy cavern generation creates blank linked maps that a player can trave
     { mapId: network.target.mapId, tokenId: arrived.observerTokenId }
   );
   await player.getByRole('tab', { name: /Settings/ }).click();
+  await player.bringToFront();
   await player.getByRole('button', { name: `Use ${network.target.side} passage` }).click();
   await expect(popup).toBeVisible();
   await popup.getByRole('button', { name: /Go through/ }).click();
@@ -15731,6 +15752,9 @@ test('legacy cavern generation creates blank linked maps that a player can trave
       window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
     network.source.mapId
   );
+  await player.evaluate(async () => {
+    await window.gameManager.playerApplication.commands.idle;
+  });
   const returnedRevision = await player.evaluate(
     () => window.gameManager.playerApplication.state.sceneRevision
   );
@@ -15781,6 +15805,7 @@ test('legacy cavern generation creates blank linked maps that a player can trave
       () => window.gameManager.playerApplication.state.publicScene.presentation.mapId
     )
   ).toBe(network.source.mapId);
+  await player.bringToFront();
   await player.getByRole('button', { name: `Use ${network.source.side} passage` }).click();
   await expect(popup).toBeVisible();
   await popup.getByRole('button', { name: /Go through/ }).click();
@@ -15789,6 +15814,9 @@ test('legacy cavern generation creates blank linked maps that a player can trave
       window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
     network.target.mapId
   );
+  await player.evaluate(async () => {
+    await window.gameManager.playerApplication.commands.idle;
+  });
   const entered = await player.evaluate(() => window.gameManager.playerApplication.state);
   expect(entered.publicScene.assets.maps[0].terrain.biome).toBe('fungalGrove');
   expect(entered.publicScene.assets.maps[0].grid).toMatchObject({ cols: 17, rows: 19 });
@@ -15939,7 +15967,7 @@ test('legacy manual tree previews fit real trunks and family placements survive 
   expect(restored).toEqual(expect.arrayContaining([thick, birch]));
 });
 
-test('the removal brush deletes a manual chest without deleting Dungeon walls', async ({
+test('the legacy removal brush deletes a manual chest without deleting Dungeon walls', async ({
   page,
 }) => {
   setBrowserTestTimeout(120000);
@@ -15970,7 +15998,11 @@ test('the removal brush deletes a manual chest without deleting Dungeon walls', 
   expect(structures.length).toBeGreaterThan(0);
   await page.getByRole('tab', { name: /Map creation/ }).click();
   await page.locator('label:has(#terrain-mode-toggle)').click();
-  await page.getByRole('button', { name: 'Iron Chest (Representative)' }).click();
+  await page.evaluate(() => {
+    const engine = window.gameManager.terrainEngine;
+    engine.setPlaceablesPanelVisible(true);
+    engine.setSelectedPlaceable('source-iron-chest');
+  });
   const cell = await page.evaluate(async () => {
     const gm = window.gameManager;
     const occupied = new Set(
@@ -16012,7 +16044,7 @@ test('the removal brush deletes a manual chest without deleting Dungeon walls', 
       ),
     cell
   );
-  await page.locator('label:has(#placeable-removal-toggle)').click();
+  await page.evaluate(() => window.gameManager.terrainEngine.setPlaceableRemovalMode(true));
   await page.mouse.click(cell.x, cell.y);
   await page.waitForFunction(
     ({ gridX, gridY }) =>
@@ -17168,10 +17200,13 @@ test('a foreground Dungeon boundary does not hide the usable floor', async ({ pa
   try {
     const player = await context.newPage();
     await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
+    await player.bringToFront();
     await player.waitForFunction(
       () =>
         window.gameManager?.publicPlayerPresentation &&
-        window.gameManager?.threeSceneManager?._boundaryWallCutaway
+        window.gameManager?.threeSceneManager?._boundaryWallCutaway,
+      null,
+      { timeout: 60000 }
     );
     const playerResult = await player.evaluate(() => {
       const gm = window.gameManager;
@@ -17386,10 +17421,13 @@ test('Dungeon doorways are readable overhead without changing physical walls', a
   try {
     const player = await context.newPage();
     await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
+    await player.bringToFront();
     await player.waitForFunction(
       () =>
         window.gameManager?.publicPlayerPresentation &&
-        window.gameManager?.threeSceneManager?._boundaryWallCutaway
+        window.gameManager?.threeSceneManager?._boundaryWallCutaway,
+      null,
+      { timeout: 60000 }
     );
     const result = await player.evaluate((doorway) => {
       const gm = window.gameManager;
@@ -18157,6 +18195,7 @@ test('a saved Eldritch Rift remains intact while its biome is hidden', async ({ 
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
   const saved = await page.evaluate(async () => {
     const gm = window.gameManager;
+    await gm.sceneAutosave.flush();
     if (!gm.terrainEngine.generateBiomeElevation('eldritchRift', { seed: 42, structures: false }))
       throw new Error('Could not prepare the existing Eldritch Rift fixture');
     await gm.placeableMeshPool.whenSettled();

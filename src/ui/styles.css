@@ -817,11 +817,13 @@
 
 .interior-plan-floor-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
 .interior-plan-floor-actions button {
   flex: 1;
+  min-width: min-content;
 }
 
 .interior-layout-planner [aria-label='Connect floors'] {
@@ -1046,7 +1048,6 @@
   }
 
   .interior-plan-floor-actions button {
-    min-width: 0;
     font-size: 12px;
   }
 }
