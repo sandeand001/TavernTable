@@ -713,9 +713,14 @@ function addDungeonWall({ group, three, source, spec, worldUnitsPerFoot }) {
 }
 
 async function loadVillageModules(modelAssetCache, strict) {
-  const entries = await Promise.all(
+  const results = await Promise.allSettled(
     VILLAGE_MODULES.map(async (key) => [key, await modelAssetCache.getModel(key)])
   );
+  // Finish sibling loads before surfacing a failure so an immediate retry is safe.
+  const entries = results.map((result) => {
+    if (result.status === 'rejected') throw result.reason;
+    return result.value;
+  });
   const missing = entries.filter(([, model]) => !model).map(([key]) => key);
   if (missing.length) {
     if (strict) throw new Error(`Missing construction models: ${missing.join(', ')}`);

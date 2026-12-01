@@ -15,6 +15,7 @@ const { HEARTHFOLD_DUNGEON_WALL } = require('../../src/config/assets/HearthfoldA
 const {
   PLANNED_CAVERN_HEIGHTFIELD_VERSION,
 } = require('../../src/terrain/generation/CavernInteriors.js');
+const { interiorStairLayout } = require('../../src/campaigns/InteriorStairGeometry.js');
 
 const root = path.resolve(__dirname, '..', '..');
 let child;
@@ -147,6 +148,79 @@ async function replaceLegacyAutomaticInterior(target, biomeKey, roomCounts, dens
     },
     { biomeKey, roomCounts, densityMultiplier }
   );
+}
+
+async function clickLogicalAccess(target, id) {
+  await target.waitForFunction(
+    (key) =>
+      !!window.gameManager?.threeSceneManager?.scene.getObjectByName(`LogicalPassage:${key}`),
+    id
+  );
+  const point = await target.evaluate((key) => {
+    const gm = window.gameManager;
+    const manager = gm.threeSceneManager;
+    const passage = gm.campaignWorld
+      .getLogicalPassages(gm.campaignMapId)
+      .find(({ id }) => id === key);
+    if (!passage || !['door', 'ladder'].includes(passage.kind))
+      throw new Error('The expected door or ladder is missing');
+    const door = passage.kind === 'door';
+    manager.setTopDownView(!door);
+    gm.terrainRebuilder.refreshLogicalPassageMarkers();
+    const marker = manager.scene.getObjectByName(
+      `${door ? 'LogicalPassageOpeningHit' : 'LogicalPassageHit'}:${key}`
+    );
+    if (!marker) throw new Error('The expected passage hit target is missing');
+    manager.scene.updateMatrixWorld(true);
+    const world = marker.getWorldPosition(new manager.three.Vector3());
+    if (door) {
+      const end = passage.ends.find(({ mapId }) => mapId === gm.campaignMapId);
+      const direction = {
+        north: { x: 0, z: -1 },
+        east: { x: 1, z: 0 },
+        south: { x: 0, z: 1 },
+        west: { x: -1, z: 0 },
+      }[end.side];
+      manager.camera.position.set(
+        world.x - direction.x * 0.75,
+        world.y + 0.6,
+        world.z - direction.z * 0.75
+      );
+    } else manager.camera.position.set(world.x, world.y + 20, world.z);
+    manager.camera.lookAt(world);
+    manager.camera.updateMatrixWorld(true);
+    const screen = world.project(manager.camera);
+    const rect = manager.canvas.getBoundingClientRect();
+    const x = rect.left + ((screen.x + 1) * rect.width) / 2;
+    const y = rect.top + ((1 - screen.y) * rect.height) / 2;
+    return {
+      x,
+      y,
+      hit: gm.pickingService.pickConnectionSync(x, y, manager.canvas)?.connection.id ?? null,
+    };
+  }, id);
+  expect(point.hit).toBe(id);
+  await target.mouse.click(point.x, point.y);
+}
+
+async function waitForHostSceneRevision(target, revision) {
+  await expect
+    .poll(
+      () =>
+        target.evaluate((expected) => {
+          const gm = window.gameManager;
+          const library = gm.characterServices.library;
+          return {
+            revision:
+              library.sceneRevision >= expected ? 'synced' : `${library.sceneRevision}/${expected}`,
+            clean: !gm.sceneAutosave.dirty && !gm.sceneAutosave.writing,
+            idle: !gm.campaignViewBusy && !library.isSaving,
+            error: gm.sceneAutosave.error?.message ?? null,
+          };
+        }, revision),
+      { timeout: 30000 }
+    )
+    .toEqual({ revision: 'synced', clean: true, idle: true, error: null });
 }
 
 async function clickLogicalBuildingDoor(target, id, outside) {
@@ -3453,11 +3527,10 @@ test('automatic cavern generation finds a physical ramp with offset endpoints', 
   const scene = await page.evaluate(() => window.gameManager.campaignWorld.save());
   const layout = scene.interiorLayouts[0];
   const ramp = layout.plan.connections.find(({ kind }) => kind === 'ramp');
-  const positions = ramp.ends.map((end) => {
-    const area = layout.plan.areas.find(({ id }) => id === end.areaId);
-    return [area.xFeet + end.xFeet, area.zFeet + end.zFeet];
-  });
+  const physical = interiorStairLayout(layout.plan, ramp);
+  const positions = [physical.lowerPath[0], physical.lowerPath.at(-1)].map(({ x, z }) => [x, z]);
   expect(positions[0]).not.toEqual(positions[1]);
+  expect(physical.lowerPath.at(-1).y).toBeGreaterThan(physical.lowerPath[0].y);
   expect(layout.scenery.densityMultiplier).toBe(1.65);
   const mapId = layout.areas.find(({ areaId }) => areaId === ramp.ends[0].areaId).mapId;
   expect(
@@ -3509,7 +3582,11 @@ test('planned cavern scenery survives reopening and safely regenerates on layout
     const layout = scene.interiorLayouts[0];
     return { layout, map: scene.maps.find(({ id }) => id === layout.areas[0].mapId) };
   });
-  expect(before.layout.scenery).toEqual({ densityMultiplier: 1.65, assetPack: 'standard' });
+  expect(before.layout.scenery).toEqual({
+    densityMultiplier: 1.65,
+    assetPack: 'hearthfold',
+    constructedAssetPack: 'hearthfold',
+  });
   expect(before.map.terrain.placeables.length).toBeGreaterThan(0);
   expect(
     before.map.terrain.placeables.every(({ modelKey }) => modelKey !== 'source-dungeon-torch')
@@ -3785,10 +3862,9 @@ test('the DM can browse through a locked door and ladder without a creature', as
       return indicators.length > 0 && indicators.every((child) => !child.visible);
     })
   ).toBe(true);
-  await page.locator('.campaign-map-controls summary').click();
   const popup = page.getByRole('dialog', { name: 'Traversal options' });
   const viewThrough = async (id, mapId) => {
-    await page.locator(`[data-logical-passage="${id}"]`).click();
+    await clickLogicalAccess(page, id);
     await popup.getByRole('button', { name: 'View area' }).click();
     await page.waitForFunction((target) => window.gameManager.campaignMapId === target, mapId);
   };
@@ -4108,6 +4184,12 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
         } else {
           for (let z = 0.5; z < gm.rows; z++)
             for (let x = 0.5; x < gm.cols; x++) points.push(new three.Vector3(x, 0, z));
+          const observer = gm.placedTokens.find(
+            ({ id }) => id === gm.playerApplication.state.observerTokenId
+          );
+          points.sort(
+            (a, b) => a.distanceToSquared(observer.world) - b.distanceToSquared(observer.world)
+          );
         }
         for (const point of points) {
           const projected = point.clone().project(camera);
@@ -4163,6 +4245,10 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
     await player.mouse.click(floors.local.x, floors.local.y);
     await targeting.getByRole('button', { name: 'Confirm targets and ask host' }).click();
     expect((await player.evaluate(() => window.pointEffectMove)).outcome).toBe('applied');
+    await waitForHostSceneRevision(
+      page,
+      await player.evaluate(() => window.gameManager.playerApplication.state.sceneRevision)
+    );
     await page.evaluate(async (id) => {
       const library = window.gameManager.characterServices.library;
       await library.edit(id, { conditions: ['prone'] });
@@ -15306,7 +15392,7 @@ test('a failed hosted replacement restores the prior scene and undo history', as
   expect(result.frozen).toBe(false);
 });
 
-test('settlement generation honors the selected grid rather than expanding it', async ({
+test('legacy settlement generation honors the selected grid rather than expanding it', async ({
   page,
 }) => {
   const campaignName = 'Playwright exact settlement size';
@@ -15331,8 +15417,18 @@ test('settlement generation honors the selected grid rather than expanding it', 
   await review.getByLabel('Grid width (squares)').fill('25');
   await review.getByLabel('Grid height (squares)').fill('25');
   await expect(review.locator('[name="footprint"]')).toHaveCount(0);
-  await submitBiomeReview(page, review.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('25 x 25');
+  await expect(
+    review.getByLabel('Room layout').locator('option[value="automatic"]')
+  ).toBeDisabled();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(async () => {
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      window.gameManager,
+      { biomeKey: 'town', seed: 42, assetPack: 'standard' },
+      { cols: 25, rows: 25 }
+    );
+  });
   await page.waitForFunction(
     () =>
       window.gameManager.threeSceneManager.scene.getObjectByName('ConstructionAssets')?.userData
@@ -15366,10 +15462,15 @@ test('settlement generation honors the selected grid rather than expanding it', 
   await floorReview.locator('[name="variant"]').selectOption('dungeon');
   await floorReview.getByLabel('Grid width (squares)').fill(String(floor.cols + 2));
   await floorReview.getByLabel('Grid height (squares)').fill(String(floor.rows + 2));
-  await submitBiomeReview(page, floorReview.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText(
-    `${floor.cols + 2} x ${floor.rows + 2}`
-  );
+  await floorReview.getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(async ({ cols, rows }) => {
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      window.gameManager,
+      { biomeKey: 'dungeon', assetPack: 'standard', structures: false },
+      { cols: cols + 2, rows: rows + 2 }
+    );
+  }, floor);
   const resizedFloor = await page.evaluate(async ({ id, parent }) => {
     const gm = window.gameManager;
     await gm.sceneAutosave.flush();
@@ -15405,7 +15506,7 @@ test('settlement generation honors the selected grid rather than expanding it', 
   ]);
 });
 
-test('a missing Village texture rejects generation without clearing the existing map', async ({
+test('a missing legacy Village texture rejects generation without clearing the existing map', async ({
   page,
 }) => {
   const campaignName = 'Playwright missing Village texture';
@@ -15425,22 +15526,23 @@ test('a missing Village texture rejects generation without clearing the existing
       !window.gameManager.sceneAutosave.writing
   );
   const before = await page.evaluate(() => window.gameManager.terrainEngine.save());
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Settlement/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Settlement' });
-  await submitBiomeReview(page, review.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('Cannot generate');
-  await expect(page.locator('#biome-generation-status')).toContainText('texture');
+  const generate = () =>
+    page.evaluate(async () => {
+      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await replaceCampaignBiome(
+        window.gameManager,
+        { biomeKey: 'town', seed: 42, assetPack: 'standard' },
+        { cols: 25, rows: 25 }
+      );
+    });
+  await expect(generate()).rejects.toThrow(/texture/i);
   expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(before);
   await page.unroute('**/T_Plaster_BaseColor.png');
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const retryReview = page.getByRole('dialog', { name: 'Settlement' });
-  await submitBiomeReview(page, retryReview.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('Generated Village');
+  await generate();
+  expect(await page.evaluate(() => window.gameManager.terrainEngine.biomeKey)).toBe('town');
 });
 
-test('cavern generation creates blank linked maps that a player can traverse', async ({
+test('legacy cavern generation creates blank linked maps that a player can traverse', async ({
   page,
   browser,
 }) => {
@@ -15467,14 +15569,29 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   await page.getByRole('button', { name: 'Generate', exact: true }).click();
   const review = page.getByRole('dialog', { name: 'Underground' });
   await review.locator('[name="variant"]').selectOption('cavern');
-  await review.locator('[name="entrances"]').selectOption('4');
-  await review.locator('[name="density"]').selectOption('sparse');
-  await review.locator('[name="totalChambers"]').fill('3');
-  await review.locator('[name="outsideSide"][value="north"]').check();
-  await review.locator('[name="outsideSide"][value="east"]').check();
-  await review.locator('[name="outsideMode"]').selectOption('shared');
-  await submitBiomeReview(page, review.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('Generated Cavern');
+  await expect(review.locator('[name="entrances"]')).toBeDisabled();
+  await expect(review.locator('[data-field="cavernNetwork"]')).toBeHidden();
+  await review.getByRole('button', { name: 'Cancel' }).click();
+  await page.evaluate(async () => {
+    const gm = window.gameManager;
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      gm,
+      {
+        biomeKey: 'cavern',
+        seed: 42,
+        assetPack: 'standard',
+        cavernExitCount: 4,
+        densityMultiplier: 0.55,
+        cavernNetwork: {
+          totalChambers: 3,
+          outsideSides: ['north', 'east'],
+          outsideMode: 'shared',
+        },
+      },
+      { cols: gm.cols, rows: gm.rows }
+    );
+  });
   await page.waitForFunction(
     () =>
       window.gameManager?.threeSceneManager?.scene.getObjectByName('LogicalPassageMarkers')
@@ -15489,7 +15606,7 @@ test('cavern generation creates blank linked maps that a player can traverse', a
     const target = passage.ends.find((end) => end.mapId !== gm.campaignMapId);
     const { logicalPassageEndpoint } =
       await import('/src/campaigns/CampaignLogicalPassageTravel.js');
-    const entrance = logicalPassageEndpoint(gm.campaignWorld.getMap(gm.campaignMapId), source.side);
+    const entrance = logicalPassageEndpoint(gm.campaignWorld.getMap(gm.campaignMapId), source);
     const offset = {
       north: [0, 1],
       east: [-1, 0],
@@ -15617,19 +15734,11 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   const returnedRevision = await player.evaluate(
     () => window.gameManager.playerApplication.state.sceneRevision
   );
-  await page.waitForFunction(
-    ({ revision, mapId }) => {
-      const gm = window.gameManager;
-      return (
-        gm?.characterServices?.library?.sceneRevision >= revision &&
-        gm.placedTokens.some((token) => token.mapId === mapId) &&
-        !gm.sceneAutosave.dirty &&
-        !gm.sceneAutosave.writing &&
-        !gm.campaignViewBusy
-      );
-    },
-    { revision: returnedRevision, mapId: network.source.mapId }
-  );
+  await waitForHostSceneRevision(page, returnedRevision);
+  await page.waitForFunction((mapId) => {
+    const gm = window.gameManager;
+    return gm.placedTokens.some((token) => token.mapId === mapId);
+  }, network.source.mapId);
   await expect(page.getByLabel('Shared session status')).toContainText('up to date');
   await page.evaluate(async (mapId) => {
     const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
@@ -15645,7 +15754,15 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   await chamberReview.getByLabel('Grid height (squares)').fill('19');
   await chamberReview.locator('[name="density"]').selectOption('sparse');
   await submitBiomeReview(page, chamberReview.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('17 x 19');
+  await expect(page.locator('#biome-generation-status')).toContainText('unlinked, independent map');
+  await page.evaluate(async () => {
+    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
+    await replaceCampaignBiome(
+      window.gameManager,
+      { biomeKey: 'fungalGrove', seed: 42, densityMultiplier: 0.55, assetPack: 'standard' },
+      { cols: 17, rows: 19 }
+    );
+  });
   const regenerated = await page.evaluate(async () => {
     const gm = window.gameManager;
     await gm.sceneAutosave.flush();
@@ -15676,24 +15793,17 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   expect(entered.publicScene.assets.maps[0].terrain.biome).toBe('fungalGrove');
   expect(entered.publicScene.assets.maps[0].grid).toMatchObject({ cols: 17, rows: 19 });
   const enteredRevision = entered.sceneRevision;
+  await waitForHostSceneRevision(page, enteredRevision);
   await page.waitForFunction(
-    ({ revision, mapId }) => {
-      const gm = window.gameManager;
-      return (
-        gm?.characterServices?.library?.sceneRevision >= revision &&
-        gm.placedTokens.some((token) => token.mapId === mapId) &&
-        !gm.sceneAutosave.dirty &&
-        !gm.sceneAutosave.writing &&
-        !gm.campaignViewBusy
-      );
-    },
-    { revision: enteredRevision, mapId: network.target.mapId }
+    (mapId) => window.gameManager.placedTokens.some((token) => token.mapId === mapId),
+    network.target.mapId
   );
-  await page.locator('.campaign-map-controls summary').click();
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  await page.locator('.map-creation-controls [data-linked-creation] > summary').click();
   const addArea = page.getByRole('form', { name: 'Add blank linked cavern area' });
   await expect(addArea).toBeVisible();
   await addArea.getByLabel('Linked area name').fill('Later grotto');
-  await addArea.getByRole('button', { name: 'Add blank linked area' }).click();
+  await addArea.getByRole('button', { name: 'Add linked area', exact: true }).click();
   await page.waitForFunction(() =>
     window.gameManager?.campaignWorld?.listMaps().some((map) => map.name === 'Later grotto')
   );
@@ -15704,6 +15814,7 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   expect(withLaterArea.maps.find((map) => map.id === network.target.mapId).terrain).toEqual(
     regenerated.maps.find((map) => map.id === network.target.mapId).terrain
   );
+  await page.locator('.campaign-map-controls summary').click();
   await page.getByRole('button', { name: 'Open location overview' }).click();
   const layout = () =>
     page
@@ -15736,7 +15847,7 @@ test('cavern generation creates blank linked maps that a player can traverse', a
   expect(await layout()).toEqual(beforeReopen);
 });
 
-test('manual tree previews fit real trunks and family placements survive reopening', async ({
+test('legacy manual tree previews fit real trunks and family placements survive reopening', async ({
   page,
 }) => {
   setBrowserTestTimeout(120000);
@@ -15778,7 +15889,11 @@ test('manual tree previews fit real trunks and family placements survive reopeni
     );
     await page.mouse.move(point.x, point.y);
   };
-  await page.locator('[data-placeable="tree-thick-a"]').click();
+  await page.evaluate(() => {
+    const engine = window.gameManager.terrainEngine;
+    engine.setPlaceablesPanelVisible(true);
+    engine.setSelectedPlaceable('tree-thick-a');
+  });
   await hoverCell(0, 0);
   await page.waitForFunction(() => {
     const gm = window.gameManager;
@@ -15793,7 +15908,7 @@ test('manual tree previews fit real trunks and family placements survive reopeni
     gm.terrainEngine.emitPlaceableChanged(0, 0, 'tree-thick-a');
     await gm.placeableMeshPool.whenSettled();
   });
-  await page.locator('[data-placeable="family-birch"]').click();
+  await page.evaluate(() => window.gameManager.terrainEngine.setSelectedPlaceable('family-birch'));
   await hoverCell(2, 2);
   await page.waitForFunction(
     () => window.gameManager.threeSceneManager.brushOverlay?._instanced?.count === 1

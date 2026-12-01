@@ -252,6 +252,52 @@ test('the native cottage renders authored pieces at uniform scale and replaces t
   ).rejects.toThrow(/missing construction models/i);
 });
 
+test('a failed Village preparation settles sibling model requests before a retry', async () => {
+  const cache = fixtureCache();
+  const getModel = cache.getModel.getMockImplementation();
+  const failure = new Error('A required Village texture failed');
+  let release, started;
+  const pending = new Promise((resolve) => {
+    release = resolve;
+  });
+  const requested = new Promise((resolve) => {
+    started = resolve;
+  });
+  cache.getModel.mockImplementation(async (key) => {
+    if (key === 'source-medieval-wall-straight') throw failure;
+    if (key === 'source-medieval-roof-front') {
+      started();
+      await pending;
+    }
+    return getModel(key);
+  });
+  const settled = jest.fn();
+  const preparation = assemble([makeSpec()], { modelAssetCache: cache }).then(
+    (assets) => {
+      releaseConstructionAssets(assets);
+      settled();
+      return { assets };
+    },
+    (error) => {
+      settled();
+      return { error };
+    }
+  );
+  try {
+    await requested;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(settled).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await preparation;
+  }
+  expect((await preparation).error).toBe(failure);
+  cache.getModel.mockImplementation(getModel);
+  const retry = await assemble([makeSpec()], { modelAssetCache: cache });
+  expect(retry.children.length).toBeGreaterThan(0);
+  releaseConstructionAssets(retry);
+});
+
 test('native cottage views do not add legacy gable beams or trim', () => {
   const spec = createStructure(
     createHearthfoldCottage({ id: 'native', xFeet: 50, zFeet: 55, baseFeet: 1.5 })

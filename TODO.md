@@ -2915,6 +2915,14 @@ tracked below; this is not a claim of production readiness.
       both real cave seeds pass framing, terrain interaction and persistence.
       Cave dragging uses the current saved-character cards, sharing their tested
       creation/drag helper instead of retaining the retired free-token palette.
+      Village asset preparation now settles all sibling model requests before
+      surfacing a failed texture, preventing an immediate retry from observing
+      half-failed cache entries. The regression and all 31 construction contracts
+      pass; the real missing-texture case rejects without changing the map and
+      then retries successfully. Live-client fixtures wait for canonical host
+      acknowledgements, use legal spell origins and current access/map controls,
+      while legacy grid/network/tree compatibility remains covered through its
+      supported APIs rather than restoring retired UI.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required
