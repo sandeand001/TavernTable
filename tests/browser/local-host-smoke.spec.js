@@ -105,14 +105,18 @@ async function createBrowserContext(browser) {
   return context;
 }
 
-async function openPlayerPage(target, url) {
-  await target.goto(url);
+async function waitForPlayerApplication(target) {
   await target.waitForFunction(() => !!window.gameManager?.playerApplication, null, {
     timeout: modelOpeningTimeout,
   });
   await expect(target.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
     timeout: modelOpeningTimeout,
   });
+}
+
+async function openPlayerPage(target, url) {
+  await target.goto(url);
+  await waitForPlayerApplication(target);
 }
 
 async function expectNoSceneErrors(target) {
@@ -947,7 +951,9 @@ test('Enlarge and Reduce resize the actual creature model and restore it after r
         .locator('article', { hasText: campaignName })
         .getByRole('button', { name: 'Open' })
         .click();
-      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+        timeout: modelOpeningTimeout,
+      });
       await expect.poll(modelScale).toEqual(expectedScale);
     }
     await expect(sharedStatus).toContainText('up to date');
@@ -1524,7 +1530,9 @@ test('joined room boxes generate one walkable room and survive campaign reopenin
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(
     await page.evaluate(() => window.gameManager.campaignWorld.save().interiorLayouts[0].plan)
@@ -1564,7 +1572,9 @@ test('joined room boxes generate one walkable room and survive campaign reopenin
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(
     await page.evaluate(() => window.gameManager.campaignWorld.save().interiorLayouts[0].plan)
@@ -1836,7 +1846,8 @@ test('shaped caverns generate natural relief without blocking passages or floor 
     .click();
   await page.waitForFunction(
     (id) => window.gameManager?.campaignMapId === id && window.gameManager?.sceneAutosave?.ready,
-    upper.mapId
+    upper.mapId,
+    { timeout: modelOpeningTimeout }
   );
   expect(
     await page.evaluate(() => window.gameManager.campaignWorld.save().interiorLayouts[0].plan)
@@ -1982,7 +1993,9 @@ test('a DM plans, uses and reopens a one-way portal to a new outside map', async
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(
     await page.evaluate(() => window.gameManager.campaignWorld.save().interiorLayouts[0].plan)
@@ -2173,7 +2186,9 @@ test('biome generation adds a named map without replacing the interior', async (
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const reopened = await page.evaluate(() => window.gameManager.campaignWorld.save());
   expect(reopened.interiorLayouts).toEqual(before.interiorLayouts);
@@ -2254,7 +2269,9 @@ test('biome generation confirms replacing a whole planned interior', async ({ pa
     .locator('article', { hasText: campaignName })
     .getByRole('button', { name: 'Open' })
     .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
   expect(
     await page.evaluate(() => window.gameManager.campaignWorld.save().interiorLayouts)
   ).toEqual([]);
@@ -2348,7 +2365,9 @@ test('a planned interior replaces an edited map only after confirmation and surv
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(
     await page.evaluate((id) => {
@@ -2510,7 +2529,11 @@ test('a DM plans and generates two floors connected by a ladder', async ({ page 
     .locator('article', { hasText: campaignName })
     .getByRole('button', { name: 'Open' })
     .click();
-  await page.waitForFunction((id) => window.gameManager?.campaignMapId === id, upper.id);
+  await page.waitForFunction(
+    (id) => window.gameManager?.sceneAutosave?.ready && window.gameManager?.campaignMapId === id,
+    upper.id,
+    { timeout: modelOpeningTimeout }
+  );
   await page.locator('.campaign-map-controls summary').click();
   await expect(page.getByLabel('Viewed location').locator('option')).toHaveCount(1);
   await expect(page.getByLabel('Viewed area')).toHaveValue(upper.id);
@@ -2616,7 +2639,9 @@ for (const kind of ['stairs', 'spiral-stairs']) {
     await page.waitForFunction(
       () =>
         window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+        window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+      null,
+      { timeout: modelOpeningTimeout }
     );
     expect(await page.evaluate(inspectFlight)).toEqual(before);
     await page.waitForFunction(() =>
@@ -2694,7 +2719,9 @@ test('custom floor sizes persist through manual planning and later edits', async
     .locator('article', { hasText: campaignName })
     .getByRole('button', { name: 'Open', exact: true })
     .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
   const floors = await page.evaluate(
     () => window.gameManager.campaignWorld.save().interiorLayouts[0].plan.floors
   );
@@ -2822,7 +2849,9 @@ test('a DM can generate and later edit mixed-biome rooms and floors', async ({ p
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(await page.evaluate(readBiomes)).toEqual(expected);
 });
@@ -2969,7 +2998,9 @@ test('a multi-floor Dungeon can be replaced or kept while adding a separate Cave
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 2
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 2,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const reopened = await page.evaluate(inspect, original.sheetId);
   expect(reopened).toEqual(after);
@@ -3238,7 +3269,9 @@ test('a DM can automatically generate and reopen connected multi-floor caverns',
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const after = await page.evaluate(
     () => window.gameManager.campaignWorld.save().interiorLayouts[0].plan
@@ -3383,7 +3416,9 @@ test('planned cavern scenery survives reopening and safely regenerates on layout
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   await page.locator('.campaign-map-controls summary').click();
   await page.getByRole('button', { name: 'Open location overview' }).click();
@@ -4505,6 +4540,7 @@ test('a player sees only authorized content through a physical shaft', async ({
       )
     ).toBe(true);
     await player.reload();
+    await waitForPlayerApplication(player);
     await player.waitForFunction(() => {
       const gm = window.gameManager;
       const token = gm?.placedTokens.find(
@@ -4716,6 +4752,7 @@ test('a physical trap door updates both host and player views and survives reope
         )
     );
     await player.reload();
+    await waitForPlayerApplication(player);
     await player.getByRole('tab', { name: /Settings/ }).click();
     await expect(player.getByRole('button', { name: 'Open Trap door' })).toBeEnabled();
     const restored = await player.evaluate(() =>
@@ -4826,7 +4863,9 @@ test('a planned five-foot room renders and survives campaign reopening', async (
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(await page.evaluate(() => [window.gameManager.cols, window.gameManager.rows])).toEqual([
     1, 1,
@@ -4892,7 +4931,9 @@ test('a planned five-foot room renders and survives campaign reopening', async (
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1
+      window.gameManager?.campaignWorld?.save().interiorLayouts?.length === 1,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const savedEdit = await page.evaluate(() => {
     const scene = window.gameManager.campaignWorld.save();
@@ -11391,6 +11432,7 @@ for (const release of ['climb down', 'let go']) {
         { timeout: 60000 }
       );
       await player.reload();
+      await waitForPlayerApplication(player);
       await player.waitForFunction(
         ({ exteriorId, tokenId, windowId }) => {
           const gm = window.gameManager;
@@ -13197,8 +13239,11 @@ test('the real local host creates, renders and reopens a campaign', async ({ pag
   await campaign.getByRole('button', { name: 'Open', exact: true }).click();
   await page.waitForFunction(
     () =>
+      window.gameManager?.sceneAutosave?.ready &&
       window.gameManager?.campaign?.name === 'Playwright host smoke' &&
-      window.gameManager?.threeSceneManager?.scene?.visible === true
+      window.gameManager?.threeSceneManager?.scene?.visible === true,
+    null,
+    { timeout: modelOpeningTimeout }
   );
 });
 
@@ -13263,7 +13308,9 @@ test('biome selection remains a draft until generation or palette application', 
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaign?.name === 'Playwright biome draft'
+      window.gameManager?.campaign?.name === 'Playwright biome draft',
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(
     persistedBefore
@@ -13334,7 +13381,9 @@ test('planned forest scenery renders and survives campaign reopening', async ({ 
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.campaign?.name === 'Playwright planned forest'
+      window.gameManager?.campaign?.name === 'Playwright planned forest',
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const restored = await page.evaluate(async () => {
     const { readPlaceablePlacements } = await import('/src/scene/SceneSnapshotReaders.js');
@@ -13417,7 +13466,8 @@ for (const { biomeKey, family, hasWater } of [
     await page.waitForFunction(
       (name) =>
         window.gameManager?.sceneAutosave?.ready && window.gameManager?.campaign?.name === name,
-      campaignName
+      campaignName,
+      { timeout: modelOpeningTimeout }
     );
     const restored = await page.evaluate(async () => {
       const gm = window.gameManager;
@@ -13519,7 +13569,9 @@ test('a staged Hearthfold biome replacement resizes and survives a hosted campai
     () =>
       window.gameManager?.campaign?.name === 'Playwright replacement' &&
       window.gameManager?.terrainEngine?.biomeKey === 'grassland' &&
-      window.gameManager?.sceneAutosave?.ready
+      window.gameManager?.sceneAutosave?.ready,
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const restored = await page.evaluate(() => ({
     cols: window.gameManager.cols,
@@ -13642,7 +13694,9 @@ test('equipped weapon selection updates the real sprite and survives campaign re
     .locator('article', { hasText: campaignName })
     .getByRole('button', { name: 'Open' })
     .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
   await expect.poll(appearance).toBe('axe');
   const animation = await page.evaluate(async (id) => {
     const gm = window.gameManager;
@@ -13867,7 +13921,9 @@ test('the location overview displays and refreshes tactical portraits', async ({
     .locator('article', { hasText: campaignName })
     .getByRole('button', { name: 'Open' })
     .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
   await page.locator('.campaign-map-controls summary').click();
   await page.getByRole('button', { name: 'Open location overview' }).click();
   await expect(image).toHaveAttribute('href', replacement);
@@ -14407,7 +14463,9 @@ test('Hearthfold Grassland relief changes the rendered terrain and survives reop
     await page.waitForFunction(
       () =>
         window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.terrainEngine?.biomeKey === 'grassland'
+        window.gameManager?.terrainEngine?.biomeKey === 'grassland',
+      null,
+      { timeout: modelOpeningTimeout }
     );
   };
   await reopen();
@@ -14600,7 +14658,8 @@ for (const [biomeKey, size, structures, seed] of [
       (key) =>
         window.gameManager?.sceneAutosave?.ready &&
         window.gameManager?.terrainEngine?.biomeKey === key,
-      biomeKey
+      biomeKey,
+      { timeout: modelOpeningTimeout }
     );
     const reopened = await page.evaluate(async () => {
       await window.gameManager.placeableMeshPool.whenSettled();
@@ -14798,7 +14857,9 @@ test('water surfaces render for host and player without changing terrain picking
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('TerrainWater')
+      window.gameManager?.threeSceneManager?.scene.getObjectByName('TerrainWater'),
+    null,
+    { timeout: modelOpeningTimeout }
   );
   expect(await page.evaluate(() => JSON.stringify(window.gameManager.terrainEngine.save()))).toBe(
     setup.terrain
@@ -15031,7 +15092,9 @@ test('wet Blood Marsh retains supported density-controlled scenery', async ({ pa
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'bloodMarsh'
+      window.gameManager?.terrainEngine?.biomeKey === 'bloodMarsh',
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const restored = await page.evaluate(async () => ({
     terrain: window.gameManager.terrainEngine.save(),
@@ -15184,7 +15247,9 @@ test('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ page, 
   await page.waitForFunction(
     () =>
       window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'wetlands'
+      window.gameManager?.terrainEngine?.biomeKey === 'wetlands',
+    null,
+    { timeout: modelOpeningTimeout }
   );
   const restored = await page.evaluate(async () => ({
     terrain: window.gameManager.terrainEngine.save(),
@@ -15295,7 +15360,8 @@ for (const [biomeKey, seed, relief, belowZero, size] of [
       (key) =>
         window.gameManager?.sceneAutosave?.ready &&
         window.gameManager?.terrainEngine?.biomeKey === key,
-      biomeKey
+      biomeKey,
+      { timeout: modelOpeningTimeout }
     );
     expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(
       generated.dense.terrain
