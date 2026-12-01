@@ -2453,6 +2453,9 @@ The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
 
 GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+CI uses the project Node version in [.nvmrc](.nvmrc). The first-party checkout,
+setup and artifact actions separately use Node 24 runtimes; updating the project
+version alone does not update those actions.
 Its **CI result** job fails if any required quality, installation, test, emulator
 or browser job fails, is cancelled or is skipped. Read that revision's result
 before merging; a green run on an older commit does not validate later work.
