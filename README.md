@@ -2482,9 +2482,10 @@ player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
 fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
 the normal pixel ratio and shadows. Functional software-WebGL CI disables shadow
 maps, as the Wetlands check already did; it does not certify shadow quality or GPU
-performance. Each initial player-application/model-opening phase has a bounded
-120-second CI budget, or 60 seconds locally. Ordinary actions retain their
-30-second deadline.
+performance. Initial player loading and asset-heavy saved-host model restoration
+use a bounded 120-second CI budget, or 60 seconds locally. Reopening switches
+back to the host before interacting with its campaign picker. The ordinary
+default action deadline remains 30 seconds.
 Software WebGL is supported. Scene-diagnostic assertions allow only the known
 renderer-fallback warning; unexpected warnings, asset failures and application
 errors still fail acceptance.

@@ -12705,6 +12705,7 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     expect(floorInteraction.ringY).toBeGreaterThan(floorInteraction.floorTop);
     expect(floorInteraction.grid).toEqual({ gx: 3, gy: 3 });
     await player.screenshot({ path: testInfo.outputPath('planned-dungeon-player.png') });
+    await page.bringToFront();
     await page.reload();
     await page
       .getByRole('dialog', { name: 'Choose your campaign' })
@@ -12972,6 +12973,7 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
     await player.evaluate(() => window.gameManager.placeableMeshPool.whenSettled());
     await player.screenshot({ path: testInfo.outputPath('conifer-player.png') });
 
+    await page.bringToFront();
     await page.reload();
     await page
       .getByRole('dialog', { name: 'Choose your campaign' })
@@ -12981,7 +12983,9 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
     await page.waitForFunction(
       () =>
         window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.terrainEngine?.biomeKey === 'forestConifer'
+        window.gameManager?.terrainEngine?.biomeKey === 'forestConifer',
+      null,
+      { timeout: modelOpeningTimeout }
     );
     const restored = await page.evaluate(async () => {
       const gm = window.gameManager;

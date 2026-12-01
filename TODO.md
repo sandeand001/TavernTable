@@ -2952,8 +2952,10 @@ tracked below; this is not a claim of production readiness.
       host and player contexts, preserving the CSS viewport and all geometry,
       layout and fixed-size pixel assertions. Functional CPU-rendering CI omits
       untested shadow maps; normal desktop rendering is unchanged. Initial model
-      opening has a dedicated 120-second CI budget while ordinary actions still
-      fail after 30 seconds. The 45 real-asset integration files are partitioned
+      opening and heavy saved-host restoration use the dedicated 120-second CI
+      budget, with host focus restored before reopening. The ordinary default
+      action deadline remains 30 seconds. The 45 real-asset integration files
+      are partitioned
       into two isolated serial shards (23 + 22, verified with no overlap or
       omissions) rather than one 44.7-minute serial job; both remain required.
       Current versioned loaders, protocol
