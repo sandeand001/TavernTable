@@ -140,7 +140,7 @@ jobs:
         if: ${{ always() }}
         run: |
           node -e "require('node:fs').rmSync(require('node:path').join(process.env.RUNNER_TEMP, 'taverntable-asset-keyring.json'), { force: true })"
-      - if: ${{ failure() }}
+      - if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: playwright-browser-failure-${{ matrix.shard }}

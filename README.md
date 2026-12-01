@@ -56,8 +56,7 @@ Restart the local host after changing server code or bundled resource manifests.
 
 ## Current state
 
-- Rendering uses Three.js. The former PIXI renderer has been removed, but some
-  compatibility helpers and old renderer-oriented test fixtures remain.
+- Rendering uses Three.js. The former PIXI renderer has been removed.
 - The orbiting 3D view uses natural perspective. Tactical top-down stays
   orthographic, with parallel edges and no distance-based foreshortening.
 - OBJ/FBX model loading and instanced placeables are wired into the 3D scene.
@@ -66,12 +65,12 @@ Restart the local host after changing server code or bundled resource manifests.
   development key setup and cloud delivery are described in
   [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md#protected-model-delivery).
 - A **Hearthfold preview** is available for all selectable biomes when the
-  Hearthfold protected key is configured. Host previews clad generated building
-  walls, gabled roofs and some fortress walls; planned constructed-room walls
-  render for both host and player. Classic and planned Dungeon previews also use
-  Hearthfold floors and walls. Other roof shapes, towers, gates, stairs, some
-  ruined fortifications, and classic exterior, Dungeon and cavern player walls
-  still need replacement. Existing maps retain their original scenery.
+  Hearthfold protected key is configured. Current cave and Dungeon generation
+  uses Automatic or Manual planned rooms; settlement and castle room layouts
+  are Manual-only until native automatic buildings are ready. Planned
+  constructed-room walls render for both host and player. Some roofs,
+  fortifications and structural details remain procedural. Existing maps retain
+  their saved scenery.
 - Separate native-building pilots include a two-storey townhouse with a usable
   staircase and an open-sided blacksmith with two entrances. They are not yet
   part of selectable settlement generation. The smithy's authored workstations
@@ -1201,63 +1200,28 @@ eight-foot cutaway walls. Other elevation scales retain their own proportions.
 The walls and floors remain ordinary elevation terrain, with no dome shells or
 floor-mask system. Raise, Lower and the existing terrain tools still edit the cave.
 Procedural stalagmite/stalactite formations and their Build tools have been removed.
-New Caverns instead scatter reviewed CC0 stalagmite clusters and stone-column
-models; their stone texture remains visible under ambient cave lighting.
-Crystal Spires uses tinted clusters with local glow. Formations vary in size
-and group into denser, irregular clusters as **Asset Density** rises,
-with sub-square offsets and open pockets between clusters. New generation keeps
-a winding, five-foot-wide supported gap between entrances, shaping the terrain
-and checking transformed scenery bounds. Existing cavern recipes and saved
-placements remain unchanged until explicitly regenerated. The formations are
-removable scenery, not movement-blocking geometry, though opaque Cavern
-formations still block sight.
-New Cavern generation checks transformed model bounds and omits formations that
-would intersect generated boulders; existing saved scenery is not rearranged.
-Fungal Grove also includes glowing purple mushroom clusters and giant red caps
-from the CC0 Asset Quest forest kit, with entrance passages kept clear.
-The Hearthfold Cavern preview builds its classic chamber on the pack's
-two-square modular grid, with varied wall insets, joined authored pieces and
-kit-width physical entrances. Most floor tiles retain only the source ground
-component, with occasional original rocky tiles; large automatic decorations
-are deferred. About half of suitable caves have a supported raised tier, either
-freestanding or along a wall. New caves do not generate the previous long ramp.
-DM-controlled creatures can climb a tier by selecting its wall or upper floor;
-from a wall hold, choose **Climb onto surface**. Player-controlled climbing still
-needs support. The straight Hearthfold ledge aligns the climber visually without
-changing physical grips or other wall faces. DMs can also drag creatures directly
-onto either supported floor level. Existing saved ramps remain supported. The tactical
-grid follows raised floors, and entrance routes remain clear. Planned rooms
-retain their existing footprints. This remains a pilot, not the finished
-replacement for every cave or underground biome. Player wall surfaces still
-need complete visibility-safe tile replacement.
-Existing prototype saves still load without silently altering authored content;
-individual saved formations can be removed with **Select / resize -> Remove**.
-
-The generation review can create additional, initially blank chamber maps and
-shared or separate outside maps. Their logical passages join separate locations
-without requiring the grids to align; each map can be generated or resized
-independently. **Locations, areas & focus -> Add blank linked area** connects another
-available entrance later. Gold markers and passage buttons initiate paid travel,
-while browsing a map never moves a creature. The explicitly labeled physical
-tunnel/chamber control remains available for existing aligned cave areas.
+Current Cavern generation uses planned rooms with Hearthfold scenery, rather
+than the retired standalone chamber/terrace preview. Automatic and Manual plans
+use the current heightfield representation and keep their drawn footprints,
+passages and floor connectors. Fungal Grove uses Hearthfold mushroom models;
+Crystal Fields and Crystal Spires use the Hearthfold crystal sets. Density
+changes the supported scenery without changing another saved map on reopening.
+Base Cavern still defers large loose decorations; structural floor and wall
+pieces are not removed by the decoration-density setting.
+Connected plans join room maps through their doors, outside passages and floor
+connectors. Creature travel and DM map browsing remain separate operations.
 
 All **Underground** variants, including Dungeon, use local visual lighting rather
-than the outdoor sun. Dungeon generation adds torches; enable **Terrain Mode**
-and add more from **Light Sources**, or remove them with **Remove Placeables**. Fungi
+than the outdoor sun. Planned Dungeon generation includes Hearthfold torches.
+The former **Light Sources** and **Remove Placeables** controls are retired. Fungi
 and crystal-like scenery can also emit local light. To keep rendering bounded,
 up to eight nearby sources illuminate the current view without shadow maps; this
 does not implement gameplay darkness or darkvision.
 
-Existing saved caves and manual **Build -> Cave / Dome / Tunnel** shapes remain
-unchanged on load. Seed-locked generation from the main cavern can preserve saved
-areas and connections. A generation change that would remove a linked automatic
-area is refused, including when that area is unedited or occupied. The terrain editor
-and normal Build controls remain available inside each area. Outside Terrain Mode,
-the grid stays on the low cave floors instead of being drawn over the tall rock
-masses. Foreground cavern rock and generated Dungeon perimeter walls that
-obstruct the floor are cut away per viewer and restored as that viewer's camera
-moves; physical collision and character sight are unchanged. Other area types
-do not yet have this cutaway.
+Existing saved terrain is not silently regenerated on load. Terrain editing
+remains under **Map creation**; the former Build panel is not a current generation
+workflow. Physical collision and character sight remain independent of
+viewer-specific rendering and camera cutaways.
 Eligible natural landscapes, including forests, deserts and grassland, can
 occasionally contain intact homes, broken buildings or castle remnants on dry,
 gentle sites without changing the underlying biome. Oasis and coastal sites also
@@ -1278,7 +1242,7 @@ saved map. Lightweight drag ghosts do not rebuild the world's collision solids.
 Choosing a family leaves the map unchanged. **Apply palette only** changes
 colours; it does not replace the existing castle or other generated structures.
 Generation review exposes surface character and moisture only where they are
-currently calibrated. For classic generation, **Generate into** chooses whether
+currently calibrated. For outdoor biome generation, **Generate into** chooses whether
 to replace the current map or add a named separate location. The replacement
 warning is shown unless disabled in this browser; replacing a planned interior
 always requires the whole-interior destination choice described below. Outside
@@ -1302,8 +1266,10 @@ support. More complex castle variants retain the same navigation safety rules.
 #### Planned connected interiors (preview)
 
 For Underground, Castle and Settlement variants, the generation review offers
-**Generate connected rooms** or **Build rooms manually**, alongside the classic
-generator. Choose the grid size, floor count, per-floor room or chamber counts
+**Room layout: Automatic / Manual**, with no Classic or scenery-source selector.
+Automatic is available for cave and Dungeon plans; building layouts are
+Manual-only until the native automatic-building rollout is ready.
+Choose the grid size, floor count, per-floor room or chamber counts
 for automatic generation, and the available dressing density. Manual mode
 opens a DM-only planner before generation; drag to draw, move or resize rooms
 on its five-foot grid, select floors in the sidebar to see the next lower floor
@@ -1327,9 +1293,8 @@ rooms without an override inherit their floor's biome. The initial choice is the
 biome selected in the generation review. Hearthfold applies to supported cavern
 scenery and constructed-room walls; Dungeon rooms also use Hearthfold floors and
 loose scenery. Newly generated constructed rooms use Hearthfold torches; other
-constructed floors remain built-in. Pure Poly
-applies to supported caverns only. Unsupported protected-pack cavern choices
-must be changed or generated with built-in scenery. Existing mixed interiors
+constructed floors remain built-in. Unavailable Hearthfold access is reported
+instead of silently substituting another scenery pack. Existing mixed interiors
 retain their previously saved constructed-room appearance until regenerated.
 For **Connect floors**, click one square on the upper floor; the closest lower
 floor with a room directly beneath it is used, with a warning if floors are
@@ -2475,6 +2440,13 @@ package manifest for this app; lint configuration remains under
 - [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
   with `npm run test:browser`, not Jest.
 
+Tests follow current application behavior. Retiring a workflow also retires its
+acceptance scenarios and exclusive fixtures; do not keep an old visual workflow
+alive by invoking it through an API after its controls have been removed.
+Exercise useful rendering, travel, saving and rejection coverage through current
+workflows instead. Format, protocol and migration checks remain relevant only
+where current loaders and endpoints still handle those inputs.
+
 Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
 the real-asset regressions remain required coverage, not optional replacements.
 The existing stable, watch, coverage, and CI commands still include both groups.
@@ -2491,13 +2463,17 @@ private keyring, not the whole JSON file. Never commit that value or paste it in
 an issue, pull request or chat; private editor selections can also be attached to
 chat automatically. The workflow creates a validated, permission-limited
 keyring under the runner's temporary directory and deletes it before uploading
-failure artifacts. Missing or invalid configuration fails explicitly.
+failure or cancellation artifacts. Missing or invalid configuration fails explicitly.
 
 Key-bearing browser runs disable Playwright network traces, which could otherwise
 capture the authenticated asset-key response. Do not override that protection with
 `--trace=on` or record HAR files when running with a real private keyring.
 Ordinary browser actions have a 30-second deadline so missing controls fail
 promptly; longer generation/render waits must declare their own bounded budgets.
+Player startup waits for the real application and its opening dialog to finish,
+not just the first model to appear. The Hearthfold scenery matrix is partitioned
+by current biome family so each failure identifies its variants and independent
+families can use the existing CI shards.
 Fork pull requests do not receive the secret; their skipped browser gate cannot
 produce a full **CI result** success. A maintainer must review and validate those
 changes on a trusted branch before merging. Other protected artwork/rig packs

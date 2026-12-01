@@ -125,10 +125,9 @@ test.each(['input', 'textarea', 'select', 'button', 'contenteditable'])(
   }
 );
 
-test('Space pan wins over terrain painting and placeable removal', () => {
+test('Space pan wins over terrain painting', () => {
   gm.terrainEngine = new TerrainEngine(5, 5);
   gm.terrainEngine.activate();
-  gm.terrainEngine.setPlaceableRemovalMode(true);
   const terrain = new TerrainInputHandlers(gm);
   const pick = jest.spyOn(terrain, 'getGridCoordinatesFromEvent');
   try {

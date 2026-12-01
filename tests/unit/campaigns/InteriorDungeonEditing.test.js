@@ -535,7 +535,7 @@ test('regenerates untouched cavern scenery for an edit but refuses modified scen
     biomeKey: 'cavern',
   });
   const layout = generated.scene.interiorLayouts[0];
-  layout.scenery = { densityMultiplier: 1, assetPack: 'standard' };
+  layout.scenery = { densityMultiplier: 1, assetPack: 'hearthfold' };
   const area = layout.areas[1];
   const map = generated.scene.maps.find(({ id }) => id === area.mapId);
   map.terrain.placeables = [

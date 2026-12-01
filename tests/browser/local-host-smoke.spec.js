@@ -5,13 +5,12 @@ const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { createCanvas, loadImage } = require('canvas');
 const { test, expect } = require('@playwright/test');
-const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
 // Keep the CSS viewport while reducing software rendering work on hosted runners.
 const wetTest = test.extend({ deviceScaleFactor: process.env.CI ? 0.5 : 1 });
 const { encryptProtectedAsset } = require('../../tools/cloud/protected-assets.js');
 const { syntheticGlb } = require('../helpers/protectedModel.js');
-const { PURE_POLY_ASSETS } = require('../../src/config/assets/PurePolyAssets.js');
 const { HEARTHFOLD_DUNGEON_WALL } = require('../../src/config/assets/HearthfoldAssets.js');
+const { BIOME_GENERATION_FAMILIES } = require('../../src/config/biome/BiomeGenerationFamilies.js');
 const {
   PLANNED_CAVERN_HEIGHTFIELD_VERSION,
 } = require('../../src/terrain/generation/CavernInteriors.js');
@@ -86,6 +85,16 @@ async function stopFixtureHost(childProcess) {
   }
 }
 
+async function openPlayerPage(target, url) {
+  await target.goto(url);
+  await target.waitForFunction(() => !!window.gameManager?.playerApplication, null, {
+    timeout: 60000,
+  });
+  await expect(target.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
+    timeout: 60000,
+  });
+}
+
 async function clickLogicalPortal(target, id) {
   await target.waitForFunction(
     (key) => !!window.gameManager?.threeSceneManager?.scene.getObjectByName(`LogicalPortal:${key}`),
@@ -118,36 +127,6 @@ async function clickLogicalPortal(target, id) {
   expect(point.hit).toBe(id);
   await target.mouse.click(point.x, point.y);
   return point;
-}
-
-async function replaceLegacyAutomaticInterior(target, biomeKey, roomCounts, densityMultiplier = 1) {
-  await target.evaluate(
-    async ({ biomeKey, roomCounts, densityMultiplier }) => {
-      const gm = window.gameManager;
-      const { createAutomaticInteriorPlan } =
-        await import('/src/campaigns/InteriorLayoutGeneration.js');
-      const { replaceCampaignDungeonInterior } =
-        await import('/src/campaigns/CampaignBiomeGeneration.js');
-      const plan = createAutomaticInteriorPlan({
-        biomeKey,
-        cols: gm.cols,
-        rows: gm.rows,
-        seed: 42,
-        floors: roomCounts.map((roomCount, index) => ({
-          id: `floor-${index + 1}`,
-          elevationFeet: index * 10,
-          roomCount,
-        })),
-      });
-      await replaceCampaignDungeonInterior(gm, plan, {
-        seed: 42,
-        biomeKey,
-        densityMultiplier,
-        assetPack: 'standard',
-      });
-    },
-    { biomeKey, roomCounts, densityMultiplier }
-  );
 }
 
 async function clickLogicalAccess(target, id) {
@@ -222,6 +201,18 @@ async function waitForHostSceneRevision(target, revision) {
       { timeout: 30000 }
     )
     .toEqual({ revision: 'synced', clean: true, idle: true, error: null });
+}
+
+async function waitForPlayerCheckpoint(player, host) {
+  const revision = await player.evaluate(async () => {
+    const app = window.gameManager.playerApplication;
+    await app.commands.idle;
+    await Promise.all(app.presentationTasks);
+    if (app.commands.failure) throw app.commands.failure;
+    return app.state.sceneRevision;
+  });
+  await waitForHostSceneRevision(host, revision);
+  await player.bringToFront();
 }
 
 async function clickLogicalBuildingDoor(target, id, outside) {
@@ -689,8 +680,16 @@ async function projectedBuildingStair(page, connectionId, upper, topDown = false
 }
 
 async function viewBuildingInteriorFromAbove(page) {
-  await page.evaluate(() => {
+  await page.waitForFunction(() => !window.gameManager.campaignViewBusy, null, {
+    timeout: 60000,
+  });
+  // Map arrival precedes final movement costs; settle them before another client acts.
+  await page.evaluate(async () => {
     const gm = window.gameManager;
+    if (gm.playerInput) {
+      await gm.playerApplication.commands.idle;
+      await Promise.all(gm.playerApplication.presentationTasks);
+    } else await gm.sceneAutosave.flush();
     const manager = gm.threeSceneManager;
     const map = gm.campaignWorld.getMap(gm.campaignMapId);
     const tile = gm.spatial.tileWorldSize;
@@ -747,123 +746,6 @@ async function inspectBuildingPaths(page, mapId, paths) {
       );
     },
     { mapId, paths }
-  );
-}
-
-async function hearthfoldClimberVisibility(
-  page,
-  id,
-  stage = null,
-  progress = 0.35,
-  tangentOffset = 0
-) {
-  return page.evaluate(
-    async ({ id, stage, progress, tangentOffset }) => {
-      const gm = window.gameManager;
-      const manager = gm.threeSceneManager;
-      const three = manager.three;
-      const renderer = manager.renderer;
-      const token = gm.placedTokens.find((entry) => entry.id === id);
-      if (stage)
-        await new Promise((resolve, reject) => {
-          const deadline = performance.now() + 15000;
-          const observe = () => {
-            const adapter = gm.token3DAdapter;
-            const state = adapter._movementStates.get(token);
-            const motion = state?.surfaceClimb;
-            const approved = adapter._approvedMovements?.get(token);
-            const approvedClimb =
-              stage === 'approvedClimb' &&
-              approved?.sourceKind === 'grip' &&
-              approved.route[approved.index]?.pose.kind === 'grip' &&
-              Math.abs(approved.target.y - approved.start.y) > 0.01;
-            const approach =
-              stage === 'approach' &&
-              motion?.clip === 'walk' &&
-              adapter._movementRoutes.get(token)?.current?.pose.kind === 'grip';
-            if (
-              (approvedClimb && approved.elapsed / approved.duration >= progress) ||
-              (state?.phase === 'surface-climb' &&
-                (approach || motion?.clip === stage) &&
-                motion.elapsed / motion.duration >= progress)
-            )
-              resolve();
-            else if (performance.now() > deadline)
-              reject(new Error(`The cave climber did not reach the ${stage} phase`));
-            else requestAnimationFrame(observe);
-          };
-          observe();
-        });
-      const mesh = token.__threeMesh;
-      const ring = token.__ttSelectionIndicator;
-      const group = [...gm.placeableMeshPool._groups.entries()].find(([key]) =>
-        [...(gm.placeableMeshPool._metadata.get(key)?.values() ?? [])].some(
-          ({ source }) => source.modelKey === 'hearthfold-cave-ledge-straight-full'
-        )
-      );
-      if (!group) throw new Error('The rendered terrace ledge is missing');
-      const blocker = group[1].instancedMesh;
-      const previousTarget = renderer.getRenderTarget();
-      const previousShadowUpdate = renderer.shadowMap.autoUpdate;
-      const previousRingVisible = ring?.visible;
-      const previousBlockerVisible = blocker.visible;
-      const previousMeshVisible = mesh.visible;
-      const previousPosition = mesh.position.clone();
-      const width = 1024;
-      const height = Math.round((width * manager.canvas.clientHeight) / manager.canvas.clientWidth);
-      const target = new three.WebGLRenderTarget(width, height);
-      const render = () => {
-        const pixels = new Uint8Array(width * height * 4);
-        renderer.setRenderTarget(target);
-        renderer.clear();
-        renderer.render(manager.scene, manager.camera);
-        renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
-        return pixels;
-      };
-      const changedPixels = (a, b) => {
-        let count = 0;
-        for (let i = 0; i < a.length; i += 4)
-          if (
-            Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) >
-            12
-          )
-            count++;
-        return count;
-      };
-      try {
-        renderer.shadowMap.autoUpdate = false;
-        if (ring) ring.visible = false;
-        if (tangentOffset) {
-          mesh.position.x -= token.surfaceHold.normal.z * tangentOffset;
-          mesh.position.z += token.surfaceHold.normal.x * tangentOffset;
-          mesh.updateMatrixWorld(true);
-        }
-        blocker.visible = true;
-        mesh.visible = true;
-        const withActor = render();
-        mesh.visible = false;
-        const withoutActor = render();
-        blocker.visible = false;
-        mesh.visible = true;
-        const unobstructedActor = render();
-        mesh.visible = false;
-        const unobstructedEmpty = render();
-        return {
-          visible: changedPixels(withActor, withoutActor),
-          unobstructed: changedPixels(unobstructedActor, unobstructedEmpty),
-        };
-      } finally {
-        mesh.visible = previousMeshVisible;
-        mesh.position.copy(previousPosition);
-        mesh.updateMatrixWorld(true);
-        if (ring) ring.visible = previousRingVisible;
-        blocker.visible = previousBlockerVisible;
-        renderer.shadowMap.autoUpdate = previousShadowUpdate;
-        renderer.setRenderTarget(previousTarget);
-        target.dispose();
-      }
-    },
-    { id, stage, progress, tangentOffset }
   );
 }
 
@@ -1943,7 +1825,7 @@ test('shaped caverns generate natural relief without blocking passages or floor 
   try {
     const player = await playerContext.newPage();
     observeShaderErrors(player);
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
+    await openPlayerPage(player, `${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(
       () =>
         window.gameManager?.publicPlayerPresentation &&
@@ -2144,7 +2026,10 @@ test('a player can use a visible portal without seeing its hidden destination', 
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction((id) => {
       const gm = window.gameManager;
       return (
@@ -2179,10 +2064,8 @@ test('a player can use a visible portal without seeing its hidden destination', 
   }
 });
 
-test('classic biome generation adds a named map without replacing the interior', async ({
-  page,
-}) => {
-  const campaignName = 'Playwright classic biome addition';
+test('biome generation adds a named map without replacing the interior', async ({ page }) => {
+  const campaignName = 'Playwright biome addition';
   await page.goto(hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
   await login.getByLabel('Host access key').fill(hostKey);
@@ -2256,8 +2139,8 @@ test('classic biome generation adds a named map without replacing the interior',
   expect(reopened.maps.some(({ name }) => name === 'Meadow outside')).toBe(true);
 });
 
-test('classic generation confirms replacing a whole planned interior', async ({ page }) => {
-  const campaignName = 'Playwright classic interior replacement';
+test('biome generation confirms replacing a whole planned interior', async ({ page }) => {
+  const campaignName = 'Playwright interior replacement';
   await page.goto(hostURL);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
   await login.getByLabel('Host access key').fill(hostKey);
@@ -3117,7 +3000,10 @@ test('replacing an occupied interior clears the removed player viewpoint', async
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction(
       () => !!window.gameManager?.playerApplication?.state?.observerTokenId
     );
@@ -3248,154 +3134,6 @@ test('automatic connected rooms honor different floor sizes', async ({ page }) =
       floor.gridSize.rows * 5
     );
   }
-});
-
-test('a legacy automatic multi-floor castle interior remains editable with physical stairs', async ({
-  page,
-}) => {
-  const campaignName = 'Playwright castle interior';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    gm.terrainEngine.setBiomeSeed(42);
-    await gm.sceneAutosave.flush();
-    await gm.characterServices.library.flush();
-  });
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.locator('[data-biome-family="castle"]').click();
-  await page.locator('label[for="biome-seed-lock"]').click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Castle' });
-  await expect(
-    review.getByLabel('Room layout').locator('option[value="automatic"]')
-  ).toBeDisabled();
-  await expect(review.getByLabel('Room layout')).toHaveValue('manual');
-  await review.getByRole('button', { name: 'Cancel' }).click();
-  await replaceLegacyAutomaticInterior(page, 'castle', [2, 1]);
-  const scene = await page.evaluate(() => window.gameManager.campaignWorld.save());
-  const layout = scene.interiorLayouts[0];
-  const flight = layout.plan.connections.find(({ kind }) => kind === 'stairs');
-  const lowerEnd = flight.ends.find(
-    (end) => layout.plan.areas.find(({ id }) => id === end.areaId).floorId === 'floor-1'
-  );
-  const upperEnd = flight.ends.find((end) => end !== lowerEnd);
-  const lowerMapId = layout.areas.find(({ areaId }) => areaId === lowerEnd.areaId).mapId;
-  const upperMapId = layout.areas.find(({ areaId }) => areaId === upperEnd.areaId).mapId;
-  expect(layout.connectorFixtureVersion).toBe(4);
-  expect(
-    scene.maps
-      .find(({ id }) => id === lowerMapId)
-      .terrain.geometry.volumes.some(({ id }) => id.includes(`:stairs:${flight.id}:step-`))
-  ).toBe(true);
-  expect(
-    scene.maps
-      .find(({ id }) => id === upperMapId)
-      .terrain.geometry.volumes.some(
-        ({ id, throughTerrain }) =>
-          id === `${upperEnd.areaId}:stairs:opening:${flight.id}` && throughTerrain
-      )
-  ).toBe(true);
-  expect(
-    layout.plan.areas.filter((area) => area.floorId === 'floor-1' && area.kind === 'room')
-  ).toHaveLength(2);
-  expect(
-    layout.plan.areas.filter((area) => area.floorId === 'floor-2' && area.kind === 'room')
-  ).toHaveLength(1);
-  expect(
-    layout.areas.every(
-      ({ mapId }) => scene.maps.find(({ id }) => id === mapId).terrain.biome === 'castle'
-    )
-  ).toBe(true);
-  expect(
-    layout.areas
-      .flatMap(({ mapId }) => scene.maps.find(({ id }) => id === mapId).terrain.placeables)
-      .some(
-        ({ modelKey, gridOffsetX, gridOffsetY }) =>
-          modelKey === 'source-dungeon-torch' && (gridOffsetX !== 0 || gridOffsetY !== 0)
-      )
-  ).toBe(true);
-  const firstRoom = layout.plan.areas.find(({ id }) => id === 'room-1-1');
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  const overview = page.getByRole('dialog', { name: 'DM location overview' });
-  await overview.getByRole('button', { name: 'Edit interior layout' }).click();
-  const planner = page.getByRole('dialog', { name: 'Interior layout planner' });
-  const room = planner.locator('[data-area-id="room-1-1"] rect').first();
-  const roomBox = await room.boundingBox();
-  await page.mouse.click(roomBox.x + roomBox.width / 2, roomBox.y + roomBox.height / 2);
-  const resize = planner.getByLabel('Resize room');
-  await resize.scrollIntoViewIfNeeded();
-  const handle = await resize.boundingBox();
-  const { cellX } = await plannerGridMetrics(planner.getByLabel('Interior planning grid'));
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(handle.x + handle.width / 2 - cellX, handle.y + handle.height / 2);
-  await page.mouse.up();
-  await planner.getByRole('button', { name: 'Use interior plan' }).click();
-  await expect(overview.getByRole('status')).toContainText('Interior layout saved.');
-  const edited = await page.evaluate(
-    () => window.gameManager.campaignWorld.save().interiorLayouts[0]
-  );
-  expect(edited.plan.areas.find(({ id }) => id === 'room-1-1').widthFeet).toBe(
-    firstRoom.widthFeet - 5
-  );
-  const lowerBox = await overview.locator(`[data-overview-map="${lowerMapId}"]`).boundingBox();
-  await page.mouse.click(lowerBox.x + lowerBox.width / 2, lowerBox.y + lowerBox.height / 2);
-  await page.waitForFunction((id) => window.gameManager.campaignMapId === id, lowerMapId);
-  const passageId = layout.connections.find(
-    ({ connectionId }) => connectionId === flight.id
-  ).passageId;
-  await expect
-    .poll(() =>
-      page.evaluate(
-        (id) =>
-          !!window.gameManager.threeSceneManager.scene.getObjectByName(`LogicalPassageTop:${id}`),
-        passageId
-      )
-    )
-    .toBe(true);
-});
-
-test('a legacy multi-floor ordinary building interior retains its dressing density', async ({
-  page,
-}) => {
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright building interior');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.locator('[data-biome-family="settlement"]').click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Settlement' });
-  await review.locator('[name="variant"]').selectOption('town');
-  await expect(
-    review.getByLabel('Room layout').locator('option[value="automatic"]')
-  ).toBeDisabled();
-  await expect(review.getByLabel('Room layout')).toHaveValue('manual');
-  await review.getByRole('button', { name: 'Cancel' }).click();
-  await replaceLegacyAutomaticInterior(page, 'town', [1, 1], 1.65);
-  const scene = await page.evaluate(() => window.gameManager.campaignWorld.save());
-  const layout = scene.interiorLayouts[0];
-  expect(layout.plan.floors).toHaveLength(2);
-  expect(layout.scenery.densityMultiplier).toBe(1.65);
-  expect(
-    layout.areas.every(
-      ({ mapId }) => scene.maps.find(({ id }) => id === mapId).terrain.biome === 'town'
-    )
-  ).toBe(true);
 });
 
 test('a DM can automatically generate and reopen connected multi-floor caverns', async ({
@@ -4034,7 +3772,10 @@ test('a player sees authorized mixed-biome sight that follows doors and conditio
   const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction(() => {
       const gm = window.gameManager;
       const sight = gm?.threeSceneManager?.scene.getObjectByName('AuthorizedLogicalSight');
@@ -4382,7 +4123,7 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
           },
         ],
       },
-      { seed: 1, densityMultiplier: 1.65, assetPack: 'standard' }
+      { seed: 1, densityMultiplier: 1.65, assetPack: 'hearthfold' }
     );
     const library = gm.characterServices.library;
     const id = await library.create('Ramp explorer');
@@ -4408,8 +4149,7 @@ test('a player can pick and walk on a generated ramp', async ({ page, browser })
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.bringToFront();
+    await openPlayerPage(player, `${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(
       () => {
         const gm = window.gameManager;
@@ -4655,7 +4395,10 @@ test('a player sees only authorized content through a physical shaft', async ({
   const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction(() => {
       const sight =
         window.gameManager?.threeSceneManager?.scene.getObjectByName('AuthorizedLogicalSight');
@@ -4877,7 +4620,10 @@ test('a physical trap door updates both host and player views and survives reope
   const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction(() => window.gameManager?.playerApplication?.state?.publicScene);
     await player.getByRole('tab', { name: /Settings/ }).click();
     const open = player.getByRole('button', { name: 'Open Trap door' });
@@ -5210,358 +4956,6 @@ test('browser WebCrypto renders protected models for owner and player providers 
   expect(downloads).toHaveLength(3);
 });
 
-test('legacy protected biome scenery renders and reopens for host and player', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(180000);
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-protected-biomes-'));
-  const key = randomBytes(32);
-  const keyring = path.join(directory, 'keys.json');
-  await fs.writeFile(
-    keyring,
-    JSON.stringify({ version: 1, keys: { 'pure-poly-v1': key.toString('base64') } })
-  );
-  const data = path.join(directory, 'data');
-  const assetRoot = path.join(directory, 'models');
-  const protectedFolder = path.join(assetRoot, 'assets', 'protected');
-  let protectedHost;
-  const host = { url: null, hostKeyFile: path.join(data, 'host-access-key') };
-  let playerContext;
-  const canvas = createCanvas(2, 2);
-  const paint = canvas.getContext('2d');
-  paint.fillStyle = '#777777';
-  paint.fillRect(0, 0, 2, 2);
-  const model = syntheticGlb({
-    images: [{ uri: `data:image/png;base64,${canvas.toBuffer('image/png').toString('base64')}` }],
-    textures: [{ source: 0 }],
-    materials: [{ doubleSided: true, pbrMetallicRoughness: { baseColorTexture: { index: 0 } } }],
-    meshes: [{ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1 }, material: 0 }] }],
-  });
-  const envelopes = new Map(
-    PURE_POLY_ASSETS.map(({ id }) => [
-      id,
-      encryptProtectedAsset(model, { key, keyId: 'pure-poly-v1', assetId: id }),
-    ])
-  );
-  const intercept = (route) => {
-    const filename = new URL(route.request().url()).pathname.split('/').pop();
-    const envelope = envelopes.get(filename.replace(/\.ttasset$/, ''));
-    if (!envelope) return route.abort();
-    return route.fulfill({ status: 200, contentType: 'application/octet-stream', body: envelope });
-  };
-  try {
-    await fs.mkdir(protectedFolder, { recursive: true });
-    for (const [id, envelope] of envelopes)
-      await fs.writeFile(path.join(protectedFolder, `${id}.ttasset`), envelope);
-    const script = `
-      const fs = require('node:fs/promises');
-      const path = require('node:path');
-      const [root, data, keyring, assetRoot] = process.argv.slice(1);
-      const { startLocalHost } = require(path.join(root, 'tools', 'local-host.js'));
-      const { SceneryModels } = require(path.join(root, 'tools', 'scenery-models.js'));
-      const { loadProtectedAssetKeys } = require(path.join(root, 'tools', 'cloud', 'protected-assets.js'));
-      (async () => {
-        const protectedAssetKeys = await loadProtectedAssetKeys(root, keyring);
-        const sceneryModels = new SceneryModels({ root, protectedAssetKeys });
-        const readAsset = sceneryModels.readAsset.bind(sceneryModels);
-        sceneryModels.readAsset = file => file.startsWith('assets/protected/')
-          ? fs.readFile(path.join(assetRoot, file))
-          : readAsset(file);
-        const host = await startLocalHost({
-          root, port: 0, dataDirectory: data, protectedAssetKeysFile: keyring, sceneryModels,
-        });
-        console.log('TavernTable host ready ' + JSON.stringify({ url: host.url }));
-        process.once('SIGTERM', () => host.close().catch(error => {
-          console.error(error);
-          process.exitCode = 1;
-        }));
-      })().catch(error => { console.error(error); process.exitCode = 1; });
-    `;
-    protectedHost = spawn(process.execPath, ['-e', script, root, data, keyring, assetRoot], {
-      cwd: root,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE: undefined },
-    });
-    let errors = '';
-    protectedHost.stderr.on('data', (chunk) => (errors = (errors + chunk).slice(-4000)));
-    host.url = await new Promise((resolve, reject) => {
-      let output = '';
-      const timer = setTimeout(
-        () => reject(new Error(`Protected host timed out: ${errors}`)),
-        15000
-      );
-      protectedHost.once('error', (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      protectedHost.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`Protected host exited ${code}: ${errors}`));
-      });
-      protectedHost.stdout.on('data', (chunk) => {
-        output += chunk;
-        const line = output
-          .split('\n')
-          .find((entry) => entry.startsWith('TavernTable host ready '));
-        if (!line) return;
-        clearTimeout(timer);
-        resolve(JSON.parse(line.slice('TavernTable host ready '.length)).url);
-      });
-    });
-    await page.route('**/assets/protected/*.ttasset', intercept);
-    await page.goto(host.url);
-    const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-    await login
-      .getByLabel('Host access key')
-      .fill((await fs.readFile(host.hostKeyFile, 'utf8')).trim());
-    await login.getByRole('button', { name: 'Sign in as host' }).click();
-    const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-    await picker.getByLabel('Campaign name', { exact: true }).fill('Protected biome fixture');
-    await picker.getByLabel('Campaign ruleset').selectOption('2014');
-    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-    await page.waitForFunction(
-      () =>
-        window.gameManager?.sceneAutosave?.ready &&
-        !window.gameManager.sceneAutosave.dirty &&
-        !window.gameManager.sceneAutosave.writing
-    );
-    await page.getByRole('tab', { name: /Map creation/ }).click();
-    await page.getByRole('button', { name: /Underground/ }).click();
-    await page.evaluate(() => window.gameManager.terrainEngine.setBiomeSeed(42));
-    await page.getByRole('button', { name: 'Generate', exact: true }).click();
-    const review = page.getByRole('dialog', { name: 'Underground' });
-    await review.locator('[name="variant"]').selectOption('cavern');
-    await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
-    await expect(review.locator('button[type="submit"]')).toBeDisabled();
-    await expect(review.locator('[data-scenery-availability]')).toContainText(
-      'Hearthfold scenery unavailable'
-    );
-    await review.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await expect(review).toBeHidden();
-    await page.evaluate(async () => {
-      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-      await replaceCampaignBiome(
-        window.gameManager,
-        { biomeKey: 'cavern', seed: 42, assetPack: 'pure-poly' },
-        { cols: 25, rows: 25 }
-      );
-    });
-    const generated = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      await gm.placeableMeshPool.whenSettled();
-      await gm.sceneAutosave.flush();
-      const entries = (await gm.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-        modelKey?.startsWith('pure-poly-')
-      );
-      return {
-        entries,
-        recipe: gm.terrainEngine.generationRecipe,
-        torches: (await gm.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-          /torch|lantern/i.test(modelKey || '')
-        ),
-      };
-    });
-    expect(generated.entries.length).toBeGreaterThan(0);
-    expect(new Set(generated.entries.map(({ modelKey }) => modelKey)).size).toBeGreaterThan(1);
-    expect(generated.recipe.values.assetPack).toBe('pure-poly');
-    expect(generated.torches).toEqual([]);
-    const invite = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      const library = gm.characterServices.library;
-      const id = await library.create('Protected explorer');
-      await library.flush();
-      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-      const { token } = await placeSavedCharacter(gm, id, 12, 12, { appearance: 'mannequin' });
-      await token.__threeMeshPromise;
-      await gm.sceneAutosave.flush();
-      const invitation = await library.store.sessionCall('createInvite', [
-        gm.campaign.id,
-        { name: 'Protected player' },
-      ]);
-      await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-      return invitation.invite;
-    });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    await playerContext.route('**/assets/protected/*.ttasset', intercept);
-    const player = await playerContext.newPage();
-    await player.goto(`${host.url}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.waitForFunction(() =>
-      [...(window.gameManager?.placeableMeshPool?._metadata?.values() || [])].some((entries) =>
-        [...entries.values()].some(({ source }) => source?.modelKey?.startsWith('pure-poly-'))
-      )
-    );
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-      timeout: process.env.CI ? 60000 : 15000,
-    });
-    await player.evaluate(() => window.gameManager.placeableMeshPool.whenSettled());
-    const rendered = await player.evaluate(() =>
-      [...window.gameManager.placeableMeshPool._groups.values()]
-        .filter(({ instancedMesh }) => instancedMesh.name.includes('pure-poly-'))
-        .every(({ instancedMesh }) =>
-          (Array.isArray(instancedMesh.material)
-            ? instancedMesh.material
-            : [instancedMesh.material]
-          ).every((material) => Boolean(material.map?.image))
-        )
-    );
-    expect(rendered).toBe(true);
-    await playerContext.close();
-    playerContext = null;
-    await page.reload();
-    await page
-      .getByRole('dialog', { name: 'Choose your campaign' })
-      .locator('article', { hasText: 'Protected biome fixture' })
-      .getByRole('button', { name: 'Open', exact: true })
-      .click();
-    await page.waitForFunction(
-      () =>
-        window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.terrainEngine?.generationRecipe?.values?.assetPack === 'pure-poly'
-    );
-    expect(
-      await page.evaluate(async () =>
-        (await window.gameManager.placeableMeshPool.snapshotPlacements()).some(({ modelKey }) =>
-          modelKey?.startsWith('pure-poly-')
-        )
-      )
-    ).toBe(true);
-    const connected = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      const { addCampaignDungeonInterior } =
-        await import('/src/campaigns/CampaignBiomeGeneration.js');
-      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-      const { changeCampaignDoor } = await import('/src/campaigns/CampaignDoorActions.js');
-      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-      const plan = {
-        version: 1,
-        floors: [{ id: 'floor', elevationFeet: 0 }],
-        areas: [
-          { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
-          {
-            id: 'private',
-            name: 'PROTECTED PRIVATE ROOM',
-            floorId: 'floor',
-            xFeet: 35,
-            zFeet: 0,
-            widthFeet: 20,
-            depthFeet: 20,
-          },
-        ],
-        connections: [
-          {
-            id: 'door',
-            kind: 'door',
-            ends: [
-              { areaId: 'entry', side: 'east', offsetFeet: 5 },
-              { areaId: 'private', side: 'west', offsetFeet: 5 },
-            ],
-          },
-        ],
-      };
-      await addCampaignDungeonInterior(gm, plan, {
-        seed: 42,
-        biomeKey: 'cavern',
-        densityMultiplier: 0,
-        assetPack: 'pure-poly',
-        locationName: 'Protected connected fixture',
-      });
-      const layout = gm.campaignWorld.save().interiorLayouts.at(-1);
-      const entryId = layout.areas.find(({ areaId }) => areaId === 'entry').mapId;
-      const roomId = layout.areas.find(({ areaId }) => areaId === 'private').mapId;
-      await changeCampaignView(gm, { mapId: roomId });
-      await gm.placeableMeshPool.addPlaceable(
-        {
-          type: 'rock',
-          modelKey: 'pure-poly-stalagmite-01',
-          placeableId: 'pure-poly-stalagmite-01',
-          generatedBiome: true,
-          biomeKey: 'cavern',
-          biomeSeed: 42,
-          gridX: 0,
-          gridY: 1,
-          angleRadians: Math.PI / 4,
-          heightOffset: 0.1,
-          persistedScale: { x: 0.08, y: 0.08, z: 0.08 },
-        },
-        { strict: true }
-      );
-      await gm.sceneAutosave.flush();
-      await changeCampaignView(gm, { mapId: entryId });
-      const library = gm.characterServices.library;
-      const characterId = await library.create('Protected doorway observer');
-      await library.flush();
-      await placeSavedCharacter(gm, characterId, 3, 1, { appearance: 'mannequin' });
-      await gm.sceneAutosave.flush();
-      await changeCampaignDoor(gm, layout.connections[0].passageId, { open: true });
-      const invitation = await library.store.sessionCall('createInvite', [
-        gm.campaign.id,
-        { name: 'Protected doorway player' },
-      ]);
-      await library.store.sessionCall('assignCharacter', [
-        gm.campaign.id,
-        invitation.id,
-        characterId,
-        true,
-      ]);
-      return { invite: invitation.invite, roomId };
-    });
-    playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    await playerContext.route('**/assets/protected/*.ttasset', intercept);
-    const connectedPlayer = await playerContext.newPage();
-    await connectedPlayer.goto(
-      `${host.url}/player.html#invite=${encodeURIComponent(connected.invite)}`
-    );
-    await connectedPlayer.waitForFunction(
-      () =>
-        window.gameManager?.playerApplication?.state?.publicScene &&
-        window.gameManager.publicPlayerPresentation?.revision ===
-          window.gameManager.playerApplication.state.sceneRevision,
-      null,
-      { timeout: 30000 }
-    );
-    await connectedPlayer.waitForFunction(
-      () =>
-        window.gameManager?.threeSceneManager?.scene
-          .getObjectByName('AuthorizedLogicalScenery')
-          ?.getObjectByName('Placeables:pure-poly-stalagmite-01')?.count > 0,
-      null,
-      { timeout: 30000 }
-    );
-    expect(
-      await connectedPlayer.evaluate(() => {
-        const mesh = window.gameManager.threeSceneManager.scene
-          .getObjectByName('AuthorizedLogicalScenery')
-          .getObjectByName('Placeables:pure-poly-stalagmite-01');
-        return (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).every((material) =>
-          Boolean(material.map?.image)
-        );
-      })
-    ).toBe(true);
-    const projection = await connectedPlayer.evaluate(() =>
-      JSON.stringify(window.gameManager.playerApplication.state.publicScene)
-    );
-    expect(projection).not.toContain(connected.roomId);
-    expect(projection).not.toContain('PROTECTED PRIVATE ROOM');
-    expect(projection).not.toContain('sceneryVisibility');
-    expect(projection).toContain('pure-poly-stalagmite-01');
-  } finally {
-    try {
-      await playerContext?.close();
-      if (!page.isClosed()) await page.unroute('**/assets/protected/*.ttasset', intercept);
-    } finally {
-      if (protectedHost && protectedHost.exitCode === null && protectedHost.signalCode === null) {
-        const exited = new Promise((resolve) => protectedHost.once('exit', resolve));
-        protectedHost.kill('SIGTERM');
-        const timeout = setTimeout(() => protectedHost.kill('SIGKILL'), 5000);
-        await exited;
-        clearTimeout(timeout);
-      }
-      await fs.rm(directory, { recursive: true, force: true });
-    }
-  }
-});
-
 test('partly visible encrypted scenery stays clipped and disappears when its door closes', async ({
   page,
   browser,
@@ -5761,10 +5155,10 @@ test('partly visible encrypted scenery stays clipped and disappears when its doo
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     await playerContext.route('**/assets/protected/pure-poly-stalagmite-0*.ttasset', intercept);
     const player = await playerContext.newPage();
-    await player.goto(`${host.url}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-      timeout: 30000,
-    });
+    await openPlayerPage(
+      player,
+      `${host.url}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+    );
     await player.waitForFunction(
       () => {
         const gm = window.gameManager;
@@ -5989,7 +5383,10 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
     }, pilot);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const outsidePlayer = await playerContext.newPage();
-    await outsidePlayer.goto(`${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`);
+    await openPlayerPage(
+      outsidePlayer,
+      `${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`
+    );
     await outsidePlayer.waitForFunction(
       () => {
         const models = [
@@ -6059,7 +5456,10 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
     await page.screenshot({ path: testInfo.outputPath('cottage-interior.png') });
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`
+    );
     await player.waitForFunction(
       () => {
         const models = [
@@ -6076,9 +5476,6 @@ test('the native Hearthfold cottage renders for host and player and reopens furn
       null,
       { timeout: 60000 }
     );
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-      timeout: 60000,
-    });
     await player.screenshot({ path: testInfo.outputPath('cottage-player.png') });
     await playerContext.close();
     playerContext = null;
@@ -6320,7 +5717,7 @@ test('the native building showcase has distinct enterable homes and a shop for h
       );
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         ({ floorId, door, furniture }) => {
           const gm = window.gameManager;
@@ -6334,9 +5731,6 @@ test('the native building showcase has distinct enterable homes and a shop for h
         { floorId: current.floorId, ...expected[index] },
         { timeout: 60000 }
       );
-      await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-        timeout: 60000,
-      });
       await playerContext.close();
       playerContext = null;
     }
@@ -6509,7 +5903,10 @@ test('the native townhouse has enterable, furnished floors and usable stairs for
     await page.screenshot({ path: testInfo.outputPath('townhouse-ground.png') });
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`
+    );
     await player.waitForFunction(
       (groundId) => {
         const gm = window.gameManager;
@@ -6582,6 +5979,7 @@ test('the native townhouse has enterable, furnished floors and usable stairs for
       fixture.groundId,
       { timeout: 60000 }
     );
+    await waitForPlayerCheckpoint(player, page);
     await page.evaluate(() => window.gameManager.sceneAutosave.flush());
     await playerContext.close();
     playerContext = null;
@@ -6771,7 +6169,7 @@ test('the native village trade trio has enterable furnished buildings for host a
       );
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         ({ floorId, wall, furnishing }) => {
           const gm = window.gameManager;
@@ -6994,7 +6392,7 @@ test('the native weaver tailor and herbalist are playable for host and player', 
       );
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         ({ floorId, wall, furniture }) => {
           const gm = window.gameManager;
@@ -7049,7 +6447,10 @@ test('the native weaver tailor and herbalist are playable for host and player', 
     );
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(stairVisitor.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(stairVisitor.invitation)}`
+    );
     await player.waitForFunction(
       (floorId) => window.gameManager?.campaignMapId === floorId,
       showcase.cases[0].floorId,
@@ -7098,6 +6499,7 @@ test('the native weaver tailor and herbalist are playable for host and player', 
       showcase.cases[0].floorId,
       { timeout: 60000 }
     );
+    await waitForPlayerCheckpoint(player, page);
     await playerContext.close();
     playerContext = null;
     await page.evaluate(() => window.gameManager.sceneAutosave.flush());
@@ -7323,7 +6725,7 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
       );
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         ({ floorId, wall, furniture }) => {
           const gm = window.gameManager;
@@ -7378,7 +6780,10 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
     );
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(stairVisitor.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(stairVisitor.invitation)}`
+    );
     await player.waitForFunction(
       (floorId) => window.gameManager?.campaignMapId === floorId,
       showcase.cases[1].floorId,
@@ -7439,6 +6844,7 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
       showcase.cases[1].floorId,
       { timeout: 60000 }
     );
+    await waitForPlayerCheckpoint(player, page);
     await playerContext.close();
     playerContext = null;
     await page.evaluate(() => window.gameManager.sceneAutosave.flush());
@@ -7807,7 +7213,7 @@ test('the L-shaped tavern has a furnished, traversable separate interior for hos
     }, fixture.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
       ({ insideId, tokenId }) => {
         const gm = window.gameManager;
@@ -8280,7 +7686,7 @@ test('a compact inn exterior opens into a larger furnished interior for host and
     }, fixture.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
       (groundId) => window.gameManager?.campaignMapId === groundId,
       fixture.groundId,
@@ -8423,7 +7829,10 @@ test('a compact inn exterior opens into a larger furnished interior for host and
     }, stairVisitor.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const upstairsPlayer = await playerContext.newPage();
-    await upstairsPlayer.goto(`${url}/player.html#invite=${encodeURIComponent(stairInvitation)}`);
+    await openPlayerPage(
+      upstairsPlayer,
+      `${url}/player.html#invite=${encodeURIComponent(stairInvitation)}`
+    );
     await upstairsPlayer.waitForFunction(
       (upperId) => window.gameManager?.campaignMapId === upperId,
       fixture.upperId,
@@ -8931,7 +8340,7 @@ test('a larger chapel keeps its stained glass, seating and clear aisle for host 
     }, fixture.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
       (insideId) => window.gameManager?.campaignMapId === insideId,
       fixture.insideId,
@@ -9153,7 +8562,7 @@ test('a larger village shop has visible windows and a usable counter for host an
     }, fixture.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
       (insideId) => window.gameManager?.campaignMapId === insideId,
       fixture.insideId,
@@ -9449,7 +8858,7 @@ test('expanded compact interiors support real-model traversal and player movemen
       }, visitor.characterId);
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         (insideId) => window.gameManager?.campaignMapId === insideId,
         visitor.insideId,
@@ -10263,7 +9672,10 @@ test('Hearthfold farm buildings have real-model access, stocked rooms and a dura
       }, audit);
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(visitor.invite)}`);
+      await openPlayerPage(
+        player,
+        `${url}/player.html#invite=${encodeURIComponent(visitor.invite)}`
+      );
       await player.waitForFunction(
         ({ tokenId, mapId }) => {
           const gm = window.gameManager;
@@ -11716,7 +11128,10 @@ for (const scenario of [
           ? clickMappedWindow(player, fixture.windowId)
           : clickPhysicalWindow(player, fixture.windowId);
       };
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+      await openPlayerPage(
+        player,
+        `${url}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+      );
       await player.waitForFunction(
         ({ exteriorId, tokenId, blockedSize }) => {
           const gm = window.gameManager;
@@ -11929,7 +11344,10 @@ for (const release of ['climb down', 'let go']) {
       });
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(fixture.invite)}`);
+      await openPlayerPage(
+        player,
+        `${url}/player.html#invite=${encodeURIComponent(fixture.invite)}`
+      );
       await player.waitForFunction(
         ({ insideId, tokenId }) =>
           window.gameManager?.campaignMapId === insideId &&
@@ -12137,7 +11555,7 @@ test('a player can use a level entrance and a guarded proportional staircase', a
     }, fixture.characterId);
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
     await player.waitForFunction(
       ({ groundId, tokenId }) => {
         const gm = window.gameManager;
@@ -12161,6 +11579,7 @@ test('a player can use a level entrance and a guarded proportional staircase', a
       fixture,
       { timeout: 60000 }
     );
+    await waitForPlayerCheckpoint(player, page);
     await clickLogicalStair(player, fixture.stairsId);
     const stairDialog = player.getByRole('dialog', { name: 'Traversal options' });
     await expect(stairDialog.getByRole('button', { name: /^Use\b/ })).toBeEnabled();
@@ -12518,7 +11937,7 @@ test('the native merchant, barn and chapel are playable for host and player', as
       );
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
       await player.waitForFunction(
         ({ floorId, wall, furniture }) => {
           const gm = window.gameManager;
@@ -12598,7 +12017,10 @@ test('the native merchant, barn and chapel are playable for host and player', as
     );
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`
+    );
     await player.waitForFunction(
       (floorId) => window.gameManager?.campaignMapId === floorId,
       showcase.cases[0].floorId,
@@ -12673,6 +12095,7 @@ test('the native merchant, barn and chapel are playable for host and player', as
       showcase.cases[0].floorId,
       { timeout: 60000 }
     );
+    await waitForPlayerCheckpoint(player, page);
     await playerContext.close();
     playerContext = null;
     await page.evaluate(() => window.gameManager.sceneAutosave.flush());
@@ -12847,7 +12270,10 @@ test('the native open smithy has usable entrances and a roofless workshop for ho
     await page.screenshot({ path: testInfo.outputPath('smithy-interior.png') });
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(fixture.invitation)}`);
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(fixture.invitation)}`
+    );
     await player.waitForFunction(
       (floorId) => {
         const gm = window.gameManager;
@@ -12865,9 +12291,6 @@ test('the native open smithy has usable entrances and a roofless workshop for ho
       fixture.floorId,
       { timeout: 60000 }
     );
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden({
-      timeout: 60000,
-    });
     await viewBuildingInteriorFromAbove(player);
     await player.screenshot({ path: testInfo.outputPath('smithy-player.png') });
     const exit = await projectedBuildingDoor(player, fixture.entryId);
@@ -12995,140 +12418,6 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
   ['town', 'settlement', 'Settlement', 'hearthfold-mod-wall-plaster'],
   ['city', 'settlement', 'Settlement', 'hearthfold-mod-wall-brick'],
   ['castle', 'castle', 'Castle', 'hearthfold-mod-wall-stone'],
-  ['dungeon', 'underground', 'Underground', 'hearthfold-dungeon-wall'],
-]) {
-  test(`legacy Hearthfold ${biomeKey} renders its physically aligned construction walls`, async ({
-    page,
-  }, testInfo) => {
-    test.skip(
-      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
-      'The private Hearthfold preview key is not configured'
-    );
-    setBrowserTestTimeout(180000);
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-hearthfold-building-'));
-    let protectedHost;
-    try {
-      const host = launchHearthfoldHost(directory);
-      protectedHost = host.childProcess;
-      const url = await host.ready;
-      await page.goto(url);
-      const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-      await login
-        .getByLabel('Host access key')
-        .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
-      await login.getByRole('button', { name: 'Sign in as host' }).click();
-      const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-      await picker
-        .getByLabel('Campaign name', { exact: true })
-        .fill(`Hearthfold ${biomeKey} fixture`);
-      await picker.getByLabel('Campaign ruleset').selectOption('2014');
-      await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-      await page.getByRole('tab', { name: /Map creation/ }).click();
-      await page.locator(`[data-biome-family="${familyKey}"]`).click();
-      await page.evaluate(() => window.gameManager.terrainEngine.setBiomeSeed(42));
-      if (!(await page.locator('#biome-seed-lock').isChecked()))
-        await page.locator('label[for="biome-seed-lock"]').click();
-      await page.getByRole('button', { name: 'Generate', exact: true }).click();
-      const review = page.getByRole('dialog', { name: familyLabel });
-      await review.locator('[name="variant"]').selectOption(biomeKey);
-      const roomLayout = review.getByLabel('Room layout');
-      await expect(roomLayout.locator('option[value="classic"]')).toHaveCount(0);
-      await expect(review.locator('[name="assetPack"]')).toHaveCount(0);
-      await review.getByRole('button', { name: 'Cancel' }).click();
-      await page.evaluate(async (key) => {
-        const gm = window.gameManager;
-        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-        await replaceCampaignBiome(
-          gm,
-          { biomeKey: key, assetPack: 'hearthfold', seed: 42, structures: true },
-          { cols: gm.cols, rows: gm.rows }
-        );
-      }, biomeKey);
-      await page.waitForFunction(
-        (key) =>
-          window.gameManager?.threeSceneManager?.scene
-            .getObjectByName('ConstructionAssets')
-            ?.userData?.replacements?.some(({ modelKey }) => modelKey === key),
-        wallModel
-      );
-      const saved = await page.evaluate(async () => {
-        const gm = window.gameManager;
-        await gm.placeableMeshPool.whenSettled();
-        await gm.sceneAutosave.flush();
-        return gm.terrainEngine.save();
-      });
-      expect(
-        saved.geometry.structures.some(({ appearance }) => appearance?.facadeModelKey === wallModel)
-      ).toBe(true);
-      if (biomeKey === 'dungeon') {
-        const placements = await page.evaluate(() =>
-          window.gameManager.placeableMeshPool.snapshotPlacements()
-        );
-        expect(placements.some(({ modelKey }) => modelKey === 'hearthfold-dungeon-torch')).toBe(
-          true
-        );
-        expect(placements.some(({ modelKey }) => modelKey === 'source-dungeon-torch')).toBe(false);
-      }
-      if (biomeKey !== 'dungeon') {
-        const roofModel =
-          biomeKey === 'town' ? 'hearthfold-mod-roof-thatch' : 'hearthfold-mod-roof-tile';
-        expect(
-          saved.geometry.structures.some(
-            ({ kind, ruined, building, appearance }) =>
-              kind === 'building' &&
-              !ruined &&
-              building?.roof === 'gable' &&
-              appearance?.roofModelKey === roofModel
-          )
-        ).toBe(true);
-        expect(
-          await page.evaluate(
-            (key) =>
-              window.gameManager.threeSceneManager.scene
-                .getObjectByName('ConstructionAssets')
-                ?.userData.replacements.some(({ roofModelKey }) => roofModelKey === key),
-            roofModel
-          )
-        ).toBe(true);
-      }
-      await page.screenshot({ path: testInfo.outputPath(`${biomeKey}.png`) });
-      if (biomeKey === 'town' || biomeKey === 'city') {
-        await page.evaluate(async () => {
-          const manager = window.gameManager.threeSceneManager;
-          const { captureCameraView } = await import('/src/scene/SceneSnapshotReaders.js');
-          const view = captureCameraView(manager);
-          manager.restoreView({ ...view, yaw: view.yaw + Math.PI });
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-        });
-        await page.screenshot({ path: testInfo.outputPath(`${biomeKey}-opposite.png`) });
-      }
-      await page.reload();
-      await page
-        .getByRole('dialog', { name: 'Choose your campaign' })
-        .locator('article', { hasText: `Hearthfold ${biomeKey} fixture` })
-        .getByRole('button', { name: 'Open', exact: true })
-        .click();
-      await page.waitForFunction(
-        (key) =>
-          window.gameManager?.sceneAutosave?.ready &&
-          window.gameManager?.terrainEngine?.biomeKey === key,
-        biomeKey
-      );
-      expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(saved);
-    } finally {
-      await stopFixtureHost(protectedHost);
-      await fs.rm(directory, { recursive: true, force: true });
-    }
-  });
-}
-
-for (const [biomeKey, familyKey, familyLabel, wallModel] of [
-  ['town', 'settlement', 'Settlement', 'hearthfold-mod-wall-plaster'],
-  ['city', 'settlement', 'Settlement', 'hearthfold-mod-wall-brick'],
-  ['castle', 'castle', 'Castle', 'hearthfold-mod-wall-stone'],
   ['ruinedCastle', 'castle', 'Castle', 'hearthfold-mod-wall-stone'],
 ]) {
   test(`planned Hearthfold ${biomeKey} rooms render for host and player`, async ({
@@ -13229,7 +12518,7 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
       await page.screenshot({ path: testInfo.outputPath(`${biomeKey}-host.png`) });
       playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
       const player = await playerContext.newPage();
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invite)}`);
+      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invite)}`);
       await player.waitForFunction(rendered, wallModel, { timeout: 60000 });
       await player.waitForFunction(
         () =>
@@ -13241,7 +12530,6 @@ for (const [biomeKey, familyKey, familyLabel, wallModel] of [
         null,
         { timeout: 60000 }
       );
-      await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
       await player.screenshot({ path: testInfo.outputPath(`${biomeKey}-player.png`) });
     } finally {
       await playerContext?.close();
@@ -13354,7 +12642,10 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     });
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${await host.ready}/player.html#invite=${encodeURIComponent(invite)}`);
+    await openPlayerPage(
+      player,
+      `${await host.ready}/player.html#invite=${encodeURIComponent(invite)}`
+    );
     await player.waitForFunction(
       () =>
         window.gameManager?.threeSceneManager?.scene
@@ -13364,7 +12655,6 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
       { timeout: 60000 }
     );
     await player.evaluate(() => window.gameManager.placeableMeshPool.whenSettled());
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
     const floorInteraction = await player.evaluate(() => {
       const gm = window.gameManager;
       const manager = gm.threeSceneManager;
@@ -13446,101 +12736,118 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
   }
 });
 
-test('every selectable biome can stage and render Hearthfold scenery', async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
-    'The private Hearthfold preview key is not configured'
-  );
-  setBrowserTestTimeout(360000);
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-hearthfold-all-biomes-'));
-  let protectedHost;
-  try {
-    const host = launchHearthfoldHost(directory);
-    protectedHost = host.childProcess;
-    await page.goto(await host.ready);
-    const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-    await login
-      .getByLabel('Host access key')
-      .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
-    await login.getByRole('button', { name: 'Sign in as host' }).click();
-    const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-    await picker.getByLabel('Campaign name', { exact: true }).fill('Hearthfold all-biome fixture');
-    await picker.getByLabel('Campaign ruleset').selectOption('2014');
-    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-    const keys = await page.evaluate(async () => {
-      const { BIOME_GENERATION_FAMILIES } =
-        await import('/src/config/biome/BiomeGenerationFamilies.js');
-      return BIOME_GENERATION_FAMILIES.flatMap((family) => family.variants.map(({ key }) => key));
-    });
-    const snapshots = new Set([
-      'grassland',
-      'desertHot',
-      'oasis',
-      'glacier',
-      'swamp',
-      'ocean',
-      'fungalGrove',
-      'crystalSpires',
-      'obsidianPlain',
-      'astralPlateau',
-      'graveyard',
-    ]);
-    const results = [];
-    for (const biomeKey of keys) {
-      const placements = await page.evaluate(async (biomeKey) => {
-        const gm = window.gameManager;
-        const { normalizeBiomeGenerationChoices } =
-          await import('/src/config/biome/BiomeGenerationFamilies.js');
-        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-        const options = normalizeBiomeGenerationChoices(biomeKey, {
-          variant: biomeKey,
-          assetPack: 'hearthfold',
-        });
-        delete options.canvasScale;
-        try {
-          await replaceCampaignBiome(
-            gm,
-            { ...options, seed: 42, structures: false },
-            { cols: 25, rows: 25 }
-          );
-          await gm.placeableMeshPool.whenSettled();
-          await gm.sceneAutosave.flush();
-          const placements = await gm.placeableMeshPool.snapshotPlacements();
-          if (
-            !placements.length ||
-            placements.some(({ modelKey }) => !modelKey?.startsWith('hearthfold-'))
-          )
-            throw new Error('The rendered scenery is missing or uses another asset pack');
-          await new Promise((resolve) => requestAnimationFrame(resolve));
-          return placements.length;
-        } catch (error) {
-          throw new Error(`Hearthfold ${biomeKey} failed: ${error.message}`, { cause: error });
-        }
-      }, biomeKey);
-      results.push({ biomeKey, placements });
-      await page.waitForFunction(
-        (key) =>
-          window.gameManager?.terrainEngine?.biomeKey === key &&
-          !window.gameManager?.terrainRebuilder?._timer &&
-          window.gameManager?.threeSceneManager?.scene.getObjectByName('TerrainMesh'),
-        biomeKey
-      );
-      await page.evaluate(
-        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-      );
-      if (snapshots.has(biomeKey))
-        await page.screenshot({ path: testInfo.outputPath(`${biomeKey}.png`) });
+for (const family of BIOME_GENERATION_FAMILIES) {
+  test(`Hearthfold ${family.label} scenery stages and renders for every selectable variant`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+      'The private Hearthfold preview key is not configured'
+    );
+    setBrowserTestTimeout(360000);
+    const directory = await fs.mkdtemp(
+      path.join(os.tmpdir(), `taverntable-hearthfold-${family.key}-`)
+    );
+    let protectedHost;
+    try {
+      const host = launchHearthfoldHost(directory);
+      protectedHost = host.childProcess;
+      await page.goto(await host.ready);
+      const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
+      await login
+        .getByLabel('Host access key')
+        .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
+      await login.getByRole('button', { name: 'Sign in as host' }).click();
+      const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
+      await picker
+        .getByLabel('Campaign name', { exact: true })
+        .fill(`Hearthfold ${family.label} fixture`);
+      await picker.getByLabel('Campaign ruleset').selectOption('2014');
+      await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+      const keys = family.variants.map(({ key }) => key);
+      const snapshots = new Set([
+        'grassland',
+        'desertHot',
+        'oasis',
+        'glacier',
+        'swamp',
+        'ocean',
+        'fungalGrove',
+        'crystalSpires',
+        'obsidianPlain',
+        'astralPlateau',
+        'graveyard',
+      ]);
+      for (const biomeKey of keys) {
+        await page.evaluate(async (biomeKey) => {
+          const gm = window.gameManager;
+          const { normalizeBiomeGenerationChoices } =
+            await import('/src/config/biome/BiomeGenerationFamilies.js');
+          const { CAVERN_BIOME_KEYS } = await import('/src/config/biome/BiomeConstants.js');
+          const { replaceCampaignBiome, replaceCampaignDungeonInterior } =
+            await import('/src/campaigns/CampaignBiomeGeneration.js');
+          const options = normalizeBiomeGenerationChoices(biomeKey, {
+            variant: biomeKey,
+            assetPack: 'hearthfold',
+          });
+          delete options.canvasScale;
+          try {
+            if (biomeKey === 'dungeon' || CAVERN_BIOME_KEYS.includes(biomeKey)) {
+              const { createAutomaticInteriorPlan } =
+                await import('/src/campaigns/InteriorLayoutGeneration.js');
+              const plan = createAutomaticInteriorPlan({
+                biomeKey,
+                cols: 25,
+                rows: 25,
+                seed: 42,
+                floors: [{ id: 'floor', elevationFeet: 0, roomCount: 1 }],
+              });
+              await replaceCampaignDungeonInterior(gm, plan, {
+                ...options,
+                seed: 42,
+                replaceInterior: true,
+              });
+            } else {
+              await replaceCampaignBiome(
+                gm,
+                { ...options, seed: 42, structures: false },
+                { cols: 25, rows: 25 }
+              );
+            }
+            await gm.placeableMeshPool.whenSettled();
+            await gm.sceneAutosave.flush();
+            const placements = await gm.placeableMeshPool.snapshotPlacements();
+            if (
+              !placements.length ||
+              placements.some(({ modelKey }) => !modelKey?.startsWith('hearthfold-'))
+            )
+              throw new Error('The rendered scenery is missing or uses another asset pack');
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+          } catch (error) {
+            throw new Error(`Hearthfold ${biomeKey} failed: ${error.message}`, { cause: error });
+          }
+        }, biomeKey);
+        await page.waitForFunction(
+          (key) =>
+            window.gameManager?.terrainEngine?.biomeKey === key &&
+            !window.gameManager?.terrainRebuilder?._timer &&
+            window.gameManager?.threeSceneManager?.scene.getObjectByName('TerrainMesh'),
+          biomeKey
+        );
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        );
+        if (snapshots.has(biomeKey))
+          await page.screenshot({ path: testInfo.outputPath(`${biomeKey}.png`) });
+      }
+    } finally {
+      await stopFixtureHost(protectedHost);
+      await fs.rm(directory, { recursive: true, force: true });
     }
-    expect(results).toHaveLength(48);
-    expect(new Set(results.map(({ biomeKey }) => biomeKey)).size).toBe(48);
-  } finally {
-    await stopFixtureHost(protectedHost);
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
+  });
+}
 
 test('Hearthfold Conifer Forest renders and reopens for host and player', async ({
   page,
@@ -13631,7 +12938,7 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
     });
     playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const player = await playerContext.newPage();
-    await player.goto(`${url}/player.html#invite=${encodeURIComponent(invite)}`);
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(
       () =>
         [...(window.gameManager?.placeableMeshPool?._metadata?.values() || [])].some((entries) =>
@@ -13643,7 +12950,6 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
       { timeout: 60000 }
     );
     await player.evaluate(() => window.gameManager.placeableMeshPool.whenSettled());
-    await expect(player.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
     await player.screenshot({ path: testInfo.outputPath('conifer-player.png') });
 
     await page.reload();
@@ -13681,1149 +12987,6 @@ test('Hearthfold Conifer Forest renders and reopens for host and player', async 
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
-
-for (const caveSeed of [42, 2456572080])
-  test(`a legacy Hearthfold cave renders and restores its playable terrace and modular walls (${caveSeed})`, async ({
-    page,
-    browser,
-  }, testInfo) => {
-    test.skip(
-      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
-      'The private Hearthfold preview key is not configured'
-    );
-    setBrowserTestTimeout(180000);
-    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-hearthfold-cave-'));
-    let caveHost;
-    let playerContext;
-    const errors = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    page.on('console', (message) => {
-      if (
-        /Waiting for the creature to reach a supported floor|The campaign creature ".*" does not exist|Refresh the live actor|Live movement must finish|climbing route no longer/.test(
-          message.text()
-        )
-      )
-        errors.push(message.text());
-    });
-    try {
-      const host = launchHearthfoldHost(directory);
-      caveHost = host.childProcess;
-      const url = await host.ready;
-      await page.goto(url);
-      const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-      await login
-        .getByLabel('Host access key')
-        .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
-      await login.getByRole('button', { name: 'Sign in as host' }).click();
-      const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-      await picker.getByLabel('Campaign name', { exact: true }).fill('Hearthfold cave fixture');
-      await picker.getByLabel('Campaign ruleset').selectOption('2014');
-      await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-      await page.getByRole('tab', { name: /Map creation/ }).click();
-      await page.getByRole('button', { name: /Underground/ }).click();
-      if (!(await page.locator('#biome-seed-lock').isChecked()))
-        await page.locator('label[for="biome-seed-lock"]').click();
-      if (caveSeed === 2456572080) {
-        await page.evaluate(async () => {
-          window.gameManager.terrainEngine.setElevationScale(7);
-          await window.gameManager.sceneAutosave.flush();
-        });
-        await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const { replaceCampaignBiome } =
-            await import('/src/campaigns/CampaignBiomeGeneration.js');
-          await replaceCampaignBiome(
-            gm,
-            {
-              biomeKey: 'cavern',
-              seed: 42,
-              assetPack: 'hearthfold',
-              cavernExitCount: 2,
-              cavernNetwork: {
-                totalChambers: 1,
-                outsideSides: ['north', 'east'],
-                outsideMode: 'separate',
-              },
-            },
-            { cols: gm.cols, rows: gm.rows }
-          );
-        });
-        await page.evaluate(async () => {
-          const gm = window.gameManager;
-          await gm.placeableMeshPool.whenSettled();
-          gm.threeSceneManager.restoreView({
-            target: { x: 14.7, y: -2.16, z: 10.05 },
-            yaw: Math.PI + 0.035,
-            pitch: 0.614,
-            zoom: 1.24,
-            isometric: false,
-            topDown: false,
-            manualLock: false,
-            orbit: null,
-          });
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-          await gm.sceneAutosave.flush();
-        });
-        await page.waitForFunction(
-          () => window.gameManager.threeSceneManager._boundaryWallCutaway?.wallModels.length > 0,
-          null,
-          { timeout: 15000 }
-        );
-        await page.setViewportSize({ width: 2560, height: 1270 });
-      }
-      await page.evaluate(async (seed) => {
-        const gm = window.gameManager;
-        const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-        await replaceCampaignBiome(
-          gm,
-          {
-            biomeKey: 'cavern',
-            seed,
-            assetPack: 'hearthfold',
-            cavernExitCount: 2,
-            cavernNetwork: {
-              totalChambers: 1,
-              outsideSides: ['north', 'east'],
-              outsideMode: 'separate',
-            },
-          },
-          { cols: gm.cols, rows: gm.rows }
-        );
-      }, caveSeed);
-      const inspect = () =>
-        page.evaluate(async () => {
-          const gm = window.gameManager;
-          await gm.placeableMeshPool.whenSettled();
-          await gm.sceneAutosave.flush();
-          const placements = await gm.placeableMeshPool.snapshotPlacements();
-          const volumes = gm.terrainEngine.geometry.save().volumes;
-          const entries = [...gm.placeableMeshPool._metadata.values()].flatMap((group) => [
-            ...group.values(),
-          ]);
-          const { hearthfoldCaveOpeningSides } =
-            await import('/src/scene/terrain/HearthfoldCaveWalls.js');
-          const framedSides = [
-            ...hearthfoldCaveOpeningSides(
-              entries,
-              gm.terrainEngine.geometry,
-              gm.spatial.tileWorldSize
-            ),
-          ].sort();
-          const platform = volumes.find(
-            ({ id }) => id === 'generated-hearthfold-cave-terrace-platform'
-          );
-          const { min, max } = platform.bounds;
-          const left = min.x / 5,
-            right = max.x / 5,
-            top = min.z / 5,
-            bottom = max.z / 5;
-          let tierTouchesWall = false;
-          for (let x = left; x < right; x++)
-            tierTouchesWall ||=
-              gm.getTerrainHeight(x, top - 1) > -5 || gm.getTerrainHeight(x, bottom) > -5;
-          for (let z = top; z < bottom; z++)
-            tierTouchesWall ||=
-              gm.getTerrainHeight(left - 1, z) > -5 || gm.getTerrainHeight(right, z) > -5;
-          gm.threeSceneManager.refreshLocalLighting();
-          return {
-            seed: gm.terrainEngine.biomeSeed,
-            framedSides,
-            tierTouchesWall,
-            ramps: placements.filter(({ modelKey }) => modelKey === 'hearthfold-cave-floor-ramp')
-              .length,
-            openings: placements.filter(
-              ({ modelKey }) => modelKey === 'hearthfold-cave-wall-opening-aligned'
-            ).length,
-            openingCaps: placements.filter(
-              ({ modelKey }) => modelKey === 'hearthfold-cave-wall-opening-aligned-cap'
-            ).length,
-            ledges: placements.filter(({ modelKey }) =>
-              modelKey.startsWith('hearthfold-cave-ledge-')
-            ).length,
-            clearFloor: placements.filter(({ modelKey }) => modelKey.includes('floor-a-plain'))
-              .length,
-            volumeIds: volumes.map(({ id }) => id),
-            cutawayGroups: gm.threeSceneManager._boundaryWallCutaway?.wallModels.length ?? 0,
-            directionalFill: gm.threeSceneManager.scene
-              .getObjectByName('UndergroundLocalLights')
-              ?.children.some((light) => light.isDirectionalLight),
-          };
-        });
-      const generated = await inspect();
-      expect(generated.seed).toBe(caveSeed);
-      expect(generated.framedSides).toHaveLength(2);
-      expect(generated.tierTouchesWall).toBe(caveSeed === 2456572080);
-      expect(generated.ramps).toBe(0);
-      expect(generated.openings).toBe(2);
-      expect(generated.openingCaps).toBeGreaterThan(0);
-      expect(generated.ledges).toBeGreaterThan(0);
-      expect(generated.clearFloor).toBeGreaterThan(0);
-      expect(generated.volumeIds).not.toContain('generated-hearthfold-cave-terrace-ramp');
-      expect(generated.volumeIds).toContain('generated-hearthfold-cave-terrace-platform');
-      expect(generated.cutawayGroups).toBeGreaterThan(0);
-      expect(generated.directionalFill).toBe(true);
-      if (caveSeed === 2456572080) {
-        const maps = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const { createCampaignLocation } =
-            await import('/src/campaigns/CampaignLocationEditing.js');
-          const cave = gm.campaignMapId;
-          const other = await createCampaignLocation(gm, 'Separate location');
-          const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-          await changeCampaignView(gm, { mapId: other.mapId });
-          return { cave, other: other.mapId };
-        });
-        await page.waitForFunction(
-          (id) =>
-            window.gameManager.campaignMapId === id && !window.gameManager.terrainRebuilder._timer,
-          maps.other
-        );
-        expect(
-          await page.evaluate(
-            () =>
-              !!window.gameManager.threeSceneManager.scene.getObjectByName(
-                'HearthfoldCaveClimbSurfaces'
-              )
-          )
-        ).toBe(false);
-        await page.evaluate(async (id) => {
-          const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-          await changeCampaignView(window.gameManager, { mapId: id });
-        }, maps.cave);
-        await page.waitForFunction(
-          (id) =>
-            window.gameManager.campaignMapId === id &&
-            !window.gameManager.terrainRebuilder._timer &&
-            window.gameManager.threeSceneManager.scene.getObjectByName(
-              'HearthfoldCaveClimbSurfaces'
-            ),
-          maps.cave
-        );
-      }
-      await page.screenshot({ path: testInfo.outputPath('hearthfold-cave.png') });
-      if (caveSeed === 2456572080) {
-        await page.waitForFunction(() => !window.gameManager.terrainRebuilder._timer);
-        const walls = await page.evaluate(() => {
-          const gm = window.gameManager;
-          const cutaway = gm.threeSceneManager._boundaryWallCutaway;
-          const mismatches = [];
-          let checked = 0;
-          const expected = new gm.threeSceneManager.three.Object3D();
-          for (const [key, entries] of gm.placeableMeshPool._metadata) {
-            const mesh = gm.placeableMeshPool._groups.get(key).instancedMesh;
-            const model = cutaway.wallModels.find((wall) => wall.object === mesh);
-            if (!model?.instances) continue;
-            for (const { index } of model.instances) {
-              const entry = entries.get(index);
-              if (!entry) continue;
-              expected.position.set(entry.position.x, entry.position.y, entry.position.z);
-              expected.rotation.set(0, entry.source.angleRadians ?? 0, 0);
-              expected.scale.set(entry.scale.x, entry.scale.y, entry.scale.z);
-              expected.updateMatrix();
-              const actual = model.original.subarray(index * 16, index * 16 + 16);
-              checked++;
-              if (expected.matrix.elements.some((value, i) => Math.abs(value - actual[i]) > 1e-5))
-                mismatches.push({ modelKey: entry.source.modelKey, x: entry.gx, z: entry.gy });
-            }
-          }
-          return { checked, mismatches };
-        });
-        expect(walls.checked).toBeGreaterThan(50);
-        expect(walls.mismatches.slice(0, 5)).toEqual([]);
-        const readWallVisibility = () =>
-          page.evaluate(() => {
-            const gm = window.gameManager;
-            const result = [];
-            for (const [key, entries] of gm.placeableMeshPool._metadata) {
-              const mesh = gm.placeableMeshPool._groups.get(key).instancedMesh;
-              const model = gm.threeSceneManager._boundaryWallCutaway.wallModels.find(
-                (wall) => wall.object === mesh
-              );
-              for (const { index } of model?.instances ?? []) {
-                if (!entries.has(index)) continue;
-                const matrix = new gm.threeSceneManager.three.Matrix4();
-                mesh.getMatrixAt(index, matrix);
-                result.push([
-                  `${key}:${index}`,
-                  matrix.elements.slice(0, 12).every((value) => value === 0),
-                ]);
-              }
-            }
-            return result.sort(([a], [b]) => a.localeCompare(b));
-          });
-        const beforeResync = await readWallVisibility();
-        expect(beforeResync.filter(([, hidden]) => hidden).length).toBeGreaterThan(0);
-        await page.evaluate(() => window.gameManager.placeableMeshPool.resyncHeights());
-        await page.waitForFunction(() => !window.gameManager.terrainRebuilder._timer);
-        const afterResync = await readWallVisibility();
-        expect(afterResync).toEqual(beforeResync);
-      }
-      for (const [name, yaw] of [
-        ['north', 0],
-        ['east', Math.PI / 2],
-        ['south', Math.PI],
-        ['west', -Math.PI / 2],
-      ]) {
-        await page.evaluate(async (angle) => {
-          const gm = window.gameManager;
-          const manager = gm.threeSceneManager;
-          manager.restoreView({
-            target: { x: 12.5, y: -2.4, z: 12.5 },
-            yaw: angle,
-            pitch: 0.6,
-            zoom: 1,
-            isometric: false,
-            topDown: false,
-            manualLock: false,
-            orbit: null,
-          });
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-        }, yaw);
-        await page.screenshot({ path: testInfo.outputPath(`hearthfold-cave-${name}.png`) });
-        if (caveSeed === 42) {
-          const wall = await page.evaluate(async () => {
-            const gm = window.gameManager;
-            const manager = gm.threeSceneManager;
-            const platform = gm.terrainEngine.geometry.getVolume(
-              'generated-hearthfold-cave-terrace-platform'
-            );
-            const { min, max } = platform.bounds;
-            const direction = manager.camera.getWorldDirection(new manager.three.Vector3());
-            const xSide = Math.abs(direction.x) > Math.abs(direction.z);
-            const sign = xSide ? -Math.sign(direction.x) : -Math.sign(direction.z);
-            const point = {
-              x: (xSide ? (sign < 0 ? min.x : max.x) : (min.x + max.x) / 2) / 5,
-              y: (max.y - 5) / 5,
-              z: (xSide ? (min.z + max.z) / 2 : sign < 0 ? min.z : max.z) / 5,
-            };
-            const projected = new manager.three.Vector3(point.x, point.y, point.z).project(
-              manager.camera
-            );
-            const rect = manager.canvas.getBoundingClientRect();
-            const hit = await gm.pickingService.pickGround(
-              rect.left + ((projected.x + 1) * rect.width) / 2,
-              rect.top + ((1 - projected.y) * rect.height) / 2
-            );
-            return {
-              kind: hit?.surface?.kind,
-              normal: hit?.surface?.normal,
-              expected: xSide ? { x: sign, z: 0 } : { x: 0, z: sign },
-            };
-          });
-          expect(wall.kind).toBe('wall');
-          expect(wall.normal.x).toBeCloseTo(wall.expected.x, 8);
-          expect(wall.normal.z).toBeCloseTo(wall.expected.z, 8);
-        }
-      }
-      let tierTokenId = null;
-      let wallGripTokenId = null;
-      if (caveSeed === 2456572080) {
-        const farWalls = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const manager = gm.threeSceneManager;
-          manager.restoreView({
-            target: { x: 14.7, y: -2.16, z: 10.05 },
-            yaw: Math.PI + 0.035,
-            pitch: 0.614,
-            zoom: 1.24,
-            isometric: false,
-            topDown: false,
-            manualLock: false,
-            orbit: null,
-          });
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-          let checked = 0;
-          let hidden = 0;
-          for (const [key, entries] of gm.placeableMeshPool._metadata) {
-            const mesh = gm.placeableMeshPool._groups.get(key).instancedMesh;
-            for (const [index, entry] of entries) {
-              const source = entry.source;
-              if (
-                source.gridX !== 22 ||
-                source.gridY < 6 ||
-                source.gridY > 18 ||
-                !/^hearthfold-cave-wall-(?:[ab]-full|opening-aligned(?:-cap)?)$/.test(
-                  source.modelKey
-                )
-              )
-                continue;
-              const matrix = new manager.three.Matrix4();
-              mesh.getMatrixAt(index, matrix);
-              checked++;
-              if (matrix.elements.slice(0, 12).every((value) => value === 0)) hidden++;
-            }
-          }
-          return { checked, hidden };
-        });
-        expect(farWalls.checked).toBeGreaterThan(10);
-        expect(farWalls.hidden).toBe(0);
-        await page.screenshot({ path: testInfo.outputPath('hearthfold-cave-saved-angle.png') });
-        const target = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const manager = gm.threeSceneManager;
-          const platform = gm.terrainEngine.geometry.getVolume(
-            'generated-hearthfold-cave-terrace-platform'
-          );
-          const { min, max } = platform.bounds;
-          const gridX = Math.floor((min.x + max.x) / 10);
-          const gridY = Math.floor((min.z + max.z) / 10);
-          const height = (max.y * gm.spatial.tileWorldSize) / 5;
-          const point = new manager.three.Vector3(gridX + 0.5, height, gridY + 0.5).project(
-            manager.camera
-          );
-          const rect = manager.canvas.getBoundingClientRect();
-          const clientX = rect.left + ((point.x + 1) * rect.width) / 2;
-          const clientY = rect.top + ((1 - point.y) * rect.height) / 2;
-          const ground = await gm.pickingService.pickGround(clientX, clientY);
-          return {
-            picked: ground?.surface?.kind,
-            pickedSurface: ground?.surface?.surfaceId,
-            pickedGrid: ground?.grid,
-            expectedGrid: { gx: gridX, gy: gridY },
-            height,
-            clientX,
-            clientY,
-          };
-        });
-        expect(target.picked).toBe('floor');
-        expect(target.pickedSurface).toBe('generated-hearthfold-cave-terrace-platform');
-        expect(target.pickedGrid).toEqual(target.expectedGrid);
-        await page.getByRole('tab', { name: 'Characters', exact: true }).click();
-        const card = await createCharacter(page, 'Cave tier explorer', 'pc', 'Mannequin');
-        const characterId = await card.getAttribute('data-roster-character');
-        await dragCard(page, card, {
-          x: target.clientX,
-          y: target.clientY,
-        });
-        await page.waitForFunction(() =>
-          window.gameManager.placedTokens.some((entry) => entry.type === 'mannequin')
-        );
-        const placement = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find((entry) => entry.type === 'mannequin');
-          return {
-            id: token.id,
-            count: gm.placedTokens.filter((entry) => entry.type === 'mannequin').length,
-            characterId: token.characterSheetId,
-            tokenY: token.world.y,
-            committed: gm.campaignWorld.save().creatures.some((entry) => entry.id === token.id),
-          };
-        });
-        expect(placement.count).toBe(1);
-        expect(placement.characterId).toBe(characterId);
-        expect(placement.tokenY).toBeCloseTo(target.height);
-        expect(placement.committed).toBe(true);
-        tierTokenId = placement.id;
-        await page.waitForFunction(
-          (id) => window.gameManager.token3DAdapter.getSelectedToken()?.id === id,
-          tierTokenId
-        );
-        const move = await page.evaluate(async (id) => {
-          const gm = window.gameManager;
-          const token = gm.placedTokens.find((entry) => entry.id === id);
-          await token.__threeMeshPromise;
-          const candidates = [
-            [token.gridX + 1, token.gridY],
-            [token.gridX - 1, token.gridY],
-            [token.gridX, token.gridY + 1],
-            [token.gridX, token.gridY - 1],
-          ];
-          const target = candidates.find(([x, z]) => {
-            const support = gm.terrainEngine.geometry.findSupport((x + 0.5) * 5, (z + 0.5) * 5, {
-              belowFeet: token.world.y * 5 + 1e-5,
-              clearanceFeet: 5,
-            });
-            return support?.id === 'generated-hearthfold-cave-terrace-platform';
-          });
-          if (!target) throw new Error('The cave tier has no neighboring walkable cell');
-          return {
-            x: target[0],
-            z: target[1],
-            accepted: !!gm.token3DAdapter.requestMoveToGrid(token, target[0], target[1]),
-          };
-        }, tierTokenId);
-        expect(move.accepted).toBe(true);
-        await page.waitForFunction(
-          ({ id, x, z }) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return (
-              token?.gridX === x &&
-              token.gridY === z &&
-              !gm.token3DAdapter.isMovementInProgress(token)
-            );
-          },
-          { id: tierTokenId, x: move.x, z: move.z },
-          { timeout: 30000 }
-        );
-        await page.evaluate(() => window.gameManager.sceneAutosave.flush({ waitForScene: false }));
-
-        const basePlacement = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const manager = gm.threeSceneManager;
-          const gridX = 12;
-          const gridY = 12;
-          const height = gm.getTerrainHeight(gridX, gridY) * gm.spatial.elevationUnit;
-          const point = new manager.three.Vector3(gridX + 0.5, height, gridY + 0.5).project(
-            manager.camera
-          );
-          const rect = manager.canvas.getBoundingClientRect();
-          const x = rect.left + ((point.x + 1) * rect.width) / 2;
-          const y = rect.top + ((1 - point.y) * rect.height) / 2;
-          const ground = await gm.pickingService.pickGround(x, y);
-          gm.selectToken('mannequin');
-          const accepted = await gm.placeTokenAtPointer(x, y);
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find(
-            (entry) => entry.gridX === gridX && entry.gridY === gridY
-          );
-          return {
-            accepted,
-            pickedGrid: ground?.grid,
-            height,
-            tokenY: token?.world?.y,
-            committed: gm.campaignWorld.save().creatures.some((entry) => entry.id === token?.id),
-          };
-        });
-        expect(basePlacement.accepted).toBe(true);
-        expect(basePlacement.pickedGrid).toEqual({ gx: 12, gy: 12 });
-        expect(basePlacement.tokenY).toBeCloseTo(basePlacement.height);
-        expect(basePlacement.committed).toBe(true);
-
-        const rejected = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const token = gm.placedTokens.find((entry) => entry.type === 'mannequin');
-          const before = gm.placedTokens.map((entry) => entry.id);
-          const pickGround = gm.pickingService.pickGround;
-          gm.pickingService.pickGround = async () => ({
-            grid: { gx: token.gridX, gy: token.gridY },
-            world: { ...token.world },
-            surface: { kind: 'wall', point: { ...token.world }, mapId: gm.campaignMapId },
-          });
-          try {
-            const accepted = await gm.inputCoordinator.handleTokenDrop('mannequin', 100, 100);
-            return { accepted, before, after: gm.placedTokens.map((entry) => entry.id) };
-          } finally {
-            gm.pickingService.pickGround = pickGround;
-          }
-        });
-        expect(rejected.accepted).toBe(false);
-        expect(rejected.after).toEqual(rejected.before);
-
-        const withoutSurface = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const platform = gm.terrainEngine.geometry.getVolume(
-            'generated-hearthfold-cave-terrace-platform'
-          );
-          const gridX = Math.floor(platform.bounds.min.x / 5);
-          const gridY = Math.floor(platform.bounds.min.z / 5);
-          const before = gm.placedTokens.map((entry) => entry.id);
-          gm.selectToken('mannequin');
-          await gm.inputCoordinator.handleTokenInteraction(gridX, gridY);
-          let saveError = null;
-          try {
-            await gm.sceneAutosave.flush({ waitForScene: false });
-          } catch (error) {
-            saveError = error.message;
-          }
-          return { before, after: gm.placedTokens.map((entry) => entry.id), saveError };
-        });
-        expect(withoutSurface.after).toEqual(withoutSurface.before);
-        expect(withoutSurface.saveError).toBeNull();
-
-        await page.setViewportSize({ width: 1753, height: 1271 });
-        const diagnostics = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          const manager = gm.threeSceneManager;
-          manager.restoreView({
-            target: { x: 13.62, y: -2.16, z: 10.47 },
-            yaw: 4.049,
-            pitch: 0.4433,
-            zoom: 1.651,
-            isometric: false,
-            topDown: false,
-            manualLock: false,
-            orbit: null,
-          });
-          gm.selectToken('mannequin');
-          await gm.inputCoordinator.handleTokenInteraction(10, 18);
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find((entry) => entry.gridX === 10 && entry.gridY === 18);
-          if (!token) throw new Error('The diagnostic mannequin was not placed');
-          await token.__threeMeshPromise;
-          await gm.token3DAdapter.setSelectedToken(token);
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-          const ring = token.__ttSelectionIndicator;
-          const overlay = manager.scene.getObjectByName('TokenMovementRange');
-          const attribute = overlay?.geometry.getAttribute('position');
-          const visuals = [manager.scene.getObjectByName('TerrainMesh')];
-          for (const [key, entries] of gm.placeableMeshPool._metadata)
-            if (
-              [...entries.values()].some((entry) =>
-                /^hearthfold-cave-floor/.test(entry.source?.modelKey || '')
-              )
-            )
-              visuals.push(gm.placeableMeshPool._groups.get(key).instancedMesh);
-          const ray = new manager.three.Raycaster();
-          const floorHeights = (x, z) => {
-            ray.set(
-              new manager.three.Vector3(x, token.world.y + 5, z),
-              new manager.three.Vector3(0, -1, 0)
-            );
-            const hits = ray.intersectObjects(visuals.filter(Boolean), false);
-            return hits.length ? hits[0].point.y : null;
-          };
-          ring.updateWorldMatrix(true, false);
-          const samples = [];
-          for (let i = 0; i < 16; i++) {
-            const angle = (i * Math.PI) / 8;
-            const point = new manager.three.Vector3(
-              Math.cos(angle) * 0.405,
-              Math.sin(angle) * 0.405,
-              0
-            ).applyMatrix4(ring.matrixWorld);
-            samples.push({ y: point.y, floor: floorHeights(point.x, point.z) });
-          }
-          const platform = gm.terrainEngine.geometry.getVolume(
-            'generated-hearthfold-cave-terrace-platform'
-          );
-          const floor = { x: 10.5, y: platform.bounds.max.y / 5, z: 19.5 };
-          const wall = { x: 10.5, y: token.world.y + 1.5, z: 19 };
-          const rect = manager.canvas.getBoundingClientRect();
-          const pick = async (position) => {
-            const projected = new manager.three.Vector3(position.x, position.y, position.z).project(
-              manager.camera
-            );
-            const screen = {
-              x: rect.left + ((projected.x + 1) * rect.width) / 2,
-              y: rect.top + ((1 - projected.y) * rect.height) / 2,
-            };
-            const hit = await gm.pickingService.pickGround(screen.x, screen.y);
-            return { screen, surface: hit?.surface, tokenId: hit?.token?.id };
-          };
-          return {
-            tokenId: token.id,
-            ring: { visible: ring.visible, samples },
-            climbSurfaces: manager.scene
-              .getObjectsByProperty('name', 'HearthfoldCaveClimbSurfaces')
-              .map((mesh) => mesh.visible),
-            overlay: {
-              visible: overlay?.visible,
-              count: attribute?.count,
-              minHeight: attribute
-                ? Math.min(
-                    ...Array.from({ length: attribute.count }, (_, index) => attribute.getY(index))
-                  )
-                : null,
-            },
-            floor,
-            floorPick: await pick(floor),
-            wallPick: await pick(wall),
-          };
-        });
-        await page.screenshot({
-          path: testInfo.outputPath('hearthfold-cave-creature-diagnostics.png'),
-        });
-        expect(diagnostics.ring.visible).toBe(true);
-        expect(diagnostics.climbSurfaces).toEqual([false]);
-        expect(diagnostics.ring.samples.every((sample) => sample.floor < sample.y - 0.002)).toBe(
-          true
-        );
-        expect(diagnostics.overlay.visible).toBe(true);
-        expect(diagnostics.overlay.count).toBeGreaterThan(0);
-        expect(diagnostics.overlay.minHeight).toBeGreaterThan(
-          Math.max(...diagnostics.ring.samples.map((sample) => sample.floor)) + 0.002
-        );
-        expect(diagnostics.wallPick.surface).toMatchObject({
-          kind: 'wall',
-          normal: { x: 0, z: -1 },
-        });
-        expect(diagnostics.wallPick.surface.point.z).toBeCloseTo(19);
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            const actions = gm.token3DAdapter._tokenAnimationData.get(token)?.actions;
-            return actions?.walk && actions?.climbWall && actions?.climbWallDown && actions?.climb;
-          },
-          diagnostics.tokenId,
-          { timeout: 30000 }
-        );
-        expect(diagnostics.wallPick.tokenId).toBeUndefined();
-        const approachVisibility = hearthfoldClimberVisibility(
-          page,
-          diagnostics.tokenId,
-          'approach'
-        );
-        const climbVisibility = [0.35, 0.75].map((progress) =>
-          hearthfoldClimberVisibility(page, diagnostics.tokenId, 'climbWall', progress)
-        );
-        await page.mouse.click(diagnostics.wallPick.screen.x, diagnostics.wallPick.screen.y);
-        for (const sample of await Promise.all([approachVisibility, ...climbVisibility])) {
-          expect(sample.unobstructed).toBeGreaterThan(50);
-          expect(sample.visible / sample.unobstructed).toBeGreaterThan(0.8);
-        }
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return token?.surfaceHold && !gm.token3DAdapter.isMovementInProgress(token);
-          },
-          diagnostics.tokenId,
-          { timeout: 30000 }
-        );
-        const held = await page.evaluate(async (id) => {
-          const gm = window.gameManager;
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find((entry) => entry.id === id);
-          const pose = gm.campaignWorld.getCreature(id).pose;
-          token.__ttSelectionIndicator.updateWorldMatrix(true, false);
-          return {
-            facing: token.facingAngle,
-            saved: pose.kind,
-            world: token.world,
-            savedWorld: pose.world,
-            mesh: token.__threeMesh.position.toArray(),
-            ring: token.__ttSelectionIndicator
-              .getWorldPosition(new gm.threeSceneManager.three.Vector3())
-              .toArray(),
-          };
-        }, diagnostics.tokenId);
-        expect(held.facing).toBeCloseTo(-Math.PI / 2);
-        expect(held.saved).toBe('grip');
-        expect(held.world).toEqual(held.savedWorld);
-        expect(held.ring[0]).toBeCloseTo(held.mesh[0]);
-        expect(held.ring[2]).toBeCloseTo(held.mesh[2]);
-
-        const visibility = await hearthfoldClimberVisibility(page, diagnostics.tokenId);
-        expect(visibility.unobstructed).toBeGreaterThan(50);
-        expect(visibility.visible / visibility.unobstructed).toBeGreaterThan(0.8);
-        await page.screenshot({ path: testInfo.outputPath('hearthfold-cave-climb-hold.png') });
-        for (const offset of [-0.3, 0.8]) {
-          const nearby = await hearthfoldClimberVisibility(
-            page,
-            diagnostics.tokenId,
-            null,
-            0.35,
-            offset
-          );
-          expect(nearby.unobstructed).toBeGreaterThan(50);
-          expect(nearby.visible / nearby.unobstructed).toBeGreaterThan(0.8);
-        }
-
-        await page.mouse.click(diagnostics.floorPick.screen.x, diagnostics.floorPick.screen.y);
-        const traversal = page.getByRole('dialog', { name: 'Traversal options' });
-        const mantleVisibility = [0.35, 0.75].map((progress) =>
-          hearthfoldClimberVisibility(page, diagnostics.tokenId, 'climb', progress)
-        );
-        await traversal.getByRole('button', { name: /Climb onto surface/ }).click();
-        for (const sample of await Promise.all(mantleVisibility)) {
-          expect(sample.unobstructed).toBeGreaterThan(50);
-          expect(sample.visible / sample.unobstructed).toBeGreaterThan(0.8);
-        }
-        await page.waitForFunction(
-          ({ id, height }) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return (
-              !token?.surfaceHold &&
-              token?.world.y >= height - 1e-4 &&
-              !gm.token3DAdapter.isMovementInProgress(token)
-            );
-          },
-          { id: diagnostics.tokenId, height: diagnostics.floor.y },
-          { timeout: 30000 }
-        );
-
-        const direct = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          gm.selectToken('mannequin');
-          await gm.inputCoordinator.handleTokenInteraction(11, 18);
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find((entry) => entry.gridX === 11 && entry.gridY === 18);
-          if (!token) throw new Error('The direct-climb mannequin was not placed');
-          await token.__threeMeshPromise;
-          await gm.token3DAdapter.setSelectedToken(token);
-          const platform = gm.terrainEngine.geometry.getVolume(
-            'generated-hearthfold-cave-terrace-platform'
-          );
-          const point = new gm.threeSceneManager.three.Vector3(
-            11.5,
-            platform.bounds.max.y / 5,
-            19.5
-          ).project(gm.threeSceneManager.camera);
-          const rect = gm.threeSceneManager.canvas.getBoundingClientRect();
-          const screen = {
-            x: rect.left + ((point.x + 1) * rect.width) / 2,
-            y: rect.top + ((1 - point.y) * rect.height) / 2,
-          };
-          const picked = await gm.pickingService.pickGround(screen.x, screen.y);
-          return {
-            id: token.id,
-            height: platform.bounds.max.y / 5,
-            screen,
-            surface: picked?.surface,
-            pickedToken: picked?.token?.id,
-          };
-        });
-        expect(direct.surface).toMatchObject({
-          kind: 'floor',
-          surfaceId: 'generated-hearthfold-cave-terrace-platform',
-        });
-        expect(direct.pickedToken).toBeUndefined();
-        await page.mouse.click(direct.screen.x, direct.screen.y);
-        await page.waitForFunction(
-          ({ id, height }) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return (
-              token?.world.y >= height - 1e-4 && !gm.token3DAdapter.isMovementInProgress(token)
-            );
-          },
-          { id: direct.id, height: direct.height },
-          { timeout: 30000 }
-        );
-
-        const redirected = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          gm.selectToken('mannequin');
-          await gm.inputCoordinator.handleTokenInteraction(10, 18);
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          const token = gm.placedTokens.find((entry) => entry.gridX === 10 && entry.gridY === 18);
-          if (!token) throw new Error('The redirect fixture mannequin was not placed');
-          await token.__threeMeshPromise;
-          await gm.token3DAdapter.setSelectedToken(token);
-          token.facingAngle = 0.4;
-          gm.token3DAdapter.updateTokenOrientation(token);
-          return {
-            id: token.id,
-            result: await gm.token3DAdapter.requestMoveToGrid(token, 7, 18),
-          };
-        });
-        expect(redirected.result).toBeTruthy();
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return token.world.x < 10.45 && gm.token3DAdapter.isMovementInProgress(token);
-          },
-          redirected.id,
-          { timeout: 15000 }
-        );
-        await page.mouse.click(diagnostics.wallPick.screen.x, diagnostics.wallPick.screen.y);
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return token?.surfaceHold && !gm.token3DAdapter.isMovementInProgress(token);
-          },
-          redirected.id,
-          { timeout: 30000 }
-        );
-        wallGripTokenId = redirected.id;
-        await page.evaluate(async () => {
-          const autosave = window.gameManager.sceneAutosave;
-          while (autosave.liveTask) await autosave.liveTask;
-          await autosave.flush({ waitForScene: false });
-        });
-      }
-
-      const invitation = await page.evaluate(async () => {
-        const gm = window.gameManager;
-        let start = null;
-        const feetPerLevel = (gm.spatial.elevationUnit * 5) / gm.spatial.tileWorldSize;
-        for (let z = 1; z < gm.rows - 1 && !start; z++)
-          for (let x = 1; x < gm.cols - 1; x++) {
-            const height = gm.getTerrainHeight(x, z);
-            if (height > -5) continue;
-            const support = gm.terrainEngine.geometry.findSupport((x + 0.5) * 5, (z + 0.5) * 5);
-            if (support && Math.abs(support.heightFeet - height * feetPerLevel) < 1e-6) {
-              start = { x, z };
-              break;
-            }
-          }
-        if (!start) throw new Error('The cave has no supported starting floor');
-        const library = gm.characterServices.library;
-        const characterId = await library.create('Cave explorer');
-        await library.flush();
-        const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-        const { token } = await placeSavedCharacter(gm, characterId, start.x, start.z, {
-          appearance: 'mannequin',
-        });
-        await token.__threeMeshPromise;
-        await gm.sceneAutosave.flush();
-        const invite = await library.store.sessionCall('createInvite', [
-          gm.campaign.id,
-          { name: 'Cave player' },
-        ]);
-        await library.store.sessionCall('assignCharacter', [
-          gm.campaign.id,
-          invite.id,
-          characterId,
-          true,
-        ]);
-        return invite.invite;
-      });
-      playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-      const player = await playerContext.newPage();
-      const playerErrors = [];
-      player.on('pageerror', (error) => playerErrors.push(error.message));
-      player.on('console', (message) => {
-        if (
-          /saved creature model did not load|Waiting for the creature to reach a supported floor/.test(
-            message.text()
-          )
-        )
-          playerErrors.push(message.text());
-      });
-      await player.goto(`${url}/player.html#invite=${encodeURIComponent(invitation)}`);
-      await player.waitForFunction(
-        () =>
-          window.gameManager?.publicPlayerPresentation?.revision >= 0 &&
-          window.gameManager?.threeSceneManager?.scene.getObjectByName('GridLineFrame'),
-        null,
-        { timeout: 30000 }
-      );
-      const playerTerrain = await player.evaluate(async () => {
-        const gm = window.gameManager;
-        const volumes = gm.terrainEngine.geometry.save().volumes;
-        const lines = gm.threeSceneManager.scene
-          .getObjectByName('GridLineFrame')
-          .geometry.getAttribute('position');
-        const heights = new Set(
-          Array.from({ length: lines.count }, (_, index) => Math.round(lines.getY(index) * 100))
-        );
-        const entries = [...gm.placeableMeshPool._metadata.values()].flatMap((group) => [
-          ...group.values(),
-        ]);
-        const { hearthfoldCaveOpeningSides } =
-          await import('/src/scene/terrain/HearthfoldCaveWalls.js');
-        const terrain = gm.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry;
-        const positions = terrain.getAttribute('position');
-        const indices = terrain.getIndex();
-        let exteriorSlabs = 0;
-        for (let offset = 0; offset < terrain.drawRange.count; offset += 3) {
-          const vertices = [0, 1, 2].map((i) => indices.getX(offset + i));
-          const values = (axis) => vertices.map((index) => positions.getComponent(index, axis));
-          const xs = values(0),
-            ys = values(1),
-            zs = values(2);
-          if (
-            Math.max(...ys) - Math.min(...ys) > 1e-5 &&
-            [xs, zs].some((coordinates) =>
-              [0, 25].some((edge) => coordinates.every((value) => Math.abs(value - edge) < 1e-5))
-            )
-          )
-            exteriorSlabs++;
-        }
-        return {
-          ramp: volumes.some(({ id }) => id === 'generated-hearthfold-cave-terrace-ramp'),
-          platform: volumes.some(({ id }) => id === 'generated-hearthfold-cave-terrace-platform'),
-          raisedGrid: heights.size > 1,
-          framed: volumes
-            .filter(({ id }) => id.startsWith('generated-hearthfold-cave-opening-'))
-            .every(({ source }) => source === 'generated'),
-          alignedWalls: entries.some(({ source }) => source?.alignedCaveModules === true),
-          framedSides: [
-            ...hearthfoldCaveOpeningSides(
-              entries,
-              gm.terrainEngine.geometry,
-              gm.spatial.tileWorldSize
-            ),
-          ].sort(),
-          exteriorSlabs,
-          climbSurfaces: !!gm.threeSceneManager.scene.getObjectByName(
-            'HearthfoldCaveClimbSurfaces'
-          ),
-        };
-      });
-      expect(playerTerrain).toEqual({
-        ramp: false,
-        platform: true,
-        raisedGrid: true,
-        framed: true,
-        alignedWalls: true,
-        framedSides: generated.framedSides,
-        exteriorSlabs: 0,
-        climbSurfaces: false,
-      });
-      expect(playerErrors).toEqual([]);
-      await player.screenshot({ path: testInfo.outputPath('hearthfold-cave-player.png') });
-      if (wallGripTokenId) {
-        await player.waitForFunction((id) => {
-          const token = window.gameManager.placedTokens.find((entry) => entry.id === id);
-          return token?.surfaceHold && token?.__threeMesh?.visible;
-        }, wallGripTokenId);
-        await player.evaluate(async () => {
-          window.gameManager.threeSceneManager.restoreView({
-            target: { x: 13.62, y: -2.16, z: 10.47 },
-            yaw: 4.049,
-            pitch: 0.4433,
-            zoom: 1.651,
-            isometric: false,
-            topDown: false,
-            manualLock: false,
-            orbit: null,
-          });
-          await new Promise((resolve) =>
-            requestAnimationFrame(() => requestAnimationFrame(resolve))
-          );
-        });
-        const playerVisibility = await hearthfoldClimberVisibility(player, wallGripTokenId);
-        expect(playerVisibility.unobstructed).toBeGreaterThan(50);
-        expect(playerVisibility.visible / playerVisibility.unobstructed).toBeGreaterThan(0.8);
-        const liveTokenId = await page.evaluate(async () => {
-          const gm = window.gameManager;
-          gm.selectToken('mannequin');
-          await gm.inputCoordinator.handleTokenInteraction(11, 18);
-          const token = gm.placedTokens.find((entry) => entry.gridX === 11 && entry.gridY === 18);
-          if (!token) throw new Error('The player-view climbing mannequin was not placed');
-          await token.__threeMeshPromise;
-          await gm.sceneAutosave.flush({ waitForScene: false });
-          return token.id;
-        });
-        await player.waitForFunction(
-          (id) => {
-            const token = window.gameManager.placedTokens.find((entry) => entry.id === id);
-            return token?.__threeMesh;
-          },
-          liveTokenId,
-          { timeout: 30000 }
-        );
-        const playerClimb = hearthfoldClimberVisibility(player, liveTokenId, 'approvedClimb', 0.6);
-        await page.evaluate((id) => {
-          const gm = window.gameManager;
-          const token = gm.placedTokens.find((entry) => entry.id === id);
-          return gm.token3DAdapter.requestClimbToSurface(token, {
-            kind: 'wall',
-            mapId: gm.campaignMapId,
-            point: { x: 11.5, y: token.world.y + 1.5, z: 19 },
-            normal: { x: 0, y: 0, z: -1 },
-          });
-        }, liveTokenId);
-        const playerClimbing = await playerClimb;
-        expect(playerClimbing.unobstructed).toBeGreaterThan(50);
-        expect(playerClimbing.visible / playerClimbing.unobstructed).toBeGreaterThan(0.8);
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return token?.surfaceHold && !gm.token3DAdapter.isMovementInProgress(token);
-          },
-          liveTokenId,
-          { timeout: 30000 }
-        );
-        const releaseTrace = page.evaluate(async (id) => {
-          const gm = window.gameManager;
-          const token = gm.placedTokens.find((entry) => entry.id === id);
-          const before = token.__threeMesh.position.clone();
-          return new Promise((resolve, reject) => {
-            const deadline = performance.now() + 15000;
-            const observe = () => {
-              const state = gm.token3DAdapter._movementStates.get(token);
-              if (state?.phase === 'fall' && state.activeStep?.traveled > 0)
-                resolve({
-                  horizontalJump: Math.hypot(
-                    token.__threeMesh.position.x - before.x,
-                    token.__threeMesh.position.z - before.z
-                  ),
-                });
-              else if (performance.now() > deadline)
-                reject(new Error('The released climber did not fall'));
-              else requestAnimationFrame(observe);
-            };
-            observe();
-          });
-        }, liveTokenId);
-        await page.evaluate((id) => {
-          const gm = window.gameManager;
-          gm.token3DAdapter.releaseOpeningHold(gm.placedTokens.find((entry) => entry.id === id));
-        }, liveTokenId);
-        const release = await releaseTrace;
-        expect(release.horizontalJump).toBeLessThan(0.2);
-        await page.waitForFunction(
-          (id) => {
-            const gm = window.gameManager;
-            const token = gm.placedTokens.find((entry) => entry.id === id);
-            return token && !token.surfaceHold && !gm.token3DAdapter.isMovementInProgress(token);
-          },
-          liveTokenId,
-          { timeout: 30000 }
-        );
-        const landed = await page.evaluate((id) => {
-          const token = window.gameManager.placedTokens.find((entry) => entry.id === id);
-          return {
-            world: token.world,
-            mesh: token.__threeMesh.position.toArray(),
-          };
-        }, liveTokenId);
-        expect(landed.mesh[0]).toBeCloseTo(landed.world.x);
-        expect(landed.mesh[2]).toBeCloseTo(landed.world.z);
-        await page.evaluate(async () => {
-          const autosave = window.gameManager.sceneAutosave;
-          while (autosave.liveTask) await autosave.liveTask;
-          await autosave.flush();
-          while (autosave.liveTask) await autosave.liveTask;
-        });
-      }
-      await playerContext.close();
-      playerContext = null;
-
-      await page.reload();
-      const saved = page
-        .getByRole('dialog', { name: 'Choose your campaign' })
-        .locator('article', { hasText: 'Hearthfold cave fixture' });
-      await saved.getByRole('button', { name: 'Open', exact: true }).click();
-      await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-      const restored = await inspect();
-      expect(restored).toEqual(generated);
-      if (tierTokenId) {
-        const restoredToken = await page.evaluate((id) => {
-          const gm = window.gameManager;
-          return {
-            creature: gm.campaignWorld.getCreature(id),
-            world: gm.placedTokens.find((token) => token.id === id)?.world,
-          };
-        }, tierTokenId);
-        expect(restoredToken.creature.pose.surfaceId).toBe(
-          'generated-hearthfold-cave-terrace-platform'
-        );
-        expect(restoredToken.world.y).toBeCloseTo(restoredToken.creature.pose.world.y);
-      }
-      if (wallGripTokenId) {
-        const restoredHold = await page.evaluate((id) => {
-          const gm = window.gameManager;
-          return {
-            pose: gm.campaignWorld.getCreature(id).pose.kind,
-            held: !!gm.placedTokens.find((token) => token.id === id)?.surfaceHold,
-          };
-        }, wallGripTokenId);
-        expect(restoredHold).toEqual({ pose: 'grip', held: true });
-        await page.evaluate(
-          () =>
-            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-        );
-        const restoredVisibility = await hearthfoldClimberVisibility(page, wallGripTokenId);
-        expect(restoredVisibility.unobstructed).toBeGreaterThan(50);
-        expect(restoredVisibility.visible / restoredVisibility.unobstructed).toBeGreaterThan(0.8);
-      }
-      expect(errors).toEqual([]);
-    } finally {
-      await playerContext?.close();
-      await stopFixtureHost(caveHost);
-      await fs.rm(directory, { recursive: true, force: true });
-    }
-  });
 
 test('unavailable protected scenery cannot replace an existing map', async ({ page }) => {
   setBrowserTestTimeout(120000);
@@ -14871,11 +13034,7 @@ test('unavailable protected scenery cannot replace an existing map', async ({ pa
     const gm = window.gameManager;
     gm.modelAssetCache.setProtectedAssetKeyProvider(null);
     const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'cavern', seed: 42, assetPack: 'standard' },
-      { cols: 25, rows: 25 }
-    );
+    gm.terrainEngine.setHeightAt(2, 2, 3);
     await gm.sceneAutosave.flush();
     const snapshot = async () =>
       JSON.stringify({
@@ -15269,7 +13428,7 @@ for (const { biomeKey, family, hasWater } of [
   });
 }
 
-test('a staged Dungeon replacement resizes and survives a hosted campaign reopening', async ({
+test('a staged Hearthfold biome replacement resizes and survives a hosted campaign reopening', async ({
   page,
 }) => {
   setBrowserTestTimeout(120000);
@@ -15294,7 +13453,7 @@ test('a staged Dungeon replacement resizes and survives a hosted campaign reopen
     const { planCampaignBiomeReplacement } = await import('/src/campaigns/CampaignBiomePlan.js');
     const plan = await planCampaignBiomeReplacement(
       gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0 },
+      { biomeKey: 'grassland', assetPack: 'hearthfold', seed: 42, densityMultiplier: 0 },
       { cols: 15, rows: 12 }
     );
     return {
@@ -15308,14 +13467,15 @@ test('a staged Dungeon replacement resizes and survives a hosted campaign reopen
     const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
     await replaceCampaignBiome(
       window.gameManager,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0 },
+      { biomeKey: 'grassland', assetPack: 'hearthfold', seed: 42, densityMultiplier: 0 },
       { cols: 15, rows: 12 }
     );
   });
-  await page.waitForFunction(() =>
-    window.gameManager.threeSceneManager.scene
-      .getObjectByName('ConstructionAssets')
-      ?.userData.replacements.some(({ modelKey }) => modelKey === 'source-dungeon-wall')
+  await page.waitForFunction(
+    () =>
+      window.gameManager.terrainEngine.biomeKey === 'grassland' &&
+      window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh')?.geometry
+        ?.attributes.position.count > 0
   );
   const generated = await page.evaluate(async () => {
     const gm = window.gameManager;
@@ -15323,7 +13483,8 @@ test('a staged Dungeon replacement resizes and survives a hosted campaign reopen
     return { cols: gm.cols, rows: gm.rows, terrain: gm.terrainEngine.save() };
   });
   expect([generated.cols, generated.rows]).toEqual([15, 12]);
-  expect(generated.terrain.biomeKey).toBe('dungeon');
+  expect(generated.terrain.biomeKey).toBe('grassland');
+  expect(generated.terrain.generationRecipe.values.assetPack).toBe('hearthfold');
 
   await page.reload();
   const reopened = page
@@ -15333,7 +13494,7 @@ test('a staged Dungeon replacement resizes and survives a hosted campaign reopen
   await page.waitForFunction(
     () =>
       window.gameManager?.campaign?.name === 'Playwright replacement' &&
-      window.gameManager?.terrainEngine?.biomeKey === 'dungeon' &&
+      window.gameManager?.terrainEngine?.biomeKey === 'grassland' &&
       window.gameManager?.sceneAutosave?.ready
   );
   const restored = await page.evaluate(() => ({
@@ -15342,7 +13503,7 @@ test('a staged Dungeon replacement resizes and survives a hosted campaign reopen
     terrain: window.gameManager.terrainEngine.save(),
   }));
   expect([restored.cols, restored.rows]).toEqual([15, 12]);
-  expect(restored.terrain.geometry).toEqual(generated.terrain.geometry);
+  expect(restored.terrain).toEqual(generated.terrain);
 });
 
 test('a failed hosted replacement restores the prior scene and undo history', async ({ page }) => {
@@ -15377,7 +13538,7 @@ test('a failed hosted replacement restores the prior scene and undo history', as
     try {
       await replaceCampaignBiome(
         gm,
-        { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0 },
+        { biomeKey: 'grassland', assetPack: 'hearthfold', seed: 42, densityMultiplier: 0 },
         { cols: 15, rows: 12 }
       );
     } catch (error) {
@@ -15403,1000 +13564,6 @@ test('a failed hosted replacement restores the prior scene and undo history', as
   expect(result.canUndo && result.undid).toBe(true);
   expect(result.height).toBe(0);
   expect(result.frozen).toBe(false);
-});
-
-test('legacy settlement generation honors the selected grid rather than expanding it', async ({
-  page,
-}) => {
-  const campaignName = 'Playwright exact settlement size';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Settlement/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Settlement' });
-  await review.getByLabel('Grid width (squares)').fill('25');
-  await review.getByLabel('Grid height (squares)').fill('25');
-  await expect(review.locator('[name="footprint"]')).toHaveCount(0);
-  await expect(
-    review.getByLabel('Room layout').locator('option[value="automatic"]')
-  ).toBeDisabled();
-  await review.getByRole('button', { name: 'Cancel' }).click();
-  await page.evaluate(async () => {
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      window.gameManager,
-      { biomeKey: 'town', seed: 42, assetPack: 'standard' },
-      { cols: 25, rows: 25 }
-    );
-  });
-  await page.waitForFunction(
-    () =>
-      window.gameManager.threeSceneManager.scene.getObjectByName('ConstructionAssets')?.userData
-        .replacements.length > 0
-  );
-  const result = await page.evaluate(() => ({
-    cols: window.gameManager.cols,
-    rows: window.gameManager.rows,
-    biome: window.gameManager.terrainEngine.biomeKey,
-  }));
-  expect(result).toEqual({ cols: 25, rows: 25, biome: 'town' });
-  const floor = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    const saved = gm.campaignWorld.save();
-    const target = saved.maps.find((map) => map.building?.floor === 0);
-    const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-    await changeCampaignView(gm, { mapId: target.id });
-    return {
-      id: target.id,
-      cols: target.grid.cols,
-      rows: target.grid.rows,
-      parent: saved.maps.find((map) => map.id === target.building.ownerMapId),
-      connections: saved.connections,
-    };
-  });
-  await page.getByRole('button', { name: /Underground/ }).click();
-  await page.locator('#biome-structures-toggle').uncheck();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const floorReview = page.getByRole('dialog', { name: 'Underground' });
-  await floorReview.locator('[name="variant"]').selectOption('dungeon');
-  await floorReview.getByLabel('Grid width (squares)').fill(String(floor.cols + 2));
-  await floorReview.getByLabel('Grid height (squares)').fill(String(floor.rows + 2));
-  await floorReview.getByRole('button', { name: 'Cancel' }).click();
-  await page.evaluate(async ({ cols, rows }) => {
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      window.gameManager,
-      { biomeKey: 'dungeon', assetPack: 'standard', structures: false },
-      { cols: cols + 2, rows: rows + 2 }
-    );
-  }, floor);
-  const resizedFloor = await page.evaluate(async ({ id, parent }) => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    return {
-      mapId: gm.campaignMapId,
-      cols: gm.cols,
-      rows: gm.rows,
-      parent: gm.campaignWorld.getMap(parent.id),
-      connections: gm.campaignWorld.getConnections(),
-      floor: gm.campaignWorld.getMap(id),
-    };
-  }, floor);
-  expect([resizedFloor.mapId, resizedFloor.cols, resizedFloor.rows]).toEqual([
-    floor.id,
-    floor.cols + 2,
-    floor.rows + 2,
-  ]);
-  expect(resizedFloor.parent).toEqual(floor.parent);
-  expect(resizedFloor.connections).toEqual(floor.connections);
-  expect(resizedFloor.floor.terrain.biome).toBe('dungeon');
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    (id) => window.gameManager?.sceneAutosave?.ready && window.gameManager.campaignMapId === id,
-    floor.id
-  );
-  expect(await page.evaluate(() => [window.gameManager.cols, window.gameManager.rows])).toEqual([
-    floor.cols + 2,
-    floor.rows + 2,
-  ]);
-});
-
-test('a missing legacy Village texture rejects generation without clearing the existing map', async ({
-  page,
-}) => {
-  const campaignName = 'Playwright missing Village texture';
-  await page.route('**/T_Plaster_BaseColor.png', (route) => route.abort());
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  const before = await page.evaluate(() => window.gameManager.terrainEngine.save());
-  const generate = () =>
-    page.evaluate(async () => {
-      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-      await replaceCampaignBiome(
-        window.gameManager,
-        { biomeKey: 'town', seed: 42, assetPack: 'standard' },
-        { cols: 25, rows: 25 }
-      );
-    });
-  await expect(generate()).rejects.toThrow(/texture/i);
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(before);
-  await page.unroute('**/T_Plaster_BaseColor.png');
-  await generate();
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.biomeKey)).toBe('town');
-});
-
-test('legacy cavern generation creates blank linked maps that a player can traverse', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright logical chambers';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Underground/ }).click();
-  await page.evaluate(() => window.gameManager.terrainEngine.setBiomeSeed(42));
-  await page.locator('label[for="biome-seed-lock"]').click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Underground' });
-  await review.locator('[name="variant"]').selectOption('cavern');
-  await expect(review.locator('[name="entrances"]')).toBeDisabled();
-  await expect(review.locator('[data-field="cavernNetwork"]')).toBeHidden();
-  await review.getByRole('button', { name: 'Cancel' }).click();
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      {
-        biomeKey: 'cavern',
-        seed: 42,
-        assetPack: 'standard',
-        cavernExitCount: 4,
-        densityMultiplier: 0.55,
-        cavernNetwork: {
-          totalChambers: 3,
-          outsideSides: ['north', 'east'],
-          outsideMode: 'shared',
-        },
-      },
-      { cols: gm.cols, rows: gm.rows }
-    );
-  });
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('LogicalPassageMarkers')
-        ?.children.length === 4
-  );
-  const network = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    const scene = gm.campaignWorld.save();
-    const passage = scene.logicalPassages.find((entry) => entry.kind === 'chamber');
-    const source = passage.ends.find((end) => end.mapId === gm.campaignMapId);
-    const target = passage.ends.find((end) => end.mapId !== gm.campaignMapId);
-    const { logicalPassageEndpoint } =
-      await import('/src/campaigns/CampaignLogicalPassageTravel.js');
-    const entrance = logicalPassageEndpoint(gm.campaignWorld.getMap(gm.campaignMapId), source);
-    const offset = {
-      north: [0, 1],
-      east: [-1, 0],
-      south: [0, -1],
-      west: [1, 0],
-    }[source.side];
-    return {
-      scene,
-      source,
-      target,
-      passageId: passage.id,
-      actorCell: { x: entrance.gridX + offset[0], y: entrance.gridY + offset[1] },
-    };
-  });
-  expect(network.scene.maps).toHaveLength(4);
-  expect(network.scene.connections).toEqual([]);
-  expect(network.scene.logicalPassages.filter((entry) => entry.kind === 'chamber')).toHaveLength(2);
-  expect(network.scene.logicalPassages.filter((entry) => entry.kind === 'outside')).toHaveLength(2);
-  expect(
-    network.scene.maps
-      .filter((map) => map.id !== network.source.mapId)
-      .every(
-        (map) =>
-          map.terrain.biome === null && map.terrain.heights.flat().every((height) => height === 0)
-      )
-  ).toBe(true);
-
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  const overview = page.getByRole('dialog', { name: 'DM location overview' });
-  await expect(overview).toBeVisible();
-  await expect(overview.locator('[data-overview-map]')).toHaveCount(3);
-  await expect(overview.locator('[data-overview-connection]')).toHaveCount(4);
-  await expect(overview.locator('.overview-map-rock')).toHaveCount(1);
-  await overview.getByRole('button', { name: 'Close location overview' }).click();
-  await page.locator('.campaign-map-controls summary').click();
-
-  const characterId = await page.evaluate(async () => {
-    const library = window.gameManager.characterServices.library;
-    const id = await library.create('Cavern explorer');
-    await library.flush();
-    return id;
-  });
-  await expect(page.getByLabel('Shared session status')).toContainText('up to date');
-  await page.evaluate(
-    async ({ characterId, cell }) => {
-      const gm = window.gameManager;
-      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-      const { token } = await placeSavedCharacter(gm, characterId, cell.x, cell.y, {
-        appearance: 'mannequin',
-      });
-      await token.__threeMeshPromise;
-      await gm.sceneAutosave.flush();
-    },
-    { characterId, cell: network.actorCell }
-  );
-  const invite = await page.evaluate(async (id) => {
-    const gm = window.gameManager;
-    const store = gm.characterServices.library.store;
-    const invitation = await store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Cavern player' },
-    ]);
-    await store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  }, characterId);
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const player = await playerContext.newPage();
-  await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-  await player.bringToFront();
-  await player.waitForFunction(
-    () =>
-      !!window.gameManager?.playerApplication?.state?.observerTokenId &&
-      !!window.gameManager?.playerApplication?.traversalPopup?.root.isConnected &&
-      !window.gameManager?.campaignViewBusy
-  );
-  const initial = await player.evaluate(() => window.gameManager.playerApplication.state);
-  await expect(player.getByRole('dialog', { name: 'DM location overview' })).toHaveCount(0);
-  await expect(player.getByRole('button', { name: 'Open location overview' })).toHaveCount(0);
-  expect(JSON.stringify(initial)).not.toContain(network.target.mapId);
-  await player.waitForFunction(
-    (id) =>
-      window.gameManager?.threeSceneManager?.scene
-        .getObjectByName('LogicalPassageMarkers')
-        ?.children.some((marker) => marker.userData.passageId === id),
-    network.passageId
-  );
-  const markerPoint = await player.evaluate((id) => {
-    const manager = window.gameManager.threeSceneManager;
-    const marker = manager.scene
-      .getObjectByName('LogicalPassageMarkers')
-      .children.find((entry) => entry.userData.passageId === id);
-    manager.camera.updateMatrixWorld(true);
-    marker.updateWorldMatrix(true, false);
-    const point = marker.getWorldPosition(new manager.three.Vector3()).project(manager.camera);
-    const rect = manager.renderer.domElement.getBoundingClientRect();
-    return {
-      x: rect.left + ((point.x + 1) * rect.width) / 2,
-      y: rect.top + ((1 - point.y) * rect.height) / 2,
-    };
-  }, network.passageId);
-  await player.mouse.click(markerPoint.x, markerPoint.y);
-  const popup = player.getByRole('dialog', { name: 'Traversal options' });
-  await expect(popup).toBeVisible();
-  await popup.getByRole('button', { name: /Go through/ }).click();
-  await player.waitForFunction(
-    (mapId) =>
-      window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
-    network.target.mapId
-  );
-  await player.evaluate(async () => {
-    await window.gameManager.playerApplication.commands.idle;
-  });
-  const arrived = await player.evaluate(() => window.gameManager.playerApplication.state);
-  expect(arrived.publicScene.assets.maps.map((map) => map.id)).toEqual([network.target.mapId]);
-  await page.waitForFunction(
-    ({ mapId, tokenId }) =>
-      window.gameManager?.campaignMapId === mapId &&
-      window.gameManager?.campaignView?.focusTokenId === tokenId &&
-      !window.gameManager?.campaignViewBusy,
-    { mapId: network.target.mapId, tokenId: arrived.observerTokenId }
-  );
-  await player.getByRole('tab', { name: /Settings/ }).click();
-  await player.bringToFront();
-  await player.getByRole('button', { name: `Use ${network.target.side} passage` }).click();
-  await expect(popup).toBeVisible();
-  await popup.getByRole('button', { name: /Go through/ }).click();
-  await player.waitForFunction(
-    (mapId) =>
-      window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
-    network.source.mapId
-  );
-  await player.evaluate(async () => {
-    await window.gameManager.playerApplication.commands.idle;
-  });
-  const returnedRevision = await player.evaluate(
-    () => window.gameManager.playerApplication.state.sceneRevision
-  );
-  await waitForHostSceneRevision(page, returnedRevision);
-  await page.waitForFunction((mapId) => {
-    const gm = window.gameManager;
-    return gm.placedTokens.some((token) => token.mapId === mapId);
-  }, network.source.mapId);
-  await expect(page.getByLabel('Shared session status')).toContainText('up to date');
-  await page.evaluate(async (mapId) => {
-    const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-    await changeCampaignView(window.gameManager, { mapId });
-  }, network.target.mapId);
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Underground/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const chamberReview = page.getByRole('dialog', { name: 'Underground' });
-  await chamberReview.locator('[name="variant"]').selectOption('fungalGrove');
-  await expect(chamberReview.locator('[name="totalChambers"]')).toHaveValue('3');
-  await chamberReview.getByLabel('Grid width (squares)').fill('17');
-  await chamberReview.getByLabel('Grid height (squares)').fill('19');
-  await chamberReview.locator('[name="density"]').selectOption('sparse');
-  await submitBiomeReview(page, chamberReview.locator('button[type="submit"]'));
-  await expect(page.locator('#biome-generation-status')).toContainText('unlinked, independent map');
-  await page.evaluate(async () => {
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      window.gameManager,
-      { biomeKey: 'fungalGrove', seed: 42, densityMultiplier: 0.55, assetPack: 'standard' },
-      { cols: 17, rows: 19 }
-    );
-  });
-  const regenerated = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    return gm.campaignWorld.save();
-  });
-  expect(regenerated.logicalPassages).toEqual(network.scene.logicalPassages);
-  expect(regenerated.maps.find((map) => map.id === network.target.mapId).grid).toMatchObject({
-    cols: 17,
-    rows: 19,
-  });
-  expect(regenerated.maps.filter((map) => map.id !== network.target.mapId)).toEqual(
-    network.scene.maps.filter((map) => map.id !== network.target.mapId)
-  );
-  expect(
-    await player.evaluate(
-      () => window.gameManager.playerApplication.state.publicScene.presentation.mapId
-    )
-  ).toBe(network.source.mapId);
-  await player.bringToFront();
-  await player.getByRole('button', { name: `Use ${network.source.side} passage` }).click();
-  await expect(popup).toBeVisible();
-  await popup.getByRole('button', { name: /Go through/ }).click();
-  await player.waitForFunction(
-    (mapId) =>
-      window.gameManager?.playerApplication?.state?.publicScene?.presentation?.mapId === mapId,
-    network.target.mapId
-  );
-  await player.evaluate(async () => {
-    await window.gameManager.playerApplication.commands.idle;
-  });
-  const entered = await player.evaluate(() => window.gameManager.playerApplication.state);
-  expect(entered.publicScene.assets.maps[0].terrain.biome).toBe('fungalGrove');
-  expect(entered.publicScene.assets.maps[0].grid).toMatchObject({ cols: 17, rows: 19 });
-  const enteredRevision = entered.sceneRevision;
-  await waitForHostSceneRevision(page, enteredRevision);
-  await page.waitForFunction(
-    (mapId) => window.gameManager.placedTokens.some((token) => token.mapId === mapId),
-    network.target.mapId
-  );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.locator('.map-creation-controls [data-linked-creation] > summary').click();
-  const addArea = page.getByRole('form', { name: 'Add blank linked cavern area' });
-  await expect(addArea).toBeVisible();
-  await addArea.getByLabel('Linked area name').fill('Later grotto');
-  await addArea.getByRole('button', { name: 'Add linked area', exact: true }).click();
-  await page.waitForFunction(() =>
-    window.gameManager?.campaignWorld?.listMaps().some((map) => map.name === 'Later grotto')
-  );
-  const withLaterArea = await page.evaluate(() => window.gameManager.campaignWorld.save());
-  expect(withLaterArea.maps).toHaveLength(5);
-  expect(withLaterArea.logicalPassages).toHaveLength(5);
-  expect(withLaterArea.maps.find((map) => map.name === 'Later grotto').terrain.biome).toBeNull();
-  expect(withLaterArea.maps.find((map) => map.id === network.target.mapId).terrain).toEqual(
-    regenerated.maps.find((map) => map.id === network.target.mapId).terrain
-  );
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  const layout = () =>
-    page
-      .locator('[data-overview-map]')
-      .evaluateAll((nodes) =>
-        nodes
-          .map((node) => [node.getAttribute('data-overview-map'), node.getAttribute('transform')])
-          .sort(([a], [b]) => a.localeCompare(b))
-      );
-  const beforeReopen = await layout();
-  await page.getByRole('button', { name: 'Close location overview' }).click();
-  await playerContext.close();
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  const persisted = await page.evaluate(() => window.gameManager.campaignWorld.save());
-  expect(persisted.logicalPassages).toEqual(withLaterArea.logicalPassages);
-  expect(persisted.maps.find((map) => map.id === network.target.mapId).grid).toMatchObject({
-    cols: 17,
-    rows: 19,
-  });
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  await expect(
-    page.getByRole('dialog', { name: 'DM location overview' }).locator('[data-overview-map]')
-  ).toHaveCount(4);
-  expect(await layout()).toEqual(beforeReopen);
-});
-
-test('legacy manual tree previews fit real trunks and family placements survive reopening', async ({
-  page,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright manual tree support';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  await expect(page.getByRole('dialog', { name: 'Opening campaign' })).toBeHidden();
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page
-    .locator('label')
-    .filter({ has: page.locator('#terrain-mode-toggle') })
-    .click();
-  const hoverCell = async (gridX, gridY) => {
-    const point = await page.evaluate(
-      ({ gridX, gridY }) => {
-        const gm = window.gameManager;
-        const { camera, canvas, three } = gm.threeSceneManager;
-        const tile = gm.spatial.tileWorldSize;
-        camera.updateMatrixWorld(true);
-        const projected = new three.Vector3(
-          (gridX + 0.5) * tile,
-          gm.getTerrainHeight(gridX, gridY) * gm.spatial.elevationUnit,
-          (gridY + 0.5) * tile
-        ).project(camera);
-        const rect = canvas.getBoundingClientRect();
-        return {
-          x: rect.left + ((projected.x + 1) * rect.width) / 2,
-          y: rect.top + ((1 - projected.y) * rect.height) / 2,
-        };
-      },
-      { gridX, gridY }
-    );
-    await page.mouse.move(point.x, point.y);
-  };
-  await page.evaluate(() => {
-    const engine = window.gameManager.terrainEngine;
-    engine.setPlaceablesPanelVisible(true);
-    engine.setSelectedPlaceable('tree-thick-a');
-  });
-  await hoverCell(0, 0);
-  await page.waitForFunction(() => {
-    const gm = window.gameManager;
-    const mesh = gm.threeSceneManager.brushOverlay?._instanced;
-    if (!mesh?.instanceColor || mesh.count !== 1) return false;
-    const color = new gm.threeSceneManager.three.Color();
-    mesh.getColorAt(0, color);
-    return color.getHex() === 0xf59e0b;
-  });
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    gm.terrainEngine.emitPlaceableChanged(0, 0, 'tree-thick-a');
-    await gm.placeableMeshPool.whenSettled();
-  });
-  await page.evaluate(() => window.gameManager.terrainEngine.setSelectedPlaceable('family-birch'));
-  await hoverCell(2, 2);
-  await page.waitForFunction(
-    () => window.gameManager.threeSceneManager.brushOverlay?._instanced?.count === 1
-  );
-  const placed = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    gm.terrainEngine.emitPlaceableChanged(2, 2, 'family-birch');
-    await gm.placeableMeshPool.whenSettled();
-    await gm.sceneAutosave.flush();
-    return gm.placeableMeshPool.snapshotPlacements();
-  });
-  const thick = placed.find(({ placeableId }) => placeableId === 'tree-thick-a');
-  const birch = placed.find(({ placeableId }) => /^tree-birch-/.test(placeableId || ''));
-  expect(thick.persistedScale.x).toBeGreaterThanOrEqual(0.65);
-  expect(thick.persistedScale.x).toBeLessThan(1);
-  expect(thick.persistedScale.y).toBeCloseTo(thick.persistedScale.x);
-  expect(birch.modelKey).toMatch(/^birch-/);
-  expect(birch.variantKey).toBe(birch.placeableId);
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  const restored = await page.evaluate(() =>
-    window.gameManager.placeableMeshPool.snapshotPlacements()
-  );
-  expect(restored).toEqual(expect.arrayContaining([thick, birch]));
-});
-
-test('the legacy removal brush deletes a manual chest without deleting Dungeon walls', async ({
-  page,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright removable chest';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  const structures = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0 },
-      { cols: 18, rows: 14 }
-    );
-    await gm.sceneAutosave.flush();
-    return gm.terrainEngine.geometry
-      .getStructures()
-      .map(({ id }) => id)
-      .sort();
-  });
-  expect(structures.length).toBeGreaterThan(0);
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.locator('label:has(#terrain-mode-toggle)').click();
-  await page.evaluate(() => {
-    const engine = window.gameManager.terrainEngine;
-    engine.setPlaceablesPanelVisible(true);
-    engine.setSelectedPlaceable('source-iron-chest');
-  });
-  const cell = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const occupied = new Set(
-      (await gm.placeableMeshPool.snapshotPlacements()).map(
-        ({ gridX, gridY }) => `${gridX}:${gridY}`
-      )
-    );
-    const { camera, canvas, three } = gm.threeSceneManager;
-    const rect = canvas.getBoundingClientRect();
-    const tile = gm.spatial.tileWorldSize;
-    camera.updateMatrixWorld(true);
-    for (let gridY = 2; gridY < gm.rows - 2; gridY++) {
-      for (let gridX = 2; gridX < gm.cols - 2; gridX++) {
-        if (occupied.has(`${gridX}:${gridY}`)) continue;
-        const height = gm.getTerrainHeight(gridX, gridY);
-        const point = new three.Vector3(
-          (gridX + 0.5) * tile,
-          height * gm.spatial.elevationUnit,
-          (gridY + 0.5) * tile
-        ).project(camera);
-        const x = rect.left + ((point.x + 1) * rect.width) / 2;
-        const y = rect.top + ((1 - point.y) * rect.height) / 2;
-        const hit = gm.pickingService.pickGroundSync(x, y, canvas);
-        if (
-          document.elementFromPoint(x, y) === canvas &&
-          hit?.grid?.gx === gridX &&
-          hit.grid.gy === gridY
-        )
-          return { x, y, gridX, gridY };
-      }
-    }
-    throw new Error('No visible Dungeon floor cell is available');
-  });
-  await page.mouse.click(cell.x, cell.y);
-  await page.waitForFunction(
-    ({ gridX, gridY }) =>
-      [...(window.gameManager.placeableMeshPool._metadata.get('source-iron-chest') || [])].some(
-        ([, { source }]) => source.gridX === gridX && source.gridY === gridY
-      ),
-    cell
-  );
-  await page.evaluate(() => window.gameManager.terrainEngine.setPlaceableRemovalMode(true));
-  await page.mouse.click(cell.x, cell.y);
-  await page.waitForFunction(
-    ({ gridX, gridY }) =>
-      ![...(window.gameManager.placeableMeshPool._metadata.get('source-iron-chest') || [])].some(
-        ([, { source }]) => source.gridX === gridX && source.gridY === gridY
-      ),
-    cell
-  );
-  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
-  expect(
-    await page.evaluate(() =>
-      window.gameManager.terrainEngine.geometry
-        .getStructures()
-        .map(({ id }) => id)
-        .sort()
-    )
-  ).toEqual(structures);
-  await page.reload();
-  await page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  const restored = await page.evaluate(async () => ({
-    structures: window.gameManager.terrainEngine.geometry
-      .getStructures()
-      .map(({ id }) => id)
-      .sort(),
-    chests: (await window.gameManager.placeableMeshPool.snapshotPlacements()).filter(
-      ({ modelKey }) => modelKey === 'source-iron-chest'
-    ).length,
-  }));
-  expect(restored).toEqual({ structures, chests: 0 });
-});
-
-test('all representative source-pack models load and expose measurable support', async ({
-  page,
-}) => {
-  await page.goto(hostURL);
-  const result = await page.evaluate(async () => {
-    const [{ default: ModelAssetCache }, postProcess, placeableGeometry, three] = await Promise.all(
-      [
-        import('/src/core/ModelAssetCache.js'),
-        import('/src/core/ModelPostProcessing.js'),
-        import('/src/scene/terrain/placeableModelGeometry.js'),
-        import('three'),
-      ]
-    );
-    const cache = new ModelAssetCache();
-    cache.setThree(three);
-    const rows = [];
-    for (const key of [
-      'source-medieval-wall-door',
-      'source-dungeon-wall',
-      'source-cave-entrance',
-      'source-cave-stalagmite',
-      'source-cave-column',
-      'source-iron-chest',
-      'mushroom-glow',
-      'mushroom-giant-cap',
-    ]) {
-      const model = await cache.getModel(key);
-      if (!model) {
-        rows.push({ key, loaded: false });
-        continue;
-      }
-      const bounds = new three.Box3().setFromObject(model, true);
-      const support = postProcess.getModelSupportBounds(three, model);
-      let preparedVertices = null;
-      let preparedMaterials = null;
-      if (/^source-cave-|^source-iron-chest$/.test(key)) {
-        const prepared = placeableGeometry.createPlaceableModelGeometry(three, model);
-        preparedVertices = prepared.geometry.attributes.position.count;
-        preparedMaterials = Array.isArray(prepared.material) ? prepared.material.length : 1;
-        prepared.geometry.dispose();
-      }
-      let texturedMaterials = 0;
-      let nonOpaqueMaterials = 0;
-      model.traverse((child) => {
-        if (!child.isMesh) return;
-        const materials = Array.isArray(child.material) ? child.material : [child.material];
-        texturedMaterials += materials.filter((material) => material?.map).length;
-        nonOpaqueMaterials += materials.filter(
-          (material) => !material || material.transparent || material.opacity !== 1
-        ).length;
-      });
-      rows.push({
-        key,
-        loaded: true,
-        height: bounds.max.y - bounds.min.y,
-        minY: bounds.min.y,
-        supportWidth: support.max.x - support.min.x,
-        supportDepth: support.max.z - support.min.z,
-        texturedMaterials,
-        nonOpaqueMaterials,
-        preparedVertices,
-        preparedMaterials,
-      });
-    }
-    return rows;
-  });
-  expect(result).toHaveLength(8);
-  for (const row of result) {
-    expect(row.loaded, row.key).toBe(true);
-    expect(row.height, row.key).toBeGreaterThan(0.1);
-    expect(row.minY, row.key).toBeCloseTo(0, 3);
-    expect(row.supportWidth, row.key).toBeGreaterThan(0);
-    expect(row.supportDepth, row.key).toBeGreaterThan(0);
-    if (/^source-cave-(stalagmite|column)$/.test(row.key))
-      expect(row.texturedMaterials, row.key).toBeGreaterThan(0);
-    if (/^source-cave-|^source-iron-chest$/.test(row.key))
-      expect(row.preparedVertices, row.key).toBeGreaterThan(0);
-    if (/^mushroom-(glow|giant-cap)$/.test(row.key))
-      expect(row.texturedMaterials, row.key).toBeGreaterThan(0);
-    if (row.key === 'source-iron-chest') {
-      expect(row.nonOpaqueMaterials).toBe(0);
-      expect(row.preparedMaterials).toBeGreaterThan(1);
-    }
-  }
-});
-
-test('cave formations retain visible surface detail in diffuse underground light', async ({
-  page,
-}) => {
-  await page.goto(hostURL);
-  const measurements = await page.evaluate(async () => {
-    const [{ default: ModelAssetCache }, { PlaceableMeshPool }, three] = await Promise.all([
-      import('/src/core/ModelAssetCache.js'),
-      import('/src/scene/terrain/PlaceableMeshPool.js'),
-      import('three'),
-    ]);
-    const scene = new three.Scene();
-    scene.add(new three.AmbientLight(0xe4e1df, 0.85));
-    scene.add(new three.HemisphereLight(0xb6bed0, 0x514b47, 0.3));
-    const cache = new ModelAssetCache();
-    cache.setThree(three);
-    const pool = new PlaceableMeshPool({
-      gameManager: {
-        is3DModeActive: () => true,
-        threeSceneManager: { scene },
-        terrainEngine: { biomeKey: 'cavern', biomeSeed: 42 },
-        modelAssetCache: cache,
-        spatial: {
-          tileWorldSize: 1,
-          elevationUnit: 1,
-          gridToWorld: () => ({ x: 0, y: 0, z: 0 }),
-        },
-        getTerrainHeight: () => 0,
-      },
-      initialCapacity: 1,
-      maxCapacity: 1,
-      publishMetrics: false,
-    });
-    const renderer = new three.WebGLRenderer({ alpha: true, antialias: false });
-    renderer.setSize(192, 192);
-    renderer.setClearColor(0, 0);
-    const target = new three.WebGLRenderTarget(192, 192);
-    target.texture.colorSpace = three.SRGBColorSpace;
-    const camera = new three.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 50);
-    const reports = [];
-    try {
-      for (const modelKey of ['source-cave-stalagmite', 'source-cave-column']) {
-        const handle = await pool.addPlaceable(
-          {
-            type: 'plant',
-            modelKey,
-            placeableId: modelKey,
-            biomeKey: 'cavern',
-            biomeSeed: 42,
-            gridX: 0,
-            gridY: 0,
-            gridOffsetX: 0,
-            gridOffsetY: 0,
-            angleRadians: 0,
-            persistedScale: { x: 1, y: 1, z: 1 },
-          },
-          { strict: true }
-        );
-        await cache.whenModelReady(modelKey);
-        for (const [x, z] of [
-          [5, 7],
-          [-7, 5],
-        ]) {
-          camera.position.set(x, 3.2, z);
-          camera.lookAt(0, 1.1, 0);
-          camera.updateMatrixWorld(true);
-          renderer.setRenderTarget(target);
-          renderer.render(scene, camera);
-          const pixels = new Uint8Array(192 * 192 * 4);
-          renderer.readRenderTargetPixels(target, 0, 0, 192, 192, pixels);
-          const values = [];
-          for (let index = 0; index < pixels.length; index += 4) {
-            if (pixels[index + 3] < 250) continue;
-            values.push(
-              0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2]
-            );
-          }
-          values.sort((a, b) => a - b);
-          reports.push({
-            modelKey,
-            angle: [x, z],
-            pixels: values.length,
-            contrast:
-              values[Math.floor(values.length * 0.9)] - values[Math.floor(values.length * 0.1)],
-          });
-        }
-        pool.removePlaceable({ __meshPoolHandle: handle });
-      }
-    } finally {
-      pool.purgeAll();
-      target.dispose();
-      renderer.dispose();
-    }
-    return reports;
-  });
-  for (const measurement of measurements) {
-    expect(measurement.pixels, JSON.stringify(measurement)).toBeGreaterThan(500);
-    expect(measurement.contrast, JSON.stringify(measurement)).toBeGreaterThan(15);
-  }
-});
-
-test('cavern cutaways follow each viewer and preserve a clickable floor after reopening', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(120000);
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright cavern cutaway');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'cavern', seed: 848467040, densityMultiplier: 0 },
-      { cols: 25, rows: 25 }
-    );
-    await gm.sceneAutosave.flush();
-  });
-  const inspect = (viewer, cameraZ) =>
-    viewer.evaluate((cameraZ) => {
-      const gm = window.gameManager;
-      const { camera, canvas, scene, three } = gm.threeSceneManager;
-      const tile = gm.spatial.tileWorldSize;
-      const floor = gm.getTerrainHeight(12, 12) * gm.spatial.elevationUnit;
-      const target = new three.Vector3(12.5 * tile, floor, 12.5 * tile);
-      camera.position.set(12.5 * tile, floor + 8 * tile, cameraZ * tile);
-      camera.lookAt(target);
-      camera.updateMatrixWorld(true);
-      const projected = target.clone().project(camera);
-      const rect = canvas.getBoundingClientRect();
-      const x = rect.left + ((projected.x + 1) * rect.width) / 2;
-      const y = rect.top + ((1 - projected.y) * rect.height) / 2;
-      const hit = gm.pickingService.pickGroundSync(x, y, canvas);
-      const ray = new three.Raycaster();
-      ray.setFromCamera(new three.Vector2(projected.x, projected.y), camera);
-      const mesh = scene.getObjectByName('TerrainMesh');
-      const first = ray.intersectObject(mesh)[0];
-      let checksum = 0;
-      const count = Math.min(mesh.geometry.drawRange.count, mesh.geometry.index.count);
-      for (let index = 0; index < count; index++)
-        checksum = (Math.imul(checksum, 31) + mesh.geometry.index.getX(index)) >>> 0;
-      return {
-        hit: hit?.grid,
-        point: first?.point.toArray(),
-        normal: first?.face?.normal.toArray(),
-        focused: gm.token3DAdapter.getSelectedToken()?.id ?? null,
-        checksum,
-        gridTiles: scene.getObjectByName('GridBaseFill')?.count,
-        floorTiles: Array.from({ length: gm.rows }, (_, z) =>
-          Array.from({ length: gm.cols }, (_, x) => gm.getTerrainHeight(x, z) <= -5)
-        )
-          .flat()
-          .filter(Boolean).length,
-      };
-    }, cameraZ);
-  const result = await inspect(page, 36);
-  expect(result.focused).toBeNull();
-  expect(result.hit, JSON.stringify(result)).toEqual({ gx: 12, gy: 12 });
-  expect((await inspect(page, -11)).hit).toEqual({ gx: 12, gy: 12 });
-  await inspect(page, 36);
-  const invite = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Cavern cutaway explorer');
-    await library.flush();
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, 12, 12, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-    const invitation = await library.store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Cavern cutaway player' },
-    ]);
-    await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  try {
-    const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.waitForFunction(
-      () =>
-        window.gameManager?.publicPlayerPresentation &&
-        window.gameManager?.threeSceneManager?._boundaryWallCutaway
-    );
-    const playerView = await inspect(player, 36);
-    expect(playerView.hit, JSON.stringify(playerView)).toEqual({ gx: 12, gy: 12 });
-    expect(playerView.gridTiles).toBe(playerView.floorTiles);
-    const hostGeometryChecksum = () =>
-      page.evaluate(() => {
-        const geometry =
-          window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry;
-        const count = Math.min(geometry.drawRange.count, geometry.index.count);
-        let checksum = 0;
-        for (let index = 0; index < count; index++)
-          checksum = (Math.imul(checksum, 31) + geometry.index.getX(index)) >>> 0;
-        return checksum;
-      });
-    const hostChecksum = await hostGeometryChecksum();
-    const opposite = await inspect(player, -11);
-    expect(opposite.hit).toEqual({ gx: 12, gy: 12 });
-    expect(opposite.checksum).not.toBe(playerView.checksum);
-    const hostAfter = await hostGeometryChecksum();
-    expect(hostAfter).toBe(hostChecksum);
-  } finally {
-    await playerContext.close();
-  }
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: 'Playwright cavern cutaway' });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.threeSceneManager?._boundaryWallCutaway
-  );
-  const restored = await inspect(page, 36);
-  expect(restored.hit, JSON.stringify(restored)).toEqual({ gx: 12, gy: 12 });
 });
 
 test('equipped weapon selection updates the real sprite and survives campaign reopening', async ({
@@ -16974,592 +14141,6 @@ test('a four-floor overview fits the viewport and supports wheel zoom and drag p
     .toBeLessThan(1);
 });
 
-test('the DM overview displays a navigable Dungeon floor plan', async ({ page }) => {
-  setBrowserTestTimeout(120000);
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright dungeon overview');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0, dungeonRoomCount: 6 },
-      { cols: 25, rows: 25 }
-    );
-    await gm.sceneAutosave.flush();
-  });
-  await page.locator('.campaign-map-controls summary').click();
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  const overview = page.getByRole('dialog', { name: 'DM location overview' });
-  await expect(overview).toBeVisible();
-  await expect(overview.locator('[data-overview-map]')).toHaveCount(1);
-  await expect(overview.locator('.overview-map-wall')).toHaveCount(1);
-  expect(await overview.locator('[data-overview-door]').count()).toBeGreaterThan(0);
-  const interior = await page.evaluate(() => {
-    const walls = window.gameManager.terrainEngine.geometry.getStructures();
-    const partition = walls.find((wall) => wall.name === 'Dungeon Room Partition');
-    const doorway = walls.find((wall) => wall.opening && /Room Doorway/.test(wall.name));
-    const path = document.querySelector('.overview-map-wall');
-    return {
-      partition: !!partition,
-      doorway: !!doorway,
-      solid:
-        partition && path.isPointInFill(new DOMPoint(partition.xFeet * 2, partition.zFeet * 2)),
-      open: doorway && !path.isPointInFill(new DOMPoint(doorway.xFeet * 2, doorway.zFeet * 2)),
-    };
-  });
-  expect(interior).toEqual({ partition: true, doorway: true, solid: true, open: true });
-  const svg = overview.locator('svg');
-  const width = Number(await svg.getAttribute('width'));
-  await overview.getByRole('button', { name: 'Zoom in overview' }).click();
-  expect(Number(await svg.getAttribute('width'))).toBeGreaterThan(width);
-  await overview.getByRole('button', { name: 'Fit overview' }).click();
-  expect(Number(await svg.getAttribute('width'))).toBe(width);
-  await page.keyboard.press('Escape');
-  await expect(overview).toBeHidden();
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      {
-        biomeKey: 'cavern',
-        seed: 42,
-        densityMultiplier: 0,
-        cavernNetwork: { totalChambers: 3, outsideSides: [], outsideMode: 'separate' },
-      },
-      { cols: 25, rows: 25 }
-    );
-    await gm.sceneAutosave.flush();
-  });
-  await page.getByRole('button', { name: 'Open location overview' }).click();
-  await expect(overview.locator('[data-overview-map]')).toHaveCount(3);
-});
-
-test('a foreground Dungeon boundary does not hide the usable floor', async ({ page, browser }) => {
-  setBrowserTestTimeout(120000);
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright dungeon cutaway');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0, dungeonRoomCount: 6 },
-      { cols: 25, rows: 25 }
-    );
-  });
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('ConstructionAssets') &&
-      window.gameManager?.threeSceneManager?._boundaryWallCutaway?.wallModels.length > 0
-  );
-  const result = await page.evaluate(() => {
-    const gm = window.gameManager;
-    const { camera, canvas, scene, three } = gm.threeSceneManager;
-    const boundary = gm.terrainEngine.geometry
-      .getStructures()
-      .find(({ name }) => name === 'Dungeon South Wall');
-    if (!boundary) throw new Error('The Dungeon fixture has no southern perimeter wall');
-    const target = new three.Vector3(boundary.xFeet / 5, 0, 23.5);
-    camera.position.set(target.x, 5, 36);
-    camera.lookAt(target);
-    camera.updateMatrixWorld(true);
-    const ndc = target.clone().project(camera);
-    const rect = canvas.getBoundingClientRect();
-    const hit = gm.pickingService.pickGroundSync(
-      rect.left + ((ndc.x + 1) * rect.width) / 2,
-      rect.top + ((1 - ndc.y) * rect.height) / 2,
-      canvas
-    );
-    const assets = scene.getObjectByName('ConstructionAssets');
-    assets.updateMatrixWorld(true);
-    const meshes = [];
-    assets.traverseVisible((object) => {
-      if (!object.isMesh) return;
-      meshes.push({ object, raycast: object.raycast });
-      object.raycast = object.isInstancedMesh
-        ? three.InstancedMesh.prototype.raycast
-        : three.Mesh.prototype.raycast;
-    });
-    const ray = new three.Raycaster();
-    ray.setFromCamera(new three.Vector2(ndc.x, ndc.y), camera);
-    const distance = ray.ray.origin.distanceTo(target);
-    let blocked;
-    try {
-      blocked = ray
-        .intersectObjects(
-          meshes.map(({ object }) => object),
-          false
-        )
-        .some(
-          (entry) =>
-            entry.distance < distance - 1e-5 &&
-            (entry.object.userData.structureIds?.[entry.instanceId] ||
-              entry.object.userData.structureId) === boundary.id
-        );
-    } finally {
-      for (const { object, raycast } of meshes) object.raycast = raycast;
-    }
-    return { blocked, hit: hit?.grid, target: { gx: Math.floor(target.x), gy: 23 } };
-  });
-  expect(result.blocked, JSON.stringify(result)).toBe(false);
-  expect(result.hit).toEqual(result.target);
-  const rotation = await page.evaluate(() => {
-    const gm = window.gameManager;
-    const manager = gm.threeSceneManager;
-    const { camera, scene, three } = manager;
-    const boundary = gm.terrainEngine.geometry
-      .getStructures()
-      .find(({ name }) => name === 'Dungeon South Wall');
-    const wallVisible = () => {
-      const assets = scene.getObjectByName('ConstructionAssets');
-      assets.updateMatrixWorld(true);
-      const meshes = [];
-      assets.traverseVisible((object) => {
-        if (!object.isMesh) return;
-        meshes.push({ object, raycast: object.raycast });
-        object.raycast = object.isInstancedMesh
-          ? three.InstancedMesh.prototype.raycast
-          : three.Mesh.prototype.raycast;
-      });
-      try {
-        const ray = new three.Raycaster(
-          new three.Vector3(12.5, 1, 23.5),
-          new three.Vector3(0, 0, 1),
-          0,
-          3
-        );
-        return ray
-          .intersectObjects(
-            meshes.map(({ object }) => object),
-            false
-          )
-          .some(
-            (entry) =>
-              (entry.object.userData.structureIds?.[entry.instanceId] ||
-                entry.object.userData.structureId) === boundary.id
-          );
-      } finally {
-        for (const { object, raycast } of meshes) object.raycast = raycast;
-      }
-    };
-    camera.position.set(12.5, 5, -11);
-    camera.lookAt(12.5, 0, 12.5);
-    manager._boundaryWallCutaway.update(camera);
-    const restored = wallVisible();
-    camera.position.set(12.5, 5, 36);
-    camera.lookAt(12.5, 0, 23.5);
-    manager._boundaryWallCutaway.update(camera);
-    const cut = wallVisible();
-    gm.terrainRebuilder.rebuild();
-    const afterRebuild = wallVisible();
-    return { restored, cut, afterRebuild };
-  });
-  expect(rotation).toEqual({ restored: true, cut: false, afterRebuild: false });
-  const invite = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Dungeon cutaway explorer');
-    await library.flush();
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, 12, 23, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-    const invitation = await library.store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Dungeon cutaway player' },
-    ]);
-    await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  });
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  try {
-    const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.bringToFront();
-    await player.waitForFunction(
-      () =>
-        window.gameManager?.publicPlayerPresentation &&
-        window.gameManager?.threeSceneManager?._boundaryWallCutaway,
-      null,
-      { timeout: 60000 }
-    );
-    const playerResult = await player.evaluate(() => {
-      const gm = window.gameManager;
-      const { camera, canvas, scene, three } = gm.threeSceneManager;
-      const target = new three.Vector3(12.5, 0, 23.5);
-      camera.position.set(12.5, 5, 36);
-      camera.lookAt(target);
-      camera.updateMatrixWorld(true);
-      const point = target.clone().project(camera);
-      const rect = canvas.getBoundingClientRect();
-      const picked = gm.pickingService.pickGroundSync(
-        rect.left + ((point.x + 1) * rect.width) / 2,
-        rect.top + ((1 - point.y) * rect.height) / 2,
-        canvas
-      );
-      const ray = new three.Raycaster();
-      ray.setFromCamera(new three.Vector2(point.x, point.y), camera);
-      const first = ray.intersectObject(scene.getObjectByName('TerrainMesh'))[0];
-      return { hit: picked?.grid, point: first?.point.toArray() };
-    });
-    expect(playerResult.hit, JSON.stringify(playerResult)).toEqual({ gx: 12, gy: 23 });
-    expect(playerResult.point[1]).toBeCloseTo(0, 4);
-    expect(playerResult.point[2]).toBeCloseTo(23.5, 4);
-  } finally {
-    await context.close();
-  }
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: 'Playwright dungeon cutaway' });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.threeSceneManager?._boundaryWallCutaway?.wallModels.length > 0
-  );
-  const reopenedView = await page.evaluate(() => {
-    const gm = window.gameManager;
-    const manager = gm.threeSceneManager;
-    manager.camera.position.set(12.5, 5, 36);
-    manager.camera.lookAt(12.5, 0, 23.5);
-    manager._boundaryWallCutaway.update(manager.camera);
-    const target = new manager.three.Vector3(12.5, 0, 23.5).project(manager.camera);
-    const rect = manager.canvas.getBoundingClientRect();
-    const hit = gm.pickingService.pickGroundSync(
-      rect.left + ((target.x + 1) * rect.width) / 2,
-      rect.top + ((1 - target.y) * rect.height) / 2,
-      manager.canvas
-    );
-    const hidden = manager._boundaryWallCutaway.wallModels.some((model) =>
-      model.instances?.some(
-        ({ index }) =>
-          Math.abs(
-            new manager.three.Matrix4()
-              .fromArray(model.object.instanceMatrix.array, index * 16)
-              .determinant()
-          ) < 1e-8
-      )
-    );
-    return { hit: hit?.grid, hidden };
-  });
-  expect(reopenedView).toEqual({ hit: { gx: 12, gy: 23 }, hidden: true });
-});
-
-test('Dungeon doorways are readable overhead without changing physical walls', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright Dungeon overhead doorway';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'dungeon', seed: 42, densityMultiplier: 0, dungeonRoomCount: 6 },
-      { cols: 25, rows: 25 }
-    );
-  });
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('ConstructionAssets') &&
-      window.gameManager?.threeSceneManager?._boundaryWallCutaway?.wallModels.length > 0
-  );
-  const host = await page.evaluate(() => {
-    const gm = window.gameManager;
-    const manager = gm.threeSceneManager;
-    const { scene, three } = manager;
-    const doorway = gm.terrainEngine.geometry
-      .getStructures()
-      .find(({ name }) => name.endsWith('Room Doorway'));
-    if (!doorway) throw new Error('The Dungeon fixture has no room doorway');
-    const physical = JSON.stringify(gm.terrainEngine.geometry.save());
-    const target = new three.Vector3(doorway.xFeet / 5, 0, doorway.zFeet / 5).add(
-      new three.Vector3(
-        -Math.sin(doorway.angleRadians),
-        0,
-        Math.cos(doorway.angleRadians)
-      ).multiplyScalar(0.1)
-    );
-    const jamb = target
-      .clone()
-      .add(
-        new three.Vector3(
-          Math.cos(doorway.angleRadians),
-          0,
-          Math.sin(doorway.angleRadians)
-        ).multiplyScalar((doorway.openingWidthFeet / 2 + 0.5) / 5)
-      );
-    const hitWallModel = (point) => {
-      const assets = scene.getObjectByName('ConstructionAssets');
-      assets.updateMatrixWorld(true);
-      const meshes = [];
-      assets.traverseVisible((object) => {
-        if (!object.isMesh) return;
-        meshes.push({ object, raycast: object.raycast });
-        object.raycast = object.isInstancedMesh
-          ? three.InstancedMesh.prototype.raycast
-          : three.Mesh.prototype.raycast;
-      });
-      try {
-        const ray = new three.Raycaster(
-          point.clone().add(new three.Vector3(0, 30, 0)),
-          new three.Vector3(0, -1, 0)
-        );
-        return ray
-          .intersectObjects(
-            meshes.map(({ object }) => object),
-            false
-          )
-          .some(
-            (entry) =>
-              (entry.object.userData.structureIds?.[entry.instanceId] ||
-                entry.object.userData.structureId) === doorway.id
-          );
-      } finally {
-        for (const { object, raycast } of meshes) object.raycast = raycast;
-      }
-    };
-    manager.setTopDownView(true);
-    const camera = manager.camera;
-    camera.position.set(target.x, 30, target.z);
-    camera.lookAt(target);
-    camera.updateMatrixWorld(true);
-    manager._boundaryWallCutaway.update(camera);
-    const ndc = target.clone().project(camera);
-    const rect = manager.canvas.getBoundingClientRect();
-    const picked = gm.pickingService.pickGroundSync(
-      rect.left + ((ndc.x + 1) * rect.width) / 2,
-      rect.top + ((1 - ndc.y) * rect.height) / 2,
-      manager.canvas
-    );
-    const overhead = {
-      doorway: hitWallModel(target),
-      jamb: hitWallModel(jamb),
-      picked: picked?.grid,
-    };
-    camera.position.set(target.x, 8, target.z + 20);
-    camera.lookAt(target);
-    manager._boundaryWallCutaway.update(camera);
-    return {
-      doorway,
-      target: { x: target.x, z: target.z },
-      overhead,
-      restored: hitWallModel(target),
-      unchanged: JSON.stringify(gm.terrainEngine.geometry.save()) === physical,
-      physical,
-    };
-  });
-  expect(host.overhead.doorway).toBe(false);
-  expect(host.overhead.jamb).toBe(true);
-  expect(host.overhead.picked).toEqual({
-    gx: Math.floor(host.target.x),
-    gy: Math.floor(host.target.z),
-  });
-  expect(host.restored).toBe(true);
-  expect(host.unchanged).toBe(true);
-
-  const invite = await page.evaluate(async (doorway) => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Dungeon doorway explorer');
-    await library.flush();
-    const normal = { x: -Math.sin(doorway.angleRadians), z: Math.cos(doorway.angleRadians) };
-    const gridX = Math.floor((doorway.xFeet - normal.x * 2.5) / 5);
-    const gridY = Math.floor((doorway.zFeet - normal.z * 2.5) / 5);
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, gridX, gridY, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-    const invitation = await library.store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Dungeon doorway player' },
-    ]);
-    await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  }, host.doorway);
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  try {
-    const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.bringToFront();
-    await player.waitForFunction(
-      () =>
-        window.gameManager?.publicPlayerPresentation &&
-        window.gameManager?.threeSceneManager?._boundaryWallCutaway,
-      null,
-      { timeout: 60000 }
-    );
-    const result = await player.evaluate((doorway) => {
-      const gm = window.gameManager;
-      const manager = gm.threeSceneManager;
-      const { three } = manager;
-      const target = new three.Vector3(doorway.xFeet / 5, 0, doorway.zFeet / 5).add(
-        new three.Vector3(
-          -Math.sin(doorway.angleRadians),
-          0,
-          Math.cos(doorway.angleRadians)
-        ).multiplyScalar(0.1)
-      );
-      const before = JSON.stringify(gm.terrainEngine.geometry.save());
-      manager.setTopDownView(true);
-      const camera = manager.camera;
-      camera.position.set(target.x, 30, target.z);
-      camera.lookAt(target);
-      camera.updateMatrixWorld(true);
-      manager._boundaryWallCutaway.update(camera);
-      const ray = new three.Raycaster(
-        target.clone().add(new three.Vector3(0, 30, 0)),
-        new three.Vector3(0, -1, 0)
-      );
-      const overhead = ray.intersectObject(manager.scene.getObjectByName('TerrainMesh'))[0]?.point
-        .y;
-      camera.position.set(target.x, 8, target.z + 20);
-      camera.lookAt(target);
-      manager._boundaryWallCutaway.update(camera);
-      const tilted = ray.intersectObject(manager.scene.getObjectByName('TerrainMesh'))[0]?.point.y;
-      return {
-        overhead,
-        tilted,
-        unchanged: JSON.stringify(gm.terrainEngine.geometry.save()) === before,
-      };
-    }, host.doorway);
-    expect(result.overhead).toBeCloseTo(0, 4);
-    expect(result.tilted).toBeGreaterThan(1.5);
-    expect(result.unchanged).toBe(true);
-    await player.evaluate((doorway) => {
-      const manager = window.gameManager.threeSceneManager;
-      const target = new manager.three.Vector3(doorway.xFeet / 5, 0, doorway.zFeet / 5);
-      manager.camera.position.set(target.x, 30, target.z);
-      manager.camera.lookAt(target);
-      manager._boundaryWallCutaway.update(manager.camera);
-    }, host.doorway);
-    expect(
-      await player.evaluate(
-        () => window.gameManager.threeSceneManager._boundaryWallCutaway.hideLintels
-      )
-    ).toBe(true);
-    expect(
-      await page.evaluate(
-        () => window.gameManager.threeSceneManager._boundaryWallCutaway.hideLintels
-      )
-    ).toBe(false);
-  } finally {
-    await context.close();
-  }
-
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction((id) => {
-    const gm = window.gameManager;
-    const replacements =
-      gm?.threeSceneManager?.scene.getObjectByName('ConstructionAssets')?.userData.replacements ||
-      [];
-    return (
-      gm?.sceneAutosave?.ready &&
-      gm?.threeSceneManager?._boundaryWallCutaway &&
-      replacements.some(({ structureId }) => structureId === id)
-    );
-  }, host.doorway.id);
-  const reopenedView = await page.evaluate((doorway) => {
-    const gm = window.gameManager;
-    const manager = gm.threeSceneManager;
-    const { three } = manager;
-    const target = new three.Vector3(doorway.xFeet / 5, 0, doorway.zFeet / 5).add(
-      new three.Vector3(
-        -Math.sin(doorway.angleRadians),
-        0,
-        Math.cos(doorway.angleRadians)
-      ).multiplyScalar(0.1)
-    );
-    const wallMeshes = [];
-    manager.scene.getObjectByName('ConstructionAssets').traverseVisible((object) => {
-      if (!object.isMesh) return;
-      wallMeshes.push({ object, raycast: object.raycast });
-      object.raycast = object.isInstancedMesh
-        ? three.InstancedMesh.prototype.raycast
-        : three.Mesh.prototype.raycast;
-    });
-    const ray = new three.Raycaster(
-      target.clone().add(new three.Vector3(0, 30, 0)),
-      new three.Vector3(0, -1, 0)
-    );
-    const hitsDoorway = () =>
-      ray
-        .intersectObjects(
-          wallMeshes.map(({ object }) => object),
-          false
-        )
-        .some(
-          (entry) =>
-            (entry.object.userData.structureIds?.[entry.instanceId] ||
-              entry.object.userData.structureId) === doorway.id
-        );
-    try {
-      manager.setTopDownView(true);
-      manager.camera.position.set(target.x, 30, target.z);
-      manager.camera.lookAt(target);
-      manager._boundaryWallCutaway.update(manager.camera);
-      const overhead = hitsDoorway();
-      manager.camera.position.set(target.x, 8, target.z + 20);
-      manager.camera.lookAt(target);
-      manager._boundaryWallCutaway.update(manager.camera);
-      return {
-        overhead,
-        tilted: hitsDoorway(),
-        physical: JSON.stringify(gm.terrainEngine.geometry.save()),
-      };
-    } finally {
-      for (const { object, raycast } of wallMeshes) object.raycast = raycast;
-    }
-  }, host.doorway);
-  expect(reopenedView.overhead).toBe(false);
-  expect(reopenedView.tilted).toBe(true);
-  expect(reopenedView.physical).toBe(host.physical);
-});
-
 test('the DM overview labels linked building levels and stairs', async ({ page }) => {
   setBrowserTestTimeout(120000);
   await page.goto(hostURL);
@@ -17614,283 +14195,6 @@ test('the DM overview labels linked building levels and stairs', async ({ page }
   });
   expect(layout.top, JSON.stringify(layout)).toBeGreaterThanOrEqual(0);
   expect(layout.bottom, JSON.stringify(layout)).toBeLessThanOrEqual(layout.height);
-});
-
-test('dense cavern formations do not intersect boulders and remain clear after reopening', async ({
-  page,
-}) => {
-  setBrowserTestTimeout(120000);
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright cavern clearance');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'cavern', seed: 848467040, densityMultiplier: 1.65 },
-      { cols: 25, rows: 25 }
-    );
-    await gm.placeableMeshPool.whenSettled();
-    await gm.sceneAutosave.flush();
-  });
-  const measure = () =>
-    page.evaluate(async () => {
-      const gm = window.gameManager;
-      const pool = gm.placeableMeshPool;
-      const three = gm.threeSceneManager.three;
-      const { blocksCreatureMovement } = await import('/src/terrain/PlaceableCollision.js');
-      const { naturalCavernRoutes } = await import('/src/terrain/generation/CavernInteriors.js');
-      await pool.whenSettled();
-      const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
-      const items = [];
-      const blockers = [];
-      const geometries = [];
-      for (const [key, entries] of pool._metadata) {
-        const instanced = pool._groups.get(key).instancedMesh;
-        const geometry = instanced.geometry.clone();
-        geometry.computeBoundingBox();
-        geometries.push(geometry);
-        instanced.updateMatrixWorld(true);
-        for (const [index, entry] of entries) {
-          const model = entry.source.modelKey || '';
-          const relevant = /^(source-cave-(stalagmite|column)|rock-medium-[234])$/.test(model);
-          const routeSensitive =
-            blocksCreatureMovement(entry.source) ||
-            /^(source-cave-(stalagmite|column)|mushroom-(glow|giant-cap))$/.test(model);
-          if (!relevant && !routeSensitive) continue;
-          const matrix = new three.Matrix4();
-          instanced.getMatrixAt(index, matrix);
-          matrix.premultiply(instanced.matrixWorld);
-          const box = geometry.boundingBox.clone().applyMatrix4(matrix);
-          if (routeSensitive) blockers.push({ model, box });
-          if (!relevant) continue;
-          const mesh = new three.Mesh(geometry, material);
-          mesh.matrixAutoUpdate = false;
-          mesh.matrix.copy(matrix);
-          mesh.updateMatrixWorld(true);
-          items.push({
-            model,
-            grid: [entry.gx, entry.gy],
-            box,
-            mesh,
-          });
-        }
-      }
-      const formations = items.filter(({ model }) => model.startsWith('source-cave'));
-      const boulders = items.filter(({ model }) => model.startsWith('rock-medium'));
-      const formationOverlaps = [];
-      for (const [index, first] of formations.entries())
-        for (const second of formations.slice(index + 1)) {
-          const common = first.box.clone().intersect(second.box);
-          if (
-            !common.isEmpty() &&
-            common.max.x - common.min.x > 1e-6 &&
-            common.max.y - common.min.y > 1e-6 &&
-            common.max.z - common.min.z > 1e-6
-          )
-            formationOverlaps.push([first.grid, second.grid]);
-        }
-      const ray = new three.Raycaster();
-      const direction = new three.Vector3(0, 1, 0);
-      const intervals = (hits) => {
-        const values = [];
-        for (const hit of hits)
-          if (!values.length || Math.abs(hit.point.y - values.at(-1)) > 1e-4)
-            values.push(hit.point.y);
-        const result = [];
-        for (let index = 0; index + 1 < values.length; index += 2)
-          result.push([values[index], values[index + 1]]);
-        return result;
-      };
-      const overlaps = [];
-      for (const formation of formations)
-        for (const boulder of boulders) {
-          const common = formation.box.clone().intersect(boulder.box);
-          if (
-            common.isEmpty() ||
-            common.max.x - common.min.x < 0.02 ||
-            common.max.y - common.min.y < 0.02 ||
-            common.max.z - common.min.z < 0.02
-          )
-            continue;
-          let intersecting = false;
-          for (let z = 1; z <= 5 && !intersecting; z++)
-            for (let x = 1; x <= 5 && !intersecting; x++) {
-              ray.set(
-                new three.Vector3(
-                  common.min.x + ((common.max.x - common.min.x) * x) / 6,
-                  Math.min(formation.box.min.y, boulder.box.min.y) - 1,
-                  common.min.z + ((common.max.z - common.min.z) * z) / 6
-                ),
-                direction
-              );
-              const a = intervals(ray.intersectObject(formation.mesh));
-              const b = intervals(ray.intersectObject(boulder.mesh));
-              intersecting = a.some((first) =>
-                b.some(
-                  (second) => Math.min(first[1], second[1]) - Math.max(first[0], second[0]) > 0.02
-                )
-              );
-            }
-          if (intersecting) overlaps.push({ formation: formation.grid, boulder: boulder.grid });
-        }
-      const cavern = gm.terrainEngine.cavern;
-      const routes = naturalCavernRoutes({
-        cols: gm.cols,
-        rows: gm.rows,
-        getHeight: (x, z) => gm.getTerrainHeight(x, z),
-        exits: cavern.exits,
-        seed: cavern.seed,
-      });
-      const tile = gm.spatial.tileWorldSize;
-      const blockedRoutes = [];
-      const nearRouteBoulders = boulders.filter(({ grid: [x, z] }) =>
-        routes.some(({ cells }) =>
-          cells.some((cell) => Math.max(Math.abs(cell.x - x), Math.abs(cell.z - z)) <= 2)
-        )
-      ).length;
-      for (const { side, cells } of routes)
-        for (const { x, z } of cells) {
-          const floor = gm.getTerrainHeight(x, z) * gm.spatial.elevationUnit;
-          const body = new three.Box3(
-            new three.Vector3(x * tile, floor, z * tile),
-            new three.Vector3((x + 1) * tile, floor + tile, (z + 1) * tile)
-          );
-          for (const blocker of blockers) {
-            const common = body.clone().intersect(blocker.box);
-            if (
-              !common.isEmpty() &&
-              common.max.x - common.min.x > 1e-6 &&
-              common.max.y - common.min.y > 1e-6 &&
-              common.max.z - common.min.z > 1e-6
-            )
-              blockedRoutes.push({ side, x, z, model: blocker.model });
-          }
-        }
-      for (const geometry of geometries) geometry.dispose();
-      material.dispose();
-      return {
-        formations: formations.length,
-        boulders: boulders.length,
-        nearRouteBoulders,
-        overlaps,
-        formationOverlaps,
-        blockedRoutes,
-        placements: await pool.snapshotPlacements(),
-      };
-    });
-  const initial = await measure();
-  expect(initial.formations).toBeGreaterThan(35);
-  expect(initial.boulders).toBeGreaterThan(0);
-  expect(initial.overlaps).toEqual([]);
-  expect(initial.formationOverlaps).toEqual([]);
-  expect(initial.blockedRoutes).toEqual([]);
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: 'Playwright cavern clearance' });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'cavern'
-  );
-  const restored = await measure();
-  expect(restored.overlaps).toEqual([]);
-  expect(restored.formationOverlaps).toEqual([]);
-  expect(restored.blockedRoutes).toEqual([]);
-  const signature = (placements) =>
-    placements.sort(
-      (a, b) =>
-        (a.modelKey || '').localeCompare(b.modelKey || '') || a.gridY - b.gridY || a.gridX - b.gridX
-    );
-  expect(signature(restored.placements)).toEqual(signature(initial.placements));
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    if (
-      !gm.terrainEngine.generateBiomeElevation('cavern', {
-        seed: 848467040,
-        densityMultiplier: 1.65,
-      })
-    )
-      throw new Error('Direct cavern regeneration did not start');
-    await gm.placeableMeshPool.whenSettled();
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-  });
-  const direct = await measure();
-  expect(direct.formations).toBeGreaterThan(35);
-  expect(direct.boulders).toBeGreaterThan(0);
-  expect(direct.overlaps).toEqual([]);
-  expect(direct.formationOverlaps).toEqual([]);
-  expect(direct.blockedRoutes).toEqual([]);
-  expect(signature(direct.placements)).toEqual(signature(initial.placements));
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    if (!gm.terrainEngine.generateBiomeElevation('cavern', { seed: 4, densityMultiplier: 1.65 }))
-      throw new Error('Second direct cavern regeneration did not start');
-    await gm.placeableMeshPool.whenSettled();
-    await new Promise((resolve) => requestAnimationFrame(resolve));
-    await gm.sceneAutosave.flush();
-  });
-  const nearby = await measure();
-  expect(nearby.nearRouteBoulders).toBeGreaterThan(0);
-  expect(nearby.blockedRoutes).toEqual([]);
-  expect(nearby.overlaps).toEqual([]);
-  await page.reload();
-  await page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: 'Playwright cavern clearance' })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'cavern'
-  );
-  const directRestored = await measure();
-  expect(signature(directRestored.placements)).toEqual(signature(nearby.placements));
-  expect(directRestored.blockedRoutes).toEqual([]);
-  expect(directRestored.overlaps).toEqual([]);
-  const moderate = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'cavern', seed: 848467040, densityMultiplier: 1 },
-      { cols: 25, rows: 25 }
-    );
-    return (await gm.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-      /^source-cave-(stalagmite|column)$/.test(modelKey || '')
-    ).length;
-  });
-  expect(initial.formations).toBeGreaterThan(moderate * 1.3);
-  const regenerated = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'cavern', seed: 848467040, densityMultiplier: 1.65 },
-      { cols: 25, rows: 25 }
-    );
-    return gm.placeableMeshPool.snapshotPlacements();
-  });
-  expect(signature(regenerated)).toEqual(signature(initial.placements));
 });
 
 test('a short walk waits for cold locomotion assets instead of sliding', async ({ page }) => {
@@ -18007,6 +14311,7 @@ test('a wet Swamp displays more supported scenery at dense settings', async ({ p
         {
           ...normalizeBiomeGenerationChoices('swamp', {
             variant: 'swamp',
+            assetPack: 'hearthfold',
             moisture: 'wet',
             density,
           }),
@@ -18030,7 +14335,7 @@ test('a wet Swamp displays more supported scenery at dense settings', async ({ p
   expect(result.dense.supported).toBe(true);
 });
 
-test('standard-profile Grassland relief changes the rendered terrain and survives reopening', async ({
+test('Hearthfold Grassland relief changes the rendered terrain and survives reopening', async ({
   page,
 }) => {
   setBrowserTestTimeout(120000);
@@ -18054,7 +14359,14 @@ test('standard-profile Grassland relief changes the rendered terrain and survive
     const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
     await replaceCampaignBiome(
       gm,
-      { biomeKey: 'grassland', seed: 42, relief: 1, waterBias: 0, structures: false },
+      {
+        biomeKey: 'grassland',
+        assetPack: 'hearthfold',
+        seed: 42,
+        relief: 1,
+        waterBias: 0,
+        structures: false,
+      },
       { cols: 12, rows: 12 }
     );
     await gm.sceneAutosave.flush();
@@ -18084,7 +14396,7 @@ test('standard-profile Grassland relief changes the rendered terrain and survive
           window.gameManager,
           {
             biomeKey: 'grassland',
-            assetPack: 'standard',
+            assetPack: 'hearthfold',
             seed,
             relief,
             waterBias: 0,
@@ -18181,134 +14493,7 @@ test('temporarily hidden biomes are unavailable in generation and interior selec
   expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(saved);
 });
 
-test('a saved Eldritch Rift remains intact while its biome is hidden', async ({ page }) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright hidden Eldritch Rift';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  const saved = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    if (!gm.terrainEngine.generateBiomeElevation('eldritchRift', { seed: 42, structures: false }))
-      throw new Error('Could not prepare the existing Eldritch Rift fixture');
-    await gm.placeableMeshPool.whenSettled();
-    await gm.sceneAutosave.flush();
-    return {
-      terrain: gm.terrainEngine.save(),
-      placements: await gm.placeableMeshPool.snapshotPlacements(),
-    };
-  });
-  await page.reload();
-  await page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'eldritchRift' &&
-      window.gameManager?.threeSceneManager?._undergroundLighting
-  );
-  const restored = await page.evaluate(async () => ({
-    terrain: window.gameManager.terrainEngine.save(),
-    placements: await window.gameManager.placeableMeshPool.snapshotPlacements(),
-  }));
-  const sorted = (placements) =>
-    [...placements].sort(
-      (a, b) =>
-        a.gridY - b.gridY ||
-        a.gridX - b.gridX ||
-        a.placeableId.localeCompare(b.placeableId) ||
-        a.modelKey.localeCompare(b.modelKey)
-    );
-  expect(restored.terrain).toEqual(saved.terrain);
-  expect(sorted(restored.placements)).toEqual(sorted(saved.placements));
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  await expect(page.locator('#biome-generation-status')).toContainText('supported biome family');
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(saved.terrain);
-});
-
-test('a saved Coral Reef remains intact and renders water after retirement', async ({ page }) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright retired Coral Reef';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-
-  const saved = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const terrain = gm.terrainEngine.save();
-    terrain.biomeKey = 'coralReef';
-    terrain.generationRecipe = { version: 1, biomeKey: 'coralReef', values: { relief: 1 } };
-    terrain.heights[1][1] = -2;
-    gm.terrainEngine.load(terrain);
-    await gm.placeableMeshPool.addPlaceable(
-      {
-        type: 'plant',
-        modelKey: 'rock-big-1',
-        placeableId: 'rock-big-1',
-        generatedBiome: true,
-        biomeKey: 'coralReef',
-        biomeSeed: 42,
-        gridX: 2,
-        gridY: 2,
-      },
-      { strict: true }
-    );
-    gm.sceneAutosave.changed('retired coral reef fixture');
-    await gm.sceneAutosave.flush();
-    return {
-      terrain: gm.terrainEngine.save(),
-      placements: await gm.placeableMeshPool.snapshotPlacements(),
-    };
-  });
-  await page.reload();
-  await page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'coralReef' &&
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('TerrainWater')
-  );
-  expect(
-    await page.evaluate(async () => ({
-      terrain: window.gameManager.terrainEngine.save(),
-      placements: await window.gameManager.placeableMeshPool.snapshotPlacements(),
-    }))
-  ).toEqual(saved);
-
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Water & Coast/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Water & Coast' });
-  await expect(review.locator('[name="variant"] option[value="coralReef"]')).toHaveCount(0);
-  await review.locator('[data-cancel]').click();
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.save())).toEqual(saved.terrain);
-});
-
 for (const [biomeKey, size, structures, seed] of [
-  ['castle', 50, true, 42],
-  ['mountainCastle', 25, true, 42],
-  ['city', 12, true, 42],
   ['riverLake', 12, false, 42],
   ['graveyard', 12, false, 7],
 ]) {
@@ -18339,7 +14524,11 @@ for (const [biomeKey, size, structures, seed] of [
           await replaceCampaignBiome(
             gm,
             {
-              ...normalizeBiomeGenerationChoices(biomeKey, { variant: biomeKey, density }),
+              ...normalizeBiomeGenerationChoices(biomeKey, {
+                variant: biomeKey,
+                assetPack: 'hearthfold',
+                density,
+              }),
               seed,
               structures,
             },
@@ -18430,7 +14619,10 @@ test('water surfaces render for host and player without changing terrain picking
     await replaceCampaignBiome(
       gm,
       {
-        ...normalizeBiomeGenerationChoices('riverLake', { variant: 'riverLake' }),
+        ...normalizeBiomeGenerationChoices('riverLake', {
+          variant: 'riverLake',
+          assetPack: 'hearthfold',
+        }),
         seed: 42,
         densityMultiplier: 0,
         structures: false,
@@ -18535,7 +14727,10 @@ test('water surfaces render for host and player without changing terrain picking
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
     const player = await context.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(setup.invite)}`);
+    await openPlayerPage(
+      player,
+      `${hostURL}/player.html#invite=${encodeURIComponent(setup.invite)}`
+    );
     await player.waitForFunction(
       () =>
         window.gameManager?.publicPlayerPresentation &&
@@ -18639,7 +14834,14 @@ test('water remains visible in a connected building view', async ({ page }) => {
     const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
     await replaceCampaignBiome(
       gm,
-      { biomeKey: 'riverLake', seed: 42, densityMultiplier: 0, structures: false, waterBias: 0 },
+      {
+        biomeKey: 'riverLake',
+        assetPack: 'hearthfold',
+        seed: 42,
+        densityMultiplier: 0,
+        structures: false,
+        waterBias: 0,
+      },
       { cols: 25, rows: 25 }
     );
     for (let z = 8; z <= 16; z++)
@@ -18739,6 +14941,7 @@ test('wet Blood Marsh retains supported density-controlled scenery', async ({ pa
         {
           ...normalizeBiomeGenerationChoices('bloodMarsh', {
             variant: 'bloodMarsh',
+            assetPack: 'hearthfold',
             moisture: 'wet',
             density,
           }),
@@ -18854,6 +15057,7 @@ wetTest('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ pag
         {
           ...normalizeBiomeGenerationChoices(biomeKey, {
             variant: biomeKey,
+            assetPack: 'hearthfold',
             density,
             moisture,
           }),
@@ -18942,7 +15146,7 @@ wetTest('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ pag
       });
     }
     const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
+    await openPlayerPage(player, `${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
     await player.waitForFunction(
       () =>
         window.gameManager?.terrainEngine?.biomeKey === 'wetlands' &&
@@ -18985,10 +15189,10 @@ wetTest('Swamp and Wetlands keep wet pockets and grounded scenery', async ({ pag
   expect(signature(restored.placements)).toEqual(signature(result.dense.placements));
 });
 
-for (const [biomeKey, seed, relief, belowZero] of [
-  ['steppe', 1, 'balanced', false],
-  ['tundra', 7, 'balanced', false],
-  ['screeSlope', 2, 'gentle', true],
+for (const [biomeKey, seed, relief, belowZero, size] of [
+  ['steppe', 1, 'balanced', false, 12],
+  ['tundra', 7, 'balanced', false, 12],
+  ['screeSlope', 42, 'balanced', true, 25],
 ]) {
   test(`${biomeKey} density includes supported terrain`, async ({ page }) => {
     setBrowserTestTimeout(120000);
@@ -19008,7 +15212,7 @@ for (const [biomeKey, seed, relief, belowZero] of [
         !window.gameManager.sceneAutosave.writing
     );
     const generated = await page.evaluate(
-      async ({ key, fixedSeed, reliefChoice, allowBelowZero }) => {
+      async ({ key, fixedSeed, reliefChoice, allowBelowZero, size }) => {
         const gm = window.gameManager;
         const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
         const { normalizeBiomeGenerationChoices } =
@@ -19019,13 +15223,14 @@ for (const [biomeKey, seed, relief, belowZero] of [
             {
               ...normalizeBiomeGenerationChoices(key, {
                 variant: key,
+                assetPack: 'hearthfold',
                 density,
                 relief: reliefChoice,
               }),
               seed: fixedSeed,
               structures: false,
             },
-            { cols: 12, rows: 12 }
+            { cols: size, rows: size }
           );
           await gm.placeableMeshPool.whenSettled();
           await gm.sceneAutosave.flush();
@@ -19063,7 +15268,7 @@ for (const [biomeKey, seed, relief, belowZero] of [
         };
         return { sparse: await generate('sparse'), dense: await generate('dense') };
       },
-      { key: biomeKey, fixedSeed: seed, reliefChoice: relief, allowBelowZero: belowZero }
+      { key: biomeKey, fixedSeed: seed, reliefChoice: relief, allowBelowZero: belowZero, size }
     );
     expect(generated.dense.placements.length).toBeGreaterThan(generated.sparse.placements.length);
     expect(belowZero ? generated.dense.below : generated.dense.level).toBeGreaterThan(0);
@@ -19087,1356 +15292,3 @@ for (const [biomeKey, seed, relief, belowZero] of [
     );
   });
 }
-
-test('Fungal Grove mushrooms render for host and player and survive reopening', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright fungal mushroom models';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  const host = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(gm, { biomeKey: 'fungalGrove', seed: 42 }, { cols: 25, rows: 25 });
-    await gm.placeableMeshPool.whenSettled();
-    gm.threeSceneManager.refreshLocalLighting();
-    await gm.sceneAutosave.flush();
-    const three = gm.threeSceneManager.three;
-    const { naturalCavernRoutes } = await import('/src/terrain/generation/CavernInteriors.js');
-    const routes = naturalCavernRoutes({
-      cols: gm.cols,
-      rows: gm.rows,
-      getHeight: (x, z) => gm.getTerrainHeight(x, z),
-      exits: gm.terrainEngine.cavern.exits,
-      seed: gm.terrainEngine.cavern.seed,
-    });
-    const tile = gm.spatial.tileWorldSize;
-    const routeBodies = routes.flatMap(({ cells }) =>
-      cells.map(({ x, z }) => {
-        const floor = gm.getTerrainHeight(x, z) * gm.spatial.elevationUnit;
-        return new three.Box3(
-          new three.Vector3(x * tile, floor, z * tile),
-          new three.Vector3((x + 1) * tile, floor + tile, (z + 1) * tile)
-        );
-      })
-    );
-    const models = [];
-    for (const [key, entries] of gm.placeableMeshPool._metadata) {
-      const group = gm.placeableMeshPool._groups.get(key);
-      const mesh = group.instancedMesh;
-      mesh.updateWorldMatrix(true, false);
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      for (const [index, entry] of entries) {
-        if (!/^mushroom-(glow|giant-cap)$/.test(entry.source.modelKey || '')) continue;
-        const matrix = new three.Matrix4();
-        mesh.getMatrixAt(index, matrix);
-        matrix.premultiply(mesh.matrixWorld);
-        const box = mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
-        models.push({
-          modelKey: entry.source.modelKey,
-          bottom: box.min.y,
-          floor: gm.getTerrainHeight(entry.gx, entry.gy) * gm.spatial.elevationUnit,
-          height: box.max.y - box.min.y,
-          visible: mesh.visible && mesh.count > index,
-          textured: materials.every((material) => material.map?.image?.complete),
-          emissive: materials.every((material) => material.emissiveIntensity > 0),
-          blocksRoute: routeBodies.some((body) => {
-            const common = body.clone().intersect(box);
-            return (
-              !common.isEmpty() &&
-              common.max.x - common.min.x > 1e-6 &&
-              common.max.y - common.min.y > 1e-6 &&
-              common.max.z - common.min.z > 1e-6
-            );
-          }),
-        });
-      }
-    }
-    const placements = (await gm.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-      /^mushroom-(glow|giant-cap)$/.test(modelKey || '')
-    );
-    return {
-      models,
-      placements,
-      lights:
-        gm.threeSceneManager.scene.getObjectByName('UndergroundLocalLights')?.children.length || 0,
-    };
-  });
-  for (const key of ['mushroom-glow', 'mushroom-giant-cap']) {
-    const models = host.models.filter((model) => model.modelKey === key);
-    expect(models.length).toBeGreaterThan(0);
-    for (const model of models) {
-      expect(model.visible).toBe(true);
-      expect(model.textured).toBe(true);
-      expect(model.bottom).toBeCloseTo(model.floor, 4);
-      expect(model.blocksRoute).toBe(false);
-      if (key === 'mushroom-glow') expect(model.emissive).toBe(true);
-    }
-  }
-  expect(
-    host.models.find((model) => model.modelKey === 'mushroom-giant-cap').height
-  ).toBeGreaterThan(host.models.find((model) => model.modelKey === 'mushroom-glow').height * 3);
-  expect(host.lights).toBeGreaterThan(0);
-  const invite = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Fungal Grove explorer');
-    await library.flush();
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, 12, 12, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-    const invitation = await library.store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Fungal Grove player' },
-    ]);
-    await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  try {
-    const player = await playerContext.newPage();
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.waitForFunction(() => {
-      const entries = [
-        ...(window.gameManager?.placeableMeshPool?._metadata?.values() || []),
-      ].flatMap((group) => [...group.values()]);
-      return ['mushroom-glow', 'mushroom-giant-cap'].every((key) =>
-        entries.some(({ source }) => source.modelKey === key)
-      );
-    });
-    const playerView = await player.evaluate(async () => {
-      const gm = window.gameManager;
-      await gm.placeableMeshPool.whenSettled();
-      const placements = (await gm.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-        /^mushroom-(glow|giant-cap)$/.test(modelKey || '')
-      );
-      const groups = [...gm.placeableMeshPool._groups.entries()].filter(([key]) =>
-        /^mushroom-(glow|giant-cap)$/.test(key)
-      );
-      return {
-        placements,
-        groupCount: groups.length,
-        visible: groups.every(
-          ([, group]) => group.instancedMesh.visible && group.instancedMesh.count > 0
-        ),
-      };
-    });
-    expect(playerView.groupCount).toBe(2);
-    expect(playerView.visible).toBe(true);
-    expect(new Set(playerView.placements.map(({ modelKey }) => modelKey))).toEqual(
-      new Set(['mushroom-glow', 'mushroom-giant-cap'])
-    );
-    for (const mushroom of playerView.placements)
-      expect(host.placements).toContainEqual(
-        expect.objectContaining({
-          modelKey: mushroom.modelKey,
-          gridX: mushroom.gridX,
-          gridY: mushroom.gridY,
-          persistedScale: mushroom.persistedScale,
-        })
-      );
-  } finally {
-    await playerContext.close();
-  }
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'fungalGrove'
-  );
-  const restored = await page.evaluate(async () =>
-    (await window.gameManager.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-      /^mushroom-(glow|giant-cap)$/.test(modelKey || '')
-    )
-  );
-  const signature = (placements) =>
-    placements
-      .map(({ modelKey, gridX, gridY, persistedScale }) => ({
-        modelKey,
-        gridX,
-        gridY,
-        persistedScale,
-      }))
-      .sort((a, b) => a.gridY - b.gridY || a.gridX - b.gridX);
-  expect(signature(restored)).toEqual(signature(host.placements));
-});
-
-for (const biomeKey of ['cavern', 'crystalSpires']) {
-  test(`${biomeKey} formations render for host and player and survive reopening`, async ({
-    page,
-    browser,
-  }) => {
-    setBrowserTestTimeout(120000);
-    const campaignName = `Playwright ${biomeKey} formations`;
-    await page.goto(hostURL);
-    const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-    await login.getByLabel('Host access key').fill(hostKey);
-    await login.getByRole('button', { name: 'Sign in as host' }).click();
-    const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-    await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-    await picker.getByLabel('Campaign ruleset').selectOption('2014');
-    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-    await page.waitForFunction(
-      () =>
-        window.gameManager?.sceneAutosave?.ready &&
-        !window.gameManager.sceneAutosave.dirty &&
-        !window.gameManager.sceneAutosave.writing
-    );
-    const host = await page.evaluate(async (key) => {
-      const gm = window.gameManager;
-      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-      const { cavernEntranceCells } = await import('/src/terrain/generation/CavernInteriors.js');
-      await replaceCampaignBiome(gm, { biomeKey: key, seed: 42 }, { cols: 25, rows: 25 });
-      await gm.placeableMeshPool.whenSettled();
-      gm.threeSceneManager.refreshLocalLighting();
-      await gm.sceneAutosave.flush();
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      while (gm.terrainRebuilder._timer)
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      const pool = gm.placeableMeshPool;
-      const three = gm.threeSceneManager.three;
-      const terrainMesh = gm.threeSceneManager.scene.getObjectByName('TerrainMesh');
-      const gridPositions = gm.threeSceneManager.scene
-        .getObjectByName('GridLineFrame')
-        .geometry.getAttribute('position');
-      const passages = new Set(
-        gm.terrainEngine.cavern.exits.flatMap((side) =>
-          cavernEntranceCells(side, 25, 25).map(({ x, z }) => `${x}:${z}`)
-        )
-      );
-      const measurements = [];
-      for (const [groupKey, entries] of pool._metadata) {
-        const group = pool._groups.get(groupKey);
-        const mesh = group.instancedMesh;
-        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-        mesh.updateMatrixWorld(true);
-        for (const [index, entry] of entries) {
-          if (!/^source-cave-(stalagmite|column)$/.test(entry.source.modelKey || '')) continue;
-          const matrix = new three.Matrix4();
-          mesh.getMatrixAt(index, matrix);
-          matrix.premultiply(mesh.matrixWorld);
-          const box = mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
-          const support = group.supportBounds.clone().applyMatrix4(matrix);
-          const size = box.getSize(new three.Vector3());
-          const tile = gm.spatial.tileWorldSize;
-          const level = gm.getTerrainHeight(entry.gx, entry.gy);
-          let supported = true;
-          for (
-            let z = Math.floor((support.min.z + 1e-6) / tile);
-            z <= Math.floor((support.max.z - 1e-6) / tile);
-            z++
-          )
-            for (
-              let x = Math.floor((support.min.x + 1e-6) / tile);
-              x <= Math.floor((support.max.x - 1e-6) / tile);
-              x++
-            )
-              if (
-                x < 0 ||
-                z < 0 ||
-                x >= gm.cols ||
-                z >= gm.rows ||
-                gm.getTerrainHeight(x, z) !== level
-              )
-                supported = false;
-          const center = gm.spatial.gridToWorld(entry.gx + 0.5, entry.gy + 0.5, 0);
-          const hit = new three.Raycaster(
-            new three.Vector3(center.x, 100, center.z),
-            new three.Vector3(0, -1, 0)
-          ).intersectObject(terrainMesh, false)[0];
-          const gridHeights = [];
-          for (let i = 0; i < gridPositions.count; i += 2) {
-            const x = gridPositions.getX(i);
-            const z = gridPositions.getZ(i);
-            const x2 = gridPositions.getX(i + 1);
-            const z2 = gridPositions.getZ(i + 1);
-            if (
-              x === entry.gx &&
-              z === entry.gy &&
-              ((x2 === x + 1 && z2 === z) || (x2 === x && z2 === z + 1))
-            )
-              gridHeights.push(gridPositions.getY(i));
-          }
-          measurements.push({
-            width: size.x,
-            height: size.y,
-            depth: size.z,
-            minX: box.min.x - center.x,
-            maxX: box.max.x - center.x,
-            minZ: box.min.z - center.z,
-            maxZ: box.max.z - center.z,
-            bottom: box.min.y,
-            floor: gm.getTerrainHeight(entry.gx, entry.gy) * gm.spatial.elevationUnit,
-            terrain: hit?.point.y ?? null,
-            supported,
-            gridHeights,
-            passage: passages.has(`${entry.gx}:${entry.gy}`),
-          });
-        }
-      }
-      const placements = (await pool.snapshotPlacements()).filter(({ modelKey }) =>
-        /^source-cave-(stalagmite|column)$/.test(modelKey || '')
-      );
-      const map = gm.campaignWorld.save().maps.find(({ id }) => id === gm.campaignMapId);
-      return {
-        placements,
-        measurements,
-        depthGroups: [...pool._groups.values()]
-          .filter(({ instancedMesh }) => instancedMesh.name.startsWith('Placeables:source-cave-'))
-          .map(({ instancedMesh, depthPrepass }) => ({
-            count: instancedMesh.count,
-            depthCount: depthPrepass?.count ?? null,
-            textured: (Array.isArray(instancedMesh.material)
-              ? instancedMesh.material
-              : [instancedMesh.material]
-            ).every((material) => Boolean(material.map?.image)),
-          })),
-        sightCount: map.terrain.sightBounds.length,
-        lights:
-          gm.threeSceneManager.scene.getObjectByName('UndergroundLocalLights')?.children.length ||
-          0,
-        tileSize: gm.spatial.tileWorldSize,
-      };
-    }, biomeKey);
-    expect(host.placements.length).toBeGreaterThan(0);
-    expect(host.measurements).toHaveLength(host.placements.length);
-    expect(host.depthGroups.length).toBeGreaterThan(0);
-    expect(host.depthGroups.every(({ textured }) => textured)).toBe(true);
-    const sizes = host.placements.map(({ persistedScale }) => persistedScale.y);
-    expect(Math.max(...sizes) / Math.min(...sizes)).toBeGreaterThan(2);
-    expect(
-      host.placements.some(
-        ({ gridOffsetX, gridOffsetY }) => Math.abs(gridOffsetX) > 0.2 || Math.abs(gridOffsetY) > 0.2
-      )
-    ).toBe(true);
-    expect(
-      host.measurements.some(
-        ({ minX, maxX, minZ, maxZ }) =>
-          minX < -host.tileSize / 2 ||
-          maxX > host.tileSize / 2 ||
-          minZ < -host.tileSize / 2 ||
-          maxZ > host.tileSize / 2
-      )
-    ).toBe(true);
-    for (const item of host.measurements) {
-      expect(item.passage).toBe(false);
-      expect(item.bottom).toBeCloseTo(item.floor, 4);
-      expect(item.terrain).toBeCloseTo(item.floor, 4);
-      expect(item.supported).toBe(true);
-      expect(item.gridHeights.some((height) => Math.abs(height - item.floor - 0.004) < 1e-4)).toBe(
-        true
-      );
-      expect(item.width).toBeGreaterThan(0);
-      expect(item.depth).toBeGreaterThan(0);
-      if (biomeKey === 'crystalSpires')
-        expect(item.height / Math.max(item.width, item.depth)).toBeGreaterThan(3);
-    }
-    if (biomeKey === 'cavern') expect(host.sightCount).toBeGreaterThan(0);
-    else {
-      expect(host.sightCount).toBe(0);
-      expect(host.depthGroups.length).toBeGreaterThan(0);
-      expect(host.depthGroups.every(({ count, depthCount }) => depthCount === count)).toBe(true);
-      expect(host.lights).toBeGreaterThan(0);
-      expect(host.lights).toBeLessThanOrEqual(8);
-    }
-    const invite = await page.evaluate(async (key) => {
-      const gm = window.gameManager;
-      const library = gm.characterServices.library;
-      const id = await library.create(`${key} explorer`);
-      await library.flush();
-      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-      await placeSavedCharacter(gm, id, 12, 12, { appearance: 'mannequin' });
-      await gm.sceneAutosave.flush();
-      const invitation = await library.store.sessionCall('createInvite', [
-        gm.campaign.id,
-        { name: `${key} player` },
-      ]);
-      await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-      return invitation.invite;
-    }, biomeKey);
-    const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    try {
-      const player = await playerContext.newPage();
-      await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-      await player.waitForFunction(
-        (key) =>
-          window.gameManager?.terrainEngine?.biomeKey === key &&
-          [...(window.gameManager?.placeableMeshPool?._metadata?.values() || [])].some((entries) =>
-            [...entries.values()].some(({ source }) =>
-              /^source-cave-(stalagmite|column)$/.test(source?.modelKey || '')
-            )
-          ),
-        biomeKey
-      );
-      const playerView = await player.evaluate(async () => {
-        const gm = window.gameManager;
-        const placements = (await gm.placeableMeshPool.snapshotPlacements()).filter(
-          ({ modelKey }) => /^source-cave-(stalagmite|column)$/.test(modelKey || '')
-        );
-        gm.threeSceneManager.refreshLocalLighting();
-        return {
-          placements,
-          depthGroups: [...gm.placeableMeshPool._groups.values()]
-            .filter(({ instancedMesh }) => instancedMesh.name.startsWith('Placeables:source-cave-'))
-            .map(({ instancedMesh, depthPrepass }) => ({
-              count: instancedMesh.count,
-              depthCount: depthPrepass?.count ?? null,
-              textured: (Array.isArray(instancedMesh.material)
-                ? instancedMesh.material
-                : [instancedMesh.material]
-              ).every((material) => Boolean(material.map?.image)),
-            })),
-          lights:
-            gm.threeSceneManager.scene.getObjectByName('UndergroundLocalLights')?.children.length ||
-            0,
-        };
-      });
-      expect(playerView.placements.length).toBeGreaterThan(0);
-      expect(playerView.depthGroups.length).toBeGreaterThan(0);
-      expect(playerView.depthGroups.every(({ textured }) => textured)).toBe(true);
-      if (biomeKey === 'crystalSpires') {
-        expect(playerView.lights).toBeGreaterThan(0);
-        expect(playerView.depthGroups.length).toBeGreaterThan(0);
-        expect(playerView.depthGroups.every(({ count, depthCount }) => depthCount === count)).toBe(
-          true
-        );
-      }
-      for (const formation of playerView.placements)
-        expect(host.placements).toContainEqual(
-          expect.objectContaining({
-            modelKey: formation.modelKey,
-            gridX: formation.gridX,
-            gridY: formation.gridY,
-            persistedScale: formation.persistedScale,
-            angleRadians: formation.angleRadians,
-            gridOffsetX: formation.gridOffsetX,
-            gridOffsetY: formation.gridOffsetY,
-          })
-        );
-    } finally {
-      await playerContext.close();
-    }
-    await page.reload();
-    const reopened = page
-      .getByRole('dialog', { name: 'Choose your campaign' })
-      .locator('article', { hasText: campaignName });
-    await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-    await page.waitForFunction(
-      (key) =>
-        window.gameManager?.sceneAutosave?.ready &&
-        window.gameManager?.terrainEngine?.biomeKey === key,
-      biomeKey
-    );
-    const restored = await page.evaluate(async () =>
-      (await window.gameManager.placeableMeshPool.snapshotPlacements()).filter(({ modelKey }) =>
-        /^source-cave-(stalagmite|column)$/.test(modelKey || '')
-      )
-    );
-    const signature = (placements) =>
-      placements
-        .map(
-          ({ modelKey, gridX, gridY, persistedScale, angleRadians, gridOffsetX, gridOffsetY }) => ({
-            modelKey,
-            gridX,
-            gridY,
-            persistedScale,
-            angleRadians,
-            gridOffsetX,
-            gridOffsetY,
-          })
-        )
-        .sort((a, b) => a.gridY - b.gridY || a.gridX - b.gridX);
-    expect(signature(restored)).toEqual(signature(host.placements));
-    const reopenedFloor = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      while (gm.terrainRebuilder._timer)
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-      const first = (await gm.placeableMeshPool.snapshotPlacements()).find(({ modelKey }) =>
-        /^source-cave-(stalagmite|column)$/.test(modelKey || '')
-      );
-      const center = gm.spatial.gridToWorld(first.gridX + 0.5, first.gridY + 0.5, 0);
-      const t = gm.threeSceneManager.three;
-      const mesh = gm.threeSceneManager.scene.getObjectByName('TerrainMesh');
-      const hit = new t.Raycaster(
-        new t.Vector3(center.x, 100, center.z),
-        new t.Vector3(0, -1, 0)
-      ).intersectObject(mesh, false)[0];
-      return {
-        terrain: hit?.point.y ?? null,
-        floor: gm.getTerrainHeight(first.gridX, first.gridY) * gm.spatial.elevationUnit,
-      };
-    });
-    expect(reopenedFloor.terrain).toBeCloseTo(reopenedFloor.floor, 4);
-  });
-}
-
-test('regenerated Crystal Spires remain visible as the camera moves', async ({ page }) => {
-  const campaignName = 'Playwright crystal visibility';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () => window.gameManager?.sceneAutosave?.ready && !window.gameManager.sceneAutosave.writing
-  );
-  const result = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'crystalSpires', seed: 42, densityMultiplier: 1 },
-      { cols: 25, rows: 25 }
-    );
-    for (const group of gm.placeableMeshPool._groups.values())
-      if (group.instancedMesh.count) group.instancedMesh.computeBoundingSphere();
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'crystalSpires', seed: 1513926253, densityMultiplier: 1.65 },
-      { cols: 25, rows: 25 }
-    );
-    const manager = gm.threeSceneManager;
-    manager.restoreView({
-      ...manager.snapshotView(),
-      target: { x: 8.5276, y: -8 * gm.spatial.elevationUnit, z: 9.1285 },
-      yaw: 3.6565,
-      pitch: 1.4286,
-      zoom: 1.5315,
-      isometric: true,
-      topDown: false,
-      manualLock: true,
-      orbit: null,
-    });
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const t = manager.three;
-    const camera = manager.camera;
-    camera.updateMatrixWorld(true);
-    const frustum = new t.Frustum().setFromProjectionMatrix(
-      new t.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    );
-    let visibleInstances = 0;
-    const incorrectlyCulled = [];
-    for (const [key, entries] of gm.placeableMeshPool._metadata) {
-      if (!key.startsWith('source-cave-stalagmite')) continue;
-      const group = gm.placeableMeshPool._groups.get(key);
-      const mesh = group.instancedMesh;
-      mesh.updateMatrixWorld(true);
-      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-      let visible = 0;
-      for (const [index] of entries) {
-        const matrix = new t.Matrix4();
-        mesh.getMatrixAt(index, matrix);
-        matrix.premultiply(mesh.matrixWorld);
-        if (frustum.intersectsBox(mesh.geometry.boundingBox.clone().applyMatrix4(matrix)))
-          visible++;
-      }
-      visibleInstances += visible;
-      if (visible && !frustum.intersectsObject(mesh)) incorrectlyCulled.push(key);
-      if (visible && group.depthPrepass && !frustum.intersectsObject(group.depthPrepass))
-        incorrectlyCulled.push(`${key}:depth`);
-    }
-    return { visibleInstances, incorrectlyCulled };
-  });
-  expect(result.visibleInstances).toBeGreaterThan(0);
-  expect(result.incorrectlyCulled).toEqual([]);
-});
-
-test('overlapping Crystal Spires retain their depth across camera angles and placement changes', async ({
-  page,
-}) => {
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Crystal depth ordering');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () => window.gameManager?.sceneAutosave?.ready && !window.gameManager.sceneAutosave.writing
-  );
-  const result = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { PlaceableMeshPool } = await import('/src/scene/terrain/PlaceableMeshPool.js');
-    const t = gm.threeSceneManager.three;
-    const renderer = gm.threeSceneManager.renderer;
-    const scene = new t.Scene();
-    scene.background = new t.Color(0x171922);
-    scene.add(new t.AmbientLight(0xffffff, 3));
-    const background = new t.Mesh(
-      new t.PlaneGeometry(5, 5),
-      new t.MeshBasicMaterial({
-        color: 0x63833a,
-        transparent: true,
-        opacity: 0.6,
-        depthWrite: false,
-        side: t.DoubleSide,
-      })
-    );
-    background.position.set(0, 1.1, 3);
-    background.renderOrder = 2;
-    scene.add(background);
-    const localManager = {
-      is3DModeActive: () => true,
-      threeSceneManager: { scene },
-      terrainEngine: { biomeKey: 'crystalSpires', biomeSeed: 42 },
-      modelAssetCache: gm.modelAssetCache,
-      spatial: {
-        tileWorldSize: 1,
-        elevationUnit: 1,
-        gridToWorld: (x, y) => ({ x: (x - 0.5) * 10, y: 0, z: (y - 0.5) * 1.5 }),
-      },
-      getTerrainHeight: () => 0,
-    };
-    const pool = new PlaceableMeshPool({
-      gameManager: localManager,
-      initialCapacity: 1,
-      maxCapacity: 4,
-      publishMetrics: false,
-    });
-    const add = (gridX, gridY, angleRadians = 0) =>
-      pool.addPlaceable(
-        {
-          type: 'plant',
-          modelKey: 'source-cave-stalagmite',
-          placeableId: 'source-cave-stalagmite',
-          biomeKey: 'crystalSpires',
-          biomeSeed: 42,
-          gridX,
-          gridY,
-          gridOffsetX: 0,
-          gridOffsetY: 0,
-          angleRadians,
-          persistedScale: { x: 1, y: 1, z: 1 },
-        },
-        { strict: true }
-      );
-    const target = new t.WebGLRenderTarget(256, 256);
-    const previousTarget = renderer.getRenderTarget();
-    const camera = new t.OrthographicCamera(-1.3, 1.3, 1.4, -1.4, 0.1, 50);
-    const render = () => {
-      renderer.setRenderTarget(target);
-      renderer.render(scene, camera);
-      const pixels = new Uint8Array(256 * 256 * 4);
-      renderer.readRenderTargetPixels(target, 0, 0, 256, 256, pixels);
-      return pixels;
-    };
-    const changedPixels = (a, b) => {
-      let changed = 0;
-      for (let index = 0; index < a.length; index += 4) {
-        const difference =
-          Math.abs(a[index] - b[index]) +
-          Math.abs(a[index + 1] - b[index + 1]) +
-          Math.abs(a[index + 2] - b[index + 2]);
-        if (difference > 3) changed++;
-      }
-      return changed;
-    };
-    const colorDifference = (a, b) => {
-      let total = 0;
-      for (let index = 0; index < a.length; index += 4)
-        total +=
-          Math.abs(a[index] - b[index]) +
-          Math.abs(a[index + 1] - b[index + 1]) +
-          Math.abs(a[index + 2] - b[index + 2]);
-      return total;
-    };
-    try {
-      const first = await add(0, 0, 0.2);
-      const second = await add(0, 1, -0.25);
-      await add(1, 0);
-      const front = pool._groups.get(first.key).instancedMesh;
-      const back = pool._groups.get(second.key).instancedMesh;
-      camera.position.set(0, 1.1, -8);
-      camera.lookAt(0, 1.1, 0.75);
-      camera.updateMatrixWorld(true);
-      front.visible = false;
-      back.visible = false;
-      const empty = render();
-      front.visible = true;
-      back.visible = true;
-      const visiblePixels = changedPixels(empty, render());
-      const firstGroup = pool._groups.get(first.key);
-      const materials = Array.isArray(front.material) ? front.material : [front.material];
-      const opacity = materials.map((material) => material.opacity);
-      back.visible = false;
-      background.visible = false;
-      firstGroup.depthPrepass.visible = false;
-      for (const material of materials) material.opacity = firstGroup.appearance.opacity;
-      const previousSingle = render();
-      firstGroup.depthPrepass.visible = true;
-      const uncompensatedSingle = render();
-      for (let index = 0; index < materials.length; index++)
-        materials[index].opacity = opacity[index];
-      const correctedSingle = render();
-      const uncompensatedDifference = colorDifference(previousSingle, uncompensatedSingle);
-      const correctedDifference = colorDifference(previousSingle, correctedSingle);
-      back.visible = true;
-      background.visible = true;
-      const changedByOrder = [];
-      for (const z of [8, -8]) {
-        camera.position.set(0, 1.1, z);
-        camera.lookAt(0, 1.1, 0.75);
-        camera.updateMatrixWorld(true);
-        front.renderOrder = 0;
-        back.renderOrder = 1;
-        const firstOrder = render();
-        front.renderOrder = 1;
-        back.renderOrder = 0;
-        changedByOrder.push(changedPixels(firstOrder, render()));
-      }
-      localManager.getTerrainHeight = () => 1;
-      await pool.resyncHeights();
-      camera.position.set(0, 2.1, -8);
-      camera.lookAt(0, 2.1, 0.75);
-      camera.updateMatrixWorld(true);
-      front.renderOrder = 0;
-      back.renderOrder = 1;
-      const beforeResort = render();
-      front.renderOrder = 1;
-      back.renderOrder = 0;
-      const resyncDifference = changedPixels(beforeResort, render());
-      front.visible = false;
-      const withoutFront = render();
-      front.visible = true;
-      pool.removePlaceable({ __meshPoolHandle: first });
-      const removedDifference = changedPixels(withoutFront, render());
-      pool.clearAll();
-      const cleared = render();
-      back.visible = false;
-      const clearedDifference = changedPixels(cleared, render());
-      const material = Array.isArray(back.material) ? back.material[0] : back.material;
-      return {
-        changedByOrder,
-        visiblePixels,
-        uncompensatedDifference,
-        correctedDifference,
-        resyncDifference,
-        removedDifference,
-        clearedDifference,
-        opacity: material.opacity,
-        transparent: material.transparent,
-      };
-    } finally {
-      renderer.setRenderTarget(previousTarget);
-      target.dispose();
-      pool.purgeAll();
-    }
-  });
-  expect(result.visiblePixels).toBeGreaterThan(1000);
-  expect(result.uncompensatedDifference).toBeGreaterThan(0);
-  expect(result.correctedDifference).toBeLessThan(result.uncompensatedDifference * 0.8);
-  expect(result.changedByOrder).toEqual([0, 0]);
-  expect(result.resyncDifference).toBe(0);
-  expect(result.removedDifference).toBe(0);
-  expect(result.clearedDifference).toBe(0);
-  expect(result.opacity).toBeGreaterThan(0);
-  expect(result.opacity).toBeLessThan(1);
-  expect(result.transparent).toBe(true);
-});
-
-test('legacy Dungeon construction clears observers, renders rooms and survives reopening', async ({
-  page,
-  browser,
-}) => {
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Playwright Dungeon');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () => window.gameManager?.sceneAutosave?.ready && !window.gameManager?.campaignViewBusy
-  );
-  const characterId = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Dungeon adventurer');
-    await library.flush();
-    return id;
-  });
-  await expect(page.getByLabel('Shared session status')).toContainText('up to date');
-  await page.evaluate(async (id) => {
-    const gm = window.gameManager;
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, 2, 2, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-  }, characterId);
-  const invite = await page.evaluate(async (id) => {
-    const gm = window.gameManager;
-    const store = gm.characterServices.library.store;
-    const invitation = await store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Dungeon player' },
-    ]);
-    await store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  }, characterId);
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const player = await playerContext.newPage();
-  await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-  await player.waitForFunction(
-    () => !!window.gameManager?.playerApplication?.state?.observerTokenId
-  );
-
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Underground/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const review = page.getByRole('dialog', { name: 'Underground' });
-  await review.locator('[name="variant"]').selectOption('dungeon');
-  const beforeReview = await page.evaluate(() =>
-    JSON.stringify(window.gameManager.terrainEngine.save())
-  );
-  await expect(review.getByLabel('Dungeon rooms')).toBeDisabled();
-  await expect(review.getByLabel('Dungeon rooms')).toBeHidden();
-  await review.getByRole('button', { name: 'Cancel' }).click();
-  await expect(
-    page.evaluate(async () => {
-      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-      await replaceCampaignBiome(
-        window.gameManager,
-        { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, dungeonRoomCount: 16 },
-        { cols: 12, rows: 12 }
-      );
-    })
-  ).rejects.toThrow(/at most 6 rooms/);
-  expect(await page.evaluate(() => JSON.stringify(window.gameManager.terrainEngine.save()))).toBe(
-    beforeReview
-  );
-  await page.evaluate(async () => {
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      window.gameManager,
-      { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, dungeonRoomCount: 9 },
-      { cols: 18, rows: 14 }
-    );
-  });
-  await player.waitForFunction(
-    () => window.gameManager?.playerApplication?.state?.observerTokenId === null
-  );
-  const playerState = await player.evaluate(() => {
-    const app = window.gameManager.playerApplication;
-    return {
-      observers: app.state.observers.length,
-      characters: app.state.profile.characterIds,
-    };
-  });
-  expect(playerState.observers).toBe(0);
-  expect(playerState.characters).toContain(characterId);
-  await playerContext.close();
-  await page.waitForFunction(() =>
-    window.gameManager.threeSceneManager.scene
-      .getObjectByName('ConstructionAssets')
-      ?.userData.replacements.some(({ modelKey }) => modelKey === 'source-dungeon-wall')
-  );
-  const before = await page.evaluate(async (id) => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    const assets = gm.threeSceneManager.scene.getObjectByName('ConstructionAssets');
-    return {
-      cols: gm.cols,
-      rows: gm.rows,
-      tokens: gm.placedTokens.length,
-      character: gm.characterServices.library.get(id).name,
-      terrain: gm.terrainEngine.save(),
-      torchCount: (await gm.placeableMeshPool.snapshotPlacements()).filter(
-        ({ modelKey }) => modelKey === 'source-dungeon-torch'
-      ).length,
-      instancedWalls: assets.children.some(
-        (child) => child.isInstancedMesh && Array.isArray(child.material)
-      ),
-      wallMaterials: assets.children
-        .filter((child) => child.isInstancedMesh)
-        .flatMap((child) => (Array.isArray(child.material) ? child.material : [child.material]))
-        .map(({ opacity, transparent }) => ({ opacity, transparent })),
-    };
-  }, characterId);
-  expect([before.cols, before.rows]).toEqual([18, 14]);
-  expect(before.tokens).toBe(0);
-  expect(before.character).toBe('Dungeon adventurer');
-  expect(before.terrain.biomeKey).toBe('dungeon');
-  expect(before.terrain.generationRecipe.values.dungeonRoomCount).toBe(9);
-  expect(before.torchCount).toBe(9);
-  expect(before.instancedWalls).toBe(true);
-  expect(before.wallMaterials.length).toBeGreaterThan(0);
-  expect(
-    before.wallMaterials.every(({ opacity, transparent }) => opacity === 1 && !transparent)
-  ).toBe(true);
-
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article')
-    .filter({ has: page.getByRole('heading', { name: 'Playwright Dungeon', exact: true }) });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.campaign?.name === 'Playwright Dungeon' &&
-      window.gameManager?.terrainEngine?.biomeKey === 'dungeon'
-  );
-  await page.waitForFunction(() =>
-    window.gameManager.threeSceneManager.scene
-      .getObjectByName('ConstructionAssets')
-      ?.userData.replacements.some(({ modelKey }) => modelKey === 'source-dungeon-wall')
-  );
-  const after = await page.evaluate((id) => {
-    const gm = window.gameManager;
-    const assets = gm.threeSceneManager.scene.getObjectByName('ConstructionAssets');
-    return {
-      cols: gm.cols,
-      rows: gm.rows,
-      tokens: gm.placedTokens.length,
-      character: gm.characterServices.library.get(id).name,
-      terrain: gm.terrainEngine.save(),
-      visibleWalls: assets.children.some(
-        (child) =>
-          child.isInstancedMesh &&
-          (Array.isArray(child.material) ? child.material : [child.material]).every(
-            (material) => material.opacity === 1 && !material.transparent
-          )
-      ),
-    };
-  }, characterId);
-  expect([after.cols, after.rows]).toEqual([18, 14]);
-  expect(after.tokens).toBe(0);
-  expect(after.character).toBe('Dungeon adventurer');
-  expect(after.terrain.geometry).toEqual(before.terrain.geometry);
-  expect(after.terrain.generationRecipe.values.dungeonRoomCount).toBe(9);
-  expect(after.visibleWalls).toBe(true);
-
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Underground/ }).click();
-  await page.getByRole('button', { name: 'Generate', exact: true }).click();
-  const reopenedReview = page.getByRole('dialog', { name: 'Underground' });
-  await reopenedReview.locator('[name="variant"]').selectOption('dungeon');
-  await expect(reopenedReview.getByLabel('Dungeon rooms')).toHaveValue('9');
-  await expect(reopenedReview.getByLabel('Dungeon rooms')).toBeDisabled();
-  await expect(reopenedReview.getByLabel('Dungeon rooms')).toBeHidden();
-  await expect(reopenedReview.getByLabel('Grid width (squares)')).toHaveValue('18');
-  await expect(reopenedReview.getByLabel('Grid height (squares)')).toHaveValue('14');
-  await reopenedReview.getByRole('button', { name: 'Cancel' }).click();
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'grassland', assetPack: 'standard', structures: false, densityMultiplier: 0.55 },
-      { cols: gm.cols, rows: gm.rows }
-    );
-  });
-  const replaced = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.sceneAutosave.flush();
-    return {
-      biome: gm.terrainEngine.biomeKey,
-      structures: gm.terrainEngine.geometry.getStructures(),
-      cols: gm.cols,
-      rows: gm.rows,
-    };
-  });
-  expect(replaced).toEqual({ biome: 'grassland', structures: [], cols: 18, rows: 14 });
-});
-
-test('legacy underground lights stay map-local for the host and player and survive reopening', async ({
-  page,
-  browser,
-}) => {
-  setBrowserTestTimeout(120000);
-  const campaignName = 'Playwright underground lighting';
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-    await replaceCampaignBiome(
-      gm,
-      { biomeKey: 'dungeon', assetPack: 'standard', seed: 42, densityMultiplier: 0 },
-      {
-        cols: 18,
-        rows: 14,
-      }
-    );
-  });
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
-        ?.children.length >= 4
-  );
-  const cell = await page.evaluate(() => {
-    const gm = window.gameManager;
-    const { camera, canvas, three } = gm.threeSceneManager;
-    const rect = canvas.getBoundingClientRect();
-    camera.updateMatrixWorld();
-    for (const [gridX, gridY] of [
-      [8, 7],
-      [9, 7],
-      [7, 7],
-      [10, 7],
-    ]) {
-      const point = new three.Vector3(gridX + 0.5, 0, gridY + 0.5).project(camera);
-      const x = rect.left + ((point.x + 1) * rect.width) / 2;
-      const y = rect.top + ((1 - point.y) * rect.height) / 2;
-      const hit = gm.pickingService.pickGroundSync(x, y, canvas);
-      if (
-        document.elementFromPoint(x, y) === canvas &&
-        hit?.grid?.gx === gridX &&
-        hit.grid.gy === gridY
-      )
-        return { x, y, gridX, gridY };
-    }
-    throw new Error('No visible dungeon floor tile is available for torch placement');
-  });
-  await page.evaluate(async ({ gridX, gridY }) => {
-    const gm = window.gameManager;
-    await gm.placeableMeshPool.addPlaceable(
-      {
-        type: 'plant',
-        modelKey: 'source-dungeon-torch',
-        placeableId: 'source-dungeon-torch',
-        biomeKey: 'dungeon',
-        biomeSeed: gm.terrainEngine.biomeSeed,
-        gridX,
-        gridY,
-      },
-      { strict: true }
-    );
-  }, cell);
-  await page.waitForFunction(({ gridX, gridY }) => {
-    const pool = window.gameManager.placeableMeshPool;
-    return [...pool._metadata.values()].some((entries) =>
-      [...entries.values()].some(
-        ({ source }) =>
-          source?.modelKey === 'source-dungeon-torch' &&
-          source.gridX === gridX &&
-          source.gridY === gridY
-      )
-    );
-  }, cell);
-  await page.evaluate(async () => {
-    const gm = window.gameManager;
-    await gm.placeableMeshPool.whenSettled();
-    gm.threeSceneManager.refreshLocalLighting();
-    await gm.sceneAutosave.flush();
-  });
-  const hostLighting = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const manager = gm.threeSceneManager;
-    const snapshot = () => ({
-      sunVisible: manager._sunLight.visible,
-      ambient: manager._ambientLight.intensity,
-      terrainColors: [
-        ...manager.scene
-          .getObjectByName('TerrainMesh')
-          .geometry.attributes.color.array.slice(0, 30),
-      ],
-      lights: manager.scene.getObjectByName('UndergroundLocalLights').children.map((light) => ({
-        kind: light.userData.kind,
-        position: light.position.toArray(),
-      })),
-    });
-    manager.setSunTimeMinutes(60, { immediate: true });
-    const night = snapshot();
-    manager.setSunTimeMinutes(720, { immediate: true });
-    const day = snapshot();
-    const placements = await gm.placeableMeshPool.snapshotPlacements();
-    return {
-      night,
-      day,
-      torchCount: placements.filter(({ modelKey }) => modelKey === 'source-dungeon-torch').length,
-    };
-  });
-  expect(hostLighting.day).toEqual(hostLighting.night);
-  expect(hostLighting.day.sunVisible).toBe(false);
-  expect(hostLighting.day.ambient).toBeGreaterThan(0);
-  expect(hostLighting.torchCount).toBeGreaterThanOrEqual(5);
-  expect(hostLighting.day.lights.every(({ kind }) => kind === 'torch')).toBe(true);
-
-  const invite = await page.evaluate(async () => {
-    const gm = window.gameManager;
-    const library = gm.characterServices.library;
-    const id = await library.create('Lighting explorer');
-    await library.flush();
-    const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-    await placeSavedCharacter(gm, id, 9, 7, { appearance: 'mannequin' });
-    await gm.sceneAutosave.flush();
-    const invitation = await library.store.sessionCall('createInvite', [
-      gm.campaign.id,
-      { name: 'Lighting player' },
-    ]);
-    await library.store.sessionCall('assignCharacter', [gm.campaign.id, invitation.id, id, true]);
-    return invitation.invite;
-  });
-  const playerContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-  const player = await playerContext.newPage();
-  try {
-    await player.goto(`${hostURL}/player.html#invite=${encodeURIComponent(invite)}`);
-    await player.waitForFunction(
-      () =>
-        window.gameManager?.playerApplication?.state?.observerTokenId &&
-        window.gameManager?.terrainEngine?.biomeKey === 'dungeon' &&
-        window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
-          ?.children.length >= 4
-    );
-    const playerLighting = await player.evaluate(() => {
-      const manager = window.gameManager.threeSceneManager;
-      const snapshot = () => ({
-        sunVisible: manager._sunLight.visible,
-        ambient: manager._ambientLight.intensity,
-        lights: manager.scene.getObjectByName('UndergroundLocalLights').children.length,
-      });
-      manager.setSunTimeMinutes(0, { immediate: true });
-      const night = snapshot();
-      manager.setSunTimeMinutes(720, { immediate: true });
-      return { night, day: snapshot() };
-    });
-    expect(playerLighting.day).toEqual(playerLighting.night);
-    expect(playerLighting.day.sunVisible).toBe(false);
-    expect(playerLighting.day.lights).toBe(hostLighting.day.lights.length);
-
-    const removed = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      const pool = gm.placeableMeshPool;
-      const torch = (await pool.snapshotPlacements()).find(
-        ({ modelKey }) => modelKey === 'source-dungeon-torch'
-      );
-      const count = pool.removePlantsAt(torch.gridX, torch.gridY);
-      gm.threeSceneManager.refreshLocalLighting();
-      await gm.sceneAutosave.flush();
-      return {
-        count,
-        lights:
-          gm.threeSceneManager.scene.getObjectByName('UndergroundLocalLights').children.length,
-      };
-    });
-    expect(removed.count).toBe(1);
-    expect(removed.lights).toBe(hostLighting.day.lights.length - 1);
-    await player.waitForFunction(
-      (count) =>
-        window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
-          ?.children.length === count,
-      removed.lights
-    );
-
-    const maps = await page.evaluate(async () => {
-      const gm = window.gameManager;
-      const source = gm.campaignMapId;
-      const { createCampaignLocation } = await import('/src/campaigns/CampaignLocationEditing.js');
-      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-      const outside = await createCampaignLocation(gm, 'Outdoor inspection');
-      await changeCampaignView(gm, { mapId: outside.mapId });
-      return {
-        source,
-        outside: outside.mapId,
-        sunVisible: gm.threeSceneManager._sunLight.visible,
-        localLights: !!gm.threeSceneManager.scene.getObjectByName('UndergroundLocalLights'),
-      };
-    });
-    expect(maps.sunVisible).toBe(true);
-    expect(maps.localLights).toBe(false);
-    expect(await player.evaluate(() => window.gameManager.terrainEngine.biomeKey)).toBe('dungeon');
-    await page.evaluate(async (source) => {
-      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-      await changeCampaignView(window.gameManager, { mapId: source });
-    }, maps.source);
-    await page.waitForFunction(
-      (count) =>
-        window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
-          ?.children.length === count,
-      removed.lights
-    );
-    await page.evaluate(() => window.gameManager.sceneAutosave.flush());
-  } finally {
-    await playerContext.close();
-  }
-
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: campaignName });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    (count) =>
-      window.gameManager?.terrainEngine?.biomeKey === 'dungeon' &&
-      window.gameManager?.threeSceneManager?.scene.getObjectByName('UndergroundLocalLights')
-        ?.children.length === count,
-    hostLighting.day.lights.length - 1
-  );
-  expect(await page.evaluate(() => window.gameManager.threeSceneManager._sunLight.visible)).toBe(
-    false
-  );
-});
-
-test('repeating legacy Dungeon generation with the same room count can produce different layouts', async ({
-  page,
-}) => {
-  setBrowserTestTimeout(120000);
-  await page.goto(hostURL);
-  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
-  await login.getByLabel('Host access key').fill(hostKey);
-  await login.getByRole('button', { name: 'Sign in as host' }).click();
-  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Dungeon cycle baseline');
-  await picker.getByLabel('Campaign ruleset').selectOption('2014');
-  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      !window.gameManager.sceneAutosave.dirty &&
-      !window.gameManager.sceneAutosave.writing
-  );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await page.getByRole('button', { name: /Underground/ }).click();
-  const generate = async (seed) => {
-    await page.evaluate(async (value) => {
-      const gm = window.gameManager;
-      const { replaceCampaignBiome } = await import('/src/campaigns/CampaignBiomeGeneration.js');
-      await replaceCampaignBiome(
-        gm,
-        { biomeKey: 'dungeon', assetPack: 'standard', seed: value, dungeonRoomCount: 12 },
-        { cols: gm.cols, rows: gm.rows }
-      );
-    }, seed);
-    await page.waitForFunction((value) => {
-      const gm = window.gameManager;
-      const replacements =
-        gm.threeSceneManager.scene.getObjectByName('ConstructionAssets')?.userData.replacements ||
-        [];
-      const walls = gm.terrainEngine.geometry
-        .getStructures()
-        .filter((entry) => entry.id.startsWith(`generated-dungeon-${value}-`));
-      return (
-        walls.length > 0 &&
-        walls.every(({ id }) => replacements.some(({ structureId }) => structureId === id))
-      );
-    }, seed);
-    const result = await page.evaluate(() => {
-      const engine = window.gameManager.terrainEngine;
-      return {
-        seed: engine.biomeSeed,
-        roomCount: engine.generationRecipe.values.dungeonRoomCount,
-        geometry: engine.geometry
-          .getStructures()
-          .map(({ xFeet, zFeet, lengthFeet, angleRadians, opening }) => [
-            xFeet,
-            zFeet,
-            lengthFeet,
-            angleRadians,
-            opening,
-          ]),
-      };
-    });
-    result.image = await page.locator('canvas[data-three]').screenshot();
-    return result;
-  };
-  const first = await generate(7);
-  const second = await generate(42);
-  expect([first.seed, second.seed]).toEqual([7, 42]);
-  expect([first.roomCount, second.roomCount]).toEqual([12, 12]);
-  expect(first.geometry).not.toEqual(second.geometry);
-  expect(first.image.equals(second.image)).toBe(false);
-
-  const cycle = page.getByRole('button', { name: 'Next Dungeon layout' });
-  await expect(cycle).toBeVisible();
-  await page.locator('label[for="biome-seed-lock"]').click();
-  await expect(page.locator('#biome-seed-lock')).toBeChecked();
-  await cycle.click();
-  let warning = page.getByRole('dialog', { name: 'Replace this map?' });
-  await warning.getByLabel("Don't show me this again").check();
-  await warning.getByRole('button', { name: 'Cancel' }).click();
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.biomeSeed)).toBe(42);
-  await expect(page.locator('#biome-replacement-warning')).toBeChecked();
-  await cycle.click();
-  warning = page.getByRole('dialog', { name: 'Replace this map?' });
-  await warning.getByLabel("Don't show me this again").check();
-  await warning.getByRole('button', { name: 'Replace map' }).click();
-  await page.waitForFunction(
-    (previous) => window.gameManager.terrainEngine.biomeSeed !== previous,
-    42
-  );
-  await expect(cycle).toBeEnabled();
-  const cycled = await page.evaluate(() => {
-    const engine = window.gameManager.terrainEngine;
-    return {
-      seed: engine.biomeSeed,
-      roomCount: engine.generationRecipe.values.dungeonRoomCount,
-      geometry: engine.geometry
-        .getStructures()
-        .map(({ xFeet, zFeet, lengthFeet, angleRadians, opening }) => [
-          xFeet,
-          zFeet,
-          lengthFeet,
-          angleRadians,
-          opening,
-        ]),
-    };
-  });
-  expect(cycled.roomCount).toBe(12);
-  expect(cycled.geometry).not.toEqual(second.geometry);
-  await expect(page.locator('#biome-replacement-warning')).not.toBeChecked();
-  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
-
-  await page.reload();
-  const reopened = page
-    .getByRole('dialog', { name: 'Choose your campaign' })
-    .locator('article', { hasText: 'Dungeon cycle baseline' });
-  await reopened.getByRole('button', { name: 'Open', exact: true }).click();
-  await page.waitForFunction(
-    () =>
-      window.gameManager?.sceneAutosave?.ready &&
-      window.gameManager?.terrainEngine?.biomeKey === 'dungeon'
-  );
-  await page.getByRole('tab', { name: /Map creation/ }).click();
-  await expect(page.locator('#biome-replacement-warning')).not.toBeChecked();
-  await expect(cycle).toBeEnabled();
-  await cycle.click();
-  await page.waitForFunction(
-    (previous) => window.gameManager.terrainEngine.biomeSeed !== previous,
-    cycled.seed
-  );
-  await expect(cycle).toBeEnabled();
-  expect(await page.getByRole('dialog', { name: 'Replace this map?' }).count()).toBe(0);
-  await page.locator('label[for="biome-replacement-warning"]').click();
-  await expect(page.locator('#biome-replacement-warning')).toBeChecked();
-  const beforeCancel = await page.evaluate(() => window.gameManager.terrainEngine.biomeSeed);
-  await cycle.click();
-  warning = page.getByRole('dialog', { name: 'Replace this map?' });
-  await expect(warning).toBeVisible();
-  await warning.getByRole('button', { name: 'Cancel' }).click();
-  expect(await page.evaluate(() => window.gameManager.terrainEngine.biomeSeed)).toBe(beforeCancel);
-});

@@ -2931,6 +2931,31 @@ tracked below; this is not a claim of production readiness.
       checkpoints before comparing canonical revisions. Heavy initial model
       restoration and layout regeneration have explicit bounded wait budgets,
       separate from ordinary control-action deadlines.
+- [x] **Align tests with current application operation** -
+      Retire obsolete coverage rather than maintaining it through hidden APIs.
+      Removed 34 browser cases for retired Classic/Pure Poly scenery, standalone
+      cave/Village/Dungeon generation, disabled automatic building layouts,
+      retired manual placeable tools and retired-biome visual preservation.
+      Removed their unused helpers, the manual tree/removal unit suites,
+      retired standalone-cavern unit/integration workflows, Classic Hearthfold
+      terrace contracts and Pure Poly source-selection/generation assertions.
+      The useful shared-door marker regression now uses current planned rooms.
+      Construction and biome-policy fixtures now exercise current Hearthfold
+      assets; selectable-variant checks no longer generate hidden biomes.
+      Current planned rooms, native buildings, furnishing, windows, character
+      menus, movement, portals, privacy, terrain editing, water and persistence
+      remain covered. Shared player startup waits for the finished application,
+      and the existing all-biome scenery matrix is split by family without
+      dropping its current variants. Current versioned loaders, protocol
+      rejection and supported 2014/2024 rules are not obsolete visual workflows.
+      Fixed replacement carrying stale scenery-owner indices into cleared room
+      data; the existing regression now reproduces it with current native plans.
+      DM travel bookkeeping is saved before the next player action. The Scree
+      fixture uses the normal 25-square map to provide supported sites for the
+      current authored rock footprints, without relaxing density or grounding
+      assertions. All 116 current browser cases pass with the real encrypted
+      assets, and 588 focused retained unit checks pass. Full exact-head CI
+      remains required before merging PR #29.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

@@ -315,24 +315,6 @@ describe('TerrainEngine', () => {
     });
   });
 
-  describe('placeables', () => {
-    test('setSelectedPlaceable rejects when in removal mode', () => {
-      const e = new TerrainEngine(3, 3);
-      e.setPlaceableRemovalMode(true);
-      const ok = e.setSelectedPlaceable('tree-oak');
-      expect(ok).toBe(false);
-      expect(e.getSelectedPlaceable()).toBe(null);
-    });
-
-    test('emitPlaceableChanged fires the placeableChanged event', () => {
-      const e = new TerrainEngine(3, 3);
-      const seen = [];
-      e.onPlaceableChanged((p) => seen.push(p));
-      e.emitPlaceableChanged(1, 2, 'tree-oak', 'tall');
-      expect(seen).toEqual([{ gridX: 1, gridY: 2, placeableId: 'tree-oak', variant: 'tall' }]);
-    });
-  });
-
   describe('transactional editing', () => {
     test('a dragged preview does not change gameplay heights or saved terrain until release', () => {
       const e = new TerrainEngine(5, 4);

@@ -58,6 +58,7 @@ import {
   addBlankLocationMap,
   ensureCampaignLocations,
 } from '../../../src/campaigns/CampaignLocations.js';
+import { removePlannedInterior } from '../../../src/campaigns/CampaignBiomePlan.js';
 
 function fixture() {
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
@@ -2436,12 +2437,34 @@ test('preparing the Dungeon preserves unrelated maps, actors and combat state', 
   expect(input).toEqual(before);
 });
 
-test('replacing a natural cavern removes its old recipe from constructed rooms', () => {
-  const { scene, context, plan } = fixture();
-  const terrain = scene.maps[0].terrain;
-  Object.assign(terrain, createCavernInterior({ biomeKey: 'cavern', seed: 42, cols: 5, rows: 5 }), {
-    biome: 'cavern',
+test('replacing terrain removes its previous cavern recipe and scenery visibility', () => {
+  const { scene: original, context, plan } = fixture();
+  const previousPlan = createAutomaticInteriorPlan({
+    biomeKey: 'cavern',
+    cols: 5,
+    rows: 5,
+    seed: 42,
+    floors: [{ id: 'previous-floor', elevationFeet: 0, roomCount: 1 }],
   });
+  const { scene } = prepareDungeonInteriorScene(original, context, previousPlan, {
+    mapId: 'map-main',
+    biomeKey: 'cavern',
+    seed: 42,
+  });
+  const terrain = scene.maps.find(({ id }) => id === 'map-main').terrain;
+  const modelKey = 'hearthfold-boulder-01';
+  const bounds = { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 1, z: 1 } };
+  terrain.placeables = [
+    { type: 'plant', modelKey, gridX: 0, gridY: 0, persistedScale: { x: 1, y: 1, z: 1 } },
+  ];
+  terrain.sightBounds = [bounds];
+  terrain.sceneryVisibility = {
+    version: 2,
+    models: [{ modelKey, bounds, supportMinY: 0, sightBounds: bounds }],
+    sightOwners: [0],
+  };
+  expect(() => encodeScene(scene, context)).not.toThrow();
+  removePlannedInterior(scene, scene.interiorLayouts[0], 'map-main');
   const result = prepareDungeonInteriorScene(scene, context, plan, {
     mapId: 'map-main',
     seed: 1,
@@ -2452,6 +2475,8 @@ test('replacing a natural cavern removes its old recipe from constructed rooms',
     const map = reopened.maps.find(({ id }) => id === mapId);
     expect(map.terrain.biome).toBe('dungeon');
     expect(map.terrain.cavern).toBeUndefined();
+    expect(map.terrain.placeables).toEqual([]);
+    expect(map.terrain.sceneryVisibility).toBeUndefined();
   }
   expect(scene.maps[0].terrain.cavern).toBeDefined();
 });
@@ -4423,31 +4448,51 @@ test('seeded small cavern plans assemble with usable rocky entrances and selecte
   }
 });
 
-test('planned cavern scenery follows density and uses the requested biome asset pack', () => {
+test('current planned Fungal Grove density changes Hearthfold decorations without removing floors', () => {
   const plan = {
     version: 1,
     floors: [{ id: 'floor', elevationFeet: 0 }],
-    areas: [{ id: 'cave', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 125, depthFeet: 125 }],
+    areas: [
+      {
+        id: 'cave',
+        floorId: 'floor',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 125,
+        depthFeet: 125,
+        shape: {
+          parts: [{ kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 125, depthFeet: 125 }],
+        },
+      },
+    ],
     connections: [
       { id: 'exit', kind: 'outside', ends: [{ areaId: 'cave', side: 'west', offsetFeet: 60 }] },
     ],
   };
-  const generated = createInteriorAreaTerrain(plan, 'cave', { biomeKey: 'cavern', seed: 42 });
-  const options = { biomeKey: 'cavern', seed: 42, densityMultiplier: 1.65 };
+  const generated = createInteriorAreaTerrain(plan, 'cave', {
+    biomeKey: 'fungalGrove',
+    seed: 42,
+  });
+  const options = {
+    biomeKey: 'fungalGrove',
+    seed: 42,
+    densityMultiplier: 1.65,
+    assetPack: 'hearthfold',
+    plan,
+    areaId: 'cave',
+  };
   const dense = planInteriorAreaScenery(generated, options);
-  expect(dense.length).toBeGreaterThan(0);
-  expect(planInteriorAreaScenery(generated, { ...options, densityMultiplier: 0 })).toEqual([]);
+  const undecorated = planInteriorAreaScenery(generated, { ...options, densityMultiplier: 0 });
+  expect(dense.length).toBeGreaterThan(undecorated.length);
+  expect(undecorated.some(({ modelKey }) => modelKey.startsWith('hearthfold-cave-floor'))).toBe(
+    true
+  );
   expect(
     dense.every(
-      ({ biomeKey, modelKey }) => biomeKey === 'cavern' && modelKey !== 'source-dungeon-torch'
+      ({ biomeKey, modelKey }) => biomeKey === 'fungalGrove' && modelKey.startsWith('hearthfold-')
     )
   ).toBe(true);
   expect(planInteriorAreaScenery(generated, options)).toEqual(dense);
-  const protectedScenery = planInteriorAreaScenery(generated, {
-    ...options,
-    assetPack: 'pure-poly',
-  });
-  expect(protectedScenery.some(({ modelKey }) => modelKey?.startsWith('pure-poly-'))).toBe(true);
 });
 
 test('constructed interior dressing respects density and leaves connector cells clear', () => {

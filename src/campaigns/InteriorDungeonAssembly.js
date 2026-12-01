@@ -150,6 +150,7 @@ export function prepareDungeonInteriorScene(
     };
     if (!generated.cavern) delete map.terrain.cavern;
     delete map.terrain.coverBounds;
+    delete map.terrain.sceneryVisibility;
     delete map.terrain.generationRecipe;
     if (index === 0) scene.maps[scene.maps.findIndex((entry) => entry.id === owner.id)] = map;
     else {

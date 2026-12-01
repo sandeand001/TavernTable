@@ -17,10 +17,6 @@ function buildBasicSidebarDOM() {
 function createGameManagerSpies() {
   return {
     disableTerrainMode: jest.fn(),
-    terrainEngine: {
-      setPlaceablesPanelVisible: jest.fn(),
-      setPlaceableRemovalMode: jest.fn(),
-    },
   };
 }
 
@@ -41,7 +37,6 @@ describe('SidebarController terrain mode auto-reset', () => {
       toolsEl.style.display = toggleEl.checked ? 'block' : 'none';
       if (!toggleEl.checked) {
         window.gameManager.disableTerrainMode();
-        window.gameManager.terrainEngine.setPlaceableRemovalMode(false);
       }
     });
 
@@ -65,7 +60,6 @@ describe('SidebarController terrain mode auto-reset', () => {
     expect(toggleEl.checked).toBe(false);
     expect(toolsEl.style.display).toBe('none');
     expect(window.gameManager.disableTerrainMode).toHaveBeenCalledTimes(1);
-    expect(window.gameManager.terrainEngine.setPlaceableRemovalMode).toHaveBeenCalledWith(false);
   });
 
   test('fallback path disables terrain mode even without bound change handler', () => {
@@ -86,6 +80,5 @@ describe('SidebarController terrain mode auto-reset', () => {
     expect(toggleEl.checked).toBe(false);
     expect(toolsEl.style.display).toBe('none');
     expect(window.gameManager.disableTerrainMode).toHaveBeenCalledTimes(1);
-    expect(window.gameManager.terrainEngine.setPlaceableRemovalMode).toHaveBeenCalledWith(false);
   });
 });

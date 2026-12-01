@@ -1,4 +1,5 @@
-import { ALL_BIOMES } from '../../../src/config/biome/BiomeConstants.js';
+import { ALL_BIOMES, CAVERN_BIOME_KEYS } from '../../../src/config/biome/BiomeConstants.js';
+import { BIOME_GENERATION_FAMILIES } from '../../../src/config/biome/BiomeGenerationFamilies.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { TERRAIN_PLACEABLES } from '../../../src/config/terrain/TerrainPlaceables.js';
 import {
@@ -19,7 +20,7 @@ import {
   HEARTHFOLD_SCENERY_ASSETS,
 } from '../../../src/config/assets/HearthfoldAssets.js';
 
-test('the versioned catalog covers every concrete legacy terrain asset', () => {
+test('the versioned catalog covers every concrete registered terrain asset', () => {
   const concrete = Object.entries(TERRAIN_PLACEABLES).filter(
     ([, definition]) => definition.modelKey || definition.representativeModelKey
   );
@@ -38,13 +39,6 @@ test('every biome has an explicit family suitability policy', () => {
   }
 });
 
-test('ordinary caves reject generated trees while Eldritch Rift keeps the magical exception', () => {
-  expect(isAssetAllowedInBiome('tree-dead-a', 'cavern')).toBe(false);
-  expect(isAssetAllowedInBiome('tree-dead-a', 'fungalGrove')).toBe(false);
-  expect(isAssetAllowedInBiome('tree-dead-a', 'eldritchRift')).toBe(true);
-  expect(isAssetAllowedInBiome('mushroom-common', 'cavern')).toBe(true);
-});
-
 test('accepted profile weights have no biome suitability violations', () => {
   const violations = generatedAssetSuitabilityViolations();
   expect(violations).toEqual([]);
@@ -61,7 +55,7 @@ test('accepted profile weights have no biome suitability violations', () => {
   });
 });
 
-test('Hearthfold scenery is limited to its intended pilot biomes', () => {
+test('Hearthfold scenery respects its registered biome restrictions', () => {
   for (const asset of HEARTHFOLD_SCENERY_ASSETS) {
     for (const biome of asset.generatedBiomes) {
       expect(isAssetAllowedInBiome(asset.id, biome)).toBe(true);
@@ -70,58 +64,17 @@ test('Hearthfold scenery is limited to its intended pilot biomes', () => {
   }
 });
 
-test('protected asset categories have explicit, biome-specific suitability', () => {
-  for (const asset of PURE_POLY_ASSETS) {
-    for (const biome of asset.generatedBiomes) {
-      expect(asset.biomes).toContain(biome);
-      expect(isAssetAllowedInBiome(asset.id, biome)).toBe(true);
-    }
-    expect(isAssetAllowedInBiome(asset.id, 'dungeon')).toBe(asset.biomes.includes('dungeon'));
-  }
-  expect(isAssetAllowedInBiome('pure-poly-cactus-01', 'cavern')).toBe(false);
-  expect(isAssetAllowedInBiome('pure-poly-stalagmite-05', 'desertHot')).toBe(false);
-  expect(isAssetAllowedInBiome('pure-poly-grass-01', 'cavern')).toBe(false);
-  expect(isAssetAllowedInBiome('pure-poly-grass-01', 'grassland')).toBe(true);
-  expect(isAssetAllowedInBiome('pure-poly-pebbles-01', 'cavern')).toBe(true);
-  expect(isAssetAllowedInBiome('pure-poly-pebbles-01', 'screeSlope')).toBe(true);
-  expect(isAssetAllowedInBiome('pure-poly-pebbles-01', 'desertHot')).toBe(false);
-  expect(isAssetAllowedInBiome('pure-poly-anvil-01', 'dungeon')).toBe(true);
-  expect(PURE_POLY_ASSETS.find(({ id }) => id === 'pure-poly-anvil-01').generatedBiomes).toEqual(
-    []
-  );
-});
-
 test('all configured weighted assets resolve to renderable models', () => {
   const unavailable = assetCatalogCoverage().unavailableWeightedAssets;
   expect(unavailable).toEqual([]);
 });
 
-test('representative source-pack assets are available only in their intended variants', () => {
-  expect(isAssetAllowedInBiome('source-medieval-wall-door', 'town')).toBe(true);
-  expect(isAssetAllowedInBiome('source-medieval-wall-door', 'dungeon')).toBe(false);
-  expect(isAssetAllowedInBiome('source-dungeon-wall', 'dungeon')).toBe(true);
-  expect(isAssetAllowedInBiome('source-dungeon-torch', 'dungeon')).toBe(true);
-  expect(isAssetAllowedInBiome('source-dungeon-torch', 'cavern')).toBe(true);
-  expect(isAssetAllowedInBiome('source-dungeon-torch', 'grassland')).toBe(false);
-  expect(isAssetAllowedInBiome('source-cave-entrance', 'hills')).toBe(true);
-  expect(isAssetAllowedInBiome('source-cave-entrance', 'town')).toBe(false);
-  for (const id of ['source-cave-stalagmite', 'source-cave-column']) {
-    expect(isAssetAllowedInBiome(id, 'cavern')).toBe(true);
-    expect(isAssetAllowedInBiome(id, 'crystalSpires')).toBe(true);
-    expect(isAssetAllowedInBiome(id, 'grassland')).toBe(false);
-  }
-  for (const id of ['mushroom-glow', 'mushroom-giant-cap']) {
-    expect(isAssetAllowedInBiome(id, 'fungalGrove')).toBe(true);
-    expect(isAssetAllowedInBiome(id, 'grassland')).toBe(false);
-  }
-  expect(isAssetAllowedInBiome('source-iron-chest', 'castle')).toBe(true);
-  expect(isAssetAllowedInBiome('source-iron-chest', 'grassland')).toBe(false);
-});
-
-test('a representative has the same biome restrictions whether identified by ID or definition', () => {
-  const door = LEGACY_ASSET_CATALOG.find(({ id }) => id === 'source-medieval-wall-door');
-  expect(isAssetAllowedInBiome(door, 'town')).toBe(isAssetAllowedInBiome(door.id, 'town'));
-  expect(isAssetAllowedInBiome(door, 'dungeon')).toBe(isAssetAllowedInBiome(door.id, 'dungeon'));
+test('Hearthfold assets have the same biome restrictions by ID or definition', () => {
+  const asset = LEGACY_ASSET_CATALOG.find(({ id }) => id === 'hearthfold-pine-01');
+  expect(isAssetAllowedInBiome(asset, 'forestConifer')).toBe(
+    isAssetAllowedInBiome(asset.id, 'forestConifer')
+  );
+  expect(isAssetAllowedInBiome(asset, 'cavern')).toBe(isAssetAllowedInBiome(asset.id, 'cavern'));
 });
 
 test('unknown assets and forged categories cannot bypass biome placement rules', () => {
@@ -129,50 +82,37 @@ test('unknown assets and forged categories cannot bypass biome placement rules',
   expect(isAssetAllowedInBiome({ id: 'unregistered-candidate', category: 'prop' }, 'town')).toBe(
     false
   );
-  expect(isAssetAllowedInBiome({ id: 'tree-dead-a', category: 'prop' }, 'cavern')).toBe(false);
-  expect(isAssetAllowedInBiome({ id: 'tree-dead-a', category: 'prop' }, 'eldritchRift')).toBe(true);
-
-  const engine = new TerrainEngine(5, 5);
-  engine.setBiome('town', { generateIfFlat: false });
-  expect(() => engine.setSelectedPlaceable('unregistered-candidate')).toThrow(/not allowed/i);
-  expect(() => engine.emitPlaceableChanged(1, 1, 'unregistered-candidate')).toThrow(/not allowed/i);
+  expect(isAssetAllowedInBiome({ id: 'hearthfold-pine-01', category: 'prop' }, 'cavern')).toBe(
+    false
+  );
+  expect(
+    isAssetAllowedInBiome({ id: 'hearthfold-pine-01', category: 'prop' }, 'forestConifer')
+  ).toBe(true);
 });
 
-test.each(ALL_BIOMES.map(({ key }) => key))(
-  '%s plans registered, suitable assets across grid sizes and seeds',
-  (biomeKey) => {
-    const engine = new TerrainEngine(10, 10);
-    const before = engine.save();
-    for (const { cols, rows, seed } of [
-      { cols: 16, rows: 13, seed: 1 },
-      { cols: 25, rows: 25, seed: 42 },
-    ]) {
-      const options = { seed, structures: false };
-      const target = { cols, rows, clear: true };
-      const first = engine.planBiomeGeneration(biomeKey, options, target);
-      const repeat = engine.planBiomeGeneration(biomeKey, options, target);
-      expect(first.heights).toEqual(repeat.heights);
-      expect(first.placements).toEqual(repeat.placements);
-      for (const { placeableId } of first.placements) {
-        expect(TERRAIN_PLACEABLES[placeableId]).toBeDefined();
-        expect(isAssetAllowedInBiome(placeableId, biomeKey)).toBe(true);
-      }
+test.each(
+  BIOME_GENERATION_FAMILIES.flatMap(({ variants }) => variants.map(({ key }) => key)).filter(
+    (key) => !CAVERN_BIOME_KEYS.includes(key)
+  )
+)('%s plans registered, suitable assets across grid sizes and seeds', (biomeKey) => {
+  const engine = new TerrainEngine(10, 10);
+  const before = engine.save();
+  for (const { cols, rows, seed } of [
+    { cols: 16, rows: 13, seed: 1 },
+    { cols: 25, rows: 25, seed: 42 },
+  ]) {
+    const options = { seed, structures: false, assetPack: 'hearthfold' };
+    const target = { cols, rows, clear: true };
+    const first = engine.planBiomeGeneration(biomeKey, options, target);
+    const repeat = engine.planBiomeGeneration(biomeKey, options, target);
+    expect(first.heights).toEqual(repeat.heights);
+    expect(first.placements).toEqual(repeat.placements);
+    for (const { placeableId } of first.placements) {
+      expect(TERRAIN_PLACEABLES[placeableId]).toBeDefined();
+      expect(isAssetAllowedInBiome(placeableId, biomeKey)).toBe(true);
     }
-    expect(engine.save()).toEqual(before);
   }
-);
-
-test('ordinary cave trees cannot be selected or emitted while Eldritch Rift remains exceptional', () => {
-  const engine = new TerrainEngine(5, 5);
-  engine.setBiome('cavern', { generateIfFlat: false });
-  expect(() => engine.setSelectedPlaceable('tree-dead-a')).toThrow(/not allowed/i);
-  expect(() => engine.emitPlaceableChanged(1, 1, 'tree-dead-a')).toThrow(/not allowed/i);
-  expect(() => engine.setSelectedPlaceable('mushroom-common')).not.toThrow();
-
-  engine.setBiome('eldritchRift', { generateIfFlat: false });
-  expect(() => engine.setSelectedPlaceable('tree-dead-a')).not.toThrow();
-  engine.setBiome('cavern', { generateIfFlat: false });
-  expect(engine.getSelectedPlaceable()).toBeNull();
+  expect(engine.save()).toEqual(before);
 });
 
 test('invalid future asset definitions fail explicitly', () => {

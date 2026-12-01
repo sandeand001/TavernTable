@@ -10,7 +10,7 @@ import { createDungeonAreaWalls } from '../../../../src/campaigns/InteriorDungeo
 import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
 import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
 import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
-import { buildingFeetToLocal, buildingLocalToFeet } from '../../../../src/terrain/BuildingModel.js';
+import { buildingLocalToFeet } from '../../../../src/terrain/BuildingModel.js';
 import { getConstructionAppearance } from '../../../../src/config/biome/ConstructionPalettes.js';
 import {
   HEARTHFOLD_COTTAGE_KIT,
@@ -37,16 +37,13 @@ const makeSpec = ({ building = {}, ...overrides } = {}) =>
     building: { autoWindows: false, stairs: false, ...building },
     appearance: {
       ...getConstructionAppearance('town'),
-      facadeModelKey: 'source-medieval-wall-door',
+      facadeModelKey: 'hearthfold-mod-wall-plaster',
+      roofModelKey: 'hearthfold-mod-roof-thatch',
     },
   });
 
 function fixtureCache() {
   const panels = {
-    'source-medieval-wall-straight': [2, 3.125, 0.4],
-    'source-medieval-roof': [8, 5, 8],
-    'source-medieval-roof-front': [6.5, 4.5, 1.1],
-    'source-medieval-balcony': [2, 1.25, 0.2],
     'hearthfold-mod-wall-plaster': [1, 1.5, 0.185],
     'hearthfold-mod-wall-brick': [1, 1.5, 0.185],
     'hearthfold-mod-wall-stone': [1, 1.5, 0.165],
@@ -56,11 +53,10 @@ function fixtureCache() {
   const models = Object.fromEntries(
     Object.entries(panels).map(([key, size]) => {
       const group = new three.Group();
-      const isPanel = key.endsWith('-straight');
       const isRoof = key.startsWith('hearthfold-mod-roof-');
       const mesh = new three.Mesh(
         new three.BoxGeometry(...size),
-        new three.MeshBasicMaterial({ name: isPanel ? 'MI_Plaster' : 'MI_WoodTrim' })
+        new three.MeshBasicMaterial({ name: 'MI_WoodTrim' })
       );
       mesh.position.y = size[1] / 2;
       if (isRoof) {
@@ -69,7 +65,6 @@ function fixtureCache() {
         group.scale.setScalar(0.5);
       } else mesh.position.z = 1;
       group.add(mesh);
-      if (isPanel) group.scale.setScalar(3.2);
       return [key, group];
     })
   );
@@ -86,128 +81,54 @@ const assemble = (specs, options) =>
   });
 const bounds = (object) => new three.Box3().setFromObject(object, true);
 
-test.each(['source-medieval-wall-door', 'hearthfold-mod-wall-plaster'])(
-  '%s leaves rotated doorways and windows clear while covering adjacent wall',
-  async (facadeModelKey) => {
-    const spec = makeSpec({
-      building: {
-        windows: [
-          {
-            id: 'front-window',
-            floor: 0,
-            side: 'south',
-            u: 0.8,
-            widthFeet: 4,
-            sillFeet: 2,
-            heightFeet: 5,
-          },
-        ],
-      },
-    });
-    spec.appearance.facadeModelKey = facadeModelKey;
-    const cache = fixtureCache();
-    const assets = await assemble([spec], { visibleLayers: ['ground'], modelAssetCache: cache });
-    if (facadeModelKey !== 'source-medieval-wall-door')
-      expect(cache.getModel).toHaveBeenCalledWith(facadeModelKey);
-    expect(assets.userData.replacements).toHaveLength(1);
-    const wallHit = (outside, inside) => {
-      const vector = (local) => new three.Vector3().copy(buildingLocalToFeet(spec, local));
-      const start = vector(outside);
-      const ray = new three.Raycaster(
-        start.clone().multiplyScalar(unit),
-        vector(inside).sub(start).normalize(),
-        0,
-        1
-      );
-      assets.updateMatrixWorld(true);
-      const hits = [];
-      for (const module of assets.children) {
-        if (module.isInstancedMesh) continue;
-        module.traverse((mesh) => {
-          if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
-        });
-      }
-      return hits.length > 0;
-    };
-    const frontHit = (x, y) => wallHit({ x, y, z: 12 }, { x, y, z: 9 });
-    expect(frontHit(0, 7.8)).toBe(false);
-    expect(frontHit(7.1, 6.8)).toBe(false);
-    expect(frontHit(9, 7.2)).toBe(true);
-    expect(frontHit(9, 1.8)).toBe(true);
-    expect(frontHit(14.99, 5)).toBe(true);
-    expect(wallHit({ x: 17, y: 5, z: 9.99 }, { x: 14, y: 5, z: 9.99 })).toBe(true);
-  }
-);
-
-test('both framed gable ends join the rotated end walls without extending past the tiles', async () => {
-  const spec = makeSpec({ lengthFeet: 25 });
-  const assets = await assemble([spec], { visibleLayers: ['roof'] });
-  const roof = bounds(assets.getObjectByName('ConstructionAsset:cottage:source-medieval-roof'));
-  expect(roof.max.x - roof.min.x).toBeCloseTo(4.5, 6);
-  expect(roof.max.z - roof.min.z).toBeCloseTo(5.5, 6);
-  const gables = assets.children
-    .filter((child) => child.name?.endsWith(':source-medieval-roof-front'))
-    .map(bounds)
-    .sort((a, b) => a.min.z - b.min.z);
-  expect(gables).toHaveLength(2);
-  for (const [index, gable] of gables.entries()) {
-    const wallEndZ = (spec.zFeet + ((index === 0 ? -1 : 1) * spec.lengthFeet) / 2) * unit;
-    expect(gable.min.z).toBeLessThan(wallEndZ);
-    expect(gable.max.z).toBeGreaterThan(wallEndZ);
-    expect(gable.min.z).toBeGreaterThan(roof.min.z + 0.1);
-    expect(gable.max.z).toBeLessThan(roof.max.z - 0.1);
-    expect(gable.min.y).toBeLessThan(roof.min.y);
-  }
-});
-
-test('modeled rails stay seated inside an off-center side balcony and replace only old rail faces', async () => {
+test('Hearthfold walls leave rotated doorways and windows clear while covering adjacent wall', async () => {
+  const facadeModelKey = 'hearthfold-mod-wall-plaster';
   const spec = makeSpec({
-    heightFeet: 20,
     building: {
-      roof: 'hipped',
-      balconies: [{ id: 'side', floor: 1, side: 'east', u: 0.6, widthFeet: 10, depthFeet: 5 }],
+      windows: [
+        {
+          id: 'front-window',
+          floor: 0,
+          side: 'south',
+          u: 0.8,
+          widthFeet: 4,
+          sillFeet: 2,
+          heightFeet: 5,
+        },
+      ],
     },
   });
-  const assets = await assemble([spec], { visibleLayers: ['balcony'] });
-  const rails = assets.children.filter((child) =>
-    child.name?.includes(':source-medieval-balcony-')
-  );
-  expect(rails).toHaveLength(3);
-  for (const rail of rails) {
-    const box = bounds(rail);
-    const center = buildingFeetToLocal(spec, box.getCenter(new three.Vector3()).divideScalar(unit));
-    expect(box.min.y).toBeCloseTo(3, 6);
-    expect(box.max.y).toBeCloseTo(3.6, 6);
-    expect(center.x).toBeGreaterThan(spec.lengthFeet / 2);
-    expect(center.x).toBeLessThan(spec.lengthFeet / 2 + 5);
-    expect(center.z).toBeGreaterThan(-3);
-    expect(center.z).toBeLessThan(7);
-  }
-  const frontRail = rails.find((rail) => rail.name.endsWith('-front'));
-  const frontCenter = buildingFeetToLocal(
-    spec,
-    bounds(frontRail).getCenter(new three.Vector3()).divideScalar(unit)
-  );
-  expect(frontCenter.z).toBeCloseTo(2);
-  expect(frontCenter.x).toBeGreaterThan(spec.lengthFeet / 2 + 4.5);
-  const points = [{ x: 0, y: 1, z: 2 }];
-  const clip = (id, layerId) =>
-    clipConstructionReplacementFace({
-      source: { id: `${spec.id}-${id}`, structureId: spec.id, layerId },
-      points,
-      replacements: assets.userData.replacements,
-    });
-  expect(clip('balcony-side-outer-rail', 'balcony')).toEqual([]);
-  expect(clip('balcony-side-deck', 'balcony')).toEqual([points]);
-  expect(clip('roof-shape', 'roof')).toEqual([points]);
-});
-
-test('ruins keep their existing geometry and do not request the intact village kit', async () => {
+  spec.appearance.facadeModelKey = facadeModelKey;
   const cache = fixtureCache();
-  const assets = await assemble([makeSpec({ ruined: true })], { modelAssetCache: cache });
-  expect(assets.children).toHaveLength(0);
-  expect(assets.userData.replacements).toHaveLength(0);
-  expect(cache.getModel).not.toHaveBeenCalled();
+  const assets = await assemble([spec], { visibleLayers: ['ground'], modelAssetCache: cache });
+  expect(cache.getModel).toHaveBeenCalledWith(facadeModelKey);
+  expect(assets.userData.replacements).toHaveLength(1);
+  const wallHit = (outside, inside) => {
+    const vector = (local) => new three.Vector3().copy(buildingLocalToFeet(spec, local));
+    const start = vector(outside);
+    const ray = new three.Raycaster(
+      start.clone().multiplyScalar(unit),
+      vector(inside).sub(start).normalize(),
+      0,
+      1
+    );
+    assets.updateMatrixWorld(true);
+    const hits = [];
+    for (const module of assets.children) {
+      if (module.isInstancedMesh) continue;
+      module.traverse((mesh) => {
+        if (mesh.isMesh) three.Mesh.prototype.raycast.call(mesh, ray, hits);
+      });
+    }
+    return hits.length > 0;
+  };
+  const frontHit = (x, y) => wallHit({ x, y, z: 12 }, { x, y, z: 9 });
+  expect(frontHit(0, 7.8)).toBe(false);
+  expect(frontHit(7.1, 6.8)).toBe(false);
+  expect(frontHit(9, 7.2)).toBe(true);
+  expect(frontHit(9, 1.8)).toBe(true);
+  expect(frontHit(14.99, 5)).toBe(true);
+  expect(wallHit({ x: 17, y: 5, z: 9.99 }, { x: 14, y: 5, z: 9.99 })).toBe(true);
 });
 
 test('the native cottage renders authored pieces at uniform scale and replaces the old exterior', async () => {
@@ -250,52 +171,6 @@ test('the native cottage renders authored pieces at uniform scale and replaces t
   await expect(
     assemble([spec], { modelAssetCache: { getModel: async () => null } })
   ).rejects.toThrow(/missing construction models/i);
-});
-
-test('a failed Village preparation settles sibling model requests before a retry', async () => {
-  const cache = fixtureCache();
-  const getModel = cache.getModel.getMockImplementation();
-  const failure = new Error('A required Village texture failed');
-  let release, started;
-  const pending = new Promise((resolve) => {
-    release = resolve;
-  });
-  const requested = new Promise((resolve) => {
-    started = resolve;
-  });
-  cache.getModel.mockImplementation(async (key) => {
-    if (key === 'source-medieval-wall-straight') throw failure;
-    if (key === 'source-medieval-roof-front') {
-      started();
-      await pending;
-    }
-    return getModel(key);
-  });
-  const settled = jest.fn();
-  const preparation = assemble([makeSpec()], { modelAssetCache: cache }).then(
-    (assets) => {
-      releaseConstructionAssets(assets);
-      settled();
-      return { assets };
-    },
-    (error) => {
-      settled();
-      return { error };
-    }
-  );
-  try {
-    await requested;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(settled).not.toHaveBeenCalled();
-  } finally {
-    release();
-    await preparation;
-  }
-  expect((await preparation).error).toBe(failure);
-  cache.getModel.mockImplementation(getModel);
-  const retry = await assemble([makeSpec()], { modelAssetCache: cache });
-  expect(retry.children.length).toBeGreaterThan(0);
-  releaseConstructionAssets(retry);
 });
 
 test('native cottage views do not add legacy gable beams or trim', () => {
@@ -376,86 +251,60 @@ test('two textured cottages share instanced draws instead of duplicating model d
   ).toBe(true);
 });
 
-test.each(['source-dungeon-wall', 'hearthfold-dungeon-wall'])(
-  '%s instances wall modules around a physically open doorway',
-  async (facadeModelKey) => {
-    const wall = createStructure({
-      id: 'dungeon-door',
-      kind: 'wall',
-      xFeet: 50,
-      zFeet: 50,
-      lengthFeet: 30,
-      widthFeet: 2,
-      heightFeet: 10,
-      angleRadians: Math.PI / 2,
-      opening: true,
-      openingWidthFeet: 10,
-      openingHeightFeet: 8,
-      source: 'generated',
-      appearance: {
-        ...getConstructionAppearance('dungeon'),
-        facadeModelKey,
-      },
-    });
+test('Hearthfold instances wall modules around a physically open doorway', async () => {
+  const facadeModelKey = 'hearthfold-dungeon-wall';
+  const wall = createStructure({
+    id: 'dungeon-door',
+    kind: 'wall',
+    xFeet: 50,
+    zFeet: 50,
+    lengthFeet: 30,
+    widthFeet: 2,
+    heightFeet: 10,
+    angleRadians: Math.PI / 2,
+    opening: true,
+    openingWidthFeet: 10,
+    openingHeightFeet: 8,
+    source: 'generated',
+    appearance: {
+      ...getConstructionAppearance('dungeon'),
+      facadeModelKey,
+    },
+  });
 
-    const geometry = new three.BoxGeometry(10, 10, 2);
-    geometry.clearGroups();
-    geometry.addGroup(0, geometry.index.count, 0);
-    const material = [new three.MeshBasicMaterial(), new three.MeshBasicMaterial()];
-    const source = new three.Group();
-    const sourceMesh = new three.Mesh(geometry, material);
-    sourceMesh.position.y = 5;
-    source.add(sourceMesh);
-    const cache = { getModel: jest.fn(async () => source.clone(true)) };
-    const assets = await assemble([wall], { modelAssetCache: cache });
-    const pieces = assets.children.filter((child) =>
-      child.name.startsWith('ConstructionAsset:dungeon-door:')
-    );
-    expect(cache.getModel).toHaveBeenCalledWith(facadeModelKey);
-    expect(pieces).toHaveLength(3);
-    expect(
-      assets.children.some((child) => child.isInstancedMesh && Array.isArray(child.material))
-    ).toBe(true);
-    const openings = pieces.map((piece) => bounds(piece));
-    expect(openings.filter((box) => box.min.y === 0)).toHaveLength(2);
-    expect(openings.find((box) => box.min.y > 0).min.y).toBeCloseTo(1.6, 6);
-    const originalFace = [
-      { x: 49, y: 0, z: 35 },
-      { x: 49, y: 10, z: 35 },
-      { x: 49, y: 10, z: 45 },
-    ];
-    expect(
-      clipConstructionReplacementFace({
-        source: { id: 'dungeon-door-wall', structureId: wall.id, layerId: 'castle' },
-        points: originalFace,
-        replacements: assets.userData.replacements,
-      })
-    ).toEqual([]);
-  }
-);
-
-test('Hearthfold building walls retain the existing roof and coexist with legacy exteriors', async () => {
-  const legacy = makeSpec({ id: 'legacy' });
-  const hearthfold = makeSpec({ id: 'preview' });
-  hearthfold.appearance.facadeModelKey = 'hearthfold-mod-wall-plaster';
-  const assets = await assemble([legacy, hearthfold], { visibleLayers: ['ground', 'roof'] });
-  expect(assets.children.some((child) => child.name.includes('hearthfold-mod-roof-'))).toBe(false);
-  expect(assets.userData.replacements.map(({ modelKey }) => modelKey).sort()).toEqual([
-    'hearthfold-mod-wall-plaster',
-    'source-medieval-wall-door',
-  ]);
-  const roof = [
-    { x: 0, y: 1, z: 0 },
-    { x: 1, y: 1, z: 0 },
-    { x: 1, y: 1, z: 1 },
+  const geometry = new three.BoxGeometry(10, 10, 2);
+  geometry.clearGroups();
+  geometry.addGroup(0, geometry.index.count, 0);
+  const material = [new three.MeshBasicMaterial(), new three.MeshBasicMaterial()];
+  const source = new three.Group();
+  const sourceMesh = new three.Mesh(geometry, material);
+  sourceMesh.position.y = 5;
+  source.add(sourceMesh);
+  const cache = { getModel: jest.fn(async () => source.clone(true)) };
+  const assets = await assemble([wall], { modelAssetCache: cache });
+  const pieces = assets.children.filter((child) =>
+    child.name.startsWith('ConstructionAsset:dungeon-door:')
+  );
+  expect(cache.getModel).toHaveBeenCalledWith(facadeModelKey);
+  expect(pieces).toHaveLength(3);
+  expect(
+    assets.children.some((child) => child.isInstancedMesh && Array.isArray(child.material))
+  ).toBe(true);
+  const openings = pieces.map((piece) => bounds(piece));
+  expect(openings.filter((box) => box.min.y === 0)).toHaveLength(2);
+  expect(openings.find((box) => box.min.y > 0).min.y).toBeCloseTo(1.6, 6);
+  const originalFace = [
+    { x: 49, y: 0, z: 35 },
+    { x: 49, y: 10, z: 35 },
+    { x: 49, y: 10, z: 45 },
   ];
   expect(
     clipConstructionReplacementFace({
-      source: { structureId: hearthfold.id, layerId: 'roof' },
-      points: roof,
+      source: { id: 'dungeon-door-wall', structureId: wall.id, layerId: 'castle' },
+      points: originalFace,
       replacements: assets.userData.replacements,
     })
-  ).toEqual([roof]);
+  ).toEqual([]);
 });
 
 test.each([
@@ -861,7 +710,7 @@ test('long Dungeon walls repeat masonry modules rather than stretching one acros
     heightFeet: 10,
     appearance: {
       ...getConstructionAppearance('dungeon'),
-      facadeModelKey: 'source-dungeon-wall',
+      facadeModelKey: 'hearthfold-dungeon-wall',
     },
   });
   const source = new three.Mesh(new three.BoxGeometry(10, 10, 2), new three.MeshBasicMaterial());
