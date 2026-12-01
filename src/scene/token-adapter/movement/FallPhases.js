@@ -46,6 +46,20 @@ function _advanceFallPhase(state, delta) {
   } else {
     completed = this._advanceMovementStep(state, speed * delta);
   }
+  if (step?.releaseGripVisualOffset && state.mesh) {
+    const progress = step.totalDistance > 0 ? Math.min(step.traveled / step.totalDistance, 1) : 1;
+    const weight = 1 - progress;
+    if (weight > 0) {
+      state.mesh.userData.__ttSurfaceGripOffset = {
+        x: step.releaseGripVisualOffset.x * weight,
+        z: step.releaseGripVisualOffset.z * weight,
+      };
+    } else {
+      delete state.mesh.userData.__ttSurfaceGripOffset;
+    }
+    this._applyMeshWorldPosition(state.mesh, state.token.world);
+    this._updateSelectionIndicatorTransform(state.token);
+  }
   this._checkFallTransitions(state);
   stepFinished = step ? step.traveled >= step.totalDistance - 1e-5 : true;
   const logLabel = state.fallMode === 'landing' ? 'landing-step' : 'fall-step';
@@ -103,7 +117,7 @@ function _finishFallPhase(state) {
   const rootTransfer = this._extractRootMotionOffset(state);
   let landingOffset = null;
   if (rootTransfer) {
-    if (rootTransfer.offsetWorld) {
+    if (rootTransfer.offsetWorld && !step?.hatchLanding) {
       landingOffset = this._sanitizeLandingRootOffset(
         step,
         rootTransfer.offsetWorld,

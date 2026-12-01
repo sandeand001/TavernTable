@@ -10,7 +10,14 @@ import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 import { CoordinateUtils } from '../utils/coordinates/CoordinateUtils.js';
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
-import { KEYBOARD_TOKEN_CONTROLS_ENABLED } from '../config/TokenMovementConfig.js';
+import {
+  FEET_PER_GRID_SQUARE,
+  KEYBOARD_TOKEN_CONTROLS_ENABLED,
+} from '../config/TokenMovementConfig.js';
+import {
+  hasHearthfoldStraightStair,
+  isWithinStairFlight,
+} from '../campaigns/InteriorStairGeometry.js';
 import { TokenFacingGesture } from './interaction-manager/internals/facing.js';
 import { queueCampaignOperation } from '../campaigns/SceneWorld.js';
 import {
@@ -46,11 +53,68 @@ import {
   resolvePointerTarget as _resolveTarget,
   tryCaptureRadialTrigger as _captureRadial,
   dispatchRadialMenuRequest as _dispatchRadial,
-  pick3DTarget as _pick3D,
-  pickSpriteTarget as _pickSprite,
-  pickTokenBySprite as _pickBySprite,
-  get3DTokenScreenPosition as _get3DScreenPos,
 } from './interaction-manager/internals/target-resolution.js';
+
+function isAuthoredStairFlightSurface(gm, surface, actor) {
+  const world = gm.campaignWorld;
+  const mapId = gm.campaignMapId;
+  const geometry = gm.terrainEngine?.geometry;
+  const volume = geometry?.getVolume?.(surface?.surfaceId);
+  if (
+    !world ||
+    !geometry ||
+    !surface?.point ||
+    (surface.mapId && surface.mapId !== mapId) ||
+    (volume?.layerId !== 'stairs' && surface.kind !== 'wall')
+  )
+    return false;
+  const map = world.getMap(mapId);
+  const unit = FEET_PER_GRID_SQUARE / map.grid.tileWorldSize;
+  const point = { x: surface.point.x * unit, z: surface.point.z * unit };
+  const inAuthoredFlight = world.getLogicalPassages(mapId).some((passage) => {
+    if (passage.kind !== 'stairs') return false;
+    const flight = world.getPlannedStairLayout?.(passage.id);
+    if (flight && flight.lowerMapId !== mapId) return false;
+    if (!flight && passage.direction !== 'up') return false;
+    const lower = flight ? flight.lowerPath[0] : passage.stairEntry;
+    const upper = flight ? flight.lowerPath.at(-2) : passage.stairTop;
+    return (
+      isWithinStairFlight(point, lower, upper) && hasHearthfoldStraightStair(map, lower, upper)
+    );
+  });
+  if (!inAuthoredFlight) return false;
+  const stairVolume = (entry) =>
+    entry?.layerId === 'stairs' && !geometry.isCurvedSupport?.(entry.id);
+  let onStairs = stairVolume(volume);
+  if (!onStairs && surface.kind === 'wall' && surface.normal) {
+    const height = surface.point.y * unit;
+    onStairs = [-1, 1].some((direction) => {
+      const x = surface.point.x * unit + direction * surface.normal.x * 0.01;
+      const z = surface.point.z * unit + direction * surface.normal.z * 0.01;
+      if (
+        x < 0 ||
+        z < 0 ||
+        (Number.isFinite(geometry.widthFeet) && x > geometry.widthFeet) ||
+        (Number.isFinite(geometry.depthFeet) && z > geometry.depthFeet)
+      )
+        return false;
+      return geometry
+        .getSolidSpansAt?.(x, z)
+        .some(
+          (span) => stairVolume(span) && height >= span.bottom - 0.01 && height <= span.top + 0.01
+        );
+    });
+  }
+  if (!onStairs) return false;
+  const position = actor.world;
+  if (position && [position.x, position.y, position.z].every(Number.isFinite)) {
+    const support = geometry.findSupport?.(position.x * unit, position.z * unit, {
+      belowFeet: position.y * unit + 1e-6,
+    });
+    if (support?.layerId === 'stairs') return false;
+  }
+  return true;
+}
 
 export class InteractionManager {
   // ── Constructor ─────────────────────────────────────────────
@@ -92,6 +156,7 @@ export class InteractionManager {
     this._pendingRadialContext = null;
     this._radialDragThresholdSq = 81; // ~9px of pointer travel cancels radial capture
     this._radialProjectVector = null;
+    this._listenerDisposers = [];
   }
 
   // ── Lifecycle ─────────────────────────────────────────────
@@ -99,10 +164,34 @@ export class InteractionManager {
    * Set up all grid interactions
    */
   setupGridInteraction() {
+    this._detachGridInteractionListeners();
     this.setupContextMenu();
     this.setupMouseInteractions();
     this.setupKeyboardInteractions();
     this.setupZoomInteraction();
+  }
+
+  dispose() {
+    this._detachGridInteractionListeners();
+    this._pendingRadialContext = null;
+  }
+
+  _listen(target, type, listener, options) {
+    if (!target?.addEventListener) return;
+    target.addEventListener(type, listener, options);
+    this._listenerDisposers.push(() => target.removeEventListener(type, listener, options));
+  }
+
+  _detachGridInteractionListeners() {
+    if (this.isRotating3D) this.stop3DRotation();
+    releasePanKey(this);
+    this._removeGlobalDragListeners();
+    this._facingGesture?.detach();
+    for (const dispose of this._listenerDisposers.splice(0).reverse()) dispose();
+    this._keyboardInteractionsAttached = false;
+    this._panPointerCaptureAttached = false;
+    this._savedPlacementCanvas = null;
+    this._facingGesture = null;
   }
 
   // ── Event Setup ─────────────────────────────────────────────
@@ -110,7 +199,7 @@ export class InteractionManager {
    * Disable browser context menu
    */
   setupContextMenu() {
-    this.gameManager.getEventCanvas().addEventListener('contextmenu', (event) => {
+    this._listen(this.gameManager.getEventCanvas(), 'contextmenu', (event) => {
       event.preventDefault();
     });
   }
@@ -132,6 +221,7 @@ export class InteractionManager {
         event.button !== 0 ||
         this.isSpacePressed ||
         (!gm.tokenManager?.selectedSavedCharacterId &&
+          !gm.playerInput?.pendingPlacement &&
           !gm.campaignViewBusy &&
           !gm.campaignMapFailure &&
           !gm.inputCoordinator?.savedCharacterPending)
@@ -141,7 +231,7 @@ export class InteractionManager {
       this.handleLeftClick(event);
     };
     this._savedPlacementCanvas = view;
-    view.addEventListener('mousedown', this._savedPlacementPointerDown, true);
+    this._listen(view, 'mousedown', this._savedPlacementPointerDown, true);
     this._facingGesture = new TokenFacingGesture(this).attach(view);
     this.setupMouseDown();
     this.setupMouseMove();
@@ -163,10 +253,11 @@ export class InteractionManager {
           event.stopPropagation();
       };
       // Claim map drags before terrain/build handlers, retaining compatibility mouse events.
-      document.addEventListener('pointerdown', capturePan, true);
-      document.addEventListener('mousedown', capturePan, true);
+      this._listen(document, 'pointerdown', capturePan, true);
+      this._listen(document, 'mousedown', capturePan, true);
     }
-    view.addEventListener(
+    this._listen(
+      view,
       'mousedown',
       (event) => {
         if (event.button === 0 && this.isSpacePressed) {
@@ -198,7 +289,7 @@ export class InteractionManager {
    */
   setupMouseMove() {
     const view = this.gameManager.getEventCanvas();
-    view.addEventListener('mousemove', (event) => {
+    this._listen(view, 'mousemove', (event) => {
       if (this._pendingRadialContext) {
         this._pendingRadialContext.lastScreenX = event.clientX;
         this._pendingRadialContext.lastScreenY = event.clientY;
@@ -229,7 +320,7 @@ export class InteractionManager {
    */
   setupMouseUp() {
     const view = this.gameManager.getEventCanvas();
-    view.addEventListener('mouseup', (event) => {
+    this._listen(view, 'mouseup', (event) => {
       if (event.button === 2) {
         if (this._pendingRadialContext) {
           this._dispatchRadialMenuRequest(this._pendingRadialContext);
@@ -261,7 +352,7 @@ export class InteractionManager {
    */
   setupMouseLeave() {
     const view = this.gameManager.getEventCanvas();
-    view.addEventListener('mouseleave', () => {
+    this._listen(view, 'mouseleave', () => {
       if (this.isDragging || this.isRotating3D) {
         this._ensureGlobalDragListeners();
       }
@@ -274,7 +365,7 @@ export class InteractionManager {
   setupKeyboardInteractions() {
     if (this._keyboardInteractionsAttached) return;
     this._keyboardInteractionsAttached = true;
-    document.addEventListener('keydown', (event) => {
+    this._listen(document, 'keydown', (event) => {
       if (handlePanKeyDown(this, event)) {
         event.preventDefault();
         return;
@@ -289,7 +380,7 @@ export class InteractionManager {
       }
     });
 
-    document.addEventListener('keyup', (event) => {
+    this._listen(document, 'keyup', (event) => {
       if (event.code === 'Space') this.isSpaceKeyHeld = false;
       if (event.code === 'Space' && this.isSpacePressed) {
         releasePanKey(this);
@@ -305,11 +396,11 @@ export class InteractionManager {
         event.preventDefault();
       }
     });
-    window.addEventListener('blur', () => releasePanKey(this));
-    document.addEventListener('visibilitychange', () => {
+    this._listen(window, 'blur', () => releasePanKey(this));
+    this._listen(document, 'visibilitychange', () => {
       if (document.visibilityState === 'hidden') releasePanKey(this);
     });
-    document.addEventListener('focusin', (event) => {
+    this._listen(document, 'focusin', (event) => {
       if (this.isSpacePressed && this._shouldIgnoreKeyTarget(event.target)) {
         const held = this.isSpaceKeyHeld;
         releasePanKey(this);
@@ -322,7 +413,7 @@ export class InteractionManager {
    * Set up zoom interaction handlers
    */
   setupZoomInteraction() {
-    this.gameManager.getEventCanvas().addEventListener('wheel', (event) => {
+    this._listen(this.gameManager.getEventCanvas(), 'wheel', (event) => {
       event.preventDefault();
       this.handleZoomWheel(event);
     });
@@ -342,8 +433,12 @@ export class InteractionManager {
       intent ||= {
         token: gm.token3DAdapter?.getSelectedToken?.() || null,
         mapId: gm.campaignMapId,
-        characterId: gm.tokenManager?.selectedSavedCharacterId,
-        appearance: gm.tokenManager?.selectedSavedCharacterAppearance,
+        characterId:
+          gm.playerInput?.pendingPlacement?.characterId ||
+          gm.tokenManager?.selectedSavedCharacterId,
+        appearance:
+          gm.playerInput?.pendingPlacement?.appearance ||
+          gm.tokenManager?.selectedSavedCharacterAppearance,
       };
       if (gm.campaignMapFailure) throw gm.campaignMapFailure;
       if (gm.campaignViewBusy || gm.inputCoordinator?.savedCharacterPending) {
@@ -432,12 +527,6 @@ export class InteractionManager {
 
           if (tokenEntry) {
             await this._selectTokenEntry(tokenEntry);
-            this._dispatchRadialMenuRequest({
-              token: tokenEntry,
-              gridX,
-              gridY,
-              screenPosition: { x: event.clientX, y: event.clientY },
-            });
             return;
           }
 
@@ -445,6 +534,24 @@ export class InteractionManager {
           const selectedToken = intent.token;
           const is3D = gm?.is3DModeActive?.();
           if (is3D && (gridX == null || gridY == null)) return;
+          const actor =
+            selectedToken ||
+            (gm.playerInput &&
+              gm.placedTokens?.find((token) => token.id === gm.campaignView?.focusTokenId));
+          if (
+            is3D &&
+            actor &&
+            !actor.flightActive &&
+            isAuthoredStairFlightSurface(gm, safeTarget.wallSurface, actor)
+          ) {
+            logger.log(
+              'Stair selection is limited to the lower landing',
+              LOG_LEVEL.INFO,
+              LOG_CATEGORY.INTERACTION,
+              { tokenId: actor.id, mapId: gm.campaignMapId }
+            );
+            return;
+          }
           if (gm.playerInput && is3D) return gm.playerInput.requestMove(selectedToken, safeTarget);
           const canNavigate =
             selectedToken &&
@@ -454,6 +561,12 @@ export class InteractionManager {
             gridY != null;
 
           if (canNavigate) {
+            const sharedMove = gm.requestCloudOwnerMove?.(selectedToken, {
+              ...safeTarget,
+              gridX,
+              gridY,
+            });
+            if (sharedMove && (await sharedMove)) return;
             const tokenDescriptor = this._describeTokenForLogs(selectedToken);
             logger.log('Token navigation requested', LOG_LEVEL.INFO, LOG_CATEGORY.INTERACTION, {
               source: 'grid-click',
@@ -703,22 +816,6 @@ export class InteractionManager {
     return _dispatchRadial(this, context);
   }
 
-  _pick3DTarget(event) {
-    return _pick3D(this, event);
-  }
-
-  _pickSpriteTarget(event) {
-    return _pickSprite(this, event);
-  }
-
-  _pickTokenBySprite(event) {
-    return _pickBySprite(this, event);
-  }
-
-  _get3DTokenScreenPosition(tokenEntry) {
-    return _get3DScreenPos(this, tokenEntry);
-  }
-
   // ── Token Selection ─────────────────────────────────────────────
   _selectTokenEntry(tokenEntry) {
     if (!tokenEntry) return;
@@ -806,10 +903,9 @@ export class InteractionManager {
 
   /**
    * Convert to local grid coordinates
-   * @param {Object} mouseCoords - Mouse coordinates
    * @returns {Object} Local coordinates
    */
-  convertToLocalCoordinates({ mouseX, mouseY }) {
+  convertToLocalCoordinates() {
     // gridContainer no longer exists in 3D mode; this 2D path is only reached
     // when the 3D pickGroundSync path in getGridCoordinatesFromClick already failed.
     // Return a sentinel that will produce an invalid grid position and be filtered out.

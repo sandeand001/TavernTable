@@ -3,6 +3,10 @@ import {
   connectionFeatureBounds,
   connectionOpeningAxis,
 } from './CampaignConnectionGeometry.js';
+import {
+  getBiomeSceneryAsset,
+  isBiomeSceneryFormation,
+} from '../config/assets/BiomeSceneryAssets.js';
 
 export function playerCreatureVisibility({
   world,
@@ -73,6 +77,7 @@ export function visiblePlayerMapIds(world, observer, options = {}) {
         checkedConnections.has(connection.id) ||
         connection.enabled === false ||
         (connection.kind === 'door' && connection.open !== true) ||
+        connection.ends.some((end) => !world.sharesLocation(observer.mapId, end.mapId)) ||
         !connection.ends.some((end) => visible.has(end.mapId)) ||
         connection.ends.every((end) => visible.has(end.mapId)) ||
         !world.sharesLocation(observer.mapId, connection.feature.mapId)
@@ -125,13 +130,23 @@ export function visiblePlayerMapIds(world, observer, options = {}) {
 export function isSightPlaceable(source) {
   return (
     source?.metricsOnly !== true &&
-    (/^tree-/.test(source?.placeableId || '') || source?.type === 'rock')
+    (/^tree-/.test(source?.placeableId || '') ||
+      source?.type === 'rock' ||
+      ['rock', 'tree'].includes(
+        getBiomeSceneryAsset(source?.modelKey || source?.placeableId)?.kind
+      ) ||
+      (source?.biomeKey === 'cavern' &&
+        isBiomeSceneryFormation(source.modelKey || source.placeableId)))
   );
+}
+
+export function physicalTerrainSightObstacles(world, mapId) {
+  return world.getObstacles({ mapId }).filter((obstacle) => !obstacle.outsideInteriorFootprint);
 }
 
 export function physicalSightObstacles(world, mapId = null) {
   const origin = mapId ?? world.save().view.mapId;
-  const obstacles = world.getObstacles({ mapId: origin });
+  const obstacles = physicalTerrainSightObstacles(world, origin);
   for (const { id } of world.listLocationMaps(origin)) {
     const map = world.getMapSnapshot(id);
     if (map.terrain.sightBounds === undefined && map.terrain.placeables.some(isSightPlaceable))

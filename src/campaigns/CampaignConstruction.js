@@ -148,6 +148,15 @@ export function validateConstructionEdit(gm, geometry, context = null) {
       .filter((spec) => JSON.stringify(spec) !== JSON.stringify(nextStructures.get(spec.id)))
       .map((spec) => spec.id)
   );
+  if (
+    (world?.getLogicalPassages?.(gm.campaignMapId) || []).some(
+      (passage) =>
+        passage.version === 5 &&
+        passage.building?.ownerMapId === gm.campaignMapId &&
+        changed.has(passage.building.structureId)
+    )
+  )
+    throw new Error('Editing or removing a building with a separate interior is not supported yet');
   const unit = gm.spatial.tileWorldSize / 5;
   for (const token of gm.placedTokens || []) {
     if (world && !world.sharesLocation(token.mapId, gm.campaignMapId)) continue;
@@ -174,8 +183,10 @@ export function validateConstructionEdit(gm, geometry, context = null) {
       throw new Error('A creature occupies this structure; move it outside before editing');
     if (pose.kind === 'grip' && world) {
       if (
-        !isSurfaceGripValid(world.save().maps, { mapId: token.mapId, pose }, (id) =>
-          id === gm.campaignMapId ? geometry : world.getMapGeometry(id)
+        !isSurfaceGripValid(
+          world.save().maps,
+          { mapId: token.mapId, creatureSize: token.creatureSize || 'medium', pose },
+          (id) => (id === gm.campaignMapId ? geometry : world.getMapGeometry(id))
         )
       )
         throw new Error('A creature is gripping this structure; move it before resizing');

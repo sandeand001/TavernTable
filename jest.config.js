@@ -6,6 +6,7 @@ module.exports = {
     '<rootDir>/.attic/',
     '<rootDir>/tools/',
     '[\\\\/]tests[\\\\/]cloud[\\\\/]',
+    '[\\\\/]tests[\\\\/]browser[\\\\/]',
     '<rootDir>/devworkflow/',
   ],
   testMatch: ['**/__tests__/**/*.test.js', '**/?(*.)+(spec|test).js'],

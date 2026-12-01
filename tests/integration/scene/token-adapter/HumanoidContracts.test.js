@@ -10,11 +10,17 @@ import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinC
 import { CREATURE_SCALES } from '../../../../src/config/GameConstants.js';
 import { getTokenCommand } from '../../../../src/config/TokenCommandConfig.js';
 import { GameValidators } from '../../../../src/utils/Validation.js';
+import { GameErrors } from '../../../../src/utils/error/ErrorHandler.js';
 import { createCreature } from '../../../../src/entities/creatures/CreatureFactory.js';
 import { getCreatureTypeLabel } from '../../../../src/entities/creatures/creatureHelpers.js';
 import { setTokenMovementSettings } from '../../../../src/entities/creatures/TokenMovement.js';
 import { applyTokenCommand } from '../../../../src/core/game-manager/internals/tokenCommands.js';
-import { cloneHumanoidRig } from '../../../../src/scene/token-adapter/HumanoidRig.js';
+import {
+  HUMANOID_HIPS,
+  cloneHumanoidRig,
+  normalizeQuaterniusRig,
+} from '../../../../src/scene/token-adapter/HumanoidRig.js';
+import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
@@ -22,6 +28,7 @@ import {
   humanoidBounds,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
   wallSurface,
 } from '../../../helpers/humanoid-fixture.js';
 
@@ -74,6 +81,142 @@ test('one action definition supplies the menu, clip and playback metadata withou
   expect(HUMANOID_ANIMATIONS.actionJump.path).toContain('Jumping.fbx');
 });
 
+test('a cold character loads eager animations in bounded parallel batches', async () => {
+  const loader = three.FileLoader.prototype.load;
+  const original = loader.getMockImplementation();
+  const names = [
+    'Standing Idle.fbx',
+    'Walking.fbx',
+    'running.fbx',
+    'Run Backward.fbx',
+    'Sprint.fbx',
+  ];
+  const started = [];
+  let release;
+  let idleStarted;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const firstAnimation = new Promise((resolve) => {
+    idleStarted = resolve;
+  });
+  let idleRequests = 0;
+  loader.mockImplementation(function (url, onLoad, onProgress, onError) {
+    const name = decodeURIComponent(url).split(/[\\/]/).at(-1);
+    if (name === names[0] && ++idleRequests === 1)
+      return original.call(this, url, onLoad, onProgress, onError);
+    if (!names.includes(name)) return original.call(this, url, onLoad, onProgress, onError);
+    started.push(name);
+    if (name === names[0]) idleStarted();
+    void gate.then(() => original.call(this, url, onLoad, onProgress, onError));
+  });
+  const creating = createHumanoidFixture({
+    type: 'mannequin',
+    animationKeys: ['idle', 'walk', 'run', 'runBackward', 'sprint'],
+    warmupFrames: 0,
+  });
+  try {
+    await firstAnimation;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(started).toEqual(expect.arrayContaining(names.slice(0, 4)));
+    expect(started).not.toContain('Sprint.fbx');
+  } finally {
+    release();
+    try {
+      const created = await creating;
+      fixtures.push(created);
+      expect(created.adapter.hasAnimation(created.token, 'sprint')).toBe(true);
+    } finally {
+      loader.mockImplementation(original);
+    }
+  }
+});
+
+test('a failed eager animation reports the error and a later character load can retry', async () => {
+  const f = await fixture({ type: 'mannequin', animationKeys: ['idle'], warmupFrames: 0 });
+  const { adapter, gm } = f;
+  const token = {
+    id: 'retry-character',
+    type: 'mannequin',
+    gridX: 4,
+    gridY: 4,
+    facingAngle: 0,
+    world: { x: 4.5, y: 0, z: 4.5 },
+    movementSettings: { speed: 30, mode: 'walk', type: 'default' },
+  };
+  gm.placedTokens.push(token);
+  adapter._animationClipCache.clear();
+  adapter._animationSourceCache.clear();
+  const loader = three.FileLoader.prototype.load;
+  const original = loader.getMockImplementation();
+  const errors = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+  const definition = TOKEN_3D_MODELS.mannequin;
+  const animations = definition.animations;
+  definition.animations = Object.fromEntries(
+    ['idle', 'walk', 'run', 'runBackward', 'sprint'].map((key) => [key, animations[key]])
+  );
+  let unavailable = true;
+  loader.mockImplementation(function (url, onLoad, onProgress, onError) {
+    if (unavailable && decodeURIComponent(url).endsWith('/Walking.fbx')) {
+      queueMicrotask(() => onError(new Error('Fixture animation unavailable')));
+      return;
+    }
+    return original.call(this, url, onLoad, onProgress, onError);
+  });
+  try {
+    expect(await adapter.onTokenAdded(token)).toBeNull();
+    expect(errors).toHaveBeenCalledWith(
+      expect.objectContaining({ message: expect.stringMatching(/Walking\.fbx/) }),
+      expect.objectContaining({ operation: 'create3DToken', tokenId: token.id })
+    );
+    expect(token.__threeMesh).toBeUndefined();
+    unavailable = false;
+    expect(await adapter.onTokenAdded(token)).toBeTruthy();
+    expect(adapter.hasAnimation(token, 'walk')).toBe(true);
+    expect(adapter.hasAnimation(token, 'run')).toBe(true);
+  } finally {
+    definition.animations = animations;
+    loader.mockImplementation(original);
+    errors.mockRestore();
+    adapter.onTokenRemoved(token);
+  }
+});
+
+(process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip)(
+  'revoking protected character access during preparation prevents placement',
+  async () => {
+    const f = await fixture({ type: 'quaternius-elf-female', animationKeys: ['idle'] });
+    const cache = f.gm.modelAssetCache;
+    const load = cache.loadProtectedGltf.bind(cache);
+    let allowed = true;
+    let version = 1;
+    let started;
+    let release;
+    const loading = new Promise((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    cache.hasProtectedAssetKeyProvider = () => allowed;
+    Object.defineProperty(cache, 'protectedAccessVersion', { get: () => version });
+    cache.loadProtectedGltf = async (...args) => {
+      const gltf = await load(...args);
+      started();
+      await gate;
+      return gltf;
+    };
+    f.adapter._modelCache = new Map();
+    const pending = f.adapter.prepareTokenAppearance('quaternius-elf-female');
+    await loading;
+    allowed = false;
+    version++;
+    release();
+    await expect(pending).rejects.toThrow(/access changed/i);
+  },
+  120000
+);
+
 test('the actual mannequin body is precisely selectable after model setup', async () => {
   const f = await fixture({ type: 'mannequin', height: 0 });
   f.mesh.updateMatrixWorld(true);
@@ -114,7 +257,38 @@ test('unsupported and independent same-named rigs fail explicitly', () => {
   expect(() => cloneHumanoidRig(root, three)).toThrow(/Ambiguous humanoid bone/);
 });
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => [id]))('%s actual-FBX contract', (type) => {
+test('a Quaternius skeleton maps to the shared humanoid contract and uses its pelvis for motion', () => {
+  const container = new three.Group();
+  const bone = (name, parent) => {
+    const node = new three.Bone();
+    node.name = name;
+    parent.add(node);
+    return node;
+  };
+  const root = bone('root', container);
+  const pelvis = bone('pelvis', root);
+  const spine = bone('spine_03', bone('spine_02', bone('spine_01', pelvis)));
+  bone('Head', bone('neck_01', spine));
+  for (const side of ['l', 'r']) {
+    bone(
+      `hand_${side}`,
+      bone(`lowerarm_${side}`, bone(`upperarm_${side}`, bone(`clavicle_${side}`, spine)))
+    );
+    bone(`ball_${side}`, bone(`foot_${side}`, bone(`calf_${side}`, bone(`thigh_${side}`, pelvis))));
+  }
+  normalizeQuaterniusRig(container);
+  expect(cloneHumanoidRig(container, three).skeleton.getBoneByName(HUMANOID_HIPS)).toBeTruthy();
+  container.userData.__ttMotionRootName = HUMANOID_HIPS;
+  const token = { id: 'mapped-root' };
+  const adapter = new Token3DAdapter({});
+  adapter._registerRootBones(token, container);
+  expect(adapter._rootBones.get(token)[0].bone).toBe(pelvis);
+  const duplicate = bone('pelvis', container);
+  expect(() => normalizeQuaterniusRig(container)).toThrow(/Ambiguous humanoid bone/);
+  expect(duplicate.name).toBe('pelvis');
+});
+
+describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (type) => {
   test('has grounded feet, a one-square footprint and the complete shared locomotion family', async () => {
     const f = await fixture({ type });
     const bounds = humanoidBounds(f);

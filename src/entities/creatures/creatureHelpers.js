@@ -25,6 +25,10 @@ export function getTokenDisplayName(token) {
   return token?.name || token?.label || getCreatureTypeLabel(token?.type);
 }
 
+export function getTokenPortraitSource(token, character) {
+  return character?.portraitImage || token?.publicPortraitImage || null;
+}
+
 export const CREATURE_HELPERS = {
   getScale(creatureType) {
     const normalized = normalizeCreatureType(creatureType);

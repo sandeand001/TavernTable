@@ -2,6 +2,65 @@ import { addTokenToCollection } from '../../../../src/managers/token-manager/int
 import { removeToken } from '../../../../src/managers/token-manager/internals/removal.js';
 
 describe('addTokenToCollection', () => {
+  test('does not leave an unsaved creature when its initial placement is rejected', () => {
+    const adapter = {
+      onTokenAdded: jest
+        .fn()
+        .mockImplementationOnce(() => {})
+        .mockImplementationOnce(() => {
+          throw new Error('The creature has no supported floor');
+        }),
+      onTokenRemoved: jest.fn(),
+    };
+    const gm = {
+      campaignWorld: {},
+      campaignMapId: 'main',
+      is3DModeActive: () => true,
+      sceneAutosave: { changed: jest.fn() },
+      token3DAdapter: adapter,
+    };
+    const c = { selectedTokenType: 'mannequin', placedTokens: [], gameManager: gm };
+    addTokenToCollection(c, {}, 0, 0);
+    const existing = c.placedTokens[0];
+
+    expect(() => addTokenToCollection(c, {}, 1, 1)).toThrow('no supported floor');
+    expect(c.placedTokens).toEqual([existing]);
+    expect(existing.name).toBe('Mannequin');
+    expect(c._nextTokenId).toBe(1);
+    expect(c._tokenTypeCounts.get('mannequin')).toBe(1);
+  });
+
+  test('selects only the latest placed creature after its campaign checkpoint is saved', async () => {
+    const pending = [];
+    let selected = null;
+    const gm = {
+      campaignWorld: {},
+      campaignMapId: 'main',
+      is3DModeActive: () => true,
+      sceneAutosave: {
+        changed: jest.fn(),
+        flush: jest.fn(() => new Promise((resolve) => pending.push(resolve))),
+      },
+      token3DAdapter: {
+        onTokenAdded: jest.fn(),
+        getSelectedToken: () => selected,
+        setSelectedToken: jest.fn(async (token) => {
+          selected = token;
+        }),
+      },
+    };
+    const c = { selectedTokenType: 'mannequin', placedTokens: [], gameManager: gm };
+    addTokenToCollection(c, {}, 1, 1);
+    addTokenToCollection(c, {}, 2, 1);
+    expect(gm.token3DAdapter.setSelectedToken).not.toHaveBeenCalled();
+    pending[1]();
+    await Promise.resolve();
+    pending[0]();
+    await Promise.resolve();
+    expect(gm.token3DAdapter.setSelectedToken).toHaveBeenCalledTimes(1);
+    expect(selected).toBe(c.placedTokens[1]);
+  });
+
   test('pushes a new token with correct fields and uses instance defaults', () => {
     const placedTokens = [];
     const c = {

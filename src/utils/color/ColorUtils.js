@@ -24,10 +24,6 @@ export function clamp01(x) {
   return x < 0 ? 0 : x > 1 ? 1 : x;
 }
 
-export function hexFromRgb(r, g, b) {
-  return ((r & 255) << 16) | ((g & 255) << 8) | (b & 255);
-}
-
 export function lerpColor(aHex, bHex, t) {
   const a = hexToRgb(aHex);
   const b = hexToRgb(bHex);

@@ -21,6 +21,18 @@ import { CompendiumCatalog } from '../../../src/entities/characters/CompendiumCa
 import { connectCharacterServices } from '../../../src/ui/characters/characterServices.js';
 import { attachHostSessionUpdates } from '../../../src/ui/sessions/HostSessionUpdates.js';
 import { disposeConnectedTravelBoard } from '../../helpers/connectedTravelBoard.js';
+import { validateAuthoritativeRoll } from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
+import { setTokenMovementSettings } from '../../../src/entities/creatures/TokenMovement.js';
+
+const WAIT_TIMEOUT_MS = 10000;
+
+async function waitForCondition(condition, message, timeout = WAIT_TIMEOUT_MS) {
+  const deadline = Date.now() + timeout;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
 
 test('the shared player entry requests the actual versioned authority projection and renders only assigned native actors', async () => {
   const table = await createPlayerAuthorityTable();
@@ -51,6 +63,723 @@ test('the shared player entry requests the actual versioned authority projection
     await table.close();
     document.body.replaceChildren();
     delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('nine overlapping player commands commit independent intents without waiting for other animations', async () => {
+  const table = await createPlayerAuthorityTable({ activeTurn: false, playerCount: 9 });
+  try {
+    const before = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const states = await Promise.all(
+      table.players.map(({ connection }) =>
+        connection.call('playerState', [{ presentationVersion: 1 }])
+      )
+    );
+    const acknowledgementMs = [];
+    const outcomes = await Promise.allSettled(
+      table.players.map(async ({ connection, tokenId }, index) => {
+        const startedAt = performance.now();
+        const receipt = await new PlayerCommandAdapter({
+          connection,
+          getState: () => states[index],
+        }).move(tokenId, { mapId: 'map-main', gridX: index + 1, gridY: 2 });
+        acknowledgementMs.push(performance.now() - startedAt);
+        return receipt;
+      })
+    );
+    expect(
+      outcomes.map((result) => (result.status === 'fulfilled' ? 'applied' : result.reason.code))
+    ).toEqual(Array(table.players.length).fill('applied'));
+    const orderedAcknowledgements = acknowledgementMs.sort((left, right) => left - right);
+    expect(
+      orderedAcknowledgements[Math.max(0, Math.ceil(orderedAcknowledgements.length * 0.95) - 1)]
+    ).toBeLessThanOrEqual(2000);
+    const committed = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(committed.scene);
+    expect(committed.sceneRevision).toBe(before.sceneRevision + table.players.length);
+    for (let index = 0; index < table.players.length; index++)
+      expect(scene.creatures.find(({ id }) => id === `token-${index + 1}`)).toMatchObject({
+        gridY: 2,
+        pose: { kind: 'ground', world: { x: index + 1.5, z: 2.5 } },
+      });
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
+test('nine simultaneous players receive compact authoritative movement acknowledgements within one second', async () => {
+  const table = await createPlayerAuthorityTable({
+    activeTurn: false,
+    liveUpdates: true,
+    playerCount: 9,
+  });
+  const subscriptions = [];
+  try {
+    const ready = table.players.map(
+      (player) =>
+        new Promise((resolve) => {
+          subscriptions.push(
+            player.connection.subscribe((event) => {
+              if (event.type === 'connected') resolve();
+            })
+          );
+        })
+    );
+    await Promise.all(ready);
+    const states = await Promise.all(
+      table.players.map((player) =>
+        player.connection.call('playerState', [
+          { presentationVersion: 1, observerTokenId: player.tokenId },
+        ])
+      )
+    );
+    const acknowledgements = table.players.map(
+      (player) =>
+        new Promise((resolve) => {
+          subscriptions.push(
+            player.connection.subscribe((event) => {
+              if (event.type === 'command-accepted' && event.actorId === player.identity.id)
+                resolve(performance.now());
+            })
+          );
+        })
+    );
+    const startedAt = performance.now();
+    const responses = table.players.map((player, index) =>
+      player.connection.call('playerCommand', [
+        table.campaign.id,
+        {
+          version: 1,
+          commandId: crypto.randomUUID(),
+          sceneRevision: states[index].sceneRevision,
+          charactersRevision: states[index].revision,
+          observerTokenId: player.tokenId,
+          tokenId: player.tokenId,
+          kind: 'move',
+          payload: {
+            target: { mapId: 'map-main', gridX: index + 1, gridY: 2 },
+          },
+        },
+      ])
+    );
+    const times = (await Promise.all(acknowledgements))
+      .map((at) => at - startedAt)
+      .sort((a, b) => a - b);
+    expect(times[Math.ceil(times.length * 0.95) - 1]).toBeLessThanOrEqual(1000);
+    expect((await Promise.all(responses)).every(({ outcome }) => outcome === 'applied')).toBe(true);
+  } finally {
+    for (const unsubscribe of subscriptions) unsubscribe();
+    await table.close();
+  }
+}, 30000);
+
+test('live DM motion reaches an authorized player before the durable scene checkpoint', async () => {
+  const table = await createPlayerAuthorityTable({ liveUpdates: true });
+  const received = [];
+  const unsubscribe = table.players[0].connection.subscribe((event) => {
+    if (event.type === 'live-presentations') received.push(event);
+  });
+  try {
+    await table.players[0].connection.call('playerState', [
+      { presentationVersion: 1, observerTokenId: table.players[0].tokenId },
+    ]);
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const from = {
+      mapId: actor.mapId ?? 'map-main',
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: structuredClone(actor.pose),
+    };
+    const destination = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: {
+        ...structuredClone(from.pose),
+        world: { ...from.pose.world, x: from.pose.world.x + 1 },
+      },
+    };
+    const startedAt = performance.now();
+    await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [
+          {
+            commandId: 'dm-live-motion-1',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from,
+              route: [destination],
+            },
+          },
+        ],
+      },
+    ]);
+    await waitForCondition(
+      () => received.length === 1,
+      'The authorized player did not receive live DM motion'
+    );
+    expect(performance.now() - startedAt).toBeLessThanOrEqual(1000);
+    expect(received[0]).toMatchObject({
+      campaignId: table.campaign.id,
+      presentations: [
+        {
+          tokenId: actor.id,
+          motion: { from, route: [destination], continuing: true },
+        },
+      ],
+    });
+    const durable = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    expect(durable.sceneRevision).toBe(state.sceneRevision);
+    expect(durable.scene).toBe(state.scene);
+  } finally {
+    unsubscribe();
+    await table.close();
+  }
+}, 30000);
+
+test('same-journey live DM chunks are coalesced before host authority and fanout', async () => {
+  const table = await createPlayerAuthorityTable({ liveUpdates: true });
+  const received = [];
+  const unsubscribe = table.players[0].connection.subscribe((event) => {
+    if (event.type === 'live-presentations') received.push(event);
+  });
+  try {
+    await table.players[0].connection.call('playerState', [
+      { presentationVersion: 1, observerTokenId: table.players[0].tokenId },
+    ]);
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const from = {
+      mapId: actor.mapId ?? 'map-main',
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: structuredClone(actor.pose),
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      pose: {
+        ...structuredClone(from.pose),
+        world: { ...from.pose.world, x: from.pose.world.x + 1 },
+      },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: {
+        ...structuredClone(first.pose),
+        world: { ...first.pose.world, x: first.pose.world.x + 1 },
+      },
+    };
+    const published = await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [
+          {
+            commandId: 'dm-live-coalesced-1',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from,
+              route: [first],
+            },
+          },
+          {
+            commandId: 'dm-live-coalesced-1',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from: first,
+              route: [second],
+            },
+          },
+        ],
+      },
+    ]);
+    expect(published.presentations).toHaveLength(1);
+    expect(published.presentations[0].motion.route.map(({ gridX }) => gridX)).toEqual([2, 3]);
+    await waitForCondition(
+      () => received.length === 1,
+      'The coalesced DM route did not reach the player'
+    );
+    expect(received[0].presentations).toHaveLength(1);
+    expect(received[0].presentations[0].motion.route).toHaveLength(2);
+  } finally {
+    unsubscribe();
+    await table.close();
+  }
+}, 30000);
+
+test('live DM continuations accept a durable checkpoint inside the streamed segment', async () => {
+  const table = await createPlayerAuthorityTable({ liveUpdates: true });
+  try {
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const placement = (x) => ({
+      mapId: actor.mapId ?? 'map-main',
+      gridX: x,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: {
+        kind: actor.pose.kind,
+        world: { ...actor.pose.world, x: x + 0.5 },
+      },
+    });
+    const from = placement(actor.gridX);
+    const first = placement(actor.gridX + 1);
+    const second = placement(actor.gridX + 2);
+    const third = placement(actor.gridX + 3);
+    await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [
+          {
+            commandId: 'dm-live-checkpoint-prefix',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from,
+              route: [second],
+            },
+          },
+        ],
+      },
+    ]);
+    Object.assign(actor, {
+      gridX: first.gridX,
+      gridY: first.gridY,
+      facingAngle: first.facingAngle,
+      pose: structuredClone(first.pose),
+    });
+    const checkpoint = await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: state.campaign.ruleset,
+        revision: state.sceneRevision,
+        charactersRevision: state.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+
+    const continued = await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: checkpoint.revision,
+        charactersRevision: state.revision,
+        presentations: [
+          {
+            commandId: 'dm-live-checkpoint-prefix',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from: second,
+              route: [third],
+            },
+          },
+        ],
+      },
+    ]);
+    expect(continued.sequence).toBe(2);
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
+test('live DM continuations reject a canonical actor moved outside the streamed segment', async () => {
+  const table = await createPlayerAuthorityTable({ liveUpdates: true });
+  try {
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const from = {
+      mapId: actor.mapId ?? 'map-main',
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: structuredClone(actor.pose),
+    };
+    const endpoint = {
+      ...from,
+      gridX: from.gridX + 2,
+      pose: {
+        ...structuredClone(from.pose),
+        world: { ...from.pose.world, x: from.pose.world.x + 2 },
+      },
+    };
+    await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [
+          {
+            commandId: 'dm-live-off-route-conflict',
+            tokenId: actor.id,
+            kind: 'move',
+            motion: {
+              kind: 'walk',
+              completed: false,
+              continuing: true,
+              from,
+              route: [endpoint],
+            },
+          },
+        ],
+      },
+    ]);
+    Object.assign(actor, {
+      gridX: from.gridX + 1,
+      gridY: from.gridY + 1,
+      facingAngle: endpoint.facingAngle,
+      pose: {
+        ...structuredClone(from.pose),
+        world: { x: from.pose.world.x + 1, y: from.pose.world.y, z: from.pose.world.z + 1 },
+      },
+    });
+    const checkpoint = await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: state.campaign.ruleset,
+        revision: state.sceneRevision,
+        charactersRevision: state.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+
+    await expect(
+      table.dm.connection.call('publishLivePresentations', [
+        table.campaign.id,
+        {
+          sceneRevision: checkpoint.revision,
+          charactersRevision: state.revision,
+          presentations: [
+            {
+              commandId: 'dm-live-off-route-conflict',
+              tokenId: actor.id,
+              kind: 'move',
+              motion: {
+                kind: 'walk',
+                completed: false,
+                continuing: true,
+                from: endpoint,
+                route: [
+                  {
+                    ...endpoint,
+                    gridX: endpoint.gridX + 1,
+                    pose: {
+                      ...structuredClone(endpoint.pose),
+                      world: { ...endpoint.pose.world, x: endpoint.pose.world.x + 1 },
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ])
+    ).rejects.toMatchObject({ status: 409, code: 'live-actor-conflict' });
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
+test('live DM continuations tolerate old packet revisions and a rounded saved endpoint', async () => {
+  const table = await createPlayerAuthorityTable({ liveUpdates: true });
+  try {
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const from = {
+      mapId: actor.mapId ?? 'map-main',
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: structuredClone(actor.pose),
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      pose: {
+        ...structuredClone(from.pose),
+        world: { ...from.pose.world, x: from.pose.world.x + 1 },
+      },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: {
+        ...structuredClone(first.pose),
+        world: { ...first.pose.world, x: first.pose.world.x + 1 },
+      },
+    };
+    const presentation = (origin, destination) => ({
+      commandId: 'dm-live-stale-revisions',
+      tokenId: actor.id,
+      kind: 'move',
+      motion: {
+        kind: 'walk',
+        completed: false,
+        continuing: true,
+        from: origin,
+        route: [destination],
+      },
+    });
+    await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [presentation(from, first)],
+      },
+    ]);
+    const savedPose = structuredClone(first.pose);
+    // Saving a step through the physical scale conversion can round its world position.
+    savedPose.world.x += 1e-8;
+    Object.assign(actor, {
+      gridX: first.gridX,
+      gridY: first.gridY,
+      facingAngle: first.facingAngle,
+      pose: savedPose,
+    });
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: state.campaign.ruleset,
+        revision: state.sceneRevision,
+        charactersRevision: state.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+
+    const continued = await table.dm.connection.call('publishLivePresentations', [
+      table.campaign.id,
+      {
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        presentations: [presentation(first, second)],
+      },
+    ]);
+    expect(continued.sequence).toBe(2);
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
+test('a fresh DM journey starts at the saved actor after the preceding live route ends', async () => {
+  const table = await createPlayerAuthorityTable();
+  try {
+    const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(state.scene);
+    const actor = scene.creatures[0];
+    const { gridX, gridY, facingAngle, pose } = actor;
+    const from = { mapId: 'map-main', gridX, gridY, facingAngle, pose };
+    const step = (origin) => ({
+      ...origin,
+      gridX: origin.gridX + 1,
+      pose: { ...origin.pose, world: { ...origin.pose.world, x: origin.pose.world.x + 1 } },
+    });
+    const publish = (revision, ...presentations) =>
+      table.dm.connection.call('publishLivePresentations', [
+        table.campaign.id,
+        { sceneRevision: revision, charactersRevision: state.revision, presentations },
+      ]);
+    const move = (commandId, origin) => ({
+      commandId,
+      tokenId: actor.id,
+      kind: 'move',
+      motion: {
+        kind: 'walk',
+        completed: false,
+        continuing: true,
+        from: origin,
+        route: [step(origin)],
+      },
+    });
+    const first = move('dm-live-finished-route', from);
+    const endpoint = first.motion.route.at(-1);
+    await publish(state.sceneRevision, first, {
+      commandId: 'dm-live-finish-notice',
+      tokenId: actor.id,
+      kind: 'move-finish',
+      placement: endpoint,
+    });
+    const saved = { ...endpoint, facingAngle: Math.PI / 2 };
+    Object.assign(actor, {
+      gridX: saved.gridX,
+      gridY: saved.gridY,
+      facingAngle: saved.facingAngle,
+      pose: saved.pose,
+    });
+    scene.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent = 5;
+    const checkpoint = await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: state.campaign.ruleset,
+        revision: state.sceneRevision,
+        charactersRevision: state.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+
+    await expect(
+      publish(checkpoint.revision, move(first.commandId, endpoint))
+    ).rejects.toMatchObject({ status: 409, code: 'live-actor-conflict' });
+    await expect(
+      publish(state.sceneRevision, move('dm-live-stale-restart', saved))
+    ).rejects.toMatchObject({ status: 409, code: 'live-actor-conflict' });
+    const next = move('dm-live-next-journey', saved);
+    await expect(publish(checkpoint.revision, next)).resolves.toMatchObject({
+      presentations: [next],
+    });
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
+test('a committed player route reaches a visible peer before full projection responses complete', async () => {
+  const table = await createPlayerAuthorityTable({
+    activeTurn: false,
+    liveUpdates: true,
+    playerCount: 2,
+  });
+  const received = [];
+  const unsubscribe = table.players[1].connection.subscribe((event) => {
+    if (event.type === 'live-presentations') received.push(event);
+  });
+  try {
+    const states = await Promise.all(
+      table.players.map((player) =>
+        player.connection.call('playerState', [
+          { presentationVersion: 1, observerTokenId: player.tokenId },
+        ])
+      )
+    );
+    const startedAt = performance.now();
+    const moved = await table.players[0].connection.call('playerCommand', [
+      table.campaign.id,
+      {
+        version: 1,
+        commandId: crypto.randomUUID(),
+        sceneRevision: states[0].sceneRevision,
+        charactersRevision: states[0].revision,
+        observerTokenId: table.players[0].tokenId,
+        tokenId: table.players[0].tokenId,
+        kind: 'move',
+        payload: { target: { mapId: 'map-main', gridX: 1, gridY: 2 } },
+      },
+    ]);
+    await waitForCondition(
+      () => received.length === 1,
+      'The visible peer did not receive the committed player route'
+    );
+    expect(performance.now() - startedAt).toBeLessThanOrEqual(1500);
+    expect(received[0]).toMatchObject({
+      campaignId: table.campaign.id,
+      presentations: [
+        {
+          commandId: moved.commandId,
+          tokenId: table.players[0].tokenId,
+          kind: 'move',
+          motion: { completed: true },
+        },
+      ],
+    });
+    expect(received[0].presentations[0].motion).not.toHaveProperty('continuing');
+  } finally {
+    unsubscribe();
+    await table.close();
+  }
+}, 30000);
+
+test('the authoritative command acknowledgement reaches its player before the full response body', async () => {
+  const table = await createPlayerAuthorityTable({ activeTurn: false, liveUpdates: true });
+  let notify;
+  const accepted = new Promise((resolve) => {
+    notify = resolve;
+  });
+  const unsubscribe = table.connection.subscribe((event) => {
+    if (event.type === 'command-accepted') notify(event);
+  });
+  try {
+    const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    const startedAt = performance.now();
+    const response = table.connection.call('playerCommand', [
+      table.campaign.id,
+      {
+        version: 1,
+        commandId: crypto.randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: table.tokenId,
+        tokenId: table.tokenId,
+        kind: 'move',
+        payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+      },
+    ]);
+    const acknowledgement = await accepted;
+    expect(performance.now() - startedAt).toBeLessThanOrEqual(1000);
+    expect(acknowledgement).toMatchObject({
+      campaignId: table.campaign.id,
+      actorId: table.identity.id,
+      commandId: expect.any(String),
+      outcome: 'applied',
+      receipt: { kind: 'move', tokenId: table.tokenId },
+    });
+    expect((await response).commandId).toBe(acknowledgement.commandId);
+  } finally {
+    unsubscribe();
+    await table.close();
+  }
+}, 30000);
+
+test('an overlapping command that changed the same assigned actor remains a stale conflict', async () => {
+  const table = await createPlayerAuthorityTable({ activeTurn: false });
+  try {
+    const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    const outcomes = await Promise.allSettled(
+      [2, 3].map((gridX) =>
+        new PlayerCommandAdapter({
+          connection: table.connection,
+          getState: () => state,
+        }).move('token-1', { mapId: 'map-main', gridX, gridY: 1 })
+      )
+    );
+    expect(outcomes.filter(({ status }) => status === 'fulfilled')).toHaveLength(1);
+    const rejected = outcomes.find(({ status }) => status === 'rejected');
+    expect(rejected.reason).toMatchObject({ status: 409, code: 'stale-revision' });
+    const committed = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    expect(committed.sceneRevision).toBe(state.sceneRevision + 1);
+  } finally {
+    await table.close();
   }
 }, 30000);
 
@@ -129,12 +858,10 @@ test('multiplayer regression: DM freeplay reaches real player input, sprite anim
     expect(app.input.movementAllowance(token)).toBe(30);
     for (const gridX of [2, 3]) {
       const moving = app.input.requestMove(token, { gridX, gridY: 1 });
-      for (
-        let check = 0;
-        check < 100 && !gameManager.token3DAdapter.isMovementInProgress(token);
-        check++
-      )
-        await new Promise((resolve) => setTimeout(resolve, 0));
+      await waitForCondition(
+        () => gameManager.token3DAdapter.isMovementInProgress(token),
+        'The accepted player movement did not start'
+      );
       expect(gameManager.token3DAdapter.isMovementInProgress(token)).toBe(true);
       const origin = token.world.x;
       milliseconds += 100;
@@ -318,8 +1045,18 @@ test('real player flight radial honors a scene-granted Fly speed, affordable ele
     };
     const finish = async () => {
       expect(submitted).not.toBeNull();
+      const outcome = await submitted;
+      if (outcome.error) throw outcome.error;
+      expect(outcome.receipt.outcome).toBe('applied');
+      expect(app.commands.pending).toBe(false);
       let animated = false;
-      for (let frame = 0; frame < 1200 && app.commands.pending; frame++) {
+      let presenting = true;
+      const presentation = outcome.receipt.presentation;
+      void presentation.finally(() => {
+        presenting = false;
+      });
+      const deadline = Date.now() + WAIT_TIMEOUT_MS;
+      while (presenting && Date.now() < deadline) {
         const beforeY = token.world.y;
         milliseconds += 1000 / 60;
         gm.advanceFrame(1 / 60);
@@ -327,10 +1064,7 @@ test('real player flight radial honors a scene-granted Fly speed, affordable ele
           animated = true;
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      expect(app.commands.pending).toBe(false);
-      const outcome = await submitted;
-      if (outcome.error) throw outcome.error;
-      expect(outcome.receipt.outcome).toBe('applied');
+      await presentation;
       expect(animated).toBe(true);
       expect(token.__threeMesh).toBe(model);
     };
@@ -433,6 +1167,10 @@ test('real player dice buttons work between turns and display the server-recorde
       identity: { role: 'player' },
       resources: { catalog: async () => table.catalog, close() {} },
     });
+    const replay = jest.spyOn(app.dice, 'play').mockImplementation(async (roll) => {
+      validateAuthoritativeRoll(roll);
+      return { completed: true };
+    });
     await app.start();
     const token = gm.placedTokens[0];
     await app.input.endTurn(token);
@@ -440,24 +1178,27 @@ test('real player dice buttons work between turns and display the server-recorde
     const dice = document.querySelector('[data-dice][data-sides="6"]');
     expect(dice.disabled).toBe(false);
     document.querySelector('[data-dice-count]').value = '1';
-    dice.click();
-    await app.commands.idle;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      dice.click();
+      await app.commands.idle;
+      if (!replay.mock.calls.at(-1)?.[0]?.rerollRequired) break;
+    }
     const own = app.state.gameplay.ownedTokens[0];
     expect(own.economy).toEqual(before.economy);
     expect(own.movement).toEqual(before.movement);
     const saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
     const native = gameplayRuntime(JSON.parse(saved.scene), gm.characterServices.library);
     const history = native.combat.history(native.actors.find((actor) => actor.id === token.id));
-    expect(history).toHaveLength(1);
-    expect(history[0].expression).toBe('1d6');
-    expect(history[0].rollResult.total).toBeGreaterThanOrEqual(1);
-    expect(history[0].rollResult.total).toBeLessThanOrEqual(6);
-    expect(app.controls.diceResult.textContent).toBe(history[0].rollText);
+    const recorded = history.find((entry) => entry.rollResult);
+    expect(recorded.expression).toBe('1d6');
+    expect(recorded.rollResult.total).toBeGreaterThanOrEqual(1);
+    expect(recorded.rollResult.total).toBeLessThanOrEqual(6);
+    expect(app.controls.diceResult.textContent).toBe(recorded.rollText);
     expect(
       table.calls
         .filter((call) => call.operation === 'playerCommand')
         .map((call) => call.args[1].kind)
-    ).toEqual(['turn.end', 'roll']);
+    ).toEqual(['turn.end', ...replay.mock.calls.map(() => 'roll')]);
     expect(gm.characterServices.combat).toBeNull();
   } finally {
     if (app) await app.destroy();
@@ -597,12 +1338,19 @@ test.each([
       popup.open('doorway', {}, token);
       if (cancel)
         document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      for (let frame = 0; frame < 1200 && app.commands.pending; frame++) {
+      let approachSettled = false;
+      const approaching = popup.ready.then((value) => {
+        approachSettled = true;
+        return value;
+      });
+      const approachDeadline = Date.now() + WAIT_TIMEOUT_MS;
+      while (!approachSettled && Date.now() < approachDeadline) {
         milliseconds += 1000 / 60;
         gm.advanceFrame(1 / 60);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      const offered = await popup.ready;
+      if (!approachSettled) throw new Error('The traversal approach did not settle');
+      const offered = await approaching;
       if (cancel || exhausted) {
         expect(offered).toBe(false);
         expect(popup.root.hidden).toBe(true);
@@ -623,12 +1371,19 @@ test.each([
       expect(popup.confirm.textContent).toContain(`(${prone || flying ? 10 : 5} ft)`);
       expect(popup.root.querySelector('[data-door-action="lock"]')).toBeNull();
       popup.confirm.click();
-      for (let frame = 0; frame < 1200 && (popup.pending || app.commands.pending); frame++) {
+      let crossingSettled = false;
+      const crossing = popup.ready.then((value) => {
+        crossingSettled = true;
+        return value;
+      });
+      const crossingDeadline = Date.now() + WAIT_TIMEOUT_MS * 2;
+      while (!crossingSettled && Date.now() < crossingDeadline) {
         milliseconds += 1000 / 60;
         gm.advanceFrame(1 / 60);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-      expect(await popup.ready).toMatchObject({ outcome: 'applied' });
+      if (!crossingSettled) throw new Error('The traversal crossing did not settle');
+      expect(await crossing).toMatchObject({ outcome: 'applied' });
       expect(popup.root.hidden).toBe(true);
       expect(app.state.publicScene.actors.find((actor) => actor.id === token.id)).toMatchObject({
         mapId: 'inside',
@@ -689,10 +1444,20 @@ test('real player radial cosmetics use authoritative availability and replay the
     const model = token.__threeMesh;
     const position = { ...token.world };
     const before = structuredClone(app.state.gameplay.ownedTokens[0]);
-    await app.input.applyRadial(token, 'action-wave');
+    const wave = await app.input.applyRadial(token, 'action-wave');
+    expect(wave.receipt).toMatchObject({
+      kind: 'emote',
+      actionId: 'action-wave',
+      animationKey: 'actionWave',
+    });
+    await wave.presentation;
     const data = gm.token3DAdapter._tokenAnimationData.get(token);
     expect(data.current).toBe('actionWave');
-    await app.input.applyRadial(token, 'emote-idle');
+    const waveTime = data.actions.actionWave.time;
+    gm.advanceFrame(0.25);
+    expect(data.actions.actionWave.time).toBeGreaterThan(waveTime);
+    const idle = await app.input.applyRadial(token, 'emote-idle');
+    await idle.presentation;
     const request = table.calls.filter((call) => call.operation === 'playerCommand').at(-1).args[1];
     expect(request.payload.animationKey).toMatch(/^idle(?:Variant[2-5])?$/);
     expect(data.current).toBe(request.payload.animationKey);
@@ -747,6 +1512,123 @@ test.each(['private restore fields', 'invalid flight-control visibility'])(
   30000
 );
 
+test.each([
+  { name: 'committed checkpoints', pendingCheckpoints: false, redirect: false },
+  { name: 'pending checkpoints', pendingCheckpoints: true, redirect: false },
+  { name: 'mid-run redirects', pendingCheckpoints: true, redirect: true },
+  { name: 'layered redirects', pendingCheckpoints: true, redirect: true, layered: true },
+])(
+  'DM run turns preserve facing and live poses with $name',
+  async ({ pendingCheckpoints, redirect, layered = false }) => {
+    const table = await createPlayerAuthorityTable({ activeTurn: false });
+    const restoreFiles = installHumanoidAssetFiles();
+    let milliseconds = 0;
+    const clock = jest.spyOn(performance, 'now').mockImplementation(() => milliseconds);
+    let gm;
+    const failures = [];
+    let published = 0;
+    try {
+      const state = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+      const store = {
+        identity: table.dm.identity,
+        storageInfo: { kind: 'host' },
+        readCharacters: (id) => table.dm.connection.call('readCharacters', [id]),
+        readScene: (id) => table.dm.connection.call('readScene', [id]),
+        commitCharacters: (id, changes) =>
+          table.dm.connection.call('commitCharacters', [id, changes]),
+        commitScene: (id, changes) => table.dm.connection.call('commitScene', [id, changes]),
+        publishLivePresentations: async (id, packet) => {
+          try {
+            const result = await table.dm.connection.call('publishLivePresentations', [id, packet]);
+            published++;
+            return result;
+          } catch (error) {
+            failures.push({ message: error.message, code: error.code, packet });
+            throw error;
+          }
+        },
+      };
+      const library = new CampaignCharacters({ ...state, store, catalog: table.catalog });
+      gm = createCampaignBoard(library);
+      delete gm.__threeTestDouble;
+      gm.characterServices = null;
+      connectCharacterServices(gm, { library, catalog: new CompendiumCatalog(table.catalog) });
+      const adapter = gm.token3DAdapter;
+      adapter.attach();
+      const autosave = new CampaignAutosave({
+        gameManager: gm,
+        library,
+        combat: gm.characterServices.combat,
+      });
+      await autosave.start(decodeScene(state.scene, { ruleset: library.ruleset, library }));
+      gm.advanceFrame();
+      const token = gm.placedTokens[0];
+      token.publicSizeMultiplier = 2;
+      setTokenMovementSettings(token, { mode: 'run' });
+      if (layered)
+        gm.terrainEngine.addVolume({
+          id: 'raised-corner',
+          layerId: 'ground',
+          bounds: { min: { x: 20, y: 0, z: 20 }, max: { x: 25, y: 10, z: 25 } },
+        });
+      autosave.changed('run test');
+      await autosave.flush();
+
+      for (const [gridX, gridY] of [
+        [3, 1],
+        [3, 3],
+        [1, 3],
+        [1, 1],
+      ]) {
+        if (pendingCheckpoints) {
+          token.facingAngle += 0.4;
+          adapter.updateTokenOrientation(token);
+        }
+        const initialX = gridX + (redirect ? Math.sign(gridX - token.gridX) : 0);
+        const initialY = gridY + (redirect ? Math.sign(gridY - token.gridY) : 0);
+        expect(adapter.requestMoveToGrid(token, initialX, initialY)).toBeTruthy();
+        for (let frame = 0; frame < 1200 && adapter.isMovementInProgress(token); frame++) {
+          const previous = { ...token.world };
+          if (redirect && frame === 60)
+            expect(adapter.requestMoveToGrid(token, gridX, gridY)).toMatchObject({ queued: true });
+          milliseconds += 1000 / 120;
+          gm.advanceFrame();
+          const dx = token.world.x - previous.x;
+          const dz = token.world.z - previous.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance > 0.001 && adapter._movementStates.get(token)?.phase === 'walk') {
+            const direction = new gm.threeSceneManager.three.Vector3(0, 0, 1).applyQuaternion(
+              token.__threeMesh.quaternion
+            );
+            const dot =
+              (direction.x * dx + direction.z * dz) /
+              (Math.hypot(direction.x, direction.z) * distance);
+            expect(dot).toBeGreaterThan(0.995);
+          }
+          await Promise.resolve();
+          if (frame % 30 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        expect(adapter.isMovementInProgress(token)).toBe(false);
+        await waitForCondition(() => !autosave.liveTask, 'Live run publications did not settle');
+        expect(failures).toEqual([]);
+        if (!pendingCheckpoints) await autosave.flush();
+      }
+      await autosave.flush();
+      expect(published).toBeGreaterThan(0);
+      expect(token.world).toEqual({ x: 1.5, y: 0, z: 1.5 });
+    } finally {
+      try {
+        if (gm) disposeConnectedTravelBoard(gm);
+      } finally {
+        clock.mockRestore();
+        restoreFiles();
+        await table.close();
+      }
+    }
+  },
+  30000
+);
+
 test("multiplayer regression: native DM and player animate each other's real saved moves without echo saves or costs", async () => {
   const table = await createPlayerAuthorityTable({ liveUpdates: true });
   const restoreFiles = installHumanoidAssetFiles();
@@ -766,6 +1648,8 @@ test("multiplayer regression: native DM and player animate each other's real sav
       commitCharacters: (id, changes) =>
         table.dm.connection.call('commitCharacters', [id, changes]),
       commitScene: (id, changes) => table.dm.connection.call('commitScene', [id, changes]),
+      publishLivePresentations: (id, packet) =>
+        table.dm.connection.call('publishLivePresentations', [id, packet]),
       subscribeChanges: (listener) => table.dm.connection.subscribe(listener),
     };
     const library = new CampaignCharacters({ ...state, store, catalog: table.catalog });
@@ -797,8 +1681,10 @@ test("multiplayer regression: native DM and player animate each other's real sav
       },
       parent,
     });
-    for (let check = 0; check < 100 && !parent.textContent.includes('up to date'); check++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitForCondition(
+      () => parent.textContent.includes('up to date'),
+      'The DM session did not become current before the player command'
+    );
     expect(parent.textContent).toMatch(/up to date/);
     const playerState = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
     const commands = new PlayerCommandAdapter({
@@ -806,12 +1692,10 @@ test("multiplayer regression: native DM and player animate each other's real sav
       getState: () => playerState,
     });
     const moved = await commands.move('token-1', { mapId: 'map-main', gridX: 2, gridY: 1 });
-    for (
-      let check = 0;
-      check < 100 && !gameManager.token3DAdapter.isMovementInProgress(token);
-      check++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitForCondition(
+      () => gameManager.token3DAdapter.isMovementInProgress(token),
+      'The DM did not receive the player movement presentation'
+    );
     expect(parent.textContent).not.toMatch(/conflict|reopen|invalid/i);
     expect(gameManager.token3DAdapter.isMovementInProgress(token)).toBe(true);
     expect(token.world.x).toBe(1.5);
@@ -827,8 +1711,10 @@ test("multiplayer regression: native DM and player animate each other's real sav
       milliseconds += 1000 / 120;
       gameManager.advanceFrame();
     }
-    for (let check = 0; check < 100 && !parent.textContent.includes('up to date'); check++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitForCondition(
+      () => parent.textContent.includes('up to date'),
+      'The DM did not acknowledge the player movement checkpoint'
+    );
     expect(parent.textContent).toMatch(/up to date/);
     expect(token.__threeMesh).toBe(model);
     expect(token.world.x).toBe(2.5);
@@ -869,13 +1755,11 @@ test("multiplayer regression: native DM and player animate each other's real sav
       await Promise.resolve();
     }
     expect(token.world.x).toBe(3.5);
-    await autosave.flush();
-    for (
-      let check = 0;
-      check < 100 && !playerManager.token3DAdapter.isMovementInProgress(playerToken);
-      check++
-    )
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    await waitForCondition(
+      () => playerManager.token3DAdapter.isMovementInProgress(playerToken),
+      'The player did not receive the DM movement presentation promptly',
+      1000
+    );
     expect(playerManager.token3DAdapter.isMovementInProgress(playerToken)).toBe(true);
     expect(playerToken.world.x).toBe(2.5);
     milliseconds += 100;
@@ -890,6 +1774,7 @@ test("multiplayer regression: native DM and player animate each other's real sav
       milliseconds += 1000 / 120;
       playerManager.advanceFrame();
     }
+    await autosave.flush();
     await playerApp.refresh();
     expect(playerToken.__threeMesh).toBe(playerModel);
     expect(playerToken.world.x).toBe(3.5);

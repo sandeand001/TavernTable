@@ -101,22 +101,29 @@
   same-account refresh after uncertainty. A confirmed linked provider is distinct
   from pending email re-verification; Firebase may clear that flag when adding
   password sign-in, and campaign eligibility still requires verified email.
-  Initial application participation is invitation/approval controlled.
+  Initial application participation defaults to invitation/approval controlled;
+  an explicitly configured public mode permits verified self-service.
 - **Verified cloud principal (development backend/browser implemented)**: backend-verified
   Firebase UID, verification and application-eligibility outcomes. Campaign
   ownership/member access is resolved separately, never inferred from names,
   email text or a global DM claim.
-  The development account route checks current server-owned pilot eligibility;
-  verified tokens alone do not enable campaigns. Local cookie/key credentials
-  are not accepted as cloud identity. Initial private owner metadata is separate
-  from membership/live-game permissions, not an implied global privilege.
+  The account route checks current server-owned eligibility. Pilot mode requires
+  approval; opt-in public mode permits verified accounts unless explicitly
+  disabled. Local cookie/key credentials are not accepted as cloud identity.
+  Owner metadata is separate from membership/live-game permissions, not an
+  implied global privilege.
 - **Private cloud campaign (development backend/browser implemented)**: canonical
   metadata is owned by a verified UID. Protected create/list/open routes deny
-  unrelated UIDs. Firestore transactions recheck current pilot eligibility;
+  unrelated UIDs. Firestore transactions recheck the configured eligibility;
   creation publishes its initial head and UID-scoped command receipt atomically.
   Private scene/character saves and coordinated reads are implemented in the
   development backend and explicit cloud workspace. The rendered M1 development
   gate is verified; joined gameplay, live games and hosted rollout remain gated.
+- **Protected model**: an optional self-contained GLB encrypted for browser
+  delivery. A current owner or joined member obtains its versioned key from the
+  cloud API after identity, eligibility and access-generation checks. Source
+  models and keyrings remain outside the served checkout. Rendering decrypts
+  locally, so protection deters casual extraction rather than preventing it.
 - **Cloud campaign settings (M2 development slice verified)**: owner-only
   settings reads return a captured head generation with canonical metadata.
   Updates reuse the existing name/source domain rules, preserve edition and
@@ -828,6 +835,10 @@
   the old untraveled reservation is refunded. An unreachable destination chooses
   the closest legal reachable point. Redirects retain one free-play journey's
   allowance and the existing combat turn budget, never resetting movement.
+  Ground redirects retain the playing gait's phase. Checkpoint capture preserves
+  navigation's facing rather than steering from a possibly corner-spanning delta.
+  Live flat-ground previews advance one safe step ahead so a redirect can replace the
+  remaining route without publishing an abandoned destination.
   Pending destinations are session-local and are not replayed from checkpoints.
 - **Manual combat turn**: a scene-memory owner and action/bonus/reaction/attack
   ledger. Start/End Turn is explicit, not initiative ordering. Starting a turn
@@ -896,12 +907,48 @@
   safe routes with native locomotion variants, without spending costs again.
   Free play permits assigned movement and refreshes its per-journey allowance;
   combat keeps active-turn restrictions. Compatible queued routes remain
-  continuous. DM movement metadata travels outside the saved scene; reloading
-  never resumes its animation. Preserve local cameras, shared-draft conflict
-  protection and physical sight; hidden waypoints and unassigned budgets stay
-  private. Asset-scope changes apply the authoritative destination rather than
-  replaying against replacement or unauthorized terrain. This is checkpoint-driven
-  replay, not frame-locked live networking.
+  continuous. DM motion has two distinct Interfaces: a bounded, participant-
+  filtered live route stream starts at the accepted segment boundary without
+  advancing canonical scene revisions, while a durable checkpoint coalesces safe
+  placements/combat state and remains the recovery authority. A route-finish
+  event closes the live animation; reloads never resume historical live motion.
+  Exact command/actor/origin/route presentations are idempotent, and contiguous
+  same-journey checkpoints coalesce under one presentation identity that is
+  retained by the durable checkpoint. Late canonical echoes therefore cannot
+  replay or rewind an already-presented live route. Durable saves may catch any
+  accepted waypoint or the interior of its straight live segment without
+  conflicting with a farther provisional endpoint. Provisional render jobs
+  retain continuity across bounded transport gaps. Level and ordinary stepped
+  ground legs on layered maps can start live playback before the DM reaches
+  their endpoint; curves and falls still publish completed safe checkpoints.
+  The player may hold a known live endpoint through a lagging snapshot, but
+  canonical corrections outside that route still apply. During approved
+  playback on the DM, a reconciled canonical player placement, not the sprite's
+  interpolated position, supplies the durable checkpoint. A player refresh
+  promise drains revisions queued during hydration before reporting convergence.
+  Player commands similarly publish a compact durable acknowledgement to their
+  origin and an authorized route to visible peers before private projection
+  hydration completes. Preserve local cameras, per-actor shared-draft merging,
+  conflict protection and physical sight; hidden waypoints and unassigned
+  budgets stay private. Asset-scope changes apply the authoritative destination
+  rather than replaying against replacement or unauthorized terrain. This is
+  event-driven route interpolation, not frame-locked live networking.
+- **Managed Free Roam ground move**: the DM and assigned player submit the same
+  canonical move intent against the active live epoch. A bounded per-campaign
+  writer validates against the current board. An intervening placement-only move
+  for another actor is not a conflict; occupied destinations, changed authority,
+  active combat and an already-moved actor still use the applicable rule or
+  revision check. The approved pose, movement-budget state and retry receipt
+  commit atomically without uploading another copy of the map on every move.
+  Complete exports and final backups materialize the checkpoint plus its
+  committed movement records. A bounded rollover keeps recent routes available
+  even after their positions have been folded into the scene checkpoint.
+  The origin can animate the approved route from the direct reply before a
+  scoped observation catches up. Live observers can receive multiple contiguous
+  movement-only changes together; a matching saved endpoint does not stop or
+  replay its animation. True resyncs never replay old routes. The compact head
+  is versioned separately from legacy heads so an older writer fails closed
+  rather than silently dropping saved moves.
 - **Live cloud visual action (M5 development verified; activation gated)**:
   bounded, canonical action/variant IDs and the visible actor's accepted placement
   travel only with contiguous live changes. Player and DM recipients reuse native
@@ -961,11 +1008,12 @@
   persistent and turn costs. Cancelled/stale/failed uses spend nothing; each completed
   projectile retains its own single-use roll context even when the use is canceled.
   Hits, damage and saves remain manual. Reviewed Fly automatically applies its
-  temporary flight grant; other spell mechanical effects remain manual.
+  temporary flight grant. Reviewed Enlarge/Reduce and explicit size profiles
+  resize creature visuals; other spell mechanical effects remain manual.
 - **Targeting profile**: an edition-local reviewed definition or an explicit static
   override in the action companion. All 319 classic and 339 revised core spells
-  have an explicit initial-casting definition: 297/313 structured profiles and
-  22/26 specific manual cases at base level. Complex or unsupported modes require
+  have an explicit initial-casting definition: 298/314 structured profiles and
+  21/25 specific manual cases at base level. Complex or unsupported modes require
   explicit manual confirmation rather than guessed rules.
   Profiles describe range, minimum/maximum allocations, repeated projectiles,
   creature restrictions, sight, area shape/origin and visual duration. Weapon modes
@@ -985,6 +1033,16 @@
   not humanoid appearance IDs. Defaults are Neutral/Humanoid/Medium. Friendly/Hostile
   are relative sides; neutral tokens are not automatically hostile. Heavy weapons
   use the selected edition's size/attribute rule.
+- **Creature size effect**: source-owned recipient sizing, not a base-model or
+  character edit. Enlarge/Reduce offers double/half creature dimensions in both
+  editions; its object mode remains a manual-sized point reminder. Explicit custom
+  profiles can multiply dimensions, become a size or grow to a minimum size,
+  relative to the token's base size tag. Recasts of one source do not compound.
+  Models, selection colliders, overhead tokens and public player views share the
+  scale; end, expiry, concentration loss and Undo restore surviving sources.
+  Ground-locomotion cadence compensates for scale without changing world speed
+  or rules costs; live size updates preserve the playing clip's phase.
+  Saves, space limits, grid footprint, size tags, bonuses and damage remain manual.
 - **Combat controls**: Action/Bonus/Reaction choices are separate from free skill
   checks. Combat omits duplicate Search/Study cards while keeping their domain
   definitions and action costs; a DM correction can account for a declared check
@@ -1114,7 +1172,7 @@ for buildings, floors and larger areas. The connected-map data, physical-coordin
 persistence and targeting foundation is implemented. The visual parametric Build
 palette replaces numeric construction controls; automatic outline-to-floor-grid
 authoring remains separate work. Sight-gated cross-grid
-character projections now render the original creature's model. Live Maps & focus
+character projections now render the original creature's model. Live Locations, areas & focus
 controls switch local views without transferring creatures. Physical connection
 travel and parametric building assemblies are implemented; the closed-outline
 builder and actual multiplayer remain further implementation chunks.
@@ -1143,6 +1201,15 @@ builder and actual multiplayer remain further implementation chunks.
   and stairs use explicit Enter / Use stairs interactions, transferring only
   the acting creature. Only views following that creature switch maps;
   unrelated participants keep their current view.
+- **Logical cavern passage**: a versioned, bidirectional link between entrance
+  sides on maps in different campaign locations. Each side can be used once;
+  its endpoint follows that map's current grid edge and terrain height rather
+  than imposing physical alignment. Chambers and outside destinations begin as
+  blank, independently editable maps; multiple entrances may share an outside
+  map at distinct sides. Traversal preserves the creature and spends movement,
+  checking approach, support, obstacles and occupied landings. Players receive
+  only entrance IDs and sides for visible maps, not hidden destinations.
+  Physical cavern connections remain separate and continue to work.
 - **Magical portal (planned)**: a transport-only connection represented by a
   floating circular gate or vortex, not an ordinary doorway/window opening.
   Portals do not transmit sight or targeting to the destination. Implement
@@ -1207,7 +1274,7 @@ builder and actual multiplayer remain further implementation chunks.
   remain a separate milestone; ordinary physical transfers cannot cross locations.
 - **Map view change**: a local view transaction, not a creature transfer or turn
   transition. Browsing clears focus; explicit creature focus selects its actual
-  map and centers its local position. The live Maps & focus controls preserve
+  map and centers its local position. The live Locations, areas & focus controls preserve
   canonical creatures, character resources, movement spent, combat and shared
   roll history. Each map's camera survives save/reopen independently of other
   local views. Same-map refocusing does not reload terrain or clear its Undo.
@@ -1218,7 +1285,7 @@ builder and actual multiplayer remain further implementation chunks.
   to focus its canonical map and local position, never a projected render
   position. Passive token-selection events still update sheets without changing
   viewing focus. Sheet-driven changes use the same loading/ready notifications
-  and controls as direct Maps & focus changes.
+  and controls as direct Locations, areas & focus changes.
   Publish combat movement/availability state at both view-transition boundaries:
   the animation loop is paused during the switch and cannot observe its temporary
   busy state. A tab must leave the canonical sprite selected and its turn controls
@@ -1476,6 +1543,23 @@ Sparse layouts cap automatic windows at two per facade/floor, and generated
 castle turret sides are chosen by their physical inward normals. Manual window
 definitions override the automatic pattern and remain editable on any wall.
 
+An optional ground-floor `building.entryDoor` records the south-wall position,
+width and height; absent records retain the original centered five-foot door.
+The experimental `hearthfold-cottage-v1` is one fixed 20-by-20-foot modular
+cottage. `hearthfold-log-home-v1` is a compact 6-by-4-metre log house, and
+`hearthfold-village-shop-v1` is a longer 8-by-4-metre shop with a shopfront.
+These are fixed, versioned building pilots, not yet a settlement generator.
+Authored model proportions, physical openings and linked floors stay aligned;
+opaque window panes are closed walls. Their floors rise 1.5 feet above level
+ground with a solid intermediate step. The showcase aligns step edges to grid
+lines so the neighboring cell centers remain clear and within entry reach.
+Entry connections use the saved step height so older pilot geometry remains
+valid. Procedural doors lie at the outside face of each physical opening; the
+kit's animated doors are not yet integrated. Native wall visuals are derived
+from saved structures, and public clients receive only visible-map render
+placements, not private building definitions. The physical wall is never removed
+when its rendered face is replaced.
+
 The exterior remains the shell owner; interior maps own their slabs and stairs,
 not duplicated upper floors in exterior geometry. Small interiors use the normal
 minimum tactical grid dimensions with unused margins physically carved away.
@@ -1699,20 +1783,51 @@ as the picking authority. Visibility masks retain construction material attribut
 Eligible natural terrain can contain connected cave/tunnel networks or sparse
 intact/broken building landmarks on dry, gentle sites without changing the biome.
 All five Underground biomes instead generate full-map interiors. Optional
-`terrain.cavern` version-5 recipes save the seed, area kind and entrance sides.
+`terrain.cavern` version-6 recipes save the seed, area kind and entrance sides.
 They sculpt existing heightfield terrain: low floors and high irregular rock
-ridges, using existing biome assets rather than procedural formations.
+ridges. New Caverns place reviewed source-pack stalagmite clusters and rock
+columns, while Crystal Spires uses taller tinted stalagmite clusters.
+Their seeded scale, orientation and fractional tile offsets are persisted and
+their footprint stays within its tile, away from reserved entrances. Higher
+density adds nearby cluster members, with a bounded 800-formation budget at the
+maximum UI setting. Opaque Cavern formations contribute player sight bounds; the
+translucent crystal variants do not. They are scenery rather than solid movement
+geometry. Instance-group bounds are invalidated after changes so visible models
+are not culled using a previous layout. Map restoration synchronizes the terrain
+mesh scale with the authoritative grid and placement scale.
 There are no new cave-wall volumes or floor-mask schema. Version-1 previews and
 version-2 elevation-pillar recipes remain identifiable for explicit regeneration.
 Version-2 authoring baselines are reconstructed before deciding whether an old
 generated room has manual edits. The terrain geometry core remains unchanged.
 
+**Dungeon layout** fills the selected grid with connected rectangular rooms and
+straight, T-shaped or cross corridors. The review chooses 1-16 rooms and rejects
+counts that cannot fit before replacement. The seed determines room partitions,
+passages and torch placements; the selected count is saved in the generation
+recipe. Explicit **Next Dungeon layout** cycling retains that count and the grid
+size, selects a new seed even when locked, and compares merged generated wall
+lines so changed doorways alone do not count as a different room layout. Ordinary
+locked generation stays repeatable. Cycling uses the same atomic active-map
+replacement and safety checks as biome generation. Its warning is enabled by
+default; the opt-out is browser-local, saved only on confirmation and reversible
+from the Biomes toolbar. Physical wall and doorway geometry remains authoritative,
+and existing saved maps are not remodeled on load. Door lintels can obscure their
+openings in overhead views even though the ground-level routes remain traversable.
+
+**Underground visual lighting** is map-local presentation, not a gameplay sight
+or darkness rule. The Dungeon and five natural underground variants use a fixed
+ambient profile and no outdoor sun, regardless of time of day. A reviewed CC0
+torch is a removable terrain placeable and is included in newly generated Dungeon
+rooms; suitable fungi and crystal-like scenery can also provide local light.
+At most eight nearby point lights are active, without shadow maps or wall
+occlusion. They follow live placeable changes and the displayed map, and are
+cleared on map transitions. Returning outdoors restores the stored sun profile.
+
 Procedural stalagmite/stalactite generation and Build tools have been removed.
 Prototype recipe versions 3/4 and their saved construction definitions remain
 readable for save compatibility and explicit removal; they are not offered as
-new construction tools. Regenerating adopts version 5 and removes generated
-formations from the root and eligible automatic chambers, retaining the usual
-authored-content and actor protections.
+new construction tools. Current regeneration uses version 6 and the reviewed
+model placeables rather than generating those old construction volumes.
 Native ground maps and `map.cavern` references identify the root and connected
 side chambers. Cave passage connections retain real supported, paid movement
 and separate visual areas, without copying actors or restoring old resources.
@@ -1728,7 +1843,7 @@ Generate explicitly reconciles automatic side areas through the existing
 transactional edit participant and scene capture. Same-seed areas keep
 their saved content; edited/occupied areas and manual branches block destructive
 regeneration. Ordinary capture/load never synthesizes missing cave areas.
-Maps & focus can add a native chamber or winding tunnel on a free side, validating
+Locations, areas & focus can add a native chamber or winding tunnel on a free side, validating
 map bounds, overlap, existing entrances and current occupancy before an
 acknowledged scene save. The active cavern renders only its own visual area;
 outdoor/manual cave shapes and building projections retain their previous paths.

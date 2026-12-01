@@ -27,14 +27,21 @@ export class MovementRangeOverlay {
     scene.add(this.mesh);
   }
 
-  update(range, spatial, getTerrainHeight = null) {
+  update(range, spatial, getTerrainHeight = null, floorOffset = this.tileSize * 0.008) {
+    if (!Number.isFinite(floorOffset) || floorOffset < 0)
+      throw new Error('Movement outline floor clearance is invalid');
     if (range.travelMode === 'fly' && typeof getTerrainHeight !== 'function') {
       throw new Error('A ground-projected flight outline requires terrain heights');
     }
     const positions = [];
+    const stairStep = (cell) =>
+      range.layered &&
+      cell.layerId === 'stairs' &&
+      !range.geometry?.isCurvedSupport?.(cell.surfaceId);
     const surfaceNeighbors = new Map();
     if (range.layered) {
       for (const cell of range.tiles.values()) {
+        if (stairStep(cell)) continue;
         const key = `${cell.gridX},${cell.gridY}`;
         if (!surfaceNeighbors.has(key)) surfaceNeighbors.set(key, []);
         surfaceNeighbors.get(key).push(cell);
@@ -69,7 +76,7 @@ export class MovementRangeOverlay {
     }
     const addPoint = (gridX, gridY, height) => {
       const world = spatial.gridToWorld(gridX, gridY, height);
-      const y = world.y + this.tileSize * 0.008;
+      const y = world.y + floorOffset;
       positions.push(world.x, y, world.z);
       const key = range.layered ? `${gridX},${gridY}@${height}` : `${gridX},${gridY}`;
       if (!corners.has(key)) corners.set(key, { x: world.x, z: world.z, heights: new Set() });
@@ -78,9 +85,10 @@ export class MovementRangeOverlay {
     for (const cell of range.tiles.values()) {
       if (
         range.layered &&
-        range.visibleLayers !== null &&
-        range.visibleLayers !== undefined &&
-        !range.visibleLayers.includes(cell.layerId)
+        (stairStep(cell) ||
+          (range.visibleLayers !== null &&
+            range.visibleLayers !== undefined &&
+            !range.visibleLayers.includes(cell.layerId)))
       )
         continue;
       const height =

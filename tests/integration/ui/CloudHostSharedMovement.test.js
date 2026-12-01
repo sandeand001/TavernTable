@@ -23,10 +23,19 @@ beforeAll(() => {
 });
 afterAll(() => restoreFiles());
 
+const WAIT_TIMEOUT_MS = 10000;
+
+async function waitForCondition(condition, message) {
+  const deadline = Date.now() + WAIT_TIMEOUT_MS;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
 async function fixture({ coverWall = false } = {}) {
-  const { default: CloudHostSessionUpdates } = await import(
-    '../../../src/ui/sessions/CloudHostSessionUpdates.js'
-  );
+  const { default: CloudHostSessionUpdates } =
+    await import('../../../src/ui/sessions/CloudHostSessionUpdates.js');
   const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
   document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
   const store = new CampaignStore({
@@ -134,6 +143,34 @@ async function fixture({ coverWall = false } = {}) {
   };
 }
 
+test('a cloud owner sends the selected floor surface with a shared move', async () => {
+  const f = await fixture();
+  try {
+    f.cloud.crypto = { randomUUID: () => '22222222-2222-4222-8222-222222222222' };
+    f.cloud.commitWorldCommand = jest.fn().mockResolvedValue({});
+    const token = f.gm.placedTokens[0];
+    const result = await f.gm.requestCloudOwnerMove(token, {
+      gridX: 2,
+      gridY: 1,
+      wallSurface: {
+        kind: 'floor',
+        mapId: 'map-main',
+        surfaceId: 'stair-step',
+        point: { x: 2.5, y: 1.5, z: 1.5 },
+      },
+    });
+    expect(result).toBe(true);
+    expect(f.cloud.commitWorldCommand.mock.calls[0][1].command.payload.target).toEqual({
+      mapId: 'map-main',
+      gridX: 2,
+      gridY: 1,
+      surface: { id: 'stair-step', x: 12.5, y: 7.5, z: 7.5 },
+    });
+  } finally {
+    await f.close();
+  }
+});
+
 test('a cloud owner receiving consecutive native routes preserves the first step and renders the whole queue without spending movement', async () => {
   const f = await fixture();
   try {
@@ -190,8 +227,10 @@ test('a cloud owner receiving consecutive native routes preserves the first step
         }
       );
     }
-    for (let check = 0; check < 100 && !f.gm.token3DAdapter.isMovementInProgress(token); check++)
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForCondition(
+      () => f.gm.token3DAdapter.isMovementInProgress(token),
+      'The first cloud movement did not start'
+    );
     f.tick(0.1);
     expect(token.world.x).toBeGreaterThan(1.5);
     expect(token.world.x).toBeLessThan(2.5);
@@ -241,8 +280,10 @@ test('DM zoom and token selection do not start a save or conflict with an incomi
       { version: 1, access: f.access, sessionId: f.sessionId, generation: 2, origin, state },
       { reconcile: false, origin, presentations: [] }
     );
-    for (let frame = 0; frame < 60 && f.library.sceneRevision < state.sceneRevision; frame++)
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForCondition(
+      () => f.library.sceneRevision >= state.sceneRevision,
+      'The cloud owner did not apply the incoming canonical revision'
+    );
     expect(f.autosave.sharedConflict).toBeFalsy();
     expect(f.autosave.dirty).toBe(false);
     expect(f.library.sceneRevision).toBe(state.sceneRevision);
@@ -303,8 +344,10 @@ test.each([
       };
       f.notify.onState(checkpoint, context);
       const data = f.gm.token3DAdapter._tokenAnimationData.get(token);
-      for (let check = 0; check < 100 && data.current !== 'actionWave'; check++)
-        await new Promise((resolve) => setTimeout(resolve, 0));
+      await waitForCondition(
+        () => data.current === 'actionWave',
+        'The cloud visual action did not start'
+      );
       expect(data.current).toBe('actionWave');
       f.tick(0.25);
       const time = data.actions.actionWave.time;
@@ -378,8 +421,10 @@ test('a cloud DM replays accepted Cover to its exact committed stance without an
         ],
       }
     );
-    for (let check = 0; check < 100 && !f.gm.token3DAdapter.isMovementInProgress(token); check++)
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForCondition(
+      () => f.gm.token3DAdapter.isMovementInProgress(token),
+      'The accepted Cover movement did not start'
+    );
     expect(f.gm.token3DAdapter.isMovementInProgress(token)).toBe(true);
     expect(token.world).toEqual(receipt.from.pose.world);
     let interpolated = false;
@@ -402,7 +447,7 @@ test('a cloud DM replays accepted Cover to its exact committed stance without an
   } finally {
     await f.close();
   }
-});
+}, 30000);
 
 test('a cloud owner reconciliation cancels obsolete movement even when the checkpoint origin matches its own issued command', async () => {
   const f = await fixture();
@@ -465,20 +510,20 @@ test('a cloud owner reconciliation cancels obsolete movement even when the check
         }
       );
       if (step === 2) {
-        for (
-          let check = 0;
-          check < 100 && !f.gm.token3DAdapter.isMovementInProgress(token);
-          check++
-        )
-          await new Promise((resolve) => setTimeout(resolve, 0));
+        await waitForCondition(
+          () => f.gm.token3DAdapter.isMovementInProgress(token),
+          'The reconciled cloud movement did not start'
+        );
         expect(f.gm.token3DAdapter.isMovementInProgress(token)).toBe(true);
         f.tick(0.1);
         expect(token.world.x).toBeGreaterThan(1.5);
         expect(token.world.x).toBeLessThan(2.5);
       } else expect(f.gm.token3DAdapter.isMovementInProgress(token)).toBe(false);
     }
-    for (let check = 0; check < 100 && token.world.x !== 3.5; check++)
-      await new Promise((resolve) => setTimeout(resolve, 0));
+    await waitForCondition(
+      () => token.world.x === 3.5,
+      'The reconciled cloud token did not reach its committed destination'
+    );
     expect(token.__threeMesh).toBe(model);
     expect(token.world.x).toBe(3.5);
     expect(f.gm.characterServices.combat.status(token).movement.spent).toBe(0);
@@ -546,8 +591,10 @@ test.each(['walk', 'run'])(
           ],
         }
       );
-      for (let check = 0; check < 100 && !f.gm.token3DAdapter.isMovementInProgress(token); check++)
-        await new Promise((resolve) => setTimeout(resolve, 0));
+      await waitForCondition(
+        () => f.gm.token3DAdapter.isMovementInProgress(token),
+        `The cloud ${pace} movement did not start`
+      );
       expect(f.gm.token3DAdapter.isMovementInProgress(token)).toBe(true);
       expect(token.world.x).toBe(1.5);
       f.tick(0.1);

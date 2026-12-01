@@ -1,4 +1,5 @@
 import PlayerCommandAdapter from '../../../src/ui/sessions/PlayerCommandAdapter.js';
+import { validatePlayerCommandAcknowledgement } from '../../../src/campaigns/PlayerPublicProtocol.js';
 import { publicPlayerState } from '../../helpers/publicPlayerState.js';
 
 function fixture() {
@@ -98,6 +99,73 @@ test('a move submits only the active owned token intent and acknowledged revisio
   expect(state.gameplay.ownedTokens[0].movement.remainingFeet).toBe(25);
 });
 
+test.each(['move', 'flight.drop'])(
+  'a %s acknowledgement with a fall roll waits for the full authoritative receipt',
+  (kind) => {
+    const { adapter, response, state } = fixture();
+    state.profile.id = 'player-session';
+    const accept = jest.fn();
+    adapter.pending = true;
+    adapter.lastRequest = {
+      campaignId: 'campaign',
+      command: { commandId: response.commandId, tokenId: 'real-scout', kind },
+      acceptLive: accept,
+    };
+    const acknowledgement = {
+      version: 1,
+      campaignId: 'campaign',
+      actorId: state.profile.id,
+      commandId: response.commandId,
+      outcome: 'applied',
+      applied: response.applied,
+      receipt: {
+        ...response.receipt,
+        kind,
+        roll: { expression: '1d6' },
+      },
+    };
+    expect(() =>
+      validatePlayerCommandAcknowledgement(acknowledgement, {
+        cachedAssets: state.publicScene.assets,
+      })
+    ).not.toThrow();
+    expect(adapter.acceptLive(acknowledgement)).toBe(false);
+    expect(accept).not.toHaveBeenCalled();
+  }
+);
+
+test('a fall into an uncached map waits for the scoped full receipt', () => {
+  const { adapter, response, state } = fixture();
+  state.profile.id = 'player-session';
+  const accept = jest.fn();
+  adapter.pending = true;
+  adapter.lastRequest = {
+    campaignId: 'campaign',
+    command: { commandId: response.commandId, tokenId: 'real-scout', kind: 'flight.drop' },
+    acceptLive: accept,
+  };
+  const route = [{ ...response.receipt.route[0], mapId: 'hidden-landing' }];
+  const acknowledgement = {
+    version: 1,
+    campaignId: 'campaign',
+    actorId: state.profile.id,
+    commandId: response.commandId,
+    outcome: 'applied',
+    applied: response.applied,
+    receipt: {
+      ...response.receipt,
+      kind: 'flight.drop',
+      route,
+      placement: route[0],
+      motion: { ...response.receipt.motion, kind: 'fall', route },
+      roll: { expression: '1d6' },
+    },
+  };
+  expect(adapter.acceptLive(acknowledgement)).toBe(false);
+  expect(adapter.lastRequest.awaitingFullReceipt).toBe(true);
+  expect(accept).not.toHaveBeenCalled();
+});
+
 test('scene mutations share the pending checkpoint lock and cannot bypass an uncertain gameplay command', async () => {
   const { adapter, sent } = fixture();
   let finish;
@@ -125,6 +193,31 @@ test('scene mutations share the pending checkpoint lock and cannot bypass an unc
   await expect(adapter.mutateScene(operation)).rejects.toThrow(/uncertain/i);
   expect(operation).toHaveBeenCalledTimes(1);
   expect(sent).toEqual([]);
+});
+
+test('rapid native intents queue behind the current authority acknowledgement without being rejected', async () => {
+  const { adapter, state, response } = fixture();
+  const sent = [];
+  let release;
+  adapter.connection.call = async (operation, args) => {
+    sent.push(JSON.parse(JSON.stringify([operation, args])));
+    if (sent.length === 1)
+      await new Promise((resolve) => {
+        release = resolve;
+      });
+    return JSON.parse(JSON.stringify(response));
+  };
+  const first = adapter.move('real-scout', { mapId: 'ground', gridX: 2, gridY: 3 });
+  const target = { mapId: 'ground', gridX: 3, gridY: 3 };
+  const second = adapter.move('real-scout', target);
+  expect(sent).toHaveLength(1);
+  target.gridX = 9;
+  release();
+  await first;
+  await second;
+  expect(sent).toHaveLength(2);
+  expect(sent[1][1][1].payload.target.gridX).toBe(3);
+  expect(state.sceneRevision).toBe(12);
 });
 
 test.each(['unowned', 'other-observer', 'unsupported', 'unavailable'])(

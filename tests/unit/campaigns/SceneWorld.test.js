@@ -17,6 +17,9 @@ import CampaignStore from '../../../src/campaigns/CampaignStore.js';
 import CampaignCharacters from '../../../src/campaigns/CampaignCharacters.js';
 import CampaignAutosave from '../../../src/campaigns/CampaignAutosave.js';
 import { decodeScene } from '../../../src/campaigns/CampaignScene.js';
+import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
+import { planCampaignBiomeReplacement } from '../../../src/campaigns/CampaignBiomePlan.js';
+import { replaceCampaignDungeonInterior } from '../../../src/campaigns/CampaignBiomeGeneration.js';
 import { testIndexedDB } from '../../helpers/indexedDB.js';
 import { TokenManager } from '../../../src/managers/TokenManager.js';
 import {
@@ -150,6 +153,59 @@ test('Fly scene saves contain temporary grants separately from unlinked creature
   }
 });
 
+test('replacement refuses to remove a caster whose flight grant affects another map', async () => {
+  const { gm, library, token, recipient, adapter } = flyWorld();
+  try {
+    const saved = await captureCampaignScene(gm, library);
+    const world = CampaignWorld.fromScene(saved, { ruleset: '2014', library });
+    const remote = world.getMap('map-main');
+    remote.id = 'remote-map';
+    remote.name = 'Remote map';
+    world.addLocation({ id: 'remote-location', name: 'Remote', map: remote });
+    const scene = world.save();
+    scene.creatures.find((entry) => entry.id === recipient.id).mapId = 'remote-map';
+    world.acceptCheckpoint(scene);
+    gm.campaignWorld = world;
+    gm.campaignMapId = 'map-main';
+    gm.campaignView = world.createView({ mapId: 'map-main', focusTokenId: token.id });
+    gm.spatial.gridToWorld = (x, y) => ({ x, y: 0, z: y });
+    token.mapId = 'map-main';
+    recipient.mapId = 'remote-map';
+
+    await expect(
+      planCampaignBiomeReplacement(
+        gm,
+        { biomeKey: 'grassland', seed: 42, densityMultiplier: 0, structures: false },
+        { cols: 5, rows: 5 }
+      )
+    ).rejects.toThrow(/flight.*another map/i);
+    library.saveScene = jest.fn();
+    await expect(
+      replaceCampaignDungeonInterior(
+        gm,
+        {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [{ id: 'room', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 5, depthFeet: 5 }],
+          connections: [
+            {
+              id: 'outside',
+              kind: 'outside',
+              ends: [{ areaId: 'room', side: 'west', offsetFeet: 0 }],
+            },
+          ],
+        },
+        { seed: 42 }
+      )
+    ).rejects.toThrow(/flight.*another map/i);
+    expect(library.saveScene).not.toHaveBeenCalled();
+    expect(gm.placedTokens).toHaveLength(2);
+    expect(gm.characterServices.combat.effects).toHaveLength(1);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
 test('linking a previously unlinked Fly recipient preserves its scene grant without saving it into the character', async () => {
   const { gm, library, recipient, adapter, combat } = flyWorld();
   try {
@@ -272,7 +328,7 @@ test('restore updates automatic zombie names but preserves custom and saved char
   Object.defineProperty(gm, 'placedTokens', { get: () => gm.tokenManager.placedTokens });
   gm.resizeGrid = jest.fn();
   gm.notifyTerrainHeightsChanged = jest.fn();
-  gm.placeableMeshPool = { restorePlacements: jest.fn(async () => {}) };
+  gm.placeableMeshPool = { clearAll: jest.fn(), restorePlacements: jest.fn(async () => {}) };
   gm.ensureInstancing = () => gm.placeableMeshPool;
   gm.threeSceneManager.restoreView = jest.fn();
   gm.stateCoordinator = { setViewMode: jest.fn() };
@@ -311,7 +367,7 @@ test('restoration uses the actual token lifecycle API and restores an empty save
   Object.defineProperty(gm, 'placedTokens', { get: () => gm.tokenManager.placedTokens });
   gm.resizeGrid = jest.fn();
   gm.notifyTerrainHeightsChanged = jest.fn();
-  gm.placeableMeshPool = { restorePlacements: jest.fn(async () => {}) };
+  gm.placeableMeshPool = { clearAll: jest.fn(), restorePlacements: jest.fn(async () => {}) };
   gm.ensureInstancing = () => gm.placeableMeshPool;
   gm.threeSceneManager.restoreView = jest.fn();
   gm.stateCoordinator = { setViewMode: jest.fn() };

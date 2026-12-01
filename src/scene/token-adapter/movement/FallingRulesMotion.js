@@ -45,13 +45,15 @@ function _resolveRuleLanding(state, finish) {
   const context = state.fallRules;
   const catchLanding = state.activeStep?.surfaceCatch;
   const landing = catchLanding || state.activeStep?.campaignLanding;
+  const hatchLanding = state.activeStep?.hatchLanding;
+  const stagedLanding = landing || hatchLanding;
   state.phase = 'fall-resolve';
   state.fallLandingPending = true;
-  if (!catchLanding && (context.damage > 0 || context.wasProne || landing))
+  if (!catchLanding && (context.damage > 0 || context.wasProne || stagedLanding))
     haltFallRoute.call(this, state);
-  if (!landing) this.recordStablePlacement(state.token);
+  if (!stagedLanding) this.recordStablePlacement(state.token);
   this.gameManager.characterServices.falling
-    .land(state.token, context, { placement: landing })
+    .land(state.token, context, { placement: stagedLanding })
     .then(
       async () => {
         if (catchLanding) {
@@ -71,6 +73,8 @@ function _resolveRuleLanding(state, finish) {
           return;
         }
         if (this._movementStates.get(state.token) !== state) return;
+        if (hatchLanding) this.recordStablePlacement(state.token);
+        if (!this._movementRoutes.has(state.token)) this.publishSharedMovementFinish(state.token);
         state.phase = 'fall';
         state.fallRules = null;
         state.fallLandingPending = false;
@@ -97,7 +101,10 @@ function haltFallRoute(state) {
       job.continuing = true;
     }
     this._finishPlannedMovement(state.token, false, {
-      recordPlacement: !state.activeStep?.campaignLanding && !state.activeStep?.surfaceCatch,
+      recordPlacement:
+        !state.activeStep?.campaignLanding &&
+        !state.activeStep?.surfaceCatch &&
+        !state.activeStep?.hatchLanding,
     });
   }
   this._clearPathState(state);

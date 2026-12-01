@@ -1,16 +1,39 @@
 import { validateScene, validateMapBoard, freezeSceneData } from './CampaignScene.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
+import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { planConnection, connectionEntryDistance } from './CampaignConnections.js';
 import {
   localWorldToCampaign,
   campaignToLocalWorld,
   campaignFeetBounds,
+  campaignToMapFeet,
+  mapFeetToCampaign,
 } from './CampaignCoordinates.js';
 import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
+import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
+import { interiorStairLayout } from './InteriorStairGeometry.js';
+import { interiorAreaFootprintPlanes } from './InteriorAreaShape.js';
+import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
+import {
+  createExteriorCavernAreaWalls,
+  EXTERIOR_CAVERN_WALL_PADDING_FEET,
+} from './InteriorDungeonWalls.js';
+import {
+  CAVERN_FLOOR_LEVEL,
+  SHAPED_CAVERN_EXTERIOR_VERSION,
+  SHAPED_CAVERN_NATURAL_WALL_VERSION,
+} from '../terrain/generation/CavernInteriors.js';
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
-import { doorLeafCells } from './CampaignDoors.js';
+import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
+import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
+import {
+  mappedWindowConnection,
+  mappedWindowView,
+  portalPassageEntries,
+} from './CampaignLogicalPassages.js';
 import {
   mapGeometryObstacles,
   mapSolidToCampaign,
@@ -26,6 +49,62 @@ const finitePoint = (value) =>
   typeof value === 'object' &&
   ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis]));
 
+function plannedHatchOccupied(world, hatch, creatures, opening) {
+  const upper = world.getMapSnapshot(hatch.mapId);
+  const lower = world.getMapSnapshot(hatch.lowerMapId);
+  for (const creature of creatures) {
+    const position = world.toCampaignPosition(creature.mapId, creature.pose.world);
+    let local;
+    if (world.sharesLocation(creature.mapId, upper.id)) {
+      local = campaignToMapFeet(upper, position);
+    } else if (!opening && world.sharesLocation(creature.mapId, lower.id)) {
+      const lowerPoint = campaignToMapFeet(lower, position);
+      local = {
+        x: hatch.upper.xFeet + lowerPoint.x - hatch.lower.xFeet,
+        y: position.y - upper.originFeet.y,
+        z: hatch.upper.zFeet + lowerPoint.z - hatch.lower.zFeet,
+      };
+    } else continue;
+    if (opening) {
+      if (
+        creature.pose.kind === 'ground' &&
+        Math.abs(local.y - hatch.bounds.max.y) <= 1e-5 &&
+        local.x > hatch.bounds.min.x + 1e-6 &&
+        local.x < hatch.bounds.max.x - 1e-6 &&
+        local.z > hatch.bounds.min.z + 1e-6 &&
+        local.z < hatch.bounds.max.z - 1e-6
+      )
+        return true;
+    } else if (
+      local.x + 0.5 > hatch.bounds.min.x + 1e-6 &&
+      local.x - 0.5 < hatch.bounds.max.x - 1e-6 &&
+      local.z + 0.5 > hatch.bounds.min.z + 1e-6 &&
+      local.z - 0.5 < hatch.bounds.max.z - 1e-6 &&
+      local.y < hatch.bounds.max.y - 1e-6 &&
+      local.y + 5 > hatch.bounds.min.y + 1e-6
+    )
+      return true;
+  }
+  return false;
+}
+
+export function focusCampaignSceneView(view, tokenId, mapId, position) {
+  const cameras = new Map((view.cameras || []).map(({ mapId: id, camera }) => [id, copy(camera)]));
+  cameras.set(view.mapId, copy(view.camera));
+  const previous = cameras.get(mapId);
+  const camera = copy(previous || view.camera);
+  camera.target = { ...position };
+  if (!previous) camera.zoom = 1;
+  cameras.set(mapId, camera);
+  return {
+    ...view,
+    mapId,
+    focusTokenId: tokenId,
+    camera,
+    cameras: [...cameras].map(([id, value]) => ({ mapId: id, camera: value })),
+  };
+}
+
 export default class CampaignWorld {
   static fromScene(scene, context) {
     return new CampaignWorld(scene, context);
@@ -35,6 +114,7 @@ export default class CampaignWorld {
     validateScene(scene, context);
     this._context = context;
     this._geometries = new Map();
+    this._exteriorCavernWalls = new Map();
     this._loadedGeometryRevisions = new WeakMap();
     this._mapSnapshots = new WeakMap();
     this._obstacleCache = new Map();
@@ -115,7 +195,7 @@ export default class CampaignWorld {
   }
 
   hasSameMapData(world) {
-    return ['maps', 'connections', 'locations'].every(
+    return ['maps', 'connections', 'logicalPassages', 'locations', 'interiorLayouts'].every(
       (key) => JSON.stringify(this._scene[key]) === JSON.stringify(world._scene[key])
     );
   }
@@ -212,6 +292,10 @@ export default class CampaignWorld {
     const sameMaps = JSON.stringify(this._scene.maps) === JSON.stringify(next.maps);
     const sameConnections =
       JSON.stringify(this._scene.connections) === JSON.stringify(next.connections);
+    const sameLogicalPassages =
+      JSON.stringify(this._scene.logicalPassages) === JSON.stringify(next.logicalPassages);
+    const sameInteriorLayouts =
+      JSON.stringify(this._scene.interiorLayouts) === JSON.stringify(next.interiorLayouts);
     const oldMaps = new Map(this._scene.maps.map((map) => [map.id, map]));
     const kept = new Map();
     for (const map of next.maps) {
@@ -224,15 +308,85 @@ export default class CampaignWorld {
     this._scene = next;
     this._mapsById = new Map(next.maps.map((map) => [map.id, map]));
     this._geometries = kept;
-    if (!sameMaps || !sameConnections) {
+    if (!sameMaps || !sameConnections || !sameLogicalPassages || !sameInteriorLayouts) {
       this._mapRevision++;
       this._locationObstacles.clear();
+      this._exteriorCavernWalls.clear();
     }
     this._obstacleCache.clear();
   }
 
   get mapRevision() {
     return this._mapRevision;
+  }
+
+  getExteriorInteriorWalls(mapId) {
+    const map = this._map(mapId);
+    if (map.grid.exteriorWalls !== true) return this.getExteriorCavernWalls(mapId);
+    if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
+    const openings = this.getLogicalPassages(mapId).flatMap((passage) =>
+      (passage.ends || [])
+        .filter((end) => end.mapId === mapId && end.side)
+        .map((end) =>
+          passage.version === 6 && passage.kind === 'window'
+            ? {
+                ...end,
+                window: mappedWindowView(this, passage, mapId),
+              }
+            : end
+        )
+    );
+    const layout = this._scene.interiorLayouts?.find((entry) =>
+      entry.areas.some((area) => area.mapId === mapId)
+    );
+    const walls = createInteriorExteriorWalls(map, openings, {
+      assetPack: layout?.scenery?.constructedAssetPack,
+    });
+    this._exteriorCavernWalls.set(mapId, walls);
+    return walls;
+  }
+
+  getExteriorCavernWalls(mapId) {
+    const map = this._map(mapId);
+    if (
+      !(map.terrain.cavern?.version >= SHAPED_CAVERN_EXTERIOR_VERSION) ||
+      map.terrain.cavern.version > SHAPED_CAVERN_NATURAL_WALL_VERSION
+    )
+      return null;
+    if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
+    const layout = this._scene.interiorLayouts?.find((entry) =>
+      entry.areas.some((area) => area.mapId === mapId)
+    );
+    const areaId = layout?.areas.find((entry) => entry.mapId === mapId)?.areaId;
+    const area = layout?.plan.areas.find((entry) => entry.id === areaId);
+    if (!area?.shape) return null;
+    const paddingFeet = EXTERIOR_CAVERN_WALL_PADDING_FEET;
+    const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+    const floorFeet = CAVERN_FLOOR_LEVEL * feetPerLevel;
+    const geometry = new TerrainGeometry({
+      widthFeet: area.widthFeet + paddingFeet * 2,
+      depthFeet: area.depthFeet + paddingFeet * 2,
+      getTerrainHeightFeet: () => floorFeet - 100,
+    });
+    geometry.load(
+      createExteriorCavernAreaWalls(layout.plan, areaId, {
+        biomeKey: map.terrain.biome,
+        seed: map.terrain.seed,
+        floorFeet,
+        feetPerLevel,
+        recipeVersion: map.terrain.cavern.version,
+      })
+    );
+    const value = {
+      geometry,
+      paddingFeet,
+      areaId,
+      shape: copy(area.shape),
+      version: map.terrain.cavern.version,
+      footprintPlanes: interiorAreaFootprintPlanes(area),
+    };
+    this._exteriorCavernWalls.set(mapId, value);
+    return value;
   }
   get hasFloorMaps() {
     return this._scene.maps.some((map) => map.base === 'floor');
@@ -260,6 +414,134 @@ export default class CampaignWorld {
     this._commit(next);
   }
 
+  addLogicalPassage(passage) {
+    const next = this.save();
+    next.logicalPassages = [...(next.logicalPassages || []), copy(passage)];
+    this._commit(next);
+  }
+
+  getLogicalPassages(mapId = null) {
+    if (mapId !== null) this._map(mapId);
+    const passages = copy(this._scene.logicalPassages || []);
+    if (mapId === null) return passages;
+    return passages.flatMap((passage) =>
+      passage.kind === 'portal'
+        ? portalPassageEntries(passage).filter((entry) => entry.ends[0].mapId === mapId)
+        : passage.ends.some((end) => end.mapId === mapId)
+          ? [passage]
+          : []
+    );
+  }
+
+  getInteriorLayouts() {
+    return copy(this._scene.interiorLayouts || []);
+  }
+
+  getPlannedShaftOpening(passageId, mapId, { geometry = null } = {}) {
+    this._map(mapId);
+    for (const layout of this._scene.interiorLayouts || []) {
+      if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+      const mapping = layout.connections.find((entry) => entry.passageId === passageId);
+      const area = layout.areas.find((entry) => entry.mapId === mapId);
+      if (!mapping || !area) continue;
+      const connection = layout.plan.connections.find((entry) => entry.id === mapping.connectionId);
+      if (!connection?.ends.some((end) => end.areaId === area.areaId)) return null;
+      const shaft =
+        ['ladder', 'rope'].includes(connection.kind) ||
+        (layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door');
+      const stairs =
+        layout.connectorFixtureVersion >= 4 &&
+        ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind);
+      if (!shaft && !stairs) return null;
+      const opening = (geometry ?? this._geometry(mapId)).getVolume(
+        `${area.areaId}:${shaft ? 'shaft' : 'stairs'}:opening:${connection.id}`
+      );
+      return opening?.throughTerrain ? copy(opening) : null;
+    }
+    return null;
+  }
+
+  getPlannedStairNavigationPoints(mapId) {
+    const map = this._map(mapId);
+    const points = [];
+    for (const layout of this._scene.interiorLayouts || []) {
+      if (layout.connectorFixtureVersion !== 4) continue;
+      const areaId = layout.areas.find((entry) => entry.mapId === mapId)?.areaId;
+      if (!areaId) continue;
+      for (const connection of layout.plan.connections) {
+        if (
+          !['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind) ||
+          !connection.ends.some((end) => end.areaId === areaId)
+        )
+          continue;
+        const stairs = interiorStairLayout(layout.plan, connection);
+        if (stairs.lowerAreaId !== areaId) continue;
+        const floor =
+          (map.terrain.heights[stairs.lower.zFeet / 5][stairs.lower.xFeet / 5] *
+            map.terrain.worldElevationUnit *
+            5) /
+          map.grid.tileWorldSize;
+        points.push(
+          ...stairs.lowerPath.slice(0, -1).map((point) => ({ ...point, y: point.y + floor }))
+        );
+      }
+    }
+    return points;
+  }
+
+  getPlannedStairLayout(passageId) {
+    for (const layout of this._scene.interiorLayouts || []) {
+      if (layout.connectorFixtureVersion !== 4) continue;
+      const mapping = layout.connections.find((entry) => entry.passageId === passageId);
+      if (!mapping) continue;
+      const connection = layout.plan.connections.find((entry) => entry.id === mapping.connectionId);
+      if (!['stairs', 'spiral-stairs', 'ramp'].includes(connection?.kind)) return null;
+      const flight = interiorStairLayout(layout.plan, connection);
+      return {
+        ...flight,
+        connectionId: connection.id,
+        lowerMapId: layout.areas.find(({ areaId }) => areaId === flight.lowerAreaId).mapId,
+        upperMapId: layout.areas.find(({ areaId }) => areaId === flight.upperAreaId).mapId,
+      };
+    }
+    return null;
+  }
+
+  getInteriorHatches({ mapId = null, geometry = null } = {}) {
+    if (mapId !== null) this._map(mapId);
+    if (geometry && mapId === null) throw new Error('Live hatch geometry requires its owning map');
+    if (this._hatchIndexScene !== this._scene) {
+      this._hatchIndexScene = this._scene;
+      this._hasPhysicalHatches = (this._scene.interiorLayouts || []).some(
+        (layout) =>
+          layout.connectorFixtureVersion >= 3 &&
+          layout.plan.connections.some((connection) => connection.kind === 'trap-door')
+      );
+    }
+    if (!this._hasPhysicalHatches) return [];
+    const mapIds =
+      mapId === null
+        ? null
+        : new Set(
+            this._scene.maps
+              .filter((map) => this.sharesLocation(map.id, mapId))
+              .map((map) => map.id)
+          );
+    return copy(
+      plannedInteriorHatches(
+        this._scene,
+        (id) => (id === mapId && geometry ? geometry : this._geometry(id)),
+        { mapIds }
+      )
+    );
+  }
+
+  planLogicalPassage(id, mapId, localWorld, options = {}) {
+    const passage = this.getLogicalPassages(mapId).find((entry) => entry.id === id);
+    if (!passage) throw new Error('The cavern passage no longer exists on this map');
+    return planLogicalPassage(this, passage, mapId, localWorld, options);
+  }
+
   setDoorState(id, change) {
     if (
       !change ||
@@ -271,26 +553,60 @@ export default class CampaignWorld {
     )
       throw new Error('A door change requires an open or locked boolean state');
     const next = this.save();
-    const connection = next.connections?.find((entry) => entry.id === id);
-    if (!connection || connection.kind !== 'door')
+    const connection =
+      next.connections?.find((entry) => entry.id === id) ||
+      next.logicalPassages?.find((entry) => entry.id === id);
+    if (!connection || !['door', 'trap-door'].includes(connection.kind))
       throw new Error('The campaign door no longer exists');
     const open = change.open ?? connection.open === true;
     const locked = change.locked ?? connection.locked === true;
     if (open && locked) throw new Error('Unlock the locked door before opening it');
+    const physicalHatch =
+      connection.kind === 'trap-door'
+        ? this.getInteriorHatches().find((hatch) => hatch.id === id)
+        : null;
+    if (
+      connection.kind === 'trap-door' &&
+      !physicalHatch &&
+      (this._scene.interiorLayouts || []).some(
+        (layout) =>
+          layout.connectorFixtureVersion >= 3 &&
+          layout.connections.some(({ passageId }) => passageId === id)
+      )
+    )
+      throw new Error('The physical hatch no longer has a valid floor opening');
+    if (
+      physicalHatch &&
+      open &&
+      connection.open !== true &&
+      plannedHatchOccupied(this, physicalHatch, this._scene.creatures, true)
+    )
+      throw new Error('Move the creature off the hatch before opening it');
     if (!open && connection.open === true) {
-      const panels = doorLeafCells(this, connection, { open: false }).map((cell) =>
-        this._campaignSolid(this._map(connection.feature.mapId), cell)
-      );
-      for (const creature of this._scene.creatures) {
-        if (!this.sharesLocation(creature.mapId, connection.feature.mapId)) continue;
-        const position = this.getCampaignPosition(creature.id);
-        const body = {
-          min: { x: position.x - 0.5, y: position.y + 1e-5, z: position.z - 0.5 },
-          max: { x: position.x + 0.5, y: position.y + 5 - 1e-5, z: position.z + 0.5 },
-        };
-        if (panels.some((panel) => boundsIntersectSolid(body, panel)))
-          throw new Error('A creature is in the doorway; move it before closing the door');
-      }
+      if (connection.feature) {
+        const panels = doorLeafCells(this, connection, { open: false }).map((cell) =>
+          this._campaignSolid(this._map(connection.feature.mapId), cell)
+        );
+        for (const creature of this._scene.creatures) {
+          if (!this.sharesLocation(creature.mapId, connection.feature.mapId)) continue;
+          const position = this.getCampaignPosition(creature.id);
+          const body = {
+            min: { x: position.x - 0.5, y: position.y + 1e-5, z: position.z - 0.5 },
+            max: { x: position.x + 0.5, y: position.y + 5 - 1e-5, z: position.z + 0.5 },
+          };
+          if (panels.some((panel) => boundsIntersectSolid(body, panel)))
+            throw new Error('A creature is in the doorway; move it before closing the door');
+        }
+      } else if (
+        physicalHatch
+          ? plannedHatchOccupied(this, physicalHatch, this._scene.creatures, false)
+          : logicalDoorwayOccupied(this, connection, this._scene.creatures)
+      )
+        throw new Error(
+          physicalHatch
+            ? 'A creature is in the hatch; move it before closing the trap door'
+            : 'A creature is in the doorway; move it before closing the door'
+        );
     }
     connection.open = open;
     connection.locked = locked;
@@ -300,7 +616,10 @@ export default class CampaignWorld {
 
   getConnections(mapId = null, localWorld = null) {
     if (mapId !== null) this._map(mapId);
-    return copy(this._scene.connections || []).filter(
+    const mappedWindows = (this._scene.logicalPassages || [])
+      .filter((passage) => passage.version === 6 && passage.kind === 'window')
+      .map(mappedWindowConnection);
+    return copy([...(this._scene.connections || []), ...mappedWindows]).filter(
       (connection) =>
         (mapId === null || connection.ends.some((end) => end.mapId === mapId)) &&
         (localWorld === null ||
@@ -309,6 +628,12 @@ export default class CampaignWorld {
   }
 
   planConnection(id, mapId, localWorld, options = {}) {
+    if (
+      this._scene.logicalPassages?.some(
+        (passage) => passage.id === id && passage.version === 6 && passage.kind === 'window'
+      )
+    )
+      return this.planLogicalPassage(id, mapId, localWorld, options);
     const connection = this.getConnections().find((entry) => entry.id === id);
     if (!connection) throw new Error('The map connection no longer exists');
     return planConnection(this, connection, mapId, localWorld, options);
@@ -415,7 +740,8 @@ export default class CampaignWorld {
       if (!this.sharesLocation(map.id, mapId ?? excludeMapId ?? this._scene.view.mapId)) continue;
       if (map.id === excludeMapId) continue;
       const geometry = activeGeometry && map.id === mapId ? activeGeometry : this._geometry(map.id);
-      obstacles.push(...mapGeometryObstacles(map, geometry, this._obstacleCache));
+      const exterior = this.getExteriorInteriorWalls(map.id);
+      obstacles.push(...mapGeometryObstacles(map, geometry, this._obstacleCache, exterior));
       const cover =
         map.id === mapId && coverBounds !== null ? coverBounds : map.terrain.coverBounds || [];
       for (const bounds of cover) obstacles.push(this.toCampaignBounds(map.id, bounds));
@@ -433,6 +759,17 @@ export default class CampaignWorld {
       for (const cell of doorLeafCells(this, connection, { mapId, geometry: activeGeometry }))
         obstacles.push(this._campaignSolid(owner, cell));
     }
+    const referenceMapId = mapId ?? excludeMapId ?? this._scene.view.mapId;
+    for (const hatch of this.getInteriorHatches({
+      mapId: referenceMapId,
+      geometry: mapId === referenceMapId ? activeGeometry : null,
+    })) {
+      if (hatch.open || !this.sharesLocation(hatch.mapId, referenceMapId)) continue;
+      obstacles.push({
+        ...campaignFeetBounds(this._map(hatch.mapId), hatch.bounds),
+        layerId: 'ground',
+      });
+    }
     if (reusable) {
       this._locationObstacles.set(locationId, {
         obstacles: freezeSceneData(obstacles),
@@ -448,9 +785,23 @@ export default class CampaignWorld {
     return obstacles;
   }
 
-  findLocalSupport(mapId, world, { surfaceId = null, clearanceFeet = 0 } = {}) {
+  findLocalSupport(
+    mapId,
+    world,
+    { surfaceId = null, clearanceFeet = 0, geometry: activeGeometry = null } = {}
+  ) {
     const map = this._map(mapId);
-    return localMapSupport(map, this._geometry(mapId), world, { surfaceId, clearanceFeet });
+    const geometry = activeGeometry ?? this._geometry(mapId);
+    let best = localMapSupport(map, geometry, world, { surfaceId, clearanceFeet });
+    for (const hatch of this.getInteriorHatches({ mapId, geometry })) {
+      if (hatch.mapId !== mapId) continue;
+      const support = plannedHatchSupport(hatch, map, geometry, world, {
+        surfaceId,
+        clearanceFeet,
+      });
+      if (support && (!best || support.heightFeet > best.heightFeet + 1e-6)) best = support;
+    }
+    return best;
   }
 
   findSupportBelow(point, { mapId = null, geometry: activeGeometry = null } = {}) {
@@ -458,38 +809,216 @@ export default class CampaignWorld {
     if (mapId !== null) this._map(mapId);
     if (activeGeometry && mapId === null)
       throw new Error('Live support geometry requires its owning map');
-    return supportBelowMaps(
-      this._scene.maps.filter((map) =>
-        this.sharesLocation(map.id, mapId ?? this._scene.view.mapId)
-      ),
+    return this._findSupportBelow(
+      point,
+      mapId ?? this._scene.view.mapId,
+      activeGeometry,
+      new Set()
+    );
+  }
+
+  _findSupportBelow(point, mapId, activeGeometry, visited) {
+    if (visited.has(mapId)) return null;
+    const seen = new Set([...visited, mapId]);
+    let best = supportBelowMaps(
+      this._scene.maps.filter((map) => this.sharesLocation(map.id, mapId)),
       (id) => this._geometry(id),
       point,
       { mapId, geometry: activeGeometry }
     );
+    const hatches = this.getInteriorHatches({ mapId, geometry: activeGeometry });
+    for (const hatch of hatches) {
+      if (!this.sharesLocation(hatch.mapId, mapId)) continue;
+      const map = this._map(hatch.mapId);
+      const geometry =
+        hatch.mapId === mapId && activeGeometry ? activeGeometry : this._geometry(map.id);
+      const local = campaignToLocalWorld(map, point);
+      const support = plannedHatchSupport(hatch, map, geometry, local);
+      if (!support) continue;
+      const positionFeet = localWorldToCampaign(map, { ...local, y: support.heightWorld });
+      if (best && positionFeet.y <= best.positionFeet.y + 1e-6) continue;
+      best = {
+        mapId: map.id,
+        world: { ...local, y: support.heightWorld },
+        positionFeet,
+        surfaceId: support.id,
+        layerId: support.layerId,
+      };
+    }
+    const source = this._map(mapId);
+    if (source.grid.plannedInterior !== true || source.terrain.geometry?.version !== 4) return best;
+    const sourceGeometry = activeGeometry ?? this._geometry(mapId);
+    const local = campaignToMapFeet(source, point);
+    const radius = 0.5;
+    for (const layout of this._scene.interiorLayouts || []) {
+      if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+      const sourceArea = layout.areas.find((entry) => entry.mapId === mapId)?.areaId;
+      if (!sourceArea) continue;
+      for (const connection of layout.plan.connections) {
+        const flight =
+          layout.connectorFixtureVersion >= 4 &&
+          ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind)
+            ? interiorStairLayout(layout.plan, connection)
+            : null;
+        if (
+          !['ladder', 'rope'].includes(connection.kind) &&
+          !flight &&
+          !(
+            layout.connectorFixtureVersion >= 3 &&
+            connection.kind === 'trap-door' &&
+            hatches.some(
+              (hatch) =>
+                hatch.id ===
+                  layout.connections.find(({ connectionId }) => connectionId === connection.id)
+                    ?.passageId &&
+                (hatch.open ||
+                  point.y + 5 <= this._map(hatch.mapId).originFeet.y + hatch.bounds.min.y + 1e-6)
+            )
+          )
+        )
+          continue;
+        const first = connection.ends.find((end) => end.areaId === sourceArea);
+        const second = connection.ends.find((end) => end.areaId !== sourceArea);
+        if (!first || !second) continue;
+        const hole = sourceGeometry.getVolume(
+          `${sourceArea}:${flight ? 'stairs' : 'shaft'}:opening:${connection.id}`
+        );
+        if (
+          !hole?.throughTerrain ||
+          local.x < hole.bounds.min.x + radius + 1e-6 ||
+          local.x > hole.bounds.max.x - radius - 1e-6 ||
+          local.z < hole.bounds.min.z + radius + 1e-6 ||
+          local.z > hole.bounds.max.z - radius - 1e-6
+        )
+          continue;
+        const targetId = layout.areas.find((entry) => entry.areaId === second.areaId)?.mapId;
+        if (!targetId || seen.has(targetId)) continue;
+        const target = this._map(targetId);
+        const sourceFloor = logicalPassageElevationFeet(source, first);
+        const targetFloor = logicalPassageElevationFeet(target, second);
+        if (targetFloor >= sourceFloor - 1e-6) continue;
+        const lowerExit = flight?.lowerPath.at(-1);
+        const upperExit = flight?.upperPath.at(-1);
+        const targetPoint = mapFeetToCampaign(target, {
+          x: flight ? local.x + lowerExit.x - upperExit.x : second.xFeet + local.x - first.xFeet,
+          y: point.y - target.originFeet.y,
+          z: flight ? local.z + lowerExit.z - upperExit.z : second.zFeet + local.z - first.zFeet,
+        });
+        const support = this._findSupportBelow(targetPoint, targetId, null, seen);
+        if (!support || support.positionFeet.y > point.y + 1e-6) continue;
+        if (best && support.positionFeet.y <= best.positionFeet.y + 1e-6) continue;
+        const targetLocal = campaignToMapFeet(target, targetPoint);
+        const bottom = support.positionFeet.y;
+        const rampSupport =
+          flight &&
+          connection.kind === 'ramp' &&
+          support.mapId === targetId &&
+          support.surfaceId === `${second.areaId}:stairs:${connection.id}:ramp`;
+        const clearColumn = (geometry, x, z, originY, onRamp = false) => {
+          const bounds = {
+            min: { x: x - radius, y: bottom - originY + 1e-6, z: z - radius },
+            max: { x: x + radius, y: point.y - originY + 5, z: z + radius },
+          };
+          return onRamp
+            ? geometry.isGroundSpaceClear(bounds, bottom - originY + MAX_STEP_HEIGHT_FEET)
+            : geometry.isSpaceClear(bounds);
+        };
+        const clearSharedColumn = (id, position, geometry = null, onRamp = false) => {
+          const body = {
+            min: { x: position.x - radius, y: bottom + 1e-6, z: position.z - radius },
+            max: { x: position.x + radius, y: point.y + 5, z: position.z + radius },
+          };
+          for (const map of this._scene.maps) {
+            if (!this.sharesLocation(map.id, id)) continue;
+            const localPosition = campaignToMapFeet(map, position);
+            const minX = Math.floor((localPosition.x - radius) / 5);
+            const maxX = Math.floor((localPosition.x + radius - 1e-6) / 5);
+            const minZ = Math.floor((localPosition.z - radius) / 5);
+            const maxZ = Math.floor((localPosition.z + radius - 1e-6) / 5);
+            if (
+              map.terrain.placeables.some(
+                (entry) =>
+                  blocksCreatureMovement(entry) &&
+                  entry.gridX >= minX &&
+                  entry.gridX <= maxX &&
+                  entry.gridY >= minZ &&
+                  entry.gridY <= maxZ
+              )
+            )
+              return false;
+          }
+          const obstacles = this.getObstacles({
+            mapId: id,
+            geometry,
+            ...(onRamp ? { excludeMapId: id } : {}),
+          });
+          if (onRamp)
+            for (const bounds of this._map(id).terrain.coverBounds || [])
+              obstacles.push(this.toCampaignBounds(id, bounds));
+          return !obstacles.some((solid) => boundsIntersectSolid(body, solid, 1e-6));
+        };
+        if (
+          !clearColumn(sourceGeometry, local.x, local.z, source.originFeet.y) ||
+          !clearColumn(
+            this._geometry(targetId),
+            targetLocal.x,
+            targetLocal.z,
+            target.originFeet.y,
+            rampSupport
+          ) ||
+          !clearSharedColumn(mapId, point, activeGeometry) ||
+          !clearSharedColumn(targetId, targetPoint, null, rampSupport)
+        )
+          continue;
+        const column = (id, position) => ({
+          mapId: id,
+          x: position.x,
+          z: position.z,
+          bottomFeet: support.positionFeet.y,
+          topFeet: point.y,
+        });
+        best = {
+          ...support,
+          sourcePositionFeet: { x: point.x, y: support.positionFeet.y, z: point.z },
+          shaftColumns: [
+            column(mapId, point),
+            ...(support.shaftColumns || [column(targetId, targetPoint)]),
+          ],
+        };
+      }
+    }
+    return best;
   }
 
   isOpeningHoldValid(
     mapId,
     localWorld,
     openingId,
-    { mapId: activeMapId = null, geometry = null } = {}
+    { mapId: activeMapId = null, geometry = null, creatureSize = 'medium' } = {}
   ) {
-    const connection = (this._scene.connections || []).find((entry) => entry.id === openingId);
+    const connections = this.getConnections();
+    const connection = connections.find((entry) => entry.id === openingId);
     if (connection && !this.sharesLocation(mapId, connection.feature.mapId)) return false;
     return isOpeningHoldValid(
       this._scene.maps,
-      this._scene.connections || [],
-      { mapId, pose: { kind: 'ledge', world: localWorld, openingId } },
+      connections,
+      { mapId, creatureSize, pose: { kind: 'ledge', world: localWorld, openingId } },
       (id) => (id === activeMapId && geometry ? geometry : this._geometry(id))
     );
   }
 
-  isSurfaceGripValid(mapId, localWorld, grip, { mapId: activeMapId = null, geometry = null } = {}) {
+  isSurfaceGripValid(
+    mapId,
+    localWorld,
+    grip,
+    { mapId: activeMapId = null, geometry = null, creatureSize = 'medium' } = {}
+  ) {
     if (!grip || !this.sharesLocation(mapId, grip.mapId)) return false;
     return isSurfaceGripValid(
-      this._scene.maps,
+      this._scene.maps.filter((map) => this.sharesLocation(map.id, mapId)),
       {
         mapId,
+        creatureSize,
         pose: { kind: 'grip', world: localWorld, grip },
       },
       (id) => (id === activeMapId && geometry ? geometry : this._geometry(id))

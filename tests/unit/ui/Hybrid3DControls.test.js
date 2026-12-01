@@ -26,3 +26,87 @@ test('shows the current GPU when settings attach after initialization without du
     else window.gameManager = previousManager;
   }
 });
+
+test('player camera instructions describe character-follow rather than map panning', () => {
+  const previousManager = window.gameManager;
+  const panel = document.createElement('div');
+  panel.id = 'settings-panel';
+  document.body.appendChild(panel);
+  window.gameManager = {
+    is3DModeActive: () => false,
+    playerInput: {},
+    getViewMode: () => 'isometric',
+    threeSceneManager: {},
+  };
+  try {
+    attach3DControls();
+    const instructions = panel.querySelector('[data-camera-instructions]').textContent;
+    expect(instructions).toContain('locked to the active character');
+    expect(instructions).toContain('zoom out');
+    expect(instructions).not.toContain('left-drag');
+  } finally {
+    panel.remove();
+    if (previousManager === undefined) delete window.gameManager;
+    else window.gameManager = previousManager;
+  }
+});
+
+test('camera settings follow late and replaced managers with one view intent and synchronized accessibility', () => {
+  const previousManager = window.gameManager;
+  const panel = document.createElement('div');
+  panel.id = 'settings-panel';
+  document.body.appendChild(panel);
+  delete window.gameManager;
+  let mode = 'isometric';
+  const changeMode = (next) => {
+    const previous = mode;
+    mode = next;
+    window.dispatchEvent(new CustomEvent('viewmode:changed', { detail: { mode, previous } }));
+  };
+  const setViewMode = jest.fn(changeMode);
+  const scene = { setTopDownView: jest.fn() };
+  const manager = {
+    is3DModeActive: () => true,
+    getViewMode: () => mode,
+    stateCoordinator: { setViewMode },
+    threeSceneManager: scene,
+  };
+  try {
+    attach3DControls();
+    attach3DControls();
+    window.gameManager = manager;
+    const toggle = panel.querySelector('#topdown-view-toggle');
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    expect(setViewMode).toHaveBeenCalledTimes(1);
+    expect(setViewMode).toHaveBeenCalledWith('topdown');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(toggle.getAttribute('aria-label')).toBe('Disable top-down view');
+    expect(scene.setTopDownView).toHaveBeenCalledWith(true);
+
+    changeMode('isometric');
+    expect(toggle.checked).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(toggle.getAttribute('aria-label')).toBe('Enable top-down view');
+    const replacement = jest.fn(changeMode);
+    window.gameManager = { ...manager, stateCoordinator: { setViewMode: replacement } };
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event('change'));
+    expect(replacement).toHaveBeenCalledTimes(1);
+    expect(setViewMode).toHaveBeenCalledTimes(1);
+    scene.setTopDownView.mockClear();
+    mode = 'isometric';
+    window.dispatchEvent(
+      new CustomEvent('viewmode:changed', {
+        detail: { mode, previous: 'topdown', error: true },
+      })
+    );
+    expect(toggle.checked).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(scene.setTopDownView).not.toHaveBeenCalled();
+  } finally {
+    panel.remove();
+    if (previousManager === undefined) delete window.gameManager;
+    else window.gameManager = previousManager;
+  }
+});

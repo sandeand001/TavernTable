@@ -1,12 +1,17 @@
 import PublicPlayerRuntime from '../../../src/ui/sessions/PublicPlayerRuntime.js';
+import { webcrypto } from 'node:crypto';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { createCampaignBoard } from '../../helpers/campaignBoard.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import * as three from 'three';
 import { TerrainRebuilder } from '../../../src/scene/terrain/TerrainRebuilder.js';
 import { TerrainMeshBuilder } from '../../../src/scene/terrain/TerrainMeshBuilder.js';
+import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { PlaceableMeshPool } from '../../../src/scene/terrain/PlaceableMeshPool.js';
+import TerrainSightMask from '../../../src/scene/terrain/TerrainSightMask.js';
+import { buildSceneryVisibilityMask } from '../../../src/scene/terrain/SceneryVisibilityMask.js';
 import { getBiomeColorWithHydrology } from '../../../src/config/biome/BiomePalettes.js';
+import { PLAYER_DICE_DEFAULT_COLOR } from '../../../src/config/PlayerDiceCatalog.js';
 import PlayerInputController from '../../../src/ui/sessions/PlayerInputController.js';
 import PlayerCommandAdapter from '../../../src/ui/sessions/PlayerCommandAdapter.js';
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
@@ -110,6 +115,592 @@ function fixture() {
   };
   return { library, ownedId, gameManager, runtime, state };
 }
+
+test('visible weapon appearances update and clear without exposing a foreign sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const refresh = jest
+    .spyOn(gameManager.token3DAdapter, 'refreshTokenWeapon')
+    .mockResolvedValue(true);
+  try {
+    state.publicScene.actors[1].weaponVisual = 'axe';
+    await runtime.update(state);
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    expect(foreign.publicWeaponVisual).toBe('axe');
+    expect(foreign.characterSheetId).toBeFalsy();
+    expect(refresh).toHaveBeenCalledWith(foreign);
+    delete state.publicScene.actors[1].weaponVisual;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(foreign.publicWeaponVisual).toBeNull();
+    state.publicScene.actors[1].weaponVisual = 'assets/private.glb';
+    state.sceneRevision++;
+    await expect(runtime.update(state)).rejects.toThrow();
+    expect(foreign.publicWeaponVisual).toBeNull();
+  } finally {
+    refresh.mockRestore();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('visible creature sizes are applied without exposing a foreign character sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  try {
+    state.publicScene.actors[0].creatureSize = 'small';
+    state.publicScene.actors[1].creatureSize = 'large';
+    await runtime.update(state);
+    const own = gameManager.placedTokens.find(({ id }) => id === 'canonical-scout');
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    expect(own.creatureSize).toBe('small');
+    expect(foreign.creatureSize).toBe('large');
+    expect(foreign.characterSheetId).toBeFalsy();
+    state.publicScene.actors[0].creatureSize = 'large';
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(own.creatureSize).toBe('large');
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('public size updates resize a visible foreign creature and restore its model without exposing its sheet', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  try {
+    state.publicScene.actors[1].sizeMultiplier = 2;
+    await runtime.update(state);
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    const mesh = foreign.__threeMesh;
+    expect(mesh.scale.toArray()).toEqual([2, 2, 2]);
+    expect(foreign.characterSheetId).toBeFalsy();
+    delete state.publicScene.actors[1].sizeMultiplier;
+    state.sceneRevision++;
+    await runtime.update(state);
+    gameManager.token3DAdapter.syncAll();
+    expect(foreign.__threeMesh).toBe(mesh);
+    expect(mesh.scale.toArray()).toEqual([1, 1, 1]);
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('authorized connected-room models update and disappear without becoming local actors', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  gameManager.threeSceneManager.setPlayerSightBounds = jest.fn();
+  const geometry = new TerrainGeometry({
+    widthFeet: 25,
+    depthFeet: 25,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'local-wall',
+    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 1, y: 5, z: 1 } },
+  });
+  state.publicScene.assets.maps[0].terrain.geometry = geometry.save();
+  const connected = {
+    id: 'connected-guard',
+    name: 'Doorway guard',
+    type: 'knight',
+    allegiance: 'hostile',
+    world: { x: 6.5, y: 0, z: 1.5 },
+    facingAngle: 0.3,
+    poseKind: 'ground',
+    prone: false,
+    sizeMultiplier: 1,
+  };
+  state.publicScene.glimpses = [
+    {
+      positions: '',
+      colors: '',
+      normals: '',
+      constructionMaterials: '',
+      actors: [connected],
+    },
+  ];
+  const adapter = gameManager.token3DAdapter;
+  const addToken = adapter.onTokenAdded.bind(adapter);
+  const hold = jest.spyOn(adapter, 'syncSurfaceGripVisual').mockReturnValue(true);
+  jest.spyOn(adapter, 'onTokenAdded').mockImplementation(async (token, ...args) => {
+    const mesh = await addToken(token, ...args);
+    if (token.id === connected.id) adapter.updateTokenOrientation(token);
+    return mesh;
+  });
+  try {
+    await runtime.update(state);
+    const root = gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalActors');
+    const mesh = root.getObjectByName('Token3D:connected-guard');
+    expect(mesh).toBeDefined();
+    expect(mesh.userData.logicalTargetId).toBe('connected-guard');
+    expect(mesh.position.x).toBeCloseTo(6.5);
+    expect(gameManager.threeSceneManager.setPlayerSightBounds).toHaveBeenLastCalledWith({
+      min: { x: 4.5, y: -2, z: -0.5 },
+      max: { x: 8.5, y: 2, z: 3.5 },
+    });
+    expect(gameManager.placedTokens.some(({ id }) => id === connected.id)).toBe(false);
+    connected.world.x = 7.5;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(root.getObjectByName('Token3D:connected-guard')).toBe(mesh);
+    expect(mesh.position.x).toBeCloseTo(7.5);
+    connected.sizeMultiplier = 2;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(root.getObjectByName('Token3D:connected-guard').scale.toArray()).toEqual([2, 2, 2]);
+    connected.sizeMultiplier = 0.5;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(root.getObjectByName('Token3D:connected-guard').scale.toArray()).toEqual([
+      0.5, 0.5, 0.5,
+    ]);
+    connected.poseKind = 'grip';
+    connected.hold = { clip: 'climbWall', time: 0.25 };
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(hold).toHaveBeenCalledWith(
+      expect.objectContaining({ id: connected.id, presentationOnly: true }),
+      'climbWall',
+      0.25
+    );
+    connected.poseKind = 'ground';
+    delete connected.hold;
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect([...runtime.logicalActors.values()][0].token.surfaceHold).toBeUndefined();
+    state.publicScene.glimpses = [];
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(
+      gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalActors')
+    ).toBeUndefined();
+    expect(runtime.logicalActors.size).toBe(0);
+    expect(gameManager.threeSceneManager.setPlayerSightBounds).toHaveBeenLastCalledWith(null);
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test.each(['success', 'failure'])(
+  'a late connected-room model %s cannot reappear after its view is revoked',
+  async (outcome) => {
+    const { gameManager, runtime, state, library, ownedId } = fixture();
+    state.publicScene.glimpses = [
+      {
+        positions: '',
+        colors: '',
+        normals: '',
+        constructionMaterials: '',
+        actors: [
+          {
+            id: 'late-guard',
+            name: 'Late guard',
+            type: 'knight',
+            allegiance: 'hostile',
+            world: { x: 6.5, y: 0, z: 1.5 },
+            facingAngle: 0,
+            poseKind: 'ground',
+            prone: false,
+            sizeMultiplier: 1,
+          },
+        ],
+      },
+    ];
+    let release;
+    let markStarted;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    const adapter = gameManager.token3DAdapter;
+    const original = adapter.onTokenAdded.bind(adapter);
+    jest.spyOn(adapter, 'onTokenAdded').mockImplementation(async (token, ...args) => {
+      if (token.id === 'late-guard') {
+        markStarted();
+        await gate;
+        if (outcome === 'failure') throw new Error('The old model access was revoked');
+      }
+      return original(token, ...args);
+    });
+    try {
+      const old = runtime.update(state);
+      await started;
+      const next = JSON.parse(JSON.stringify(state));
+      next.sceneRevision++;
+      next.publicScene.glimpses = [];
+      const current = runtime.update(next);
+      expect(gameManager.threeSceneManager.scene.visible).toBe(false);
+      release();
+      expect((await old).applied).toBe(false);
+      expect((await current).applied).toBe(true);
+      expect(
+        gameManager.threeSceneManager.scene.getObjectByName('Token3D:late-guard')
+      ).toBeUndefined();
+      expect(runtime.logicalActors.size).toBe(0);
+    } finally {
+      release();
+      await runtime.destroy();
+      library.delete(ownedId);
+    }
+  }
+);
+
+test('authorized scenery uses local assets and disappears when its connected-room view closes', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const model = new three.Mesh(
+    new three.BoxGeometry(0.5, 1, 0.5),
+    new three.MeshStandardMaterial()
+  );
+  model.updateMatrixWorld(true);
+  gameManager.modelAssetCache = {
+    getModel: jest.fn(async () => model),
+    whenModelReady: jest.fn(async () => {}),
+  };
+  const entry = {
+    type: 'plant',
+    modelKey: 'fixture-prop',
+    biomeKey: null,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6.5, 1, 1.5, 1],
+    bounds: { min: { x: 6.25, y: 0.5, z: 1.25 }, max: { x: 6.75, y: 1.5, z: 1.75 } },
+  };
+  state.publicScene.glimpses = [
+    {
+      positions: '',
+      colors: '',
+      normals: '',
+      constructionMaterials: '',
+      actors: [],
+      scenery: [entry],
+    },
+  ];
+  try {
+    await runtime.update(state);
+    const root = gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery');
+    const instance = root.getObjectByName('Placeables:fixture-prop');
+    const matrix = new three.Matrix4();
+    instance.getMatrixAt(0, matrix);
+    expect(matrix.elements).toEqual(entry.matrix);
+    expect(gameManager.modelAssetCache.getModel).toHaveBeenCalledWith('fixture-prop');
+    expect(gameManager.modelAssetCache.whenModelReady).toHaveBeenCalledWith('fixture-prop');
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery')).toBe(
+      root
+    );
+    state.publicScene.glimpses = [];
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(
+      gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery')
+    ).toBeUndefined();
+  } finally {
+    await runtime.destroy();
+    model.geometry.dispose();
+    model.material.dispose();
+    library.delete(ownedId);
+  }
+});
+
+test('a different local scenery asset cannot exceed host-authorized visibility bounds', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const model = new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshStandardMaterial());
+  model.updateMatrixWorld(true);
+  gameManager.modelAssetCache = { getModel: async () => model };
+  state.publicScene.glimpses = [
+    {
+      positions: '',
+      colors: '',
+      normals: '',
+      constructionMaterials: '',
+      actors: [],
+      scenery: [
+        {
+          type: 'plant',
+          modelKey: 'fixture-prop',
+          biomeKey: null,
+          matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6.5, 1, 1.5, 1],
+          bounds: { min: { x: 6.4, y: 0.9, z: 1.4 }, max: { x: 6.6, y: 1.1, z: 1.6 } },
+        },
+      ],
+    },
+  ];
+  try {
+    await expect(runtime.update(state)).rejects.toThrow(/host-authorized bounds/);
+    expect(gameManager.threeSceneManager.scene.visible).toBe(false);
+    expect(
+      gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery')
+    ).toBeUndefined();
+  } finally {
+    await runtime.destroy();
+    model.geometry.dispose();
+    model.material.dispose();
+    library.delete(ownedId);
+  }
+});
+
+test('partially visible connected scenery renders only authorized surfaces and is disposed when hidden', async () => {
+  const previousCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', { value: webcrypto, configurable: true });
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  const model = new three.Mesh(
+    new three.BoxGeometry(2, 2, 2),
+    new three.MeshStandardMaterial({ side: three.DoubleSide })
+  );
+  model.updateMatrixWorld(true);
+  gameManager.modelAssetCache = { getModel: async () => model };
+  const { mask } = await buildSceneryVisibilityMask({
+    three,
+    geometry: model.geometry,
+    material: model.material,
+    sight: new TerrainSightMask({ three, unrestricted: true }),
+    clipPlanes: [{ normal: { x: 1, y: 0, z: 0 }, distance: 0 }],
+    crypto: webcrypto,
+  });
+  state.publicScene.glimpses = [
+    {
+      positions: '',
+      colors: '',
+      normals: '',
+      constructionMaterials: '',
+      actors: [],
+      scenery: [
+        {
+          type: 'rock',
+          modelKey: 'fixture-prop',
+          biomeKey: null,
+          matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6.5, 1, 1.5, 1],
+          bounds: { min: { x: 5.5, y: 0, z: 0.5 }, max: { x: 6.5, y: 2, z: 2.5 } },
+          mask,
+        },
+      ],
+    },
+  ];
+  const glimpse = state.publicScene.glimpses[0];
+  try {
+    await runtime.update(state);
+    const root = gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery');
+    const partial = root.getObjectByName('PartialLogicalScenery');
+    const instance = root.getObjectByName('Placeables:fixture-prop');
+    const hiddenMatrix = new three.Matrix4();
+    instance.getMatrixAt(0, hiddenMatrix);
+    expect(new three.Vector3().setFromMatrixScale(hiddenMatrix).toArray()).toEqual([0, 0, 0]);
+    expect(partial).toBeDefined();
+    expect(partial.geometry.boundingBox.min.x).toBeCloseTo(-1);
+    expect(partial.geometry.boundingBox.max.x).toBeCloseTo(0);
+    const dispose = jest.spyOn(partial.geometry, 'dispose');
+    state.publicScene.glimpses = [];
+    state.sceneRevision++;
+    await runtime.update(state);
+    expect(dispose).toHaveBeenCalled();
+    expect(
+      gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery')
+    ).toBeUndefined();
+    model.geometry.getAttribute('position').setX(0, 0.9);
+    state.publicScene.glimpses = [glimpse];
+    state.sceneRevision++;
+    await expect(runtime.update(state)).rejects.toThrow(/model has changed/i);
+    expect(gameManager.threeSceneManager.scene.visible).toBe(false);
+  } finally {
+    await runtime.destroy();
+    model.geometry.dispose();
+    model.material.dispose();
+    library.delete(ownedId);
+    if (previousCrypto) Object.defineProperty(globalThis, 'crypto', previousCrypto);
+  }
+});
+
+test('connected-room scenery reports unavailable asset access instead of rendering a placeholder', async () => {
+  const { runtime, state, library, ownedId } = fixture();
+  state.publicScene.glimpses = [
+    {
+      positions: '',
+      colors: '',
+      normals: '',
+      constructionMaterials: '',
+      actors: [],
+      scenery: [
+        {
+          type: 'rock',
+          modelKey: 'fixture-prop',
+          biomeKey: null,
+          matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6.5, 1, 1.5, 1],
+          bounds: { min: { x: 6, y: 0.5, z: 1 }, max: { x: 7, y: 1.5, z: 2 } },
+        },
+      ],
+    },
+  ];
+  try {
+    await expect(runtime.update(state)).rejects.toThrow(/asset provider is unavailable/);
+  } finally {
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test.each(['success', 'failure'])(
+  'a late scenery download %s cannot appear after its connected-room view is revoked',
+  async (outcome) => {
+    const { gameManager, runtime, state, library, ownedId } = fixture();
+    const model = new three.Mesh(
+      new three.BoxGeometry(0.5, 1, 0.5),
+      new three.MeshStandardMaterial()
+    );
+    model.updateMatrixWorld(true);
+    let release;
+    let markStarted;
+    const gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise((resolve) => {
+      markStarted = resolve;
+    });
+    gameManager.modelAssetCache = {
+      getModel: async () => {
+        markStarted();
+        await gate;
+        if (outcome === 'failure') throw new Error('The old scenery access was revoked');
+        return model;
+      },
+    };
+    state.publicScene.glimpses = [
+      {
+        positions: '',
+        colors: '',
+        normals: '',
+        constructionMaterials: '',
+        actors: [],
+        scenery: [
+          {
+            type: 'plant',
+            modelKey: 'fixture-prop',
+            biomeKey: null,
+            matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 6.5, 1, 1.5, 1],
+            bounds: { min: { x: 6.25, y: 0.5, z: 1.25 }, max: { x: 6.75, y: 1.5, z: 1.75 } },
+          },
+        ],
+      },
+    ];
+    try {
+      const old = runtime.update(state);
+      await started;
+      const next = JSON.parse(JSON.stringify(state));
+      next.sceneRevision++;
+      next.publicScene.glimpses = [];
+      const current = runtime.update(next);
+      expect(gameManager.threeSceneManager.scene.visible).toBe(false);
+      release();
+      expect((await old).applied).toBe(false);
+      expect((await current).applied).toBe(true);
+      expect(
+        gameManager.threeSceneManager.scene.getObjectByName('AuthorizedLogicalScenery')
+      ).toBeUndefined();
+    } finally {
+      release();
+      await runtime.destroy();
+      model.geometry.dispose();
+      model.material.dispose();
+      library.delete(ownedId);
+    }
+  }
+);
+
+test('a visible moving DM sprite remains selectable without becoming player-authoritative', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  await runtime.update(state);
+  const commands = new PlayerCommandAdapter({
+    connection: { call: jest.fn() },
+    getState: () => state,
+  });
+  const input = new PlayerInputController({ gameManager, commands });
+  const manager = new InteractionManager(gameManager);
+  try {
+    const owned = gameManager.placedTokens.find(({ id }) => id === state.observerTokenId);
+    const foreign = gameManager.placedTokens.find(({ id }) => id === 'visible-foreign');
+    expect(gameManager.token3DAdapter.getSelectedToken()).toBe(owned);
+    jest
+      .spyOn(gameManager.token3DAdapter, 'isMovementInProgress')
+      .mockImplementation((token) => token === foreign);
+    const send = jest.spyOn(commands, 'send').mockResolvedValue({ applied: true });
+    await manager._selectTokenEntry(foreign);
+    expect(gameManager.token3DAdapter.getSelectedToken()).toBe(foreign);
+    await input.requestMove(foreign, { gridX: 4, gridY: 1 });
+    expect(send).toHaveBeenCalledWith('move', state.observerTokenId, {
+      target: { mapId: 'main', gridX: 4, gridY: 1 },
+      diceColor: PLAYER_DICE_DEFAULT_COLOR,
+    });
+  } finally {
+    input.destroy();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('player movement uses the assigned observer after selecting a DM sprite or hitting a wall face', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  await runtime.update(state);
+  const send = jest.fn();
+  const input = new PlayerInputController({
+    gameManager,
+    commands: {
+      getState: () => state,
+      send,
+    },
+  });
+  try {
+    const foreign = { id: 'visible-foreign' };
+    input.requestMove(foreign, {
+      gridX: 4,
+      gridY: 1,
+      wallSurface: { kind: 'wall', mapId: 'main' },
+    });
+    expect(send).toHaveBeenCalledWith('move', state.observerTokenId, {
+      target: { mapId: 'main', gridX: 4, gridY: 1 },
+      closest: true,
+      diceColor: PLAYER_DICE_DEFAULT_COLOR,
+    });
+  } finally {
+    input.destroy();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('player movement preserves the selected supported surface', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  await runtime.update(state);
+  const send = jest.fn();
+  const input = new PlayerInputController({
+    gameManager,
+    commands: { getState: () => state, send },
+  });
+  try {
+    input.requestMove(gameManager.placedTokens[0], {
+      gridX: 4,
+      gridY: 1,
+      wallSurface: {
+        kind: 'floor',
+        mapId: 'main',
+        surfaceId: 'stair-step',
+        point: { x: 4.5, y: 1.5, z: 1.5 },
+      },
+    });
+    expect(send).toHaveBeenCalledWith('move', state.observerTokenId, {
+      target: {
+        mapId: 'main',
+        gridX: 4,
+        gridY: 1,
+        surface: { id: 'stair-step', x: 22.5, y: 7.5, z: 7.5 },
+      },
+      diceColor: PLAYER_DICE_DEFAULT_COLOR,
+    });
+  } finally {
+    input.destroy();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
 
 test('late authorized portraits update existing visuals without replaying placements or interrupting an in-flight route', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
@@ -226,6 +817,89 @@ test('routine public updates retain loaded actors, the player camera and selecte
   await runtime.update(state);
   expect(gameManager.placedTokens).toEqual([scout]);
   expect(gameManager.token3DAdapter.getTokenVisual(guard)).toBeNull();
+  await runtime.destroy();
+});
+
+test('unrelated snapshots preserve a visible peer position that is still animating', async () => {
+  const { gameManager, runtime, state } = fixture();
+  await runtime.update(state);
+  const scout = gameManager.placedTokens[0];
+  const guard = gameManager.placedTokens[1];
+  guard.gridX = 3;
+  guard.world.x = 3.75;
+  const moving = jest
+    .spyOn(gameManager.token3DAdapter, 'isMovementInProgress')
+    .mockImplementation((token) => token === guard);
+  const reconcile = jest
+    .spyOn(gameManager.token3DAdapter, 'reconcileApprovedMovement')
+    .mockImplementation((token) => token === guard);
+  const restore = jest.spyOn(gameManager.token3DAdapter, 'restoreStablePlacement');
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  Object.assign(next.publicScene.actors[0], {
+    gridX: 2,
+    pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+  });
+  Object.assign(next.publicScene.actors[1], {
+    gridX: 4,
+    pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 1.5 } },
+  });
+  await runtime.update(next);
+  expect(scout.world.x).toBe(2.5);
+  expect(guard.world.x).toBe(3.75);
+  expect(restore.mock.calls.some(([token]) => token === guard)).toBe(false);
+  moving.mockRestore();
+  reconcile.mockRestore();
+  restore.mockRestore();
+  await runtime.destroy();
+});
+
+test('a streamed continuation is retained while the peer is still animating', async () => {
+  const { gameManager, runtime, state } = fixture();
+  await runtime.update(state);
+  const guard = gameManager.placedTokens[1];
+  guard.world.x = 3.75;
+  const moving = jest
+    .spyOn(gameManager.token3DAdapter, 'isMovementInProgress')
+    .mockImplementation((token) => token === guard);
+  const continuation = jest
+    .spyOn(gameManager.token3DAdapter, 'canContinueApprovedMovement')
+    .mockImplementation((token) => token === guard);
+  const restore = jest.spyOn(gameManager.token3DAdapter, 'restoreStablePlacement');
+  const from = {
+    mapId: guard.mapId,
+    gridX: guard.gridX,
+    gridY: guard.gridY,
+    facingAngle: guard.facingAngle,
+    pose: { kind: 'ground', world: { ...guard.world, x: 3.5 } },
+  };
+  const target = {
+    ...from,
+    gridX: 4,
+    pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 1.5 } },
+  };
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  Object.assign(next.publicScene.actors[1], target);
+  next.publicScene.updates = [
+    {
+      commandId: '00000000-0000-4000-8000-000000000301',
+      tokenId: guard.id,
+      kind: 'move',
+      sceneRevision: next.sceneRevision,
+      charactersRevision: next.revision,
+      motion: { kind: 'walk', completed: true, from, route: [target] },
+    },
+  ];
+  const result = await runtime.update(next);
+  expect(result.sharedMovements).toHaveLength(1);
+  expect(guard.world.x).toBe(3.75);
+  expect(restore.mock.calls.some(([token]) => token === guard)).toBe(false);
+  moving.mockRestore();
+  continuation.mockRestore();
+  restore.mockRestore();
   await runtime.destroy();
 });
 
@@ -394,6 +1068,7 @@ test('a real map click sends a host movement intent without moving the sprite un
   expect(sent).toHaveLength(1);
   expect(sent[0][1][1].payload).toEqual({
     target: { mapId: 'main', gridX: 2, gridY: 1 },
+    diceColor: PLAYER_DICE_DEFAULT_COLOR,
   });
   expect(gameManager.placedTokens[0].world).toEqual(before);
   release({

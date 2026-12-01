@@ -10,7 +10,7 @@ const {
 } = require('./resource-import.js');
 
 const ROOT = path.resolve(__dirname, '..');
-const REVISION = 1;
+const REVISION = 3;
 const OPEN5E = 'e69ac13b49dae6a9d84abf38fc674fe1db5b392b';
 const SRD2024 = 'ee9e3fdfa6de7563efbc8878bce3d9b6dba920b1';
 const SRD2014 = '386930c2e93a7f2c9ba2a9715ccc5b95d8926e41';
@@ -247,6 +247,17 @@ async function main(args = process.argv.slice(2)) {
   const combinedNotices = [...new Set(notices.values())].join('\n\n');
   const output = path.join(ROOT, 'assets', 'data', 'resources');
   await fs.mkdir(output, { recursive: true });
+  const previousBytes = await fs.readFile(path.join(output, 'manifest.json')).catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  const previous = previousBytes ? JSON.parse(previousBytes.toString('utf8')) : null;
+  const previousVersions = new Map(
+    [...(previous?.packs || []), ...(previous?.historicalPacks || [])].map((pack) => [
+      `${pack.id}@${pack.version}`,
+      pack,
+    ])
+  );
   const manifest = {
     version: 1,
     packs: [],
@@ -405,6 +416,34 @@ async function main(args = process.argv.slice(2)) {
       sourceURL: document.permalink,
     });
     console.log(`${id}: ${entries.length} entries, ${bytes.length} bytes`);
+  }
+  manifest.historicalPacks = [];
+  const currentVersions = new Set(manifest.packs.map((pack) => `${pack.id}@${pack.version}`));
+  for (const filename of (await fs.readdir(output))
+    .filter((file) => /-seed\.\d+\.json$/.test(file))
+    .sort()) {
+    const bytes = await fs.readFile(path.join(output, filename));
+    const pack = JSON.parse(bytes.toString('utf8'));
+    const ref = `${pack.id}@${pack.version}`;
+    if (currentVersions.has(ref)) continue;
+    const descriptor =
+      previousVersions.get(ref) ||
+      manifest.packs.find((entry) => entry.id === pack.id && entry.ruleset === pack.ruleset);
+    if (!descriptor)
+      throw new Error(`No source metadata is available for preserved resource pack: ${ref}`);
+    if (
+      previousVersions.has(ref) &&
+      (descriptor.hash !== hash(bytes) || descriptor.bytes !== bytes.length)
+    )
+      throw new Error(`An immutable resource pack changed: ${ref}`);
+    manifest.historicalPacks.push({
+      ...descriptor,
+      version: pack.version,
+      file: `assets/data/resources/${filename}`,
+      count: pack.entries.length,
+      bytes: bytes.length,
+      hash: hash(bytes),
+    });
   }
   const ogl = licenses
     .get('ogl-10a')

@@ -35,3 +35,21 @@ test('surface navigation can reach a bridge deck via stairs and the ground benea
   expect(deck.at(-1).cost).toBe(deck.length * 5);
   expect(ground.at(-1).cost).toBe(ground.length * 5);
 });
+
+test('ordinary ledges still permit a deliberate drop when there is no stair route', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 20,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'ledge',
+    bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 5, y: 10, z: 10 } },
+  });
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: 0, gridY: 0, heightFeet: 10 },
+    speedFeet: 30,
+  });
+  expect(getSurfaceRoute(range, 1, 0, { heightFeet: 0 })).not.toBeNull();
+});

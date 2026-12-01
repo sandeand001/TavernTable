@@ -1,11 +1,21 @@
-import { CHARACTER_DEFINITIONS, getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import {
+  CHARACTER_DEFINITIONS,
+  getCharacterDefinition,
+  hasCharacterAppearanceProvider,
+} from '../../config/CharacterCatalog.js';
 import { escapeHtml as escape } from './escapeHtml.js';
 import { notifyCharacterChanged } from './characterServices.js';
 import { SavedCharacterSheets } from '../sessions/PlayerCharacterSheets.js';
 import { CHARACTER_BACKUP_LIMIT } from '../../config/characters/CharacterImages.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { reconcileContent } from './reconcileContent.js';
+import {
+  SAVED_CHARACTER_DRAG_MIME,
+  renderCharacterGroups,
+  renderCharacterCard,
+} from './CharacterRosterContent.js';
 
-export const SAVED_CHARACTER_DRAG_MIME = 'application/x-taverntable-saved-character';
+export { SAVED_CHARACTER_DRAG_MIME };
 
 export default class SavedCharacterRoster {
   constructor({ gameManager, services, onOpenPlaced, onSelectionChanged = () => {} }) {
@@ -16,42 +26,76 @@ export default class SavedCharacterRoster {
     this.library = services.library;
     this.onOpenPlaced = onOpenPlaced;
     this.onSelectionChanged = onSelectionChanged;
-    this.appearanceChoices = new Map();
+    this.players = [];
+    this.placementAreas = new Map();
     this.pending = false;
     this.disposed = false;
     this.root = document.createElement('div');
     this.root.className = 'saved-character-roster';
     this.root.innerHTML = `
-      <div class="section-title">Saved Characters</div>
-      <p class="small-text">All characters saved in this campaign. Players see only their assignments.
-      Place retrieves the same character; removing its sprite does not delete its sheet.
-      Choose Next sprite before placing an unplaced character without a known appearance.
-      Unplaced choices last only for this workspace session, not across reload or export.</p>
-      <form aria-label="Create saved character">
-        <label>Name<input aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
-        <button type="submit">Create character</button>
-      </form>
-      <button type="button" data-import-character>Import character JSON</button>
-      <input type="file" accept=".json,application/json" aria-label="Import saved character JSON" hidden>
+      <div class="section-title">Existing Characters</div>
       <label>Find character<input type="search" aria-label="Search saved characters"></label>
       <button type="button" data-cancel-character-placement hidden>Cancel placement</button>
-      <output role="status" aria-live="polite" aria-label="Saved character roster status">Choose a saved character.</output>
-      <div data-saved-character-list></div>`;
+      <output role="status" aria-live="polite" aria-label="Saved character roster status"></output>
+      <div data-saved-character-list></div>
+      <section class="character-create-section">
+        <div class="section-title">Create Character</div>
+        <form aria-label="Create character">
+          <label>Name<input name="name" aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
+          <label>Creature type<input name="tokenAppearance" type="search" aria-label="Creature type" list="character-token-options" value="Mannequin" required autocomplete="off"></label>
+          <datalist id="character-token-options"></datalist>
+          <label>Character<select name="characterKind" aria-label="Character type">
+            <option value="pc">Player character</option><option value="npc">NPC</option>
+          </select></label>
+          <label data-npc-disposition hidden>Disposition<select name="disposition" aria-label="NPC disposition">
+            <option value="neutral">Neutral</option><option value="friendly">Friendly</option><option value="hostile">Hostile</option>
+          </select></label>
+          <fieldset data-create-assignments><legend>Assign players</legend><div data-create-player-list></div></fieldset>
+          <label>Player placement area<select name="placementMap" aria-label="New character placement area"></select></label>
+          <button type="submit">Create character</button>
+        </form>
+        <button type="button" data-import-character>Import JSON</button>
+        <input type="file" accept=".json,application/json" aria-label="Import saved character JSON" hidden>
+      </section>`;
     this.status = this.root.querySelector('output');
     this.list = this.root.querySelector('[data-saved-character-list]');
     this.search = this.root.querySelector('[type="search"]');
     this.importFile = this.root.querySelector('[type="file"]');
+    this.createForm = this.root.querySelector('form');
     this.search.addEventListener('input', () => this._refresh());
-    this.root.querySelector('form').addEventListener('submit', (event) => {
+    this.createForm.addEventListener('submit', (event) => {
       event.preventDefault();
       void this._perform(async () => {
-        const field = this.root.querySelector('[aria-label="New saved character name"]');
-        const id = await this.library.create(field.value);
+        const field = this.createForm.elements.namedItem('name');
+        const choice = this.createForm.elements.namedItem('tokenAppearance').value.trim();
+        const definition =
+          getCharacterDefinition(choice) ||
+          CHARACTER_DEFINITIONS.find((entry) => entry.label.toLowerCase() === choice.toLowerCase());
+        if (!definition || !hasCharacterAppearanceProvider(definition.id, this.gm.modelAssetCache))
+          throw new Error('Choose an available creature type');
+        await this.gm.token3DAdapter?.prepareTokenAppearance?.(definition.id);
+        const id = await this.library.create(field.value, {
+          tokenAppearance: definition.id,
+          characterKind: this.createForm.elements.namedItem('characterKind').value,
+          disposition: this.createForm.elements.namedItem('disposition').value,
+        });
         field.value = '';
         notifyCharacterChanged(this.gm, id);
-        await this.open(id);
-        this.status.textContent =
-          'Character saved. Choose Next sprite, then Place it on the board.';
+        try {
+          for (const control of this.createForm.querySelectorAll('[data-create-player]:checked'))
+            await this._assign(
+              id,
+              control.dataset.createPlayer,
+              true,
+              this.createForm.elements.namedItem('placementMap').value
+            );
+          await this._loadPlayers();
+        } catch (error) {
+          throw new Error('Character saved, but player assignment failed. Use Assign to retry.', {
+            cause: error,
+          });
+        }
+        this.status.textContent = 'Character created. Drag its card onto the map.';
       });
     });
     this.root.addEventListener('click', (event) => {
@@ -81,31 +125,53 @@ export default class SavedCharacterRoster {
           if (!appearance) throw new Error('Choose a canonical Next sprite before placement');
           this.gm.tokenManager.selectSavedCharacter(id, appearance);
           await this.gm.token3DAdapter.setSelectedToken(null);
-          this.status.textContent = `Click a supported floor to place ${this.library.get(id).name}, or drag its Place button.`;
+          this.status.textContent = `Click a supported floor to place ${this.library.get(id).name}.`;
         });
       }
     });
     this.root.addEventListener('change', (event) => {
-      const id = event.target.dataset.characterAppearance;
-      if (!id) return;
-      void this._perform(async () => {
-        if (this.gm.placedTokens.some((token) => token.characterSheetId === id))
-          throw new Error('Remove the existing sprite before choosing its next appearance');
-        this.library.get(id);
-        const appearance = getCharacterDefinition(event.target.value)?.id;
-        if (!appearance) throw new Error('Choose an available token appearance');
-        this.appearanceChoices.set(id, appearance);
-        if (this.gm.tokenManager.selectedSavedCharacterId === id)
-          this.gm.tokenManager.selectSavedCharacter(id, appearance);
-        this.status.textContent = 'Appearance selected for the next placement in this workspace.';
-      });
+      const control = event.target;
+      if (control.name === 'characterKind')
+        this.root.querySelector('[data-npc-disposition]').hidden = control.value !== 'npc';
+      else if (control.dataset.rosterDisposition)
+        void this._perform(async () => {
+          await this.library.edit(control.dataset.rosterDisposition, {
+            disposition: control.value,
+          });
+          notifyCharacterChanged(this.gm, control.dataset.rosterDisposition);
+        });
+      else if (control.dataset.rosterPlayer)
+        void this._perform(async () => {
+          const id = control.closest('[data-roster-character]').dataset.rosterCharacter;
+          await this._assign(
+            id,
+            control.dataset.rosterPlayer,
+            control.checked,
+            this.placementAreas.get(id) || ''
+          );
+          await this._loadPlayers();
+          this.status.textContent = 'Assignment saved.';
+        });
+      else if (control.dataset.rosterPlacementArea) {
+        const id = control.dataset.rosterPlacementArea;
+        this.placementAreas.set(id, control.value);
+        void this._perform(async () => {
+          for (const player of this.players.filter(
+            (entry) => !entry.revoked && entry.characterIds.includes(id)
+          ))
+            await this._setPlacementArea(id, player.id, control.value);
+          this.status.textContent = control.value
+            ? 'Player placement area saved.'
+            : 'The DM will place this character.';
+        });
+      }
     });
     this.root.addEventListener('dragstart', (event) => {
-      const button = event.target.closest('[data-roster-action="place"]');
-      if (!button || button.disabled || !event.dataTransfer) return;
-      const id = button.closest('[data-roster-character]').dataset.rosterCharacter;
+      const card = event.target.closest('[data-roster-character]');
+      if (!card?.draggable || this.pending || !event.dataTransfer) return;
+      const id = card.dataset.rosterCharacter;
       this.gm.tokenManager.cancelSavedCharacterPlacement();
-      event.dataTransfer.effectAllowed = 'copy';
+      event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData(
         SAVED_CHARACTER_DRAG_MIME,
         JSON.stringify({ characterId: id, appearance: this._appearanceFor(id) })
@@ -127,8 +193,6 @@ export default class SavedCharacterRoster {
     });
     this._sceneChanged = (event) => {
       if (event.detail?.gameManager !== this.gm) return;
-      if (event.type === 'taverntable:tokenRemoved')
-        void this._rememberAppearance(event.detail.token).catch((error) => this._failure(error));
       if (event.type === 'taverntable:characterChanged' && event.detail.origin !== this.savedSheets)
         this._refreshSheets();
       this._refresh();
@@ -169,6 +233,9 @@ export default class SavedCharacterRoster {
     document.addEventListener('keydown', this._keyDown);
     this.unsubscribe = this.gm.sceneAutosave?.subscribe(() => this._refresh());
     this._refresh();
+    void this._loadPlayers()
+      .then(() => this._refresh())
+      .catch((error) => this._failure(error));
     return this;
   }
 
@@ -205,29 +272,94 @@ export default class SavedCharacterRoster {
     }
   }
 
-  async _rememberAppearance(token) {
-    const id = token?.characterSheetId;
-    if (
-      !id ||
-      this.disposed ||
-      this.gm.sceneAutosave?.ready !== true ||
-      this.gm.campaignMapTransition
-    )
-      return;
-    const character = this.library.list().find((entry) => entry.id === id);
-    if (!character) return;
-    const appearance = getCharacterDefinition(token.type)?.id;
-    if (!appearance) throw new Error('The removed sprite has an unavailable character appearance');
-    this.appearanceChoices.set(id, appearance);
-  }
-
   _appearanceFor(id) {
     const token = this.gm.placedTokens.find((entry) => entry.characterSheetId === id);
-    const type = token?.type ?? this.appearanceChoices.get(id);
-    if (type === undefined) return null;
+    const type = this.library.get(id).tokenAppearance || token?.type;
+    if (!type) return null;
     const appearance = getCharacterDefinition(type)?.id;
     if (!appearance) throw new Error('This sprite has an unavailable token appearance');
     return appearance;
+  }
+
+  async _loadPlayers() {
+    if (!this.library.store?.sessionCall) return;
+    const state = await this.library.store.sessionCall('sessionInfo', [this.library.campaign.id]);
+    if (this.disposed) return;
+    this.players = state.players;
+    for (const character of this.library.list()) {
+      const areas = this.players
+        .flatMap((player) => player.placementGrants || [])
+        .filter((grant) => grant.characterId === character.id && grant.area)
+        .map((grant) => grant.mapId);
+      if (areas.length && areas.every((mapId) => mapId === areas[0]))
+        this.placementAreas.set(character.id, areas[0]);
+      else this.placementAreas.delete(character.id);
+    }
+  }
+
+  async _assign(characterId, playerId, assigned, mapId) {
+    await this.library.store.sessionCall('assignCharacter', [
+      this.library.campaign.id,
+      playerId,
+      characterId,
+      assigned,
+    ]);
+    if (
+      assigned &&
+      mapId &&
+      !this.gm.placedTokens.some((token) => token.characterSheetId === characterId)
+    )
+      await this._setPlacementArea(characterId, playerId, mapId);
+  }
+
+  async _setPlacementArea(characterId, playerId, mapId) {
+    if (mapId) {
+      await this.gm.sceneAutosave?.flush();
+      await this.library.store.sessionCall('grantPlacement', [
+        this.library.campaign.id,
+        playerId,
+        characterId,
+        { mapId, area: true },
+      ]);
+    } else {
+      await this.library.store.sessionCall('revokePlacement', [
+        this.library.campaign.id,
+        playerId,
+        characterId,
+      ]);
+    }
+  }
+
+  _assignmentControls(characterId) {
+    return (
+      this.players
+        .filter((player) => !player.revoked)
+        .map(
+          (player) =>
+            `<label><input type="checkbox" data-roster-player="${escape(player.id)}"
+        ${player.characterIds.includes(characterId) ? 'checked' : ''}>${escape(player.name)}</label>`
+        )
+        .join('') || '<small>Add players in Settings.</small>'
+    );
+  }
+
+  _areaOptions(selected = '') {
+    const maps = this._maps();
+    return `<option value="">DM places character</option>${maps
+      .map(
+        (map) =>
+          `<option value="${escape(map.id)}" ${map.id === selected ? 'selected' : ''}>${escape(map.name)}</option>`
+      )
+      .join('')}`;
+  }
+
+  _maps() {
+    if (this.gm.campaignWorld) return this.gm.campaignWorld.listMaps();
+    if (this.library.savedScene == null) return [];
+    const scene = JSON.parse(this.library.savedScene);
+    if (scene.version === 3) return scene.maps.map(({ id, name }) => ({ id, name }));
+    if (scene.grid) return [{ id: 'map-main', name: 'Main map' }];
+    throw new Error('The saved campaign map is unavailable');
   }
 
   _refresh() {
@@ -242,6 +374,7 @@ export default class SavedCharacterRoster {
   render() {
     const selected = this.gm.tokenManager.selectedSavedCharacterId;
     const term = this.search.value.trim().toLocaleLowerCase();
+    const protectedAccess = this.gm.modelAssetCache?.hasProtectedAssetKeyProvider?.() === true;
     const rows = this.library
       .list()
       .filter((character) =>
@@ -261,36 +394,94 @@ export default class SavedCharacterRoster {
               )
               .join(', ')
           : 'Not placed';
-        return { ...character, placed: placed.length, appearance, location };
+        const record = this.library.get(character.id);
+        return {
+          ...record,
+          placed: placed.length,
+          appearance,
+          location,
+        };
       });
-    const signature = JSON.stringify([rows, selected]);
+    const maps = this._maps();
+    const signature = JSON.stringify([
+      rows,
+      selected,
+      protectedAccess,
+      this.players,
+      maps,
+      [...this.placementAreas],
+    ]);
     if (signature !== this.signature) {
       this.signature = signature;
-      this.list.innerHTML =
-        rows
-          .map(
-            (character) =>
-              `<article class="saved-character-card" data-roster-character="${escape(character.id)}">
-          <strong>${escape(character.name)}</strong>
-          <small>${escape(this.library.classes.get(character.classId)?.name || 'Custom')} ${character.level} | ${escape(character.location)}</small>
-          <label>Next sprite<select aria-label="Appearance for ${escape(character.name)}"
-            data-character-appearance="${escape(character.id)}" ${character.placed ? 'data-static-disabled disabled' : ''}>
-            <option value="" disabled ${character.appearance ? '' : 'selected'}>Choose sprite appearance</option>
-            ${CHARACTER_DEFINITIONS.map(
-              (entry) =>
-                `<option value="${entry.id}" ${entry.id === character.appearance ? 'selected' : ''}>${escape(entry.label)}</option>`
-            ).join('')}
-          </select></label>
+      const expanded = new Set(
+        [...this.list.querySelectorAll('.saved-character-card[open]')].map(
+          (card) => card.dataset.rosterCharacter
+        )
+      );
+      const assigning = new Set(
+        [...this.list.querySelectorAll('[data-character-assign][open]')].map(
+          (details) => details.closest('[data-roster-character]').dataset.rosterCharacter
+        )
+      );
+      const focused = this.list.contains(document.activeElement) ? document.activeElement : null;
+      const markup = renderCharacterGroups(rows, (character) => {
+        const ready =
+          !!character.appearance &&
+          hasCharacterAppearanceProvider(character.appearance, this.gm.modelAssetCache);
+        return renderCharacterCard(character, {
+          attributes: `data-roster-character="${escape(character.id)}" data-sheet-key="roster-character:${escape(character.id)}" data-placement-ready="${ready}"`,
+          expanded: expanded.has(character.id),
+          draggable: ready,
+          content: `${character.placed ? `<small>${escape(character.location)}</small>` : ''}
           <div class="saved-character-actions">
             <button type="button" data-roster-action="open">Open sheet</button>
             <button type="button" data-roster-action="${character.placed ? 'focus' : 'place'}"
-              ${character.placed ? '' : `draggable="${!!character.appearance}"`}
-              ${!character.placed && !character.appearance ? 'data-static-disabled disabled title="Choose Next sprite first"' : ''}
-              aria-pressed="${selected === character.id}">${character.placed ? 'Focus sprite' : 'Place'}</button>
-          </div></article>`
-          )
-          .join('') ||
-        '<p class="small-text">No saved characters match. Create or import a character, or open a token sheet to save one.</p>';
+              ${ready ? '' : 'data-static-disabled disabled title="Token appearance unavailable"'}
+              aria-pressed="${selected === character.id}">${character.placed ? 'Focus' : 'Place'}</button>
+            <details data-character-assign ${assigning.has(character.id) ? 'open' : ''}><summary>Assign</summary>${this._assignmentControls(character.id)}
+              <label>Placement area<select data-roster-placement-area="${escape(character.id)}">${this._areaOptions(this.placementAreas.get(character.id))}</select></label>
+              ${
+                character.characterKind === 'npc'
+                  ? `<label>Disposition<select data-roster-disposition="${escape(character.id)}">
+                ${['friendly', 'neutral', 'hostile'].map((value) => `<option value="${value}" ${value === character.disposition ? 'selected' : ''}>${value[0].toUpperCase() + value.slice(1)}</option>`).join('')}
+              </select></label>`
+                  : ''
+              }
+            </details>
+          </div>`,
+        });
+      });
+      reconcileContent(this.list, markup, focused);
+    }
+    const choices = CHARACTER_DEFINITIONS.filter((entry) =>
+      hasCharacterAppearanceProvider(entry.id, this.gm.modelAssetCache)
+    );
+    const choiceSignature = choices.map((entry) => entry.id).join(',');
+    const datalist = this.createForm.querySelector('datalist');
+    if (datalist.dataset.choices !== choiceSignature) {
+      datalist.innerHTML = choices
+        .map((entry) => `<option value="${escape(entry.label)}">${escape(entry.id)}</option>`)
+        .join('');
+      datalist.dataset.choices = choiceSignature;
+    }
+    const playersMarkup =
+      this.players
+        .filter((player) => !player.revoked)
+        .map(
+          (player) =>
+            `<label><input type="checkbox" data-create-player="${escape(player.id)}">${escape(player.name)}</label>`
+        )
+        .join('') || '<small>Add players in Settings.</small>';
+    const playerList = this.createForm.querySelector('[data-create-player-list]');
+    if (playerList.dataset.players !== playersMarkup) {
+      playerList.innerHTML = playersMarkup;
+      playerList.dataset.players = playersMarkup;
+    }
+    const area = this.createForm.elements.namedItem('placementMap');
+    const areaSignature = JSON.stringify(maps.map(({ id, name }) => [id, name]));
+    if (area.dataset.maps !== areaSignature) {
+      area.innerHTML = this._areaOptions(area.value);
+      area.dataset.maps = areaSignature;
     }
     this.root.querySelector('[data-cancel-character-placement]').hidden = !selected;
     this._controls();
@@ -307,6 +498,8 @@ export default class SavedCharacterRoster {
     this.root.setAttribute('aria-busy', String(!!busy));
     for (const control of this.root.querySelectorAll('button,select,input'))
       control.disabled = !!busy || control.hasAttribute('data-static-disabled');
+    for (const card of this.list.querySelectorAll('[data-roster-character]'))
+      card.draggable = !busy && card.dataset.placementReady === 'true';
   }
 
   async _perform(operation) {

@@ -400,6 +400,45 @@ test('small windows expose an explicit clearance denial without reserving or spe
   }
 }, 60000);
 
+test('a short creature animates and pays for the interior climb to a raised window', async () => {
+  const context = await fixture((c) => c.building?.featureId === 'window-raised-small', {
+    windows: [
+      {
+        id: 'raised-small',
+        floor: 2,
+        side: 'north',
+        u: 0.5,
+        widthFeet: 2,
+        heightFeet: 2.8,
+        sillFeet: 4,
+      },
+    ],
+  });
+  const { gm, actor, adapter, session } = context;
+  try {
+    actor.creatureSize = 'small';
+    session.startTurn(actor);
+    const connection = gm.campaignWorld
+      .getConnections()
+      .find((entry) => entry.building?.featureId === 'window-raised-small');
+    expect(getConnectionTravelOption(gm, actor, connection.id)).toMatchObject({
+      allowed: true,
+      costFeet: 10,
+    });
+    const clips = new Set();
+    await completeConnectionTravel(gm, actor, connection.id, {}, () => {
+      if (adapter._movementStates.get(actor)?.openingCrossing)
+        clips.add(adapter._tokenAnimationData.get(actor).current);
+    });
+    expect(clips.has('climbWall')).toBe(true);
+    expect(actor.mapId).toBe('map-main');
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    expect(session.status(actor).movement.spent).toBe(10);
+  } finally {
+    dispose(context);
+  }
+}, 60000);
+
 test('the resized balcony extension is a real walkable support beyond the old deck edge', async () => {
   const context = await fixture((c) => c.building?.kind === 'balcony', {
     balconies: [{ id: 'lookout', floor: 1, side: 'south', u: 0.5, widthFeet: 15, depthFeet: 10 }],

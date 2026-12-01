@@ -12,6 +12,23 @@ export function logMeshPoolDebug(message, data = {}) {
   }
 }
 
+export function invalidatePlaceableBounds(group) {
+  for (const mesh of [group.instancedMesh, group.depthPrepass]) {
+    if (!mesh) continue;
+    mesh.boundingSphere = null;
+    mesh.boundingBox = null;
+  }
+}
+
+export function disposePlaceableDepthPrepass(group) {
+  const depth = group.depthPrepass;
+  if (!depth) return;
+  depth.parent?.remove(depth);
+  depth.material.dispose();
+  depth.dispose();
+  group.depthPrepass = null;
+}
+
 // ── Preview ──────────────────────────────────────────────────────────────────
 
 export async function setPreview(pool, gx, gy) {
@@ -68,8 +85,10 @@ export function hidePreview(pool) {
 
 export function dispose(pool) {
   pool._clearEpoch += 1;
+  pool._revision = (pool._revision || 0) + 1;
   pool._pendingGroups.clear();
   for (const g of pool._groups.values()) {
+    disposePlaceableDepthPrepass(g);
     try {
       g.instancedMesh.geometry?.dispose();
     } catch (_) {
@@ -110,6 +129,7 @@ export function clearAll(pool) {
     // Increment epoch so any in-flight async addPlaceable operations originating from the
     // previous generation abort on resume, preventing stale tree reappearance.
     pool._clearEpoch += 1;
+    pool._revision = (pool._revision || 0) + 1;
     pool._pendingGroups.clear();
     logMeshPoolDebug('[PlaceableMeshPool] clearAll begin', {
       epoch: pool._clearEpoch,
@@ -147,6 +167,7 @@ export function clearAll(pool) {
           }
           try {
             inst.count = 0;
+            invalidatePlaceableBounds(group);
           } catch (_) {
             /* ignore */
           }
@@ -175,6 +196,7 @@ export async function fullReset(pool) {
     const old = Array.from(pool._groups.entries());
     // Remove & dispose
     for (const [, g] of old) {
+      disposePlaceableDepthPrepass(g);
       try {
         pool.gameManager?.threeSceneManager?.scene?.remove(g.instancedMesh);
       } catch (_) {
@@ -204,6 +226,7 @@ export async function fullReset(pool) {
 export function purgeAll(pool) {
   try {
     for (const g of pool._groups.values()) {
+      disposePlaceableDepthPrepass(g);
       try {
         pool.gameManager?.threeSceneManager?.scene?.remove(g.instancedMesh);
       } catch (_) {
@@ -224,6 +247,7 @@ export function purgeAll(pool) {
     pool._metadata.clear();
     pool._updateMetrics();
     pool._clearEpoch += 1; // invalidate any in-flight add promises
+    pool._revision = (pool._revision || 0) + 1;
     pool._pendingGroups.clear();
     // Sweep scene for any orphaned instanced meshes we previously created (defensive)
     try {

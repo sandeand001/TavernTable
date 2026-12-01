@@ -1,0 +1,11 @@
+Universal Animation Library
+Creator: Quaternius
+Source: https://quaternius.itch.io/universal-animation-library
+Acquired: 2026-11-20
+Acquired tier: Standard
+License: CC0 1.0 Universal
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+Included license: contents/Universal Animation Library[Standard]/License.txt
+
+Standard is a partial free tier. Selected in-place spell and ranged clips
+are included in UAL1-Combat.glb and mapped to the humanoid rig at runtime.

@@ -1,16 +1,10 @@
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
 
-// ── Constants & Defaults ───────────────────────────────
-export const BRUSH_LAYER_HINT = 'aboveFacesBelowTokens';
+// ── Brush Colors ────────────────────────────────────────
 export const BRUSH_COLORS = Object.freeze({
   preview: 0x22d3ee,
-});
-
-const DEFAULT_HIGHLIGHT_STYLE = Object.freeze({
-  color: BRUSH_COLORS.preview,
-  fillAlpha: 0.12,
-  lineAlpha: 0.9,
-  lineWidth: 2,
+  treeScaled: 0xf59e0b,
+  treeBlocked: 0xef4444,
 });
 
 // ── Brush Size Normalization ────────────────────────────
@@ -74,22 +68,4 @@ export function computeBrushFootprint(gridX, gridY, brushSize, bounds = {}) {
     }
   }
   return cells;
-}
-
-// ── Highlight Style Helpers ─────────────────────────────
-export function getDefaultHighlightStyle() {
-  return { ...DEFAULT_HIGHLIGHT_STYLE };
-}
-
-export function resolveHighlightStyle(overrides) {
-  if (!overrides) {
-    return getDefaultHighlightStyle();
-  }
-  const base = getDefaultHighlightStyle();
-  for (const key of Object.keys(overrides)) {
-    if (overrides[key] !== undefined) {
-      base[key] = overrides[key];
-    }
-  }
-  return base;
 }

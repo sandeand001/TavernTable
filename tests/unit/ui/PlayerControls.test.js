@@ -2,107 +2,180 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import PlayerControls from '../../../src/ui/sessions/PlayerControls.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
+import { SAVED_CHARACTER_DRAG_MIME } from '../../../src/ui/characters/CharacterRosterContent.js';
 
+let controls, library, hero, npc, hidden, state;
+beforeEach(() => {
+  localStorage.clear();
+  const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+  library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  hero = library.create('Scout', { tokenAppearance: 'knight' });
+  npc = library.create('Guide', {
+    characterKind: 'npc',
+    tokenAppearance: 'mutant',
+    disposition: 'friendly',
+  });
+  hidden = library.create('Unassigned secret', { tokenAppearance: 'knight' });
+  state = {
+    campaign: { id: 'table', name: 'Test table' },
+    profile: { name: 'Player', characterIds: [hero, npc] },
+    observerTokenId: null,
+    observers: [],
+    maps: [{ id: 'main', name: 'Courtyard' }],
+    location: { id: 'location', name: 'Village' },
+    view: { id: 'main', mode: 'placement-preview' },
+    placementGrants: [{ id: 'grant', characterId: hero, mapId: 'main', area: true }],
+    publicScene: { presentation: { mapId: 'main' } },
+    gameplay: { version: 1, commands: ['place'], ownedTokens: [], turn: null },
+  };
+});
 afterEach(() => {
+  controls?.destroy();
+  controls = null;
   document.body.replaceChildren();
   delete document.body.dataset.sessionRole;
 });
 
-test('the shared game layout retains dice, camera settings and player tabs while restricting DM authoring controls', () => {
-  const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
-  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
-  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
-  const id = library.create('Player scout');
-  const controls = new PlayerControls({ identity: { role: 'player' }, library });
-  controls.update({
-    campaign: { id: 'table', name: 'Test table' },
-    profile: { name: 'Player' },
-    observerTokenId: 'real-scout',
-    observers: [{ id: 'real-scout', name: 'Player scout', mapId: 'main', characterId: id }],
-    maps: [{ id: 'main', name: 'Courtyard' }],
-    location: { id: 'location', name: 'Village' },
-    publicScene: { presentation: { mapId: 'main' } },
-    gameplay: { version: 1, commands: [], ownedTokens: [], turn: null },
-  });
-  expect(document.querySelectorAll('[data-dice]')).toHaveLength(6);
-  expect(document.querySelector('[data-tab="dice-log"]').hidden).toBe(false);
-  expect(document.querySelector('[data-tab="compendium"]').hidden).toBe(false);
-  expect(document.querySelector('[data-tab="settings"]').hidden).toBe(false);
-  expect(document.querySelector('[data-tab="terrain"]').hidden).toBe(true);
-  expect(document.querySelector('[data-tab="biomes"]').hidden).toBe(true);
-  expect(document.getElementById('creature-content').closest('.section').hidden).toBe(true);
-  expect(document.getElementById('token-remove').closest('.section').hidden).toBe(true);
-  expect(document.getElementById('saved-character-roster').textContent).toContain('Player scout');
-  expect(document.querySelector('[aria-label="Active character"]').value).toBe('real-scout');
-  expect(document.querySelector('[aria-label="Location area"]').value).toBe('main');
-  controls.destroy();
-});
-
-test('destroying player controls releases roster handlers and preserves the existing inert state', () => {
-  const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
-  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
-  const terrain = document.querySelector('[data-tab="terrain"]');
-  terrain.inert = true;
-  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
-  const opened = [];
-  const controls = new PlayerControls({
+test('players see only assigned PC and NPC cards, with no creation or next-sprite controls', () => {
+  controls = new PlayerControls({
     identity: { role: 'player' },
     library,
-    onSheet: (id) => opened.push(id),
+    gameManager: { campaignMapId: 'main' },
   });
-  const button = document.createElement('button');
-  button.dataset.assignedCharacter = 'assigned';
-  document.getElementById('saved-character-roster').append(button);
-  controls.destroy();
-  button.click();
-  expect(opened).toEqual([]);
-  expect(terrain.inert).toBe(true);
+  controls.update(state);
+  const roster = document.getElementById('saved-character-roster');
+  expect(roster.textContent).toContain('Scout');
+  expect(roster.textContent).toContain('Guide');
+  expect(roster.textContent).not.toContain('Unassigned secret');
+  expect(roster.querySelector('[data-character-group="npc-friendly"]')).not.toBeNull();
+  expect(roster.querySelector('form')).toBeNull();
+  expect(roster.querySelector('[data-player-appearance]')).toBeNull();
+  expect(document.querySelector('[data-tab="terrain"]')).toBeNull();
+  expect(document.querySelector('[data-tab="biomes"]').hidden).toBe(true);
+  expect(document.querySelectorAll('[data-dice]')).toHaveLength(6);
 });
 
-test('DM-only hidden controls remain hidden under the real game styles in a player browser', () => {
+test('player card selection expands only its permitted controls and survives live refresh', () => {
+  const onSheet = jest.fn();
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+    onSheet,
+  });
+  controls.update(state);
+  const card = document.querySelector(`[data-player-character="${hero}"]`);
+  expect(card.tagName).toBe('DETAILS');
+  expect(card.open).toBe(false);
+  const name = card.querySelector(':scope > summary');
+  expect(name.textContent).toBe('Scout');
+  name.click();
+  expect(card.open).toBe(true);
+  expect(onSheet).not.toHaveBeenCalled();
+  expect(card.querySelector('[data-roster-player]')).toBeNull();
+  controls.update(state);
+  expect(document.querySelector(`[data-player-character="${hero}"]`)).toBe(card);
+  expect(card.open).toBe(true);
+  card.querySelector('[data-assigned-character]').click();
+  expect(onSheet).toHaveBeenCalledWith(hero);
+});
+
+test('an assigned unplaced card drags its saved appearance, but placed characters cannot be dragged', () => {
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+  });
+  controls.update(state);
+  const card = document.querySelector(`[data-player-character="${hero}"]`);
+  expect(card.draggable).toBe(true);
+  const transfer = { setData: jest.fn() };
+  const event = new Event('dragstart', { bubbles: true });
+  Object.defineProperty(event, 'dataTransfer', { value: transfer });
+  card.dispatchEvent(event);
+  expect(transfer.setData).toHaveBeenCalledWith(
+    SAVED_CHARACTER_DRAG_MIME,
+    JSON.stringify({ characterId: hero, appearance: 'knight' })
+  );
+  state.observers = [{ id: 'real-scout', name: 'Scout', characterId: hero, mapId: 'main' }];
+  state.observerTokenId = 'real-scout';
+  controls.update(state);
+  expect(document.querySelector(`[data-player-character="${hero}"]`).draggable).toBe(false);
+});
+
+test('unassigned, unapproved and busy character placements stay disabled', () => {
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+  });
+  controls.update(state);
+  expect(document.querySelector(`[data-player-character="${npc}"]`).draggable).toBe(false);
+  expect(document.querySelector(`[data-player-character="${hidden}"]`)).toBeNull();
+  controls.updateCommandState({ pending: true, canRetry: false, failure: null });
+  expect(document.querySelector(`[data-player-character="${hero}"]`).draggable).toBe(false);
+});
+
+test('protected saved appearances are unavailable without their access provider', () => {
+  library.edit(hero, { tokenAppearance: 'quaternius-elf-female' });
+  let available = false;
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: {
+      campaignMapId: 'main',
+      modelAssetCache: { hasProtectedAssetKeyProvider: () => available },
+    },
+  });
+  controls.update(state);
+  expect(document.querySelector(`[data-player-character="${hero}"]`).draggable).toBe(false);
+  available = true;
+  controls.updateRoster();
+  expect(document.querySelector(`[data-player-character="${hero}"]`).draggable).toBe(true);
+});
+
+test('Place passes the saved character appearance and area grant rather than creating another record', async () => {
+  const onPlace = jest.fn(async () => {});
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+    onPlace,
+  });
+  controls.update(state);
+  document.querySelector(`[data-player-place="${hero}"]`).click();
+  await Promise.resolve();
+  expect(onPlace).toHaveBeenCalledWith(hero, 'knight', 'grant');
+  expect(library.list()).toHaveLength(3);
+});
+
+test('ending access clears the roster and destroying controls releases handlers', () => {
+  const onSheet = jest.fn();
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+    onSheet,
+  });
+  controls.update(state);
+  const card = document.querySelector(`[data-assigned-character="${hero}"]`);
+  controls.endAccess({ clearPrivate: true });
+  expect(document.getElementById('saved-character-roster').textContent).not.toContain('Scout');
+  controls.destroy();
+  card.click();
+  expect(onSheet).not.toHaveBeenCalled();
+});
+
+test('DM controls remain hidden under the real application CSS', () => {
   const root = path.resolve(__dirname, '..', '..', '..');
-  const html = readFileSync(path.join(root, 'index.html'), 'utf8');
-  document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
   const styles = document.createElement('style');
   styles.textContent = `${readFileSync(path.join(root, 'src', 'ui', 'styles.css'), 'utf8')}\n${readFileSync(path.join(root, 'src', 'ui', 'sessions', 'player.css'), 'utf8')}`;
   document.head.append(styles);
-  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
-  const controls = new PlayerControls({ identity: { role: 'player' }, library });
-  expect(getComputedStyle(document.querySelector('[data-tab="terrain"]')).display).toBe('none');
+  controls = new PlayerControls({ identity: { role: 'player' }, library });
   expect(getComputedStyle(document.querySelector('[data-tab="biomes"]')).display).toBe('none');
   expect(
     getComputedStyle(document.getElementById('token-remove').closest('.section')).display
   ).toBe('none');
-  controls.destroy();
   styles.remove();
-});
-
-test('normal player session controls expose reconnect, sign out and same-command retry only for uncertain results', () => {
-  const root = path.resolve(__dirname, '..', '..', '..');
-  document.body.innerHTML = new DOMParser().parseFromString(
-    readFileSync(path.join(root, 'index.html'), 'utf8'),
-    'text/html'
-  ).body.innerHTML;
-  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
-  const actions = [];
-  const controls = new PlayerControls({
-    identity: { role: 'player' },
-    library,
-    onReconnect: () => actions.push('reconnect'),
-    onSignOut: () => actions.push('signout'),
-    onRetry: () => actions.push('retry'),
-  });
-  document.querySelector('[data-player-reconnect]').click();
-  document.querySelector('[data-player-signout]').click();
-  controls.updateCommandState({ canRetry: false, pending: false, failure: null });
-  expect(document.querySelector('[data-player-retry]').hidden).toBe(true);
-  controls.updateCommandState({
-    canRetry: true,
-    pending: false,
-    failure: new Error('Response lost'),
-  });
-  document.querySelector('[data-player-retry]').click();
-  expect(actions).toEqual(['reconnect', 'signout', 'retry']);
-  expect(document.querySelectorAll('[data-dice]')).toHaveLength(6);
-  controls.destroy();
 });

@@ -1,0 +1,717 @@
+import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import {
+  boundsIntersectSolid,
+  cellIntersectsSolid,
+  sweptBodyCell,
+} from '../terrain/ConvexGeometry.js';
+import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
+import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
+import { localWorldToCampaign } from './CampaignCoordinates.js';
+import { localMapSupport } from './PhysicalMapQueries.js';
+import { planMappedWindow } from './CampaignMappedWindow.js';
+import { interiorStairTravelCost } from './InteriorStairGeometry.js';
+import {
+  interiorWallCell,
+  interiorWallGridLocation,
+  validInteriorWallCoordinate,
+} from './InteriorAreaShape.js';
+
+const EPS = 1e-6;
+const point = (value) => value && ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis]));
+const distance = (a, b) => Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(a[axis] - b[axis])));
+const unavailable = (message) => {
+  throw new ConnectionUnavailableError(message);
+};
+
+export function logicalVerticalDistanceFeet(first, second) {
+  if (!Number.isFinite(first) || !Number.isFinite(second))
+    throw new Error('The floor connection elevation is invalid');
+  const distanceFeet = Math.max(5, Math.ceil(Math.abs(second - first) / 5 - EPS) * 5);
+  if (!Number.isSafeInteger(distanceFeet))
+    throw new Error('The floor connection distance is invalid');
+  return distanceFeet;
+}
+
+export function logicalVerticalDirection(first, second) {
+  if (!Number.isFinite(first) || !Number.isFinite(second))
+    throw new Error('The floor connection elevation is invalid');
+  if (Math.abs(second - first) <= EPS) return undefined;
+  return second > first ? 'up' : 'down';
+}
+
+export function logicalPassageEndpoint(
+  map,
+  sideOrEnd,
+  getTerrainHeight = null,
+  elevationUnit = map?.terrain?.worldElevationUnit
+) {
+  const { side, offsetFeet, wallFeet, xFeet, zFeet, heightFeet } =
+    typeof sideOrEnd === 'string' ? { side: sideOrEnd } : sideOrEnd || {};
+  if (!map?.grid) throw new Error('A connection requires a valid map');
+  const { cols, rows, tileWorldSize } = map.grid;
+  const vertical = side === undefined;
+  if (
+    vertical &&
+    (!Number.isSafeInteger(xFeet) ||
+      !Number.isSafeInteger(zFeet) ||
+      xFeet < 0 ||
+      zFeet < 0 ||
+      xFeet % 5 !== 0 ||
+      zFeet % 5 !== 0 ||
+      xFeet >= cols * 5 ||
+      zFeet >= rows * 5)
+  )
+    throw new Error('The floor connection position is invalid');
+  if (!vertical && !CAVERN_SIDES.includes(side))
+    throw new Error('A cavern entrance requires a valid map and side');
+  const length = ['north', 'south'].includes(side) ? cols : rows;
+  if (
+    offsetFeet !== undefined &&
+    (!Number.isSafeInteger(offsetFeet) ||
+      offsetFeet < 0 ||
+      offsetFeet % 5 ||
+      offsetFeet >= length * 5)
+  )
+    throw new Error('The cavern entrance position is invalid');
+  const index = offsetFeet === undefined ? null : offsetFeet / 5;
+  const wallArea = { widthFeet: cols * 5, depthFeet: rows * 5 };
+  const wallEnd = { side, offsetFeet, wallFeet };
+  if (
+    wallFeet !== undefined &&
+    (vertical || offsetFeet === undefined || !validInteriorWallCoordinate(wallArea, wallEnd))
+  )
+    throw new Error('The cavern entrance wall position is invalid');
+  const wallCell = wallFeet === undefined ? null : interiorWallCell(wallArea, wallEnd);
+  const [gridX, gridY] = vertical
+    ? [xFeet / 5, zFeet / 5]
+    : {
+        north: [index ?? Math.floor(cols / 2), wallCell?.z ?? 0],
+        east: [wallCell?.x ?? cols - 1, index ?? Math.floor(rows / 2)],
+        south: [index ?? Math.floor(cols / 2), wallCell?.z ?? rows - 1],
+        west: [wallCell?.x ?? 0, index ?? Math.floor(rows / 2)],
+      }[side];
+  const height = getTerrainHeight
+    ? getTerrainHeight(gridX, gridY)
+    : map.terrain.heights[gridY][gridX];
+  if (!Number.isFinite(height) || !Number.isFinite(elevationUnit) || elevationUnit < 0)
+    throw new Error('The cavern entrance height is invalid');
+  if (heightFeet !== undefined && !Number.isFinite(heightFeet))
+    throw new Error('The passage entrance elevation is invalid');
+  return {
+    gridX,
+    gridY,
+    world: {
+      x: (gridX + 0.5) * tileWorldSize,
+      y: heightFeet === undefined ? height * elevationUnit : (heightFeet * tileWorldSize) / 5,
+      z: (gridY + 0.5) * tileWorldSize,
+    },
+  };
+}
+
+export function logicalPassageElevationFeet(map, end, getTerrainHeight = null, elevationUnit) {
+  const { world } = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
+  return localWorldToCampaign(map, world).y;
+}
+
+export function logicalPassageWallPlane(map, end) {
+  if (map.grid.exteriorWalls === true) return interiorWallGridLocation(map.grid, end).wallFeet;
+  return (
+    end.wallFeet ??
+    (['north', 'west'].includes(end.side)
+      ? 0
+      : (['north', 'south'].includes(end.side) ? map.grid.rows : map.grid.cols) * 5)
+  );
+}
+
+export function logicalStairLowerEntry(map, flight, floorWorld) {
+  const entry = flight?.lowerPath?.[0];
+  if (!map?.grid || !point(entry) || !Number.isFinite(floorWorld))
+    throw new Error('A staircase requires a valid lower landing');
+  const scale = map.grid.tileWorldSize / 5;
+  return {
+    gridX: Math.floor(entry.x / 5),
+    gridY: Math.floor(entry.z / 5),
+    world: { x: entry.x * scale, y: floorWorld, z: entry.z * scale },
+  };
+}
+
+export function logicalStairTopEntry(map, localWorld, topFeet, floorWorld) {
+  if (!point(localWorld) || !point(topFeet) || !Number.isFinite(floorWorld))
+    throw new Error('A stairway top requires valid local positions');
+  const unit = map.grid.tileWorldSize / 5;
+  const world = { x: topFeet.x * unit, y: topFeet.y * unit, z: topFeet.z * unit };
+  if (
+    localWorld.y <= floorWorld + MAX_STEP_HEIGHT_FEET * unit ||
+    distance(localWorld, world) > 5 * unit + EPS
+  )
+    return null;
+  return {
+    gridX: Math.floor(world.x / map.grid.tileWorldSize),
+    gridY: Math.floor(world.z / map.grid.tileWorldSize),
+    world,
+  };
+}
+
+function occupantBounds(world, mapId, occupants) {
+  return occupants
+    .filter((actor) => world.sharesLocation(actor.mapId, mapId))
+    .map((actor) => {
+      const position = world.toCampaignPosition(actor.mapId, actor.world);
+      return {
+        min: { x: position.x - 2, y: position.y + EPS, z: position.z - 2 },
+        max: { x: position.x + 2, y: position.y + 5 - EPS, z: position.z + 2 },
+      };
+    });
+}
+
+function bodyBetween(a, b) {
+  return {
+    min: {
+      x: Math.min(a.x, b.x) - 0.5,
+      y: Math.max(a.y, b.y) + EPS,
+      z: Math.min(a.z, b.z) - 0.5,
+    },
+    max: {
+      x: Math.max(a.x, b.x) + 0.5,
+      y: Math.max(a.y, b.y) + 5 - EPS,
+      z: Math.max(a.z, b.z) + 0.5,
+    },
+  };
+}
+
+function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fromTop = false) {
+  const lowerMap = world.getMap(flight.lowerMapId);
+  const upperMap = world.getMap(flight.upperMapId);
+  const geometry =
+    mapId === flight.lowerMapId && options.geometry
+      ? options.geometry
+      : world.getMapGeometry(flight.lowerMapId);
+  const floorLevel =
+    mapId === flight.lowerMapId && options.getTerrainHeight
+      ? options.getTerrainHeight(flight.lower.xFeet / 5, flight.lower.zFeet / 5)
+      : lowerMap.terrain.heights[flight.lower.zFeet / 5][flight.lower.xFeet / 5];
+  const elevationUnit =
+    mapId === flight.lowerMapId && options.elevationUnit !== undefined
+      ? options.elevationUnit
+      : lowerMap.terrain.worldElevationUnit;
+  const floor = (floorLevel * elevationUnit * 5) / lowerMap.grid.tileWorldSize;
+  const upperLevel =
+    mapId === flight.upperMapId && options.getTerrainHeight
+      ? options.getTerrainHeight(flight.upper.xFeet / 5, flight.upper.zFeet / 5)
+      : upperMap.terrain.heights[flight.upper.zFeet / 5][flight.upper.xFeet / 5];
+  const upperUnit =
+    mapId === flight.upperMapId && options.elevationUnit !== undefined
+      ? options.elevationUnit
+      : upperMap.terrain.worldElevationUnit;
+  const upperFloor = (upperLevel * upperUnit * 5) / upperMap.grid.tileWorldSize;
+  const upperGeometry =
+    mapId === flight.upperMapId && options.geometry
+      ? options.geometry
+      : world.getMapGeometry(flight.upperMapId);
+  const opening = upperGeometry.getVolume(
+    `${flight.upperAreaId}:stairs:opening:${flight.connectionId}`
+  );
+  if (
+    !opening?.throughTerrain ||
+    opening.bounds.max.y < upperFloor - EPS ||
+    ['x', 'z'].some(
+      (axis) =>
+        Math.abs(opening.bounds.min[axis] - flight.upperOpening.min[axis]) > EPS ||
+        Math.abs(opening.bounds.max[axis] - flight.upperOpening.max[axis]) > EPS
+    )
+  )
+    unavailable('The staircase no longer has its upper-floor opening');
+  const rise = upperMap.originFeet.y + upperFloor - lowerMap.originFeet.y - floor;
+  if (Math.abs(rise - flight.lowerPath.at(-1).y) > EPS)
+    unavailable('The staircase floor heights changed; rebuild the connection');
+  const lowerUnit = lowerMap.grid.tileWorldSize / 5;
+  const upperScale = upperMap.grid.tileWorldSize / 5;
+  const lowerExit = flight.lowerPath.at(-1);
+  const upperExit = flight.upperPath.at(-1);
+  const toWorld = (scale, bounds) => ({
+    min: Object.fromEntries(
+      Object.entries(bounds.min).map(([axis, value]) => [axis, value * scale])
+    ),
+    max: Object.fromEntries(
+      Object.entries(bounds.max).map(([axis, value]) => [axis, value * scale])
+    ),
+  });
+  const lowerOccupants = occupantBounds(world, flight.lowerMapId, occupants);
+  const upperOccupants = occupantBounds(world, flight.upperMapId, occupants);
+  if (
+    options.sourcePlaceables !== undefined &&
+    options.sourcePlaceables !== null &&
+    !(options.sourcePlaceables instanceof Map)
+  )
+    throw new Error('Stairway clearance requires valid live scenery');
+  const blockingCells = (map) =>
+    map.id === mapId && options.sourcePlaceables instanceof Map
+      ? new Set(
+          [...options.sourcePlaceables]
+            .filter(([, entries]) => entries.some(blocksCreatureMovement))
+            .map(([key]) => key)
+        )
+      : new Set(
+          map.terrain.placeables
+            .filter(blocksCreatureMovement)
+            .map((entry) => `${entry.gridX},${entry.gridY}`)
+        );
+  const lowerBlocked = blockingCells(lowerMap);
+  const upperBlocked = blockingCells(upperMap);
+  const hasBlockedCell = (bounds, blocked) => {
+    const lowX = Math.floor(bounds.min.x / 5);
+    const highX = Math.floor((bounds.max.x - EPS) / 5);
+    const lowZ = Math.floor(bounds.min.z / 5);
+    const highZ = Math.floor((bounds.max.z - EPS) / 5);
+    for (let z = lowZ; z <= highZ; z++)
+      for (let x = lowX; x <= highX; x++) if (blocked.has(`${x},${z}`)) return true;
+    return false;
+  };
+  const obstacles = world.getObstacles({
+    mapId: flight.lowerMapId,
+    excludeMapId: flight.lowerMapId,
+  });
+  const upperObstacles = world.getObstacles({
+    mapId: flight.upperMapId,
+    geometry: upperGeometry,
+    ...(mapId === flight.upperMapId && options.coverBounds !== undefined
+      ? { coverBounds: options.coverBounds }
+      : {}),
+  });
+  const cover =
+    mapId === flight.lowerMapId && options.coverBounds !== null && options.coverBounds !== undefined
+      ? options.coverBounds
+      : lowerMap.terrain.coverBounds || [];
+  for (const bounds of cover) obstacles.push(world.toCampaignBounds(flight.lowerMapId, bounds));
+  const points = fromTop ? [flight.lowerPath.at(-2)] : flight.lowerPath.slice(0, -1);
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index];
+    const previous = points[Math.max(0, index - 1)];
+    const height = floor + point.y;
+    const support = geometry.findSupport(point.x, point.z, {
+      belowFeet: height + 1e-5,
+      clearanceFeet: 5,
+    });
+    if (!support || Math.abs(support.heightFeet - height) > 1e-4)
+      unavailable('The staircase no longer has a supported route');
+    const standing = floor + Math.max(previous.y, point.y);
+    const body = {
+      min: {
+        x: Math.min(previous.x, point.x) - 0.5,
+        y: standing + EPS,
+        z: Math.min(previous.z, point.z) - 0.5,
+      },
+      max: {
+        x: Math.max(previous.x, point.x) + 0.5,
+        y: standing + 5 - EPS,
+        z: Math.max(previous.z, point.z) + 0.5,
+      },
+    };
+    const curved = geometry.isCurvedSupport(support.id);
+    const clear = curved
+      ? geometry.isGroundSpaceClear(body, standing + MAX_STEP_HEIGHT_FEET)
+      : geometry.isSpaceClear(body);
+    if (
+      !clear &&
+      !(
+        !curved &&
+        geometry.isSweptSpaceClear(
+          { ...previous, y: standing },
+          { ...point, y: standing },
+          0.5,
+          standing,
+          standing + 5
+        )
+      )
+    )
+      unavailable('A wall or low ceiling blocks this staircase');
+    const lowerBody = world.toCampaignBounds(flight.lowerMapId, toWorld(lowerUnit, body));
+    if (
+      obstacles.some((solid) => boundsIntersectSolid(lowerBody, solid, 1e-6)) ||
+      lowerOccupants.some((bounds) => boundsIntersectSolid(lowerBody, bounds, 0))
+    )
+      unavailable('A creature or obstacle blocks this staircase');
+    const upperLocalBody = {
+      min: {
+        x: body.min.x - lowerExit.x + upperExit.x,
+        y: body.min.y + lowerMap.originFeet.y - upperMap.originFeet.y,
+        z: body.min.z - lowerExit.z + upperExit.z,
+      },
+      max: {
+        x: body.max.x - lowerExit.x + upperExit.x,
+        y: body.max.y + lowerMap.originFeet.y - upperMap.originFeet.y,
+        z: body.max.z - lowerExit.z + upperExit.z,
+      },
+    };
+    const upperBody = world.toCampaignBounds(
+      flight.upperMapId,
+      toWorld(upperScale, upperLocalBody)
+    );
+    if (upperOccupants.some((bounds) => boundsIntersectSolid(upperBody, bounds, 0)))
+      unavailable('A creature blocks this staircase');
+    const openingBody = {
+      min: {
+        x: Math.max(upperLocalBody.min.x, opening.bounds.min.x + EPS),
+        y: upperLocalBody.min.y,
+        z: Math.max(upperLocalBody.min.z, opening.bounds.min.z + EPS),
+      },
+      max: {
+        x: Math.min(upperLocalBody.max.x, opening.bounds.max.x - EPS),
+        y: upperLocalBody.max.y,
+        z: Math.min(upperLocalBody.max.z, opening.bounds.max.z - EPS),
+      },
+    };
+    if (openingBody.min.x < openingBody.max.x && openingBody.min.z < openingBody.max.z) {
+      const campaignBody = world.toCampaignBounds(
+        flight.upperMapId,
+        toWorld(upperScale, openingBody)
+      );
+      if (upperObstacles.some((solid) => boundsIntersectSolid(campaignBody, solid, 1e-6)))
+        unavailable('An obstacle blocks the upper staircase opening');
+      if (openingBody.max.y > upperFloor + EPS && hasBlockedCell(openingBody, upperBlocked))
+        unavailable('Scenery blocks the upper staircase opening');
+    }
+    if (hasBlockedCell(body, lowerBlocked)) unavailable('Scenery blocks this staircase');
+  }
+  const last = flight.lowerPath.at(-2);
+  const end = flight.lowerPath.at(-1);
+  const finalBody = {
+    min: {
+      x: Math.min(last.x, end.x) - 0.5,
+      y: floor + end.y + EPS,
+      z: Math.min(last.z, end.z) - 0.5,
+    },
+    max: {
+      x: Math.max(last.x, end.x) + 0.5,
+      y: floor + end.y + 5 - EPS,
+      z: Math.max(last.z, end.z) + 0.5,
+    },
+  };
+  const lowerFinal = world.toCampaignBounds(flight.lowerMapId, toWorld(lowerUnit, finalBody));
+  const upperFinalLocal = {
+    min: {
+      x: finalBody.min.x - lowerExit.x + upperExit.x,
+      y: finalBody.min.y + lowerMap.originFeet.y - upperMap.originFeet.y,
+      z: finalBody.min.z - lowerExit.z + upperExit.z,
+    },
+    max: {
+      x: finalBody.max.x - lowerExit.x + upperExit.x,
+      y: finalBody.max.y + lowerMap.originFeet.y - upperMap.originFeet.y,
+      z: finalBody.max.z - lowerExit.z + upperExit.z,
+    },
+  };
+  const upperFinal = world.toCampaignBounds(
+    flight.upperMapId,
+    toWorld(upperScale, upperFinalLocal)
+  );
+  if (
+    !geometry.isSpaceClear(finalBody) ||
+    obstacles.some((solid) => boundsIntersectSolid(lowerFinal, solid, 1e-6)) ||
+    upperObstacles.some((solid) => boundsIntersectSolid(upperFinal, solid, 1e-6)) ||
+    lowerOccupants.some((bounds) => boundsIntersectSolid(lowerFinal, bounds, 0)) ||
+    upperOccupants.some((bounds) => boundsIntersectSolid(upperFinal, bounds, 0)) ||
+    hasBlockedCell(finalBody, lowerBlocked) ||
+    hasBlockedCell(upperFinalLocal, upperBlocked)
+  )
+    unavailable('A creature or obstacle blocks the upper staircase landing');
+}
+
+export function logicalPassageLandingOccupied(world, support, occupants, minimumHeightFeet = null) {
+  if (support.shaftColumns) {
+    return support.shaftColumns.some((column) => {
+      const bottom = Math.max(column.bottomFeet, minimumHeightFeet ?? column.bottomFeet);
+      if (bottom > column.topFeet) return false;
+      const body = {
+        min: { x: column.x - 0.5, y: bottom + EPS, z: column.z - 0.5 },
+        max: { x: column.x + 0.5, y: column.topFeet + 5 - EPS, z: column.z + 0.5 },
+      };
+      return occupantBounds(world, column.mapId, occupants).some((bounds) =>
+        boundsIntersectSolid(body, bounds, 0)
+      );
+    });
+  }
+  const body = bodyBetween(support.positionFeet, support.positionFeet);
+  return occupantBounds(world, support.mapId, occupants).some((bounds) =>
+    boundsIntersectSolid(body, bounds, 0)
+  );
+}
+
+export function requiresLogicalLandingClearance(support) {
+  return !!(support?.sourcePositionFeet || support?.surfaceId?.startsWith('hatch:'));
+}
+
+function doorwayBody(world, map, end, entryWorld) {
+  const feetPerWorld = 5 / map.grid.tileWorldSize;
+  const center = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [axis, entryWorld[axis] * feetPerWorld])
+  );
+  const horizontal = ['north', 'south'].includes(end.side);
+  const normal = horizontal ? 'z' : 'x';
+  const along = horizontal ? 'x' : 'z';
+  const extent = (horizontal ? map.grid.rows : map.grid.cols) * 5;
+  const plane = logicalPassageWallPlane(map, end);
+  const min = { ...center };
+  const max = { ...center };
+  const outside = map.grid.exteriorWalls === true ? 1 : 0;
+  min[normal] = Math.max(-outside, Math.min(center[normal], plane) - 0.5);
+  max[normal] = Math.min(extent + outside, Math.max(center[normal], plane) + 0.5);
+  min[along] = center[along] - 0.5;
+  max[along] = center[along] + 0.5;
+  min.y += EPS;
+  max.y += 5 - EPS;
+  return world.toCampaignBounds(map.id, {
+    min: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, min[axis] / feetPerWorld])),
+    max: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, max[axis] / feetPerWorld])),
+  });
+}
+
+function requireDoorwaySupport(world, map, end, entryWorld, geometry) {
+  const tile = map.grid.tileWorldSize;
+  const margin = (EPS * tile) / 5;
+  const edge = { ...entryWorld };
+  const plane = logicalPassageWallPlane(map, end);
+  if (end.side === 'north') edge.z = (plane * tile) / 5 + margin;
+  if (end.side === 'south') edge.z = (plane * tile) / 5 - margin;
+  if (end.side === 'west') edge.x = (plane * tile) / 5 + margin;
+  if (end.side === 'east') edge.x = (plane * tile) / 5 - margin;
+  const start = world.toCampaignPosition(map.id, entryWorld);
+  const finish = world.toCampaignPosition(map.id, edge);
+  const samples = Math.max(1, Math.ceil(distance(start, finish) / 0.5));
+  for (let index = 0; index <= samples; index++) {
+    const ratio = index / samples;
+    const support = world.findSupportBelow(
+      {
+        x: start.x + (finish.x - start.x) * ratio,
+        y: start.y + EPS,
+        z: start.z + (finish.z - start.z) * ratio,
+      },
+      { mapId: map.id, geometry }
+    );
+    if (!support || support.positionFeet.y < start.y - MAX_STEP_HEIGHT_FEET - EPS)
+      unavailable('The passage crosses unsupported ground near an entrance');
+  }
+}
+
+export function planLogicalPassage(world, passage, mapId, localWorld, options = {}) {
+  if (passage.version === 6 && passage.kind === 'window')
+    return planMappedWindow(world, passage, mapId, localWorld, options);
+  if (!point(localWorld)) throw new Error('Cavern travel requires a valid creature position');
+  if (['door', 'trap-door'].includes(passage.kind) && passage.open !== true)
+    unavailable('The door is closed');
+  if (options.action !== undefined && options.action !== 'cross')
+    throw new Error('A cavern passage supports only crossing');
+  const travelMode = options.travelMode ?? 'ground';
+  if (!['ground', 'fly'].includes(travelMode))
+    throw new Error('Cavern travel requires a ground or flying movement mode');
+  const portal = passage.version === 4 && passage.kind === 'portal';
+  const source = portal ? passage.ends[0] : passage.ends.find((end) => end.mapId === mapId);
+  const target = portal ? passage.ends[1] : passage.ends.find((end) => end.mapId !== mapId);
+  if (!source || source.mapId !== mapId || !target)
+    throw new Error('The cavern passage is not on this map');
+  const sourceMap = world.getMap(mapId);
+  const targetMap = world.getMap(target.mapId);
+  const doorway = passage.version === 2 || passage.version === 5;
+  const entranceName = passage.version === 5 ? 'building doorway' : 'cavern entrance';
+  const passageName = passage.version === 5 ? 'building doorway' : 'cavern passage';
+  let sourceEntry = logicalPassageEndpoint(
+    sourceMap,
+    source,
+    options.getTerrainHeight,
+    options.elevationUnit
+  );
+  let targetEntry = logicalPassageEndpoint(targetMap, target);
+  const vertical = passage.version === 3;
+  const flight = vertical ? world.getPlannedStairLayout?.(passage.id) : null;
+  if (flight?.lowerMapId === mapId)
+    sourceEntry = logicalStairLowerEntry(sourceMap, flight, sourceEntry.world.y);
+  if (flight?.lowerMapId === target.mapId)
+    targetEntry = logicalStairLowerEntry(targetMap, flight, targetEntry.world.y);
+  const flying = travelMode === 'fly';
+  let fromTop = false;
+  if (flight && !flying && mapId === flight.lowerMapId) {
+    const top = flight.lowerPath.at(-2);
+    const topEntry = logicalStairTopEntry(
+      sourceMap,
+      localWorld,
+      { ...top, y: top.y + (sourceEntry.world.y * 5) / sourceMap.grid.tileWorldSize },
+      sourceEntry.world.y
+    );
+    if (topEntry) {
+      sourceEntry = topEntry;
+      fromTop = true;
+    }
+  }
+  const sourceGeometry = options.geometry ?? world.getMapGeometry(mapId);
+  const targetGeometry = world.getMapGeometry(target.mapId);
+  const sourceSupport = localMapSupport(sourceMap, sourceGeometry, sourceEntry.world, {
+    clearanceFeet: 5,
+  });
+  const targetSupport = localMapSupport(targetMap, targetGeometry, targetEntry.world, {
+    clearanceFeet: 5,
+  });
+  const supported = (support, entry, map) => {
+    if (!support) return false;
+    const differenceFeet = ((entry.world.y - support.heightWorld) * 5) / map.grid.tileWorldSize;
+    return passage.version === 5
+      ? differenceFeet >= -EPS && differenceFeet <= MAX_STEP_HEIGHT_FEET + EPS
+      : Math.abs(differenceFeet) <= EPS;
+  };
+  if (!supported(sourceSupport, sourceEntry, sourceMap))
+    unavailable(`The ${entranceName} has no clear supported floor`);
+  if (!supported(targetSupport, targetEntry, targetMap))
+    unavailable('The destination passage has no clear supported landing');
+
+  const sourceWorld = { ...sourceEntry.world };
+  const targetWorld = { ...targetEntry.world };
+  if (passage.version === 5) targetWorld.y = targetSupport.heightWorld;
+  if (flying) {
+    const heightFeet = (localWorld.y - sourceWorld.y) * (5 / sourceMap.grid.tileWorldSize);
+    if (heightFeet < -EPS) unavailable('Fly above the entrance floor before crossing');
+    sourceWorld.y = localWorld.y;
+    targetWorld.y += (heightFeet * targetMap.grid.tileWorldSize) / 5;
+  }
+  const start = world.toCampaignPosition(mapId, localWorld);
+  const entry = world.toCampaignPosition(mapId, sourceWorld);
+  const exit = world.toCampaignPosition(target.mapId, targetWorld);
+  const approach =
+    passage.version === 5 && !flying
+      ? Math.max(Math.abs(start.x - entry.x), Math.abs(start.z - entry.z))
+      : distance(start, entry);
+  if (approach > 5 + EPS) unavailable('Move within 5 feet of this entrance first');
+  if (!flying && Math.abs(start.y - entry.y) > MAX_STEP_HEIGHT_FEET + EPS)
+    unavailable(`The ${entranceName} requires a supported step`);
+  if (!flying) {
+    const samples = Math.max(1, Math.ceil(approach / 0.5));
+    for (let index = 0; index <= samples; index++) {
+      const ratio = index / samples;
+      const support = world.findSupportBelow(
+        {
+          x: start.x + (entry.x - start.x) * ratio,
+          y: Math.max(start.y, entry.y) + EPS,
+          z: start.z + (entry.z - start.z) * ratio,
+        },
+        { mapId, geometry: sourceGeometry }
+      );
+      if (!support || support.positionFeet.y < Math.min(start.y, entry.y) - EPS)
+        unavailable(`The ${entranceName} crosses unsupported ground`);
+    }
+  }
+  const occupants = options.occupants || [];
+  const sourceBodies = [
+    bodyBetween(start, entry),
+    ...(doorway ? [doorwayBody(world, sourceMap, source, sourceWorld)] : []),
+  ];
+  const destinationBodies = [
+    bodyBetween(exit, exit),
+    ...(doorway
+      ? [
+          doorwayBody(
+            world,
+            targetMap,
+            target,
+            passage.version === 5
+              ? {
+                  ...targetWorld,
+                  y: targetWorld.y + targetEntry.world.y - targetSupport.heightWorld,
+                }
+              : targetWorld
+          ),
+        ]
+      : []),
+  ];
+  const curvedTop = fromTop && sourceGeometry.isCurvedSupport(sourceSupport.id);
+  const sourceObstacles = world.getObstacles({
+    mapId,
+    geometry: sourceGeometry,
+    coverBounds: options.coverBounds ?? null,
+    ...(curvedTop ? { excludeMapId: mapId } : {}),
+  });
+  if (curvedTop) {
+    const scale = 5 / sourceMap.grid.tileWorldSize;
+    const height = Math.max(localWorld.y, sourceWorld.y) * scale;
+    const localBody = {
+      min: {
+        x: Math.min(localWorld.x, sourceWorld.x) * scale - 0.5,
+        y: height + EPS,
+        z: Math.min(localWorld.z, sourceWorld.z) * scale - 0.5,
+      },
+      max: {
+        x: Math.max(localWorld.x, sourceWorld.x) * scale + 0.5,
+        y: height + 5 - EPS,
+        z: Math.max(localWorld.z, sourceWorld.z) * scale + 0.5,
+      },
+    };
+    if (!sourceGeometry.isGroundSpaceClear(localBody, height + MAX_STEP_HEIGHT_FEET))
+      unavailable('A wall or low ceiling blocks this staircase');
+    const cover = options.coverBounds ?? sourceMap.terrain.coverBounds ?? [];
+    for (const bounds of cover) sourceObstacles.push(world.toCampaignBounds(mapId, bounds));
+  }
+  const destinationObstacles = world.getObstacles({ mapId: target.mapId });
+  const approachSweep =
+    flight && Math.abs(start.x - entry.x) > EPS && Math.abs(start.z - entry.z) > EPS
+      ? sweptBodyCell(
+          start,
+          entry,
+          0.5,
+          Math.max(start.y, entry.y) + EPS,
+          Math.max(start.y, entry.y) + 5 - EPS
+        )
+      : null;
+  const intersectsSource = (solid) =>
+    sourceBodies.some(
+      (body, index) =>
+        boundsIntersectSolid(body, solid, 0) &&
+        (index !== 0 || !approachSweep || cellIntersectsSolid(approachSweep, solid))
+    );
+  if (
+    sourceObstacles.some(intersectsSource) ||
+    destinationObstacles.some((solid) =>
+      destinationBodies.some((body) => boundsIntersectSolid(body, solid, 0))
+    )
+  )
+    unavailable(`A wall or low ceiling blocks this ${passageName}`);
+  if (
+    occupantBounds(world, mapId, occupants).some(intersectsSource) ||
+    occupantBounds(world, target.mapId, occupants).some((bounds) =>
+      destinationBodies.some((body) => boundsIntersectSolid(body, bounds, 0))
+    )
+  )
+    unavailable(`Another creature blocks this ${passageName}`);
+  if (!flying && doorway) {
+    requireDoorwaySupport(world, sourceMap, source, sourceWorld, sourceGeometry);
+    requireDoorwaySupport(world, targetMap, target, targetWorld, targetGeometry);
+  }
+  const direction = {
+    north: { x: 0, z: 1 },
+    east: { x: -1, z: 0 },
+    south: { x: 0, z: -1 },
+    west: { x: 1, z: 0 },
+  }[target.side];
+  if (flight) validatePhysicalStairRoute(world, flight, mapId, options, occupants, fromTop);
+  const verticalCost = flight
+    ? fromTop
+      ? 5
+      : interiorStairTravelCost(flight)
+    : vertical
+      ? logicalVerticalDistanceFeet(entry.y, exit.y)
+      : 5;
+  const climbMultiplier = !flying && ['ladder', 'rope'].includes(passage.kind) ? 2 : 1;
+  const costFeet =
+    (portal ? 0 : vertical ? verticalCost * climbMultiplier : 5) +
+    Math.max(0, Math.ceil(approach / 5 - EPS) * 5);
+  if (!Number.isSafeInteger(costFeet)) throw new Error('The connection movement cost is invalid');
+  return {
+    connectionId: passage.id,
+    kind: 'logical-passage',
+    targetMapId: target.mapId,
+    targetWorld,
+    targetPose: { kind: flying ? 'flight' : 'ground', world: targetWorld },
+    ...(vertical || portal
+      ? { facingDelta: ((targetMap.quarterTurns - sourceMap.quarterTurns) * Math.PI) / 2 }
+      : { targetFacingAngle: facingAngleFromDirection(direction.x, direction.z) }),
+    costFeet,
+    travelMode,
+  };
+}

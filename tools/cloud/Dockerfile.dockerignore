@@ -10,6 +10,9 @@ tools/*
 !tools/http-body.js
 !tools/assigned-character-change.js
 !tools/published-maps.js
+!tools/scenery-models.js
+!tools/scenery-model-worker.js
+!tools/public-files.js
 !tools/movement-presentations.js
 !tools/physical-dice.js
 !tools/player-undo-sessions.js
@@ -19,12 +22,14 @@ tools/cloud/*
 !tools/cloud/admin-runtime.js
 !tools/cloud/production-runtime.js
 !tools/cloud/production-host.js
+!tools/cloud/protected-assets.js
 !tools/cloud/account-access.js
 !tools/cloud/cloud-error.js
 !tools/cloud/cloud-http.js
 !tools/cloud/campaign-store.js
 !tools/cloud/participant-state.js
 !tools/cloud/participant-changes.js
+!tools/cloud/free-roam-moves.js
 !tools/cloud/event-stream.js
 !tools/cloud/usage-limits.js
 !tools/cloud/immutable-objects.js
@@ -39,6 +44,52 @@ assets/data/*
 !assets/data/resources/**
 !assets/data/SRD2014-NOTICE.txt
 !assets/data/SRD2014-UPSTREAM-LICENSE.txt
+!assets/protected/
+assets/protected/*
+!assets/protected/*.ttasset
+!assets/terrain/
+assets/terrain/*
+!assets/terrain/3d Assets/
+assets/terrain/3d Assets/*
+!assets/terrain/3d Assets/License_Pro.txt
+!assets/terrain/3d Assets/OBJ/
+assets/terrain/3d Assets/OBJ/*
+!assets/terrain/3d Assets/OBJ/*.obj
+!assets/terrain/3d Assets/Textures/
+assets/terrain/3d Assets/Textures/*
+!assets/terrain/3d Assets/Textures/*.png
+!assets/terrain/3d Assets/Textures/*.jpg
+!assets/terrain/3d Assets/Textures/*.jpeg
+!assets/terrain/representatives/
+assets/terrain/representatives/*
+!assets/terrain/representatives/cave-cc0/
+assets/terrain/representatives/cave-cc0/*
+!assets/terrain/representatives/cave-cc0/*.glb
+!assets/terrain/representatives/cave-cc0/SOURCE-NOTICE.txt
+!assets/terrain/representatives/chest-cc0/
+assets/terrain/representatives/chest-cc0/*
+!assets/terrain/representatives/chest-cc0/*.fbx
+!assets/terrain/representatives/chest-cc0/SOURCE-NOTICE.txt
+!assets/terrain/representatives/dungeon/
+assets/terrain/representatives/dungeon/*
+!assets/terrain/representatives/dungeon/*.fbx
+!assets/terrain/representatives/dungeon/SOURCE-NOTICE.txt
+!assets/terrain/representatives/fungal/
+assets/terrain/representatives/fungal/*
+!assets/terrain/representatives/fungal/*.fbx
+!assets/terrain/representatives/fungal/*.png
+!assets/terrain/representatives/fungal/SOURCE-NOTICE.txt
+!assets/terrain/representatives/fungal/Forest_Kit_License.txt
+!assets/terrain/representatives/village/
+assets/terrain/representatives/village/*
+!assets/terrain/representatives/village/*.gltf
+!assets/terrain/representatives/village/*.bin
+!assets/terrain/representatives/village/*.png
+!assets/terrain/representatives/village/SOURCE-NOTICE.txt
 !assets/Items/
 assets/Items/*
 !assets/Items/d20-gold.glb
+!assets/Items/player-dice-set/
+assets/Items/player-dice-set/*
+!assets/Items/player-dice-set/player-dice-set.glb
+!assets/Items/player-dice-set/NOTICE.txt

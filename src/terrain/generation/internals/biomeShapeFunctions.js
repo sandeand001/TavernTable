@@ -5,7 +5,15 @@ import { fbm2, ridge, clamp, randFromSeed, radial, cliffBand } from '../NoisePri
 function _shapeGrassland(x, y, nx, ny, seed, opts) {
   const r = opts.relief ?? 2.5;
   const rough = clamp(opts.roughness ?? 1.0, 0.25, 3);
-  const n = fbm2(nx * 2.2, ny * 2.2, seed, 4 + Math.round(rough), 1.9, 0.55);
+  const frequency = clamp(opts.surfaceFrequency ?? 1, 0.5, 2);
+  const n = fbm2(
+    nx * 2.2 * frequency,
+    ny * 2.2 * frequency,
+    seed,
+    4 + Math.round(rough),
+    1.9,
+    0.55
+  );
   const h = (n - 0.5) * r; // gentle rolls
   return h;
 }
@@ -13,8 +21,17 @@ function _shapeGrassland(x, y, nx, ny, seed, opts) {
 function _shapeHills(x, y, nx, ny, seed, opts) {
   const r = opts.relief ?? 4.0;
   const rough = clamp(opts.roughness ?? 1.1, 0.25, 3);
-  const base = fbm2(nx * 2.8, ny * 2.8, seed, 5 + Math.round(rough), 2.05, 0.5);
-  const bumps = fbm2(nx * 9.0, ny * 9.0, seed + 999, 3, 2.2, 0.5) * 0.3;
+  const frequency = clamp(opts.surfaceFrequency ?? 1, 0.5, 2);
+  const base = fbm2(
+    nx * 2.8 * frequency,
+    ny * 2.8 * frequency,
+    seed,
+    5 + Math.round(rough),
+    2.05,
+    0.5
+  );
+  const detail = clamp(frequency * 2 - 1, 0.5, 1);
+  const bumps = fbm2(nx * 9.0, ny * 9.0, seed + 999, 3, 2.2, 0.5) * 0.3 * detail;
   return (base - 0.5 + bumps) * r;
 }
 
@@ -84,9 +101,7 @@ function _shapeCoast(x, y, nx, ny, seed, opts) {
   const ax = Math.cos(theta);
   const ay = Math.sin(theta);
   // Signed distance along shoreline normal.
-  const t = nx * ax + ny * ay; // ~0..1 across board projected onto axis
-  // Recenter t around 0: t0 < 0 water side, t0 > 0 land side.
-  const t0 = t - 0.5;
+  const t0 = (nx - 0.5) * ax + (ny - 0.5) * ay;
   // Base broad slope: push land positive, water negative.
   let slope = t0 * (r * 1.1);
   // Add moderate noise so coast line meanders but stays monotonic overall.
@@ -209,12 +224,6 @@ function _shapeOasis(x, y, nx, ny, seed, opts) {
   return h;
 }
 
-function _shapeSaltFlats(x, y, nx, ny, seed, opts) {
-  const r = opts.relief ?? 0.8;
-  const n = fbm2(nx * 6.0, ny * 6.0, seed + 91, 2, 2.0, 0.5) - 0.5; // fine micro undulations
-  return n * r + (opts.waterBias ?? -0.3);
-}
-
 function _shapeThornscrub(x, y, nx, ny, seed, opts) {
   const o = { ...opts, relief: opts.relief ?? 2.0, roughness: (opts.roughness ?? 1.0) + 0.2 };
   return _shapeGrassland(x, y, nx, ny, seed + 23, o);
@@ -232,13 +241,6 @@ function _shapeFrozenLake(x, y, nx, ny, seed, opts) {
   return base * (opts.relief ?? 2.0) - Math.abs(opts.waterBias ?? 0.6);
 }
 
-function _shapePackIce(x, y, nx, ny, seed, opts) {
-  const r = opts.relief ?? 1.6;
-  const cells = (Math.sin(nx * 22 + seed) + Math.sin(ny * 21 + seed * 0.7)) * 0.25;
-  const noise = fbm2(nx * 4.0, ny * 4.0, seed + 44, 3, 2.0, 0.55) - 0.5;
-  return (cells + noise * 0.5) * r;
-}
-
 function _shapeScreeSlope(x, y, nx, ny, seed, opts) {
   const r = opts.relief ?? 4.5;
   const ridgey = ridge(nx * 2.5, ny * 2.5, seed + 55, 5) - 0.5;
@@ -249,13 +251,6 @@ function _shapeScreeSlope(x, y, nx, ny, seed, opts) {
 function _shapeCedarHighlands(x, y, nx, ny, seed, opts) {
   const o = { ...opts, relief: opts.relief ?? 3.5 };
   return _shapeHills(x, y, nx, ny, seed + 66, o);
-}
-
-function _shapeGeyserBasin(x, y, nx, ny, seed, opts) {
-  // rolling with random pits (vents)
-  const base = _shapeWetlands(x, y, nx, ny, seed, { ...opts, relief: opts.relief ?? 2.0 });
-  const pits = fbm2(nx * 10.0, ny * 10.0, seed + 77, 2, 2.0, 0.5) - 0.4;
-  return base - pits * 1.2;
 }
 
 function _shapeFloodplain(x, y, nx, ny, seed, opts) {
@@ -281,33 +276,9 @@ function _shapeOcean(x, y, nx, ny, seed, opts) {
   return (bowl * 1.2 + long * 0.3) * (opts.relief ?? 3.0) - Math.abs(opts.waterBias ?? 0.5);
 }
 
-function _shapeCoralReef(x, y, nx, ny, seed, opts) {
-  // shallow shelves with ridges
-  const ring = radial(nx, ny, seed + 121, true, 1.0, 0.0); // high around edges
-  const ridges = ridge(nx * 3.5, ny * 3.5, seed + 122, 4) - 0.5;
-  return (ring * 0.8 + ridges * 0.6) * (opts.relief ?? 2.5);
-}
-
 function _shapeDeadForest(x, y, nx, ny, seed, opts) {
   const base = _shapeSteppe(x, y, nx, ny, seed + 131, { ...opts, relief: opts.relief ?? 1.7 });
   return base - 0.3;
-}
-
-function _shapePetrifiedForest(x, y, nx, ny, seed, opts) {
-  const h = _shapeHills(x, y, nx, ny, seed + 141, { ...opts, relief: opts.relief ?? 3.2 });
-  const cracks = cliffBand(nx, ny, seed + 142, 90, 0.06) + cliffBand(nx, ny, seed + 143, 0, 0.06);
-  return h + cracks * 0.6;
-}
-
-function _shapeBambooThicket(x, y, nx, ny, seed, opts) {
-  // gentle longitudinal ridges
-  const dir = randFromSeed(seed, 7) * 360;
-  const dune = _shapeSandDunes(x, y, nx, ny, seed + 151, {
-    ...opts,
-    relief: opts.relief ?? 2.2,
-    orientation: dir,
-  });
-  return dune * 0.7;
 }
 
 function _shapeOrchard(x, y, nx, ny, seed) {
@@ -447,27 +418,21 @@ const RECIPE_INDEX = {
   // Desert variants
   desertCold: _shapeDesertCold,
   oasis: _shapeOasis,
-  saltFlats: _shapeSaltFlats,
   thornscrub: _shapeThornscrub,
   // Arctic
   glacier: _shapeGlacier,
   frozenLake: _shapeFrozenLake,
-  packIce: _shapePackIce,
   // Mountain
   screeSlope: _shapeScreeSlope,
   cedarHighlands: _shapeCedarHighlands,
-  geyserBasin: _shapeGeyserBasin,
   // Wetlands
   floodplain: _shapeFloodplain,
   bloodMarsh: _shapeBloodMarsh,
   mangrove: _shapeMangrove,
   // Aquatic
   ocean: _shapeOcean,
-  coralReef: _shapeCoralReef,
   // Forest variants
   deadForest: _shapeDeadForest,
-  petrifiedForest: _shapePetrifiedForest,
-  bambooThicket: _shapeBambooThicket,
   orchard: _shapeOrchard,
   mysticGrove: _shapeMysticGrove,
   feywildBloom: _shapeFeywildBloom,

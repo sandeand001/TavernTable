@@ -1,0 +1,1386 @@
+{
+  "version": 1,
+  "sourcePack": "pure-poly-mining-cave-blacksmith",
+  "keyId": "pure-poly-v1",
+  "files": [
+    {
+      "assetId": "pure-poly-stalagmite-01",
+      "source": "PP_Stalagmite_01.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-01.ttasset",
+      "bytes": 15012,
+      "sha256": "3e28cb436be0b9baaaf219fd09a45eec45f3308097841f47b2bba857c6a3035f"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-02",
+      "source": "PP_Stalagmite_02.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-02.ttasset",
+      "bytes": 19160,
+      "sha256": "2a627e0ccac1869748cb5b7db601ec09c3fd73c41e700f20feda0d67843206d6"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-03",
+      "source": "PP_Stalagmite_03.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-03.ttasset",
+      "bytes": 17180,
+      "sha256": "a574bf552e9b4941a3131f628f631aabf89afc36a72fece1d6306d01608a8c3f"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-04",
+      "source": "PP_Stalagmite_04.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-04.ttasset",
+      "bytes": 17972,
+      "sha256": "259c91fdc4361a3dfd0a2756f71c2b32ff166d27c84d3706a171fad4e6e73d22"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-05",
+      "source": "PP_Stalagmite_05.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-05.ttasset",
+      "bytes": 22156,
+      "sha256": "1e453bfd7a7a838df6e6f314e367c19b9abd5d87c67150c87327b41ca5af2960"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-06",
+      "source": "PP_Stalagmite_06.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-06.ttasset",
+      "bytes": 20084,
+      "sha256": "7029849242d06fe3e557e9b687fae032b9eea80bc7eb2aca2f3e2a8fdbec363c"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-07",
+      "source": "PP_Stalagmite_07.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-07.ttasset",
+      "bytes": 24048,
+      "sha256": "6678bb8d986f368b2375826006998cf17b67ff5d4f20e3caeb0133cd18ef8f60"
+    },
+    {
+      "assetId": "pure-poly-stalagmite-08",
+      "source": "PP_Stalagmite_08.fbx",
+      "path": "assets/protected/pure-poly-stalagmite-08.ttasset",
+      "bytes": 26192,
+      "sha256": "187c091760306aa8a8582c8be6327fcfa900b6151f51473cc40a07dc628a54f7"
+    },
+    {
+      "assetId": "pure-poly-cave-column-01",
+      "source": "PP_Rock_Column_01.fbx",
+      "path": "assets/protected/pure-poly-cave-column-01.ttasset",
+      "bytes": 54512,
+      "sha256": "54993c11ca96c2bbc4fcf5945e961dc6301f1048d0208ae156e17faafd1884b7"
+    },
+    {
+      "assetId": "pure-poly-cave-column-02",
+      "source": "PP_Rock_Column_02.fbx",
+      "path": "assets/protected/pure-poly-cave-column-02.ttasset",
+      "bytes": 56664,
+      "sha256": "3111e6444955a3103d78bccfb8873979e30c767406bb31ff164586c9cd61eefe"
+    },
+    {
+      "assetId": "pure-poly-cave-column-03",
+      "source": "PP_Rock_Column_03.fbx",
+      "path": "assets/protected/pure-poly-cave-column-03.ttasset",
+      "bytes": 42372,
+      "sha256": "f67eddb3efc4e811f938d6e02271d0463655646a3c0f1abfdbdca5ebc672c746"
+    },
+    {
+      "assetId": "pure-poly-cave-column-04",
+      "source": "PP_Rock_Column_04.fbx",
+      "path": "assets/protected/pure-poly-cave-column-04.ttasset",
+      "bytes": 39284,
+      "sha256": "2601cd1c46af7df4b76eef607dc9405bbff5e200c1a3c338647c37b257309afc"
+    },
+    {
+      "assetId": "pure-poly-cave-column-05",
+      "source": "PP_Rock_Column_05.fbx",
+      "path": "assets/protected/pure-poly-cave-column-05.ttasset",
+      "bytes": 56276,
+      "sha256": "91e9cd2e217cdac0b32cf3b9dd8fb729fa2acc316abf7db33a18465643e3b696"
+    },
+    {
+      "assetId": "pure-poly-rock-01",
+      "source": "PP_Rock_01.fbx",
+      "path": "assets/protected/pure-poly-rock-01.ttasset",
+      "bytes": 26912,
+      "sha256": "05be17fc924afb9df6775bd8cf441a701baed045c5b18dcd5160970a2e44c7ac"
+    },
+    {
+      "assetId": "pure-poly-rock-02",
+      "source": "PP_Rock_02.fbx",
+      "path": "assets/protected/pure-poly-rock-02.ttasset",
+      "bytes": 28500,
+      "sha256": "d735a0fd0376e891a00183752c7f93b1eac14a3a3203d065a3059939a6eae2e8"
+    },
+    {
+      "assetId": "pure-poly-rock-03",
+      "source": "PP_Rock_03.fbx",
+      "path": "assets/protected/pure-poly-rock-03.ttasset",
+      "bytes": 29772,
+      "sha256": "4b169d9d0d6678e21aa06212b80d8764d97bb63be9193cb4428b4e6a9dedf723"
+    },
+    {
+      "assetId": "pure-poly-rock-04",
+      "source": "PP_Rock_04.fbx",
+      "path": "assets/protected/pure-poly-rock-04.ttasset",
+      "bytes": 50356,
+      "sha256": "b6ba8fbf98641b76110e5925a6fcd838b06f4749228b39858477bfe02d8f8cbb"
+    },
+    {
+      "assetId": "pure-poly-rock-05",
+      "source": "PP_Rock_05.fbx",
+      "path": "assets/protected/pure-poly-rock-05.ttasset",
+      "bytes": 45900,
+      "sha256": "82095e6d8854dd6157fa280c0150a109cc61f3b2330f0700ab08eb42bd8a4191"
+    },
+    {
+      "assetId": "pure-poly-rock-06",
+      "source": "PP_Rock_06.fbx",
+      "path": "assets/protected/pure-poly-rock-06.ttasset",
+      "bytes": 32260,
+      "sha256": "0896833c835c87707d84c976e797a76d49788afe99d4d169e59dfb8612f6894e"
+    },
+    {
+      "assetId": "pure-poly-rock-07",
+      "source": "PP_Rock_07.fbx",
+      "path": "assets/protected/pure-poly-rock-07.ttasset",
+      "bytes": 28028,
+      "sha256": "506bfe89939c742c84c59180964a612b7312b8467831daabff8d0a8734481820"
+    },
+    {
+      "assetId": "pure-poly-rock-pile-01",
+      "source": "PP_Rock_Pile_01.fbx",
+      "path": "assets/protected/pure-poly-rock-pile-01.ttasset",
+      "bytes": 50552,
+      "sha256": "0438f61886e7b01622665a65544aab39ec6e15913b8feb8b734f03953b67fe33"
+    },
+    {
+      "assetId": "pure-poly-rock-pile-03",
+      "source": "PP_Rock_Pile_03.fbx",
+      "path": "assets/protected/pure-poly-rock-pile-03.ttasset",
+      "bytes": 35756,
+      "sha256": "affc2ff10f04df8e63b16ba4c1bb1aab51d1c57f1b0f2ddbd102977c2ad20db0"
+    },
+    {
+      "assetId": "pure-poly-rock-pile-09",
+      "source": "PP_Rock_Pile_09.fbx",
+      "path": "assets/protected/pure-poly-rock-pile-09.ttasset",
+      "bytes": 72804,
+      "sha256": "a1c380296dabc21eacb0bac31f37b61f503c7daf481d93eea513ef2c266a2e2a"
+    },
+    {
+      "assetId": "pure-poly-rock-brown-01",
+      "source": "PP_Rock_Brown_01.fbx",
+      "path": "assets/protected/pure-poly-rock-brown-01.ttasset",
+      "bytes": 29728,
+      "sha256": "75583128a18e94b08746332c3002d9a8ed05f3607663cd40e11c3a20d0aa4abb"
+    },
+    {
+      "assetId": "pure-poly-rock-brown-02",
+      "source": "PP_Rock_Brown_02.fbx",
+      "path": "assets/protected/pure-poly-rock-brown-02.ttasset",
+      "bytes": 31944,
+      "sha256": "05afa2c03841c5d2e40f31fb2db2851ae4777298d27fd4a56513ff41e25636bf"
+    },
+    {
+      "assetId": "pure-poly-rock-brown-04",
+      "source": "PP_Rock_Brown_04.fbx",
+      "path": "assets/protected/pure-poly-rock-brown-04.ttasset",
+      "bytes": 37708,
+      "sha256": "0760ff7008cfdac5c855252ad5d179b9579bd784f2e021c14b7d83c9ec9e24a1"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-01",
+      "source": "PP_Rock_Moss_01.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-01.ttasset",
+      "bytes": 32500,
+      "sha256": "9be62e503a8bd69a5ba930d40c278fcb00fb93dadaaf00396fa6892013f35c09"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-02",
+      "source": "PP_Rock_Moss_02.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-02.ttasset",
+      "bytes": 35084,
+      "sha256": "220a7d080b96bcb2bce494e7e3af78384389b5892db9134664d17eec6045e7c3"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-03",
+      "source": "PP_Rock_Moss_03.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-03.ttasset",
+      "bytes": 34256,
+      "sha256": "23700bed98d9135e4d832bfa0a60f5a94aa5637ae35a5a93fa5da479428b49b4"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-04",
+      "source": "PP_Rock_Moss_04.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-04.ttasset",
+      "bytes": 55804,
+      "sha256": "a8aa0efe4ddc9bff0c532ca0d792ca98c297733bca945034a8f20f5cbdaed11b"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-05",
+      "source": "PP_Rock_Moss_05.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-05.ttasset",
+      "bytes": 53044,
+      "sha256": "99ed9fb004155d6653aaa9aa71506f98df5710d28c7d8b13003c211662c152db"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-06",
+      "source": "PP_Rock_Moss_06.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-06.ttasset",
+      "bytes": 38912,
+      "sha256": "71201b024da3a75c8d40da97b42b389f6e14f1141f48a7757c2daa241055d175"
+    },
+    {
+      "assetId": "pure-poly-rock-moss-07",
+      "source": "PP_Rock_Moss_07.fbx",
+      "path": "assets/protected/pure-poly-rock-moss-07.ttasset",
+      "bytes": 34776,
+      "sha256": "a85d4051b94c8d6a9b80a623ab7a650efe24156ad559ff0f174d4afec8b871e0"
+    },
+    {
+      "assetId": "pure-poly-pebbles-01",
+      "source": "PP_Pebbles_01.fbx",
+      "path": "assets/protected/pure-poly-pebbles-01.ttasset",
+      "bytes": 27648,
+      "sha256": "b4ffef2e263d0888192da386575283f90b25d1702e8c257e64562025872f247e"
+    },
+    {
+      "assetId": "pure-poly-pebbles-02",
+      "source": "PP_Pebbles_02.fbx",
+      "path": "assets/protected/pure-poly-pebbles-02.ttasset",
+      "bytes": 34588,
+      "sha256": "08eefdc6b96d0fed6f37f4aeb584cfb9eb7e57afc568f34ae0fa69d4451ba654"
+    },
+    {
+      "assetId": "pure-poly-pebbles-03",
+      "source": "PP_Pebbles_03.fbx",
+      "path": "assets/protected/pure-poly-pebbles-03.ttasset",
+      "bytes": 43224,
+      "sha256": "70cd97ef975c2fa287f06e12402da6137125170dd233b06f2cd952b784a05265"
+    },
+    {
+      "assetId": "pure-poly-pebbles-04",
+      "source": "PP_Pebbles_04.fbx",
+      "path": "assets/protected/pure-poly-pebbles-04.ttasset",
+      "bytes": 42324,
+      "sha256": "535b20f8eebac47409bf5cb3160eb369d3eba64c9d5fba411f4fa9a4bd5a96af"
+    },
+    {
+      "assetId": "pure-poly-pebbles-05",
+      "source": "PP_Pebbles_05.fbx",
+      "path": "assets/protected/pure-poly-pebbles-05.ttasset",
+      "bytes": 57320,
+      "sha256": "f48d2541dd641b42df7ffc2af55dff6934ae8c72a5ca93e9c967f5df6900e161"
+    },
+    {
+      "assetId": "pure-poly-pebbles-06",
+      "source": "PP_Pebbles_06.fbx",
+      "path": "assets/protected/pure-poly-pebbles-06.ttasset",
+      "bytes": 49160,
+      "sha256": "7c359642be0f9034bd8fec70d3b77b9481a55fab319e2cadeff5b52316701c58"
+    },
+    {
+      "assetId": "pure-poly-pebbles-08",
+      "source": "PP_Pebbles_08.fbx",
+      "path": "assets/protected/pure-poly-pebbles-08.ttasset",
+      "bytes": 24520,
+      "sha256": "d72216262e07af96c201801dcce651ceab71c29095ae8d29cee1f3ea5c659a59"
+    },
+    {
+      "assetId": "pure-poly-pebbles-09",
+      "source": "PP_Pebbles_09.fbx",
+      "path": "assets/protected/pure-poly-pebbles-09.ttasset",
+      "bytes": 25104,
+      "sha256": "4449276db3f4a81bccc5c38f501c91869edb9937c87d5c53d90348c22000a99e"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01",
+      "source": "PP_Crystal_Cluster_01_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01.ttasset",
+      "bytes": 20676,
+      "sha256": "f4558e31e278d9cce30c0cefdaf5d60a3d37b6ddecd3690dc573044cbc34d7fb"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02",
+      "source": "PP_Crystal_Cluster_02_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02.ttasset",
+      "bytes": 27548,
+      "sha256": "2f8b4f3674deade25a458116e72a6cafd9b165eb7753efa235671c510198c9ff"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03",
+      "source": "PP_Crystal_Cluster_03_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03.ttasset",
+      "bytes": 19464,
+      "sha256": "e9e36bd644ff1a893bdc7ade155668c521ed6069ad55ed3854cda6a4fc7a578b"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04",
+      "source": "PP_Crystal_Cluster_04_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04.ttasset",
+      "bytes": 23996,
+      "sha256": "477a89970b56f68999a003d9199c480617f8baecf1e7f5211c1a140213b60fba"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05",
+      "source": "PP_Crystal_Cluster_05_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05.ttasset",
+      "bytes": 25140,
+      "sha256": "67aaa11d15776f7666c46f5da448bdd490b3e492b3776960d5f343aca1c795ab"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06",
+      "source": "PP_Crystal_Cluster_06_Blue.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06.ttasset",
+      "bytes": 22504,
+      "sha256": "a6bb9d053d0a920c787e0710f618cfc7dec52f057b4c7eb846d3dd44f915fe13"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-green",
+      "source": "PP_Crystal_Cluster_01_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-green.ttasset",
+      "bytes": 20680,
+      "sha256": "7049b47c3169842bd708a00488cad94d8ac6fd8ca0139c8c9ad0c0d5d20fe6da"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-green",
+      "source": "PP_Crystal_Cluster_02_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-green.ttasset",
+      "bytes": 27548,
+      "sha256": "5ad9394fce83fd24b09d94cd33df3e485827b2013372a5a8006c8c339d13f1c9"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-green",
+      "source": "PP_Crystal_Cluster_03_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-green.ttasset",
+      "bytes": 19464,
+      "sha256": "08cc5e5f888382a8d85538c6fb11ea838d9ed7c5a715f8717cc5612c22ab9da4"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-green",
+      "source": "PP_Crystal_Cluster_04_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-green.ttasset",
+      "bytes": 23996,
+      "sha256": "1335c7010df2570cb5667ffd26f301ed984959f37e7fafd166e4948e618b4350"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-green",
+      "source": "PP_Crystal_Cluster_05_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-green.ttasset",
+      "bytes": 25140,
+      "sha256": "3d7ce7d2416f1927f6fad62230646632946dd28f990ab1dda983170e55d39fcc"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-green",
+      "source": "PP_Crystal_Cluster_06_Green.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-green.ttasset",
+      "bytes": 22504,
+      "sha256": "dc2b1acbebd9a6b1f28eb43ba4251b1b7d91e53bae711e89a59291904c180a18"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-red",
+      "source": "PP_Crystal_Cluster_01_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-red.ttasset",
+      "bytes": 20680,
+      "sha256": "bc7b0f8176cc47320fde3df9a69ab8d7de99ec782916a7c6328db21decfad050"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-red",
+      "source": "PP_Crystal_Cluster_02_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-red.ttasset",
+      "bytes": 27548,
+      "sha256": "2ab92cded705a3009915ea76574f07b090574f69d88eae31e86f2348a2d54459"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-red",
+      "source": "PP_Crystal_Cluster_03_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-red.ttasset",
+      "bytes": 19464,
+      "sha256": "3d008d2e7b1442a89a8bd1f50fb20dbf7d85bd78c28d575b5ba6b322afb2a2ef"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-red",
+      "source": "PP_Crystal_Cluster_04_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-red.ttasset",
+      "bytes": 23992,
+      "sha256": "0a32eb3495774a466fae755b02b218aa7dd49e611a56e4ea45036def8ae17194"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-red",
+      "source": "PP_Crystal_Cluster_05_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-red.ttasset",
+      "bytes": 25140,
+      "sha256": "3300dcb435246dfb928f9dab8872a60a568caf0225fa553fee0b82cb0469f850"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-red",
+      "source": "PP_Crystal_Cluster_06_Red.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-red.ttasset",
+      "bytes": 22504,
+      "sha256": "8ccb37280fc28aaae5cfe1f4cf0f17aafbe546c6e136094ed366653d14185ad2"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-copper",
+      "source": "PP_Crystal_Cluster_01_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-copper.ttasset",
+      "bytes": 20680,
+      "sha256": "4d2303042dfe4780f3962b9fce2ad1901b4f8823ff1657e9184a7970314dde12"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-copper",
+      "source": "PP_Crystal_Cluster_02_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-copper.ttasset",
+      "bytes": 27548,
+      "sha256": "554acb01a0858d2f709a47a47e9568a39c501d583e255c39eccc34a8217187a4"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-copper",
+      "source": "PP_Crystal_Cluster_03_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-copper.ttasset",
+      "bytes": 19464,
+      "sha256": "fff227e53d6a3654cacedaac9467f7ef2c483c8edea8d247a7bfcc1df06a72e1"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-copper",
+      "source": "PP_Crystal_Cluster_04_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-copper.ttasset",
+      "bytes": 23996,
+      "sha256": "0186a23f5cea2db05895b16cec2dfd899cfffd69ae52ac42228702d9f31dc8c2"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-copper",
+      "source": "PP_Crystal_Cluster_05_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-copper.ttasset",
+      "bytes": 25144,
+      "sha256": "9a92a9088d9470db4ce38ccc2a294743e2687e5edc5a492e8ad6d36cd14d9ce6"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-copper",
+      "source": "PP_Crystal_Cluster_06_Copper.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-copper.ttasset",
+      "bytes": 22504,
+      "sha256": "fdd01fe42f893d9e224eb0c99657bbb70a18fda3fbf58bda3581f0e623bd338a"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-gold",
+      "source": "PP_Crystal_Cluster_01_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-gold.ttasset",
+      "bytes": 20680,
+      "sha256": "df6c1c36b4e9e558fbcd6ebd9d647b031d61826eac2f489a0dedc09df60b9495"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-gold",
+      "source": "PP_Crystal_Cluster_02_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-gold.ttasset",
+      "bytes": 27548,
+      "sha256": "e178965fc92ba9be5765dd62e15cb2fe1fce5caafc98f2b72a2c7fedbcc9c288"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-gold",
+      "source": "PP_Crystal_Cluster_03_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-gold.ttasset",
+      "bytes": 19464,
+      "sha256": "a756504b66a488c7eeccd9cd3cbff9b57b2487f282f5def160a313c964048ddf"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-gold",
+      "source": "PP_Crystal_Cluster_04_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-gold.ttasset",
+      "bytes": 23996,
+      "sha256": "a2dcaa221e4bf6bc912c52b1d3b5c9a19cfc93ab29e7c7ce5094e13e8e5fc071"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-gold",
+      "source": "PP_Crystal_Cluster_05_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-gold.ttasset",
+      "bytes": 25140,
+      "sha256": "62762a0e41de961176443f9fa7cd5756145e0ce18fd002bbea2839c0bdc0636e"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-gold",
+      "source": "PP_Crystal_Cluster_06_Gold.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-gold.ttasset",
+      "bytes": 22504,
+      "sha256": "a6c9608010ad1daf3c6977bd67bc970cd224b35e0af39637028cb48e6fdf5f85"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-iron",
+      "source": "PP_Crystal_Cluster_01_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-iron.ttasset",
+      "bytes": 20680,
+      "sha256": "98109b0eba51d63fb9c47ceee7e828ac7a4c7da9726aae1b0d97c712574fe26a"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-iron",
+      "source": "PP_Crystal_Cluster_02_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-iron.ttasset",
+      "bytes": 27548,
+      "sha256": "73a1453d62206a5c8259186d71b82b629bbd43d9eb34afb8fb39ad4b4911a706"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-iron",
+      "source": "PP_Crystal_Cluster_03_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-iron.ttasset",
+      "bytes": 19464,
+      "sha256": "039f0cd121b88cd565efb0d0ce9d5c82aba0bf1a12b9eade73a7f810bab93a7a"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-iron",
+      "source": "PP_Crystal_Cluster_04_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-iron.ttasset",
+      "bytes": 23996,
+      "sha256": "2fe2d665df2003ed1a0db34ffb882870ddba9cd6f895c9f3d83b10df1dbb5de0"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-iron",
+      "source": "PP_Crystal_Cluster_05_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-iron.ttasset",
+      "bytes": 25140,
+      "sha256": "5e7ffb4365417b06563d2dffd1509198e0b070694bbc8b41582756fda615c4f3"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-iron",
+      "source": "PP_Crystal_Cluster_06_Iron.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-iron.ttasset",
+      "bytes": 22504,
+      "sha256": "ee33b537dc8720b581b7b9393946684e8459522f794e9f6df7f7ca927a903f15"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-01-silver",
+      "source": "PP_Crystal_Cluster_01_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-01-silver.ttasset",
+      "bytes": 20680,
+      "sha256": "d4e4b4480cee258ddddd0bb154d0f2871369e68533ed2282fc4534b951dd45b5"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-02-silver",
+      "source": "PP_Crystal_Cluster_02_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-02-silver.ttasset",
+      "bytes": 27548,
+      "sha256": "15ed71e8de657a6765b65e810394ac3b4f06c95a680591fb8e378b946aa4dfa3"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-03-silver",
+      "source": "PP_Crystal_Cluster_03_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-03-silver.ttasset",
+      "bytes": 19464,
+      "sha256": "b1ed91bf147180a288c29ce18b74e54c25cc8d97f7a6546918ba89204f819d5b"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-04-silver",
+      "source": "PP_Crystal_Cluster_04_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-04-silver.ttasset",
+      "bytes": 23996,
+      "sha256": "e2c2431e686b9bbe1392543302a70591dd3dcfa714d67828a9ce9224cad441d7"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-05-silver",
+      "source": "PP_Crystal_Cluster_05_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-05-silver.ttasset",
+      "bytes": 25112,
+      "sha256": "3b90371c61859a432631ce52f1f0b066e796adcb1284670c141b36adc3100f5a"
+    },
+    {
+      "assetId": "pure-poly-crystal-cluster-06-silver",
+      "source": "PP_Crystal_Cluster_06_Silver.fbx",
+      "path": "assets/protected/pure-poly-crystal-cluster-06-silver.ttasset",
+      "bytes": 22504,
+      "sha256": "2292f58761843981e5fa3c4e981b0bfae498477a983c638cf5b6716625408efb"
+    },
+    {
+      "assetId": "pure-poly-cactus-01",
+      "source": "PP_Cactus_01.fbx",
+      "path": "assets/protected/pure-poly-cactus-01.ttasset",
+      "bytes": 79052,
+      "sha256": "b524a79f26f732eafd5b1760f24fed3b7f552bfdbdc8c61701dbc2e92a77d685"
+    },
+    {
+      "assetId": "pure-poly-cactus-02",
+      "source": "PP_Cactus_02.fbx",
+      "path": "assets/protected/pure-poly-cactus-02.ttasset",
+      "bytes": 125992,
+      "sha256": "35fb2177295cb2193b45ba002e39a32b4e28f43e2acd9636907a70426af5a64a"
+    },
+    {
+      "assetId": "pure-poly-cactus-03",
+      "source": "PP_Cactus_03.fbx",
+      "path": "assets/protected/pure-poly-cactus-03.ttasset",
+      "bytes": 194120,
+      "sha256": "0e68bb2dbe01fdebab8e89e2ad51a538e4e9ff3d87b9a6393ba74beca01d148a"
+    },
+    {
+      "assetId": "pure-poly-cactus-06",
+      "source": "PP_Cactus_06.fbx",
+      "path": "assets/protected/pure-poly-cactus-06.ttasset",
+      "bytes": 62764,
+      "sha256": "40f7df252b66d2118ffa293b9a8d3619b4c77c5a97ed90d6895188139d40761c"
+    },
+    {
+      "assetId": "pure-poly-cactus-09",
+      "source": "PP_Cactus_09.fbx",
+      "path": "assets/protected/pure-poly-cactus-09.ttasset",
+      "bytes": 121260,
+      "sha256": "ad4a671be1a46e0e0bcdaa392c60b215020b0207ebf9352dd7d79795ba8df809"
+    },
+    {
+      "assetId": "pure-poly-cactus-12",
+      "source": "PP_Cactus_12.fbx",
+      "path": "assets/protected/pure-poly-cactus-12.ttasset",
+      "bytes": 50360,
+      "sha256": "cc688b4e971d03ede04c16317a6fba203797691ccd417b74245f234398f02c28"
+    },
+    {
+      "assetId": "pure-poly-cactus-13",
+      "source": "PP_Cactus_13.fbx",
+      "path": "assets/protected/pure-poly-cactus-13.ttasset",
+      "bytes": 73472,
+      "sha256": "247e43dd6b2b0226228f0b9548366182b2603767e956c0d3663003ddea32f18e"
+    },
+    {
+      "assetId": "pure-poly-cactus-16",
+      "source": "PP_Cactus_16.fbx",
+      "path": "assets/protected/pure-poly-cactus-16.ttasset",
+      "bytes": 53996,
+      "sha256": "9131dabca542a1a3ce323d908e4bf8e47cef7356cbf5f1bbc993b5fb0817c12f"
+    },
+    {
+      "assetId": "pure-poly-cactus-17",
+      "source": "PP_Cactus_17.fbx",
+      "path": "assets/protected/pure-poly-cactus-17.ttasset",
+      "bytes": 120132,
+      "sha256": "a9654d09176746b196131cbcccbb4ec4d9edb6f748da0b4d706cdd6f2b91fa4c"
+    },
+    {
+      "assetId": "pure-poly-cactus-22",
+      "source": "PP_Cactus_22.fbx",
+      "path": "assets/protected/pure-poly-cactus-22.ttasset",
+      "bytes": 117620,
+      "sha256": "6d5d740b4e01310305b2e07b2bbcc3cecd9ee1db9d0cc084dbf73dad02f99b98"
+    },
+    {
+      "assetId": "pure-poly-mushroom-brown-01",
+      "source": "PP_Mushroom_Dark_Brown_01.fbx",
+      "path": "assets/protected/pure-poly-mushroom-brown-01.ttasset",
+      "bytes": 39988,
+      "sha256": "8b4e6816c84b37e315bd648f1f7e818f86ef3bdbdd18c778ad8195e1db9da0b9"
+    },
+    {
+      "assetId": "pure-poly-mushroom-brown-02",
+      "source": "PP_Mushroom_Dark_Brown_02.fbx",
+      "path": "assets/protected/pure-poly-mushroom-brown-02.ttasset",
+      "bytes": 67936,
+      "sha256": "a2760d184295c91e778d1eecf10547471ec2a94b8f57cf91f18dc1d8a26d2f14"
+    },
+    {
+      "assetId": "pure-poly-mushroom-brown-03",
+      "source": "PP_Mushroom_Dark_Brown_03.fbx",
+      "path": "assets/protected/pure-poly-mushroom-brown-03.ttasset",
+      "bytes": 34704,
+      "sha256": "dadee49b1b61492395c7926b7a998e9821d201546c96969a7fba90fc0066c407"
+    },
+    {
+      "assetId": "pure-poly-mushroom-brown-08",
+      "source": "PP_Mushroom_Dark_Brown_08.fbx",
+      "path": "assets/protected/pure-poly-mushroom-brown-08.ttasset",
+      "bytes": 88076,
+      "sha256": "7e37d8396fb280e72d953227b17b3e46c335e5f2c84142d23ce79d32024a5b21"
+    },
+    {
+      "assetId": "pure-poly-mushroom-long-02",
+      "source": "PP_Mushroom_Long_Dark_Brown_02.fbx",
+      "path": "assets/protected/pure-poly-mushroom-long-02.ttasset",
+      "bytes": 34456,
+      "sha256": "6bdb6d9681b9c2d06e65757351238ac661754aa30fd55109e6c04c553d778bf9"
+    },
+    {
+      "assetId": "pure-poly-mushroom-long-03",
+      "source": "PP_Mushroom_Long_Dark_Brown_03.fbx",
+      "path": "assets/protected/pure-poly-mushroom-long-03.ttasset",
+      "bytes": 35456,
+      "sha256": "c9ac8bebed5577c17e62868945fd035a39314f91e5502444cf98e56ec4013f1e"
+    },
+    {
+      "assetId": "pure-poly-mushroom-long-07",
+      "source": "PP_Mushroom_Long_Dark_Brown_07.fbx",
+      "path": "assets/protected/pure-poly-mushroom-long-07.ttasset",
+      "bytes": 65812,
+      "sha256": "17e702ece2a76081e8785730fab927cb8f923e03ba32c5159cbff839d4828a36"
+    },
+    {
+      "assetId": "pure-poly-mushroom-long-10",
+      "source": "PP_Mushroom_Long_Dark_Brown_10.fbx",
+      "path": "assets/protected/pure-poly-mushroom-long-10.ttasset",
+      "bytes": 91896,
+      "sha256": "483cb968a7a55bdf541e2aa7b002a0c4b861b2670212c4911be753109333797c"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-01",
+      "source": "PP_Mushrooms_Brown_01.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-01.ttasset",
+      "bytes": 68528,
+      "sha256": "ed3bab3e90913d34824fc64eda4025b977dd8ce19b5eaeb32cfe32d02cee9168"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-02",
+      "source": "PP_Mushrooms_Brown_02.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-02.ttasset",
+      "bytes": 79740,
+      "sha256": "9c0aa9a557a7bbbd01cf44c7d38eb646a8e1ee6d46bbb1d819e3c2628f9551f2"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-03",
+      "source": "PP_Mushrooms_Brown_03.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-03.ttasset",
+      "bytes": 78532,
+      "sha256": "3bce28d94d30a0fbf32d9401ff0475813524b55aa9c8f7bb133eda9d15dad6cf"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-04",
+      "source": "PP_Mushrooms_Brown_04.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-04.ttasset",
+      "bytes": 72348,
+      "sha256": "dfb6a2f582bc821e4d5d531943df639932da161d63568464ad04713c215d36c2"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-05",
+      "source": "PP_Mushrooms_Brown_05.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-05.ttasset",
+      "bytes": 108844,
+      "sha256": "8ff24f527e0f12005d030f0caa3524fb43a6b5dad54e6fb68eef93de7719a2f8"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-06",
+      "source": "PP_Mushrooms_Brown_06.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-06.ttasset",
+      "bytes": 97636,
+      "sha256": "73937473a74038f03fa70f9d0f9dd56f569236811f89a331806f7e03bb5cdd39"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-07",
+      "source": "PP_Mushrooms_Brown_07.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-07.ttasset",
+      "bytes": 104416,
+      "sha256": "80a640d46aaf70ec60a0b8f91bced35f158f2511bf57c90455eca78340ca3083"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-stone-01",
+      "source": "PP_Mushrooms_Stone_Brown_01.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-stone-01.ttasset",
+      "bytes": 71704,
+      "sha256": "b2508073a4a6605b50ffdd9bda6345964d8c7e992afcffd0f654286044b24919"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-stone-02",
+      "source": "PP_Mushrooms_Stone_Brown_02.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-stone-02.ttasset",
+      "bytes": 104416,
+      "sha256": "04ea1ffab58c26bd6ee6538567a81247eed72f86aa906d1b53fb4ae1200eb6c3"
+    },
+    {
+      "assetId": "pure-poly-mushroom-cluster-stone-03",
+      "source": "PP_Mushrooms_Stone_Brown_03.fbx",
+      "path": "assets/protected/pure-poly-mushroom-cluster-stone-03.ttasset",
+      "bytes": 77980,
+      "sha256": "cc0fd6630b72f9da585d7dc497f6ac9d67a7050c2b727eda3aab5e6b3c6f117a"
+    },
+    {
+      "assetId": "pure-poly-grass-01",
+      "source": "PP_Grass_01.fbx",
+      "path": "assets/protected/pure-poly-grass-01.ttasset",
+      "bytes": 37680,
+      "sha256": "b01829e7a1535aeac82c53f60b6241a3712d38c8f879ee73ea79a4dd3dc4d1be"
+    },
+    {
+      "assetId": "pure-poly-grass-02",
+      "source": "PP_Grass_02.fbx",
+      "path": "assets/protected/pure-poly-grass-02.ttasset",
+      "bytes": 43880,
+      "sha256": "ba94c5675ba2333b0cf707d41e206f85188a4e9f05bd33fcffad75dd01783d25"
+    },
+    {
+      "assetId": "pure-poly-grass-03",
+      "source": "PP_Grass_03.fbx",
+      "path": "assets/protected/pure-poly-grass-03.ttasset",
+      "bytes": 37584,
+      "sha256": "491560ebbd970aa7445cc2d389b3442cd3d67fbd5b462840dff1639224e637ee"
+    },
+    {
+      "assetId": "pure-poly-grass-04",
+      "source": "PP_Grass_04.fbx",
+      "path": "assets/protected/pure-poly-grass-04.ttasset",
+      "bytes": 35192,
+      "sha256": "025bbfbc4a87894c51ee1b76064b7339eb1d5cc3658cc30bbe3b605401e56e89"
+    },
+    {
+      "assetId": "pure-poly-grass-05",
+      "source": "PP_Grass_05.fbx",
+      "path": "assets/protected/pure-poly-grass-05.ttasset",
+      "bytes": 44644,
+      "sha256": "e17e0e06e06560d174a115acef40b46974956b74cd09f427885e2c1d70452b16"
+    },
+    {
+      "assetId": "pure-poly-grass-06",
+      "source": "PP_Grass_06.fbx",
+      "path": "assets/protected/pure-poly-grass-06.ttasset",
+      "bytes": 31416,
+      "sha256": "bcca87afb10a9ecc374e047b74182ab08ec99e412ad1e13697e201096dd68c98"
+    },
+    {
+      "assetId": "pure-poly-fir-01",
+      "source": "PP_Fir_Tree_01.fbx",
+      "path": "assets/protected/pure-poly-fir-01.ttasset",
+      "bytes": 71664,
+      "sha256": "4725221e824c60da4abdf9a5b08d0729fa93f6ce4bb7a142ea9e8b88903ff129"
+    },
+    {
+      "assetId": "pure-poly-fir-04",
+      "source": "PP_Fir_Tree_04.fbx",
+      "path": "assets/protected/pure-poly-fir-04.ttasset",
+      "bytes": 63108,
+      "sha256": "4a5fdf38fd36b3076efb83444b857c91181a68037f4e1e25d8055a03c726103b"
+    },
+    {
+      "assetId": "pure-poly-fir-05",
+      "source": "PP_Fir_Tree_05.fbx",
+      "path": "assets/protected/pure-poly-fir-05.ttasset",
+      "bytes": 58040,
+      "sha256": "7539acb03e2ffb755e3a8c81d0753276f67da15f3d2122b1e2cb2d6d2af1be44"
+    },
+    {
+      "assetId": "pure-poly-birch-01",
+      "source": "PP_Fantasy_Birch_Tree_01.fbx",
+      "path": "assets/protected/pure-poly-birch-01.ttasset",
+      "bytes": 81096,
+      "sha256": "d662fa735ffbaabb86ad3aba1da3756f7ca148df20e2eb42b64f93710819d432"
+    },
+    {
+      "assetId": "pure-poly-birch-04",
+      "source": "PP_Fantasy_Birch_Tree_04.fbx",
+      "path": "assets/protected/pure-poly-birch-04.ttasset",
+      "bytes": 125892,
+      "sha256": "90ae616efd999cfd608ef8c34d8566e271eccbf7523778e2f5d2e1d4142dc20b"
+    },
+    {
+      "assetId": "pure-poly-tree-04",
+      "source": "PP_Tree_04.fbx",
+      "path": "assets/protected/pure-poly-tree-04.ttasset",
+      "bytes": 148816,
+      "sha256": "a3db260158bec4d021eca00686d48a7666156347b81390f728d682023f239c47"
+    },
+    {
+      "assetId": "pure-poly-tree-05",
+      "source": "PP_Tree_05.fbx",
+      "path": "assets/protected/pure-poly-tree-05.ttasset",
+      "bytes": 227436,
+      "sha256": "d3fc6d6950586d98a679ff60861d800f18ad790a3ebc844a3842ed7a25b78413"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-01",
+      "source": "PP_Leafless_Tree_01.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-01.ttasset",
+      "bytes": 101360,
+      "sha256": "fb3b4bc7af56b6e40b7aa84fa4180f91a94e8638c8b74b672f85904a5452d310"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-04",
+      "source": "PP_Leafless_Tree_04.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-04.ttasset",
+      "bytes": 46724,
+      "sha256": "bf8ba2c3ea1fa95619344bf013c2f20143531f45541d47dcee5ea2966bb55343"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-05",
+      "source": "PP_Leafless_Tree_05.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-05.ttasset",
+      "bytes": 81544,
+      "sha256": "87a998bfe0b6fbb4bf660c7ac8e78d3dfaf9209f4c9f564ccc6bfbd2e2f8cfdd"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-07",
+      "source": "PP_Leafless_Tree_07.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-07.ttasset",
+      "bytes": 109032,
+      "sha256": "918f206a4bd26f6e5b85b585503cb59402651975110794b7a9bddc3bd62b40e7"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-08",
+      "source": "PP_Leafless_Tree_08.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-08.ttasset",
+      "bytes": 149768,
+      "sha256": "3c1d400739d2617c1f8200cc3faf03c2fad3c7c39a4aaf8115dcb170c111fdee"
+    },
+    {
+      "assetId": "pure-poly-leafless-tree-11",
+      "source": "PP_Leafless_Tree_11.fbx",
+      "path": "assets/protected/pure-poly-leafless-tree-11.ttasset",
+      "bytes": 97784,
+      "sha256": "ba3440f6070d0470a3d87b81cec128a5dab32ea76761403f6573bb284eb15f56"
+    },
+    {
+      "assetId": "pure-poly-anvil-01",
+      "source": "PP_Anvil_New_01_New_Iron.fbx",
+      "path": "assets/protected/pure-poly-anvil-01.ttasset",
+      "bytes": 16880,
+      "sha256": "a208a6568f271d6ee851b93182ea9a43e787af6b1eafe13b2acb24911de27018"
+    },
+    {
+      "assetId": "pure-poly-barrel-01",
+      "source": "PP_Barrel_01.fbx",
+      "path": "assets/protected/pure-poly-barrel-01.ttasset",
+      "bytes": 28268,
+      "sha256": "2d187a898769b4bc1b3affb4928feec86339545574ef4d5d42cc2491cb0d202c"
+    },
+    {
+      "assetId": "pure-poly-chest-01-iron",
+      "source": "PP_Treasure_Chest_01_Iron.fbx",
+      "path": "assets/protected/pure-poly-chest-01-iron.ttasset",
+      "bytes": 490660,
+      "sha256": "eff9fa17a98b8942773c55115e507455a55d160a0fcebbc370df4f652af3c2a1"
+    },
+    {
+      "assetId": "pure-poly-chest-01-gold",
+      "source": "PP_Treasure_Chest_01_Gold.fbx",
+      "path": "assets/protected/pure-poly-chest-01-gold.ttasset",
+      "bytes": 491040,
+      "sha256": "e9fa621a748197b14d47dea1c5529cafe6e127e5dcaee96fbdbc0eda75d54e45"
+    },
+    {
+      "assetId": "pure-poly-chest-02-copper",
+      "source": "PP_Treasure_Chest_02_Copper.fbx",
+      "path": "assets/protected/pure-poly-chest-02-copper.ttasset",
+      "bytes": 171120,
+      "sha256": "b44d62c0182980c1c1a0cd3433cd276c7854a05a98ca05fa984895852d6e4ad5"
+    },
+    {
+      "assetId": "pure-poly-chest-02-gold",
+      "source": "PP_Treasure_Chest_02_Gold.fbx",
+      "path": "assets/protected/pure-poly-chest-02-gold.ttasset",
+      "bytes": 171404,
+      "sha256": "9e43c69961528435217024707e6a710fa565ae142b5f83087591fd870eb9761a"
+    },
+    {
+      "assetId": "pure-poly-chest-02-iron",
+      "source": "PP_Treasure_Chest_02_Iron.fbx",
+      "path": "assets/protected/pure-poly-chest-02-iron.ttasset",
+      "bytes": 171244,
+      "sha256": "7021fb556fa1b9cb0de031921a878bb2191097cc4a9c7b21873ebd4093bff05b"
+    },
+    {
+      "assetId": "pure-poly-chest-02-silver",
+      "source": "PP_Treasure_Chest_02_Silver.fbx",
+      "path": "assets/protected/pure-poly-chest-02-silver.ttasset",
+      "bytes": 171268,
+      "sha256": "d9c9fcfd50a2500e56b4d9be7f2cd2881eee7a514b3e45b74792aad81df31189"
+    },
+    {
+      "assetId": "pure-poly-chest-03-blue",
+      "source": "PP_Treasure_Chest_03_Blue.fbx",
+      "path": "assets/protected/pure-poly-chest-03-blue.ttasset",
+      "bytes": 83024,
+      "sha256": "3e32faf3756bc8bc3dd3a5e1eec5fe45b7eac12a97e53467ae5066b757c3e651"
+    },
+    {
+      "assetId": "pure-poly-chest-03-copper",
+      "source": "PP_Treasure_Chest_03_Copper.fbx",
+      "path": "assets/protected/pure-poly-chest-03-copper.ttasset",
+      "bytes": 82992,
+      "sha256": "8334fe257ad91f9a5b60c99c2843140f52775453f8741ad09692c39b412634ce"
+    },
+    {
+      "assetId": "pure-poly-chest-03-gold",
+      "source": "PP_Treasure_Chest_03_Gold.fbx",
+      "path": "assets/protected/pure-poly-chest-03-gold.ttasset",
+      "bytes": 82992,
+      "sha256": "9246999236ed2b3320980fbb800d33e5811afdcf55f1ce61dca37b5a9107119a"
+    },
+    {
+      "assetId": "pure-poly-chest-03-green",
+      "source": "PP_Treasure_Chest_03_Green.fbx",
+      "path": "assets/protected/pure-poly-chest-03-green.ttasset",
+      "bytes": 83024,
+      "sha256": "091777dbc5e10fb9e7a859a018c72f614996028175c60984ce2aeaee482124fa"
+    },
+    {
+      "assetId": "pure-poly-chest-03-iron",
+      "source": "PP_Treasure_Chest_03_Iron.fbx",
+      "path": "assets/protected/pure-poly-chest-03-iron.ttasset",
+      "bytes": 82960,
+      "sha256": "18c16fb74ae8b17056d3cc1fcc7e8c387c05bc6f61144526d58ba05e5c69f862"
+    },
+    {
+      "assetId": "pure-poly-chest-03-red",
+      "source": "PP_Treasure_Chest_03_Red.fbx",
+      "path": "assets/protected/pure-poly-chest-03-red.ttasset",
+      "bytes": 83020,
+      "sha256": "4a3ee035f545e6539cd30d6b4f185465fdecf2bbe4fbe51a4fb16c0b07acb034"
+    },
+    {
+      "assetId": "pure-poly-chest-03-silver",
+      "source": "PP_Treasure_Chest_03_Silver.fbx",
+      "path": "assets/protected/pure-poly-chest-03-silver.ttasset",
+      "bytes": 83016,
+      "sha256": "868dca3df33237c2ddb5908e128d7abcc48cd50a2356e917b66a54ab4fd8aab6"
+    },
+    {
+      "assetId": "pure-poly-chest-04-blue",
+      "source": "PP_Treasure_Chest_04_Blue.fbx",
+      "path": "assets/protected/pure-poly-chest-04-blue.ttasset",
+      "bytes": 105728,
+      "sha256": "4f4b2fd12935eb5a470d8e71d8a13e2c71a7ef5f3f2607068c63ecc149e55fd0"
+    },
+    {
+      "assetId": "pure-poly-chest-04-copper",
+      "source": "PP_Treasure_Chest_04_Copper.fbx",
+      "path": "assets/protected/pure-poly-chest-04-copper.ttasset",
+      "bytes": 105700,
+      "sha256": "366d1f91dcba7046423df660d8881af0d92b25c852dd6a4014105404ee528d9f"
+    },
+    {
+      "assetId": "pure-poly-chest-04-gold",
+      "source": "PP_Treasure_Chest_04_Gold.fbx",
+      "path": "assets/protected/pure-poly-chest-04-gold.ttasset",
+      "bytes": 105696,
+      "sha256": "fc968c202e214f4e0bc6fb4732ceae426e7bc64019c894ec078eb3e48bf4ec24"
+    },
+    {
+      "assetId": "pure-poly-chest-04-green",
+      "source": "PP_Treasure_Chest_04_Green.fbx",
+      "path": "assets/protected/pure-poly-chest-04-green.ttasset",
+      "bytes": 105664,
+      "sha256": "f8b9865caf7c0c3e1ee78a9c653415699e2f314beba7581243db2a6df9a2c682"
+    },
+    {
+      "assetId": "pure-poly-chest-04-iron",
+      "source": "PP_Treasure_Chest_04_Iron.fbx",
+      "path": "assets/protected/pure-poly-chest-04-iron.ttasset",
+      "bytes": 105696,
+      "sha256": "d3b51cbfff6c192559bdf48720d254f412905206da7411f6096b592548005567"
+    },
+    {
+      "assetId": "pure-poly-chest-04-red",
+      "source": "PP_Treasure_Chest_04_Red.fbx",
+      "path": "assets/protected/pure-poly-chest-04-red.ttasset",
+      "bytes": 105696,
+      "sha256": "7f27fcdd14b3dcc5ba33256215ea29cc56a1e339b68674b43df2e199e370718b"
+    },
+    {
+      "assetId": "pure-poly-chest-04-silver",
+      "source": "PP_Treasure_Chest_04_Silver.fbx",
+      "path": "assets/protected/pure-poly-chest-04-silver.ttasset",
+      "bytes": 105688,
+      "sha256": "0fab95727dfad795d0f7c948003b45ffda99fdefa15693e275738577e043f1ed"
+    },
+    {
+      "assetId": "pure-poly-mine-cart-01",
+      "source": "PP_Mine_Cart_01.fbx",
+      "path": "assets/protected/pure-poly-mine-cart-01.ttasset",
+      "bytes": 183824,
+      "sha256": "6175c7938bd7e328851ca3e48358eaa05b05b2c76b30c5afa60c8b3de9f428f9"
+    },
+    {
+      "assetId": "pure-poly-furnace-03",
+      "source": "PP_Furnace_03.fbx",
+      "path": "assets/protected/pure-poly-furnace-03.ttasset",
+      "bytes": 107656,
+      "sha256": "9fb9064fb2c1ee45f7f4d8b290e2e83ff56a8112ed96044ac8dc936893bf04b5"
+    },
+    {
+      "assetId": "pure-poly-quenching-trough-01",
+      "source": "PP_Quenching_Trough_01.fbx",
+      "path": "assets/protected/pure-poly-quenching-trough-01.ttasset",
+      "bytes": 28988,
+      "sha256": "aa9d286b789db2bd4c2427c13fe2f891f21d3869ea296f7b6a2cd48cab81bfbb"
+    },
+    {
+      "assetId": "pure-poly-grinding-stone-01",
+      "source": "PP_Grinding_Stone_01.fbx",
+      "path": "assets/protected/pure-poly-grinding-stone-01.ttasset",
+      "bytes": 71604,
+      "sha256": "7a9f53f98cb54e340fed17b93654883e0f126c6a862104f2ad610f5bb866c237"
+    },
+    {
+      "assetId": "pure-poly-wooden-crate-01",
+      "source": "PP_Crate_Wooden_01.fbx",
+      "path": "assets/protected/pure-poly-wooden-crate-01.ttasset",
+      "bytes": 28980,
+      "sha256": "e60f5dc28d1d345a14aedb4d44ab4d7c04ff427acc2fe98dbf6e80883671d979"
+    },
+    {
+      "assetId": "pure-poly-wooden-table-01",
+      "source": "PP_Wooden_Table_01.fbx",
+      "path": "assets/protected/pure-poly-wooden-table-01.ttasset",
+      "bytes": 12548,
+      "sha256": "43a2fd4ab4dd05a3f040addd684821980dbbc94c82366af48f62041fe5410374"
+    },
+    {
+      "assetId": "pure-poly-money-bag-closed",
+      "source": "PP_Money_Bag_Corded_01.fbx",
+      "path": "assets/protected/pure-poly-money-bag-closed.ttasset",
+      "bytes": 33364,
+      "sha256": "db53fe9080b22b2be947d8b52f0a521f446cefb632495c7fde2891f8ecc0c673"
+    },
+    {
+      "assetId": "pure-poly-money-bag-jeweled",
+      "source": "PP_Money_Bag_Corded_03.fbx",
+      "path": "assets/protected/pure-poly-money-bag-jeweled.ttasset",
+      "bytes": 39680,
+      "sha256": "d649ae2f33d7f2fb57c8be09befc403c304daa7f43f60a1c8411e4122e3de87e"
+    },
+    {
+      "assetId": "pure-poly-money-bag-empty",
+      "source": "PP_Money_Bag_Empty_03.fbx",
+      "path": "assets/protected/pure-poly-money-bag-empty.ttasset",
+      "bytes": 48420,
+      "sha256": "de342011688c31eaa8aeccdb60d73f5d2648dee889aca912b8d99185c8da23dd"
+    },
+    {
+      "assetId": "pure-poly-money-bag-gems-blue",
+      "source": "PP_Money_Bag_05_Blue.fbx",
+      "path": "assets/protected/pure-poly-money-bag-gems-blue.ttasset",
+      "bytes": 70732,
+      "sha256": "f4be2e4c9a733cbb6e406984aa42b48c0a875c9c45c7a231b894686f3d543773"
+    },
+    {
+      "assetId": "pure-poly-money-bag-gems-green",
+      "source": "PP_Money_Bag_05_Green.fbx",
+      "path": "assets/protected/pure-poly-money-bag-gems-green.ttasset",
+      "bytes": 70672,
+      "sha256": "4fd693139a0aa69e24adf2a642007a47247be380dab593ad1e6ba588ab5785f7"
+    },
+    {
+      "assetId": "pure-poly-money-bag-gems-red",
+      "source": "PP_Money_Bag_05_Red.fbx",
+      "path": "assets/protected/pure-poly-money-bag-gems-red.ttasset",
+      "bytes": 70640,
+      "sha256": "784b20227bf4902fdf6cc2a9c3d15272809994458c12ece38ff6958361543169"
+    },
+    {
+      "assetId": "pure-poly-money-bag-coins-copper",
+      "source": "PP_Money_Bag_06_Copper.fbx",
+      "path": "assets/protected/pure-poly-money-bag-coins-copper.ttasset",
+      "bytes": 63660,
+      "sha256": "4b9dc32b8e07636c541230a105d03a63218bf00c9f37236989b12af47acdbdcd"
+    },
+    {
+      "assetId": "pure-poly-money-bag-coins-gold",
+      "source": "PP_Money_Bag_06_Gold.fbx",
+      "path": "assets/protected/pure-poly-money-bag-coins-gold.ttasset",
+      "bytes": 62920,
+      "sha256": "0b419c882631a914db41c16f0339e3f97e2e0d529e6cb8a89e861b002db6c9aa"
+    },
+    {
+      "assetId": "pure-poly-money-bag-coins-iron",
+      "source": "PP_Money_Bag_06_Iron.fbx",
+      "path": "assets/protected/pure-poly-money-bag-coins-iron.ttasset",
+      "bytes": 63688,
+      "sha256": "c6e853176b949458a697e439e2ec26f8595ef43dc637b45dc54aae8ca4e0a3de"
+    },
+    {
+      "assetId": "pure-poly-money-bag-coins-silver",
+      "source": "PP_Money_Bag_06_Silver.fbx",
+      "path": "assets/protected/pure-poly-money-bag-coins-silver.ttasset",
+      "bytes": 63656,
+      "sha256": "1def26f9f58ae8d8a6328a8ecfe8b9969bcf79b6acd14434251059d8af248d84"
+    },
+    {
+      "assetId": "pure-poly-ingot-blue",
+      "source": "PP_Bar_Blue_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-blue.ttasset",
+      "bytes": 9196,
+      "sha256": "afef252faad1c344d2be10f8c1fcf877d6bd43259c968fba523e94be1157a541"
+    },
+    {
+      "assetId": "pure-poly-ingot-copper",
+      "source": "PP_Bar_Copper_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-copper.ttasset",
+      "bytes": 9200,
+      "sha256": "9fb1aeb6dcab1a159e481ee9d48c18b30f4554036202c29d7a314ca540a08d7d"
+    },
+    {
+      "assetId": "pure-poly-ingot-gold",
+      "source": "PP_Bar_Gold_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-gold.ttasset",
+      "bytes": 9196,
+      "sha256": "b968125cc211f8ccb77227e5fb56f316561c172325861ef6948457218d7b4ade"
+    },
+    {
+      "assetId": "pure-poly-ingot-green",
+      "source": "PP_Bar_Green_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-green.ttasset",
+      "bytes": 9196,
+      "sha256": "ad7e6685332a587f8a9059143637e4654805c6e7187e511aaff98dbc1b9f44ab"
+    },
+    {
+      "assetId": "pure-poly-ingot-iron",
+      "source": "PP_Bar_Iron_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-iron.ttasset",
+      "bytes": 9196,
+      "sha256": "4a912f1d0d0c0726a0d2de79b3b78784ce58e4f7ef39f26d86fafa94f8d4e682"
+    },
+    {
+      "assetId": "pure-poly-ingot-red",
+      "source": "PP_Bar_Red_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-red.ttasset",
+      "bytes": 9196,
+      "sha256": "7c568ee5b7dbbc549f43a7d1f251b192961cdf0516bd58942ebfaf4677152458"
+    },
+    {
+      "assetId": "pure-poly-ingot-silver",
+      "source": "PP_Bar_Silver_01.fbx",
+      "path": "assets/protected/pure-poly-ingot-silver.ttasset",
+      "bytes": 9200,
+      "sha256": "b61da2675eade3e1c40df933a492adaeb7592de3501e73a688b43f5b9c8e6ae3"
+    },
+    {
+      "assetId": "pure-poly-lantern-01-iron",
+      "source": "PP_Lantern_01_Yellow_Gradient_Iron.fbx",
+      "path": "assets/protected/pure-poly-lantern-01-iron.ttasset",
+      "bytes": 54704,
+      "sha256": "d460d870b4a1cdfe79f040fed0f870349b1b645bac70be9aac65dd74b195effb"
+    },
+    {
+      "assetId": "pure-poly-ore-01-blue",
+      "source": "PP_Stone_Veins_01_Blue.fbx",
+      "path": "assets/protected/pure-poly-ore-01-blue.ttasset",
+      "bytes": 15484,
+      "sha256": "1f185871308c1e6052eae990af3f68c644c356dfc4a6f73b373e38dca430cdce"
+    },
+    {
+      "assetId": "pure-poly-ore-01-copper",
+      "source": "PP_Stone_Veins_01_Copper.fbx",
+      "path": "assets/protected/pure-poly-ore-01-copper.ttasset",
+      "bytes": 15488,
+      "sha256": "8627adbb947f1f9ed7b086ca9fe49173d77000b9160ecef469bec3dbcec8dad2"
+    },
+    {
+      "assetId": "pure-poly-ore-01-gold",
+      "source": "PP_Stone_Veins_01_Gold.fbx",
+      "path": "assets/protected/pure-poly-ore-01-gold.ttasset",
+      "bytes": 15484,
+      "sha256": "1422bd1fcaf94b8ec90e5a17be91b6f2cfb1486b18dbcd0b441c605689f61041"
+    },
+    {
+      "assetId": "pure-poly-ore-01-green",
+      "source": "PP_Stone_Veins_01_Green.fbx",
+      "path": "assets/protected/pure-poly-ore-01-green.ttasset",
+      "bytes": 15488,
+      "sha256": "f5749e7d3d747f17a9e21923ffa3cebe117641a8338be901d992a8b1331dcf58"
+    },
+    {
+      "assetId": "pure-poly-ore-01-iron",
+      "source": "PP_Stone_Veins_01_Iron.fbx",
+      "path": "assets/protected/pure-poly-ore-01-iron.ttasset",
+      "bytes": 15484,
+      "sha256": "144c44cb553a2a75b1cfe781ad90e87cde938be1433aa09248cc7ee4b009cc2f"
+    },
+    {
+      "assetId": "pure-poly-ore-01-red",
+      "source": "PP_Stone_Veins_01_Red.fbx",
+      "path": "assets/protected/pure-poly-ore-01-red.ttasset",
+      "bytes": 15548,
+      "sha256": "15d79805ed040e6f13db2e0671c1f71c285e04111f489cd07dbcb1d2e9732fe5"
+    },
+    {
+      "assetId": "pure-poly-ore-01-silver",
+      "source": "PP_Stone_Veins_01_Silver.fbx",
+      "path": "assets/protected/pure-poly-ore-01-silver.ttasset",
+      "bytes": 15488,
+      "sha256": "7da5c0cbc38f4377e21f597355cfbc287a4da82744b811d02f8cee63fbe7e91e"
+    },
+    {
+      "assetId": "pure-poly-ore-02-blue",
+      "source": "PP_Stone_Veins_02_Blue.fbx",
+      "path": "assets/protected/pure-poly-ore-02-blue.ttasset",
+      "bytes": 22980,
+      "sha256": "655940fe207a8151cccd6b42493812a00cb0a96e3f340159c15aa1c50e21078c"
+    },
+    {
+      "assetId": "pure-poly-ore-02-copper",
+      "source": "PP_Stone_Veins_02_Copper.fbx",
+      "path": "assets/protected/pure-poly-ore-02-copper.ttasset",
+      "bytes": 22980,
+      "sha256": "2a093570d9e66848f77bf8e4d1314ba0afc519ae8edbe320f4709cd962a091d5"
+    },
+    {
+      "assetId": "pure-poly-ore-02-gold",
+      "source": "PP_Stone_Veins_02_Gold.fbx",
+      "path": "assets/protected/pure-poly-ore-02-gold.ttasset",
+      "bytes": 22980,
+      "sha256": "05042f5ed68b86768ca40be5efc5b43e51dd2a32d177bfd141bc79293ff294f2"
+    },
+    {
+      "assetId": "pure-poly-ore-02-green",
+      "source": "PP_Stone_Veins_02_Green.fbx",
+      "path": "assets/protected/pure-poly-ore-02-green.ttasset",
+      "bytes": 22980,
+      "sha256": "376bc72112cc67486cadbea8c0f93bae1f928b8952d15b4f2f839a1edc88b2d4"
+    },
+    {
+      "assetId": "pure-poly-ore-02-iron",
+      "source": "PP_Stone_Veins_02_Iron.fbx",
+      "path": "assets/protected/pure-poly-ore-02-iron.ttasset",
+      "bytes": 22980,
+      "sha256": "66ca7d40f20c604e6c65fb9ef7843b1d16cd2190fca1c3f805f7af76c983c24a"
+    },
+    {
+      "assetId": "pure-poly-ore-02-red",
+      "source": "PP_Stone_Veins_02_Red.fbx",
+      "path": "assets/protected/pure-poly-ore-02-red.ttasset",
+      "bytes": 22980,
+      "sha256": "830a78d98b73f277091ba81e5757082c8cf6f1edcf5c62a2dd297117f3bcd2d3"
+    },
+    {
+      "assetId": "pure-poly-ore-02-silver",
+      "source": "PP_Stone_Veins_02_Silver.fbx",
+      "path": "assets/protected/pure-poly-ore-02-silver.ttasset",
+      "bytes": 22980,
+      "sha256": "c2ae892d0dda393229dac79ba214f6af65e6f7ab72be73f921c2067653b8fcfb"
+    },
+    {
+      "assetId": "pure-poly-ore-03-blue",
+      "source": "PP_Stone_Veins_03_Blue.fbx",
+      "path": "assets/protected/pure-poly-ore-03-blue.ttasset",
+      "bytes": 22376,
+      "sha256": "90cc263c11a1a8ae0ec4cd925d45991e8c5300eddd4f02bebe5f9cb53338e1c4"
+    },
+    {
+      "assetId": "pure-poly-ore-03-copper",
+      "source": "PP_Stone_Veins_03_Copper.fbx",
+      "path": "assets/protected/pure-poly-ore-03-copper.ttasset",
+      "bytes": 22380,
+      "sha256": "39a80cbd945b03e355ea44fb9f56e4963cc3f124acee50b3319dfaa4620923cc"
+    },
+    {
+      "assetId": "pure-poly-ore-03-gold",
+      "source": "PP_Stone_Veins_03_Gold.fbx",
+      "path": "assets/protected/pure-poly-ore-03-gold.ttasset",
+      "bytes": 22376,
+      "sha256": "9a57b1afa2eb54a10a3260dfe29ea22a9e9fc9c4d9426646be77553c38c8ab94"
+    },
+    {
+      "assetId": "pure-poly-ore-03-green",
+      "source": "PP_Stone_Veins_03_Green.fbx",
+      "path": "assets/protected/pure-poly-ore-03-green.ttasset",
+      "bytes": 22380,
+      "sha256": "684eb24b09dc8260879b16a1c539e5acb038336c14251b07a6b738c0aa81c48d"
+    },
+    {
+      "assetId": "pure-poly-ore-03-iron",
+      "source": "PP_Stone_Veins_03_Iron.fbx",
+      "path": "assets/protected/pure-poly-ore-03-iron.ttasset",
+      "bytes": 22376,
+      "sha256": "d951ba2bc65abc3995359ad91a87e61681889ff7e57dc6cd3d7a595afe1bc6ab"
+    },
+    {
+      "assetId": "pure-poly-ore-03-red",
+      "source": "PP_Stone_Veins_03_Red.fbx",
+      "path": "assets/protected/pure-poly-ore-03-red.ttasset",
+      "bytes": 22440,
+      "sha256": "f87b5408ced357f5a067b8bff77908b1aee66f6357f1396fedc41d4a95cdf685"
+    },
+    {
+      "assetId": "pure-poly-ore-03-silver",
+      "source": "PP_Stone_Veins_03_Silver.fbx",
+      "path": "assets/protected/pure-poly-ore-03-silver.ttasset",
+      "bytes": 22380,
+      "sha256": "5fe3fde114fa2831349a9adfa79a1a36bf48d4856d40e80728a3afc913e50080"
+    }
+  ]
+}

@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint:all
+      - run: npm run typecheck:contracts
+      - run: npm audit --audit-level=high
+
+  production-install:
+    name: Production dependency install
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --omit=dev
+      - run: npm ls --omit=dev --depth=0
+      - run: npm audit --omit=dev --audit-level=high
+
+  tests:
+    name: ${{ matrix.name }} tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Unit
+            command: npm run test:unit -- --runInBand --ci --json --outputFile=test-results/unit.json
+            artifact: unit
+          - name: Integration 1/2
+            command: npm run test:integration -- --runInBand --shard=1/2 --ci --json --outputFile=test-results/integration.json
+            artifact: integration-1
+          - name: Integration 2/2
+            command: npm run test:integration -- --runInBand --shard=2/2 --ci --json --outputFile=test-results/integration.json
+            artifact: integration-2
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: mkdir -p test-results
+      - run: ${{ matrix.command }}
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}-test-results
+          path: test-results/*.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  cloud-integration:
+    name: Cloud emulator integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - run: npm run test:cloud
+
+  browser-smoke:
+    name: Browser smoke (${{ matrix.shard }}/8)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chrome
+      - name: Prepare private artwork access
+        env:
+          HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs/promises');
+          const path = require('node:path');
+          const { loadProtectedAssetKeys } = require('./tools/cloud/protected-assets.js');
+          const { HEARTHFOLD_KEY_ID } = require('./src/config/assets/HearthfoldAssets.js');
+          (async () => {
+            if (!process.env.HEARTHFOLD_KEY)
+              throw new Error('Configure the private TAVERNTABLE_HEARTHFOLD_KEY Actions secret before running artwork-backed browser tests.');
+            const filename = path.join(process.env.RUNNER_TEMP, 'taverntable-asset-keyring.json');
+            await fs.writeFile(
+              filename,
+              JSON.stringify({ version: 1, keys: { [HEARTHFOLD_KEY_ID]: process.env.HEARTHFOLD_KEY } }),
+              { mode: 0o600, flag: 'wx' }
+            );
+            await loadProtectedAssetKeys(process.cwd(), filename);
+            await fs.appendFile(process.env.GITHUB_ENV, `TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE=${filename}\n`);
+          })().catch(error => {
+            console.error(error.message);
+            process.exitCode = 1;
+          });
+          NODE
+      - run: npm run test:browser -- --fully-parallel --workers=1 --shard=${{ matrix.shard }}/8 --trace=off
+      - name: Remove private artwork keyring
+        if: ${{ always() }}
+        run: |
+          node -e "require('node:fs').rmSync(require('node:path').join(process.env.RUNNER_TEMP, 'taverntable-asset-keyring.json'), { force: true })"
+      - if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: playwright-browser-failure-${{ matrix.shard }}
+          path: test-results/playwright/
+          if-no-files-found: warn
+          retention-days: 14
+
+  result:
+    name: CI result
+    if: ${{ always() }}
+    needs: [quality, production-install, tests, cloud-integration, browser-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every CI gate to pass
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const jobs = Object.entries(JSON.parse(process.env.CI_RESULTS));
+          const failed = jobs.filter(([, job]) => job.result !== 'success');
+          fs.appendFileSync(
+            process.env.GITHUB_STEP_SUMMARY,
+            [
+              '## CI result',
+              '',
+              '| Gate | Result |',
+              '| --- | --- |',
+              ...jobs.map(([name, job]) => `| ${name} | ${job.result} |`),
+              '',
+              'This result covers the pushed commit or pull-request merge revision, not local uncommitted changes.',
+              '',
+              'Trusted browser jobs require the private Hearthfold Actions secret and run real artwork checks without network traces. The temporary keyring is removed before failure artifacts are uploaded. Other private artwork/rig packs are not certified unless separately configured.',
+              '',
+              'Fork pull requests never receive the artwork key. Their skipped browser jobs prevent a full CI success; a maintainer must review and validate the changes on a trusted branch before merging.',
+              '',
+            ].join('\n')
+          );
+          if (failed.length) {
+            console.error(`CI gates did not all pass: ${failed.map(([name, job]) => `${name} (${job.result})`).join(', ')}`);
+            process.exitCode = 1;
+          }
+          NODE

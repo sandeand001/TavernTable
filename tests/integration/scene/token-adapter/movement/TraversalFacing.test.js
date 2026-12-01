@@ -1,5 +1,4 @@
 import * as three from 'three';
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
 import { setTokenMovementSettings } from '../../../../../src/entities/creatures/TokenMovement.js';
 import {
   createHumanoidFixture,
@@ -7,6 +6,7 @@ import {
   handPositions,
   humanoidBounds,
   installHumanoidAssetFiles,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 const directions = [
@@ -15,7 +15,7 @@ const directions = [
   { side: 'west', dx: -1, dz: 0 },
   { side: 'north', dx: 0, dz: -1 },
 ];
-const cases = CHARACTER_DEFINITIONS.map(({ id }) => id).flatMap((type) =>
+const cases = testedHumanoidTypes.flatMap((type) =>
   directions.map((direction) => ({ type, ...direction }))
 );
 let restoreFiles;

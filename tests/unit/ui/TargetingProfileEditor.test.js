@@ -26,6 +26,37 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+test.each([
+  ['multiplier', { multiplier: 0.5 }],
+  ['minimumSize', { minimumSize: 'huge' }],
+])(
+  'custom ability %s sizing is explicit, saved and included in character copies',
+  async (mode, sizeChange) => {
+    const customId = library.actions.upsert(token.characterSheetId, {
+      name: 'Change shape',
+      cost: 'bonus',
+    });
+    const id = `custom:${customId}`;
+    const pending = editor.open(token, action(id));
+    field('kind').value = 'self';
+    field('lingerTurns').value = '10';
+    field('sizeEffect').value = mode;
+    field('sizeEffect').dispatchEvent(new Event('change', { bubbles: true }));
+    if (mode === 'multiplier') field('sizeMultiplier').value = '0.5';
+    else field('targetCreatureSize').value = 'huge';
+    await editor.save();
+    expect(await pending).toBe(true);
+    expect(action(id).targeting).toMatchObject({
+      kind: 'self',
+      durationTarget: 'caster',
+      lingerTurns: 10,
+      sizeChange,
+    });
+    const copy = library.import(library.export(token.characterSheetId));
+    expect(library.actions.snapshot(copy).targetingOverrides[id].sizeChange).toEqual(sizeChange);
+  }
+);
+
 test('manual spells can acquire a static point profile, persisted separately from the character', async () => {
   const owned = library.add(token.characterSheetId, 'spell:dancing-lights');
   library.prepare(token.characterSheetId, owned, true);

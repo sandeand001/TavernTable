@@ -1,6 +1,7 @@
 import { ABILITIES, SKILLS } from '../../../../entities/characters/CharacterLibrary.js';
 import { escapeHtml as escape } from '../../../characters/escapeHtml.js';
 import { characterActionOptions } from '../../../../entities/characters/combat/actions.js';
+import { weaponVisualForEntry } from '../../../../config/WeaponVisualCatalog.js';
 import {
   FALL_TRAITS_DEFAULTS,
   MOVEMENT_CONDITIONS,
@@ -60,9 +61,18 @@ export function renderIdentitySection(context, character) {
   </section>`;
 }
 
-export function renderCoreSection(context, character, stats) {
+export function renderCoreSection(context, character, stats, snapshot = null) {
   const traits = { ...FALL_TRAITS_DEFAULTS, ...character.fallTraits };
   return `
+      ${
+        character.npcStatBlock
+          ? `<section class="sheet-card"><details>
+        <summary>${escape(character.npcStatBlock.name)} statblock</summary>
+        <small>Traits and actions are manual.</small>
+        ${character.npcStatBlock.description.map((text) => `<p>${escape(text)}</p>`).join('')}
+      </details></section>`
+          : ''
+      }
       <section class="sheet-card sheet-class-selection" aria-label="Class selection">
         <h4>Class selection (temporary)</h4>
         <label class="sheet-field">Class (single-class)<select aria-label="Character class" data-character-field="classId">
@@ -130,7 +140,7 @@ export function renderCoreSection(context, character, stats) {
             Other protections and condition changes are manual.</p>
           <h4>Targeting configuration</h4>
           <label class="sheet-field">Action<select aria-label="Action targeting configuration">
-            ${characterActionOptions(context.services.library, context.token)
+            ${characterActionOptions(context.services.library, context.token, {}, snapshot)
               .filter(
                 (action) =>
                   action.cost === 'attack' ||
@@ -179,6 +189,9 @@ export function renderCoreSection(context, character, stats) {
 
 export function renderEquipmentSection(context, character, stats) {
   const { library } = context.services;
+  const equippedWeapons = character.equipment.filter(
+    (item) => item.equipped && library.catalog.get(item.entryId)?.weapon
+  );
   return `
       <div class="sheet-drop-zone" data-drop-kind="inventory" role="region" aria-label="Equipment drop area">
         <h4>Inventory</h4><p>Drop items here to carry them. Equip to apply supported benefits.</p>
@@ -186,6 +199,22 @@ export function renderEquipmentSection(context, character, stats) {
       </div>
       <p>${stats.carriedWeight.toFixed(2)} lb listed weight${stats.unknownWeightItems ? `; ${stats.unknownWeightItems} entries have no listed weight` : ''}.
         Attuned: ${character.equipment.filter((item) => item.attuned).length}/3.</p>
+      ${
+        equippedWeapons.length
+          ? `<label class="sheet-field">Weapon shown on sprite
+              <select aria-label="Weapon shown on sprite" data-character-field="visualWeaponId">
+                <option value="" ${selected(!character.visualWeaponId)}>Automatic (first equipped)</option>
+                ${equippedWeapons
+                  .map(
+                    (item) =>
+                      `<option value="${escape(item.id)}" ${selected(character.visualWeaponId === item.id)}>${escape(library.catalog.get(item.entryId).name)}${weaponVisualForEntry(library.catalog.get(item.entryId)) ? '' : ' (no sprite model yet)'}</option>`
+                  )
+                  .join('')}
+              </select>
+            </label>
+            <p class="sheet-reference">This is visual only; all equipped attacks remain available. Sword, axe and pick appearances are available; other weapon models are not yet included.</p>`
+          : ''
+      }
       <div class="sheet-inventory">
         ${
           character.equipment
@@ -230,7 +259,7 @@ export function renderEquipmentSection(context, character, stats) {
       </section>`;
 }
 
-export function renderSpellsSection(context, character, stats) {
+export function renderSpellsSection(context, character, stats, snapshot = null) {
   const library = context.services.library;
   const prepared = character.spells.filter(
     (spell) => spell.prepared && library.catalog.get(spell.entryId).level > 0
@@ -289,7 +318,12 @@ export function renderSpellsSection(context, character, stats) {
                 ? context.slotLevels.get(owned.id)
                 : (available[0] ?? entry.level);
               context.slotLevels.set(owned.id, level);
-              const spell = library.spell(character.id, owned.id, level);
+              const spell = library.spell(
+                snapshot?.character ?? character,
+                owned.id,
+                level,
+                snapshot?.stats ?? stats
+              );
               const canCast =
                 !!stats.castingAbility &&
                 (entry.level === 0 ||

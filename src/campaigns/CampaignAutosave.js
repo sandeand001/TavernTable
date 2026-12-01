@@ -6,17 +6,120 @@ import {
   isCampaignActionInProgress,
 } from './SceneWorld.js';
 import { decodeScene, encodeScene } from './CampaignScene.js';
-import { SceneNotReadyError } from '../scene/token-adapter/SavedPlacements.js';
+import {
+  SceneNotReadyError,
+  samePlacement,
+  sceneActorPlacement,
+} from '../scene/token-adapter/SavedPlacements.js';
 import { notifyCreatureNames } from '../entities/creatures/CreatureNames.js';
 import { GameErrors } from '../utils/error/ErrorHandler.js';
 import CampaignWorld from './CampaignWorld.js';
 import { applyBuildingScene } from './CampaignBuildingEditor.js';
+import { coalesceLiveMovementPresentations } from './LiveMovementPresentations.js';
 
 const pause = (delay) => new Promise((resolve) => setTimeout(resolve, delay));
 const ACTION_WAIT = 'Waiting for the current action to finish...';
 const SAVE_DELAY = 2000;
+const SHARED_ACTION_SAVE_DELAY = 100;
+const SHARED_MOVEMENT_SAVE_DELAY = 2000;
 const MAX_SAVE_WAIT = 10000;
 const RETRY_DELAY = 100;
+
+function sameMovementWorld(left, right) {
+  if (left?.version !== right?.version) return false;
+  return left?.version === 3
+    ? JSON.stringify(left.maps) === JSON.stringify(right.maps)
+    : JSON.stringify({
+        ...left,
+        creatures: null,
+        combat: null,
+        camera: null,
+        selection: null,
+        rollLog: null,
+        tokenCounters: null,
+      }) ===
+        JSON.stringify({
+          ...right,
+          creatures: null,
+          combat: null,
+          camera: null,
+          selection: null,
+          rollLog: null,
+          tokenCounters: null,
+        });
+}
+
+const copyJson = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
+const sameJson = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const conflict = (reason) =>
+  Object.assign(new Error(reason), { status: 409, code: 'shared-scene-conflict' });
+
+function mergeThreeWay(base, local, remote, reason) {
+  if (sameJson(local, base)) return copyJson(remote);
+  if (sameJson(remote, base) || sameJson(local, remote)) return copyJson(local);
+  throw conflict(reason);
+}
+
+function mergeCombatSnapshots(base, local, remote, movedActorIds) {
+  if (sameJson(local, base)) return copyJson(remote);
+  if (sameJson(local, remote)) return copyJson(local);
+  for (const field of ['version', 'active', 'turn', 'activeTokenId', 'effects']) {
+    if (!sameJson(local?.[field], base?.[field]))
+      mergeThreeWay(base?.[field], local[field], remote?.[field], `The shared ${field} changed`);
+  }
+  if (!sameJson(local?.histories, base?.histories))
+    throw conflict('The local combat history changed during the shared update');
+  const mergeStates = (source) =>
+    new Map((source?.states || []).map((state) => [state.tokenId, state]));
+  const before = mergeStates(base);
+  const own = mergeStates(local);
+  const shared = mergeStates(remote);
+  const ids = new Set([...before.keys(), ...own.keys(), ...shared.keys()]);
+  const states = [];
+  for (const id of ids) {
+    const old = before.get(id);
+    const current = own.get(id);
+    const canonical = shared.get(id);
+    if (!sameJson(current, old) && !movedActorIds.has(id))
+      throw conflict(`The shared combat actor changed locally: ${id}`);
+    const state = mergeThreeWay(
+      old,
+      current,
+      canonical,
+      `The shared actor changed concurrently: ${id}`
+    );
+    if (state) states.push(state);
+  }
+  const global = mergeThreeWay(
+    {
+      version: base.version,
+      active: base.active,
+      turn: base.turn,
+      activeTokenId: base.activeTokenId,
+      effects: base.effects,
+    },
+    {
+      version: local.version,
+      active: local.active,
+      turn: local.turn,
+      activeTokenId: local.activeTokenId,
+      effects: local.effects,
+    },
+    {
+      version: remote.version,
+      active: remote.active,
+      turn: remote.turn,
+      activeTokenId: remote.activeTokenId,
+      effects: remote.effects,
+    },
+    'The shared combat turn changed concurrently'
+  );
+  return {
+    ...global,
+    states,
+    histories: copyJson(remote.histories),
+  };
+}
 
 export default class CampaignAutosave {
   constructor({ gameManager, library, combat, getRollLog = () => [], restoreRollLog = () => {} }) {
@@ -35,6 +138,9 @@ export default class CampaignAutosave {
     this.writing = null;
     this.timer = null;
     this.firstDirtyAt = null;
+    this.changeKinds = new Set();
+    this.livePresentations = [];
+    this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
   }
@@ -131,12 +237,54 @@ export default class CampaignAutosave {
     }
   }
 
-  changed() {
+  changed(reason = 'scene') {
     if (!this.ready || this.closed) return;
+    this.changeKinds.add(reason);
     this.generation++;
     this.firstDirtyAt ??= performance.now();
     this._publish();
     this._schedule();
+  }
+
+  publishLivePresentation(presentation) {
+    if (
+      this.closed ||
+      typeof this.library.store?.publishLivePresentations !== 'function' ||
+      !presentation
+    )
+      return;
+    this.livePresentations.push(JSON.parse(JSON.stringify(presentation)));
+    if (this.livePresentations.length > 256)
+      this.livePresentations.splice(0, this.livePresentations.length - 256);
+    this._scheduleLivePublication();
+  }
+
+  _scheduleLivePublication() {
+    if (this.closed || this.liveTask || !this.livePresentations.length) return;
+    this.liveTask = Promise.resolve()
+      .then(() => this._publishLivePresentations())
+      .finally(() => {
+        this.liveTask = null;
+        this._scheduleLivePublication();
+      });
+  }
+
+  async _publishLivePresentations() {
+    const queued = this.livePresentations.splice(0);
+    if (this.closed || !queued.length) return;
+    try {
+      await this.library.store.publishLivePresentations(this.library.campaign.id, {
+        sceneRevision: this.library.sceneRevision,
+        charactersRevision: this.library.revision,
+        presentations: coalesceLiveMovementPresentations(queued),
+      });
+    } catch (error) {
+      GameErrors.gameState(error, {
+        component: 'CampaignAutosave',
+        operation: 'publishLivePresentations',
+        campaignId: this.library.campaign.id,
+      });
+    }
   }
 
   pauseForSharedUpdate() {
@@ -161,7 +309,152 @@ export default class CampaignAutosave {
     return this.sharedConflict;
   }
 
-  async reconcile(state, { discardLocal = false, expectedGeneration = null } = {}) {
+  canRebaseSharedUpdate({ allowMovementInProgress = false } = {}) {
+    return !!(
+      this.dirty &&
+      this.ready &&
+      !this.closed &&
+      !this.writing &&
+      !this.library.isSaving &&
+      !this.library.pendingScenes &&
+      !this.sharedConflict &&
+      !isCampaignActionInProgress(this.gameManager, {
+        allowMovementCheckpoint: allowMovementInProgress,
+      }) &&
+      this.changeKinds.has('movement checkpoint') &&
+      [...this.changeKinds].every((kind) => ['movement checkpoint', 'combat'].includes(kind)) &&
+      this.gameManager.token3DAdapter.hasSharedActorPatches?.()
+    );
+  }
+
+  canReconcileSharedUpdate(state, { allowMovementInProgress = false } = {}) {
+    if (
+      !allowMovementInProgress ||
+      !this.ready ||
+      this.closed ||
+      this.dirty ||
+      this.writing ||
+      this.library.isSaving ||
+      this.library.pendingScenes ||
+      this.error ||
+      this.sharedConflict ||
+      isCampaignActionInProgress(this.gameManager, { allowMovementCheckpoint: true })
+    )
+      return false;
+    const moving = this.gameManager.placedTokens.filter((token) =>
+      this.gameManager.token3DAdapter.isMovementInProgress(token)
+    );
+    if (!moving.length) return false;
+    const local = decodeScene(this.library.savedScene, {
+      ruleset: this.library.ruleset,
+      library: this.library,
+    });
+    const remote = decodeScene(state.scene, {
+      ruleset: this.library.ruleset,
+      library: this.library,
+    });
+    if (!sameMovementWorld(local, remote)) return false;
+    return moving.every((token) => {
+      const before = local.creatures.find(({ id }) => id === token.id);
+      const after = remote.creatures.find(({ id }) => id === token.id);
+      const approved = this.gameManager.token3DAdapter._approvedMovements?.get(token);
+      const approvedEndpoint = approved?.route.at(-1);
+      return (
+        before &&
+        after &&
+        ((samePlacement(sceneActorPlacement(local, before), sceneActorPlacement(remote, after)) &&
+          Math.abs(before.facingAngle - after.facingAngle) < 1e-6) ||
+          (approvedEndpoint &&
+            samePlacement(approvedEndpoint, sceneActorPlacement(remote, after)) &&
+            Math.abs(approvedEndpoint.facingAngle - after.facingAngle) < 1e-6))
+      );
+    });
+  }
+
+  async rebaseSharedUpdate(state, { allowMovementInProgress = false } = {}) {
+    if (!this.canRebaseSharedUpdate({ allowMovementInProgress })) {
+      throw this.pauseForSharedUpdate();
+    }
+    const conflict = (reason) => {
+      const error = this.pauseForSharedUpdate();
+      error.cause = new Error(reason);
+      throw error;
+    };
+    const captured = await this._capture(this.library, {
+      completedActionsOnly: !allowMovementInProgress,
+    });
+    const remote = decodeScene(state.scene, {
+      ruleset: this.library.ruleset,
+      library: this.library,
+    });
+    if (
+      allowMovementInProgress &&
+      isCampaignActionInProgress(this.gameManager) &&
+      !sameMovementWorld(captured.scene, remote)
+    )
+      conflict('The physical world changed while the local creature was moving');
+    const patches = this.gameManager.token3DAdapter.getSharedActorPatches(captured.scene);
+    if (!patches.length) conflict('No exact local actor patch is available');
+    const base = decodeScene(this.library.savedScene, {
+      ruleset: this.library.ruleset,
+      library: this.library,
+    });
+    remote.combat = mergeCombatSnapshots(
+      base.combat,
+      captured.scene.combat,
+      remote.combat,
+      new Set(patches.map(({ tokenId }) => tokenId))
+    );
+    for (const patch of patches) {
+      const local = captured.scene.creatures.find(({ id }) => id === patch.tokenId);
+      const remoteIndex = remote.creatures.findIndex(({ id }) => id === patch.tokenId);
+      const canonical = remote.creatures[remoteIndex];
+      if (
+        !local ||
+        !canonical ||
+        !samePlacement(sceneActorPlacement(remote, canonical), patch.from) ||
+        Math.abs(canonical.facingAngle - patch.from.facingAngle) >= 1e-6 ||
+        !samePlacement(sceneActorPlacement(captured.scene, local), patch.placement) ||
+        Math.abs(local.facingAngle - patch.placement.facingAngle) >= 1e-6
+      )
+        conflict(`The shared actor changed concurrently: ${patch.tokenId}`);
+      remote.creatures[remoteIndex] = {
+        ...canonical,
+        ...(remote.version === 3 ? { mapId: patch.placement.mapId } : {}),
+        gridX: patch.placement.gridX,
+        gridY: patch.placement.gridY,
+        facingAngle: patch.placement.facingAngle,
+        pose: JSON.parse(JSON.stringify(patch.placement.pose)),
+      };
+    }
+    const merged = {
+      ...state,
+      scene: encodeScene(remote, {
+        ruleset: this.library.ruleset,
+        library: this.library,
+      }),
+    };
+    const expectedGeneration = this.generation;
+    await this.reconcile(merged, {
+      discardLocal: true,
+      expectedGeneration,
+      preserveSharedPresentations: true,
+      preserveMovingActors: allowMovementInProgress,
+    });
+    this.library.savedScene = state.scene;
+    this.changed('movement checkpoint');
+    return merged;
+  }
+
+  async reconcile(
+    state,
+    {
+      discardLocal = false,
+      expectedGeneration = null,
+      preserveSharedPresentations = false,
+      preserveMovingActors = false,
+    } = {}
+  ) {
     const gm = this.gameManager;
     if (gm.characterServices?.sessionRole === 'player')
       throw new Error('Canonical scene reconciliation requires the DM workspace');
@@ -173,7 +466,9 @@ export default class CampaignAutosave {
       this.library.pendingScenes ||
       (!discardLocal &&
         (this.dirty || this.error || this.sharedConflict || this.library.failure)) ||
-      isCampaignActionInProgress(gm)
+      isCampaignActionInProgress(gm, {
+        allowMovementCheckpoint: preserveMovingActors,
+      })
     )
       throw new SceneNotReadyError(
         'Finish or resolve the current action/save before applying a shared scene'
@@ -187,13 +482,15 @@ export default class CampaignAutosave {
     this.ready = false;
     gm.campaignViewBusy = true;
     try {
-      gm.token3DAdapter.clearSharedPresentations?.();
+      if (!preserveSharedPresentations) gm.token3DAdapter.clearSharedPresentations?.();
       this.library.reload(state);
       const scene = decodeScene(state.scene, {
         ruleset: this.library.ruleset,
         library: this.library,
       });
-      await reconcileCampaignScene(gm, scene, this.library, this.combat);
+      await reconcileCampaignScene(gm, scene, this.library, this.combat, {
+        preserveMovingActors,
+      });
       this.restoreRollLog(scene.rollLog);
       gm.campaign = this.library.campaign;
       if (gm.campaignContext) gm.campaignContext.campaign = this.library.campaign;
@@ -203,6 +500,7 @@ export default class CampaignAutosave {
         this.waiting = null;
         this.error = null;
         this.sharedConflict = null;
+        this.changeKinds.clear();
         gm.campaignMapFailure = null;
         clearTimeout(this.timer);
         this.timer = null;
@@ -238,11 +536,27 @@ export default class CampaignAutosave {
       this.waiting = null;
     }
     const remaining = Math.max(0, MAX_SAVE_WAIT - (performance.now() - this.firstDirtyAt));
-    const delay = moving ? remaining : Math.min(SAVE_DELAY, remaining);
+    const shared =
+      this.library.store?.storageInfo?.kind === 'host' ||
+      this.library.store?.wantsSharedPresentations?.(this.library.campaign.id) === true;
+    const sharedAction =
+      shared &&
+      (this.changeKinds.has('movement checkpoint') || this.changeKinds.has('visual action'));
+    const movingSharedCheckpoint =
+      moving && sharedAction && this.changeKinds.has('movement checkpoint');
+    const delay = movingSharedCheckpoint
+      ? Math.min(SHARED_MOVEMENT_SAVE_DELAY, remaining)
+      : sharedAction
+        ? Math.min(SHARED_ACTION_SAVE_DELAY, remaining)
+        : moving
+          ? remaining
+          : Math.min(SAVE_DELAY, remaining);
     this.timer = setTimeout(
       () => {
         this.timer = null;
-        void this._save({ allowMovementCheckpoint: this._checkpointDue() }).catch((error) => {
+        void this._save({
+          allowMovementCheckpoint: sharedAction || this._checkpointDue(),
+        }).catch((error) => {
           if (!(error instanceof SceneNotReadyError)) this._failed(error);
         });
       },
@@ -286,9 +600,11 @@ export default class CampaignAutosave {
       );
     this.gameManager.campaignWorld?.acceptCheckpoint(captured.scene);
     this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations);
+    this.gameManager.token3DAdapter.clearSharedActorPatches?.();
     this.acknowledged = Math.max(this.acknowledged, captured.generation);
     this.firstDirtyAt = this.generation > this.acknowledged ? captured.capturedAt : null;
     if (this.firstDirtyAt === null) {
+      this.changeKinds.clear();
       clearTimeout(this.timer);
       this.timer = null;
     }

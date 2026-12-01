@@ -7,8 +7,9 @@ import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 jest.mock('../../../src/ui/campaigns/CampaignMapControls.js', () =>
   jest.fn().mockImplementation(() => {
     const root = globalThis.document.createElement('details');
-    root.innerHTML = '<summary>Maps &amp; focus</summary>';
-    return { root };
+    root.innerHTML = '<summary>Locations, areas &amp; focus</summary>';
+    const legend = globalThis.document.createElement('details');
+    return { root, legend };
   })
 );
 jest.mock('../../../src/ui/campaigns/CampaignBackupPanel.js', () => ({
@@ -78,9 +79,9 @@ test('Settings contains campaign/session options while the floating region conta
     'JSON backups',
   ]);
   expect(button(controls, 'Discard local changes and refresh').hidden).toBe(true);
-  expect(controls.querySelector('[aria-label="Campaign save status"]').textContent).toBe(
-    'Saved to host'
-  );
+  const saveStatus = controls.querySelector('[aria-label="Campaign save status"]');
+  expect(saveStatus.textContent).toBe('');
+  expect(saveStatus.hidden).toBe(true);
   expect(controls.querySelector('[aria-label="Shared session status"]')).not.toBeNull();
   await Promise.resolve();
   expect(
@@ -89,8 +90,11 @@ test('Settings contains campaign/session options while the floating region conta
 
   const floating = document.querySelector('.campaign-tools');
   expect(floating.getAttribute('aria-label')).toBe('DM map controls');
-  expect(floating.textContent).toBe('Maps & focus');
-  expect([...floating.children]).toEqual([CampaignMapControls.mock.results[0].value.root]);
+  expect(floating.textContent).toBe('Locations, areas & focus');
+  expect([...floating.children]).toEqual([
+    CampaignMapControls.mock.results[0].value.root,
+    CampaignMapControls.mock.results[0].value.legend,
+  ]);
   expect(floating.querySelector('output')).toBeNull();
 });
 
@@ -99,13 +103,15 @@ test.each(['player', 'unknown'])('%s does not receive floating Maps & focus cont
   mountCampaignControls(gm, services);
   expect(CampaignMapControls).not.toHaveBeenCalled();
   expect(document.querySelector('.campaign-tools')).toBeNull();
-  expect(document.querySelector('[aria-label="Viewed map"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Viewed area"]')).toBeNull();
 });
 
 test('explicit browser-only campaigns retain their local DM map controls', () => {
   delete services.workspace.store.identity;
   mountCampaignControls(gm, services);
-  expect(CampaignMapControls).toHaveBeenCalledWith({ gameManager: gm });
+  expect(CampaignMapControls).toHaveBeenCalledWith({
+    gameManager: gm,
+  });
   expect(document.querySelector('.campaign-tools')).not.toBeNull();
 });
 
@@ -115,13 +121,15 @@ test('Settings save status and Retry save continue following autosave updates', 
   expect(retry.hidden).toBe(true);
   saveState({ state: 'error', text: 'Disk unavailable' });
   expect(retry.hidden).toBe(false);
-  expect(controls.querySelector('[aria-label="Campaign save status"]').textContent).toBe(
-    'Disk unavailable'
-  );
+  const status = controls.querySelector('[aria-label="Campaign save status"]');
+  expect(status.textContent).toBe('Disk unavailable');
+  expect(status.hidden).toBe(false);
   retry.click();
   expect(services.autosave.retry).toHaveBeenCalledTimes(1);
   saveState({ state: 'saving', text: 'Saving to host...' });
   expect(controls.getAttribute('aria-busy')).toBe('true');
+  expect(status.textContent).toBe('');
+  expect(status.hidden).toBe(true);
   expect(retry.hidden).toBe(true);
 });
 

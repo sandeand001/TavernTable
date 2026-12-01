@@ -1,5 +1,6 @@
 import { edition } from '../../rules/editions.js';
 import { RESOURCE_KINDS } from '../../resources/ResourceSchema.js';
+import { normalizeClassReferences } from '../../resources/ClassReferences.js';
 
 export class CompendiumCatalog {
   constructor(data) {
@@ -7,14 +8,15 @@ export class CompendiumCatalog {
       throw new Error('Unsupported or invalid compendium format');
     }
     Object.defineProperty(this, 'ruleset', { value: edition(data.ruleset).id, enumerable: true });
-    this.entries = data.entries.slice();
+    const references = normalizeClassReferences(data.entries);
+    this.entries = references.entries;
     this.classes = data.classes.slice();
     this.packs = data.packs?.slice() || [];
     this.enabledEntryIds = new Set(data.enabledEntryIds ?? data.entries.map((entry) => entry.id));
     this.provenance = data.provenance;
     this._byId = new Map();
     this._searchText = new Map();
-    for (const entry of this.entries) {
+    for (const entry of references.allEntries) {
       if (
         typeof entry.id !== 'string' ||
         typeof entry.name !== 'string' ||
@@ -71,6 +73,9 @@ export class CompendiumCatalog {
 
   canAdd(id) {
     const entry = this._byId.get(id);
-    return this.enabledEntryIds.has(id) && ['item', 'spell'].includes(entry?.kind);
+    return (
+      this.enabledEntryIds.has(id) &&
+      (['item', 'spell'].includes(entry?.kind) || (entry?.kind === 'monster' && !!entry.statBlock))
+    );
   }
 }

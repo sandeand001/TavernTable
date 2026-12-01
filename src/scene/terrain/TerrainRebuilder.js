@@ -4,23 +4,62 @@
 
 // Simplified: expressive/atlas modes removed. Use 2D biome palette directly.
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 import { getBiomeColorWithHydrology } from '../../config/biome/BiomePalettes.js';
 import { TerrainVolumeMeshBuilder } from './TerrainVolumeMeshBuilder.js';
-import { getTerrainLayerColor, getBuildingFloorAppearance } from './TerrainMaterialFactory.js';
+import { interiorFootprint, clipPlannedInteriorFace } from './InteriorFootprint.js';
+import { buildExteriorCavernWallGeometry } from './ExteriorCavernWallView.js';
+import {
+  clipHearthfoldCaveWallFace,
+  hearthfoldCaveWallCovered,
+  hearthfoldCaveWallCoverage,
+  hearthfoldCaveOpeningSides,
+  isHearthfoldCaveWallTile,
+} from './HearthfoldCaveWalls.js';
+import { BoundaryWallCutaway, dungeonBoundaryWalls } from './BoundaryWallCutaway.js';
+import { syncWaterSurface } from './WaterSurface.js';
+import {
+  getTerrainLayerColor,
+  getBuildingFloorAppearance,
+  getTerrainMaterialStyle,
+  getNaturalCavernColor,
+} from './TerrainMaterialFactory.js';
 import { createInteriorCutaway, clipFloorSurfaceOverlap } from './InteriorCutaway.js';
 import {
   cavernRockColor,
   getCavernSurfaceColor,
 } from '../../terrain/generation/CavernInteriors.js';
-import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
+import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../../config/biome/BiomeConstants.js';
+import { HEARTHFOLD_CAVE_BIOMES } from '../../config/assets/HearthfoldAssets.js';
 import {
   configureConstructionMaterial,
   hasConstructionMaterials,
 } from './ConstructionMaterials.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { isHearthfoldBuilding } from '../../terrain/generation/HearthfoldCottage.js';
+import { hearthfoldBuildingInteriorSpec } from '../../campaigns/HearthfoldBuildingView.js';
 import { buildConstructionDetails } from './ConstructionDetails.js';
-import { CONSTRUCTION_MATERIALS } from '../../config/biome/ConstructionPalettes.js';
+import { updateLogicalPassageMarkers } from './LogicalPassageMarkers.js';
+import {
+  clipInteriorStairwellFace,
+  interiorStairwellOpenings,
+  updateInteriorStairPreview,
+} from './InteriorStairPreview.js';
+import {
+  buildConstructionAssets,
+  clipConstructionReplacementFace,
+  hearthfoldChapelFloorReady,
+  hearthfoldInnGuestWallsReady,
+  hearthfoldSmithyReady,
+  hearthfoldTownhouseStairReady,
+  isDungeonWall,
+  isHearthfoldWall,
+  isVillageExterior,
+  plannedDungeonWallSpec,
+  plannedDungeonShapeWallSpecs,
+  releaseConstructionAssets,
+} from './ConstructionAssets.js';
 
 export class TerrainRebuilder {
   // ── Constructor ───────────────────────────────────────────────────
@@ -32,9 +71,21 @@ export class TerrainRebuilder {
     this._timer = null;
     this._lastArgs = null;
     this._lastFlushTime = Number.NEGATIVE_INFINITY;
+    this._constructionAssetRequest = null;
+    this._constructionSpecs = null;
   }
 
   // ── Debounce / Request ─────────────────────────────────────────────
+
+  refreshLogicalPassageMarkers() {
+    const gm = this.gameManager;
+    const mesh = gm?.threeSceneManager?.scene?.getObjectByName('TerrainMesh');
+    const three = gm?.threeSceneManager?.three;
+    if (mesh && three) {
+      updateLogicalPassageMarkers(mesh, gm, three);
+      updateInteriorStairPreview(mesh, gm, three);
+    }
+  }
 
   request(args = {}) {
     this._lastArgs = this._mergeArgs(this._lastArgs, args);
@@ -97,6 +148,7 @@ export class TerrainRebuilder {
     const threeNs = three || this.gameManager.threeSceneManager.three;
     const forceStandard = typeof window !== 'undefined' && window.__TT_TERRAIN_STANDARD__;
     const gm = this.gameManager;
+    gm.threeSceneManager._boundaryWallCutaway?.restore();
     const cols = gm.cols;
     const rows = gm.rows;
     const getHeight = (x, y) => gm.getTerrainHeight(x, y);
@@ -107,6 +159,7 @@ export class TerrainRebuilder {
       gm.terrainEngine?.cavern?.version >= 2 ||
       (gm.campaignMapId &&
         gm.campaignWorld?.getMap(gm.campaignMapId).terrain.renderStyle === 'cavern');
+    const feetPerLevel = gm.spatial ? (gm.spatial.elevationUnit * 5) / gm.spatial.tileWorldSize : 1;
     const gmBiomeGetter = (gx, gy, elev) => {
       const h = Number.isFinite(elev) ? elev : 0;
       const terrainModeActive = gm.terrainEngine
@@ -149,9 +202,215 @@ export class TerrainRebuilder {
         return TERRAIN_CONFIG.HEIGHT_COLOR_SCALE['0'] || neutralColor;
       }
     };
-    const wallColor = 0x050505;
+    const wallColor = (x, z, height) =>
+      cavernStyle &&
+      !gm.terrainEngine?.isActive &&
+      CAVERN_BIOME_KEYS.includes(gm.terrainEngine?.biomeKey)
+        ? getCavernSurfaceColor(x * 5, z * 5, height, {
+            materialColor: cavernRockColor(gm.terrainEngine.biomeKey),
+          })
+        : 0x050505;
+    const activeMap =
+      gm.campaignMapId && gm.campaignWorld ? gm.campaignWorld.getMap(gm.campaignMapId) : null;
+    const geometry = gm.terrainEngine?.geometry;
+    const tileWalls = [];
+    const openingEntries = [];
+    if (HEARTHFOLD_CAVE_BIOMES.includes(gm.terrainEngine?.biomeKey))
+      for (const entries of gm.placeableMeshPool?._metadata?.values() || [])
+        for (const entry of entries.values()) {
+          if (isHearthfoldCaveWallTile(entry.source?.modelKey))
+            tileWalls.push({ ...entry.source, persistedScale: entry.scale });
+          if (/^hearthfold-cave-wall-opening-aligned(?:-cap)?$/.test(entry.source?.modelKey || ''))
+            openingEntries.push(entry);
+        }
+    const openingSides = openingEntries.length
+      ? hearthfoldCaveOpeningSides(openingEntries, geometry, gm.spatial.tileWorldSize)
+      : new Set();
+    const tileCoverage = tileWalls.length
+      ? hearthfoldCaveWallCoverage(tileWalls, gm.spatial.tileWorldSize)
+      : new Set();
+    const hideCaveExterior =
+      tileCoverage.size > 0 &&
+      (gm.terrainEngine?.generationRecipe?.values?.assetPack === 'hearthfold' ||
+        tileWalls.some(({ alignedCaveModules }) => alignedCaveModules === true)) &&
+      activeMap?.grid?.plannedInterior !== true;
+    const caveMapBounds = hideCaveExterior ? { widthFeet: cols * 5, depthFeet: rows * 5 } : null;
+    const footprint = interiorFootprint(activeMap, geometry);
+    const exteriorWalls = activeMap
+      ? gm.campaignWorld?.getExteriorInteriorWalls?.(activeMap.id)
+      : null;
+    const buildingInterior =
+      !!activeMap?.building ||
+      !!activeMap?.floorContext ||
+      Number.isFinite(geometry?.terrainThicknessFeet);
+    const dungeonBoundary =
+      (gm.terrainEngine?.biomeKey === 'dungeon' ||
+        (activeMap?.grid.plannedInterior === true &&
+          PLANNED_INTERIOR_BIOMES.includes(gm.terrainEngine?.biomeKey))) &&
+      (geometry?.hasVolumes || exteriorWalls?.kind === 'grid') &&
+      !buildingInterior &&
+      gm.threeSceneManager.camera &&
+      gm.spatial
+        ? dungeonBoundaryWalls({
+            geometry,
+            cols,
+            rows,
+            tileWorldSize: gm.spatial.tileWorldSize,
+            plannedInterior: activeMap?.grid.plannedInterior === true,
+            exteriorCavern:
+              exteriorWalls ??
+              (activeMap ? gm.campaignWorld?.getExteriorCavernWalls?.(activeMap.id) : null),
+            ...(cavernStyle && footprint
+              ? { cavernRelief: { getHeight, elevationUnit: gm.spatial.elevationUnit } }
+              : {}),
+          })
+        : null;
+    const boundaryCutaway =
+      (dungeonBoundary ||
+        (cavernStyle &&
+          CAVERN_BIOME_KEYS.includes(gm.terrainEngine?.biomeKey) &&
+          !buildingInterior)) &&
+      gm.threeSceneManager.camera &&
+      gm.spatial
+        ? new BoundaryWallCutaway({
+            cols,
+            rows,
+            getHeight,
+            tileWorldSize: gm.spatial.tileWorldSize,
+            elevationUnit: gm.spatial.elevationUnit,
+            three: threeNs,
+            boundary: dungeonBoundary,
+          })
+        : null;
+    const getBoundaryWallCell = boundaryCutaway
+      ? (x, z, span) => boundaryCutaway.boundaryCell(x, z, span)
+      : null;
     const wantsWalls = !!(threeNs && threeNs.BufferGeometry);
     const cutaway = gm.terrainEngine?.geometry.hasVolumes ? createInteriorCutaway(gm) : null;
+    const scene = gm.threeSceneManager.scene;
+    const specs = [
+      ...this._readConstructionSpecs(geometry, activeMap),
+      ...(exteriorWalls?.specs || []),
+    ];
+    const nativeInterior = activeMap?.building
+      ? hearthfoldBuildingInteriorSpec(gm.campaignWorld, activeMap)
+      : null;
+    if (nativeInterior) specs.push(nativeInterior);
+    for (const spec of specs)
+      if (spec.id.includes(':shape:detail:') || spec.id.startsWith('exterior:wall:'))
+        dungeonBoundary?.structureIds.add(spec.id);
+    const assets = this._prepareConstructionAssets({
+      scene,
+      specs,
+      three: threeNs,
+      worldUnitsPerFoot: specs.length ? gm.spatial.tileWorldSize / 5 : null,
+      visibleLayers: gm.terrainEngine?.visibleLayers ?? null,
+      modelAssetCache: gm.modelAssetCache,
+    });
+    const visualReplacements = assets?.userData.replacements ?? [];
+    const nativeStairReady = hearthfoldTownhouseStairReady(activeMap, assets, gm.placeableMeshPool);
+    const nativeSmithyReady = hearthfoldSmithyReady(activeMap, assets, gm.placeableMeshPool);
+    const nativeInnWallsReady = hearthfoldInnGuestWallsReady(
+      activeMap,
+      assets,
+      gm.placeableMeshPool
+    );
+    const nativeChapelFloorReady = hearthfoldChapelFloorReady(
+      activeMap,
+      assets,
+      gm.placeableMeshPool
+    );
+    const stairOpenings = interiorStairwellOpenings(gm);
+    const caveClimbVertices = [];
+    const nativeStairVertices = [];
+    const smithyFixtureVertices = [];
+    const innGuestWallVertices = [];
+    const chapelFloorVertices = [];
+    const preservePicking = (points, output) => {
+      const vertices = points.map((point) =>
+        Array.isArray(point) ? point : [point.x, point.y, point.z]
+      );
+      for (let index = 1; index < vertices.length - 1; index++)
+        for (const point of [vertices[0], vertices[index], vertices[index + 1]])
+          output.push(...point.map((coordinate) => (coordinate * gm.spatial.tileWorldSize) / 5));
+    };
+    const clipFace =
+      visualReplacements.length ||
+      nativeStairReady ||
+      nativeSmithyReady ||
+      nativeInnWallsReady ||
+      nativeChapelFloorReady ||
+      stairOpenings.length ||
+      footprint ||
+      tileCoverage.size
+        ? (source, points) => {
+            if (
+              nativeChapelFloorReady &&
+              source?.id === 'terrain' &&
+              points.every((point) => Math.abs(Array.isArray(point) ? point[1] : point.y) < 1e-6)
+            ) {
+              preservePicking(points, chapelFloorVertices);
+              return [];
+            }
+            if (nativeStairReady && source?.id?.startsWith(`${activeMap.id}:auto:step-`)) {
+              preservePicking(points, nativeStairVertices);
+              return [];
+            }
+            if (
+              nativeSmithyReady &&
+              source?.id?.startsWith(`${activeMap.id}:auto:smithy-fixture-`)
+            ) {
+              preservePicking(points, smithyFixtureVertices);
+              return [];
+            }
+            if (
+              nativeInnWallsReady &&
+              (source?.id?.startsWith(`${activeMap.id}:auto:inn-guest-wall-`) ||
+                source?.id?.startsWith(`${activeMap.id}:auto:inn-guest-opening-`))
+            ) {
+              preservePicking(points, innGuestWallVertices);
+              return [];
+            }
+            const polygons = visualReplacements.length
+              ? clipConstructionReplacementFace({
+                  source,
+                  points,
+                  replacements: visualReplacements,
+                })
+              : [points];
+            return polygons
+              .flatMap((polygon) => clipInteriorStairwellFace(source, polygon, stairOpenings))
+              .flatMap((polygon) => clipPlannedInteriorFace(activeMap, footprint, source, polygon))
+              .flatMap((polygon) => {
+                // Cladding replaces the visible face, but the physical wall must remain pickable.
+                if (
+                  !gm.publicPlayerPresentation &&
+                  tileCoverage.size &&
+                  source?.id === 'generated-hearthfold-cave-terrace-platform' &&
+                  source.source === 'generated'
+                ) {
+                  const points = polygon.map((point) =>
+                    Array.isArray(point) ? point : [point.x, point.y, point.z]
+                  );
+                  const heights = points.map((point) => point[1]);
+                  if (Math.max(...heights) - Math.min(...heights) > 1e-6) {
+                    for (let index = 1; index < points.length - 1; index++)
+                      for (const point of [points[0], points[index], points[index + 1]])
+                        caveClimbVertices.push(
+                          ...point.map((coordinate) => (coordinate * gm.spatial.tileWorldSize) / 5)
+                        );
+                  }
+                }
+                return clipHearthfoldCaveWallFace(
+                  tileCoverage,
+                  source,
+                  polygon,
+                  caveMapBounds,
+                  openingSides
+                );
+              });
+          }
+        : null;
     let geo = gm.terrainEngine?.geometry.hasVolumes
       ? new TerrainVolumeMeshBuilder().build({
           geometry: cutaway
@@ -165,21 +424,26 @@ export class TerrainRebuilder {
           three: threeNs,
           worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
           visibleLayers: gm.terrainEngine.visibleLayers,
+          clipFace,
+          getBoundaryWallCell,
+          getDungeonLintelBounds: dungeonBoundary?.lintelBoundsFor ?? null,
+          preserveHeightfieldWallColor:
+            cavernStyle &&
+            !gm.terrainEngine?.isActive &&
+            CAVERN_BIOME_KEYS.includes(gm.terrainEngine?.biomeKey),
           getStyle: (_x, _z, _y, span) =>
-            CONSTRUCTION_MATERIALS[
-              floorAppearance && span.materialColor === undefined
-                ? floorAppearance.floorMaterial
-                : (span.materialStyle ?? 'none')
-            ],
+            getTerrainMaterialStyle(span, floorAppearance, gm.terrainEngine.biomeKey),
           getColor: (x, z, height, span) => {
-            if (
-              cavernStyle &&
-              span.id === 'terrain' &&
-              CAVERN_BIOME_KEYS.includes(gm.terrainEngine.biomeKey)
-            )
-              return getCavernSurfaceColor(x, z, height, {
-                materialColor: cavernRockColor(gm.terrainEngine.biomeKey),
-              });
+            const natural = getNaturalCavernColor(
+              x,
+              z,
+              height,
+              span,
+              gm.terrainEngine.biomeKey,
+              cavernStyle,
+              feetPerLevel
+            );
+            if (natural !== null) return natural;
             if (span.materialColor !== undefined)
               return getTerrainLayerColor(
                 span.layerId,
@@ -189,7 +453,6 @@ export class TerrainRebuilder {
               );
             if (floorAppearance) return floorAppearance.floorColor;
             if (span.id === 'terrain') {
-              const feetPerLevel = (gm.spatial.elevationUnit * 5) / gm.spatial.tileWorldSize;
               return gmBiomeGetter(
                 Math.floor(x / 5),
                 Math.floor(z / 5),
@@ -210,14 +473,35 @@ export class TerrainRebuilder {
           getHeight,
           three: threeNs,
           getBiomeColor: gmBiomeGetter,
-          getWallColor: wantsWalls ? () => wallColor : undefined,
+          getWallColor: wantsWalls ? wallColor : undefined,
+          getBoundaryWallCell,
+          ...(tileCoverage.size
+            ? {
+                getWallVisible: (x, z, side) =>
+                  !hearthfoldCaveWallCovered(tileCoverage, x, z, side) &&
+                  !(
+                    hideCaveExterior &&
+                    ((side === 'west' && x === 0) ||
+                      (side === 'east' && x === cols - 1) ||
+                      (side === 'north' && z === 0) ||
+                      (side === 'south' && z === rows - 1))
+                  ),
+              }
+            : {}),
+          ...(activeMap?.grid.interiorMask
+            ? { getCellVisible: (x, z) => activeMap.grid.interiorMask[z][x] }
+            : {}),
+          renderHiddenCellWalls: activeMap?.grid.exteriorWalls !== true,
         });
-    if (floorAppearance && !geo.getAttribute('constructionMaterial'))
+    if (
+      (floorAppearance || gm.terrainEngine?.biomeKey === 'dungeon') &&
+      !geo.getAttribute('constructionMaterial')
+    )
       geo.setAttribute(
         'constructionMaterial',
         new threeNs.Float32BufferAttribute(
           new Float32Array(geo.getAttribute('position').count).fill(
-            CONSTRUCTION_MATERIALS[floorAppearance.floorMaterial]
+            getTerrainMaterialStyle({ id: 'terrain' }, floorAppearance, gm.terrainEngine.biomeKey)
           ),
           1
         )
@@ -230,6 +514,54 @@ export class TerrainRebuilder {
       });
       if (clipped !== geo) geo.dispose();
       geo = clipped;
+    }
+    if (activeMap) {
+      const exterior = buildExteriorCavernWallGeometry({
+        world: gm.campaignWorld,
+        map: activeMap,
+        three: threeNs,
+        getBoundaryWallCell,
+        includeLintelAttribute: !!dungeonBoundary,
+        visibleLayers: gm.terrainEngine.visibleLayers,
+        ...(tileCoverage.size
+          ? {
+              clipWallFace: (source, points) =>
+                clipHearthfoldCaveWallFace(tileCoverage, source, points),
+            }
+          : {}),
+      });
+      if (exterior) {
+        const main = geo.index ? geo.toNonIndexed() : geo;
+        const walls = exterior.index ? exterior.toNonIndexed() : exterior;
+        if (main !== geo) geo.dispose();
+        if (walls !== exterior) exterior.dispose();
+        for (const name of ['constructionMaterial', 'boundaryWallCell', 'dungeonLintel']) {
+          if (main.getAttribute(name) && !walls.getAttribute(name))
+            walls.setAttribute(
+              name,
+              new threeNs.Float32BufferAttribute(
+                new Float32Array(walls.getAttribute('position').count),
+                1
+              )
+            );
+          if (walls.getAttribute(name) && !main.getAttribute(name))
+            main.setAttribute(
+              name,
+              new threeNs.Float32BufferAttribute(
+                new Float32Array(main.getAttribute('position').count),
+                1
+              )
+            );
+        }
+        const merged = mergeGeometries([main, walls]);
+        walls.dispose();
+        if (!merged) {
+          main.dispose();
+          throw new Error('The cavern exterior walls could not be combined with the room');
+        }
+        main.dispose();
+        geo = merged;
+      }
     }
     // Debug sample of first vertex color to help diagnose "all black" issues.
     try {
@@ -248,7 +580,6 @@ export class TerrainRebuilder {
     } catch (_) {
       /* ignore debug sampling */
     }
-    const scene = gm.threeSceneManager.scene;
     let mesh = scene.getObjectByName('TerrainMesh');
     if (!mesh) {
       let material;
@@ -359,44 +690,100 @@ export class TerrainRebuilder {
     }
     if (hasConstructionMaterials(geo))
       configureConstructionMaterial(mesh.material, gm.spatial.tileWorldSize / 5);
+    for (const [name, vertices] of [
+      ['HearthfoldCaveClimbSurfaces', caveClimbVertices],
+      ['HearthfoldTownhouseStairSurfaces', nativeStairVertices],
+      ['HearthfoldSmithyFixtureSurfaces', smithyFixtureVertices],
+      ['HearthfoldInnGuestWallSurfaces', innGuestWallVertices],
+      ['HearthfoldChapelFloorSurfaces', chapelFloorVertices],
+    ]) {
+      const previous = mesh.getObjectByName?.(name);
+      if (previous) {
+        previous.geometry.dispose();
+        previous.material.dispose();
+        previous.removeFromParent();
+      }
+      if (!vertices.length) continue;
+      const surfaceGeometry = new threeNs.BufferGeometry();
+      surfaceGeometry.setAttribute('position', new threeNs.Float32BufferAttribute(vertices, 3));
+      surfaceGeometry.computeVertexNormals();
+      const material = new threeNs.MeshBasicMaterial({ side: threeNs.DoubleSide });
+      const surfaces = new threeNs.Mesh(surfaceGeometry, material);
+      surfaces.name = name;
+      surfaces.visible = false;
+      mesh.add(surfaces);
+    }
     mesh.castShadow = !!gm.terrainEngine?.geometry.hasVolumes;
-    const specs =
-      gm.terrainEngine?.geometry.getStructures().filter((spec) => spec.appearance) ?? [];
+    const detailsInput =
+      typeof geometry?.constructionDetailsSignature === 'string'
+        ? geometry.constructionDetailsSignature
+        : specs;
     const detailsSignature = JSON.stringify([
-      specs,
+      detailsInput,
       gm.spatial?.tileWorldSize,
       gm.terrainEngine?.visibleLayers,
+      visualReplacements.map((entry) => entry.structureId),
     ]);
-    if (specs.length || mesh.userData?.constructionDetailsSignature) {
+    if (detailsSignature !== mesh.userData?.constructionDetailsSignature) {
       mesh.userData ??= {};
-      if (detailsSignature !== mesh.userData.constructionDetailsSignature) {
-        const old = mesh.getObjectByName('ConstructionDetails');
-        if (old) {
-          old.geometry.dispose();
-          old.removeFromParent();
-        }
-        if (specs.length) {
-          const detailsGeometry = buildConstructionDetails({
-            specs,
-            three: threeNs,
-            worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
-            visibleLayers: gm.terrainEngine.visibleLayers,
-          });
-          if (detailsGeometry) {
-            const details = new threeNs.Mesh(detailsGeometry, mesh.material);
-            details.name = 'ConstructionDetails';
-            details.raycast = () => {};
-            details.userData.renderOnly = true;
-            details.castShadow = true;
-            details.receiveShadow = true;
-            mesh.add(details);
-          }
-        }
-        mesh.userData.constructionDetailsSignature = detailsSignature;
+      const old = mesh.getObjectByName?.('ConstructionDetails');
+      if (old) {
+        old.geometry.dispose();
+        old.removeFromParent();
       }
-      const details = mesh.getObjectByName('ConstructionDetails');
-      if (details) details.material = mesh.material;
+      if (specs.length) {
+        const detailsGeometry = buildConstructionDetails({
+          specs,
+          three: threeNs,
+          worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
+          visibleLayers: gm.terrainEngine.visibleLayers,
+          cladStructureIds: new Set(visualReplacements.map((entry) => entry.structureId)),
+        });
+        if (detailsGeometry) {
+          const details = new threeNs.Mesh(detailsGeometry, mesh.material);
+          details.name = 'ConstructionDetails';
+          details.raycast = () => {};
+          details.userData.renderOnly = true;
+          details.castShadow = true;
+          details.receiveShadow = true;
+          mesh.add(details);
+        }
+      }
+      mesh.userData.constructionDetailsSignature = detailsSignature;
     }
+    const details = mesh.getObjectByName?.('ConstructionDetails');
+    if (details) details.material = mesh.material;
+    const previousAssets = mesh.getObjectByName?.('ConstructionAssets');
+    if (previousAssets !== assets) {
+      releaseConstructionAssets(previousAssets);
+      if (assets) mesh.add(assets);
+      if (nativeInterior && gm.token3DAdapter?.syncMapProjections)
+        gm.token3DAdapter.syncMapProjections().catch((error) =>
+          GameErrors.gameState(error, {
+            component: 'TerrainRebuilder',
+            operation: 'refresh-native-building-projections',
+          })
+        );
+    }
+    const layers = gm.terrainEngine?.visibleLayers;
+    syncWaterSurface(mesh, {
+      biomeKey:
+        !buildingInterior && (!layers || layers.includes('ground'))
+          ? gm.terrainEngine?.biomeKey
+          : null,
+      cols,
+      rows,
+      getHeight,
+      tileWorldSize: gm.spatial?.tileWorldSize,
+      three: threeNs,
+    });
+    boundaryCutaway?.attach(mesh);
+    boundaryCutaway?.attachWallModels(assets, dungeonBoundary?.structureIds);
+    boundaryCutaway?.attachSceneryWallModels(gm.placeableMeshPool);
+    gm.threeSceneManager._boundaryWallCutaway = boundaryCutaway;
+    boundaryCutaway?.update(gm.threeSceneManager.camera);
+    updateLogicalPassageMarkers(mesh, gm, threeNs);
+    updateInteriorStairPreview(mesh, gm, threeNs);
     try {
       const currentOpacity = Number.isFinite(gm?.threeSceneManager?._terrainMeshOpacity)
         ? gm.threeSceneManager._terrainMeshOpacity
@@ -431,5 +818,81 @@ export class TerrainRebuilder {
       /* ignore terrain basis registration */
     }
     return mesh;
+  }
+
+  _readConstructionSpecs(geometry, map = null) {
+    if (!geometry) return [];
+    const details = geometry.constructionDetailsSignature;
+    const signature =
+      typeof details === 'string' && Number.isSafeInteger(geometry.revision)
+        ? `${geometry.revision}:${details}:${map?.grid?.plannedInterior}:${map?.terrain?.biome}:${map?.terrain?.seed}`
+        : null;
+    if (
+      typeof signature === 'string' &&
+      this._constructionSpecs?.geometry === geometry &&
+      this._constructionSpecs.signature === signature
+    )
+      return this._constructionSpecs.specs;
+    const specs = geometry
+      .getStructures()
+      .filter((spec) => spec.appearance)
+      .map((spec) => plannedDungeonWallSpec(spec, geometry));
+    specs.push(...plannedDungeonShapeWallSpecs(map, geometry));
+    if (typeof signature === 'string') this._constructionSpecs = { geometry, signature, specs };
+    return specs;
+  }
+
+  _prepareConstructionAssets({
+    scene,
+    specs,
+    three,
+    worldUnitsPerFoot,
+    visibleLayers,
+    modelAssetCache,
+  }) {
+    const candidates = specs.filter(
+      (spec) =>
+        isVillageExterior(spec) ||
+        isDungeonWall(spec) ||
+        isHearthfoldWall(spec) ||
+        isHearthfoldBuilding(spec)
+    );
+    if (!modelAssetCache?.getModel || !candidates.length) {
+      this._constructionAssetRequest = null;
+      return null;
+    }
+    const signature = JSON.stringify([candidates, worldUnitsPerFoot, visibleLayers]);
+    const previous = this._constructionAssetRequest;
+    if (previous?.signature === signature && previous.scene === scene) return previous.assets;
+
+    const request = { signature, scene, assets: null };
+    this._constructionAssetRequest = request;
+    buildConstructionAssets({
+      specs: candidates,
+      three,
+      worldUnitsPerFoot,
+      visibleLayers,
+      modelAssetCache,
+    })
+      .then((assets) => {
+        if (
+          this._constructionAssetRequest !== request ||
+          this.gameManager.threeSceneManager.scene !== scene
+        ) {
+          releaseConstructionAssets(assets);
+          return;
+        }
+        if (!assets.children.length) return;
+        // Hide the replaced faces only on the rebuild that can also attach the finished kit.
+        request.assets = assets;
+        this.request({ three });
+      })
+      .catch((error) => {
+        GameErrors.gameState(error, {
+          component: 'TerrainRebuilder',
+          operation: 'construction-assets',
+        });
+      });
+    return null;
   }
 }

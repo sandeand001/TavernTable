@@ -50,6 +50,10 @@ export function targetingPositions(gameManager, groundTokenIds = []) {
     const position = { id: token.id, world: { ...world } };
     if (projected.has(token.id)) {
       const ground = gm.token3DAdapter?.getTokenGroundPosition?.(token);
+      if (ground === null && gm.publicPlayerPresentation) {
+        position.groundWorld = null;
+        return position;
+      }
       if (!finitePoint(ground))
         throw new Error('A flight indicator needs a valid ground projection');
       position.groundWorld = gm.campaignWorld
@@ -61,6 +65,38 @@ export function targetingPositions(gameManager, groundTokenIds = []) {
   return { tokens, tileSize };
 }
 
+export function targetingToken(gameManager, token, position) {
+  const gm = gameManager;
+  const character =
+    getTokenCharacterRecord(token) ||
+    (token.characterSheetId ? gm.characterServices.library.get(token.characterSheetId) : null);
+  const allegiance = token.allegiance || 'neutral';
+  const creatureType = token.creatureType || 'humanoid';
+  const creatureSize = token.creatureSize || 'medium';
+  if (
+    !TARGET_ALLEGIANCES.includes(allegiance) ||
+    !TARGET_CREATURE_TYPES.includes(creatureType) ||
+    !TARGET_CREATURE_SIZES.includes(creatureSize)
+  )
+    throw new Error('Creature targeting tags are invalid');
+  return {
+    ...position,
+    ...(gm.campaignWorld ? { mapId: token.mapId } : {}),
+    name: character?.name || token.name || token.type,
+    allegiance,
+    creatureType,
+    creatureSize,
+    facingAngle: gm.campaignWorld
+      ? gm.campaignWorld.toCampaignFacing(token.mapId, token.facingAngle ?? 0)
+      : (token.facingAngle ?? 0),
+    hpCurrent: character?.hp.current ?? null,
+    conditions: [...getTokenConditions(token)],
+    abilities: character ? gm.characterServices.library.stats(character.id).abilityScores : {},
+    gridX: token.gridX,
+    gridY: token.gridY,
+  };
+}
+
 export function targetingBoard(gameManager, groundTokenIds = []) {
   const gm = gameManager,
     spatial = gm.spatial;
@@ -69,37 +105,7 @@ export function targetingBoard(gameManager, groundTokenIds = []) {
   const indexed = new Map(positions.tokens.map((token) => [token.id, token]));
   const tokens = gm.placedTokens
     .filter((token) => indexed.has(token.id))
-    .map((token) => {
-      const character =
-        getTokenCharacterRecord(token) ||
-        (token.characterSheetId ? gm.characterServices.library.get(token.characterSheetId) : null);
-      const position = indexed.get(token.id);
-      const allegiance = token.allegiance || 'neutral';
-      const creatureType = token.creatureType || 'humanoid';
-      const creatureSize = token.creatureSize || 'medium';
-      if (
-        !TARGET_ALLEGIANCES.includes(allegiance) ||
-        !TARGET_CREATURE_TYPES.includes(creatureType) ||
-        !TARGET_CREATURE_SIZES.includes(creatureSize)
-      )
-        throw new Error('Creature targeting tags are invalid');
-      return {
-        ...position,
-        ...(gm.campaignWorld ? { mapId: token.mapId } : {}),
-        name: character?.name || token.name || token.type,
-        allegiance,
-        creatureType,
-        creatureSize,
-        facingAngle: gm.campaignWorld
-          ? gm.campaignWorld.toCampaignFacing(token.mapId, token.facingAngle ?? 0)
-          : (token.facingAngle ?? 0),
-        hpCurrent: character?.hp.current ?? null,
-        conditions: [...getTokenConditions(token)],
-        abilities: character ? gm.characterServices.library.stats(character.id).abilityScores : {},
-        gridX: token.gridX,
-        gridY: token.gridY,
-      };
-    });
+    .map((token) => targetingToken(gm, token, indexed.get(token.id)));
   const liveCover = gm.placeableMeshPool ? gm.placeableMeshPool.targetingCoverBounds() : null;
   const obstacles = gm.campaignWorld
     ? gm.campaignWorld.getObstacles({

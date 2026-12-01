@@ -1,4 +1,5 @@
 import RadialMenu from '../../../src/ui/components/RadialMenu.js';
+import { MANUAL_ACTIONS } from '../../../src/config/HumanoidActionCatalog.js';
 
 describe('Available token radial actions', () => {
   let menu;
@@ -58,6 +59,17 @@ describe('Available token radial actions', () => {
     ).toEqual(['Actions', 'Character Sheet', 'Drop', 'Emotes', 'Lower', 'Raise']);
   });
 
+  test('a flyer with hidden support reports that ground height is unavailable', () => {
+    menu.show({
+      token: { id: 'token-1', name: 'Mannequin 1' },
+      screenX: 400,
+      screenY: 300,
+      getFlightStatus: () => ({ flying: true, heightFeet: null, speed: 60, remaining: 55 }),
+    });
+    expect(menu.root.textContent).toContain('Ground height unavailable');
+    expect(menu.root.textContent).toContain('Fly 60 ft | 55 ft remaining');
+  });
+
   test.each(['raise', 'lower'])(
     '%s exposes exactly 5, 10, 15 and 20 feet with unaffordable choices disabled',
     (kind) => {
@@ -115,28 +127,35 @@ describe('Available token radial actions', () => {
     }
   );
 
-  test('the complete actions submenu uses separated targets rather than eight slivers', () => {
+  test('the expanded actions submenu keeps every target separated and keyboard accessible', () => {
     menu.root
       .querySelector('path[data-action-id="actions"]')
       .dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
       );
-    expect(menu.root.querySelectorAll('path[data-sub-action-id]')).toHaveLength(8);
+    const actions = MANUAL_ACTIONS.filter((entry) => entry.group === 'actions');
+    expect(
+      [...menu.root.querySelectorAll('path[data-sub-action-id]')].map(
+        (entry) => entry.dataset.subActionId
+      )
+    ).toEqual(actions.map((entry) => entry.id));
     const parentLabel = menu.root.querySelector('.radial-sublabel[data-action-id="actions"]');
     expect(parentLabel.style.visibility).toBe('hidden');
     const angles = [...menu.root.querySelectorAll('.radial-submenu-icon')].map((icon) =>
       Number.parseFloat(icon.style.getPropertyValue('--angle'))
     );
-    expect(angles).toHaveLength(8);
+    expect(angles).toHaveLength(actions.length);
     for (let i = 1; i < angles.length; i++) {
       expect(angles[i] - angles[i - 1]).toBeGreaterThanOrEqual(24 - 1e-8);
     }
     menu.root
-      .querySelector('path[data-sub-action-id="action-cast"]')
+      .querySelector('path[data-sub-action-id="action-sword-heavy"]')
       .dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
       );
-    expect(action).toHaveBeenCalledWith(expect.objectContaining({ actionId: 'action-cast' }));
+    expect(action).toHaveBeenCalledWith(
+      expect.objectContaining({ actionId: 'action-sword-heavy' })
+    );
     expect(parentLabel.style.visibility).toBe('');
   });
 

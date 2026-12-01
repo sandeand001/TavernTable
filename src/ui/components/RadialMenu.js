@@ -378,7 +378,12 @@ export default class RadialMenu {
     const flight = this._context?.getFlightStatus?.();
     this._flightStatus.hidden = !flight;
     if (flight) {
-      this._flightStatus.textContent = `${flight.flying ? `${Number(flight.heightFeet.toFixed(2))} ft above ground | ` : ''}Fly ${flight.speed} ft | ${Number(flight.remaining.toFixed(2))} ft remaining`;
+      const height = flight.flying
+        ? Number.isFinite(flight.heightFeet)
+          ? `${Number(flight.heightFeet.toFixed(2))} ft above ground | `
+          : 'Ground height unavailable | '
+        : '';
+      this._flightStatus.textContent = `${height}Fly ${flight.speed} ft | ${Number(flight.remaining.toFixed(2))} ft remaining`;
     }
   }
 

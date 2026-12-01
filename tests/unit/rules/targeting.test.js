@@ -17,6 +17,7 @@ import {
   weaponEntryProfile,
 } from '../../../src/rules/targeting/profiles.js';
 import { rulesFor } from '../../../src/rules/rulesets.js';
+import { sizeEffectMultiplier } from '../../../src/rules/targeting/size.js';
 import classic from '../../../assets/data/resources/srd-2014-5.1-seed.1.json';
 import revised from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 
@@ -36,6 +37,61 @@ const board = (tokens, clear = true) => ({
   clearPath: () => clear,
   clearPoint: () => clear,
   clearArea: () => clear,
+});
+
+describe('sprite size effects', () => {
+  const actor = { id: 'hero', creatureSize: 'small' };
+  const effect = (sourceId, sizeChange) => ({
+    sourceId,
+    sizeChange,
+    targetTokenIds: [actor.id],
+  });
+
+  test('fixed and minimum sizes use the original category and compose with independent sources', () => {
+    const huge = effect('form', { size: 'huge' });
+    const grow = effect('growth', { minimumSize: 'large' });
+    expect(sizeEffectMultiplier(actor, [huge])).toBe(8);
+    expect(sizeEffectMultiplier(actor, [huge, grow])).toBe(8);
+    expect(sizeEffectMultiplier(actor, [grow, effect('shrink', { multiplier: 0.5 })])).toBe(2);
+    expect(sizeEffectMultiplier(actor, [huge, effect('form', { size: 'tiny' })])).toBe(0.5);
+  });
+
+  test('overlapping uses of the same source never compound and ending the latest reveals the survivor', () => {
+    const enlarged = effect('spell:enlarge-reduce', { multiplier: 2 });
+    const reduced = effect('spell:enlarge-reduce', { multiplier: 0.5 });
+    expect(sizeEffectMultiplier(actor, [enlarged, enlarged])).toBe(2);
+    expect(sizeEffectMultiplier(actor, [enlarged, reduced])).toBe(0.5);
+    expect(sizeEffectMultiplier(actor, [enlarged])).toBe(2);
+    expect(sizeEffectMultiplier(actor, [])).toBe(1);
+  });
+
+  test('invalid size descriptors and untracked or non-creature size effects are rejected', () => {
+    const profile = {
+      version: 1,
+      kind: 'tokens',
+      rangeFeet: 30,
+      durationTarget: 'targets',
+      lingerTurns: 10,
+    };
+    for (const sizeChange of [
+      { multiplier: 0 },
+      { multiplier: Infinity },
+      { size: 'colossal' },
+      { size: 'large', multiplier: 2 },
+    ])
+      expect(() => validateTargetingProfile({ ...profile, sizeChange })).toThrow();
+    expect(() =>
+      validateTargetingProfile({ ...profile, sizeChange: { multiplier: 2 }, lingerTurns: 0 })
+    ).toThrow();
+    expect(() =>
+      validateTargetingProfile({
+        ...profile,
+        kind: 'point',
+        durationTarget: 'point',
+        sizeChange: { multiplier: 2 },
+      })
+    ).toThrow();
+  });
 });
 
 describe.each([

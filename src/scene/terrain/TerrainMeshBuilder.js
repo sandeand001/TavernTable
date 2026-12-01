@@ -20,7 +20,18 @@ export class TerrainMeshBuilder {
 
   // ── Build: Geometry Generation ────────────────────────────────────
 
-  build({ cols, rows, getHeight, three, getBiomeColor, getWallColor }) {
+  build({
+    cols,
+    rows,
+    getHeight,
+    three,
+    getBiomeColor,
+    getWallColor,
+    getBoundaryWallCell,
+    getCellVisible,
+    getWallVisible,
+    renderHiddenCellWalls = true,
+  }) {
     if (!three) throw new Error('Three namespace required');
     if (!Number.isInteger(cols) || !Number.isInteger(rows)) {
       throw new Error('cols/rows must be integers');
@@ -29,6 +40,9 @@ export class TerrainMeshBuilder {
     const canLegacy =
       !this.forceAdvanced &&
       !this.hardEdges &&
+      typeof getCellVisible !== 'function' &&
+      typeof getWallVisible !== 'function' &&
+      typeof getBoundaryWallCell !== 'function' &&
       typeof getWallColor !== 'function' &&
       three.PlaneGeometry;
     if (canLegacy) {
@@ -74,6 +88,7 @@ export class TerrainMeshBuilder {
     const positions = [];
     const colors = wantsColors ? [] : null;
     const indices = [];
+    const boundaryCells = getBoundaryWallCell ? [] : null;
     const ts = this.tileWorldSize;
     const getElev = (x, y) => (typeof getHeight === 'function' ? getHeight(x, y) : 0);
     // Pre-cache heights for neighbor lookups.
@@ -95,6 +110,7 @@ export class TerrainMeshBuilder {
     };
 
     let vertCount = 0;
+    let boundaryCell = 0;
     const addQuad = (v0, v1, v2, v3) => {
       // v*: [x,y,z]
       positions.push(
@@ -119,11 +135,25 @@ export class TerrainMeshBuilder {
         vertCount + 2,
         vertCount + 3
       );
+      if (boundaryCells) boundaryCells.push(boundaryCell, boundaryCell, boundaryCell, boundaryCell);
       vertCount += 4;
     };
 
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {
+        const visible = !getCellVisible || getCellVisible(gx, gy);
+        if (!visible && !renderHiddenCellWalls) continue;
+        const neighborVisible = (x, z) =>
+          x >= 0 && z >= 0 && x < cols && z < rows && (!getCellVisible || getCellVisible(x, z));
+        if (
+          !visible &&
+          !neighborVisible(gx - 1, gy) &&
+          !neighborVisible(gx + 1, gy) &&
+          !neighborVisible(gx, gy - 1) &&
+          !neighborVisible(gx, gy + 1)
+        )
+          continue;
+        boundaryCell = getBoundaryWallCell ? getBoundaryWallCell(gx, gy) : 0;
         const baseX = gx * ts;
         const baseZ = gy * ts;
         const elev = heightGrid[gy][gx];
@@ -155,13 +185,15 @@ export class TerrainMeshBuilder {
           /* non-fatal */
         }
         // TOP QUAD (order: BL, BR, TR, TL)
-        addQuad(
-          [baseX, topY, baseZ],
-          [baseX + ts, topY, baseZ],
-          [baseX + ts, topY, baseZ + ts],
-          [baseX, topY, baseZ + ts]
-        );
-        pushColor4(r, g, b);
+        if (visible) {
+          addQuad(
+            [baseX, topY, baseZ],
+            [baseX + ts, topY, baseZ],
+            [baseX + ts, topY, baseZ + ts],
+            [baseX, topY, baseZ + ts]
+          );
+          pushColor4(r, g, b);
+        }
 
         // Helper to add a vertical wall if neighbor lower (or OOB -> treat neighbor elev = 0)
         const neighborOr0 = (nx, ny) => {
@@ -182,7 +214,11 @@ export class TerrainMeshBuilder {
         }
         // West edge (gx-1)
         const wH = neighborOr0(gx - 1, gy) * this.elevationUnit;
-        if (wH < topY) {
+        if (
+          wH < topY &&
+          (visible || neighborVisible(gx - 1, gy)) &&
+          (!getWallVisible || getWallVisible(gx, gy, 'west'))
+        ) {
           addQuad(
             [baseX, wH, baseZ + ts],
             [baseX, wH, baseZ],
@@ -193,7 +229,11 @@ export class TerrainMeshBuilder {
         }
         // East edge (gx+1)
         const eH = neighborOr0(gx + 1, gy) * this.elevationUnit;
-        if (eH < topY) {
+        if (
+          eH < topY &&
+          (visible || neighborVisible(gx + 1, gy)) &&
+          (!getWallVisible || getWallVisible(gx, gy, 'east'))
+        ) {
           addQuad(
             [baseX + ts, eH, baseZ],
             [baseX + ts, eH, baseZ + ts],
@@ -204,7 +244,11 @@ export class TerrainMeshBuilder {
         }
         // North edge (gy-1)
         const nH = neighborOr0(gx, gy - 1) * this.elevationUnit;
-        if (nH < topY) {
+        if (
+          nH < topY &&
+          (visible || neighborVisible(gx, gy - 1)) &&
+          (!getWallVisible || getWallVisible(gx, gy, 'north'))
+        ) {
           addQuad(
             [baseX + ts, nH, baseZ],
             [baseX, nH, baseZ],
@@ -215,7 +259,11 @@ export class TerrainMeshBuilder {
         }
         // South edge (gy+1)
         const sH = neighborOr0(gx, gy + 1) * this.elevationUnit;
-        if (sH < topY) {
+        if (
+          sH < topY &&
+          (visible || neighborVisible(gx, gy + 1)) &&
+          (!getWallVisible || getWallVisible(gx, gy, 'south'))
+        ) {
           addQuad(
             [baseX, sH, baseZ + ts],
             [baseX + ts, sH, baseZ + ts],
@@ -229,6 +277,11 @@ export class TerrainMeshBuilder {
 
     const geo = new three.BufferGeometry();
     geo.setAttribute('position', new three.BufferAttribute(new Float32Array(positions), 3));
+    if (boundaryCells)
+      geo.setAttribute(
+        'boundaryWallCell',
+        new three.BufferAttribute(new Float32Array(boundaryCells), 1)
+      );
     geo.setIndex(new three.BufferAttribute(new Uint32Array(indices), 1));
     if (colors) geo.setAttribute('color', new three.BufferAttribute(new Float32Array(colors), 3));
     // Generate normals so lit materials (Standard/Lambert/Phong) shade correctly.

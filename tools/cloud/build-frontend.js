@@ -7,14 +7,41 @@ const { parse } = require('acorn');
 const { JSDOM } = require('jsdom');
 const { validateApplicationRuntime } = require('../../src/campaigns/CloudRuntime.js');
 const { FIREBASE_BROWSER_VERSION } = require('../../src/campaigns/CloudAccount.js');
+const { isProtectedAssetFile } = require('../public-files.js');
 
 const COMPATIBILITY = Object.freeze({ runtime: 1, participant: 1, privateCache: 1 });
 const GROUPS = [
-  ['assets/animated-sprites', ['.fbx']],
+  ['assets/protected', ['.ttasset']],
+  ['assets/animated-sprites', ['.fbx', '.glb']],
   ['assets/terrain/3d Assets/OBJ', ['.obj']],
   ['assets/terrain/3d Assets/Textures', ['.png', '.jpg', '.jpeg']],
   ['assets/terrain/3d Assets/Tropical/textures', ['.png', '.jpg', '.jpeg']],
+  ['assets/terrain/representatives/village', ['.gltf', '.bin', '.png', '.txt']],
+  ['assets/terrain/representatives/dungeon', ['.fbx', '.txt']],
+  ['assets/terrain/representatives/cave-cc0', ['.glb', '.txt', '.json']],
+  ['assets/terrain/representatives/chest-cc0', ['.fbx', '.txt']],
+  ['assets/terrain/representatives/fungal', ['.fbx', '.png', '.txt', '.json']],
   ['assets/images/construction', ['.svg']],
+];
+const RUNTIME_ASSET_SOURCES = [
+  'src/core/ModelAssetCache.js',
+  'src/core/ModelPostProcessing.js',
+  'src/config/assets/PurePolyAssets.js',
+  'src/config/assets/HearthfoldAssets.js',
+  'src/config/CharacterCatalog.js',
+  'src/config/HumanoidActionCatalog.js',
+  'src/config/WeaponVisualCatalog.js',
+  'src/config/token-adapter/CoverMetrics.js',
+  'src/config/PlayerDiceCatalog.js',
+];
+const PLAYER_DICE_ASSETS = [
+  'assets/Items/player-dice-set/player-dice-set.glb',
+  'assets/Items/player-dice-set/NOTICE.txt',
+  ...Array.from({ length: 7 }, (_, index) => index + 1).flatMap((variant) =>
+    ['basecolor', 'normal', 'roughness'].map(
+      (name) => `assets/Items/player-dice-set/textures/${variant}/${name}.png`
+    )
+  ),
 ];
 const FIXED_ASSETS = [
   'assets/Items/d20-gold.glb',
@@ -23,6 +50,7 @@ const FIXED_ASSETS = [
   'assets/data/SRD2014-NOTICE.txt',
   'assets/data/SRD2014-UPSTREAM-LICENSE.txt',
   'assets/FRONTEND-NOTICES.txt',
+  ...PLAYER_DICE_ASSETS,
   'assets/data/resources/manifest.json',
   'assets/data/resources/NOTICES.txt',
 ];
@@ -54,6 +82,8 @@ function sourceAllowed(relative) {
     relative.split('/').some((part) => !part || part.startsWith('.'))
   )
     return false;
+  if (relative.startsWith('assets/protected/'))
+    return /^assets\/protected\/[a-z0-9][a-z0-9-]{0,79}\.ttasset$/.test(relative);
   if (relative === 'index.html') return true;
   if (
     /^src\/.+\.(?:js|css)$/.test(relative) &&
@@ -81,6 +111,11 @@ async function sourceFile(root, relative) {
   const resolved = await fs.realpath(filename);
   if (resolved !== filename)
     throw invalid('Public inputs cannot traverse filesystem links: ' + relative);
+  if (
+    relative.startsWith('assets/protected/') &&
+    !(await isProtectedAssetFile(filename, stat.size))
+  )
+    throw invalid('A protected model input is not an encrypted envelope: ' + relative);
   return filename;
 }
 
@@ -102,6 +137,98 @@ function* nodes(value) {
       for (const item of child) yield* nodes(item);
     } else if (child && typeof child === 'object') yield* nodes(child);
   }
+}
+
+function stringReferences(tree) {
+  const references = new Set();
+  for (const node of nodes(tree)) {
+    if (node.type === 'Literal' && typeof node.value === 'string') references.add(node.value);
+    if (node.type === 'TemplateElement') references.add(node.value.cooked);
+  }
+  return references;
+}
+
+async function runtimeAssetSelection(root) {
+  const references = new Set();
+  for (const relative of RUNTIME_ASSET_SOURCES) {
+    const text = await fs.readFile(await sourceFile(root, relative), 'utf8');
+    for (const value of stringReferences(
+      parse(text, { ecmaVersion: 'latest', sourceType: 'module' })
+    ))
+      if (value) references.add(value);
+  }
+  const referenceValues = [...references];
+  for (const source of referenceValues.filter((value) => value.startsWith('assets/protected/'))) {
+    try {
+      await sourceFile(root, source);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        throw invalid('A referenced protected model is missing: ' + source);
+      throw error;
+    }
+  }
+  for (const source of referenceValues.filter(
+    (value) => value.startsWith('assets/animated-sprites/') && value.endsWith('.glb')
+  )) {
+    try {
+      await sourceFile(root, source);
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+        throw invalid('A referenced character animation or weapon model is missing: ' + source);
+      throw error;
+    }
+  }
+  const tropicalSource = await sourceFile(
+    root,
+    'assets/terrain/3d Assets/Tropical/source/MZRa_Pack_M02P.fbx'
+  );
+  const tropicalBinary = (await fs.readFile(tropicalSource)).toString('latin1').toLowerCase();
+  const selected = new Set();
+  let candidateFiles = 0;
+  let candidateBytes = 0;
+  for (const [directory, extensions] of GROUPS) {
+    let entries;
+    try {
+      entries = await fs.readdir(diskPath(root, directory), { withFileTypes: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') continue;
+      throw error;
+    }
+    const representative =
+      directory.startsWith('assets/terrain/representatives/') &&
+      referenceValues.some((value) => value.startsWith(directory + '/'));
+    for (const entry of entries) {
+      if (!entry.isFile() || !extensions.includes(path.extname(entry.name).toLowerCase())) continue;
+      const source = directory + '/' + entry.name;
+      const filename = diskPath(root, source);
+      candidateFiles++;
+      candidateBytes += (await fs.stat(filename)).size;
+      const stem = path.parse(entry.name).name;
+      const referenced =
+        representative ||
+        directory.endsWith('/construction') ||
+        references.has(source) ||
+        references.has(entry.name) ||
+        references.has(stem) ||
+        referenceValues.some((value) => value.endsWith('/' + entry.name)) ||
+        (directory.includes('/Tropical/textures') &&
+          tropicalBinary.includes(entry.name.toLowerCase()));
+      if (referenced) selected.add(source);
+    }
+  }
+  let selectedBytes = 0;
+  for (const source of selected) selectedBytes += (await fs.stat(diskPath(root, source))).size;
+  return {
+    files: selected,
+    summary: {
+      candidateFiles,
+      candidateBytes,
+      selectedFiles: selected.size,
+      selectedBytes,
+      excludedFiles: candidateFiles - selected.size,
+      excludedBytes: candidateBytes - selectedBytes,
+    },
+  };
 }
 
 function externalURL(value) {
@@ -209,17 +336,9 @@ async function applicationSources(root, html) {
 }
 
 async function publicAssets(root) {
+  const runtimeAssets = await runtimeAssetSelection(root);
   const selected = new Set(FIXED_ASSETS);
-  for (const [directory, extensions] of GROUPS) {
-    const folder = diskPath(root, directory);
-    if ((await fs.realpath(folder)) !== folder)
-      throw invalid('An asset family cannot traverse filesystem links');
-    for (const file of await fs.readdir(folder, { withFileTypes: true })) {
-      if (file.isSymbolicLink()) throw invalid('An asset family contains a filesystem link');
-      if (file.isFile() && extensions.includes(path.extname(file.name).toLowerCase()))
-        selected.add(directory + '/' + file.name);
-    }
-  }
+  for (const source of runtimeAssets.files) selected.add(source);
   const manifest = JSON.parse(
     await fs.readFile(await sourceFile(root, 'assets/data/resources/manifest.json'), 'utf8')
   );
@@ -246,7 +365,7 @@ async function publicAssets(root) {
     packs.add(pack.file);
     selected.add(pack.file);
   }
-  return selected;
+  return { files: selected, assetSelection: runtimeAssets.summary };
 }
 
 async function allFiles(root, relative = '') {
@@ -288,6 +407,23 @@ async function verifyCloudFrontend(output) {
   )
     throw invalid('The public package manifest or compatibility version is invalid');
   const names = new Set();
+  if (manifest.assetSelection) {
+    const selection = manifest.assetSelection;
+    const values = [
+      selection.candidateFiles,
+      selection.candidateBytes,
+      selection.selectedFiles,
+      selection.selectedBytes,
+      selection.excludedFiles,
+      selection.excludedBytes,
+    ];
+    if (
+      values.some((value) => !Number.isSafeInteger(value) || value < 0) ||
+      selection.candidateFiles !== selection.selectedFiles + selection.excludedFiles ||
+      selection.candidateBytes !== selection.selectedBytes + selection.excludedBytes
+    )
+      throw invalid('The public package asset-selection summary is invalid');
+  }
   for (const file of manifest.files) {
     if (
       !sourceAllowed(file.source) ||
@@ -295,16 +431,42 @@ async function verifyCloudFrontend(output) {
       !validDigest(file.sha256) ||
       !Number.isSafeInteger(file.bytes) ||
       file.bytes < 0 ||
+      (file.rewrite !== undefined &&
+        (typeof file.rewrite !== 'string' ||
+          file.source === 'index.html' ||
+          file.rewrite !== `releases/${manifest.release}/${file.source}`)) ||
       names.has(file.path)
     )
       throw invalid('A package file is outside the declared public release');
     names.add(file.path);
+  }
+  const filesByPath = new Map(manifest.files.map((file) => [file.path, file]));
+  const physicalNames = new Set();
+  for (const file of manifest.files) {
+    if (file.rewrite) {
+      const target = filesByPath.get(file.rewrite);
+      if (
+        !target ||
+        target.rewrite !== undefined ||
+        target.source !== file.source ||
+        target.sha256 !== file.sha256 ||
+        target.bytes !== file.bytes
+      )
+        throw invalid('A retained package rewrite does not resolve to identical content');
+      continue;
+    }
     const filename = diskPath(publicRoot, file.path);
     if ((await fs.realpath(filename)) !== filename || !(await fs.lstat(filename)).isFile())
       throw invalid('A public package file is not a regular contained file');
     const actual = await fileDigest(filename);
     if (actual.bytes !== file.bytes || actual.sha256 !== file.sha256)
       throw invalid('A public package file failed integrity verification: ' + file.source);
+    if (
+      file.source.startsWith('assets/protected/') &&
+      !(await isProtectedAssetFile(filename, actual.bytes))
+    )
+      throw invalid('A protected package model is not an encrypted envelope: ' + file.source);
+    physicalNames.add(file.path);
   }
   for (const release of manifest.releases) {
     const entry = `releases/${release}/index.html`;
@@ -328,19 +490,19 @@ async function verifyCloudFrontend(output) {
   }
   const actualNames = await allFiles(publicRoot);
   if (
-    actualNames.length !== names.size + 1 ||
-    actualNames.some((name) => name !== 'frontend-manifest.json' && !names.has(name))
+    actualNames.length !== physicalNames.size + 1 ||
+    actualNames.some((name) => name !== 'frontend-manifest.json' && !physicalNames.has(name))
   )
     throw invalid('The public output contains an undeclared file');
   const hosting = JSON.parse(await fs.readFile(path.join(root, 'firebase.json'), 'utf8'));
-  const expected = hostingConfiguration(manifest.release, retired);
+  const expected = hostingConfiguration(manifest.release, retired, manifest.releases.slice(1));
   if (JSON.stringify(hosting) !== JSON.stringify(expected))
     throw invalid('The Hosting configuration does not match the reviewed static-only package');
   return manifest;
 }
 
-function hostingConfiguration(release, retired = []) {
-  return {
+function hostingConfiguration(release, retired = [], retained = []) {
+  const configuration = {
     hosting: {
       public: 'public',
       ignore: [],
@@ -371,6 +533,13 @@ function hostingConfiguration(release, retired = []) {
       ],
     },
   };
+  if (retained.length) {
+    configuration.hosting.rewrites = retained.map((previous) => ({
+      source: `/releases/${previous}/:path*`,
+      destination: `/releases/${release}/:path`,
+    }));
+  }
+  return configuration;
 }
 
 async function buildCloudFrontend({ root, output, runtime, previous = null }) {
@@ -396,7 +565,8 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
   const runtimeDigest = digest(JSON.stringify(runtime));
   const html = await fs.readFile(await sourceFile(root, 'index.html'), 'utf8');
   const application = await applicationSources(root, html);
-  const inputs = new Set(['index.html', ...application.sources, ...(await publicAssets(root))]);
+  const assets = await publicAssets(root);
+  const inputs = new Set(['index.html', ...application.sources, ...assets.files]);
   const files = [];
   for (const source of [...inputs].sort()) {
     const filename = await sourceFile(root, source);
@@ -409,6 +579,7 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
       runtimeDigest,
       externals: application.externals,
       files: files.map(({ source, bytes, sha256 }) => ({ source, bytes, sha256 })),
+      assetSelection: assets.assetSelection,
       provenance: PROVENANCE,
     })
   );
@@ -457,14 +628,20 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
       }
       records.push({ path: relative, source: file.source, ...(await fileDigest(target)) });
     }
+    const currentBySource = new Map(records.map((record) => [record.source, record]));
     if (old && old.release !== release) {
       for (const file of old.files.filter((file) =>
         file.path.startsWith(`releases/${old.release}/`)
       )) {
-        const target = diskPath(publicRoot, file.path);
-        await fs.mkdir(path.dirname(target), { recursive: true });
-        await fs.copyFile(diskPath(path.join(previous, 'public'), file.path), target);
-        records.push(file);
+        const current = currentBySource.get(file.source);
+        if (current && current.bytes === file.bytes && current.sha256 === file.sha256) {
+          records.push({ ...file, rewrite: current.path });
+        } else {
+          const target = diskPath(publicRoot, file.path);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await fs.copyFile(diskPath(path.join(previous, 'public'), file.path), target);
+          records.push(file);
+        }
       }
     }
     const manifest = {
@@ -475,6 +652,7 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
       runtimeDigest,
       compatibility: COMPATIBILITY,
       externalModules: application.externals,
+      assetSelection: assets.assetSelection,
       assetProvenance: PROVENANCE,
       files: records.sort((a, b) => a.path.localeCompare(b.path, 'en')),
     };
@@ -484,7 +662,8 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
     );
     await fs.writeFile(
       path.join(staging, 'firebase.json'),
-      JSON.stringify(hostingConfiguration(release, retiredReleases), null, 2) + '\n'
+      JSON.stringify(hostingConfiguration(release, retiredReleases, releases.slice(1)), null, 2) +
+        '\n'
     );
     await verifyCloudFrontend(staging);
     await fs.rename(staging, output);
@@ -542,6 +721,8 @@ async function main() {
       retainedReleases: manifest.releases.length,
       files: manifest.files.length,
       bytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0),
+      excludedAssetFiles: manifest.assetSelection?.excludedFiles ?? 0,
+      excludedAssetBytes: manifest.assetSelection?.excludedBytes ?? 0,
       deploymentApproved: false,
       tropicalLicenseRecorded: false,
     })

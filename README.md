@@ -11,12 +11,14 @@ Open this project directory in VS Code: the directory containing this file and
 
 Requirements:
 
-- Node.js 24.4 or newer with npm (the local host uses built-in SQLite).
+- Node.js 24.4 with npm 11.4.2 (the local host uses built-in SQLite).
 - A modern browser with WebGL 2.
 - Internet access for the pinned Three.js modules and the large d20's cannon-es
   physics module loaded from jsDelivr.
 
 Verified development environment: Windows, Node.js 24.4.1 and npm 11.4.2.
+The project-local `.nvmrc`, `packageManager`, and `engines` fields define those
+runtime expectations.
 Node 24.4 currently prints an experimental-feature notice for its SQLite module.
 
 Run these commands from the project directory:
@@ -29,6 +31,10 @@ npm start
 Open <http://localhost:3000>. Stop the server with `Ctrl+C`.
 If port 3000 is occupied, use `npm run serve:alt1` and open
 <http://localhost:3001>.
+
+Run the focused real-browser smoke test with `npm run test:browser`. It starts
+an isolated loopback host, uses the installed Chrome channel, and leaves the
+normal campaign data untouched.
 
 Sign in as the DM with the private key in the host's `host-access-key` file.
 The terminal prints that file's location; on Windows the default is
@@ -46,14 +52,30 @@ After changing code, hard-refresh the browser (`Ctrl+Shift+R`) and reopen the
 saved campaign. Do not regenerate or remodel an existing board just to refresh
 the client. There is no hot reload, and an open tab can retain old JavaScript
 modules and cached models.
+Restart the local host after changing server code or bundled resource manifests.
 
 ## Current state
 
-- Rendering uses Three.js. The former PIXI renderer has been removed, but some
-  compatibility helpers and old renderer-oriented test fixtures remain.
+- Rendering uses Three.js. The former PIXI renderer has been removed.
 - The orbiting 3D view uses natural perspective. Tactical top-down stays
   orthographic, with parallel edges and no distance-based foreshortening.
 - OBJ/FBX model loading and instanced placeables are wired into the 3D scene.
+- Existing Pure Poly scenery and supported asset records remain readable;
+  new biome generation uses Hearthfold scenery without a source selector. Local
+  development key setup and cloud delivery are described in
+  [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md#protected-model-delivery).
+- A **Hearthfold preview** is available for all selectable biomes when the
+  Hearthfold protected key is configured. Current cave and Dungeon generation
+  uses Automatic or Manual planned rooms; settlement and castle room layouts
+  are Manual-only until native automatic buildings are ready. Planned
+  constructed-room walls render for both host and player. Some roofs,
+  fortifications and structural details remain procedural. Existing maps retain
+  their saved scenery.
+- Separate native-building pilots include a two-storey townhouse with a usable
+  staircase and an open-sided blacksmith with two entrances. They are not yet
+  part of selectable settlement generation. The smithy's authored workstations
+  are fixed, static fixtures; the townhouse retains opaque windows and the
+  existing functional procedural door.
 - Automatic biome flora uses concrete model-backed plants, not virtual family
   menu entries. Instance-group creation is shared per model and invalidated
   when a map is cleared or regenerated.
@@ -61,22 +83,72 @@ modules and cached models.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
-- The creature palette includes Mannequin, Knight, Mutant, Female Archer,
-  Armored Knight and Zombie, using one shared humanoid animation and movement pipeline.
-  The picker grows with the roster; shorter windows use the sidebar scrollbar.
+- **Characters** lists campaign-owned character cards above DM-only creation.
+  Cards initially show only names. Select a name to reveal sheet, focus,
+  assignment and placement controls; collapsed cards remain draggable.
+  Create a character with a name, searchable token appearance and PC/NPC type.
+  The available appearances include Mannequin, Knight, Mutant, Female Archer,
+  Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
+  using one shared humanoid animation and movement pipeline. The six Quaternius
+  appearances require configured protected-model access.
+  NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
+  before placement and survives reopening and JSON backups.
+- The DM can assign PCs or NPCs to several players, at creation or afterward.
+  Players see only assigned roster records. A DM-designated placement area
+  allows them to drag an unplaced character onto a valid floor; the DM can also
+  place or transfer an existing token. Ordinary placement retains its existing
+  character record, HP, inventory and resources; NPC copying is a separate choice.
+- Dragging an already placed NPC offers **Place copy**, **Move existing** and
+  **Cancel**. Copies have independent sheets and retain current HP, resources,
+  conditions, equipment and layouts. The first copy numbers the original as
+  **1**; later copies use increasing numbers, including after reopening or
+  deleting earlier copies. PCs remain unique and only the DM can move them this
+  way; players cannot create copies.
+- **Copy / Move / Cancel** always stays available. **Place copy** opens a second
+  confirmation with **Don't warn me again for this creature/character**; that
+  choice suppresses only the second warning for this NPC family in this browser.
+  Character controls do not contain a copy-warning checkbox.
+  Numbering, character data and placement save atomically; invalid or
+  rejected copies do not leave extra sheets behind. A standalone character
+  import starts a new copy family; complete campaign backups preserve numbering.
+- NPC compendium entries can populate supported stats after DM confirmation.
+  Complete statblocks are retained; traits and actions remain manual.
+  Resource seed revision 3 retains structured NPC data and readable class
+  progressions instead of exposing table columns as standalone features.
+  Existing pinned catalogs receive the same reference-only display cleanup
+  without changing their rules, owned content or version pins.
+- Compendium entries are expandable name plates. Adding, equipping and source
+  information appear inside the expanded entry; item/spell plates remain
+  draggable. Lists scroll without shrinking names, and expanded plates grow to
+  fit their content. The selected destination shows its saved character name once.
+- **Map creation > Maps & Generation** contains Add map and generation controls.
+  Room layouts offer Automatic and Manual. Automatic cave/Dungeon planning
+  remains available; native automatic building layouts are explicitly unavailable
+  until the Hearthfold building rollout is ready. The old Build panel and all
+  terrain placeables controls are retired; saved scenery and shared generation
+  remain supported. Grid Configuration and Terrain Tools sit below biome families
+  in **Map creation**, including **Terrain Tools > View > Show underground**.
+- Menu buttons and text entries share consistent typography, padding, borders
+  and corners. Selected, disabled and destructive controls retain distinct
+  states; radial geometry and native toggles keep their functional shapes.
 - Click a creature to select it and open its radial menu; right-click also works.
-  Menus retain emotes, add eight visual-only **Actions**, and open an in-app
+  Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
   disabled placeholder.
-- The single large d20 uses rigid-body physics and reads its actual resting face.
-  Other dice types and multiple-die rolls retain their existing behavior.
+- Dice can use one of seven player-selected CC BY dice colors. A single d4,
+  d6, d8, d10, d12 or d20 uses rigid-body physics and reads its actual resting
+  face. The separate **DM Gold d20** button retains the original large gold die
+  for special DM rolls. Percentile d100 remains digital for now.
 - **Roll Dice** and the right-side **Menu** each collapse with their header button.
   Only small tabs remain; click them to reopen. Collapse both for a full-width map.
   These choices are remembered in this browser, and opening a Compendium entry
   automatically reopens the sidebar.
 - Campaign identity, save/retry status, **Campaigns**, **Players & sharing**,
   **Sign out**, and **JSON backups** are under **Settings > Campaign & session**.
-  Only the DM's compact **Maps & focus** control remains over the map.
+  Only the DM's compact **Maps & focus** control remains over the map, without
+  passage lists or map-creation forms.
+  **Maps & focus > DM view** clears character/NPC focus and selection for free
+  navigation, without moving creatures or changing players' views.
 - The terrain-engine migration is **partially implemented**.
   [TerrainEngine](./src/terrain/TerrainEngine.js) exists, but the live
   [TerrainCoordinator](./src/coordinators/TerrainCoordinator.js) still owns a
@@ -111,10 +183,12 @@ old marker viewer, fake NPC records or client-local gameplay.
   DM and player moves publish their actual map-local waypoints for authorized
   receiving clients to animate. Foreign movement never includes private budgets.
   Busy-only animation notifications do not create another canonical save.
-- The host simulates physical D20s. Player dice display the original gold GLB
-  with its verified geometry key and actual recorded positions/quaternions.
-  No client face, forced orientation or substitute D20 result is submitted.
-  Cocked results require an explicit new user roll.
+- The host simulates player-selected d4/d6/d8/d10/d12/d20 rolls and records the
+  actual trajectories and face results. The player client replays the selected
+  color while verifying the host geometry key. The existing gold model remains
+  the DM-only special d20 and is not the player-command die. No client face,
+  forced orientation or substitute result is submitted. Cocked results require
+  an explicit new user roll.
 - The DM starts/advances turns; players may end only their advertised active
   turn. Existing trusted self HP, speed and resource edits remain available
   through assigned-record commits. These allowances are not anti-cheat.
@@ -238,7 +312,7 @@ until the account integration is complete.
 
 Cloud migration development uses a synthetic `demo-taverntable` project and
 loopback-only Auth/Firestore/Storage emulators, not the real default project.
-The [execution checklist](./docs/proposals/cloud-accounts-and-multiplayer-checklist.md)
+The [cloud release gates](./TODO.md#following-multiplayer-and-hosting-work)
 records progress and the separate deployment/cutover gates.
 
 Use Java 21+ for the pinned Firebase CLI. A portable JDK can be selected for the
@@ -255,14 +329,32 @@ Ordinary Jest tests do not need emulators; `tests/cloud` runs separately with
 Node's native test runner so native SDK upload/stream behavior is preserved.
 Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
-See [setup and compatibility evidence](./docs/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
+See the [archived setup and compatibility evidence](./.attic/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
 
 The pinned Storage emulator does not enforce GCS generation preconditions.
 Its explicit characterization test is not a create-only safety proof.
-The [separately approved real Storage canary](./docs/proposals/cloud-migration-preparation.md#immutable-object-primitive-approved-production-proof)
+The [separately approved real Storage canary](./.attic/proposals/cloud-migration-preparation.md#immutable-object-primitive-approved-production-proof)
 verified overwrite rejection and cleanup; production-only error branches also
 have focused external-service fault tests. Normal test commands never run that
 live canary or change IAM.
+
+### Protected 3D assets
+
+The local implementation can package self-contained GLB models as encrypted
+files and obtain their keys through authorized local or cloud access. Selected
+scenery and character models use this mechanism. Rendering remains in each
+browser. Encryption deters casual extraction, but a client
+that renders a model can recover it; confirm each license separately.
+See the [protected asset procedure](./docs/ASSET-INGESTION.md#protected-model-delivery).
+
+Cloud accounts still default to the private pilot. An explicit
+`TAVERNTABLE_CLOUD_ELIGIBILITY=public` opt-in permits verified users to create
+their own campaigns and accept invitations without individual approval;
+disabled accounts remain blocked. Do not enable public access before the
+separate production, security and cost controls are approved. Joined games
+remain in the user's list until access is removed. To revoke an accepted
+player, the DM uses **Remove player access**; revoking an unused invitation
+only invalidates the link. Campaign deletion is still a separate backlog item.
 
 ## Initial local multiplayer sessions
 
@@ -379,14 +471,15 @@ Gameplay remains capability-gated:
 
 ### Independent locations and connected areas
 
-A **location** is a separate physical/rendered space, such as a village or a
-dungeon. Its aligned rooms, floors and cellars are **connected areas**, not
-independently published worlds. Different locations can reuse local coordinates
-without sharing sight, targeting, collision, support, flight or falling.
+A **location** in the DM's navigation represents a site, such as a village,
+castle or dungeon. Its rooms and floors are grouped together. Planned rooms
+retain separate physical spaces internally and use their explicit passages;
+unrelated spaces cannot accidentally share sight, targeting, collision, support,
+flight or falling.
 
-In **Maps & focus**, use **Create empty location** to save a new independent
-location with an empty main area. **Location** selects the DM's browsing space;
-**Map** selects an area inside it. These controls do not move or recreate
+In **Locations, areas & focus**, use **Create empty location** to save a new
+independent location with an empty main area. **Location** selects the site;
+**Room / floor** selects an area within it. These controls do not move or recreate
 characters and do not move other viewers. The explicit selected-character/party
 transfer workflow remains capability-gated.
 
@@ -400,8 +493,8 @@ without rewriting their physical coordinates. Explicit locations use an
 optional `locations` collection and per-map `locationId` in version-3 scenes;
 new generated floors inherit their exterior's location. Saves, JSON snapshots
 and imports preserve this grouping. Physical doorway/stair links cannot connect
-independent locations; cross-location movement needs an explicit DM relocation,
-not an enormous coordinate offset or an ordinary physical transfer.
+independent locations; use a planned portal or an explicit DM relocation rather
+than an enormous coordinate offset or an ordinary physical transfer.
 
 ### Secure internet hosting setup
 
@@ -505,7 +598,8 @@ The active-character selector is wired into the authenticated player viewer.
 
 ## Terrain editing and walls
 
-Open **Terrain** and enable **Terrain Mode**. Elevation colors are an editing
+Open **Map creation**, scroll to **Terrain Tools** and enable **Terrain Mode**.
+Elevation colors are an editing
 aid only: turning the mode off restores the normal grid color or the selected
 biome palette while keeping the edited heights.
 
@@ -514,6 +608,10 @@ gameplay heights. Release on the board to commit it as one edit. Escape, losing
 focus, leaving the canvas, changing tools or brush size, or turning Terrain Mode
 off discards the unfinished preview. Wall height and Filled/Outline settings can
 be adjusted while a wall preview is open without applying it.
+
+For manual trees, the brush shows teal where the trunk fits, amber where it
+will be reduced, and red where the ground cannot support it. Family buttons
+choose a concrete tree for each placement; existing saved trees are unchanged.
 
 **Undo** and **Redo** are in **Edit History**. **Ctrl+Z** undoes;
 **Ctrl+Shift+Z** or **Ctrl+Y** redoes (Command works instead of Ctrl on macOS).
@@ -601,6 +699,9 @@ than five feet away, an open entrance lets the creature walk toward it using nor
 up to its remaining movement. If it cannot reach the entrance, it stops at the
 closest reachable point. If it reaches the entrance but cannot afford the
 remaining route, it stops without offering traversal.
+For a planned Hearthfold straight staircase, click its lower landing or bottom
+tread from below, or the opening from above. Individual stair treads do not
+display movement-range outlines; ramps retain theirs.
 
 Otherwise, a small popup asks for confirmation, with the cost on **Enter** /
 **Use stairs** and a **Cancel** button. Nearby clicks open this popup
@@ -705,17 +806,29 @@ adds low and high windows, a bare ground arch, an elevated wall opening and a
 balcony with a deliberate unrailed test gap. Connections reference the actual
 subtractive aperture; climbable windows also identify their exterior map.
 Arbitrary holes do not automatically become traversal links. No travel actions
-were added to the radial menu, and magical portals remain separate later work.
+were added to the radial menu; planned portals are described below.
 
-#### Maps & focus
+#### Locations, areas & focus
 
-Connected-map campaigns show a compact **Maps & focus** tab for the DM only:
+Connected-map campaigns show a compact **Locations, areas & focus** tab for the DM only:
 
-- **Map** browses a different grid without moving any creatures and clears
-  viewing focus.
+- **Location** selects a site. Connected planned rooms and floors appear together
+  under **Room / floor**, which browses an area without moving creatures and
+  clears viewing focus. Separate sites remain separate even when linked by a portal.
+- **Location overview** opens a DM-only, connected top-down snapshot of the
+  selected location. It includes linked cavern chambers, Dungeon walls and
+  openings, creature markers, and labeled links between building levels.
+  Creature markers show their tactical portrait when one is available, or
+  their usual colored dot otherwise.
+  Floors are arranged to use the available window. Use the mouse wheel to zoom
+  around the pointer, drag to pan, and choose **Fit** to recenter. Select an
+  area to browse it without moving creatures or other viewers. **Refresh**
+  updates the snapshot.
 - **Focus creature** switches to that creature's actual map and centers it.
   **No focus - browse map** leaves the current map open without creature focus.
-- **Center focused creature** recenters the camera without reloading terrain.
+- **Center selected creature** centers the currently selected sprite without
+  changing zoom or camera angle. It also works on a standalone map without
+  connected-map focus; no selection leaves the button disabled.
 
 Each map remembers its camera framing, including across campaign reopening.
 Browsing or focusing preserves creature identities, positions, character resources,
@@ -736,8 +849,7 @@ Focus changes wait for an in-flight character save. An invalid source checkpoint
 reports its save problem and releases the view controls instead of waiting
 indefinitely with a paused scene.
 
-The outline builder, magical portals and authenticated networked participants
-remain subsequent chunks. Changing the viewed map is not a creature transfer.
+The outline builder remains planned. Changing the viewed map is not a creature transfer.
 
 #### Visual structure builder
 
@@ -814,7 +926,7 @@ Raise/Lower sculpting and flora controls remain.
   preserves the authored connection.
 - Each new building/turret storey owns a finite, separately editable floor grid.
   A 30-foot building has floors at 0, 10 and 20 feet; roof rise is separate.
-  Automatic switchback stairs link successive floors. Use **Maps & focus** to
+  Automatic switchback stairs link successive floors. Use **Locations, areas & focus** to
   inspect a floor without moving a creature, or click the actual entrance/stairs
   to travel normally.
 - **Floors and room height** edits individual levels. Choose a **Level**, enter
@@ -902,7 +1014,8 @@ and have real body clearance. A failed edit leaves the previous geometry intact.
 Ladders use the climbing animations and normal doubled vertical movement cost;
 long routes may need more movement or Dash.
 
-**Show underground** is available at the top of Build before selecting anything.
+**Show underground** is available under **Map creation > Terrain Tools > View**
+before selecting anything.
 It reveals the saved cellar outlines and changes the exterior to a faint wireframe
 while Terrain Mode is active. Click a revealed cellar to select it; **Level**
 chooses the underground floor shown with a grid and handles. The centre handle
@@ -923,7 +1036,7 @@ fits stays visibly unavailable rather than silently switching; Apply still check
 the real route and body clearance.
 
 Use **Edit cellar** to select a buried structure from the exterior as an alternative, and
-**Maps & focus** to inspect its underground rooms. Character travel still uses
+**Locations, areas & focus** to inspect its underground rooms. Character travel still uses
 the actual stairs/ladder and confirmation popup, never a radial command.
 Room data, access, cutouts, movement and the canonical actor survive save/reopen.
 
@@ -982,20 +1095,41 @@ editable construction, not painted room outlines.
 
 Real stairs connect **keep -> storage cellar -> dungeon**, with separate stairwells
 that preserve the keep's original entrances and above-ground stairs. Open the named
-**Storage cellar** or **Dungeon** area through **Maps & focus**, or use
-**Terrain -> Build -> Show underground** to select and resize the Cellar.
+**Storage cellar** or **Dungeon** area through **Locations, areas & focus**, or use
+**Map creation -> Terrain Tools -> View -> Show underground** to select and resize the Cellar.
 Edit dungeon walls through the normal Build controls while viewing its floor.
 Seed-locked regeneration preserves the layout and existing room edits. A different
 seed or biome that would erase manually edited dungeon rooms is rejected rather
 than silently discarding them. Existing saved castles do not acquire underground
 areas merely by opening; explicitly **Generate** to use the new recipes.
 
-Fresh empty default canvases grow to **35 x 35** for villages, **45 x 45** for
-cities, **50 x 50** for ordinary castles and **60 x 60** for the cliff/mountain
-sites. Terrain castles require at least **20 x 20** squares. An automatically sized, unedited settlement
-can grow for the next selected biome during the same session, but never shrinks
-automatically. Populated maps, custom sizes and manually edited terrain/structures
-keep their dimensions. Palette selection alone never resizes a map.
+The generation review lets you set the exact grid width and height, including
+for settlements; generation does not silently expand the selected size. Terrain
+castles require at least **20 x 20** squares. Choosing a biome family is a draft
+and does not change the map. Use **Apply palette only** to recolor it without
+resizing, or **Generate** to review generation choices.
+
+Some controls are hidden for variants where they cannot currently apply. Asset
+density is unavailable when a variant generates no flora. Salt Flats, Pack Ice,
+Geyser Basin, Coral Reef, Petrified Forest and Bamboo Thicket are no longer
+available for new generation; existing maps retain their saved terrain and
+appearance. Frozen Lake, Mangrove, Eldritch Rift, Volcanic and Lava Fields are
+temporarily hidden from biome selectors; their code and existing maps remain.
+Saved settings are retained. New Coast layouts center the shoreline at any
+orientation; River / Lake and Floodplain layouts provide raised banks for
+vegetation alongside low ground, as do existing Mangrove maps. Water-oriented areas
+now render a translucent, biome-coloured surface over below-zero terrain,
+including visible projected surroundings. It is visual only and does not change
+movement, sight or ground picking. River / Lake can also place vegetation on
+zero-height shoreline without planting below the waterline. New Dead Forest,
+Ash Wastes, Wasteland and Graveyard scenery uses dry, supported ground. Blood
+Marsh, Swamp and Wetlands provide shallow, supported planting ground across
+moisture settings; dry Swamp and Wetlands retain a wet pocket. Existing saved
+maps are not regenerated on load. Steppe and Tundra can place appropriate
+scenery on level ground; Scree Slope can also populate exposed rock below zero
+elevation. New City, ruined settlement and Castle scenery retries sites rejected
+by structures, so denser settings can add trees without placing them inside
+buildings. The approved Village / Town generation remains unchanged.
 
 Building appearance is saved with its authoring definition. Original procedural
 plaster, masonry, timber, slate and paving patterns share vertex-coloured
@@ -1031,6 +1165,27 @@ their heights and rooflines differ. Compact 25- and 40-square layouts retain
 connected halls without cramped wing stairs. Existing grid sizing is unchanged,
 and reopening never remodels a saved castle. Visual acceptance remains open.
 
+For **Dungeon**, the generation review lets the DM choose **1-16 rooms**. Room
+sizes, doorway connections and straight, T-shaped or cross corridors vary with
+the seed, and the walls reach the selected grid's edges. A structured Dungeon
+needs at least 12 by 12 squares; the review explains when a requested room count
+needs a larger grid. After generating a Dungeon with **Structures & landmarks**
+enabled, use **Next Dungeon layout** to replace it with a different wall layout
+while keeping the grid size and room count. Cycling selects a new seed even when
+**Lock seed** is on; ordinary generation with the same locked seed stays
+repeatable. Older Dungeons without a saved room count must be generated once
+with a chosen count before they can be cycled. Overhead views hide generated
+doorway lintels locally so the openings remain visible and clickable; tilted
+views restore them without changing physical collision or sight.
+
+Cycling and biome generation replace the active map's terrain, structures,
+scenery and creature tokens; character sheets and other maps are retained.
+A warning appears by default. Select **Don't show me this again** when confirming
+to skip it in this browser, and turn **Warn before replacing** back on to restore
+it. Linked areas and connections must still pass their safety checks. Real lintels
+can conceal doorway gaps in an overhead view; the openings remain traversable at
+ground level.
+
 Suitable outdoor hills and mountains can contain three joined
 chambers, connecting passages and a surface entrance. The chambers share one
 floor, and their rooms and tunnel bores are carved after the joined rock shells
@@ -1044,33 +1199,29 @@ setting gives roughly **20 to 30 feet of wall relief**, rather than short
 eight-foot cutaway walls. Other elevation scales retain their own proportions.
 The walls and floors remain ordinary elevation terrain, with no dome shells or
 floor-mask system. Raise, Lower and the existing terrain tools still edit the cave.
-Procedural stalagmite/stalactite formations and their Build tools have been removed;
-new caverns use the existing biome assets instead. Explicitly **Generate** from the
-main cavern to clear previously generated formations and replace eligible automatic
-side chambers. Existing prototype saves still load without silently altering
-authored content; individual saved formations can be removed with **Select / resize
--> Remove**.
+Procedural stalagmite/stalactite formations and their Build tools have been removed.
+Current Cavern generation uses planned rooms with Hearthfold scenery, rather
+than the retired standalone chamber/terrace preview. Automatic and Manual plans
+use the current heightfield representation and keep their drawn footprints,
+passages and floor connectors. Fungal Grove uses Hearthfold mushroom models;
+Crystal Fields and Crystal Spires use the Hearthfold crystal sets. Density
+changes the supported scenery without changing another saved map on reopening.
+Base Cavern still defers large loose decorations; structural floor and wall
+pieces are not removed by the decoration-density setting.
+Connected plans join room maps through their doors, outside passages and floor
+connectors. Creature travel and DM map browsing remain separate operations.
 
-With **Structures & landmarks** enabled, **Generate** also creates two connected
-side chambers. Disabling that option still creates the cavern interior, but omits
-automatic side areas. Each chamber is its own visual area in the same campaign
-location. Normal passage travel changes the displayed area and spends movement;
-**Maps & focus** can browse an area without moving creatures.
+All **Underground** variants, including Dungeon, use local visual lighting rather
+than the outdoor sun. Planned Dungeon generation includes Hearthfold torches.
+The former **Light Sources** and **Remove Placeables** controls are retired. Fungi
+and crystal-like scenery can also emit local light. To keep rendering bounded,
+up to eight nearby sources illuminate the current view without shadow maps; this
+does not implement gameplay darkness or darkvision.
 
-Inside a cavern, **Maps & focus -> Add tunnel / chamber** adds a named chamber or
-winding tunnel on a free side. Areas may branch from other chambers/tunnels too.
-Existing connections and overlapping maps reject invalid choices explicitly.
-The new terrain and connection are saved together without moving or recreating
-actors. Cave areas show only their own interior, rather than drawing all nearby
-chambers at once.
-
-Existing saved caves and manual **Build -> Cave / Dome / Tunnel** shapes remain
-unchanged on load. Explicitly **Generate** from the main cavern to adopt the new
-layout or replace its automatic branches. Seed-locked generation preserves saved
-areas; edited or occupied side chambers and manual branches cannot be silently
-erased by regeneration. The terrain editor and normal Build controls remain
-available inside each area. Outside Terrain Mode, the grid stays on the low
-cave floors instead of being drawn over the tall rock masses.
+Existing saved terrain is not silently regenerated on load. Terrain editing
+remains under **Map creation**; the former Build panel is not a current generation
+workflow. Physical collision and character sight remain independent of
+viewer-specific rendering and camera cutaways.
 Eligible natural landscapes, including forests, deserts and grassland, can
 occasionally contain intact homes, broken buildings or castle remnants on dry,
 gentle sites without changing the underlying biome. Oasis and coastal sites also
@@ -1078,21 +1229,27 @@ leave the shoreline vegetation band clear. Masonry, roofs and rock use
 biome-aware palettes, including weathered forest stone and desert sandstone.
 Generated flora avoids structures, streets, plazas, stalls and garden fences.
 
-Regeneration preserves manually authored structures and the ground beneath them.
-Resizing a generated structure adopts it as manual work. Natural landmarks retain
-the eight-structure / 220-volume budget. Settlement budgets allow meaningful
+Lower-level terrain regeneration can preserve manually authored structures and
+the ground beneath them; the Map creation **Generate** control instead replaces the
+active map as described above. Resizing a generated structure adopts it as manual
+work. Natural landmarks retain the eight-structure / 220-volume budget.
+Settlement budgets allow meaningful
 density while remaining bounded: **16 / 800** for towns, **32 / 1200** for cities
 and **21 / 1100** for castles (structures / generated volumes). Linked floor-map
 budgets are also bounded. Unsuitable or protected sites are skipped.
 New layouts and appearances apply on **Generate**, not when reopening an existing
 saved map. Lightweight drag ghosts do not rebuild the world's collision solids.
-Palette selection alone changes colours; it does not replace the existing castle
-or other generated structures. Generation progress, success and the actual failure
-reason appear directly beside **Generate**. Occupied structures cannot be replaced:
-move the creature off the structure, or remove test creatures before regenerating
-the whole board. Generation also refuses changes that would remove a creature's
-support or put it inside solid geometry. Rejected geometry changes retain the previous
-terrain, creature positions and seed.
+Choosing a family leaves the map unchanged. **Apply palette only** changes
+colours; it does not replace the existing castle or other generated structures.
+Generation review exposes surface character and moisture only where they are
+currently calibrated. For outdoor biome generation, **Generate into** chooses whether
+to replace the current map or add a named separate location. The replacement
+warning is shown unless disabled in this browser; replacing a planned interior
+always requires the whole-interior destination choice described below. Outside
+that confirmed replacement, generation refuses to
+remove another saved map or connection. Progress, success and the actual failure reason appear directly
+beside **Generate**. Rejected replacements retain the previous terrain, creature
+positions and seed.
 Full geometry is rebuilt on commit, not on every pointer event.
 Idle floor rendering reuses its meshes and map geometry; actor-only checkpoints
 do not invalidate that geometry cache. This does not guarantee a particular frame
@@ -1106,14 +1263,136 @@ Stair anchors outside the reachable movement horizon are skipped, and cross-map
 support searches run only when nearby foreign geometry can supersede local
 support. More complex castle variants retain the same navigation safety rules.
 
+#### Planned connected interiors (preview)
+
+For Underground, Castle and Settlement variants, the generation review offers
+**Room layout: Automatic / Manual**, with no Classic or scenery-source selector.
+Automatic is available for cave and Dungeon plans; building layouts are
+Manual-only until the native automatic-building rollout is ready.
+Choose the grid size, floor count, per-floor room or chamber counts
+for automatic generation, and the available dressing density. Manual mode
+opens a DM-only planner before generation; drag to draw, move or resize rooms
+on its five-foot grid, select floors in the sidebar to see the next lower floor
+as a ghost, and right-click opposite walls to connect them. The grid fits the
+window; use the zoom buttons and Shift-drag or middle-drag to pan. Room counts
+are shown only for automatic plans. Under **Floor size**, choose a shared size
+or customize each floor; the planner's **Floor size** button can change the
+selected floor later without clipping rooms. A larger lower-floor ghost remains
+visible outside the current floor. Use **Connect outside** for an entrance.
+Choose **Box** or **Circle** when drawing. Boxes that overlap or share an edge
+join into one room; corner-only contact stays separate. Circular pieces must
+overlap enough to leave a walkable opening. Normal views show the room
+footprint, including holes in joined shapes; curves are approximated on the
+five-foot grid. Select a joined room to resize its
+individual pieces, Alt-drag a piece to move it, or use **Remove piece**. Invalid
+edits, blocked connections and changes that would overwrite occupied or authored
+rooms are refused. Right-click an exposed wall, including a notch or curved
+wall, to place a connection.
+Use **Biomes** to change a floor's biome or override it for a selected room;
+rooms without an override inherit their floor's biome. The initial choice is the
+biome selected in the generation review. Hearthfold applies to supported cavern
+scenery and constructed-room walls; Dungeon rooms also use Hearthfold floors and
+loose scenery. Newly generated constructed rooms use Hearthfold torches; other
+constructed floors remain built-in. Unavailable Hearthfold access is reported
+instead of silently substituting another scenery pack. Existing mixed interiors
+retain their previously saved constructed-room appearance until regenerated.
+For **Connect floors**, click one square on the upper floor; the closest lower
+floor with a room directly beneath it is used, with a warning if floors are
+skipped. Choose the downward direction for stairs, spiral stairs or ramps.
+All rooms and floors must be connected; a single room also needs an outside
+entrance or a portal to another map. New floor connectors align on the same five-foot square; previously
+saved offset connectors remain valid. Independent shaft openings cannot overlap,
+but a continuous shaft can connect successive floors. For directional flights,
+the shared square anchors the upper landing; the lower landing is reached in
+the chosen downward direction. Choose the floor
+connector for automatic plans. Straight stairs, spiral stairs and ramps need
+clear room on both floors; if an aligned connection does not fit, enlarge the
+grid or rooms, reduce the room count, or choose another connector. Select a
+connection in the sidebar to edit, move or remove it.
+
+Choose **Portal** in the Connections sidebar, then select an entrance and exit
+in rooms on any floors. Alternatively, choose **New outside area** or an existing
+campaign map and select its destination square. Portals can be bidirectional or
+one-way in either direction, including on the same map. When adding a separate
+interior, the current map can be a portal destination; it cannot be targeted
+while replacing that map or its interior. Portal travel costs only the movement
+needed to approach the entrance, checks the destination for obstructions and
+occupants, and does not permit sight or targeting into the destination. Select
+a portal in the connection list to reverse, move or remove it.
+
+After planning, choose **Replace map** or name and **Add separate location**.
+When the active map belongs to an existing planned interior, replacement instead
+requires explicit confirmation to replace the entire interior, including its
+rooms, contents, creature tokens, connections and portals. Outside maps, other
+locations and character sheets are kept; players whose tokens were removed
+lose their old viewpoint. Addition leaves the existing interior unchanged.
+If the scene changes while the choice is open, confirm again before generating.
+External links, shared physical areas or active area effects must be resolved
+before replacement. Added rooms and floors in an existing interior can use
+different biomes while retaining separate maps.
+The preview does not generate a building or castle exterior. Dungeon rooms use
+the original modular wall kit, including shaped rooms; settlement and castle rooms
+use their building wall and floor palettes. Constructed rooms use torch
+dressing. Natural chambers use the original cavern terrain and the selected
+biome scenery and asset pack where available. Walls sit outside the drawn
+playable footprint; natural chambers use up to two extra rows of rock. Planned
+doorways, portals and floor connectors stay accessible. In
+**Locations, areas & focus -> Location overview**, browse a
+room and choose **Edit layout** to revise it. Edits that would overwrite
+creatures or modified room contents are refused.
+For older shaped caverns, **Update cavern relief** in the overview upgrades
+unchanged, unoccupied rooms with the restored terrain and regenerates their
+scenery. Rooms with creatures or authored content are protected.
+
+Floor connectors use paid travel; controls show up or down from their actual
+landings. Access indicators and a minimizable legend appear only for the DM in
+top-down view; doors, hatches and access points remain usable without visible
+indicators. Without a selected creature, the DM can use an
+access point to view its destination, even through a closed or locked door,
+without moving creatures or changing the door. Players still need an authorized
+character to travel. New ladders and ropes have lower-floor fixtures;
+they and new trap doors have physical upper-floor openings. Closed hatches
+support creatures and cannot be opened beneath one or closed across one. Drops
+and controlled flight descents check the shaft and landing for blockers and
+preserve movement costs. Players are not shown a ground height when the
+supporting floor is hidden. Existing layouts retain their original fixtures;
+new straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
+and upper-floor openings. Straight and spiral stairs have physical supports,
+and their upper openings show a depth-compressed, render-only relief of the
+staircase so the treads remain visible without widening the hole. It does not
+change the physical staircase, sight, movement or support. Player views receive
+only the local relief, not the hidden destination.
+Use either landing to travel; movement
+already spent walking up a flight is not charged a second time. Cloud player
+views follow their assigned creature between floors, including after a reconnect.
+
+Through open planned doorways, passages and new floor openings, players see
+host-filtered terrain, visible scenery and visible creatures across connected
+rooms. Partially obscured scenery is clipped to the authorized view. Creatures use
+their native models, including flying and climbing poses,
+and can be selected for host-validated direct targeted actions. Players can
+zoom out to see authorized connected areas while the camera follows their character.
+Each opening and obstruction clips the view; closed doors, invisible creatures
+and views for blinded observers remain hidden. Extremely complex views are
+refused rather than published incompletely. Area effects can reach connected
+rooms along straight paths through open passages. Effects can originate on
+visible connected-room floors, and lasting effects can move between visible
+floors within their allowed range. The host checks destinations without exposing
+hidden rooms; corner spreading, movement paths and triggered effects still require
+manual resolution. For
+older rooms, the DM must reopen and save each room to capture scenery visibility
+metadata. The host processes protected models in memory to calculate visibility;
+players load encrypted models through the existing authorized asset provider.
+
 ## Creature menus and character sheets
 
 Left- or right-click a creature and choose **Character Sheet** to open its sheet
 inside the app. Use **Pop out** in the sheet title bar to move the sheets to a
 separate browser window, which you can drag to another monitor. **Emotes** retain their existing
-animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Hit Reaction,
-Dodge and Cast Spell. Other unfinished commands are represented by one disabled
-**Not yet available** option.
+animations. **Actions** offers Wave, Sit, Take Cover, Jump, Punch, Sword Strike,
+Heavy Sword Combo, Ranged Attack, Hit Reaction, Dodge, Cast Spell and Quick
+Spell. Other unfinished commands are represented by one disabled **Not yet
+available** option.
 
 The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 (**Erika Archer**), Armored Knight (**Paladin J Nordstrom**) and Zombie
@@ -1121,6 +1400,11 @@ The Knight (Mixamo's **Knight D Pelegrini**), Mutant, Female Archer
 climbing, ledge hangs and falling rules as Mannequin. They are appearances, not
 separate movement implementations. App labels describe appearances; source names
 remain provenance metadata.
+
+Female and male Elf and Orc appearances and the Imp and Puglin are also
+selectable. Their appearance is independent of the sheet's ancestry field. They
+require an authorized protected-asset provider with the
+`quaternius-character-v1` key; unavailable access is reported before placement.
 
 Zombie is the undead **Yaku J Ignite** appearance previously labeled Monk.
 Its legacy creature ID is preserved for saved boards; automatic token names
@@ -1135,7 +1419,7 @@ The new actions are animation previews, not combat or movement rules:
   the creature's back against the wall. It then holds the crouch. Moving,
   changing facing, or removing the wall releases cover. No armor/cover bonus
   is applied.
-- Jump, Punch, Hit Reaction, Dodge and Cast Spell return to idle when their
+- Jump, Punch, weapon strikes, Hit Reaction, Dodge and spell previews return to idle when their
   animation finishes. Jump is a complete jump in place, not the existing
   Rumba Dance animation.
 - Dodge now visibly sidesteps and then takes an authored recovery step back,
@@ -1151,9 +1435,27 @@ The new actions are animation previews, not combat or movement rules:
 - New clips load on first use. A failed or interrupted load is reported instead
   of being marked as successfully played.
 
+The sheet's **Equipment** section offers **Weapon shown on sprite** when a
+weapon is equipped. It defaults to the first equipped weapon and can select a
+different equipped item; unequipping or removing the selection returns to
+automatic. Sword, axe, dagger and pick visuals are available now, with
+approximate models for related types. Other weapons remain usable in the rules
+but do not yet have a 3D model. Imp and Puglin's embedded props are hidden to
+avoid duplicate weapons.
+
+Successful standing, grounded weapon attacks and spells also play the matching
+visual action after their rules and resource costs are committed. Unarmed
+strikes use Punch, melee weapons use a generic sword strike, ranged weapons use
+a generic ranged gesture, and spells use Quick Spell. These are presentation
+only; the chosen displayed weapon does not change which attack is used.
+Animations do not run for cancelled, failed or retried uses and are not yet
+available for prone or airborne attacks. Authorized players see visible
+creatures' weapon appearances and committed animations without receiving their
+private inventories.
+
 Adding another compatible character or action requires an asset and one catalog
 entry, not another creature class or command switch. See the
-[import and authoring workflow](./HANDOFF.md#shared-humanoid-imports-and-action-authoring).
+[archived import and authoring workflow](./.attic/HANDOFF.md#shared-humanoid-imports-and-action-authoring).
 
 Character sheets share one non-modal window:
 
@@ -1345,9 +1647,10 @@ Equipment/spell **Details** buttons on the sheet open the same sidebar entry.
   slot and track concentration. Casting values, supported upcast/cantrip damage
   and class spell-slot progression are calculated. Concentration can be ended
   explicitly; **Long rest** restores HP/slots and clears concentration.
-- Roll buttons use the shared dice system and Dice Log. Normal d20 checks use
-  the physical d20 when available; advantage/disadvantage and damage rolls are
-  digital. Rolling damage does not cast a spell or spend another slot.
+- Roll buttons use the shared dice system and Dice Log. Single
+  d4/d6/d8/d10/d12/d20 rolls use the selected player color when the 3D renderer
+  is available. Authorized player commands can carry multiple physical dice in
+  the same roll. Rolling damage does not cast a spell or spend another slot.
 - **Reference** labels mean inventory/rules text only, not automated effects.
   Reviewed targeting profiles automate selection and projectile attack rolls,
   not hits, damage, saves or effect application. Unreviewed spells explicitly
@@ -1534,6 +1837,17 @@ larger; their edition-specific contest/save and outcomes remain manual.
   An airborne recipient falls through the normal damage/Prone rules unless another
   active flight source can keep it aloft. Natural flight and other casters' Fly
   grants remain intact. Undo restores a replaced concentration grant or area.
+- **Creature size:** Enlarge/Reduce offers **Enlarge (double size)** and
+  **Reduce (half size)** in either edition. Confirmation resizes only the selected
+  creature's model, selection collider and overhead token, including player views.
+  Walking/running animation cadence follows the visible stride length: larger
+  creatures take slower cycles and smaller creatures faster cycles at the same
+  world speed and movement cost, including remote player playback.
+  Ending/replacing concentration, expiry, **End spell**, **Remove target** and Undo
+  restore its size without changing its base model or another token sharing its
+  character. Resolve saves and space limits manually; the **Object (manual)**
+  option only places a duration marker. Grid footprint, size tags, Strength rolls
+  and damage are not automated.
 - Areas, remaining durations, tags and completed target/roll records survive
   campaign checkpoints and campaign backups. A fixed area may survive caster-token
   removal; use End area when its caster no longer has a token to take turns.
@@ -1544,8 +1858,8 @@ manual explanation. This pass does not expand optional third-party spell packs.
 | Core coverage at base spell level | 2014 | 2024 |
 | --------------------------------- | ---: | ---: |
 | Catalog spells                    |  319 |  339 |
-| Structured initial targeting      |  297 |  313 |
-| Explicit complex/manual cases     |   22 |   26 |
+| Structured initial targeting      |  298 |  314 |
+| Explicit complex/manual cases     |   21 |   25 |
 
 Manual cases include chained targets (Chain Lightning, conditional Chromatic Orb),
 multiple independent origins (Meteor Swarm, Dancing Lights), connected cube layouts
@@ -1570,6 +1884,12 @@ counts, sight, shape/dimensions, origin, exclusions and duration/expiry. Weapon
 mode edits retain other modes; feature overrides can ignore close-quarters or
 long-range disadvantage. Reset returns to the campaign's reviewed rules. Static
 overrides do not infer future upcasting or subclass/feat mechanics.
+For size-changing skills and custom abilities, explicitly configure **Creature
+sprite size** to match the description: multiply normal dimensions (for example
+`2` or `0.5`), become a specific size, or grow to at least a size without shrinking
+larger creatures. Set a caster-turn duration or select manual ending. Fixed sizes
+use one doubling/halving per category relative to the token's base size tag;
+repeated uses of the same source do not compound. Descriptions are not guessed.
 Manual/complex spell profiles have a small targeting **gear** on their play cards; ordinary
 weapon and reviewed-spell cards do not carry large configuration buttons.
 
@@ -1762,6 +2082,9 @@ Speed changes refresh the idle range and apply to the next accepted move.
 Pace/style can update during movement without retargeting the committed route.
 Free play uses a per-move allowance; manual combat shares one remaining allowance
 across committed moves. Run is not Dash.
+If a creature's locomotion animations are still loading, its requested move waits
+for them; a newer destination replaces the pending one. The move is rechecked
+before starting, and a loading failure is reported rather than sliding the model.
 
 **Changing destination while moving:** click another map location at any time
 during a click-to-move route. The latest click replaces the remaining route at
@@ -1775,6 +2098,9 @@ refunded before the replacement route is reserved. Repeated redirects are one
 continuous free-play move, not fresh allowances; combat continues using the same
 turn budget. Jumps and falls finish safely before turning, and any landing
 damage/conditions are applied before the new route is planned.
+Grounded Walk/Run redirects keep the current animation cycle instead of briefly
+switching to Idle. Turns face the new segment immediately, and arriving blends
+to Idle without a bind-pose pop, including enlarged/reduced sprites.
 
 **Flight:** a creature with an active flying speed gets **Take flight** in its
 radial menu. This rises **5 feet** and spends **5 feet** of flying movement.
@@ -1804,6 +2130,10 @@ a fall. A reduced flying speed also interrupts the route so it can be replanned
 against the remaining allowance. Completed airborne positions
 and movement costs survive campaign save/reopen; unfinished animations/routes do
 not replay.
+
+Hosted player falls use the selected physical d6s. A cocked die requires another
+attempt without moving the creature or spending Slow Fall; unseen landing maps
+remain private until the fall succeeds.
 
 The sheet's Flying speed field represents **base/manual flight**. The reviewed
 **Fly** spell adds a scene-owned, token-specific temporary grant, using the higher
@@ -1878,9 +2208,9 @@ retain their normal grid cost. Vertical feet use the same world scale as the
 Click inside the outlined area to move. Out-of-range clicks do nothing and keep the
 creature selected. Empty background outside the rendered board is also ignored,
 rather than redirecting the creature to an edge tile. Visible creature parts near
-the board edge remain selectable. Each accepted click gets a fresh allowance; new movement
-clicks for that creature are ignored until its current move finishes. The outline
-hides while it moves and returns at its new position afterward.
+the board edge remain selectable. Each new free-play journey gets a fresh allowance;
+redirects replace the remaining route without refilling that allowance. The outline
+hides while the creature moves and returns at its new position afterward.
 
 Click a reachable wall point to stop partway up or down. Destinations prefer
 nearby **5-foot height intervals**, but the creature moves continuously to that
@@ -2001,23 +2331,27 @@ gradually instead of snapping upward. Refreshing a prone creature does not
 restart its held pose. These visual blends do not delay impact damage or spend
 additional movement/actions.
 
-## Large d20 rolls
+## Physical dice rolls
 
-With **Count: 1**, press **d20** to throw the gold die onto the board. Bounces,
-tumbling, friction, and quiet-body settling come from a fixed-step physics
-simulation rather than a scripted tour and a final face snap.
+Choose a dice color in **Roll Dice**, then use **Count: 1** and press d4, d6,
+d8, d10, d12 or d20. DMs can also press **DM Gold d20** for the original large
+gold die; player sessions do not expose that button. Bounces, tumbling,
+friction, and quiet-body settling come from a fixed-step physics simulation
+rather than a scripted tour and a final face snap.
 The low forward launch scales with the board's usable span, sending the die
 across the board with end-over-end tumble and a modest rebound from its boundary
 walls. Surface resistance keeps the finish from dragging on.
 
-The displayed result comes from the resting numbered face. If the die is caught
-between faces, the result says **D20 is cocked. Roll again.** The model stays
-visible for inspection, no number is logged, and you can press d20 again.
+The displayed result comes from the resting numbered face. D4 results use the
+down-facing face corresponding to the upward vertex convention. If a die is
+caught between faces, the result asks for a reroll. The model stays visible for
+inspection, no number is logged, and you can roll again.
 Clicking the die dismisses it; dismissing during a throw cancels that roll.
 On very small boards, its size is reduced enough to leave rolling room.
 
-Only an unavailable 3D renderer uses the existing 2D d20 fallback. A failed or
-unreadable physical roll never silently becomes a random result.
+Only an unavailable 3D renderer uses the existing 2D fallback. A failed or
+unreadable physical roll never silently becomes a random result. Host player
+commands replay the verified model geometry and trajectories.
 
 ## Exotic biome appearances
 
@@ -2025,13 +2359,13 @@ All biomes marked `exotic` use biome-specific appearances, including those liste
 outside the Exotic menu group. Choose a biome and press **Generate** to apply
 its population and appearance.
 
-| Biome             | Generated asset appearance                                                | Opacity range |
-| ----------------- | ------------------------------------------------------------------------- | ------------- |
+| Biome             | Generated asset appearance                                                | Profile opacity |
+| ----------------- | ------------------------------------------------------------------------- | --------------- |
 | Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%        |
 | Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%        |
 | Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%        |
 | Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%        |
-| Crystal Spires    | Blue-purple rocks and pebbles                                             | 45-80%        |
+| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%        |
 | Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%        |
 | Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%        |
 | Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%        |
@@ -2041,14 +2375,20 @@ Lower opacity means more see-through. Variation is stable for the same biome,
 seed, model, and position, so locking the seed also preserves the appearance
 pattern. The palettes and opacity levels are defined in
 [ExoticBiomeAppearance.js](./src/config/biome/ExoticBiomeAppearance.js).
+Crystal formations resolve the nearest surface before blending their translucent
+color, so overlapping formations no longer appear to change depth as the camera
+turns. Their rendered opacity combines the former front/back contributions to
+preserve their appearance. This visual approximation does not change movement or
+character sight.
 
 Fantasy tinting retains the original texture detail and cutouts rather than
 substituting the generic multicolored atlas. Astral retains the original texture
 colors as well. Material copies are isolated from cached assets, so generating
 an exotic biome does not tint or fade a later ordinary biome.
 
-The **Asset Density** control scales generated trees, plants, and rocks. Changing
-the biome palette alone recolors the ground; regenerate to replace the assets.
+Where available, **Asset Density** scales generated trees, plants, and rocks.
+Changing the biome through **Apply palette only** recolors the ground; regenerate
+to replace the assets.
 
 ## Biome plant placement
 
@@ -2097,11 +2437,69 @@ package manifest for this app; lint configuration remains under
 - [tests/helpers](./tests/helpers/): shared fixtures used by either group.
 - [tests/cloud](./tests/cloud/): explicit demo-only native SDK integration checks,
   run with `npm run test:cloud`, not the ordinary Jest command.
+- [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
+  with `npm run test:browser`, not Jest.
+
+Tests follow current application behavior. Retiring a workflow also retires its
+acceptance scenarios and exclusive fixtures; do not keep an old visual workflow
+alive by invoking it through an API after its controls have been removed.
+Exercise useful rendering, travel, saving and rejection coverage through current
+workflows instead. Format, protocol and migration checks remain relevant only
+where current loaders and endpoints still handle those inputs.
 
 Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
 the real-asset regressions remain required coverage, not optional replacements.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
+
+GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+CI uses the project Node version in [.nvmrc](.nvmrc). The first-party checkout,
+setup and artifact actions separately use Node 24 runtimes; updating the project
+version alone does not update those actions.
+Its **CI result** job fails if any required quality, installation, test, emulator
+or browser job fails, is cancelled or is skipped. Read that revision's result
+before merging; a green run on an older commit does not validate later work.
+Repository branch rules separately determine whether GitHub enforces that check.
+Real-asset integration files run across two isolated hosted shards, serially
+within each shard. Their combined selection covers the complete integration
+suite, and both are required by the aggregate result.
+Trusted browser CI uses the private repository Actions secret
+`TAVERNTABLE_HEARTHFOLD_KEY`: the base64 value for `hearthfold-v1` from the existing
+private keyring, not the whole JSON file. Never commit that value or paste it into
+an issue, pull request or chat; private editor selections can also be attached to
+chat automatically. The workflow creates a validated, permission-limited
+keyring under the runner's temporary directory and deletes it before uploading
+failure or cancellation artifacts. Missing or invalid configuration fails explicitly.
+
+Key-bearing browser runs disable Playwright network traces, which could otherwise
+capture the authenticated asset-key response. Do not override that protection with
+`--trace=on` or record HAR files when running with a real private keyring.
+Ordinary browser actions have a 30-second deadline so missing controls fail
+promptly; longer generation/render waits must declare their own bounded budgets.
+Player startup waits for the real application and its opening dialog to finish,
+not just the first model to appear. The Hearthfold scenery matrix is partitioned
+by current biome family, with each heavier Underground variant independently
+sharded; the same 48 current variants remain covered. CI uses the existing
+half-device-pixel-ratio software-rendering profile consistently for host and
+player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
+fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
+the normal pixel ratio and shadows. Functional software-WebGL CI disables shadow
+maps, as the Wetlands check already did; it does not certify shadow quality or GPU
+performance. Initial player loading and saved-host readiness checks without an
+explicit scene-specific budget use a bounded 120-second CI model-loading budget,
+or 60 seconds locally, rather than inheriting the action deadline. Existing
+scene-specific budgets remain unchanged. Player reloads reuse the same completed
+application/model-opening guard as initial navigation. Reopening switches back
+to the host before interacting with its campaign picker. The ordinary default action
+deadline remains 30 seconds.
+Software WebGL is supported. Scene-diagnostic assertions allow only the known
+renderer-fallback warning; unexpected warnings, asset failures and application
+errors still fail acceptance.
+Fork pull requests do not receive the secret; their skipped browser gate cannot
+produce a full **CI result** success. A maintainer must review and validate those
+changes on a trusted branch before merging. Other protected artwork/rig packs
+still need separate authorized validation; the CI summary states that coverage
+limit instead of claiming every private pack was tested.
 
 Prefer assertions about observable results and exact boundaries over permissive
 smoke checks. Consolidate overlapping cases around the public behavior they
@@ -2112,19 +2510,23 @@ Coverage check (October 30, 2026): the existing 60% global branch threshold is
 unmet both at the starting commit (56.82%) and after this cleanup (56.83%).
 All test cases pass; the threshold and full-suite coverage selection are unchanged.
 
-### Verification snapshot: October 28, 2026
+### Verification snapshot: November 19, 2026
 
-- Last full Jest baseline: **113 suites, 964 tests passing**.
-- Speed editor/movement-bar follow-up: **3 focused UI suites, 57 tests passing**.
-- Play layouts/Favorites: **14 focused suites, 208 tests passing**, including
-  character backups, turn rules and real navigation.
-- History rail/roll attribution: **17 focused suites, 223 tests passing**.
-- Compact roll summaries/tooltips: **12 focused suites, 120 tests passing**.
-- JavaScript lint: **0 errors, 40 existing unused-variable warnings**.
-- Stylesheet lint and architecture-layer check: **passing**.
-- The repository-wide formatting check flags the unchanged
-  [lint configuration](./tools/.eslintrc.json). Changed JavaScript and tests pass
-  a focused formatting check.
+- Last full Jest baseline: **306 suites, 4,083 tests passing**.
+- JavaScript lint, stylesheet lint and the architecture-layer check: **passing
+  with zero warnings**.
+- [.github/workflows/ci.yml](./.github/workflows/ci.yml) mirrors the quality,
+  production-install, parallel test and Firebase-emulator gates; the latest
+  complete run passed 262 unit suites, 44 integration suites and 270 cloud
+  emulator tests.
+- Full and production-only `npm audit`: **0 high-severity vulnerabilities**.
+- Clean full and production-only `npm ci` installs pass with only the intended
+  direct production dependencies.
+- Cloud frontend packaging and production-host checks: **9/9 passing**.
+- The frontend packager traces runtime model/action/texture references and
+  excludes unreachable assets without recompressing or modifying selected files.
+- The [archived handoff](./.attic/HANDOFF.md) contains historical maintenance
+  context. Current setup and active work live here and in [TODO.md](./TODO.md).
 
 The humanoid contracts replay actual FBXs on every registered appearance:
 grounding, shared locomotion, live gait changes, movement budgets, double-cost
@@ -2140,7 +2542,7 @@ Cliff-motion regression coverage includes real Three.js hierarchy transforms,
 animation/root blending, terrain-edge detection, exact arrival budgets, input
 release, and landing clearance. Fresh-load browser replays with the actual FBX
 clips also cover walk/run/sprint, both inputs, adjacent height changes, elevation
-scales, and 30/60/120 FPS. See [HANDOFF.md](./HANDOFF.md) for motion invariants and
+scales, and 30/60/120 FPS. See the [archived handoff](./.attic/HANDOFF.md) for historical motion invariants and
 remaining limits; a green suite alone does not close every older movement report.
 Wall-cycle tests use the actual skinned skeleton at 30/60/120 FPS and uneven
 frame intervals, checking joint continuity, action weight, and animation/controller
@@ -2151,9 +2553,10 @@ heightfield-face picking.
 Fall regressions measure acceleration and airtime independently of recovery,
 including different tile/elevation scales, uneven frames, short drops, and actual
 FBX foot-contact timing.
-Large-d20 tests additionally use the real GLB geometry to cover all 20 numbered
-faces, physical ground contact, bounds/terrain, frame-rate independence, short
-throws, cancellation, cocked rolls, and result/log consistency.
+Dice tests additionally use the real gold and player GLB geometry to cover every
+numbered face, d4 downward-face handling, physical ground contact, bounds/terrain,
+frame-rate independence, color selection and authoritative replay, cancellation,
+cocked rolls, and result/log consistency.
 Camera tests use real Three.js projections to cover near/far edge widths,
 landscape/portrait framing, non-unit tiles, stored view modes, cursor zoom,
 ground-plane pan math, and picking after projection switches.
@@ -2184,7 +2587,7 @@ return to idle after arrival.
   Keep these resources and license files intact.
 - [tools](./tools/) and [scripts](./scripts/): development and asset-inspection utilities.
 - [docs/adr](./docs/adr/): accepted architecture decisions.
-- [docs/archive](./docs/archive/): historical reports, not the current task list.
+- [docs/reviews](./docs/reviews/): dated audit and review reports.
 
 Dependencies and generated coverage output are ignored by Git. Do not use an old
 coverage report as evidence of current test health.
@@ -2194,6 +2597,9 @@ coverage report as evidence of current test health.
 - [CONTEXT.md](./CONTEXT.md): shared domain vocabulary.
 - [TODO.md](./TODO.md): current engineering follow-ups and feature backlog.
 - [CONVENTIONS.md](./CONVENTIONS.md): code organization and conventions.
-- [HANDOFF.md](./HANDOFF.md): concise maintenance handoff and cleanup context.
-- [March 2026 conventions audit](./docs/archive/CONVENTIONS-AUDIT-2026-03-30.md):
-  historical findings that must be rechecked before acting on them.
+- [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md): model provenance, support,
+  suitability, packaging, and save-identity contract for new asset packs.
+- [Archived handoff](./.attic/HANDOFF.md): historical maintenance and cleanup context.
+- [November 2026 codebase audit](./.attic/reviews/codebase-audit-2026-11-17.md):
+  the cleanup starting point. Completed and outstanding work must be checked
+  against the current branch before acting on it.

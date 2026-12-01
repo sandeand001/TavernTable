@@ -1,8 +1,8 @@
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
   humanoidBodyHeading,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -30,7 +30,7 @@ function angleBetween(a, b) {
   return (Math.acos(Math.min(1, Math.max(-1, a.dot(b)))) * 180) / Math.PI;
 }
 
-test.each(CHARACTER_DEFINITIONS.map(({ id }) => id))(
+test.each(testedHumanoidTypes)(
   '%s keeps its body heading from collapse through prone and getting up',
   async (type) => {
     const fixture = await createHumanoidFixture({

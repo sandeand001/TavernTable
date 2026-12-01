@@ -18,8 +18,21 @@ import {
 import { flightAvailability, movementSpeed } from '../../../rules/flight.js';
 import { canRemainAirborne } from '../../../rules/falling.js';
 import { boundsIntersectSolid } from '../../../terrain/ConvexGeometry.js';
+import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 import { isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 import { campaignLandingForSupport } from '../SavedPlacements.js';
+import {
+  logicalPassageLandingOccupied,
+  requiresLogicalLandingClearance,
+} from '../../../campaigns/CampaignLogicalPassageTravel.js';
+import {
+  captureCampaignScene,
+  finishCampaignPhysicalLanding,
+  notifyCampaignViewState,
+  settleOtherCampaignMovement,
+} from '../../../campaigns/SceneWorld.js';
+import { encodeScene } from '../../../campaigns/CampaignScene.js';
+import { GameErrors } from '../../../utils/error/ErrorHandler.js';
 
 const PROTOTYPE_FLIGHT_RULES = Object.freeze({ flightAvailability, canRemainAirborne });
 
@@ -52,6 +65,12 @@ function flightAllowance(token) {
   if (combat?.active) return combat.movementAllowance(token, 'fly');
   if (combat && token.characterSheetId) return combat.freeMovementAllowance(token, 'fly');
   return movementSpeed(flightCharacter.call(this, token), 'fly');
+}
+
+function shaftSourceSceneryBlocked(gm, token) {
+  const entries = gm.terrainManager?.placeables?.get(`${token.gridX},${token.gridY}`) || [];
+  for (const entry of entries) if (blocksCreatureMovement(entry)) return true;
+  return false;
 }
 
 function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
@@ -101,6 +120,22 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     if (!this.hasAnimation(token, 'fall') && !this.hasAnimation(token, 'fallLoop')) {
       return unavailable('Wait for the falling animations to finish loading.');
     }
+    const gm = this.gameManager;
+    const support = gm.campaignWorld?.findSupportBelow(
+      gm.campaignWorld.toCampaignPosition(token.mapId, this._resolveTokenWorldPosition(token)),
+      { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
+    );
+    if (gm.campaignWorld && !support) return unavailable('There is no clear landing below.');
+    if (
+      requiresLogicalLandingClearance(support) &&
+      (shaftSourceSceneryBlocked(gm, token) ||
+        logicalPassageLandingOccupied(
+          gm.campaignWorld,
+          support,
+          gm.placedTokens.filter((actor) => actor !== token)
+        ))
+    )
+      return unavailable('There is no clear landing below.');
     return { visible, allowed: true, cost: 0 };
   }
   const permission = flightRules.call(this).flightAvailability(character);
@@ -117,6 +152,34 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     world.y +
     ((kind === 'lower' ? -cost : cost) * this.gameManager.spatial.tileWorldSize) /
       FEET_PER_GRID_SQUARE;
+  if (['lower', 'raise'].includes(kind) && this.gameManager.campaignWorld) {
+    const gm = this.gameManager;
+    const support = gm.campaignWorld.findSupportBelow(
+      gm.campaignWorld.toCampaignPosition(token.mapId, {
+        ...world,
+        y: Math.max(world.y, targetY),
+      }),
+      { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
+    );
+    if (!support) return unavailable('There is no clear landing below.');
+    if (support.sourcePositionFeet) {
+      const target = gm.campaignWorld.toCampaignPosition(token.mapId, { ...world, y: targetY });
+      const start = gm.campaignWorld.toCampaignPosition(token.mapId, world);
+      if (target.y < support.positionFeet.y - 1e-6)
+        return unavailable('That descent would go below the supported floor.');
+      if (
+        shaftSourceSceneryBlocked(gm, token) ||
+        logicalPassageLandingOccupied(
+          gm.campaignWorld,
+          support,
+          gm.placedTokens.filter((actor) => actor !== token),
+          Math.min(start.y, target.y)
+        )
+      )
+        return unavailable('There is no clear descent or landing below.');
+      return { visible, allowed: true, cost, shaftSupport: support };
+    }
+  }
   const groundY = groundHeight.call(this, token.gridX, token.gridY, world.y, world);
   if (kind === 'takeoff' && !physicalHold && Math.abs(world.y - groundY) > 1e-7) {
     return unavailable('Reach the ground before taking flight.');
@@ -232,17 +295,31 @@ function campaignFlightObstacles() {
   const references = world
     .listLocationMaps(gm.campaignMapId)
     .filter(({ id }) => id !== gm.campaignMapId)
-    .map(({ id }) => world.getMapGeometry(id));
+    .map(({ id }) => {
+      const geometry = world.getMapGeometry(id);
+      return { geometry, revision: geometry.revision };
+    });
   const cached = this._campaignFlightObstacles;
   if (
     cached?.world === world &&
     cached.mapId === gm.campaignMapId &&
+    cached.mapRevision === world.mapRevision &&
     cached.references.length === references.length &&
-    references.every((reference, index) => cached.references[index] === reference)
+    references.every(
+      (reference, index) =>
+        cached.references[index].geometry === reference.geometry &&
+        cached.references[index].revision === reference.revision
+    )
   )
     return cached.obstacles;
   const obstacles = world.getObstacles({ excludeMapId: gm.campaignMapId });
-  this._campaignFlightObstacles = { world, mapId: gm.campaignMapId, references, obstacles };
+  this._campaignFlightObstacles = {
+    world,
+    mapId: gm.campaignMapId,
+    mapRevision: world.mapRevision,
+    references,
+    obstacles,
+  };
   return obstacles;
 }
 
@@ -292,7 +369,7 @@ function flightSolidCellBlocked(
   const groundY = groundHeight.call(this, gridX, gridY, worldY);
   if (allowLanding ? worldY < groundY - 1e-7 : worldY <= groundY + 1e-7) return true;
   for (const entry of gm.terrainManager?.placeables?.get(`${gridX},${gridY}`) || []) {
-    if (!['plant', 'structure'].includes(entry.placeableType)) continue;
+    if (!blocksCreatureMovement(entry)) continue;
     const handle = entry.__meshPoolHandle;
     const pool = gm.placeableMeshPool;
     const group = handle && pool?._groups?.get(handle.key);
@@ -391,8 +468,9 @@ function getFlightStatus(token) {
       mapId: gm.campaignMapId,
       geometry: gm.terrainEngine.geometry,
     });
-    if (!support) throw new Error('Flight height requires a supported campaign surface');
-    heightFeet = position.y - support.positionFeet.y;
+    if (!support && !gm.publicPlayerPresentation)
+      throw new Error('Flight height requires a supported campaign surface');
+    heightFeet = support ? position.y - support.positionFeet.y : null;
   } else {
     const ground = groundHeight.call(this, token.gridX, token.gridY, world.y);
     heightFeet = ((world.y - ground) * FEET_PER_GRID_SQUARE) / gm.spatial.tileWorldSize;
@@ -463,6 +541,7 @@ async function applyFlightCommand(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
       world: target,
       cost,
       groundSupportBelow: availability.groundSupportBelow ?? null,
+      ...(availability.shaftSupport ? { shaftSupport: availability.shaftSupport } : {}),
     },
   ]);
   return true;
@@ -659,6 +738,31 @@ function beginFlightSegment(state, job) {
   });
 }
 
+function requireClearShaftFlight(gm, token, start, target, expected) {
+  const origin = gm.campaignWorld.toCampaignPosition(token.mapId, start);
+  const destination = gm.campaignWorld.toCampaignPosition(token.mapId, target);
+  const support = gm.campaignWorld.findSupportBelow(
+    origin.y >= destination.y ? origin : destination,
+    { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
+  );
+  if (
+    !support?.sourcePositionFeet ||
+    support.mapId !== expected.mapId ||
+    ['x', 'y', 'z'].some(
+      (axis) => Math.abs(support.positionFeet[axis] - expected.positionFeet[axis]) > 1e-6
+    ) ||
+    shaftSourceSceneryBlocked(gm, token) ||
+    logicalPassageLandingOccupied(
+      gm.campaignWorld,
+      support,
+      gm.placedTokens.filter((actor) => actor !== token),
+      Math.min(origin.y, destination.y)
+    )
+  )
+    throw new Error('The shaft descent is no longer clear');
+  return support;
+}
+
 function advanceFlightMotion(state, delta) {
   const token = state.token;
   const motion = state.flightMotion;
@@ -682,7 +786,16 @@ function advanceFlightMotion(state, delta) {
   motion.elapsed += delta;
   const progress = Math.min(motion.elapsed / motion.duration, 1);
   const world = this._lerp3(motion.start, motion.target, progress);
-  if (
+  let shaftSupport = null;
+  if (job.current.shaftSupport) {
+    shaftSupport = requireClearShaftFlight(
+      this.gameManager,
+      token,
+      motion.start,
+      motion.target,
+      job.current.shaftSupport
+    );
+  } else if (
     flightCellBlocked.call(
       this,
       token,
@@ -693,17 +806,25 @@ function advanceFlightMotion(state, delta) {
       Math.max(motion.start.y, motion.target.y) + this.gameManager.spatial.tileWorldSize,
       job.current.groundSupportBelow ?? null
     )
-  ) {
+  )
     throw new Error('The flight destination is no longer clear');
-  }
   this._syncTokenAndMeshWorld(state, world);
   this._applyTokenGridFromWorld(token, world);
   if (progress < 1) return;
   state.flightMotion = null;
   state.phase = 'idle';
   this._commitPlannedMovementCost(job);
-  const landed =
-    Math.abs(world.y - groundHeight.call(this, token.gridX, token.gridY, world.y, world)) < 1e-7;
+  const landed = shaftSupport
+    ? Math.abs(
+        this.gameManager.campaignWorld.toCampaignPosition(token.mapId, world).y -
+          shaftSupport.positionFeet.y
+      ) < 1e-6
+    : Math.abs(world.y - groundHeight.call(this, token.gridX, token.gridY, world.y, world)) < 1e-7;
+  if (landed && shaftSupport) {
+    state.phase = 'flight-loading';
+    void commitShaftFlightLanding.call(this, state, job, shaftSupport);
+    return;
+  }
   if (landed) {
     delete token.flightActive;
     this._unlockTokenWorldAuthority(state);
@@ -719,6 +840,70 @@ function advanceFlightMotion(state, delta) {
   this._setAnimation(token, landed ? 'idle' : 'hover', { fadeIn: 0.25, fadeOut: 0.25 });
   this._movementRangeDirty = true;
   if (!landed && !canContinue) dropFlight.call(this, state);
+}
+
+async function commitShaftFlightLanding(state, job, support) {
+  const gm = this.gameManager;
+  const token = state.token;
+  const library = gm.characterServices?.library;
+  let committed = false;
+  gm.campaignViewBusy = true;
+  gm.campaignFallSettling = true;
+  gm.campaignTravel = {
+    token,
+    ticket: job.combatMove,
+    cost: job.spent,
+    free: !job.combat?.active,
+    arrived: true,
+  };
+  try {
+    notifyCampaignViewState(gm);
+    await settleOtherCampaignMovement(gm, token);
+    gm.campaignFallSettling = false;
+    const checked = requireClearShaftFlight(
+      gm,
+      token,
+      job.segmentStartWorld,
+      job.current.world,
+      support
+    );
+    const landing = campaignLandingForSupport(gm.campaignWorld, token, checked);
+    if (!landing || typeof library?.saveScene !== 'function')
+      throw new Error('The shaft landing requires an available campaign save service');
+    await library.saveScene(async (engine) => {
+      const scene = await captureCampaignScene(gm, engine, {
+        placements: new Map([[token.id, landing]]),
+        rollLog: gm.sceneAutosave?.getRollLog() || gm.campaignWorld.save().rollLog,
+      });
+      return { scene, value: encodeScene(scene, { ruleset: engine.ruleset, library: engine }) };
+    });
+    committed = true;
+    this._finishPlannedMovement(token, false, { recordPlacement: false });
+    gm.campaignTravel = null;
+    await finishCampaignPhysicalLanding(gm, token, landing);
+  } catch (error) {
+    if (!committed) {
+      job.spent = Math.max(0, job.spent - job.segmentCost);
+      job.segmentCharged = false;
+      this._stopFlightMovement(state);
+    } else if (!gm.campaignMapFailure) {
+      gm.campaignMapFailure = new AggregateError(
+        [error],
+        'The flight landing was saved, but its view could not finish. Reload to reopen it.'
+      );
+    }
+    GameErrors.gameState(gm.campaignMapFailure || error, {
+      component: 'Token3DAdapter',
+      operation: 'shaftFlightLanding',
+      tokenId: token.id,
+    });
+  } finally {
+    gm.campaignTravel = null;
+    gm.campaignFallSettling = false;
+    gm.campaignViewBusy = false;
+    notifyCampaignViewState(gm);
+    this._movementRangeDirty = true;
+  }
 }
 
 function stopFlightMovement(state) {
@@ -753,18 +938,37 @@ function releaseOpeningHold(token) {
 function dropFlight(state, { point = null } = {}) {
   const token = state.token;
   const world = this._resolveTokenWorldPosition(token);
+  const releaseGripVisualOffset = token.__threeMesh?.userData?.__ttSurfaceGripOffset;
   const gm = this.gameManager;
   const support = gm.campaignWorld?.findSupportBelow(
     gm.campaignWorld.toCampaignPosition(token.mapId, world),
     { mapId: gm.campaignMapId, geometry: gm.terrainEngine.geometry }
   );
   if (gm.campaignWorld && !support) throw new Error('There is no physical surface below this drop');
+  if (
+    !point &&
+    requiresLogicalLandingClearance(support) &&
+    (shaftSourceSceneryBlocked(gm, token) ||
+      logicalPassageLandingOccupied(
+        gm.campaignWorld,
+        support,
+        gm.placedTokens.filter((actor) => actor !== token)
+      ))
+  )
+    throw new Error('There is no clear landing below this drop');
   const target = point
     ? point.world
     : support
-      ? gm.campaignWorld.toMapPosition(token.mapId, support.positionFeet)
+      ? gm.campaignWorld.toMapPosition(
+          token.mapId,
+          support.sourcePositionFeet || support.positionFeet
+        )
       : { ...world, y: groundHeight.call(this, token.gridX, token.gridY, world.y) };
   const campaignLanding = campaignLandingForSupport(gm.campaignWorld, token, support);
+  const hatchLanding =
+    !point && !campaignLanding && requiresLogicalLandingClearance(support)
+      ? campaignLandingForSupport(gm.campaignWorld, token, support, { includeCurrentMap: true })
+      : null;
   const drop = Math.max(world.y - target.y, 0);
   if (!this.gameManager.characterServices?.falling) {
     throw new Error('The falling rules service is not ready');
@@ -803,7 +1007,9 @@ function dropFlight(state, { point = null } = {}) {
     fallTriggerProgress: 0,
     ignoreFlight: true,
     landingVariant: 'fall',
+    ...(releaseGripVisualOffset ? { releaseGripVisualOffset: { ...releaseGripVisualOffset } } : {}),
     ...(campaignLanding ? { campaignLanding } : {}),
+    ...(hatchLanding ? { hatchLanding } : {}),
     ...(point
       ? {
           surfaceCatch: {

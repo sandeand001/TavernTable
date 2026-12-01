@@ -1,4 +1,3 @@
-import { CHARACTER_DEFINITIONS } from '../../../../../src/config/CharacterCatalog.js';
 import { CharacterLibrary } from '../../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../../src/entities/creatures/TokenMovement.js';
 import { connectCharacterServices } from '../../../../../src/ui/characters/characterServices.js';
@@ -8,6 +7,7 @@ import {
   humanoidBounds,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
 } from '../../../../helpers/humanoid-fixture.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
@@ -78,7 +78,7 @@ async function settle(context) {
   for (let frame = 0; frame < 40; frame++) stepHumanoid(context);
 }
 
-test.each(CHARACTER_DEFINITIONS.map(({ id }) => [id]))(
+test.each(testedHumanoidTypes.map((id) => [id]))(
   '%s retargets both flight clips, holds paid altitude and crossfades between hover and travel',
   async (type) => {
     const context = await fixture(type);
@@ -115,7 +115,7 @@ test.each(CHARACTER_DEFINITIONS.map(({ id }) => [id]))(
   30000
 );
 
-test.each(CHARACTER_DEFINITIONS.slice(0, 2).map(({ id }) => [id]))(
+test.each(testedHumanoidTypes.slice(0, 2).map((id) => [id]))(
   '%s completes an actual animated Drop with grounded Prone, damage and no added movement cost',
   async (type) => {
     const context = await fixture(type);

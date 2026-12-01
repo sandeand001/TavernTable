@@ -1,15 +1,27 @@
 import { normalizeCreatureType } from '../config/CharacterCatalog.js';
 import * as TokenMovement from '../entities/creatures/TokenMovement.js';
 import { getAutomaticCreatureName } from '../entities/creatures/CreatureNames.js';
-import { readStablePlacement, SceneNotReadyError } from '../scene/token-adapter/SavedPlacements.js';
+import {
+  readStablePlacement,
+  sceneActorPlacement,
+  SceneNotReadyError,
+} from '../scene/token-adapter/SavedPlacements.js';
 import { readPlaceablePlacements, captureCameraView } from '../scene/SceneSnapshotReaders.js';
+import { isHearthfoldCaveWallTile } from '../scene/terrain/HearthfoldCaveWalls.js';
+import {
+  HEARTHFOLD_CHAPEL_KIT,
+  HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_SMITHY_KIT,
+  HEARTHFOLD_TOWNHOUSE_KIT,
+  HEARTHFOLD_WALL_MOUNTED_FURNISHINGS,
+} from '../config/assets/HearthfoldAssets.js';
 import { snapshotCombat } from '../entities/characters/combat/persistence.js';
 import { validateScene } from './CampaignScene.js';
-import CampaignWorld from './CampaignWorld.js';
-import { prepareConnectionTravel } from './CampaignTravel.js';
+import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
+import { isPlayerCampaignView, prepareConnectionTravel } from './CampaignTravel.js';
 import { reconcileBuildingScene } from './BuildingAssembly.js';
-import { reconcileCavernScene } from './CavernAssembly.js';
 import ActionRequestQueue from './ActionRequestQueue.js';
+import { GameErrors } from '../utils/error/ErrorHandler.js';
 
 export function queueCampaignOperation(gm, key, operation) {
   if (!gm.campaignRequests) {
@@ -79,6 +91,9 @@ export function captureReadyCampaignScene(
     completedActionsOnly = false,
     geometryOverride = undefined,
     cavernOverride = undefined,
+    heightsOverride = undefined,
+    placeablesOverride = undefined,
+    generationRecipeOverride = undefined,
     buildingContext = null,
   } = {}
 ) {
@@ -95,6 +110,10 @@ export function captureReadyCampaignScene(
   const characterIds = new Set(library.list().map((character) => character.id));
   const creatures = gm.placedTokens.map((token) => {
     const staged = placements?.get(token.id);
+    // A reconciled player move is durable even while the DM is still rendering it.
+    const approved = gm.token3DAdapter.getApprovedMovementCheckpoint?.(token);
+    const { gridX, gridY, facingAngle, pose } =
+      staged?.placement ?? approved ?? readStablePlacement(gm.token3DAdapter, token);
     let characterId = token.characterSheetId || null;
     if (change?.type === 'replace' && characterId === change.oldId) characterId = result;
     if (change?.linkTokenId === token.id) characterId = result;
@@ -105,7 +124,7 @@ export function captureReadyCampaignScene(
     const automaticName = token.nameMode === 'automatic';
     return {
       id: token.id,
-      ...(gm.campaignWorld ? { mapId: staged ? staged.mapId : token.mapId } : {}),
+      ...(gm.campaignWorld ? { mapId: staged?.mapId ?? approved?.mapId ?? token.mapId } : {}),
       type,
       instanceNumber: token.instanceNumber,
       name:
@@ -119,7 +138,10 @@ export function captureReadyCampaignScene(
           : token.name),
       nameMode: character ? 'character' : automaticName ? 'automatic' : 'custom',
       characterId,
-      allegiance: token.allegiance || 'neutral',
+      allegiance:
+        character?.characterKind === 'npc'
+          ? (character.disposition ?? 'neutral')
+          : token.allegiance || 'neutral',
       creatureType: token.creatureType || 'humanoid',
       creatureSize: token.creatureSize || 'medium',
       movement: {
@@ -130,7 +152,10 @@ export function captureReadyCampaignScene(
       ...(character || !token.fallTraits
         ? {}
         : { fallTraits: TokenMovement.getTokenFallTraits(token) }),
-      ...(staged ? staged.placement : readStablePlacement(gm.token3DAdapter, token)),
+      gridX,
+      gridY,
+      facingAngle,
+      pose,
     };
   });
   const links = new Map(creatures.map((creature) => [creature.id, creature.characterId]));
@@ -184,9 +209,20 @@ export function captureReadyCampaignScene(
     if (geometryOverride.volumes.length) terrainState.geometry = geometryOverride;
     else delete terrainState.geometry;
   }
-  const placeables = pool ? readPlaceablePlacements(pool) : [];
-  const sightBounds = pool?.sightBlockingBounds?.() || [];
-  const structureCover = placeables.some((entry) => ['structure', 'building'].includes(entry.type))
+  const placeables =
+    placeablesOverride !== undefined
+      ? placeablesOverride
+      : pool
+        ? readPlaceablePlacements(pool)
+        : [];
+  const resolvedPlaceables = placeablesOverride ?? placeables;
+  const resolvedHeights = heightsOverride ?? terrainState.heights;
+  const sightBounds = placeablesOverride !== undefined ? [] : pool?.sightBlockingBounds?.() || [];
+  const visibilityModels =
+    placeablesOverride !== undefined ? [] : pool?.snapshotVisibilityModels?.() || [];
+  const structureCover = resolvedPlaceables.some((entry) =>
+    ['structure', 'building'].includes(entry.type)
+  )
     ? pool.targetingCoverBounds()
     : [];
   const scene = {
@@ -194,20 +230,36 @@ export function captureReadyCampaignScene(
     ruleset: library.ruleset,
     grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial.tileWorldSize },
     terrain: {
-      heights: terrainState.heights,
+      heights: resolvedHeights,
       ...(terrainState.cavern ? { cavern: terrainState.cavern } : {}),
       ...(terrainState.geometry ? { geometry: terrainState.geometry } : {}),
       ...(terrainState.structureGenerationEnabled === false
         ? { structureGenerationEnabled: false }
         : {}),
+      ...(generationRecipeOverride !== undefined
+        ? generationRecipeOverride
+          ? { generationRecipe: generationRecipeOverride }
+          : {}
+        : terrainState.generationRecipe
+          ? { generationRecipe: terrainState.generationRecipe }
+          : {}),
       biome: terrainState.biomeKey,
       seed: terrainState.biomeSeed,
       elevationScale: terrainState.elevationScale,
       worldElevationUnit: gm.spatial.elevationUnit,
       treeDensity: terrainState.treeDensityMultiplier,
       richShading: JSON.parse(JSON.stringify(globalThis.window?.richShadingSettings || {})),
-      placeables,
-      sightBounds,
+      placeables: resolvedPlaceables,
+      sightBounds: placeablesOverride === undefined ? sightBounds : [],
+      ...(visibilityModels.length
+        ? {
+            sceneryVisibility: {
+              version: 2,
+              models: visibilityModels,
+              sightOwners: pool.snapshotVisibilityOwners(),
+            },
+          }
+        : {}),
       ...(structureCover.length ? { coverBounds: structureCover } : {}),
     },
     creatures,
@@ -224,8 +276,22 @@ export function captureReadyCampaignScene(
     const saved = gm.campaignWorld.save();
     const map = saved.maps.find((entry) => entry.id === gm.campaignMapId);
     if (!map) throw new Error('The displayed campaign map does not exist');
-    map.grid = scene.grid;
-    map.terrain = scene.terrain;
+    map.grid = {
+      ...scene.grid,
+      ...(map.grid.plannedInterior === true ? { plannedInterior: true } : {}),
+      ...(map.grid.interiorMask
+        ? { interiorMask: map.grid.interiorMask.map((row) => [...row]) }
+        : {}),
+      ...(map.grid.exteriorWalls === true ? { exteriorWalls: true } : {}),
+    };
+    const constructionVariant =
+      map.grid.plannedInterior === true && map.terrain.biome === scene.terrain.biome
+        ? map.terrain.constructionVariant
+        : undefined;
+    map.terrain = {
+      ...scene.terrain,
+      ...(constructionVariant === undefined ? {} : { constructionVariant }),
+    };
     saved.creatures = creatures;
     saved.tokenCounters = scene.tokenCounters;
     saved.combat = savedCombat;
@@ -235,43 +301,28 @@ export function captureReadyCampaignScene(
       ? saved.view.focusTokenId
       : scene.selection;
     const landing = placements?.get(followedId);
-    if (landing) {
-      const previous = saved.view.cameras?.find((entry) => entry.mapId === landing.mapId)?.camera;
-      const camera = JSON.parse(JSON.stringify(previous || saved.view.camera));
-      camera.target = { ...landing.placement.pose.world };
-      if (!previous) camera.zoom = 1;
-      const cameras = new Map(
-        (saved.view.cameras || []).map((entry) => [entry.mapId, entry.camera])
+    if (landing)
+      saved.view = focusCampaignSceneView(
+        saved.view,
+        followedId,
+        landing.mapId,
+        landing.placement.pose.world
       );
-      cameras.set(landing.mapId, camera);
-      saved.view.focusTokenId = followedId;
-      saved.view.mapId = landing.mapId;
-      saved.view.camera = camera;
-      saved.view.cameras = [...cameras].map(([mapId, value]) => ({ mapId, camera: value }));
-    }
     const context = { ruleset: library.ruleset, library };
     return validateScene(
-      reconcileCavernScene(
-        reconcileBuildingScene(saved, context, {
-          ownerMapId: gm.campaignMapId,
-          restoreContext: buildingContext,
-        }),
-        context,
-        { ownerMapId: gm.campaignMapId, regenerate: buildingContext?.cavernGeneration === true }
-      ),
+      reconcileBuildingScene(saved, context, {
+        ownerMapId: gm.campaignMapId,
+        restoreContext: buildingContext,
+      }),
       context
     );
   }
   const context = { ruleset: library.ruleset, library };
   return validateScene(
-    reconcileCavernScene(
-      reconcileBuildingScene(scene, context, {
-        ownerMapId: 'map-main',
-        restoreContext: buildingContext,
-      }),
-      context,
-      { ownerMapId: 'map-main', regenerate: buildingContext?.cavernGeneration === true }
-    ),
+    reconcileBuildingScene(scene, context, {
+      ownerMapId: 'map-main',
+      restoreContext: buildingContext,
+    }),
     context
   );
 }
@@ -378,35 +429,122 @@ export async function restoreCampaignScene(gameManager, scene, library, combat) 
   if (world) await gm.token3DAdapter.syncMapProjections();
 }
 
-export async function reconcileCampaignScene(gm, scene, library, combat) {
-  validateScene(scene, { ruleset: library.ruleset, library });
+export async function reconcileCampaignScene(
+  gm,
+  scene,
+  library,
+  combat,
+  { preserveMovingActors = false, useSceneView = false } = {}
+) {
+  const context = { ruleset: library.ruleset, library };
   const camera = gm.threeSceneManager.snapshotView();
   const selectedId = gm.token3DAdapter.getSelectedToken()?.id || null;
-  const focusId = gm.campaignView?.focusTokenId || selectedId;
+  const focusId =
+    useSceneView && scene.version === 3
+      ? scene.view.focusTokenId
+      : gm.campaignView?.focusTokenId || selectedId;
   const previousMapId = gm.campaignMapId;
   const previousMap = gm.campaignWorld?.getMap(previousMapId);
-  const world =
-    scene.version === 3
-      ? CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library })
-      : null;
-  const mapId = world ? previousMapId || scene.view.mapId : null;
+  const previousWorld = gm.campaignWorld instanceof CampaignWorld ? gm.campaignWorld : null;
+  const previousPassages =
+    previousWorld && previousMapId ? previousWorld.getLogicalPassages(previousMapId) : null;
+  const previousView = previousWorld ? gm.campaignView : null;
+  const protectedActors = preserveMovingActors
+    ? new Set(gm.placedTokens.filter((token) => gm.token3DAdapter.isMovementInProgress(token)))
+    : new Set();
+  const focused = scene.creatures.find(({ id }) => id === focusId);
+  if (
+    scene.version === 3 &&
+    previousMapId &&
+    ((useSceneView && scene.view.mapId !== previousMapId) ||
+      (focused && focused.mapId !== previousMapId))
+  )
+    previousView?.setCamera(camera);
+  const focusedToken = gm.placedTokens.find(({ id }) => id === focusId);
+  const approved = gm.token3DAdapter._approvedMovements?.get(focusedToken);
+  const request = gm.token3DAdapter._approvedMovementRequests?.get(focusedToken);
+  const deferFollowing = !!(
+    preserveMovingActors &&
+    scene.version === 3 &&
+    focused &&
+    focusedToken &&
+    focused.mapId !== focusedToken.mapId &&
+    (protectedActors.has(focusedToken) || approved || request)
+  );
+  let movementCompletion = null;
+  if (deferFollowing) {
+    if (approved?.done) movementCompletion = approved.done;
+    else if (request?.ready)
+      movementCompletion = request.ready.then((ready) => {
+        if (!ready) return { completed: false };
+        if (!request.job?.done) throw new Error('The approved movement did not start');
+        return request.job.done;
+      });
+    else throw new SceneNotReadyError('Wait for the followed creature to finish moving');
+  }
+  let world = null;
+  if (scene.version === 3) {
+    if (previousWorld) {
+      world = previousWorld;
+      world.acceptCheckpoint(scene);
+    } else world = CampaignWorld.fromScene(scene, context);
+  } else validateScene(scene, context);
+  const followsAcrossMaps = !!(
+    world &&
+    !useSceneView &&
+    focused &&
+    previousMapId &&
+    focused.mapId !== previousMapId &&
+    !deferFollowing
+  );
+  const mapId = world
+    ? useSceneView
+      ? scene.view.mapId
+      : followsAcrossMaps
+        ? focused.mapId
+        : previousMapId || scene.view.mapId
+    : null;
   const map = world ? world.getMap(mapId) : scene;
   const assetsChanged = !previousMap || JSON.stringify(previousMap) !== JSON.stringify(map);
   const ids = new Set(scene.creatures.map(({ id }) => id));
+  if (followsAcrossMaps)
+    for (const token of gm.placedTokens) if (token.__threeMesh) token.__threeMesh.visible = false;
   for (const token of [...gm.placedTokens])
-    if (!ids.has(token.id)) gm.tokenManager.removeToken(token);
+    if (!ids.has(token.id) && !protectedActors.has(token)) gm.tokenManager.removeToken(token);
   gm.campaignWorld = world;
   gm.campaignMapId = mapId;
-  gm.campaignView = world
-    ? world.createView({
-        mapId,
-        focusTokenId: ids.has(focusId) ? focusId : null,
-      })
-    : null;
+  if (world && useSceneView) {
+    gm.campaignView = world.createView({ mapId, focusTokenId: focusId });
+  } else if (world && previousView) {
+    previousView.showMap(mapId);
+    if (ids.has(focusId) && !deferFollowing) previousView.focus(focusId);
+    gm.campaignView = previousView;
+  } else
+    gm.campaignView = world
+      ? world.createView({
+          mapId,
+          focusTokenId: ids.has(focusId) && !deferFollowing ? focusId : null,
+        })
+      : null;
   if (assetsChanged) await applyMapTerrain(gm, map);
+  else if (
+    world &&
+    JSON.stringify(previousPassages) !== JSON.stringify(world.getLogicalPassages(mapId))
+  )
+    gm.terrainRebuilder?.refreshLogicalPassageMarkers?.();
   const typeCounts = new Map(scene.tokenCounters.types);
   for (const creature of scene.creatures) {
     let token = gm.placedTokens.find(({ id }) => id === creature.id);
+    if (
+      token &&
+      preserveMovingActors &&
+      gm.token3DAdapter.retainApprovedMovementCheckpoint?.(
+        token,
+        sceneActorPlacement(scene, creature)
+      )
+    )
+      continue;
+    if (token && protectedActors.has(token)) continue;
     if (!token) {
       const model = gm.tokenManager.createCreatureByType(creature.type);
       gm.tokenManager.addTokenToCollection(
@@ -454,23 +592,72 @@ export async function reconcileCampaignScene(gm, scene, library, combat) {
     await gm.token3DAdapter.onTokenAdded(token, creature);
     await gm.token3DAdapter.restoreStablePlacement(token, creature);
   }
+  if (followsAcrossMaps)
+    for (const token of gm.placedTokens)
+      if (token.mapId === mapId && token.__threeMesh) token.__threeMesh.visible = true;
   gm.tokenManager._nextTokenId = scene.tokenCounters.nextId;
   gm.tokenManager._tokenTypeCounts = typeCounts;
   combat.restore(scene.combat, gm.placedTokens);
-  await gm.token3DAdapter.setSelectedToken(
-    gm.placedTokens.find(({ id }) => id === selectedId) || null
-  );
-  gm.stateCoordinator.setViewMode(camera.topDown ? 'topdown' : 'isometric', { remember: false });
-  gm.threeSceneManager.restoreView(camera);
-  gm.campaignView?.setCamera(camera);
+  if (!deferFollowing) {
+    const selected =
+      gm.placedTokens.find(
+        ({ id }) =>
+          id === (useSceneView && scene.version === 3 ? scene.view.focusTokenId : selectedId)
+      ) || null;
+    await gm.token3DAdapter.setSelectedToken(
+      followsAcrossMaps && selected?.mapId !== mapId ? null : selected
+    );
+  }
+  const restoredCamera =
+    useSceneView && scene.version === 3
+      ? scene.view.camera
+      : followsAcrossMaps
+        ? gm.campaignView.camera
+        : camera;
+  if (followsAcrossMaps) {
+    if (!gm.campaignView.hasCamera) restoredCamera.zoom = 1;
+    restoredCamera.target = { ...focused.pose.world };
+  }
+  gm.stateCoordinator.setViewMode(restoredCamera.topDown ? 'topdown' : 'isometric', {
+    remember: false,
+  });
+  gm.threeSceneManager.restoreView(restoredCamera);
+  gm.campaignView?.setCamera(restoredCamera);
   if (world) await gm.token3DAdapter.syncMapProjections();
+  if (deferFollowing) {
+    const view = gm.campaignView;
+    void movementCompletion
+      .then(async (result) => {
+        if (
+          !result?.completed ||
+          gm.campaignView !== view ||
+          gm.campaignView.focusTokenId !== null ||
+          gm.campaignMapId !== previousMapId ||
+          (gm.token3DAdapter.getSelectedToken()?.id || null) !== selectedId ||
+          !gm.placedTokens.includes(focusedToken) ||
+          gm.campaignRequests?.has('view')
+        )
+          return;
+        await changeCampaignView(gm, { focusTokenId: focusedToken.id });
+      })
+      .catch((error) =>
+        GameErrors.gameState(error, {
+          component: 'SceneWorld',
+          operation: 'followTransferredCreature',
+          tokenId: focusedToken.id,
+        })
+      );
+  }
 }
 
 export async function applyMapTerrain(gm, map) {
   const terrain = map.terrain;
   gm.spatial.tileWorldSize = map.grid.tileWorldSize;
   gm.spatial.elevationUnit = terrain.worldElevationUnit;
-  gm.resizeGrid(map.grid.cols, map.grid.rows);
+  if (gm.terrainRebuilder?.builder) {
+    gm.terrainRebuilder.builder.tileWorldSize = gm.spatial.tileWorldSize;
+    gm.terrainRebuilder.builder.elevationUnit = gm.spatial.elevationUnit;
+  }
   if (globalThis.window) {
     window.selectedBiome = terrain.biome;
     window.richShadingSettings = JSON.parse(JSON.stringify(terrain.richShading));
@@ -479,6 +666,8 @@ export async function applyMapTerrain(gm, map) {
   gm.terrainEngine.configureGeometryScale(
     (terrain.worldElevationUnit * 5) / map.grid.tileWorldSize
   );
+  // Loading geometry can rebuild immediately, before the destination scenery is restored.
+  gm.placeableMeshPool?.clearAll();
   gm.terrainEngine.load({
     heights: terrain.heights,
     biomeKey: terrain.biome,
@@ -488,13 +677,35 @@ export async function applyMapTerrain(gm, map) {
     richShadingEnabled: terrain.richShading.enabled === true,
     ...(terrain.cavern ? { cavern: terrain.cavern } : {}),
     ...(terrain.structureGenerationEnabled === false ? { structureGenerationEnabled: false } : {}),
+    ...(terrain.generationRecipe ? { generationRecipe: terrain.generationRecipe } : {}),
     ...(terrain.geometry ? { geometry: terrain.geometry } : {}),
   });
+  // Load the new geometry before resizing can clip and render the previous room.
+  if (map.grid.plannedInterior === true)
+    gm.resizeGrid(map.grid.cols, map.grid.rows, false, { plannedInterior: true });
+  else gm.resizeGrid(map.grid.cols, map.grid.rows);
   gm.notifyTerrainHeightsChanged();
   const pool = gm.ensureInstancing();
   if (!pool && terrain.placeables.length)
     throw new Error('The saved terrain placement renderer is unavailable');
-  if (pool) await pool.restorePlacements(terrain.placeables);
+  if (pool) {
+    await pool.restorePlacements(terrain.placeables);
+    if (
+      terrain.placeables.some(
+        ({ modelKey }) =>
+          isHearthfoldCaveWallTile(modelKey) ||
+          HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) ||
+          HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(modelKey) ||
+          (gm.publicPlayerPresentation &&
+            [
+              HEARTHFOLD_TOWNHOUSE_KIT.stairs,
+              HEARTHFOLD_SMITHY_KIT.base,
+              HEARTHFOLD_CHAPEL_KIT.floor,
+            ].includes(modelKey))
+      )
+    )
+      gm.terrainRebuilder?.request();
+  }
 }
 
 async function restoreMapVisuals(gm, checkpoint, mapId) {
@@ -518,7 +729,7 @@ async function restoreMapVisuals(gm, checkpoint, mapId) {
   for (const token of gm.placedTokens) if (token.mapId === mapId) token.__threeMesh.visible = true;
 }
 
-function notifyCampaignViewState(gm) {
+export function notifyCampaignViewState(gm) {
   // Publish readiness here because view changes pause the normal animation ticks.
   gm.characterServices.combat.syncMovementStatus();
   gm.campaignRequests?.flush();
@@ -532,7 +743,7 @@ function viewFollowsCreature(gm, token, selected) {
   return gm.campaignView.focusTokenId === token.id || selected === token;
 }
 
-function settleOtherCampaignMovement(gm, token) {
+export function settleOtherCampaignMovement(gm, token) {
   const moving = () =>
     gm.placedTokens.some(
       (actor) => actor !== token && gm.token3DAdapter.isMovementInProgress(actor)
@@ -768,7 +979,65 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   }
 }
 
-export async function changeCampaignView(gm, { mapId = null, focusTokenId = null } = {}) {
+async function updateStandaloneView(gm, update) {
+  return queueCampaignOperation(gm, 'view', async () => {
+    const selected = gm.token3DAdapter.getSelectedToken();
+    const camera = gm.threeSceneManager.snapshotView();
+    gm.campaignViewBusy = true;
+    try {
+      notifyCampaignViewState(gm);
+      await gm.sceneAutosave?.flush({ waitForScene: false });
+      await update();
+      gm.sceneAutosave?.changed('map view');
+      await gm.sceneAutosave?.flush({ waitForScene: false });
+    } catch (error) {
+      try {
+        gm.threeSceneManager.restoreView(camera);
+        await gm.token3DAdapter.setSelectedToken(selected);
+      } catch (restoreError) {
+        gm.campaignMapFailure = new AggregateError(
+          [error, restoreError],
+          'The map view could not be restored. Reload the campaign.'
+        );
+        throw gm.campaignMapFailure;
+      }
+      throw error;
+    } finally {
+      gm.campaignViewBusy = false;
+      notifyCampaignViewState(gm);
+    }
+  });
+}
+
+export async function clearCampaignFocus(gm) {
+  if (isPlayerCampaignView(gm)) throw new Error('Only the DM can switch to free map navigation');
+  if (gm.campaignWorld) return changeCampaignView(gm, { focusTokenId: null });
+  return updateStandaloneView(gm, () => gm.token3DAdapter.setSelectedToken(null));
+}
+
+export async function centerSelectedCampaignCreature(gm) {
+  if (isPlayerCampaignView(gm)) throw new Error('Only the DM can use this map-view control');
+  const selected = gm.token3DAdapter.getSelectedToken();
+  if (!selected || !gm.placedTokens.includes(selected))
+    throw new Error('Select a placed creature before centering the camera');
+  if (gm.campaignWorld) return changeCampaignView(gm, { focusTokenId: selected.id });
+  return updateStandaloneView(gm, () => {
+    if (gm.token3DAdapter.getSelectedToken() !== selected)
+      throw new Error('The selected creature changed before the camera could center');
+    const world = gm.token3DAdapter._resolveTokenWorldPosition?.(selected) || selected.world;
+    if (!world || ![world.x, world.y, world.z].every(Number.isFinite))
+      throw new Error('Camera centering requires a valid creature position');
+    gm.threeSceneManager.restoreView({
+      ...gm.threeSceneManager.snapshotView(),
+      target: { ...world },
+    });
+  });
+}
+
+export async function changeCampaignView(
+  gm,
+  { mapId = null, focusTokenId = null, targetWorld = null } = {}
+) {
   if (!gm.campaignWorld || !gm.campaignView)
     throw new Error('This campaign does not have connected maps');
   const focused =
@@ -777,7 +1046,18 @@ export async function changeCampaignView(gm, { mapId = null, focusTokenId = null
   if (mapId !== null && focused && mapId !== focused.mapId)
     throw new Error('The focused creature belongs to another map');
   const targetId = focused?.mapId || mapId || gm.campaignMapId;
-  gm.campaignWorld.getMap(targetId);
+  const targetMap = gm.campaignWorld.getMap(targetId);
+  if (
+    targetWorld !== null &&
+    (focused ||
+      !targetWorld ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(targetWorld[axis])) ||
+      targetWorld.x < 0 ||
+      targetWorld.z < 0 ||
+      targetWorld.x >= targetMap.grid.cols * targetMap.grid.tileWorldSize ||
+      targetWorld.z >= targetMap.grid.rows * targetMap.grid.tileWorldSize)
+  )
+    throw new Error('Choose a valid map position for the view');
   if (
     focused &&
     targetId === gm.campaignMapId &&
@@ -794,10 +1074,15 @@ export async function changeCampaignView(gm, { mapId = null, focusTokenId = null
     gm.threeSceneManager.restoreView(camera);
     return;
   }
-  return queueCampaignOperation(gm, 'view', () => applyCampaignView(gm, { mapId, focusTokenId }));
+  return queueCampaignOperation(gm, 'view', () =>
+    applyCampaignView(gm, { mapId, focusTokenId, targetWorld })
+  );
 }
 
-async function applyCampaignView(gm, { mapId = null, focusTokenId = null } = {}) {
+async function applyCampaignView(
+  gm,
+  { mapId = null, focusTokenId = null, targetWorld = null } = {}
+) {
   if (!gm.campaignWorld || !gm.campaignView)
     throw new Error('This campaign does not have connected maps');
   if (gm.campaignMapFailure) throw gm.campaignMapFailure;
@@ -844,11 +1129,18 @@ async function applyCampaignView(gm, { mapId = null, focusTokenId = null } = {})
     }
     const camera = gm.campaignView.camera;
     if (!gm.campaignView.hasCamera) camera.zoom = 1;
-    if (focused) camera.target = { ...focused.world };
+    if (targetWorld) {
+      camera.target = { ...targetWorld };
+      gm.campaignView.setCamera(camera);
+    } else if (focused) camera.target = { ...focused.world };
     else if (!gm.campaignView.hasCamera)
       camera.target = {
         x: (gm.cols * gm.spatial.tileWorldSize) / 2,
-        y: 0,
+        y:
+          gm.campaignWorld.getMap(targetId).grid.plannedInterior === true
+            ? gm.terrainEngine.getHeightAt(Math.floor(gm.cols / 2), Math.floor(gm.rows / 2)) *
+              gm.spatial.elevationUnit
+            : 0,
         z: (gm.rows * gm.spatial.tileWorldSize) / 2,
       };
     gm.stateCoordinator.setViewMode(camera.topDown ? 'topdown' : 'isometric', {

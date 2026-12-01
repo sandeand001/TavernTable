@@ -49,6 +49,17 @@ function prepareAssignedCharacterChange({ state, library: previousLibrary, chara
     const id = campaignRecordCharacterId(row.key);
     const before = previousLibrary.get(id);
     const after = library.get(id);
+    for (const field of [
+      'characterKind',
+      'tokenAppearance',
+      'disposition',
+      'npcStatBlock',
+      'duplicateGroup',
+    ])
+      if (!isDeepStrictEqual(before[field], after[field]))
+        throw reject(
+          'Character type, token appearance, NPC statblocks and copy numbering require DM control'
+        );
     for (const field of ['conditions', 'fallTraits', 'concentration'])
       if (
         !isDeepStrictEqual(

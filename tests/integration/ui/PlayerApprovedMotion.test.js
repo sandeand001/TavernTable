@@ -1,3 +1,4 @@
+import { Quaternion, Vector3 } from 'three';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -22,6 +23,123 @@ beforeAll(() => {
   restoreFiles = installHumanoidAssetFiles();
 });
 afterAll(() => restoreFiles());
+
+test('a resized approved sprite faces its actual segment before adopting the endpoint turn', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    f.token.publicSizeMultiplier = 2;
+    f.adapter._syncTokenSize(f.token);
+    const hips = f.adapter._rootBones.get(f.token)[0].bone;
+    const localForward = new Vector3(0, 0, 1)
+      .transformDirection(f.mesh.matrixWorld)
+      .applyQuaternion(hips.getWorldQuaternion(new Quaternion()).invert());
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const route = [
+      {
+        ...from,
+        gridX: 7,
+        facingAngle: -Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 7.5, y: 0, z: 4.5 } },
+      },
+      {
+        ...from,
+        gridX: 7,
+        gridY: 6,
+        facingAngle: -Math.PI / 2,
+        pose: { kind: 'ground', world: { x: 7.5, y: 0, z: 6.5 } },
+      },
+    ];
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000704',
+      from,
+      route,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    let minimumAlignment = 1;
+    for (let frame = 0; frame < 1200 && f.adapter.isMovementInProgress(f.token); frame++) {
+      const previous = { ...f.token.world };
+      const index = f.adapter._approvedMovements.get(f.token)?.index;
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+      const direction = new Vector3(f.token.world.x - previous.x, 0, f.token.world.z - previous.z);
+      if (direction.length() > 1e-6 && f.adapter._approvedMovements.get(f.token)?.index === index) {
+        const rendered = localForward
+          .clone()
+          .applyQuaternion(hips.getWorldQuaternion(new Quaternion()));
+        rendered.y = 0;
+        minimumAlignment = Math.min(
+          minimumAlignment,
+          rendered.normalize().dot(direction.normalize())
+        );
+      }
+    }
+    await finished;
+    expect(minimumAlignment).toBeGreaterThan(0.9);
+    expect(f.token.world).toEqual(route[1].pose.world);
+    expect(f.token.facingAngle).toBeCloseTo(route[1].facingAngle);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('approved walking keeps size-aware cadence across waypoints and live size updates without resetting the clip', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    f.token.publicSizeMultiplier = 2;
+    f.adapter._syncTokenSize(f.token);
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const route = [1, 2].map((distance) => ({
+      ...from,
+      gridX: from.gridX + distance,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + distance } },
+    }));
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000703',
+      from,
+      route,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    const action = f.data.actions.walk;
+    expect(action.getEffectiveTimeScale()).toBe(0.5);
+    f.adapter.advanceApprovedMovement(0.1);
+    stepHumanoid(f, 0.1);
+    const time = action.time;
+    f.token.publicSizeMultiplier = 0.5;
+    f.adapter._syncTokenSize(f.token);
+    expect(action.time).toBe(time);
+    expect(action.getEffectiveTimeScale()).toBe(2);
+    for (let frame = 0; frame < 300 && f.token.world.x < route[0].pose.world.x; frame++) {
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+    }
+    expect(action.getEffectiveTimeScale()).toBe(2);
+    f.token.publicSizeMultiplier = 1;
+    f.adapter._syncTokenSize(f.token);
+    expect(action.getEffectiveTimeScale()).toBe(1);
+    for (let frame = 0; frame < 600 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+    }
+    await finished;
+    expect(f.token.world).toEqual(route[1].pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
 
 test('approved visible cosmetics animate a projected floor creature without granting off-map manual control', async () => {
   const f = await createHumanoidFixture({ height: 0 });
@@ -153,6 +271,325 @@ test('a server-approved ground segment animates the actual sprite without reserv
   expect(f.token.gridX).toBe(target.gridX);
   expect(combat.status(f.token).movement).toEqual(before);
   f.adapter.disposeMovementRange();
+});
+
+test('a continued approved route appends while the previous checkpoint is still animating', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: { kind: 'ground', world: { ...first.pose.world, x: first.pose.world.x + 1 } },
+    };
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000102',
+      from,
+      route: [first],
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    f.adapter.advanceApprovedMovement(0.1);
+    const continued = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000103',
+      from: first,
+      route: [second],
+    });
+    for (let frame = 0; frame < 240 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await Promise.all([finished, continued]);
+    expect(f.token.world).toEqual(second.pose.world);
+    expect(f.token.gridX).toBe(second.gridX);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('an exact approved route duplicate is idempotent before and after presentation', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const target = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const motion = {
+      commandId: '00000000-0000-4000-8000-000000000109',
+      from,
+      route: [target],
+    };
+    const original = f.adapter.playApprovedMovement(f.token, motion);
+    const duplicate = f.adapter.playApprovedMovement(f.token, motion);
+    await expect(duplicate).resolves.toMatchObject({
+      completed: false,
+      reason: 'duplicate-presentation',
+    });
+    for (let frame = 0; frame < 300 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await original;
+    await expect(f.adapter.playApprovedMovement(f.token, motion)).resolves.toMatchObject({
+      completed: false,
+      reason: 'duplicate-presentation',
+    });
+    expect(f.token.world).toEqual(target.pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('consecutive approved routes queue before the first native model is ready', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: { kind: 'ground', world: { ...first.pose.world, x: first.pose.world.x + 1 } },
+    };
+    const firstDone = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000107',
+      from,
+      route: [first],
+    });
+    const secondDone = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000108',
+      from: first,
+      route: [second],
+    });
+    for (let tick = 0; tick < 8; tick++) await Promise.resolve();
+    expect(f.adapter._approvedMovements.get(f.token).route.map(({ gridX }) => gridX)).toEqual([
+      first.gridX,
+      second.gridX,
+    ]);
+    for (let frame = 0; frame < 300 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await Promise.all([firstDone, secondDone]);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('streamed tile checkpoints wait in idle instead of running in place', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: { kind: 'ground', world: { ...first.pose.world, x: first.pose.world.x + 1 } },
+    };
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000105',
+      from,
+      route: [first],
+      continuing: true,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    for (let frame = 0; frame < 600 && f.token.world.x < first.pose.world.x - 1e-6; frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    expect(f.adapter.isMovementInProgress(f.token)).toBe(true);
+    expect(f.adapter._tokenAnimationData.get(f.token).current).toBe('idle');
+    const continued = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000106',
+      from: first,
+      route: [second],
+    });
+    for (let frame = 0; frame < 600 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await Promise.all([finished, continued]);
+    expect(f.token.world).toEqual(second.pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('a late live walking waypoint does not stop the visible creature at the tile boundary', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const step = (origin) => ({
+      ...origin,
+      gridX: origin.gridX + 1,
+      pose: { ...origin.pose, world: { ...origin.pose.world, x: origin.pose.world.x + 1 } },
+    });
+    const first = step(from);
+    const last = step(first);
+    const rawStepTime = 1 / f.data.profile.walkSpeed;
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      from,
+      route: [first],
+      kind: 'walk',
+      completed: false,
+      continuing: true,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    f.adapter.advanceApprovedMovement(rawStepTime / 3);
+    expect(f.token.world.x).toBeGreaterThan(from.pose.world.x);
+    f.adapter.advanceApprovedMovement((rawStepTime * 2) / 3 + 0.16);
+    expect(f.token.world.x).toBeLessThan(first.pose.world.x);
+    expect(f.data.current).toBe('walk');
+    const continued = f.adapter.playApprovedMovement(f.token, {
+      from: first,
+      route: [last],
+    });
+    f.adapter.advanceApprovedMovement(rawStepTime * 2);
+    await Promise.all([finished, continued]);
+    expect(f.token.world).toEqual(last.pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('a continued live route survives a one-second transport gap', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const first = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const second = {
+      ...first,
+      gridX: first.gridX + 1,
+      pose: { kind: 'ground', world: { ...first.pose.world, x: first.pose.world.x + 1 } },
+    };
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000110',
+      from,
+      route: [first],
+      continuing: true,
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    for (let frame = 0; frame < 600 && f.token.world.x < first.pose.world.x - 1e-6; frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    f.adapter.advanceApprovedMovement(1);
+    expect(f.adapter.isMovementInProgress(f.token)).toBe(true);
+    const continued = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000111',
+      from: first,
+      route: [second],
+    });
+    for (let frame = 0; frame < 600 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await Promise.all([finished, continued]);
+    expect(f.token.world).toEqual(second.pose.world);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
+test('a later authoritative facing reconciles onto an in-flight movement endpoint', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const target = {
+      ...from,
+      gridX: from.gridX + 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { ...from.pose.world, x: from.pose.world.x + 1 } },
+    };
+    const finished = f.adapter.playApprovedMovement(f.token, {
+      commandId: '00000000-0000-4000-8000-000000000104',
+      from,
+      route: [target],
+    });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    expect(
+      f.adapter.reconcileApprovedMovement(f.token, { ...target, facingAngle: Math.PI / 2 })
+    ).toBe(true);
+    for (let frame = 0; frame < 240 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 60);
+      stepHumanoid(f, 1 / 60);
+    }
+    await finished;
+    expect(f.token.facingAngle).toBeCloseTo(Math.PI / 2);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
 });
 
 test.each([

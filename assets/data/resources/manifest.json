@@ -3,14 +3,14 @@
   "packs": [
     {
       "id": "srd-2014",
-      "version": "5.1-seed.1",
+      "version": "5.1-seed.3",
       "name": "SRD 5.1",
       "ruleset": "2014",
       "core": true,
-      "file": "assets/data/resources/srd-2014-5.1-seed.1.json",
-      "bytes": 2619691,
-      "hash": "ed1cf37a7f178eb59512139fc2540c6cbf7934f82675a27c5f9f3afb658aa22f",
-      "count": 2025,
+      "file": "assets/data/resources/srd-2014-5.1-seed.3.json",
+      "bytes": 4062635,
+      "hash": "ac943fc07359c51becaa7d74843083a7f98f1a10187d3fcd546f6f2dafa3f4ca",
+      "count": 1941,
       "licenses": [
         "cc-by-40"
       ],
@@ -19,14 +19,14 @@
     },
     {
       "id": "srd-2024",
-      "version": "5.2.1-seed.1",
+      "version": "5.2.1-seed.3",
       "name": "SRD 5.2.1",
       "ruleset": "2024",
       "core": true,
-      "file": "assets/data/resources/srd-2024-5.2.1-seed.1.json",
-      "bytes": 2992433,
-      "hash": "8486bd36b6105149a0d47b10e353ca45177cbc1341b29c77f53f0b87862231b4",
-      "count": 2296,
+      "file": "assets/data/resources/srd-2024-5.2.1-seed.3.json",
+      "bytes": 4268122,
+      "hash": "9c0d7f1deaeaddbfe474ed6fc76e422208948345adc763c5b7833fcaacb22192",
+      "count": 2198,
       "licenses": [
         "cc-by-40"
       ],
@@ -35,13 +35,13 @@
     },
     {
       "id": "tdcs",
-      "version": "seed.1",
+      "version": "seed.3",
       "name": "Tal'dorei Campaign Setting",
       "ruleset": "2014",
       "core": false,
-      "file": "assets/data/resources/tdcs-seed.1.json",
-      "bytes": 81581,
-      "hash": "6cb5c8f12dd700077d3d84366b80d2f6c4ad4f386e4c99b8679fc982797e1f35",
+      "file": "assets/data/resources/tdcs-seed.3.json",
+      "bytes": 103720,
+      "hash": "09bc50662dee68c9cc8a67d5341e7a452c814fc6f914271195318ed2e28ff354",
       "count": 38,
       "licenses": [
         "ogl-10a"
@@ -51,6 +51,222 @@
     },
     {
       "id": "ccdx",
+      "version": "seed.3",
+      "name": "Creature Codex",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/ccdx-seed.3.json",
+      "bytes": 3116671,
+      "hash": "6958bdbe0cb2bdd1545538b9336f7d5edbf8e976933c247bd1bf3af2b2049cd5",
+      "count": 356,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Dan Dillon, Richard Green, James Haeck, Chris Harris, Jeremy Hochhalter, James Introcaso, Chris Lockey, Shawn Merwin, and Jon Sawatsky",
+      "sourceURL": "https://koboldpress.com/kpstore/product/creature-codex-for-5th-edition-dnd/"
+    },
+    {
+      "id": "deepm",
+      "version": "seed.3",
+      "name": "Deep Magic for 5th Edition",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/deepm-seed.3.json",
+      "bytes": 678273,
+      "hash": "57ea5efc30dd1581e6bef7832bfae4f1c466c1fdf99db3edd137938f90bfd237",
+      "count": 515,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Dan Dillon, Chris Harris, and Jeff Lee",
+      "sourceURL": "https://koboldpress.com/kpstore/product/deep-magic-for-5th-edition-hardcover/"
+    },
+    {
+      "id": "deepmx",
+      "version": "seed.3",
+      "name": "Deep Magic Extended",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/deepmx-seed.3.json",
+      "bytes": 83840,
+      "hash": "1d9af6707d099686995063d1dc6fed5a5cd68ba02a75ddc766c89a2d450ac921",
+      "count": 64,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Not sure.",
+      "sourceURL": "https://koboldpress.com/deepmagic"
+    },
+    {
+      "id": "kp",
+      "version": "seed.3",
+      "name": "Kobold Press Compilation",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/kp-seed.3.json",
+      "bytes": 53535,
+      "hash": "3a3a1cbf3c6150b6a1d73d72f87ece0e7cdbbcd73718d745173f208103de666b",
+      "count": 31,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Various",
+      "sourceURL": "https://koboldpress.com/"
+    },
+    {
+      "id": "tob",
+      "version": "seed.3",
+      "name": "Tome of Beasts",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob-seed.3.json",
+      "bytes": 3604187,
+      "hash": "dd0f9964dcad002f2c2b9803812ab9900af3273772781f6528ccf65dc54e103b",
+      "count": 391,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Chris Harris, Dan Dillon, Rodrigo Garcia Carmona, and Wolfgang Baur",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts/"
+    },
+    {
+      "id": "tob-2023",
+      "version": "seed.3",
+      "name": "Tome of Beasts 1 (2023 Edition)",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob-2023-seed.3.json",
+      "bytes": 3873892,
+      "hash": "abab8d56484442e162408d0262ae9403739c18dbb3c7b203aed5fada18bce8d4",
+      "count": 408,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Dan Dillon, Chris Harris, Rodrigo Garcia Carmona, Wolfgang Baur",
+      "sourceURL": "https://koboldpress.com/kpstore/product/tome-of-beasts-1-2023-edition-hardcover/"
+    },
+    {
+      "id": "tob2",
+      "version": "seed.3",
+      "name": "Tome of Beasts 2",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob2-seed.3.json",
+      "bytes": 3390639,
+      "hash": "d7af74123312062960a3939e95e8b78a11278ab922705e3b88b561ab2f1925b9",
+      "count": 383,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Celeste Conowitch, Darrin Drader, James Introcaso, Philip Larwood, Jeff Lee, Kelly Pawlik, Brian Suskind, Mike Welham",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts-2/"
+    },
+    {
+      "id": "tob3",
+      "version": "seed.3",
+      "name": "Tome of Beasts 3",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob3-seed.3.json",
+      "bytes": 2054673,
+      "hash": "79484dea03b625b040fa826b8b27baa53b3267f747c92aba8c8a140fde4fc521",
+      "count": 397,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Celeste Conowitch, Darrin Drader, James Introcaso, Philip Larwood, Jeff Lee, Kelly Pawlik, Brian Suskind, Mike Welham",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts-3/"
+    },
+    {
+      "id": "toh",
+      "version": "seed.3",
+      "name": "Tome of Heroes",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/toh-seed.3.json",
+      "bytes": 1076973,
+      "hash": "9025b5896315b80385918368eb87da37590970090f1e61b8c864ec66973ea1bb",
+      "count": 654,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Kelly Pawlik, Ben Mcfarland, and Briand Suskind",
+      "sourceURL": "https://koboldpress.com/kpstore/product/tome-of-heroes-for-5th-edition/"
+    },
+    {
+      "id": "vom",
+      "version": "seed.3",
+      "name": "Vault of Magic",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/vom-seed.3.json",
+      "bytes": 1454497,
+      "hash": "7bc933f673999130bf701ab2cb1bc2837e88492563c26231922a5df4643fb1ca",
+      "count": 1063,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Phillip Larwood, Jeff Lee, and Christopher Lockey",
+      "sourceURL": "https://koboldpress.com/kpstore/product/vault-of-magic-for-5th-edition/"
+    },
+    {
+      "id": "wz",
+      "version": "seed.3",
+      "name": "Warlock Zine",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/wz-seed.3.json",
+      "bytes": 73118,
+      "hash": "46a3ab26b31b97d1cfffea0b5a43c392d5f71ab3b21b5ea7247d9a7d4f094f7e",
+      "count": 43,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Woflgang Baur, others.",
+      "sourceURL": "https://koboldpress.com/kpstore/product-category/all-products/warlock-5th-edition-dnd/"
+    },
+    {
+      "id": "open5e",
+      "version": "seed.3",
+      "name": "Open5e Originals",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/open5e-seed.3.json",
+      "bytes": 186607,
+      "hash": "9292a5a78b65409ed3988a5d8d71009d4c63945e70c87b3a4c857af1eca4c0b4",
+      "count": 106,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Ean Moody, Various",
+      "sourceURL": "https://open5e.com/"
+    },
+    {
+      "id": "spells-that-dont-suck",
+      "version": "seed.3",
+      "name": "Spells That Don't Suck",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/spells-that-dont-suck-seed.3.json",
+      "bytes": 309679,
+      "hash": "f7220b38113b419946f0bef7157cc3c268d24139fd474378c56591c18ed2bddd",
+      "count": 180,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Ben Somers / somanyrobots, Omega Ankh",
+      "sourceURL": "https://www.somanyrobots.com/s/Spells-That-Dont-Suck-compressed.pdf"
+    }
+  ],
+  "excludedPacks": [
+    {
+      "id": "open5e-2024",
+      "reason": "The provider fixtures still declare the 2014 Open5e document; they are not validated 2024 content."
+    }
+  ],
+  "historicalPacks": [
+    {
+      "id": "ccdx",
       "version": "seed.1",
       "name": "Creature Codex",
       "ruleset": "2014",
@@ -58,6 +274,22 @@
       "file": "assets/data/resources/ccdx-seed.1.json",
       "bytes": 1075192,
       "hash": "a8b56116770336b85a20aa090b97aecb63324cb39bed5cd74b7771b374b8f867",
+      "count": 356,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Dan Dillon, Richard Green, James Haeck, Chris Harris, Jeremy Hochhalter, James Introcaso, Chris Lockey, Shawn Merwin, and Jon Sawatsky",
+      "sourceURL": "https://koboldpress.com/kpstore/product/creature-codex-for-5th-edition-dnd/"
+    },
+    {
+      "id": "ccdx",
+      "version": "seed.2",
+      "name": "Creature Codex",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/ccdx-seed.2.json",
+      "bytes": 3116671,
+      "hash": "2dd24350b88f44592ccd6382c56fef5902b0bb7cb57793bc83c7ee83a08b2503",
       "count": 356,
       "licenses": [
         "ogl-10a"
@@ -82,6 +314,22 @@
       "sourceURL": "https://koboldpress.com/kpstore/product/deep-magic-for-5th-edition-hardcover/"
     },
     {
+      "id": "deepm",
+      "version": "seed.2",
+      "name": "Deep Magic for 5th Edition",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/deepm-seed.2.json",
+      "bytes": 678273,
+      "hash": "5424503d27037abdd9e752c77a5893602ebe7f99c825deee314aef9b43b7814a",
+      "count": 515,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Dan Dillon, Chris Harris, and Jeff Lee",
+      "sourceURL": "https://koboldpress.com/kpstore/product/deep-magic-for-5th-edition-hardcover/"
+    },
+    {
       "id": "deepmx",
       "version": "seed.1",
       "name": "Deep Magic Extended",
@@ -90,6 +338,22 @@
       "file": "assets/data/resources/deepmx-seed.1.json",
       "bytes": 83840,
       "hash": "a61faa8752b0a7a310f1e285cbd286803be63aa9ffd0dc136f1d25d63e8ebb09",
+      "count": 64,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Not sure.",
+      "sourceURL": "https://koboldpress.com/deepmagic"
+    },
+    {
+      "id": "deepmx",
+      "version": "seed.2",
+      "name": "Deep Magic Extended",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/deepmx-seed.2.json",
+      "bytes": 83840,
+      "hash": "e010eb2dd0dcaca2c0b2393368ccd703b020c4a6a889cd980bad907a93c91603",
       "count": 64,
       "licenses": [
         "ogl-10a"
@@ -114,20 +378,180 @@
       "sourceURL": "https://koboldpress.com/"
     },
     {
-      "id": "tob",
-      "version": "seed.1",
-      "name": "Tome of Beasts",
+      "id": "kp",
+      "version": "seed.2",
+      "name": "Kobold Press Compilation",
       "ruleset": "2014",
       "core": false,
-      "file": "assets/data/resources/tob-seed.1.json",
-      "bytes": 1258683,
-      "hash": "cfea2f4c1b92329c554bc1ca65c45d24cb25276d7f25a3a093160dd53f0ab45c",
-      "count": 391,
+      "file": "assets/data/resources/kp-seed.2.json",
+      "bytes": 53535,
+      "hash": "0f2a281ba4ace4cbbca82b10ab060aac942c66970b6c296062593ebff98d51e9",
+      "count": 31,
       "licenses": [
         "ogl-10a"
       ],
-      "author": "Chris Harris, Dan Dillon, Rodrigo Garcia Carmona, and Wolfgang Baur",
-      "sourceURL": "https://koboldpress.com/tome-of-beasts/"
+      "author": "Various",
+      "sourceURL": "https://koboldpress.com/"
+    },
+    {
+      "id": "open5e",
+      "version": "seed.1",
+      "name": "Open5e Originals",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/open5e-seed.1.json",
+      "bytes": 178739,
+      "hash": "86b02c3eea3ea24270d32479450df1eaa97c57f3207901d064a57f7018b8753a",
+      "count": 106,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Ean Moody, Various",
+      "sourceURL": "https://open5e.com/"
+    },
+    {
+      "id": "open5e",
+      "version": "seed.2",
+      "name": "Open5e Originals",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/open5e-seed.2.json",
+      "bytes": 178739,
+      "hash": "7085ffe856ab8af3d4079d22ab7c7c7a0fa584d3d9bc1b9527995f75dc7b0a27",
+      "count": 106,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Ean Moody, Various",
+      "sourceURL": "https://open5e.com/"
+    },
+    {
+      "id": "spells-that-dont-suck",
+      "version": "seed.1",
+      "name": "Spells That Don't Suck",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/spells-that-dont-suck-seed.1.json",
+      "bytes": 309679,
+      "hash": "e82db4ea5d3939abfa895dd8daff983afdd46231c650dd4fca003519e1ae6ac3",
+      "count": 180,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Ben Somers / somanyrobots, Omega Ankh",
+      "sourceURL": "https://www.somanyrobots.com/s/Spells-That-Dont-Suck-compressed.pdf"
+    },
+    {
+      "id": "spells-that-dont-suck",
+      "version": "seed.2",
+      "name": "Spells That Don't Suck",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/spells-that-dont-suck-seed.2.json",
+      "bytes": 309679,
+      "hash": "3e8d4a1446d546475bdec98c89165e131ccad95b425e18539bdca13f72a5899f",
+      "count": 180,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Ben Somers / somanyrobots, Omega Ankh",
+      "sourceURL": "https://www.somanyrobots.com/s/Spells-That-Dont-Suck-compressed.pdf"
+    },
+    {
+      "id": "srd-2014",
+      "version": "5.1-seed.1",
+      "name": "SRD 5.1",
+      "ruleset": "2014",
+      "core": true,
+      "file": "assets/data/resources/srd-2014-5.1-seed.1.json",
+      "bytes": 2619691,
+      "hash": "ed1cf37a7f178eb59512139fc2540c6cbf7934f82675a27c5f9f3afb658aa22f",
+      "count": 2025,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Mike Mearls, Jeremy Crawford, Chris Perkins, Rodney Thompson, Peter Lee, James Wyatt, Robert J. Schwalb, Bruce R. Cordell, Chris Sims, and Steve Townshend, based on original material by E. Gary Gygax and Dave Arneson.",
+      "sourceURL": "https://dnd.wizards.com/resources/systems-reference-document"
+    },
+    {
+      "id": "srd-2014",
+      "version": "5.1-seed.2",
+      "name": "SRD 5.1",
+      "ruleset": "2014",
+      "core": true,
+      "file": "assets/data/resources/srd-2014-5.1-seed.2.json",
+      "bytes": 4161763,
+      "hash": "e378b1c1edb73fb157e89f80c522dcc9269920e65ce6a39c91b958ccf8fe5ec6",
+      "count": 2025,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Mike Mearls, Jeremy Crawford, Chris Perkins, Rodney Thompson, Peter Lee, James Wyatt, Robert J. Schwalb, Bruce R. Cordell, Chris Sims, and Steve Townshend, based on original material by E. Gary Gygax and Dave Arneson.",
+      "sourceURL": "https://dnd.wizards.com/resources/systems-reference-document"
+    },
+    {
+      "id": "srd-2024",
+      "version": "5.2.1-seed.1",
+      "name": "SRD 5.2.1",
+      "ruleset": "2024",
+      "core": true,
+      "file": "assets/data/resources/srd-2024-5.2.1-seed.1.json",
+      "bytes": 2992433,
+      "hash": "8486bd36b6105149a0d47b10e353ca45177cbc1341b29c77f53f0b87862231b4",
+      "count": 2296,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Wizards of the Coast",
+      "sourceURL": "https://dnd.wizards.com/resources/systems-reference-document"
+    },
+    {
+      "id": "srd-2024",
+      "version": "5.2.1-seed.2",
+      "name": "SRD 5.2.1",
+      "ruleset": "2024",
+      "core": true,
+      "file": "assets/data/resources/srd-2024-5.2.1-seed.2.json",
+      "bytes": 4388021,
+      "hash": "8735f05e3fd87fc9284106a7383f40c710684535e2fba76d09065d89cc3b190a",
+      "count": 2296,
+      "licenses": [
+        "cc-by-40"
+      ],
+      "author": "Wizards of the Coast",
+      "sourceURL": "https://dnd.wizards.com/resources/systems-reference-document"
+    },
+    {
+      "id": "tdcs",
+      "version": "seed.1",
+      "name": "Tal'dorei Campaign Setting",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tdcs-seed.1.json",
+      "bytes": 81581,
+      "hash": "6cb5c8f12dd700077d3d84366b80d2f6c4ad4f386e4c99b8679fc982797e1f35",
+      "count": 38,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Matthew Mercer, James Haeck",
+      "sourceURL": "https://en.wikipedia.org/wiki/Critical_Role%3A_Tal'Dorei_Campaign_Setting"
+    },
+    {
+      "id": "tdcs",
+      "version": "seed.2",
+      "name": "Tal'dorei Campaign Setting",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tdcs-seed.2.json",
+      "bytes": 101712,
+      "hash": "796d3cebfa8bbffa5d03c961d677f348f5c8a7a448214112227a006d5c0be198",
+      "count": 38,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Matthew Mercer, James Haeck",
+      "sourceURL": "https://en.wikipedia.org/wiki/Critical_Role%3A_Tal'Dorei_Campaign_Setting"
     },
     {
       "id": "tob-2023",
@@ -146,6 +570,54 @@
       "sourceURL": "https://koboldpress.com/kpstore/product/tome-of-beasts-1-2023-edition-hardcover/"
     },
     {
+      "id": "tob-2023",
+      "version": "seed.2",
+      "name": "Tome of Beasts 1 (2023 Edition)",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob-2023-seed.2.json",
+      "bytes": 3873892,
+      "hash": "2cdcfaba48b196a773d85a070362d73074c0fdb7960f339a86bd81791726d028",
+      "count": 408,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Dan Dillon, Chris Harris, Rodrigo Garcia Carmona, Wolfgang Baur",
+      "sourceURL": "https://koboldpress.com/kpstore/product/tome-of-beasts-1-2023-edition-hardcover/"
+    },
+    {
+      "id": "tob",
+      "version": "seed.1",
+      "name": "Tome of Beasts",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob-seed.1.json",
+      "bytes": 1258683,
+      "hash": "cfea2f4c1b92329c554bc1ca65c45d24cb25276d7f25a3a093160dd53f0ab45c",
+      "count": 391,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Chris Harris, Dan Dillon, Rodrigo Garcia Carmona, and Wolfgang Baur",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts/"
+    },
+    {
+      "id": "tob",
+      "version": "seed.2",
+      "name": "Tome of Beasts",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob-seed.2.json",
+      "bytes": 3604187,
+      "hash": "9930446c528399cd5c20b6435a9bdf70933ba5be7d6d4ad930dbf66c5a52dda6",
+      "count": 391,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Chris Harris, Dan Dillon, Rodrigo Garcia Carmona, and Wolfgang Baur",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts/"
+    },
+    {
       "id": "tob2",
       "version": "seed.1",
       "name": "Tome of Beasts 2",
@@ -154,6 +626,22 @@
       "file": "assets/data/resources/tob2-seed.1.json",
       "bytes": 1181854,
       "hash": "60f8f816ff0e410dfe04e4e0542dd13eb628befe0a3d478ef7d4a0fef00115ad",
+      "count": 383,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Celeste Conowitch, Darrin Drader, James Introcaso, Philip Larwood, Jeff Lee, Kelly Pawlik, Brian Suskind, Mike Welham",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts-2/"
+    },
+    {
+      "id": "tob2",
+      "version": "seed.2",
+      "name": "Tome of Beasts 2",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob2-seed.2.json",
+      "bytes": 3390639,
+      "hash": "1ffa45d24edc897e39ac43ca7ca7377edb3888faf60a4be1ce3815a6ab69714a",
       "count": 383,
       "licenses": [
         "ogl-10a"
@@ -178,6 +666,22 @@
       "sourceURL": "https://koboldpress.com/tome-of-beasts-3/"
     },
     {
+      "id": "tob3",
+      "version": "seed.2",
+      "name": "Tome of Beasts 3",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/tob3-seed.2.json",
+      "bytes": 2054673,
+      "hash": "be26405bd0322a060c9b29813d441a6c5a870f260f91f5d59706eb2363f6afe0",
+      "count": 397,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Wolfgang Baur, Celeste Conowitch, Darrin Drader, James Introcaso, Philip Larwood, Jeff Lee, Kelly Pawlik, Brian Suskind, Mike Welham",
+      "sourceURL": "https://koboldpress.com/tome-of-beasts-3/"
+    },
+    {
       "id": "toh",
       "version": "seed.1",
       "name": "Tome of Heroes",
@@ -186,6 +690,22 @@
       "file": "assets/data/resources/toh-seed.1.json",
       "bytes": 1044811,
       "hash": "5b40672b6290a82f58507c9ad2b8c0cc6285fd8e4b177f589257597f04c9f391",
+      "count": 654,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Kelly Pawlik, Ben Mcfarland, and Briand Suskind",
+      "sourceURL": "https://koboldpress.com/kpstore/product/tome-of-heroes-for-5th-edition/"
+    },
+    {
+      "id": "toh",
+      "version": "seed.2",
+      "name": "Tome of Heroes",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/toh-seed.2.json",
+      "bytes": 1044811,
+      "hash": "ce9b7b685115811341bb3aa8c6a908337e8c583079b73ef472ae136e257e25ff",
       "count": 654,
       "licenses": [
         "ogl-10a"
@@ -210,6 +730,22 @@
       "sourceURL": "https://koboldpress.com/kpstore/product/vault-of-magic-for-5th-edition/"
     },
     {
+      "id": "vom",
+      "version": "seed.2",
+      "name": "Vault of Magic",
+      "ruleset": "2014",
+      "core": false,
+      "file": "assets/data/resources/vom-seed.2.json",
+      "bytes": 1454497,
+      "hash": "1473323882d58f6b32037c436ea59c38731ba3b8924bd6b2baea7e3d92ea7741",
+      "count": 1063,
+      "licenses": [
+        "ogl-10a"
+      ],
+      "author": "Phillip Larwood, Jeff Lee, and Christopher Lockey",
+      "sourceURL": "https://koboldpress.com/kpstore/product/vault-of-magic-for-5th-edition/"
+    },
+    {
       "id": "wz",
       "version": "seed.1",
       "name": "Warlock Zine",
@@ -226,42 +762,20 @@
       "sourceURL": "https://koboldpress.com/kpstore/product-category/all-products/warlock-5th-edition-dnd/"
     },
     {
-      "id": "open5e",
-      "version": "seed.1",
-      "name": "Open5e Originals",
+      "id": "wz",
+      "version": "seed.2",
+      "name": "Warlock Zine",
       "ruleset": "2014",
       "core": false,
-      "file": "assets/data/resources/open5e-seed.1.json",
-      "bytes": 178739,
-      "hash": "86b02c3eea3ea24270d32479450df1eaa97c57f3207901d064a57f7018b8753a",
-      "count": 106,
+      "file": "assets/data/resources/wz-seed.2.json",
+      "bytes": 73118,
+      "hash": "446db1057ce08078db1abb98180b6141efc1ae0a06e66bc878e6235752c8612e",
+      "count": 43,
       "licenses": [
         "ogl-10a"
       ],
-      "author": "Ean Moody, Various",
-      "sourceURL": "https://open5e.com/"
-    },
-    {
-      "id": "spells-that-dont-suck",
-      "version": "seed.1",
-      "name": "Spells That Don't Suck",
-      "ruleset": "2014",
-      "core": false,
-      "file": "assets/data/resources/spells-that-dont-suck-seed.1.json",
-      "bytes": 309679,
-      "hash": "e82db4ea5d3939abfa895dd8daff983afdd46231c650dd4fca003519e1ae6ac3",
-      "count": 180,
-      "licenses": [
-        "cc-by-40"
-      ],
-      "author": "Ben Somers / somanyrobots, Omega Ankh",
-      "sourceURL": "https://www.somanyrobots.com/s/Spells-That-Dont-Suck-compressed.pdf"
-    }
-  ],
-  "excludedPacks": [
-    {
-      "id": "open5e-2024",
-      "reason": "The provider fixtures still declare the 2014 Open5e document; they are not validated 2024 content."
+      "author": "Woflgang Baur, others.",
+      "sourceURL": "https://koboldpress.com/kpstore/product-category/all-products/warlock-5th-edition-dnd/"
     }
   ]
 }

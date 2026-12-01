@@ -1,43 +1,15 @@
 import logger from '../../utils/logger/Logger.js';
-import { adjustDieHeightForGround, collectCollisionObstacles } from './DicePhysics.js';
+import { collectCollisionObstacles } from './DicePhysics.js';
 import {
   diceState,
   DICE_LOG_CATEGORY,
-  FACE_INDEX_TO_NUMBER,
   toErrorPayload,
   createGroundSampler,
-  collectWorldFaceData,
   getD20ColliderData,
+  getPlayerDiceColliderData,
   resolveUpFacingFace,
+  resolvePlayerDiceFace,
 } from './DiceState.js';
-
-export function computeSnapSolution(mesh, three, groundY) {
-  if (!mesh || !three?.Vector3 || !three?.Quaternion) return null;
-  const faces = collectWorldFaceData(mesh, three).filter((face) =>
-    Number.isInteger(FACE_INDEX_TO_NUMBER[face.faceIndex])
-  );
-  const down = new three.Vector3(0, -1, 0);
-  const best = faces.reduce(
-    (current, face) =>
-      !current || face.normal.dot(down) > current.normal.dot(down) ? face : current,
-    null
-  );
-  if (!best) return null;
-  const correction = new three.Quaternion().setFromUnitVectors(best.normal, down);
-  const targetQuat = mesh.quaternion.clone().premultiply(correction);
-  return {
-    targetQuat,
-    applyFinal: () => {
-      mesh.quaternion.copy(targetQuat);
-      mesh.updateMatrixWorld(true);
-      adjustDieHeightForGround(mesh, three, groundY);
-    },
-  };
-}
-
-export function snapDieToBoard(mesh, three, groundY) {
-  computeSnapSolution(mesh, three, groundY)?.applyFinal();
-}
 
 function notify(callback, payload, stage) {
   if (typeof callback !== 'function') return;
@@ -54,21 +26,24 @@ function notify(callback, payload, stage) {
 
 export async function scheduleRollAnimation(manager, mesh, metrics, options = {}) {
   if (options.forceFaceIndex != null) {
-    throw new Error('Physical d20 rolls cannot force a result; use face calibration instead');
+    throw new Error('Physical dice rolls cannot force a result; use face calibration instead');
   }
   const three = diceState.threeNamespace;
-  const { createD20Simulation } = await import('./D20Dynamics.js');
+  const { createDieSimulation } = await import('./D20Dynamics.js');
+  const playerDefinition = options.playerDiceDefinition || null;
   const sampleGround = createGroundSampler(manager, metrics, options.restHeight ?? 0);
   const groundHeights = Array.from({ length: metrics.rows }, (_, y) =>
     Array.from({ length: metrics.cols }, (_, x) =>
       sampleGround((x + 0.5) * metrics.tileSize, (y + 0.5) * metrics.tileSize)
     )
   );
-  const geometry = getD20ColliderData(mesh, three);
+  const geometry = playerDefinition
+    ? getPlayerDiceColliderData(mesh, playerDefinition, three)
+    : getD20ColliderData(mesh, three);
   const fitScale =
     (Math.min(metrics.cols, metrics.rows) * metrics.tileSize * 0.4) / geometry.radius;
   mesh.scale.setScalar(Math.min(mesh.scale.x, fitScale));
-  const simulation = createD20Simulation({
+  const simulation = createDieSimulation({
     geometry,
     scale: mesh.scale.x,
     metrics,
@@ -114,9 +89,12 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
           notify(options.onCocked, { mesh }, 'cocked');
           return;
         }
-        const faceInfo = resolveUpFacingFace(mesh, three);
-        if (!Number.isInteger(faceInfo?.value) || faceInfo.value < 1 || faceInfo.value > 20) {
-          throw new Error('Unable to read the settled d20 face');
+        const faceInfo = playerDefinition
+          ? resolvePlayerDiceFace(mesh, playerDefinition, three)
+          : resolveUpFacingFace(mesh, three);
+        const maximum = playerDefinition?.sides || 20;
+        if (!Number.isInteger(faceInfo?.value) || faceInfo.value < 1 || faceInfo.value > maximum) {
+          throw new Error(`Unable to read the settled d${maximum} face`);
         }
         finished = true;
         stopScheduling();
@@ -130,7 +108,11 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
     } catch (error) {
       finished = true;
       stopScheduling();
-      logger.error('D20 physics roll failed', { error: toErrorPayload(error) }, DICE_LOG_CATEGORY);
+      logger.error(
+        'Physical dice roll failed',
+        { error: toErrorPayload(error) },
+        DICE_LOG_CATEGORY
+      );
       notify(options.onError, error, 'error');
     }
   };

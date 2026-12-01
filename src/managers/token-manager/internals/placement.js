@@ -1,12 +1,13 @@
 import { CoordinateUtils } from '../../../utils/coordinates/CoordinateUtils.js';
 import { TerrainHeightUtils } from '../../../utils/terrain/TerrainHeightUtils.js';
 import { logger, LOG_CATEGORY } from '../../../utils/logger/Logger.js';
+import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 // Depth utils no longer used for rendering order; we align to tile depth bands.
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../../../utils/error/ErrorHandler.js';
 
 // ── Token Placement ────────────────────────────────────────────
 
-export function placeNewToken(c, gridX, gridY, gridContainer) {
+export function placeNewToken(c, gridX, gridY, _gridContainer, placement = null) {
   try {
     const hasBlockingPlaceable = (gx, gy) => {
       try {
@@ -17,9 +18,7 @@ export function placeNewToken(c, gridX, gridY, gridContainer) {
         if (!map.has(key)) return false;
         const list = map.get(key);
         if (!Array.isArray(list)) return false;
-        return list.some(
-          (p) => p && (p.placeableType === 'plant' || p.placeableType === 'structure')
-        );
+        return list.some(blocksCreatureMovement);
       } catch (_) {
         return false;
       }
@@ -34,23 +33,21 @@ export function placeNewToken(c, gridX, gridY, gridContainer) {
           { gridX, gridY },
           LOG_CATEGORY.USER
         );
-        return; // do not place when occupied
+        return false; // do not place when occupied
       }
 
       // Also prevent placing tokens on tiles that contain blocking placeables (trees/plants or structures)
       const placeables = c.gameManager?.terrainManager?.placeables;
       if (placeables && placeables.has(`${gridX},${gridY}`)) {
         const list = placeables.get(`${gridX},${gridY}`) || [];
-        const blocked = list.some(
-          (p) => p && (p.placeableType === 'plant' || p.placeableType === 'structure')
-        );
+        const blocked = list.some(blocksCreatureMovement);
         if (blocked) {
           logger.debug(
             'Attempted to place token on tile with a blocking placeable; aborting placement',
             { gridX, gridY },
             LOG_CATEGORY.USER
           );
-          return; // disallow overlapping trees/structures
+          return false; // disallow overlapping trees/structures
         }
       }
     } catch (_) {
@@ -59,7 +56,7 @@ export function placeNewToken(c, gridX, gridY, gridContainer) {
 
     const creature = c.createCreatureByType(c.selectedTokenType);
     if (!creature) {
-      return;
+      return false;
     }
 
     const iso = CoordinateUtils.gridToIsometric(
@@ -83,12 +80,14 @@ export function placeNewToken(c, gridX, gridY, gridContainer) {
       // 2D sprite attachment removed; Token3DAdapter handles 3D mesh placement.
     }
 
-    c.addTokenToCollection(creature, gridX, gridY);
+    c.addTokenToCollection(creature, gridX, gridY, null, null, null, placement);
+    return true;
   } catch (error) {
     const errorHandler = new ErrorHandler();
     errorHandler.handle(error, ERROR_SEVERITY.ERROR, ERROR_CATEGORY.TOKEN, {
       stage: 'placeNewToken',
       coordinates: { gridX, gridY },
     });
+    return false;
   }
 }

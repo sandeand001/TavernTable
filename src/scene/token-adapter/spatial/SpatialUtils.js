@@ -137,8 +137,13 @@ function getTokenGroundPosition(tokenEntry) {
       gm.campaignWorld.toCampaignPosition(tokenEntry.mapId, world),
       { mapId: gm.campaignMapId, geometry: gm.terrainEngine?.geometry }
     );
+    if (!support && gm.publicPlayerPresentation) return null;
     if (!support) throw new Error('A creature ground projection needs physical support');
-    return gm.campaignWorld.toMapPosition(gm.campaignMapId, support.positionFeet);
+    const position =
+      tokenEntry.mapId === gm.campaignMapId
+        ? support.sourcePositionFeet || support.positionFeet
+        : support.positionFeet;
+    return gm.campaignWorld.toMapPosition(gm.campaignMapId, position);
   }
   const y = this._sampleWorldHeight(world.x, world.z, world.y);
   if (!Number.isFinite(y)) throw new Error('A creature ground projection needs a valid height');
@@ -411,10 +416,11 @@ function _assignClimbRecoverAnchorPosition(state, anchorWorld) {
 
 function _composeMeshPosition(world, mesh) {
   const baseOffset = this._getMeshVerticalOffset(mesh);
+  const surfaceOffset = mesh?.userData?.__ttSurfaceGripOffset;
   return {
-    x: world?.x ?? 0,
+    x: (world?.x ?? 0) + (surfaceOffset?.x ?? 0),
     y: (world?.y ?? 0) + this._verticalBias + baseOffset,
-    z: world?.z ?? 0,
+    z: (world?.z ?? 0) + (surfaceOffset?.z ?? 0),
   };
 }
 

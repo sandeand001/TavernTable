@@ -68,12 +68,33 @@
             data-dice-count
           />
         </div>
+        <label class="dice-color-control" for="dice-color">
+          <span>Dice color:</span>
+          <select id="dice-color" aria-label="Player dice color" data-dice-color>
+            <option value="ocean">Ocean</option>
+            <option value="amber">Amber</option>
+            <option value="emerald">Emerald</option>
+            <option value="crimson">Crimson</option>
+            <option value="amethyst">Amethyst</option>
+            <option value="obsidian">Obsidian</option>
+            <option value="cobalt">Cobalt</option>
+          </select>
+        </label>
         <button data-dice data-sides="4" aria-label="Roll 4-sided die">d4</button>
         <button data-dice data-sides="6" aria-label="Roll 6-sided die">d6</button>
         <button data-dice data-sides="8" aria-label="Roll 8-sided die">d8</button>
         <button data-dice data-sides="10" aria-label="Roll 10-sided die">d10</button>
         <button data-dice data-sides="12" aria-label="Roll 12-sided die">d12</button>
         <button data-dice data-sides="20" aria-label="Roll 20-sided die">d20</button>
+        <button
+          type="button"
+          data-dm-gold-d20
+          class="dice-dm-gold"
+          aria-label="Roll the DM gold 20-sided die"
+          title="Special DM roll with the large gold d20"
+        >
+          DM Gold d20
+        </button>
         <div id="dice-result" aria-live="polite" data-dice-result>Result: -</div>
         <div id="dice-help" class="sr-only">Select number of dice and click a die type to roll</div>
       </div>
@@ -125,7 +146,7 @@
           aria-selected="false"
           aria-controls="creatures-panel"
         >
-          🗡️ Creatures
+          Characters
         </button>
         <button
           id="compendium-tab"
@@ -139,22 +160,14 @@
           &#128218; Compendium
         </button>
         <button
-          class="tab-button"
-          data-tab="terrain"
-          role="tab"
-          aria-selected="false"
-          aria-controls="terrain-panel"
-        >
-          🏔️ Terrain
-        </button>
-        <button
+          id="biomes-tab"
           class="tab-button"
           data-tab="biomes"
           role="tab"
           aria-selected="false"
           aria-controls="biomes-panel"
         >
-          🌍 Biomes
+          🌍 Map creation
         </button>
         <button
           class="tab-button"
@@ -194,18 +207,12 @@
 
         <!-- Creatures Panel -->
         <div id="creatures-panel" class="tab-panel" role="tabpanel" aria-labelledby="creatures-tab">
-          <div class="panel-header">🧙 Tokens</div>
-
-          <!-- Creature Token Selection -->
-          <div class="section">
-            <div class="section-title">Creature Token</div>
-            <div id="creature-content" role="group" aria-label="Creature token selection"></div>
-          </div>
+          <div class="panel-header">Characters</div>
 
           <section
             id="saved-character-roster"
             class="section"
-            aria-label="Saved characters"
+            aria-label="Campaign characters"
           ></section>
 
           <!-- Token Removal -->
@@ -221,9 +228,96 @@
           </div>
         </div>
 
-        <!-- Terrain Panel -->
-        <div id="terrain-panel" class="tab-panel" role="tabpanel" aria-labelledby="terrain-tab">
-          <div class="panel-header">🏔️ Terrain Tools</div>
+        <!-- Map Creation Panel -->
+        <div id="biomes-panel" class="tab-panel" role="tabpanel" aria-labelledby="biomes-tab">
+          <div class="panel-header">🌍 Map creation</div>
+          <div class="section">
+            <div class="section-title">Maps & Generation</div>
+            <div id="map-creation-controls"></div>
+            <!-- Consolidated toolbar: palette mode, generation & seed controls -->
+            <div
+              class="setting-row biome-toolbar"
+              style="
+                display: flex;
+                gap: 0.5rem;
+                align-items: flex-end;
+                flex-wrap: wrap;
+                margin-bottom: 0.75rem;
+              "
+            >
+              <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap">
+                <button
+                  id="generate-map"
+                  type="button"
+                  class="primary-button"
+                  title="Generate terrain and place assets for the selected biome"
+                >
+                  Generate
+                </button>
+                <button
+                  id="dungeon-next-layout"
+                  type="button"
+                  class="action-button"
+                  title="Replace this Dungeon with another layout and seed, even when the seed is locked"
+                  hidden
+                >
+                  Next Dungeon layout
+                </button>
+                <button
+                  id="biome-apply-palette"
+                  type="button"
+                  class="action-button"
+                  title="Apply the selected biome colors without generating terrain"
+                >
+                  Apply palette only
+                </button>
+                <label
+                  title="Include a small, seeded set of biome-appropriate structures and landmarks"
+                >
+                  <input type="checkbox" id="biome-structures-toggle" checked />
+                  Structures &amp; landmarks
+                </label>
+                <label
+                  class="toggle-switch"
+                  for="biome-seed-lock"
+                  title="Lock seed so repeated generate uses same pattern"
+                >
+                  <input type="checkbox" id="biome-seed-lock" />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Lock seed</span>
+                </label>
+                <label
+                  class="toggle-switch"
+                  for="biome-replacement-warning"
+                  title="Show a confirmation before replacing map content"
+                >
+                  <input type="checkbox" id="biome-replacement-warning" checked />
+                  <span class="toggle-slider"></span>
+                  <span class="toggle-label">Warn before replacing</span>
+                </label>
+                <button
+                  id="biome-reseed"
+                  type="button"
+                  class="action-button"
+                  title="Pick a new random seed"
+                >
+                  Reseed
+                </button>
+              </div>
+              <small
+                id="biome-generation-status"
+                class="small-text"
+                role="status"
+                aria-live="polite"
+                style="flex-basis: 100%"
+                >Choose a family, then Generate.</small
+              >
+            </div>
+            <div class="section-subtitle" style="margin: 0 0 0.25rem">Biome Families</div>
+            <div id="biome-menu-root" class="biome-menu" aria-label="Biome selection menu">
+              <!-- Biome group buttons injected at runtime -->
+            </div>
+          </div>
 
           <!-- Grid Configuration -->
           <div class="section">
@@ -358,12 +452,10 @@
                   class="small-text"
                   role="status"
                   aria-live="polite"
-                  >No terrain or construction edits to undo.</small
+                  >No edits to undo.</small
                 >
                 <small class="small-text"
-                  >Release to apply. Escape cancels a preview. Ctrl+Z undoes; Ctrl+Shift+Z or Ctrl+Y
-                  redoes. History keeps the last 100 height or geometry edits and resets when
-                  loading, resizing, or generating a map.</small
+                  >Release to apply. Escape cancels. Ctrl+Z: Undo. Ctrl+Y: Redo.</small
                 >
               </div>
 
@@ -399,9 +491,9 @@
               </div>
 
               <section
-                id="terrain-construction"
+                id="terrain-view-controls"
                 class="tool-group"
-                aria-label="Terrain construction"
+                aria-label="Terrain view"
               ></section>
 
               <div class="tool-group">
@@ -420,10 +512,7 @@
                   />
                   <span id="elevation-scale-value" class="range-value">8 px/level</span>
                 </div>
-                <small class="small-text"
-                  >Adjusts how dramatic vertical differences appear; affects terrain overlays and
-                  token vertical placement.</small
-                >
+                <small class="small-text">Height scale.</small>
               </div>
 
               <div class="tool-group">
@@ -442,9 +531,7 @@
                   />
                   <span id="sun-time-value" class="range-value">12:00</span>
                 </div>
-                <small class="small-text"
-                  >Scrub through the day-night cycle to reposition sunlight and shadows.</small
-                >
+                <small class="small-text">Outdoor maps only.</small>
               </div>
 
               <div class="tool-group">
@@ -452,132 +539,12 @@
                 <button
                   id="terrain-reset-btn"
                   class="action-button terrain-reset"
-                  aria-label="Reset all terrain to default height"
+                  aria-label="Clear all grid edits and return the map to its base state"
                 >
-                  🔄 Reset Terrain
+                  🔄 Clear Grid
                 </button>
               </div>
-
-              <!-- Biome selection moved to dedicated Biomes tab (panel relocated outside terrain panel) -->
-
-              <!-- Placeables were moved outside the toggled tools so they remain reachable
-                 in the Terrain panel without requiring Terrain Mode to be active. The
-                 runtime UI will still inject items into the same `#terrain-placeables-root`. -->
-              <!-- Placeables categories root (header removed per new spec; categories stack directly) -->
-              <div
-                id="terrain-placeables-root"
-                class="placeables-root"
-                aria-label="Terrain placeables menu"
-              ></div>
             </div>
-          </div>
-
-          <!-- Placeable Tiles UI removed. Placeable assets and runtime managers remain available; the
-       UI elements were intentionally removed to simplify the sidebar. -->
-        </div>
-
-        <!-- Biomes Panel (sibling to terrain/settings panels) -->
-        <div id="biomes-panel" class="tab-panel" role="tabpanel" aria-labelledby="biomes-tab">
-          <div class="panel-header">🌍 Biomes</div>
-          <div class="section">
-            <div class="section-title">Biome Palette & Generation</div>
-            <!-- Consolidated toolbar: palette mode, generation & seed controls -->
-            <div
-              class="setting-row biome-toolbar"
-              style="
-                display: flex;
-                gap: 0.5rem;
-                align-items: flex-end;
-                flex-wrap: wrap;
-                margin-bottom: 0.75rem;
-              "
-            >
-              <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap">
-                <button
-                  id="generate-map"
-                  type="button"
-                  class="primary-button"
-                  title="Generate terrain and place assets for the selected biome"
-                >
-                  Generate
-                </button>
-                <label
-                  title="Include a small, seeded set of biome-appropriate structures and landmarks"
-                >
-                  <input type="checkbox" id="biome-structures-toggle" checked />
-                  Structures &amp; landmarks
-                </label>
-                <label
-                  class="toggle-switch"
-                  for="biome-seed-lock"
-                  title="Lock seed so repeated generate uses same pattern"
-                >
-                  <input type="checkbox" id="biome-seed-lock" />
-                  <span class="toggle-slider"></span>
-                  <span class="toggle-label">Lock seed</span>
-                </label>
-                <button
-                  id="biome-reseed"
-                  type="button"
-                  class="action-button"
-                  title="Pick a new random seed"
-                >
-                  Reseed
-                </button>
-              </div>
-              <small
-                id="biome-generation-status"
-                class="small-text"
-                role="status"
-                aria-live="polite"
-                style="flex-basis: 100%"
-                >Selecting a biome changes its palette only. Generate replaces generated terrain and
-                structures; creatures must remain on safe, unchanged support.</small
-              >
-              <small class="small-text" style="flex-basis: 100%"
-                >Generate creates terrain and places biome assets. Exotic appearances apply to
-                generated assets. Unlock seed to randomize each time. Empty default boards use
-                larger settlement canvases: village 35 x 35, city 45 x 45, fortress 50 x 50,
-                cliffside and mountain castles 60 x 60. Terrain castles need at least 20 x 20.
-                Existing custom or populated boards keep their size.</small
-              >
-            </div>
-            <div class="section-subtitle" style="margin: 0 0 0.25rem">Biomes</div>
-            <div id="biome-menu-root" class="biome-menu" aria-label="Biome selection menu">
-              <!-- Biome group buttons injected at runtime -->
-            </div>
-            <div class="section-subtitle" style="margin-top: 1rem">Asset Density</div>
-            <div
-              id="tree-density-controls"
-              class="setting-group"
-              role="group"
-              aria-label="Biome asset density controls"
-            >
-              <div class="setting-item">
-                <label for="tree-density-slider">Asset Density:</label>
-                <input
-                  type="range"
-                  id="tree-density-slider"
-                  min="0"
-                  max="200"
-                  step="5"
-                  value="100"
-                  class="range-input"
-                  aria-label="Adjust tree, plant, and rock density prior to biome generation"
-                />
-                <span id="tree-density-value" class="range-value">100%</span>
-              </div>
-              <small class="small-text"
-                >Adjust before generating: 0% removes generated trees, plants, and rocks; 200%
-                doubles biome asset density.</small
-              >
-            </div>
-            <div class="section-subtitle" style="margin-top: 1rem">Notes</div>
-            <p class="small-text">
-              Biome palette applies to base grid outside of Terrain Edit mode. Enter Terrain mode to
-              edit heights; exit to view biome coloring. 3D terrain uses the same Color Mode
-              (Baseline or 2D Fidelity). Expressive / Atlas prototypes were removed.
-            </p>
           </div>
         </div>
 
@@ -618,13 +585,11 @@
     <script type="module" src="./src/entities/creatures/index.js"></script>
 
     <!-- Game Systems (ES6) -->
-    <script type="module" src="./src/systems/DragController.js"></script>
     <script type="module" src="./src/systems/dice/dice.js"></script>
 
     <!-- Main Application Entry Point -->
     <script type="module" src="./src/ui/UIController.js"></script>
     <script type="module" src="./src/ui/SidebarController.js"></script>
-    <script type="module" src="./src/ui/controls/SettingsViewToggle.js"></script>
     <script type="module" src="./src/ui/controls/HybridRenderToggle.js"></script>
     <script type="module" src="./src/ui/controls/Hybrid3DControls.js"></script>
 

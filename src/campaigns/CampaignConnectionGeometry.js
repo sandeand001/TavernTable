@@ -6,8 +6,24 @@ import {
 } from '../terrain/BuildingModel.js';
 import { mapFeetToCampaign } from './CampaignCoordinates.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 
 export class ConnectionUnavailableError extends Error {}
+
+export function windowCreatureDimensions(size = 'medium') {
+  const index = TARGET_CREATURE_SIZES.indexOf(size);
+  if (index < 0) throw new Error('Window traversal requires a valid creature size');
+  const heights = [1.25, 2.5, 5, 10, 15, 20];
+  return { height: heights[index], width: heights[index] / 5 };
+}
+
+export function windowCreatureFitsSize(size = 'medium', maximum = null) {
+  const index = TARGET_CREATURE_SIZES.indexOf(size);
+  const limit =
+    maximum === null ? TARGET_CREATURE_SIZES.length - 1 : TARGET_CREATURE_SIZES.indexOf(maximum);
+  if (index < 0 || limit < 0) throw new Error('Window traversal requires valid creature sizes');
+  return index <= limit;
+}
 
 function managedWindow(owner, connection) {
   if (connection.building?.kind !== 'window') return null;
@@ -31,17 +47,16 @@ function wideRectangularWindow(owner, connection) {
   );
 }
 
-export function connectionWideCoordinate(owner, connection, bounds, point) {
+export function connectionWideCoordinate(owner, connection, bounds, point, radius = 0.5) {
   const wide = connectionOpeningAxis(owner, connection, bounds) === 'x' ? 'z' : 'x';
   return wideRectangularWindow(owner, connection)
-    ? Math.max(bounds.min[wide] + 0.5, Math.min(bounds.max[wide] - 0.5, point[wide]))
+    ? Math.max(bounds.min[wide] + radius, Math.min(bounds.max[wide] - radius, point[wide]))
     : (bounds.min[wide] + bounds.max[wide]) / 2;
 }
 
 export function connectionGroundEntry(world, connection, mapId, localWorld, options = {}) {
   options = { mapId, ...options };
-  const end = connection.ends.find((entry) => entry.mapId === mapId);
-  if (!end) throw new Error('The connection is not attached to this map');
+  const end = connection.ends[connectionEndpointIndex(world, connection, mapId, localWorld)];
   const position = connectionEndpointFeet(world, end);
   if (connection.kind === 'window') {
     const owner = world.getMapSnapshot(connection.feature.mapId);
@@ -49,7 +64,13 @@ export function connectionGroundEntry(world, connection, mapId, localWorld, opti
       const bounds = connectionFeatureBounds(world, connection, options)[0],
         current = world.toCampaignPosition(mapId, localWorld);
       const wide = connectionOpeningAxis(owner, connection, bounds) === 'x' ? 'z' : 'x';
-      position[wide] = connectionWideCoordinate(owner, connection, bounds, current);
+      position[wide] = connectionWideCoordinate(
+        owner,
+        connection,
+        bounds,
+        current,
+        windowCreatureDimensions(options.creatureSize).width / 2
+      );
       if (mapId === connection.outsideMapId) {
         const support = world.findSupportBelow(
           { ...position, y: current.y + MAX_STEP_HEIGHT_FEET },
@@ -66,9 +87,42 @@ export function connectionGroundEntry(world, connection, mapId, localWorld, opti
   return world.toMapPosition(mapId, position);
 }
 
+export function connectionEndpointIndex(world, connection, mapId, localWorld) {
+  const candidates = connection.ends
+    .map((end, index) => ({ end, index }))
+    .filter(({ end }) => end.mapId === mapId);
+  if (!candidates.length) throw new Error('The connection is not attached to this map');
+  if (candidates.length === 1) return candidates[0].index;
+  const current = world.toCampaignPosition(mapId, localWorld);
+  return candidates
+    .map(({ end, index }) => {
+      const position = connectionEndpointFeet(world, end);
+      return {
+        index,
+        distance: Math.max(
+          ...['x', 'y', 'z'].map((axis) => Math.abs(position[axis] - current[axis]))
+        ),
+      };
+    })
+    .sort((a, b) => a.distance - b.distance || a.index - b.index)[0].index;
+}
+
 export function connectionOpeningAxis(owner, connection, bounds) {
   const managed = managedWindow(owner, connection);
-  if (!managed) return bounds.max.x - bounds.min.x < bounds.max.z - bounds.min.z ? 'x' : 'z';
+  if (!managed) {
+    const exterior = connection.ends.find(
+      (end) => end.mapId === owner.id && end.mapId === connection.outsideMapId
+    );
+    if (exterior) {
+      const position = mapFeetToCampaign(owner, exterior.positionFeet);
+      const outside = ['x', 'z'].filter(
+        (axis) =>
+          position[axis] < bounds.min[axis] - 1e-6 || position[axis] > bounds.max[axis] + 1e-6
+      );
+      if (outside.length === 1) return outside[0];
+    }
+    return bounds.max.x - bounds.min.x < bounds.max.z - bounds.min.z ? 'x' : 'z';
+  }
   const physical = (offset) =>
     mapFeetToCampaign(
       owner,

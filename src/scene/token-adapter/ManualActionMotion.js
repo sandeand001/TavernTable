@@ -151,10 +151,8 @@ async function _prepareManualActionMotion(token, definition, key) {
   if (!data.coverMetrics) {
     const clone = await this._cloneTemplate(data.templateRoot);
     if (!clone) throw new Error('Unable to sample the cover pose');
-    let hip;
-    clone.traverse((node) => {
-      if (node.isBone && !node.parent?.isBone) hip ||= node;
-    });
+    const hip = clone.getObjectByName(root.bone.name);
+    if (!hip?.isBone) throw new Error('The cover pose requires the character motion root');
     let clip = data.actions[key].getClip();
     const mixer = new three.AnimationMixer(clone);
     const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1);

@@ -1,7 +1,8 @@
-import CampaignWorld from './CampaignWorld.js';
+import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
 import CombatSession from '../entities/characters/CombatSession.js';
 import {
   getTokenConditions,
+  getTokenMovementSettings,
   linkTokenCharacter,
   facingAngleFromDirection,
   buildMovementRange,
@@ -19,9 +20,9 @@ import {
 import { movementSpeed } from '../rules/flight.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { playerCreatureVisibility } from './CreatureVisibility.js';
-import { collectCollisionObstacles } from '../systems/dice/DicePhysics.js';
 import ServerTargeting from './ServerTargeting.js';
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
+import { PLAYER_DICE_DEFAULT_COLOR } from '../config/PlayerDiceCatalog.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { fallingDice } from '../rules/falling.js';
 import { ConnectionUnavailableError } from './CampaignConnections.js';
@@ -36,8 +37,24 @@ import { findCoverWall, coverDestination } from './CampaignCover.js';
 import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
+import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { placementPose } from './CharacterPlacementGeometry.js';
+import {
+  logicalPassageLandingOccupied,
+  requiresLogicalLandingClearance,
+} from './CampaignLogicalPassageTravel.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
+
+function followMovedCreature(scene, moved) {
+  if (
+    scene.version === 3 &&
+    scene.view.focusTokenId === moved.id &&
+    scene.view.mapId !== moved.mapId
+  )
+    scene.view = focusCampaignSceneView(scene.view, moved.id, moved.mapId, moved.pose.world);
+}
 
 function canPlayerEmote(saved, character, library) {
   return (
@@ -156,7 +173,13 @@ export function playerGameplayState(
           library,
           actor,
           ownedIds,
-          visibleIds: observerSight?.tokenId === actor.id ? observerSight.tokenIds : undefined,
+          visibleIds: observerSight?.tokenIds,
+          connectedActors: observerSight
+            ? observerSight.tokenId === actor.id
+              ? observerSight.connectedActors
+              : []
+            : undefined,
+          connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
         const movement = playerMovementBudget(runtime.combat, actor);
@@ -171,6 +194,7 @@ export function playerGameplayState(
         );
         const flight = library.rules.flightAvailability(flightCharacter);
         const flying = saved.pose.kind === 'flight';
+        const canRelease = flying || ['ledge', 'grip'].includes(saved.pose.kind);
         const flightMovement = playerMovementBudget(runtime.combat, actor, 'fly');
         const canFly = permittedTurn && !status.busy && flight.allowed;
         const canTakeOff =
@@ -197,11 +221,19 @@ export function playerGameplayState(
           code: canChangeElevation ? 'allowed' : flightCode,
           reason: canChangeElevation ? null : flightReason,
         };
-        const landing = flying
+        const landing = canRelease
           ? runtime.world.findSupportBelow(runtime.world.getCampaignPosition(actor.id), {
               mapId: actor.mapId,
             })
           : null;
+        const clearLanding =
+          landing &&
+          (!requiresLogicalLandingClearance(landing) ||
+            !logicalPassageLandingOccupied(
+              runtime.world,
+              landing,
+              runtime.actors.filter((entry) => entry !== actor)
+            ));
         const supportedPose = saved.pose.kind === 'ground' || (flying && flight.allowed);
         const canMove =
           permittedTurn &&
@@ -209,6 +241,11 @@ export function playerGameplayState(
           !status.downed &&
           movement.remaining > 0 &&
           supportedPose;
+        const canTraverse =
+          permittedTurn &&
+          !status.busy &&
+          !status.downed &&
+          (supportedPose || ['ledge', 'grip'].includes(saved.pose.kind));
         const moveCode = canMove
           ? 'allowed'
           : !permittedTurn
@@ -263,20 +300,20 @@ export function playerGameplayState(
             'flight.raise': { ...elevationAvailability },
             'flight.lower': { ...elevationAvailability },
             'flight.drop': {
-              visible: flying,
-              allowed: flying && !!landing,
+              visible: canRelease,
+              allowed: canRelease && !!clearLanding,
               code:
-                flying && landing
+                canRelease && clearLanding
                   ? 'allowed'
-                  : flying
+                  : canRelease
                     ? 'landing-unavailable'
                     : 'flight-unavailable',
               reason:
-                flying && landing
+                canRelease && clearLanding
                   ? null
-                  : flying
-                    ? 'There is no supported landing below'
-                    : 'Only an airborne creature can drop',
+                  : canRelease
+                    ? 'There is no clear landing below'
+                    : 'Only an airborne or held creature can drop',
               costFeet: 0,
             },
             stand: {
@@ -299,11 +336,9 @@ export function playerGameplayState(
                       : 'No movement is available',
             },
             traverse: {
-              allowed: canMove,
-              code: moveCode,
-              reason: canMove
-                ? null
-                : 'Choose a supported actor pose with available movement on an eligible turn',
+              allowed: canTraverse,
+              code: canTraverse ? 'allowed' : moveCode,
+              reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
               allowed: status.isTurn && !status.busy,
@@ -335,7 +370,9 @@ export function playerGameplayState(
             attacksAvailable: status.attacksAvailable,
             bonusAttacksRemaining: status.bonusAttacksRemaining,
           },
-          availableActions: copy(availableActions),
+          availableActions: copy(
+            availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
+          ),
           canUndo: status.canUndo,
           movement: {
             spentFeet: movement.spent,
@@ -352,9 +389,18 @@ export async function movePlayerActor(
   library,
   tokenId,
   target,
-  { dice, id, useSlowFall, closest = false } = {}
+  {
+    dice,
+    id,
+    useSlowFall,
+    diceColor,
+    closest = false,
+    world,
+    ownerFreeRoam = false,
+    groundBatch = false,
+  } = {}
 ) {
-  const runtime = gameplayRuntime(scene, library);
+  const runtime = gameplayRuntime(scene, library, undefined, world);
   const actor = runtime.actors.find((entry) => entry.id === tokenId);
   const saved = scene.creatures.find((entry) => entry.id === tokenId);
   if (
@@ -365,6 +411,13 @@ export async function movePlayerActor(
     !Number.isInteger(target.gridY)
   )
     throw gameplayError('Choose a valid destination on this actor map', 'invalid-destination');
+  if (groundBatch && (runtime.combat.active || saved.pose.kind !== 'ground'))
+    throw gameplayError('This route requires a separate world command', 'ground-batch-unavailable');
+  if (saved.pose.kind === 'flight' && target.surface !== undefined)
+    throw gameplayError(
+      'Choose a flying elevation rather than a ground surface',
+      'invalid-destination'
+    );
   if (saved.pose.kind === 'flight')
     return moveFlyingActor(scene, library, runtime, actor, target, { closest });
   if (target.elevationFeet !== undefined)
@@ -374,6 +427,14 @@ export async function movePlayerActor(
     );
   if (saved.pose.kind !== 'ground')
     throw gameplayError('This movement pose is not supported yet', 'unsupported-movement');
+  const selectedSurface = target.surface;
+  if (
+    selectedSurface &&
+    (typeof selectedSurface.id !== 'string' ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(selectedSurface[axis])) ||
+      closest)
+  )
+    throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   const map = runtime.world.getMap(actor.mapId);
   const occupied = [];
   const unit = map.grid.tileWorldSize / 5;
@@ -381,7 +442,7 @@ export async function movePlayerActor(
     if (other === actor || !runtime.world.sharesLocation(other.mapId, actor.mapId)) continue;
     const position = runtime.world.toMapPosition(
       actor.mapId,
-      runtime.world.getCampaignPosition(other.id)
+      runtime.world.toCampaignPosition(other.mapId, other.world)
     );
     occupied.push({
       gridX: Math.floor(position.x / map.grid.tileWorldSize),
@@ -392,11 +453,12 @@ export async function movePlayerActor(
 
   const blocked = new Set(
     map.terrain.placeables
-      .filter((entry) => ['plant', 'structure'].includes(entry.type))
+      .filter(blocksCreatureMovement)
       .map((entry) => `${entry.gridX},${entry.gridY}`)
   );
-  const status = runtime.combat.status(actor);
-  if ((status.active && !status.isTurn) || status.busy || status.downed)
+  const unlinked = ownerFreeRoam && !runtime.combat.active && !actor.characterSheetId;
+  const status = unlinked ? null : runtime.combat.status(actor);
+  if (status && ((status.active && !status.isTurn) || status.busy || status.downed))
     throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
   const range = buildSurfaceRange({
     geometry: navigationGeometry({
@@ -413,7 +475,9 @@ export async function movePlayerActor(
       heightFeet: actor.world.y / unit,
       surfaceId: saved.pose.surfaceId,
     },
-    speedFeet: playerMovementBudget(runtime.combat, actor).remaining,
+    speedFeet: unlinked
+      ? getTokenMovementSettings(actor).speed
+      : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
     isOccupied: (x, y, height, bodyHeight) =>
       blocked.has(`${x},${y}`) ||
@@ -425,6 +489,31 @@ export async function movePlayerActor(
           other.heightFeet + 5 > height + 1e-7
       ),
   });
+  if (selectedSurface) {
+    const { x, y, z, id } = selectedSurface;
+    if (
+      target.gridX < 0 ||
+      target.gridY < 0 ||
+      target.gridX >= map.grid.cols ||
+      target.gridY >= map.grid.rows ||
+      x < 0 ||
+      x >= map.grid.cols * 5 ||
+      z < 0 ||
+      z >= map.grid.rows * 5 ||
+      x < target.gridX * 5 - 1e-6 ||
+      x > (target.gridX + 1) * 5 + 1e-6 ||
+      z < target.gridY * 5 - 1e-6 ||
+      z > (target.gridY + 1) * 5 + 1e-6
+    )
+      throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
+    const support = range.geometry.findSupport(x, z, {
+      belowFeet: y + 1e-5,
+      clearanceFeet: 5,
+      surfaceId: id,
+    });
+    if (!support || Math.abs(support.heightFeet - y) > 1e-4)
+      throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
+  }
   const goal = closest
     ? closestMovementCandidate(
         [...range.tiles.values()].map((cell) => ({
@@ -452,10 +541,17 @@ export async function movePlayerActor(
           surfaceId: goal.surfaceId,
           heightFeet: goal.heightFeet,
         }
-      : {}
+      : selectedSurface
+        ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
+        : {}
   );
   if (!route?.length)
     throw gameplayError('That destination is blocked or beyond your movement', 'unreachable');
+  if (
+    selectedSurface &&
+    Math.abs(route.at(-1).heightFeet - selectedSurface.y) > MAX_STEP_HEIGHT_FEET + 1e-5
+  )
+    throw gameplayError('That supported floor is blocked or beyond your movement', 'unreachable');
   let height = actor.world.y / unit;
   let last = route.at(-1);
   let distanceFeet = 0;
@@ -467,21 +563,54 @@ export async function movePlayerActor(
     }
     height = step.heightFeet;
   }
-  const next = copy(scene);
+  const next = groundBatch
+    ? {
+        ...scene,
+        creatures: scene.creatures.map((entry) => (entry.id === actor.id ? { ...entry } : entry)),
+      }
+    : copy(scene);
   const moved = next.creatures.find((entry) => entry.id === actor.id);
   const destination = {
     x: (last.xFeet ?? (last.gridX + 0.5) * 5) * unit,
     y: last.heightFeet * unit,
     z: (last.zFeet ?? (last.gridY + 0.5) * 5) * unit,
   };
-  const ticket = runtime.combat.beginConnectionMovement(actor, last.cost);
-  runtime.combat.finishMovement(ticket, last.cost);
+  let routeOrigin = actor.world;
+  let routeFacing = actor.facingAngle;
+  const approvedRoute = route.slice(0, route.indexOf(last) + 1).map((step) => {
+    const world = {
+      x: (step.xFeet ?? (step.gridX + 0.5) * 5) * unit,
+      y: step.heightFeet * unit,
+      z: (step.zFeet ?? (step.gridY + 0.5) * 5) * unit,
+    };
+    const dx = world.x - routeOrigin.x;
+    const dz = world.z - routeOrigin.z;
+    if (Math.hypot(dx, dz) > 1e-6) routeFacing = facingAngleFromDirection(dx, dz);
+    routeOrigin = world;
+    return {
+      mapId: actor.mapId,
+      gridX: step.gridX,
+      gridY: step.gridY,
+      facingAngle: routeFacing,
+      pose: {
+        kind: 'ground',
+        world,
+        ...(step.surfaceId !== 'terrain' ? { surfaceId: step.surfaceId } : {}),
+      },
+    };
+  });
+  if ((ownerFreeRoam || groundBatch) && distanceFeet > 0)
+    throw gameplayError(
+      'This fall requires a separate world command',
+      ownerFreeRoam ? 'owner-movement-unavailable' : 'ground-batch-unavailable'
+    );
+  if (!unlinked) {
+    const ticket = runtime.combat.beginConnectionMovement(actor, last.cost);
+    runtime.combat.finishMovement(ticket, last.cost);
+  }
   moved.gridX = last.gridX;
   moved.gridY = last.gridY;
-  moved.facingAngle = facingAngleFromDirection(
-    destination.x - actor.world.x,
-    destination.z - actor.world.z
-  );
+  moved.facingAngle = routeFacing;
   moved.pose = {
     kind: 'ground',
     world: destination,
@@ -489,33 +618,36 @@ export async function movePlayerActor(
   };
   const fall =
     distanceFeet > 0
-      ? await applyPlayerFall(runtime, library, actor, { id, distanceFeet, useSlowFall }, dice)
+      ? await applyPlayerFall(
+          runtime,
+          scene,
+          library,
+          actor,
+          { id, distanceFeet, useSlowFall, diceColor },
+          dice
+        )
       : null;
-  runtime.combat.completeFreeMovement(actor);
+  if (fall?.rerollRequired)
+    return {
+      scene,
+      receipt: {
+        type: 'move',
+        tokenId,
+        rerollRequired: true,
+        ...(fall.roll ? { roll: fall.roll } : {}),
+      },
+    };
+  if (!unlinked) runtime.combat.completeFreeMovement(actor);
   next.combat = runtime.combat.snapshot();
-  encodeScene(next, { ruleset: library.ruleset, library });
+  if (!groundBatch) encodeScene(next, { ruleset: library.ruleset, library });
   return {
     scene: next,
     receipt: {
       type: 'move',
       tokenId,
       costFeet: last.cost,
-      route: route.slice(0, route.indexOf(last) + 1).map((step) => ({
-        mapId: actor.mapId,
-        gridX: step.gridX,
-        gridY: step.gridY,
-        facingAngle: moved.facingAngle,
-        pose: {
-          kind: 'ground',
-          world: {
-            x: (step.xFeet ?? (step.gridX + 0.5) * 5) * unit,
-            y: step.heightFeet * unit,
-            z: (step.zFeet ?? (step.gridY + 0.5) * 5) * unit,
-          },
-          ...(step.surfaceId !== 'terrain' ? { surfaceId: step.surfaceId } : {}),
-        },
-      })),
-      ...(fall ? { fall } : {}),
+      route: approvedRoute,
+      ...(fall ? { fall: fall.outcome, roll: fall.roll } : {}),
       placement: {
         mapId: actor.mapId,
         gridX: moved.gridX,
@@ -589,7 +721,7 @@ function moveFlyingActor(scene, library, runtime, actor, target, { closest = fal
   }
   const blocked = new Set(
     map.terrain.placeables
-      .filter((entry) => ['plant', 'structure'].includes(entry.type))
+      .filter(blocksCreatureMovement)
       .map((entry) => `${entry.gridX},${entry.gridY}`)
   );
   for (let y = 0; y < map.grid.rows; y++)
@@ -633,11 +765,22 @@ function moveFlyingActor(scene, library, runtime, actor, target, { closest = fal
   const ticket = runtime.combat.beginConnectionMovement(actor, costFeet, 'fly');
   const next = copy(scene);
   const moved = next.creatures.find((entry) => entry.id === actor.id);
+  let routeOrigin = actor.world;
+  let routeFacing = actor.facingAngle;
+  for (const step of route) {
+    const world = {
+      x: (step.gridX + 0.5) * tile,
+      y: height,
+      z: (step.gridY + 0.5) * tile,
+    };
+    const dx = world.x - routeOrigin.x;
+    const dz = world.z - routeOrigin.z;
+    if (Math.hypot(dx, dz) > 1e-6) routeFacing = facingAngleFromDirection(dx, dz);
+    routeOrigin = world;
+  }
   moved.gridX = last.gridX;
   moved.gridY = last.gridY;
-  moved.facingAngle = route.length
-    ? facingAngleFromDirection(position.x - actor.world.x, position.z - actor.world.z)
-    : actor.facingAngle;
+  moved.facingAngle = routeFacing;
   moved.pose = { kind: 'flight', world: position };
   if (target.elevationFeet !== undefined) {
     const goalFeet = runtime.world.toCampaignPosition(actor.mapId, position);
@@ -679,6 +822,7 @@ function moveFlyingActor(scene, library, runtime, actor, target, { closest = fal
   runtime.combat.finishMovement(ticket, costFeet);
   runtime.combat.completeFreeMovement(actor);
   next.combat = runtime.combat.snapshot();
+  followMovedCreature(next, moved);
   encodeScene(next, { ruleset: library.ruleset, library });
   return {
     scene: next,
@@ -700,9 +844,17 @@ function moveFlyingActor(scene, library, runtime, actor, target, { closest = fal
 
 async function applyPlayerFall(
   runtime,
+  scene,
   library,
   actor,
-  { id, distanceFeet, useSlowFall, ignoreFlight = false },
+  {
+    id,
+    distanceFeet,
+    useSlowFall,
+    diceColor = PLAYER_DICE_DEFAULT_COLOR,
+    rollMapId = actor.mapId,
+    ignoreFlight = false,
+  },
   dice
 ) {
   const character = runtime.combat.movementCharacter(actor, library.get(actor.characterSheetId));
@@ -716,13 +868,28 @@ async function applyPlayerFall(
     );
   if (useSlowFall && !availability.allowed)
     throw gameplayError('Slow Fall requires an available Monk reaction', 'reaction-unavailable');
-  const slowReduction = useSlowFall ? await runtime.combat.useSlowFall(actor, id) : 0;
   const expression = count ? `${count}d6` : '0';
-  const roll = await dice.roll({
-    expression,
-    label: `${character.name}: falling damage`,
-    mode: 'normal',
+  const targeting = new ServerTargeting({
+    runtime,
+    scene,
+    library,
+    actor,
+    ownedIds: [actor.characterSheetId],
   });
+  const roll = await dice.roll(
+    { expression, label: `${character.name}: falling damage`, mode: 'normal', diceColor },
+    targeting.rollContext(rollMapId)
+  );
+  roll.mapId = rollMapId;
+  if (roll.rerollRequired)
+    return {
+      roll: rollMapId === actor.mapId ? roll : null,
+      rerollRequired: true,
+      outcome: null,
+    };
+  if (roll.cancelled || !Number.isFinite(roll.total))
+    throw new Error('Falling damage requires a completed physical roll');
+  const slowReduction = useSlowFall ? await runtime.combat.useSlowFall(actor, id) : 0;
   const outcome = library.rules.resolveFall({
     distanceFeet,
     rawDamage: roll.total,
@@ -743,7 +910,7 @@ async function applyPlayerFall(
     roll: { ...roll, expression },
   });
   await library.flush();
-  return outcome;
+  return { outcome, roll, rerollRequired: false };
 }
 
 export function playerCommandReceipt(result, previousScene, library) {
@@ -759,7 +926,7 @@ export function playerCommandReceipt(result, previousScene, library) {
   );
   let world;
   const actor = runtime.actors.find((entry) => entry.id === receipt.tokenId);
-  if (actor) {
+  if (actor?.characterSheetId) {
     const status = runtime.combat.status(actor);
     const movement = playerMovementBudget(runtime.combat, actor);
     receipt.budget = {
@@ -782,6 +949,8 @@ export function playerCommandReceipt(result, previousScene, library) {
       pose: copy(previous.pose),
     };
     if (!receipt.route) {
+      let previousPosition = routeFeet?.[0];
+      let previousFacing = from.facingAngle;
       receipt.route = routeFeet?.length
         ? routeFeet.slice(1).map((position, index, points) => {
             if (index === points.length - 1) return copy(receipt.placement);
@@ -796,12 +965,18 @@ export function playerCommandReceipt(result, previousScene, library) {
               local.z < source.grid.rows * source.grid.tileWorldSize;
             const map = inside ? source : target;
             const point = world.toMapPosition(map.id, position);
+            const previous = world.toMapPosition(map.id, previousPosition);
+            const dx = point.x - previous.x;
+            const dz = point.z - previous.z;
+            const facingAngle =
+              Math.hypot(dx, dz) > 1e-6 ? facingAngleFromDirection(dx, dz) : previousFacing;
+            previousPosition = position;
+            previousFacing = facingAngle;
             return {
               mapId: map.id,
               gridX: Math.floor(point.x / map.grid.tileWorldSize),
               gridY: Math.floor(point.z / map.grid.tileWorldSize),
-              facingAngle:
-                from.facingAngle + ((map.quarterTurns - source.quarterTurns) * Math.PI) / 2,
+              facingAngle,
               pose: {
                 kind: receipt.placement.pose.kind === 'flight' ? 'flight' : 'ground',
                 world: point,
@@ -834,6 +1009,7 @@ export function validatePlayerArrival(scene, library, characterId, destination) 
   const map = world.listMaps().some((entry) => entry.id === destination?.mapId)
     ? world.getMap(destination.mapId)
     : null;
+  if (map && destination.area === true) return;
   if (
     !map ||
     !Number.isInteger(destination.gridX) ||
@@ -852,9 +1028,6 @@ export function validatePlayerArrival(scene, library, characterId, destination) 
 
 export function playerDoorState(scene, library, ownedIds, command) {
   const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
-  const door = world.getConnections().find((entry) => entry.id === command.doorId);
-  if (!door || door.kind !== 'door')
-    throw gameplayError('The requested door is not available', 'door-unavailable', 403);
   const visibility = playerCreatureVisibility({
     world,
     creatures: scene.creatures,
@@ -862,6 +1035,14 @@ export function playerDoorState(scene, library, ownedIds, command) {
     publishedIds: world.listMaps().map(({ id }) => id),
     observerTokenId: command.observerTokenId,
   });
+  const door =
+    world.getConnections().find((entry) => entry.id === command.doorId) ||
+    (visibility.observer &&
+      world
+        .getLogicalPassages(visibility.observer.mapId)
+        .find((entry) => entry.id === command.doorId));
+  if (!door || !['door', 'trap-door'].includes(door.kind))
+    throw gameplayError('The requested door is not available', 'door-unavailable', 403);
   if (
     !visibility.observer ||
     !nearbyDoors(
@@ -885,7 +1066,15 @@ export async function executePlayerCommand(
   scene,
   library,
   command,
-  { dice, ownedIds = [], placementGrant, undo = new Map() } = {}
+  {
+    dice,
+    ownedIds = [],
+    placementGrant,
+    undo = new Map(),
+    world,
+    ownerFreeRoam = false,
+    groundBatch = false,
+  } = {}
 ) {
   if (command.kind === 'place')
     return placePlayerCharacter(scene, library, command.payload, placementGrant);
@@ -894,7 +1083,11 @@ export async function executePlayerCommand(
       dice,
       id: command.commandId,
       useSlowFall: command.payload.useSlowFall,
+      diceColor: command.payload.diceColor,
       closest: command.payload.closest,
+      world,
+      ownerFreeRoam,
+      groundBatch,
     });
   const runtime = gameplayRuntime(scene, library, undo);
   const actor = runtime.actors.find((entry) => entry.id === command.tokenId);
@@ -1000,23 +1193,50 @@ export async function executePlayerCommand(
     const status = runtime.combat.status(actor);
     if ((status.active && !status.isTurn) || status.busy || status.downed)
       throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
-    if (
-      !runtime.world
-        .getConnections(actor.mapId)
-        .some((entry) => entry.id === command.payload.connectionId)
-    )
+    const physical = runtime.world
+      .getConnections(actor.mapId)
+      .some((entry) => entry.id === command.payload.connectionId);
+    const logical = runtime.world
+      .getLogicalPassages(actor.mapId)
+      .some((entry) => entry.id === command.payload.connectionId);
+    if (!physical && !logical)
       throw gameplayError('This connection is not available here', 'unreachable');
     let plan;
     try {
-      plan = runtime.world.planConnection(command.payload.connectionId, actor.mapId, actor.world, {
-        travelMode: actor.flightActive ? 'fly' : 'ground',
+      const pose = scene.creatures.find((entry) => entry.id === actor.id).pose;
+      const travelMode = actor.flightActive ? 'fly' : 'ground';
+      const options = {
+        travelMode,
+        creatureSize: actor.creatureSize,
         action: command.payload.action,
         occupants: runtime.actors.filter((entry) => entry !== actor),
-      });
+        allowanceFeet: playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        ...(pose.kind === 'ledge' ? { openingHold: pose.openingId } : {}),
+        ...(pose.kind === 'grip' ? { surfaceGrip: pose.grip } : {}),
+      };
+      plan = logical
+        ? runtime.world.planLogicalPassage(
+            command.payload.connectionId,
+            actor.mapId,
+            actor.world,
+            options
+          )
+        : runtime.world.planConnection(
+            command.payload.connectionId,
+            actor.mapId,
+            actor.world,
+            options
+          );
     } catch (error) {
       if (!(error instanceof ConnectionUnavailableError)) throw error;
       throw gameplayError(error.message, 'unreachable');
     }
+    if (
+      plan.kind === 'window' &&
+      plan.travelMode === 'ground' &&
+      getTokenConditions(actor).includes('prone')
+    )
+      throw gameplayError('Stand up before climbing through an opening', 'unreachable');
     if (plan.fall)
       throw gameplayError(
         'Release requires an authoritative physical landing',
@@ -1038,6 +1258,7 @@ export async function executePlayerCommand(
     actor.flightActive = moved.pose.kind === 'flight';
     runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
+    followMovedCreature(next, moved);
     encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
@@ -1058,24 +1279,46 @@ export async function executePlayerCommand(
   }
   if (command.kind === 'flight.drop') {
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
-    if (saved.pose.kind !== 'flight')
-      throw gameplayError('Only an airborne creature can drop', 'flight-unavailable');
+    if (!['flight', 'ledge', 'grip'].includes(saved.pose.kind))
+      throw gameplayError('Only an airborne or held creature can drop', 'flight-unavailable');
     const from = runtime.world.getCampaignPosition(actor.id);
     const landing = runtime.world.findSupportBelow(from, { mapId: actor.mapId });
-    if (!landing) throw gameplayError('There is no supported landing below', 'landing-unavailable');
+    if (
+      !landing ||
+      (requiresLogicalLandingClearance(landing) &&
+        logicalPassageLandingOccupied(
+          runtime.world,
+          landing,
+          runtime.actors.filter((entry) => entry !== actor)
+        ))
+    )
+      throw gameplayError('There is no clear landing below', 'landing-unavailable');
     const distanceFeet = Math.max(0, from.y - landing.positionFeet.y);
-    const outcome = await applyPlayerFall(
+    const fall = await applyPlayerFall(
       runtime,
+      scene,
       library,
       actor,
       {
         id: command.commandId,
         distanceFeet,
         useSlowFall: command.payload.useSlowFall,
+        diceColor: command.payload.diceColor,
+        rollMapId: landing.mapId,
         ignoreFlight: true,
       },
       dice
     );
+    if (fall.rerollRequired)
+      return {
+        scene,
+        receipt: {
+          type: 'flight.drop',
+          tokenId: actor.id,
+          rerollRequired: true,
+          ...(fall.roll ? { roll: fall.roll } : {}),
+        },
+      };
     const transfer = campaignLandingForSupport(runtime.world, actor, landing);
     const targetMap = runtime.world.getMap(landing.mapId);
     actor.mapId = landing.mapId;
@@ -1096,6 +1339,7 @@ export async function executePlayerCommand(
       ...(landing.surfaceId ? { surfaceId: landing.surfaceId } : {}),
     };
     next.combat = runtime.combat.snapshot();
+    followMovedCreature(next, moved);
     encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
@@ -1103,7 +1347,8 @@ export async function executePlayerCommand(
         type: 'flight.drop',
         tokenId: actor.id,
         distanceFeet,
-        result: outcome,
+        result: fall.outcome,
+        roll: fall.roll,
         placement: {
           mapId: actor.mapId,
           gridX: actor.gridX,
@@ -1130,15 +1375,26 @@ export async function executePlayerCommand(
     const unit = map.grid.tileWorldSize / 5;
     const costFeet = takeoff ? FLIGHT_TAKEOFF_FEET : command.payload.feet;
     const position = { ...actor.world, y: actor.world.y + (lower ? -costFeet : costFeet) * unit };
-    const support = lower
-      ? runtime.world.findSupportBelow(runtime.world.toCampaignPosition(actor.mapId, actor.world), {
+    const fromFeet = runtime.world.toCampaignPosition(actor.mapId, actor.world);
+    const targetFeet = runtime.world.toCampaignPosition(actor.mapId, position);
+    const support = !takeoff
+      ? runtime.world.findSupportBelow(fromFeet.y >= targetFeet.y ? fromFeet : targetFeet, {
           mapId: actor.mapId,
         })
       : null;
-    const targetFeet = runtime.world.toCampaignPosition(actor.mapId, position);
-    if (support && targetFeet.y < support.positionFeet.y - 1e-6)
+    if (lower && support && targetFeet.y < support.positionFeet.y - 1e-6)
       throw gameplayError('That descent would go below the supported floor', 'flight-blocked');
-    const landed = support && Math.abs(targetFeet.y - support.positionFeet.y) <= 1e-6;
+    const landed = lower && support && Math.abs(targetFeet.y - support.positionFeet.y) <= 1e-6;
+    if (
+      (support?.sourcePositionFeet || (landed && requiresLogicalLandingClearance(support))) &&
+      logicalPassageLandingOccupied(
+        runtime.world,
+        support,
+        runtime.actors.filter((entry) => entry !== actor),
+        Math.min(fromFeet.y, targetFeet.y)
+      )
+    )
+      throw gameplayError('There is no clear shaft path or landing', 'landing-unavailable');
     const body = runtime.world.toCampaignBounds(actor.mapId, {
       min: {
         x: actor.world.x - 0.5 * unit,
@@ -1180,6 +1436,7 @@ export async function executePlayerCommand(
       actor.world = { ...support.world };
     } else moved.pose = { kind: 'flight', world: position };
     next.combat = runtime.combat.snapshot();
+    followMovedCreature(next, moved);
     encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
@@ -1253,7 +1510,10 @@ export async function executePlayerCommand(
             (request.attack && getTokenConditions(actor).includes('prone')));
         const mode =
           !!advantage === !!disadvantage ? 'normal' : advantage ? 'advantage' : 'disadvantage';
-        roll = await dice.roll({ ...request, mode }, targeting.rollContext());
+        roll = await dice.roll(
+          { ...request, mode, diceColor: command.payload.diceColor },
+          targeting.rollContext()
+        );
         roll.mapId = actor.mapId;
         rolls.push(roll);
         if (roll.rerollRequired) {
@@ -1294,6 +1554,12 @@ export async function executePlayerCommand(
     const next = copy(scene);
     next.combat = runtime.combat.snapshot();
     encodeScene(next, { ruleset: library.ruleset, library });
+    const savedActor = next.creatures.find((entry) => entry.id === actor.id);
+    const character = library.get(actor.characterSheetId);
+    const visual =
+      savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
+        ? combatVisualForUse(result, character, library.catalog)
+        : null;
     return {
       scene: next,
       receipt: {
@@ -1302,53 +1568,22 @@ export async function executePlayerCommand(
         actionId: result.id,
         cost: result.cost,
         sequence: result.sequence,
+        ...(visual ? { visual } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),
     };
   }
   if (command.kind === 'roll') {
-    const map = runtime.world.getMap(actor.mapId);
-    const creatures = scene.creatures.map((entry) => ({
-      ...entry,
-      mapId: scene.version === 3 ? entry.mapId : 'map-main',
-    }));
-    const visibility = playerCreatureVisibility({
-      world: runtime.world,
-      creatures,
+    const targeting = new ServerTargeting({
+      runtime,
+      scene,
+      library,
+      actor,
       ownedIds: [actor.characterSheetId],
-      publishedIds: runtime.world.listMaps().map((entry) => entry.id),
-      observerTokenId: actor.id,
-    });
-    const projected = visibility.visible.map((entry) => {
-      const point = runtime.world.projectCreature(entry.id, actor.mapId).world;
-      return {
-        gridX: Math.floor(point.x / map.grid.tileWorldSize),
-        gridY: Math.floor(point.z / map.grid.tileWorldSize),
-      };
     });
     const scope = runtime.combat.captureRoll(actor);
-    const roll = await dice.roll(command.payload, {
-      metrics: { cols: map.grid.cols, rows: map.grid.rows, tileSize: map.grid.tileWorldSize },
-      groundHeights: map.terrain.heights.map((row) =>
-        row.map((height) => height * map.terrain.worldElevationUnit)
-      ),
-      obstacles: collectCollisionObstacles(
-        {
-          gameManager: {
-            placedTokens: projected,
-            spatial: {
-              tileWorldSize: map.grid.tileWorldSize,
-              gridToWorld: (x, z) => ({
-                x: x * map.grid.tileWorldSize,
-                z: z * map.grid.tileWorldSize,
-              }),
-            },
-          },
-        },
-        { tileSize: map.grid.tileWorldSize }
-      ),
-    });
+    const roll = await dice.roll(command.payload, targeting.rollContext());
     roll.mapId = actor.mapId;
     await runtime.combat.recordRoll(scope, {
       label: roll.label,
@@ -1390,38 +1625,51 @@ function placePlayerCharacter(scene, library, payload, grant) {
   if (scene.combat.active) throw gameplayError('Place characters outside combat', 'combat-active');
   if (scene.creatures.some((actor) => actor.characterId === payload.characterId))
     throw gameplayError('This character already has a placed actor', 'already-placed', 409);
+  if (grant.area && !payload.target)
+    throw gameplayError('Choose a floor in the designated placement area', 'invalid-placement');
   const definition = getCharacterDefinition(payload.appearance);
   if (!definition)
     throw gameplayError('Choose an explicit supported character model', 'invalid-model');
   const character = library.get(payload.characterId);
+  if (character.tokenAppearance && character.tokenAppearance !== definition.id)
+    throw gameplayError("Use this character's saved token appearance", 'appearance-forbidden', 403);
   const runtime = gameplayRuntime(scene, library);
+  if (!runtime.world.listMaps().some((entry) => entry.id === grant.mapId))
+    throw gameplayError(
+      'The designated placement area is no longer available',
+      'placement-forbidden',
+      403
+    );
   const map = runtime.world.getMap(grant.mapId);
   const unit = map.grid.tileWorldSize / 5;
-  const x = (grant.gridX + 0.5) * 5,
-    z = (grant.gridY + 0.5) * 5;
-  const below =
-    (map.terrain.heights[grant.gridY]?.[grant.gridX] * map.terrain.worldElevationUnit) / unit;
-  const support = runtime.world.getMapGeometry(grant.mapId).findSupport(x, z, {
-    belowFeet: below + 1e-5,
-    clearanceFeet: 5,
-    surfaceId: grant.surfaceId,
-  });
-  if (!support)
-    throw gameplayError('The granted cell has no supported clear floor', 'invalid-placement');
-  const position = { x: x * unit, y: support.heightFeet * unit, z: z * unit };
-  for (const actor of runtime.actors) {
-    if (!runtime.world.sharesLocation(actor.mapId, grant.mapId)) continue;
-    const other = runtime.world.toMapPosition(
-      grant.mapId,
-      runtime.world.getCampaignPosition(actor.id)
+  const target = payload.target || { mapId: grant.mapId, gridX: grant.gridX, gridY: grant.gridY };
+  if (
+    target.mapId !== grant.mapId ||
+    (!grant.area && (target.gridX !== grant.gridX || target.gridY !== grant.gridY))
+  )
+    throw gameplayError(
+      'Place this character only in the DM-designated area',
+      'placement-forbidden',
+      403
     );
-    if (
-      Math.floor(other.x / map.grid.tileWorldSize) === grant.gridX &&
-      Math.floor(other.z / map.grid.tileWorldSize) === grant.gridY &&
-      Math.abs(other.y - position.y) < map.grid.tileWorldSize
-    )
-      throw gameplayError('The granted cell is occupied', 'occupied-placement');
-  }
+  const elevation = grant.area ? target.elevationFeet : undefined;
+  const surface =
+    elevation === undefined
+      ? null
+      : {
+          kind: 'floor',
+          mapId: grant.mapId,
+          point: { y: elevation * unit },
+        };
+  const pose = placementPose(
+    {},
+    scene,
+    runtime.world,
+    grant.mapId,
+    target.gridX,
+    target.gridY,
+    surface
+  );
   const next = copy(scene);
   const counts = new Map(next.tokenCounters.types);
   const instanceNumber = (counts.get(definition.id) || 0) + 1;
@@ -1434,18 +1682,15 @@ function placePlayerCharacter(scene, library, payload, grant) {
     nameMode: 'character',
     characterId: character.id,
     ...(scene.version === 3 ? { mapId: grant.mapId } : {}),
-    gridX: grant.gridX,
-    gridY: grant.gridY,
+    gridX: target.gridX,
+    gridY: target.gridY,
     facingAngle: 0,
     movement: { mode: 'walk', type: 'default' },
-    allegiance: 'neutral',
+    allegiance:
+      character.characterKind === 'npc' ? (character.disposition ?? 'neutral') : 'neutral',
     creatureType: 'humanoid',
     creatureSize: 'medium',
-    pose: {
-      kind: 'ground',
-      world: position,
-      ...(support.id !== 'terrain' ? { surfaceId: support.id } : {}),
-    },
+    pose,
   };
   next.creatures.push(actor);
   next.tokenCounters = { nextId: next.tokenCounters.nextId + 1, types: [...counts] };

@@ -76,6 +76,39 @@ afterEach(() => {
 });
 
 describe('Selection ring support-surface alignment', () => {
+  test('stays above a raised visual floor when the grid uses extra clearance', async () => {
+    const { adapter, token, mesh, state } = fixture();
+    mesh.rotation.set(0, 0.6, 0);
+    mesh.scale.set(1.2, 0.5, 1.1);
+    state.wallMotion = null;
+    state.phase = 'idle';
+    adapter.gameManager.threeSceneManager = { _gridOverlayLineOffset: 0.045 };
+    await adapter._showSelectionIndicator(token);
+    expect(ringPose(token).center.y).toBeGreaterThan(token.world.y + 0.03);
+  });
+
+  test('keeps the raised ring on a selected creature projected from another map', async () => {
+    const { adapter, token, mesh, state } = fixture();
+    mesh.rotation.set(0, 0.6, 0);
+    state.wallMotion = null;
+    state.phase = 'idle';
+    token.mapId = 'other-map';
+    adapter.gameManager.campaignMapId = 'active-map';
+    adapter.gameManager.campaignWorld = {
+      sharesLocation: () => true,
+      toCampaignPosition: (_mapId, point) => point,
+      toMapPosition: (_mapId, point) => ({ ...point, x: point.x + 10, z: point.z + 5 }),
+    };
+    adapter.gameManager.threeSceneManager = { _gridOverlayLineOffset: 0.045 };
+    mesh.position.x += 10;
+    mesh.position.z += 5;
+    await adapter._showSelectionIndicator(token);
+    const center = ringPose(token).center;
+    expect(center.x).toBeCloseTo(mesh.position.x);
+    expect(center.z).toBeCloseTo(mesh.position.z);
+    expect(center.y).toBeGreaterThan(token.world.y + 0.03);
+  });
+
   test.each([0.5, 1, 2])(
     'blue and yellow flight rings share a ground anchor through altitude and terrain changes at tile scale %s',
     async (tileSize) => {
@@ -123,6 +156,28 @@ describe('Selection ring support-surface alignment', () => {
       belowFeet: token.world.y * scale + 1e-5,
     });
     expect(ground).toEqual({ x: token.world.x, y: 1, z: token.world.z });
+  });
+
+  test('a public flyer without visible support keeps selection on the creature', async () => {
+    const { adapter, token, mesh } = fixture();
+    adapter.gameManager.publicPlayerPresentation = {};
+    adapter.gameManager.campaignMapId = 'upper';
+    adapter.gameManager.campaignWorld = {
+      toCampaignPosition: (_mapId, point) => point,
+      findSupportBelow: () => null,
+    };
+    adapter.gameManager.terrainEngine = { geometry: {} };
+    token.mapId = 'upper';
+    token.flightActive = true;
+    expect(adapter.getTokenGroundPosition(token)).toBeNull();
+    await adapter._showSelectionIndicator(token);
+    const center = ringPose(token).center;
+    const position = mesh.getWorldPosition(new three.Vector3());
+    expect(center.x).toBeCloseTo(position.x);
+    expect(center.z).toBeCloseTo(position.z);
+    expect(center.y).toBeGreaterThan(position.y - 0.1);
+    delete adapter.gameManager.publicPlayerPresentation;
+    expect(() => adapter.getTokenGroundPosition(token)).toThrow(/physical support/i);
   });
 
   test.each([

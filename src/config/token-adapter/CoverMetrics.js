@@ -16,6 +16,40 @@ export const COVER_POSES = {
       'b876f19b25deb34bc50c54c20423a2098884ef7797a3940b69fdfad6f3c0163d',
     'assets/animated-sprites/stand to cover (2).fbx':
       '0f8b0b2928dec4ec323377c868450c5f6280f4d41e39a6f819a3303b61621f9e',
+    'assets/protected/quaternius-elf-female.ttasset':
+      '9a8172e94a070e5543f78945a0af7414359553c2a13aff7bf05287f93b689d1e',
+    'assets/protected/quaternius-elf-male.ttasset':
+      '7e1c528fce0b87dfa4d09ef005d5b10144d28076e12ef252710809a6073ec33d',
+    'assets/protected/quaternius-imp.ttasset':
+      '11b13d6ea3538cb05e8aab0bdbbb41df7acd70197258a671cb37e5f62b461e29',
+    'assets/protected/quaternius-orc-female.ttasset':
+      '5fa2cbe8f214b356ca76637a7d885b8c8c925e302a2f50b9eff0a88011602964',
+    'assets/protected/quaternius-orc-male.ttasset':
+      '64d6c122f5e51d49363610c5756dc401d2b25eee58d401f511e437b79abdaa21',
+    'assets/protected/quaternius-puglin.ttasset':
+      'b805bb008f1791a96673f3876b05019a8b5bceab66b56f26814ac01845be779f',
+    'src/config/CharacterCatalog.js':
+      '6f1256740c3ccbb903c151fd8e140a26b1fbbcac0e5a4852cce05036c3e5fa1e',
+    'src/config/HumanoidActionCatalog.js':
+      '6abcf817cd17385b6a45ecb250acfe5eec317196f263ecf9bd0b951aefa166e3',
+    'src/config/WeaponVisualCatalog.js':
+      'e6350187028d4b6da65aee48d26710e74ba5757c7ce44bdb5a5d5bee1504e8e1',
+    'src/config/token-adapter/MannequinConfig.js':
+      '278c1340d21415cfd28a492d0af4a87725da05ab46785e613726e969eb941230',
+    'src/scene/token-adapter/AnimationController.js':
+      '62c9305cd9a836362765cf4e16685071439b6f345c70e4026d69e9e0f5bd574b',
+    'src/scene/token-adapter/HumanoidRig.js':
+      'f8b76376606b8e4d0a8ec01fa2deb7ff425bf51d290344c6f18ac8b405f54d2e',
+    'src/scene/token-adapter/ManualActionMotion.js':
+      '217f45eb6a59de4a3fba2bca94834118d5a360529fdcc04be47facf8bb081137',
+    'src/scene/token-adapter/MeshFactory.js':
+      '435a3d2d6774684a14f28a5abe4d456e56fb9e906bf3eaaea75b02bc0fc9111c',
+    'src/scene/token-adapter/WeaponVisuals.js':
+      'c3b12b87c56aefa137bc56b563fa186fa8dc15d8cb6bacd1a83b64b025f7f5ff',
+    'src/scene/token-adapter/spatial/RootMotion.js':
+      'd6cdfb0d916d650bc546998a72c0ce0ec2b47c76c5d6d13e8c7d2a37e8663f24',
+    'tools/measure-cover-poses.js':
+      '43cd314dbe6998e029bb79ae9e46a09f1a1d852b7dfe553d826804273edaf436',
   },
   metrics: {
     mannequin: {
@@ -41,6 +75,30 @@ export const COVER_POSES = {
     monk: {
       height: 0.6895867715128121,
       back: 0.192658803275563,
+    },
+    'quaternius-elf-female': {
+      height: 0.6455435256741059,
+      back: 0.08874390044405901,
+    },
+    'quaternius-elf-male': {
+      height: 0.6459576279325593,
+      back: 0.08909716745556615,
+    },
+    'quaternius-orc-female': {
+      height: 0.6635459390472966,
+      back: 0.03621430307931783,
+    },
+    'quaternius-orc-male': {
+      height: 0.698087600402502,
+      back: 0.0824220637051123,
+    },
+    'quaternius-imp': {
+      height: 0.6364308119874919,
+      back: 0.2211109803538338,
+    },
+    'quaternius-puglin': {
+      height: 0.8405313835791538,
+      back: 0.41285227013900994,
     },
   },
 };

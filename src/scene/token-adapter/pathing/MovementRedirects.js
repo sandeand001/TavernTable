@@ -8,6 +8,46 @@ const EPSILON = 1e-7;
 
 // -- Accept the latest destination without abandoning an unfinished traversal --
 
+function _nextGroundMovementCheckpoint(token, world, { advance = false } = {}) {
+  const job = this._movementRoutes.get(token);
+  const state = this._movementStates.get(token);
+  if (
+    !job ||
+    !state?.pathActive ||
+    !state.pathGoal?.world ||
+    job.flight ||
+    job.physicalClimb ||
+    job.layered ||
+    state.traversal ||
+    state.wallMotion ||
+    state.activeStep ||
+    state.climbQueued
+  )
+    return null;
+  const start = job.segmentStartWorld;
+  const origin = this._mapWorldToGrid(start);
+  if (!start || !origin) return null;
+  const target = state.pathGoal.world;
+  const dx = state.pathGoal.gridX - origin.gridX;
+  const dy = state.pathGoal.gridY - origin.gridY;
+  const steps = Math.max(Math.abs(dx), Math.abs(dy));
+  const distance = Math.hypot(target.x - start.x, target.z - start.z);
+  if (!steps || !(distance > EPSILON)) return null;
+  const travelled = (Math.hypot(world.x - start.x, world.z - start.z) / distance) * steps;
+  const rounded = Math.round(travelled);
+  const next =
+    Math.abs(travelled - rounded) < EPSILON ? rounded + (advance ? 1 : 0) : Math.ceil(travelled);
+  const completed = Math.max(0, Math.min(steps, next));
+  const gridX = origin.gridX + Math.sign(dx) * completed;
+  const gridY = origin.gridY + Math.sign(dy) * completed;
+  const height = this._getTerrainHeight(gridX, gridY);
+  const flat = Math.abs(start.y - target.y) < EPSILON && !state.groundTransition;
+  const point = flat
+    ? this._lerp3(start, target, completed / steps)
+    : this.gameManager.spatial.gridToWorld(gridX + 0.5, gridY + 0.5, height);
+  return { gridX, gridY, height, world: point, completed, steps, flat };
+}
+
 function _queueMovementRedirect(token, destination) {
   const job = this._movementRoutes.get(token);
   const state = this._movementStates.get(token);
@@ -82,25 +122,10 @@ function _prepareMovementRedirect(token, job) {
     !['walk', 'start', 'stop'].includes(state.phase)
   )
     return;
-  const start = job.segmentStartWorld;
-  const target = state.pathGoal.world;
-  const origin = this._mapWorldToGrid(start);
-  if (!start || !origin) return;
-  const dx = state.pathGoal.gridX - origin.gridX;
-  const dy = state.pathGoal.gridY - origin.gridY;
-  const steps = Math.max(Math.abs(dx), Math.abs(dy));
-  if (!steps) return;
   const world = this._resolveTokenWorldPosition(token);
-  const distance = Math.hypot(target.x - start.x, target.z - start.z);
-  if (!(distance > EPSILON)) return;
-  const travelled = (Math.hypot(world.x - start.x, world.z - start.z) / distance) * steps;
-  const rounded = Math.round(travelled);
-  const next = Math.abs(travelled - rounded) < EPSILON ? rounded : Math.ceil(travelled);
-  const completed = Math.max(0, Math.min(steps, next));
-  const gridX = origin.gridX + Math.sign(dx) * completed;
-  const gridY = origin.gridY + Math.sign(dy) * completed;
-  const height = this._getTerrainHeight(gridX, gridY);
-  const goalWorld = this.gameManager.spatial.gridToWorld(gridX + 0.5, gridY + 0.5, height);
+  const checkpoint = this._nextGroundMovementCheckpoint(token, world);
+  if (!checkpoint) return;
+  const { gridX, gridY, height, world: goalWorld, completed, steps } = checkpoint;
   job.segmentCost *= completed / steps;
   job.current = { gridX, gridY, height, world: goalWorld };
   job.points = [job.current];
@@ -121,17 +146,31 @@ function _applyMovementRedirect(token) {
   if (!job?.redirect) return false;
   job.redirectReady = true;
   const state = this._movementStates.get(token);
+  const services = this.gameManager.characterServices;
+  const busy = services?.combat?.isActionBusy(token);
+  const continueGroundLoop =
+    !busy &&
+    state?.phase === 'walk' &&
+    !state.activeStep &&
+    !state.wallMotion &&
+    !state.traversal &&
+    !token.flightActive &&
+    this._tokenAnimationData.get(token)?.current === state.loopActionKey;
   if (state && state.phase !== 'climb-hold') {
     this._unlockTokenWorldAuthority(state);
-    this._resetMovementState(state, { clearStopFlags: true });
+    this._resetMovementState(state, {
+      clearStopFlags: true,
+      preserveAnimation: continueGroundLoop,
+    });
   }
-  const services = this.gameManager.characterServices;
-  if (services?.combat?.isActionBusy(token)) return true;
+  if (busy) return true;
   const destination = job.redirect;
   const allowance = Math.max(0, job.settings.speed - job.spent);
   job.continuing = true;
   this._finishPlannedMovement(token);
   const result = this._requestPlannedMovement(token, destination, { allowance, closest: true });
+  if (continueGroundLoop && !this._movementRoutes.has(token))
+    this._resetMovementState(state, { clearStopFlags: true });
   if (!this._movementRoutes.has(token) && !job.combat?.active && token.characterSheetId)
     job.combat?.completeFreeMovement(token);
   this._movementRangeDirty = true;
@@ -244,6 +283,7 @@ function _closestMovementDestination(token, destination, range) {
 // -- Installation --
 
 export function installMovementRedirectMethods(prototype) {
+  prototype._nextGroundMovementCheckpoint = _nextGroundMovementCheckpoint;
   prototype._queueMovementRedirect = _queueMovementRedirect;
   prototype._prepareMovementRedirect = _prepareMovementRedirect;
   prototype._applyMovementRedirect = _applyMovementRedirect;

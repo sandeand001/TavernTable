@@ -9,6 +9,8 @@ const { ImmutableCloudObjects } = require('./immutable-objects.js');
 const { PrivateCampaignAssets } = require('./campaign-assets.js');
 const { createCloudHttpHandler } = require('./cloud-http.js');
 const { HostResources } = require('../host-resources.js');
+const { loadProtectedAssetKeys } = require('./protected-assets.js');
+const { SceneryModels } = require('../scenery-models.js');
 
 function jsonResponse(response, status, value, headers = {}) {
   const body = JSON.stringify(value);
@@ -25,12 +27,22 @@ function jsonResponse(response, status, value, headers = {}) {
 async function createProductionHost() {
   const runtime = await createProductionRuntime();
   let server;
+  let sceneryModels;
   try {
     const root = path.resolve(__dirname, '..', '..');
+    const protectedAssetKeys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    sceneryModels = new SceneryModels({ root, protectedAssetKeys });
     const manifest = JSON.parse(
       await fs.readFile(path.join(root, 'assets', 'data', 'resources', 'manifest.json'), 'utf8')
     );
-    const access = new CloudAccountAccess({ auth: runtime.auth, firestore: runtime.firestore });
+    const access = new CloudAccountAccess({
+      auth: runtime.auth,
+      firestore: runtime.firestore,
+      eligibilityMode: runtime.config.eligibilityMode,
+    });
     const store = new CloudCampaignStore({
       firestore: runtime.firestore,
       access,
@@ -38,11 +50,13 @@ async function createProductionHost() {
       resources: new HostResources({ root, manifest }),
       objects: new ImmutableCloudObjects({ bucket: runtime.bucket }),
       assets: new PrivateCampaignAssets({ bucket: runtime.bucket }),
+      sceneryModels,
     });
     const api = createCloudHttpHandler({
       access,
       store,
       allowedOrigins: runtime.config.allowedOrigins,
+      protectedAssetKeys,
     });
     server = http.createServer(async (request, response) => {
       try {
@@ -95,6 +109,7 @@ async function createProductionHost() {
               errors.push(error);
             }
             try {
+              sceneryModels.dispose();
               await runtime.close();
             } catch (error) {
               errors.push(error);
@@ -106,6 +121,7 @@ async function createProductionHost() {
     };
   } catch (error) {
     try {
+      sceneryModels?.dispose();
       await runtime.close();
     } catch (cleanupError) {
       throw new AggregateError(

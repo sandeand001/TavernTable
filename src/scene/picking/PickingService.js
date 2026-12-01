@@ -7,7 +7,7 @@
 
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { connectionFeatureBounds } from '../../campaigns/CampaignConnections.js';
-import { WALKABLE_ROOF_NORMAL_Y } from '../../terrain/SurfaceNavigation.js';
+import { WALKABLE_RAMP_NORMAL_Y, WALKABLE_ROOF_NORMAL_Y } from '../../terrain/SurfaceNavigation.js';
 
 export class PickingService {
   // ── Constructor ───────────────────────────────────────────────────
@@ -123,6 +123,9 @@ export class PickingService {
   }
 
   _executeGroundPick(three, clientX, clientY, targetElement = null) {
+    this.gameManager?.threeSceneManager?._boundaryWallCutaway?.update(
+      this.gameManager.threeSceneManager.camera
+    );
     if (!this._preparePointerRay(three, clientX, clientY, targetElement)) return null;
     const gm = this.gameManager;
     let worldX;
@@ -145,7 +148,9 @@ export class PickingService {
         this._raycaster.intersectObject(mesh, true, this._terrainIntersections);
       this._terrainIntersections.sort((a, b) => a.distance - b.distance);
       if (this._terrainIntersections.length) {
-        const firstHit = this._terrainIntersections[0];
+        const firstHit = this._terrainIntersections.find(
+          (hit) => !hit.object.userData.accessIndicator && !hit.object.userData.accessHitTarget
+        );
         if (firstHit?.point) {
           terrainDistance = Number.isFinite(firstHit.distance) ? firstHit.distance : Infinity;
           this._hitPoint.copy(firstHit.point);
@@ -185,20 +190,26 @@ export class PickingService {
           } else if (wallNormal && gm.terrainEngine?.geometry.hasVolumes) {
             const scale = 5 / safeTileSize;
             const support =
-              wallNormal.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6
+              wallNormal.y >= WALKABLE_RAMP_NORMAL_Y - 1e-6
                 ? gm.terrainEngine.geometry.findSupport(
                     Math.min(gm.cols * 5 - 1e-6, Math.max(0, worldX * scale)),
                     Math.min(gm.rows * 5 - 1e-6, Math.max(0, worldZ * scale)),
                     { belowFeet: worldY * scale + 1e-5 }
                   )
                 : null;
+            const walkableRamp =
+              support?.layerId === 'stairs' &&
+              gm.terrainEngine.geometry.isCurvedSupport?.(support.id) === true &&
+              wallNormal.y >= WALKABLE_RAMP_NORMAL_Y - 1e-6;
             const walkable =
               wallNormal.y > 0.9 ||
-              (support?.layerId === 'roof' && wallNormal.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6);
+              (support?.layerId === 'roof' && wallNormal.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6) ||
+              walkableRamp;
             surface = {
               kind: walkable ? 'floor' : 'ceiling',
               mapId: firstHit.object.userData.campaignMapId || gm.campaignMapId,
               surfaceId: support?.id ?? null,
+              ...(walkableRamp ? { walkableRamp: true } : {}),
               point: { x: worldX, y: worldY, z: worldZ },
               normal: { x: wallNormal.x, y: wallNormal.y, z: wallNormal.z },
             };
@@ -382,6 +393,26 @@ export class PickingService {
             closest = { connection, distance, world: local };
         }
       }
+      const markers = gm.threeSceneManager.scene.getObjectByName('LogicalPassageMarkers');
+      const hitTargets = gm.threeSceneManager.scene.getObjectByName('LogicalPassageHitTargets');
+      if (markers?.visible || hitTargets?.visible) {
+        const passages = new Map(
+          (world.getLogicalPassages?.(mapId) || []).map((passage) => [passage.id, passage])
+        );
+        const targets = [
+          ...(markers?.visible ? markers.children : []),
+          ...(hitTargets?.visible ? hitTargets.children : []),
+        ];
+        for (const hit of this._raycaster.intersectObjects(targets, false)) {
+          const passage = passages.get(hit.object.userData.passageId);
+          if (passage && (!closest || hit.distance < closest.distance))
+            closest = {
+              connection: passage,
+              distance: hit.distance,
+              world: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+            };
+        }
+      }
       const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
       if (doors?.visible) {
         const connections = new Map(
@@ -412,7 +443,7 @@ export class PickingService {
       ]);
       const occluders = [];
       gm.threeSceneManager.scene.traverseVisible((object) => {
-        if (!object.isMesh) return;
+        if (!object.isMesh || object.userData.accessHitTarget) return;
         for (let ancestor = object; ancestor; ancestor = ancestor.parent) {
           if (surfaces.has(ancestor.name) || ancestor.name.startsWith('Placeables:')) {
             occluders.push(object);
@@ -475,6 +506,94 @@ export class PickingService {
     } finally {
       this._recordPickMetrics(start);
     }
+  }
+
+  pickAreaGroundSync(clientX, clientY, targetElement = null) {
+    const local = this.pickGroundSync(clientX, clientY, targetElement);
+    const three = this._getThreeSync();
+    const scene = this.gameManager?.threeSceneManager?.scene;
+    const group = this.gameManager?.publicPlayerPresentation?.logicalGlimpses;
+    if (
+      !scene?.visible ||
+      !group?.visible ||
+      !group.parent ||
+      !this._preparePointerRay(three, clientX, clientY, targetElement)
+    )
+      return local;
+    const intersections = [];
+    for (const terrain of group.children) {
+      if (!terrain.isMesh || !terrain.visible || !terrain.userData.authorizedLogicalTerrain)
+        continue;
+      terrain.updateWorldMatrix(true, false);
+      three.Mesh.prototype.raycast.call(terrain, this._raycaster, intersections);
+    }
+    intersections.sort((a, b) => a.distance - b.distance);
+    const nearest = intersections[0];
+    if (!nearest) return local;
+    const localPoint = local?.surface?.point || local?.world;
+    const localDistance = localPoint
+      ? this._raycaster.ray.origin.distanceTo(
+          new three.Vector3(localPoint.x, localPoint.y, localPoint.z)
+        )
+      : Infinity;
+    const epsilon = (this.gameManager.spatial?.tileWorldSize || 1) * 1e-4;
+    if (nearest.distance >= localDistance - epsilon) return local;
+    const normal = this._extractWorldFaceNormal(nearest);
+    if (!normal || normal.y < 0.45) return null;
+    return {
+      world: { x: nearest.point.x, y: nearest.point.y, z: nearest.point.z },
+      surface: { kind: 'floor' },
+      connectedOrigin: true,
+    };
+  }
+
+  pickLogicalTargetSync(clientX, clientY, targetElement = null) {
+    const three = this._getThreeSync();
+    const scene = this.gameManager?.threeSceneManager?.scene;
+    const group = this.gameManager?.publicPlayerPresentation?.logicalGlimpses;
+    if (
+      !scene?.visible ||
+      !group?.visible ||
+      !this._preparePointerRay(three, clientX, clientY, targetElement)
+    )
+      return null;
+    const markers = group.children.filter(
+      (object) => typeof object.userData.logicalTargetId === 'string'
+    );
+    const models = this.gameManager.publicPlayerPresentation.logicalActorRoot?.children || [];
+    const targetId = (hit) => {
+      let object = hit.object;
+      let id = null;
+      let visible = true;
+      while (object) {
+        if (object.visible === false) visible = false;
+        id ||= object.userData.logicalTargetId || null;
+        object = object.parent;
+      }
+      return visible ? id : null;
+    };
+    for (const hit of this._raycaster.intersectObjects(markers, false)) {
+      const id = targetId(hit);
+      if (id) return id;
+    }
+    let nearest =
+      this.gameManager.token3DAdapter?.pickTokenByRay?.(this._raycaster, {
+        precise: true,
+      })?.distance ?? Infinity;
+    for (const name of ['TerrainMesh', 'MapInteriorWalls', 'MapPhysicalFloors']) {
+      const surface = scene.getObjectByName(name);
+      if (!surface?.visible) continue;
+      const hit = this._raycaster
+        .intersectObject(surface, true)
+        .find(({ object }) => !object.userData.accessIndicator && !object.userData.accessHitTarget);
+      if (hit) nearest = Math.min(nearest, hit.distance);
+    }
+    const epsilon = (this.gameManager.spatial?.tileWorldSize || 1) * 1e-4;
+    for (const hit of this._raycaster.intersectObjects(models, true)) {
+      const id = targetId(hit);
+      if (id && hit.distance <= nearest + epsilon) return id;
+    }
+    return null;
   }
 
   async pickAll(clientX, clientY, opts = {}) {

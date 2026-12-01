@@ -2,6 +2,7 @@ import * as three from 'three';
 import { PickingService } from '../../../../src/scene/picking/PickingService.js';
 import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
+import { updateLogicalPassageMarkers } from '../../../../src/scene/terrain/LogicalPassageMarkers.js';
 
 describe('Actual terrain-face wall picking', () => {
   let scene;
@@ -94,6 +95,123 @@ describe('Actual terrain-face wall picking', () => {
     expect(hit.token).toBeNull();
   });
 
+  test('connected-room target picking selects only an authorized visible marker', () => {
+    const group = new three.Group();
+    const marker = new three.Mesh(
+      new three.CylinderGeometry(0.25, 0.25, 0.2, 12),
+      new three.MeshBasicMaterial()
+    );
+    marker.position.set(0.5, 4, 0.5);
+    marker.userData.logicalTargetId = 'visible-target';
+    group.add(marker);
+    scene.add(group);
+    gm.publicPlayerPresentation = { logicalGlimpses: group };
+    scene.updateMatrixWorld(true);
+    expect(picking.pickLogicalTargetSync(100, 100)).toBe('visible-target');
+    expect(picking.pickGroundSync(100, 100).surface.kind).toBe('wall');
+    group.visible = false;
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
+    group.visible = true;
+    scene.visible = false;
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
+  });
+
+  test('connected-room native models can be targeted without picking a hidden model', () => {
+    const group = new three.Group();
+    const root = new three.Group();
+    const model = new three.Group();
+    model.userData.logicalTargetId = 'connected-model';
+    const body = new three.Mesh(
+      new three.BoxGeometry(0.5, 0.8, 0.5),
+      new three.MeshBasicMaterial()
+    );
+    body.position.set(0.5, 4, 0.5);
+    model.add(body);
+    root.add(model);
+    scene.add(group, root);
+    gm.publicPlayerPresentation = { logicalGlimpses: group, logicalActorRoot: root };
+    scene.updateMatrixWorld(true);
+    expect(picking.pickLogicalTargetSync(100, 100)).toBe('connected-model');
+    body.position.x = 1.5;
+    scene.updateMatrixWorld(true);
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
+    body.position.x = 0.5;
+    scene.updateMatrixWorld(true);
+    model.visible = false;
+    expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
+  });
+
+  test('an inset wall passage is clickable at the doorway without a selected creature', () => {
+    const terrain = scene.getObjectByName('TerrainMesh');
+    terrain.geometry.dispose();
+    terrain.geometry = new three.BoxGeometry(24, 0.1, 19).translate(12, -0.05, 9.5);
+    terrain.position.set(0, 0, 0);
+    const map = {
+      id: 'main',
+      grid: { cols: 24, rows: 19, tileWorldSize: 1 },
+      terrain: {
+        heights: Array.from({ length: 19 }, () => Array(24).fill(0)),
+        worldElevationUnit: 0.3,
+      },
+    };
+    const passage = {
+      id: 'inset',
+      kind: 'chamber',
+      ends: [
+        { mapId: 'main', side: 'west', offsetFeet: 80, wallFeet: 75 },
+        { mapId: 'other', side: 'east', offsetFeet: 20 },
+      ],
+    };
+    gm.cols = 24;
+    gm.rows = 19;
+    gm.campaignMapId = 'main';
+    gm.campaignWorld = {
+      getMap: () => map,
+      getConnections: () => [],
+      getLogicalPassages: () => [passage],
+      toCampaignPosition: (_id, point) => ({ x: point.x * 5, y: point.y * 5, z: point.z * 5 }),
+    };
+    gm.terrainEngine = { getHeightAt: () => 0 };
+    updateLogicalPassageMarkers(terrain, gm, three);
+    camera.position.set(17, 5, 16.5);
+    camera.lookAt(15, 0.8, 16.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe('inset');
+    const blocker = new three.Mesh(new three.BoxGeometry(0.2, 3, 1), new three.MeshBasicMaterial());
+    blocker.name = 'MapInteriorWalls';
+    blocker.position.set(16, 2.9, 16.5);
+    scene.add(blocker);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickConnectionSync(100, 100)).toBeNull();
+    blocker.visible = false;
+    passage.ends[0].side = 'east';
+    gm.playerInput = {};
+    updateLogicalPassageMarkers(terrain, gm, three);
+    camera.position.set(13, 5, 16.5);
+    camera.lookAt(15, 0.8, 16.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe('inset');
+  });
+
+  test('a visible connected-room wall is not accepted as a floor destination', () => {
+    const group = new three.Group();
+    const wall = new three.Mesh(
+      new three.PlaneGeometry(1, 1),
+      new three.MeshBasicMaterial({ side: three.DoubleSide })
+    );
+    wall.rotation.y = Math.PI / 2;
+    wall.position.set(0.5, 4, 0.5);
+    wall.userData.authorizedLogicalTerrain = true;
+    wall.raycast = () => {};
+    group.add(wall);
+    scene.add(group);
+    gm.publicPlayerPresentation = { logicalGlimpses: group };
+    scene.updateMatrixWorld(true);
+    expect(picking.pickAreaGroundSync(100, 100)).toBeNull();
+  });
+
   test('animated model setup discards stale skin bounds before precise picking without rebuilding them on every click', async () => {
     const geometry = new three.BoxGeometry(40, 180, 40);
     geometry.translate(0, 90, 0);
@@ -165,5 +283,53 @@ describe('Actual terrain-face wall picking', () => {
     expect(hit.surface.normal.x).toBe(-1);
     expect(hit.surface.point.y).toBeCloseTo(4);
     expect(hit.grid).toEqual({ gx: 1, gy: 0 });
+  });
+
+  test('a traversable ramp is picked as a floor rather than a ceiling', () => {
+    const mesh = scene.getObjectByName('TerrainMesh');
+    mesh.geometry.dispose();
+    mesh.geometry = new three.BoxGeometry(1, 0.1, 1);
+    mesh.position.set(0.5, 2, 0.5);
+    mesh.rotation.z = Math.atan(0.5);
+    gm.terrainEngine = {
+      geometry: {
+        hasVolumes: true,
+        findSupport: () => ({ id: 'ramp', layerId: 'stairs' }),
+        isCurvedSupport: (id) => id === 'ramp',
+      },
+    };
+    camera.position.set(0.5, 10, 0.5);
+    camera.lookAt(0.5, 2, 0.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickGroundSync(100, 100).surface).toMatchObject({
+      kind: 'floor',
+      surfaceId: 'ramp',
+    });
+  });
+
+  test.each([
+    ['accessIndicator', true],
+    ['accessIndicator', false],
+    ['accessHitTarget', true],
+  ])('access object %s does not change the terrain picked when visible is %s', (kind, visible) => {
+    const terrain = scene.getObjectByName('TerrainMesh');
+    terrain.geometry.dispose();
+    terrain.geometry = new three.BoxGeometry(1, 0.1, 1);
+    terrain.position.set(0.5, 0, 0.5);
+    const indicator = new three.Mesh(
+      new three.CircleGeometry(0.4, 24),
+      new three.MeshBasicMaterial({ side: three.DoubleSide })
+    );
+    indicator.userData[kind] = true;
+    indicator.visible = visible;
+    indicator.position.set(0, 1, 0);
+    indicator.rotation.x = -Math.PI / 2;
+    terrain.add(indicator);
+    camera.position.set(0.5, 10, 0.5);
+    camera.lookAt(0.5, 0, 0.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    expect(picking.pickGroundSync(100, 100).world.y).toBeCloseTo(0.05);
   });
 });

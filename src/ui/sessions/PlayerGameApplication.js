@@ -6,10 +6,21 @@ import PlayerControls from './PlayerControls.js';
 import CloudCacheControls from './CloudCacheControls.js';
 import { connectCharacterServices } from '../characters/characterServices.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { validatePlayerState } from '../../campaigns/PlayerPublicProtocol.js';
+import {
+  validateLivePlayerPresentation,
+  validatePlayerState,
+} from '../../campaigns/PlayerPublicProtocol.js';
 import { isCloudWorldCommandReceipt } from '../../campaigns/CloudProtocol.js';
 import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
+import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
+import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
+
+const samePresentedPlacement = (left, right) =>
+  samePlacement(left, right) &&
+  Number.isFinite(left?.facingAngle) &&
+  Number.isFinite(right?.facingAngle) &&
+  Math.abs(left.facingAngle - right.facingAngle) < 1e-6;
 
 function assertObserverSelection(state, cachedAssets) {
   validatePlayerState(state, { cachedAssets });
@@ -53,6 +64,7 @@ export default class PlayerGameApplication {
     this.selectionVersion = 0;
     this.observerId = initialState.observerTokenId;
     this.mapId = initialState.publicScene?.presentation.mapId;
+    this.presentationTasks = new Set();
     this.openSheet = openSheet;
     this.sheets = new PlayerCharacterSheets({
       connection,
@@ -78,6 +90,7 @@ export default class PlayerGameApplication {
         return this.state;
       },
       onReceipt: (receipt, context) => this.receiveReceipt(receipt, context),
+      onAccepted: (receipt, context) => this.receiveAccepted(receipt, context),
       onFailure: (error, context) => this.commandFailed(error, context),
       onChanged: (commands) => {
         if (this.destroyed || this.accessEnded) return;
@@ -89,7 +102,11 @@ export default class PlayerGameApplication {
         );
       },
     });
-    this.input = new PlayerInputController({ gameManager, commands: this.commands });
+    this.input = new PlayerInputController({
+      gameManager,
+      commands: this.commands,
+      application: this,
+    });
     connectCharacterServices(gameManager, {
       ...this.sheets.services,
       sheetContext: 'world',
@@ -97,6 +114,7 @@ export default class PlayerGameApplication {
     this.controls = new PlayerControls({
       identity,
       library: this.sheets.library,
+      gameManager: this.gameManager,
       onSheet: (id) => void this.showSheet(id).catch((error) => this.fail(error)),
       onObserver: (id) => void this.chooseObserver(id).catch((error) => this.fail(error)),
       onArea: (id) => void this.chooseArea(id).catch((error) => this.fail(error)),
@@ -105,9 +123,21 @@ export default class PlayerGameApplication {
       onRetry: () => void this.recoverPendingCommand().catch((error) => this.fail(error)),
       onDice: (sides, count) => this.input.rollDice(sides, count),
       onArrival: (id) => this.chooseArrivalGrant(id),
-      onPlace: (id, appearance, grantId) => this.commands.place(id, { appearance, grantId }),
+      onPlace: async (id, appearance, grantId) => {
+        const definition = getCharacterDefinition(appearance);
+        if (definition?.model.protectedKeyId) {
+          if (!gameManager.token3DAdapter?.prepareTokenAppearance)
+            throw new Error('Protected character model loading is unavailable');
+          await gameManager.token3DAdapter.prepareTokenAppearance(definition.id);
+        }
+        const grant = this.state.placementGrants?.find((entry) => entry.id === grantId);
+        if (grant?.area) return this.input.selectCharacterPlacement(id, appearance, grantId);
+        this.selectionVersion++;
+        return this.commands.place(id, { appearance, grantId });
+      },
       onRetrieve: (id) => this.commands.send('remove', id, {}),
       onDoor: (id, open) => this.changeDoor(id, open),
+      onPassage: (id, point) => this.traversalPopup?.open(id, point),
     });
     if (connection.kind === 'cloud-player' && connection.cache) {
       this.cacheControls = new CloudCacheControls({
@@ -140,7 +170,21 @@ export default class PlayerGameApplication {
 
   async start(state = this.state) {
     await this.showState(state);
+    if (state.observerTokenId === null && state.placementGrants?.length)
+      await this.chooseArrivalGrant(state.placementGrants[0].id);
     this.unsubscribe = this.connection.subscribe((event) => {
+      if (event.type === 'command-accepted') {
+        const acknowledgement = { ...event };
+        delete acknowledgement.type;
+        this.commands.acceptLive(acknowledgement);
+        return;
+      }
+      if (event.type === 'live-presentations') {
+        void this.receiveLivePresentations(event).catch((error) => {
+          if (!this.destroyed && !this.accessEnded) this.fail(error);
+        });
+        return;
+      }
       if (event.type === 'assets-status' && this.connection.kind === 'cloud-player') {
         if (this.destroyed || this.accessEnded) return;
         this.cacheControls?.updateStatus(event.status);
@@ -173,16 +217,17 @@ export default class PlayerGameApplication {
           this.notifiedCharactersRevision ?? -1,
           event.state.revision
         );
+        if (event.reconcile) {
+          for (const token of this.gameManager.placedTokens)
+            this.gameManager.token3DAdapter.cancelApprovedMovement(token);
+        }
         if (
           event.reconcile ||
           (this.presentationRevision !== undefined &&
             event.state.sceneRevision > this.presentationRevision &&
             !event.state.publicScene.updates.length)
-        ) {
-          for (const token of this.gameManager.placedTokens)
-            this.gameManager.token3DAdapter.cancelApprovedMovement(token);
+        )
           this.dice.cancel();
-        }
         this.cloudUpdatePending = true;
         this.commands.setStateError(new Error('Synchronizing the current live world...'));
         void this._drainCloudUpdates().catch((error) => this.fail(error));
@@ -243,6 +288,15 @@ export default class PlayerGameApplication {
         this.fail(new Error('Invalid session update. Reconnect before making further changes.'));
         return;
       }
+      if (
+        event.type === 'campaign' &&
+        event.campaignId === this.state.campaign.id &&
+        event.actorId === this.state.profile.id &&
+        event.kind === 'playerCommand' &&
+        this.commands.pending &&
+        this.commands.lastRequest?.awaitingFullReceipt
+      )
+        return;
       if (
         event.type === 'connected' ||
         event.type === 'disconnected' ||
@@ -363,17 +417,22 @@ export default class PlayerGameApplication {
     }
     if (this.observerId !== null && !this.traversalPopup)
       this.traversalPopup = new CampaignTraversalPopup({ gameManager: this.gameManager }).attach();
-    if (result.sharedMovements?.length || result.sharedVisuals?.length) {
+    if (result.sharedMovements?.length || result.sharedVisuals?.length || presentation.movement) {
       this.presentationRevision = state.sceneRevision;
-      try {
-        await Promise.all(
-          (result.sharedMovements || []).map((motion) =>
+      const presenting = (async () => {
+        const movements = [...(result.sharedMovements || [])];
+        const ownMovement = presentation.movement;
+        const ownIndex = ownMovement ? movements.length : -1;
+        if (ownMovement) movements.push(ownMovement);
+        const movementResults = await Promise.all(
+          movements.map((motion) =>
             this.gameManager.token3DAdapter.playApprovedMovement(
               this.gameManager.placedTokens.find(({ id }) => id === motion.tokenId),
               motion
             )
           )
         );
+        if (ownIndex >= 0) result.movementPresentation = movementResults[ownIndex];
         for (const entry of result.sharedVisuals || []) {
           if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
           await this.gameManager.token3DAdapter.playApprovedVisual(
@@ -381,10 +440,23 @@ export default class PlayerGameApplication {
             entry
           );
         }
-      } finally {
+      })();
+      const finalized = presenting.finally(() => {
+        this.presentationTasks.delete(finalized);
         if (this.presentationRevision === state.sceneRevision)
           this.presentationRevision = undefined;
-      }
+      });
+      result.presentation = finalized;
+      this.presentationTasks.add(finalized);
+      finalized.catch((error) => {
+        if (!this.destroyed && !this.accessEnded) {
+          this.controls.status.textContent = error.message;
+          GameErrors.rendering(error, {
+            component: 'PlayerGameApplication',
+            operation: 'presentation',
+          });
+        }
+      });
     }
     return result;
   }
@@ -396,7 +468,7 @@ export default class PlayerGameApplication {
         this.cloudUpdatePending = false;
         const version = this.selectionVersion;
         const state = this.connection.readLiveState(this.runtime.revision);
-        const result = await this.showState(state, version);
+        const result = await this.showState(state, version, { scopedRoutes: true });
         if (result.applied && version === this.selectionVersion)
           this.connection.acknowledgeState(state.sceneRevision);
       }
@@ -415,12 +487,14 @@ export default class PlayerGameApplication {
     if (this.observerId !== command.observerTokenId || this.destroyed)
       return { applied: false, reason: 'superseded-selection' };
     if (command.kind === 'place') this.placementGrantId = null;
+    const before = this.state.publicScene.actors.find(({ id }) => id === command.tokenId);
+    const after = receipt.state.publicScene.actors.find(({ id }) => id === command.tokenId);
     const canAnimate =
       animate &&
       receipt.receipt.motion &&
       this.runtime.assetKey === receipt.state.publicScene.assetKey &&
-      this.state.sceneRevision === command.sceneRevision &&
-      receipt.state.sceneRevision === receipt.applied.sceneRevision;
+      samePresentedPlacement(before, receipt.receipt.motion.from) &&
+      samePresentedPlacement(after, receipt.receipt.motion.route.at(-1));
     const movement = canAnimate
       ? {
           tokenId: command.tokenId,
@@ -428,9 +502,13 @@ export default class PlayerGameApplication {
           ...receipt.receipt.motion,
         }
       : null;
+    const visual =
+      receipt.receipt.kind === 'emote'
+        ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
+        : receipt.receipt.visual;
     const alreadyRenderedVisual =
       this.connection.kind === 'cloud-player' &&
-      receipt.receipt.kind === 'emote' &&
+      visual &&
       this.runtime.revision === receipt.state.sceneRevision &&
       this.state.sceneRevision === receipt.state.sceneRevision &&
       this.state.revision === receipt.state.revision;
@@ -438,70 +516,208 @@ export default class PlayerGameApplication {
       ? { applied: true, reason: 'already-rendered' }
       : await this.showState(receipt.state, this.selectionVersion, { movement });
     if (!result.applied) return result;
-    if (movement) {
-      const token = this.gameManager.placedTokens.find(({ id }) => id === command.tokenId);
-      this.presentationRevision = receipt.applied.sceneRevision;
-      try {
-        return await this.gameManager.token3DAdapter.playApprovedMovement(token, movement);
-      } finally {
-        if (this.presentationRevision === receipt.applied.sceneRevision)
-          this.presentationRevision = undefined;
-      }
+    if (result.presentation)
+      Object.defineProperty(receipt, 'presentation', {
+        value: result.presentation,
+        configurable: true,
+      });
+    if (receipt.receipt.rerollRequired && !receipt.receipt.roll) {
+      this.controls.status.textContent = 'The falling-damage die was cocked. Try the fall again.';
+      return result;
     }
-    if (
-      animate &&
-      receipt.receipt.kind === 'emote' &&
-      receipt.state.sceneRevision === receipt.applied.sceneRevision
-    ) {
+    if (movement) {
+      if (receipt.receipt.roll && result.presentation) {
+        const followup = result.presentation.then(() =>
+          result.movementPresentation?.completed
+            ? this._presentReceiptRoll(receipt, command)
+            : result.movementPresentation
+        );
+        Object.defineProperty(receipt, 'presentation', { value: followup, configurable: true });
+        this.presentationTasks.add(followup);
+        followup
+          .catch((error) => {
+            if (!this.destroyed && !this.accessEnded) {
+              this.controls.status.textContent = error.message;
+              GameErrors.rendering(error, {
+                component: 'PlayerGameApplication',
+                operation: 'fall-roll-presentation',
+              });
+            }
+          })
+          .finally(() => this.presentationTasks.delete(followup));
+      }
+      return result;
+    }
+    if (animate && visual && samePresentedPlacement(after, receipt.receipt.placement || after)) {
       const actor = receipt.state.publicScene.actors.find((actor) => actor.id === command.tokenId);
-      return this.gameManager.token3DAdapter.playApprovedVisual(
-        this.gameManager.placedTokens.find((token) => token.id === command.tokenId),
-        {
-          commandId: command.commandId,
+      try {
+        const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
+          this.gameManager.placedTokens.find((token) => token.id === command.tokenId),
+          {
+            commandId: command.commandId,
+            tokenId: command.tokenId,
+            kind: 'emote',
+            actionId: visual.actionId,
+            animationKey: visual.animationKey,
+            ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
+            placement: receipt.receipt.placement || {
+              mapId: actor.mapId,
+              gridX: actor.gridX,
+              gridY: actor.gridY,
+              facingAngle: actor.facingAngle,
+              pose: actor.pose,
+            },
+          }
+        );
+        if (receipt.receipt.kind === 'emote') return presented;
+      } catch (error) {
+        if (receipt.receipt.kind === 'emote') throw error;
+        this.controls.status.textContent = `Action saved, but its animation failed: ${error.message}`;
+        GameErrors.rendering(error, {
+          component: 'PlayerGameApplication',
+          operation: 'combatVisual',
           tokenId: command.tokenId,
-          kind: 'emote',
-          actionId: receipt.receipt.actionId,
-          animationKey: receipt.receipt.animationKey,
-          ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
-          placement: receipt.receipt.placement || {
-            mapId: actor.mapId,
-            gridX: actor.gridX,
-            gridY: actor.gridY,
-            facingAngle: actor.facingAngle,
-            pose: actor.pose,
-          },
-        }
-      );
+        });
+      }
     }
     if (
       animate &&
       receipt.receipt.roll &&
-      receipt.state.sceneRevision === receipt.applied.sceneRevision
-    ) {
-      this.presentationRevision = receipt.applied.sceneRevision;
-      let presentation;
-      try {
-        presentation = await this.dice.play(receipt.receipt.roll, {
-          commandId: command.commandId,
-        });
-      } finally {
-        if (this.presentationRevision === receipt.applied.sceneRevision)
-          this.presentationRevision = undefined;
-      }
-      if (
-        presentation.completed &&
-        !this.destroyed &&
-        !this.accessEnded &&
-        this.observerId === command.observerTokenId &&
-        this.state.sceneRevision === receipt.applied.sceneRevision
-      ) {
-        const roll = receipt.receipt.roll;
-        if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
-        window.sidebarController?.addDiceLogEntry(roll.text, 'roll', roll.summary);
-      }
-      return presentation;
-    }
+      receipt.state.sceneRevision >= receipt.applied.sceneRevision
+    )
+      return this._presentReceiptRoll(receipt, command);
     return result;
+  }
+
+  async _presentReceiptRoll(receipt, command) {
+    if (
+      this.destroyed ||
+      this.accessEnded ||
+      this.observerId !== command.observerTokenId ||
+      this.state.sceneRevision > receipt.state.sceneRevision
+    )
+      return { completed: false, reason: 'presentation-replaced' };
+    this.presentationRevision = receipt.applied.sceneRevision;
+    let presentation;
+    try {
+      presentation = await this.dice.play(receipt.receipt.roll, {
+        commandId: command.commandId,
+      });
+    } finally {
+      if (this.presentationRevision === receipt.applied.sceneRevision)
+        this.presentationRevision = undefined;
+    }
+    if (
+      presentation.completed &&
+      !this.destroyed &&
+      !this.accessEnded &&
+      this.observerId === command.observerTokenId &&
+      this.state.sceneRevision >= receipt.applied.sceneRevision
+    ) {
+      const roll = receipt.receipt.roll;
+      if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
+      window.sidebarController?.addDiceLogEntry(roll.text, 'roll', roll.summary);
+    }
+    return presentation;
+  }
+
+  async receiveAccepted(acknowledgement, { animate, command }) {
+    if (
+      this.observerId !== command.observerTokenId ||
+      this.destroyed ||
+      this.accessEnded ||
+      acknowledgement.receipt.kind !== 'move' ||
+      !acknowledgement.receipt.motion
+    )
+      return { applied: false, reason: 'superseded-command' };
+    const current = this.state.publicScene.actors.find(({ id }) => id === command.tokenId);
+    const motion = acknowledgement.receipt.motion;
+    const token = this.gameManager.placedTokens.find(({ id }) => id === command.tokenId);
+    if (
+      !current?.owned ||
+      !token ||
+      !samePresentedPlacement(current, motion.from) ||
+      !samePresentedPlacement(motion.route.at(-1), acknowledgement.receipt.placement)
+    )
+      return { applied: false, reason: 'superseded-presentation' };
+    const next = JSON.parse(JSON.stringify(this.state));
+    const actor = next.publicScene.actors.find(({ id }) => id === command.tokenId);
+    Object.assign(actor, motion.route.at(-1));
+    next.sceneRevision = Math.max(next.sceneRevision, acknowledgement.applied.sceneRevision);
+    next.revision = Math.max(next.revision, acknowledgement.applied.charactersRevision);
+    const owned = next.gameplay.ownedTokens.find(({ tokenId }) => tokenId === command.tokenId);
+    if (owned && acknowledgement.receipt.budget)
+      owned.movement = {
+        spentFeet: acknowledgement.receipt.budget.movementSpentFeet,
+        remainingFeet: acknowledgement.receipt.budget.movementRemainingFeet,
+        allowanceFeet: acknowledgement.receipt.budget.movementAllowanceFeet,
+      };
+    this.state = next;
+    this.sheets.refresh(next);
+    this.controls.update(next, { placementGrantId: this.placementGrantId });
+    if (!animate) return { applied: true };
+    this.presentationRevision = acknowledgement.applied.sceneRevision;
+    const presenting = this.gameManager.token3DAdapter.playApprovedMovement(token, {
+      tokenId: command.tokenId,
+      commandId: command.commandId,
+      ...motion,
+    });
+    this.presentationTasks.add(presenting);
+    presenting
+      .catch((error) => {
+        if (!this.destroyed && !this.accessEnded) {
+          this.controls.status.textContent = error.message;
+          GameErrors.rendering(error, {
+            component: 'PlayerGameApplication',
+            operation: 'accepted-presentation',
+          });
+        }
+      })
+      .finally(() => {
+        this.presentationTasks.delete(presenting);
+        if (this.presentationRevision === acknowledgement.applied.sceneRevision)
+          this.presentationRevision = undefined;
+      });
+    return { applied: true, presentation: presenting };
+  }
+
+  async receiveLivePresentations(event) {
+    if (
+      this.destroyed ||
+      this.accessEnded ||
+      event.campaignId !== this.state.campaign.id ||
+      !Array.isArray(event.presentations) ||
+      event.presentations.length > 256
+    )
+      throw new Error('The host returned invalid live movement presentations');
+    const maps = new Map(this.runtime.assets?.maps.map((map) => [map.id, map]) || []);
+    for (const entry of event.presentations) {
+      validateLivePlayerPresentation(entry, maps.size ? maps : null);
+      const token = this.gameManager.placedTokens.find(({ id }) => id === entry.tokenId);
+      if (!token) continue;
+      if (entry.kind === 'move-finish') {
+        this.gameManager.token3DAdapter.finishApprovedMovement?.(token, entry.placement);
+        continue;
+      }
+      const presenting = this.gameManager.token3DAdapter.playApprovedMovement(token, {
+        tokenId: entry.tokenId,
+        commandId: entry.commandId,
+        ...entry.motion,
+        ...(event.confirmed === true ? { checkpointRevision: event.sceneRevision } : {}),
+      });
+      this.presentationTasks.add(presenting);
+      presenting
+        .catch((error) => {
+          if (!this.destroyed && !this.accessEnded) {
+            GameErrors.rendering(error, {
+              component: 'PlayerGameApplication',
+              operation: 'live-presentation',
+              tokenId: entry.tokenId,
+            });
+          }
+        })
+        .finally(() => this.presentationTasks.delete(presenting));
+    }
   }
 
   refresh() {
@@ -522,10 +738,12 @@ export default class PlayerGameApplication {
 
   async _refreshQueued() {
     let result;
-    for (let read = 0; read < 2 && this.refreshQueued; read++) {
+    while (this.refreshQueued && !this.destroyed && !this.accessEnded) {
       this.refreshQueued = false;
       const version = this.selectionVersion;
-      await this.commands.idle;
+      const placing =
+        this.commands.submitting && this.commands.lastRequest?.command.kind === 'place';
+      if (!this.commands.submitting || placing) await this.commands.idle;
       await this.sheets.library.flush();
       if (this.destroyed || this.accessEnded)
         return { applied: false, reason: 'application-closed' };
@@ -580,6 +798,15 @@ export default class PlayerGameApplication {
       } catch (error) {
         if (version !== this.selectionVersion)
           return { applied: false, reason: 'superseded-selection' };
+        if (error.code === 'character-already-placed' && this.placementGrantId && recovery < 2) {
+          this.placementGrantId = null;
+          this.observerId = null;
+          this.mapId = null;
+          recovery++;
+          options = {};
+          await this._clearWorldPresentation();
+          continue;
+        }
         if (error.status !== 403 || recovery >= 2) throw error;
         await this._clearWorldPresentation();
         recovery++;
@@ -719,6 +946,13 @@ export default class PlayerGameApplication {
       throw new Error('The arrival preview is restricted to the DM-granted destination area');
     if (!this.state.maps.some((map) => map.id === id))
       throw new Error('This area is not available to the active character');
+    const observer = this.state.observers.find(({ id: tokenId }) => tokenId === this.observerId);
+    const actor = this.state.publicScene?.actors.find(
+      ({ id: tokenId }) => tokenId === this.observerId
+    );
+    const observerMapId = actor?.mapId ?? observer?.mapId;
+    if (!observerMapId || id !== observerMapId)
+      throw new Error('Player views stay with the active assigned character');
     const version = ++this.selectionVersion;
     this.pendingArtwork = null;
     if (this.connection.kind === 'cloud-player') this.connection.invalidateAssets?.();
@@ -823,7 +1057,10 @@ export default class PlayerGameApplication {
       closing = this.connection.close();
       this.sheets.destroy();
       this.controls.endAccess({ clearPrivate: this.connection.kind === 'cloud-player' });
-      if (this.connection.kind === 'cloud-player') this.state = null;
+      this.gameManager.modelAssetCache?.setProtectedAssetKeyProvider?.(null);
+      if (this.connection.kind === 'cloud-player') {
+        this.state = null;
+      }
       this.observerId = null;
       this.mapId = null;
     }

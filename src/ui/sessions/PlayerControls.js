@@ -1,7 +1,14 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { CHARACTER_DEFINITIONS, getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import { hasCharacterAppearanceProvider } from '../../config/CharacterCatalog.js';
+import { persistPlayerDiceColor, readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { reconcileContent } from '../characters/reconcileContent.js';
+import { interiorConnectionLabel } from '../campaigns/InteriorConnectionLabels.js';
+import {
+  SAVED_CHARACTER_DRAG_MIME,
+  renderCharacterGroups,
+  renderCharacterCard,
+} from '../characters/CharacterRosterContent.js';
 
 function setOptions(select, rows, value) {
   const signature = JSON.stringify(rows);
@@ -24,6 +31,7 @@ export default class PlayerControls {
   constructor({
     identity,
     library,
+    gameManager = null,
     onObserver = () => {},
     onArea = () => {},
     onSheet = () => {},
@@ -35,17 +43,27 @@ export default class PlayerControls {
     onPlace = null,
     onRetrieve = null,
     onDoor = null,
+    onPassage = null,
   }) {
     if (identity.role !== 'player')
       throw new Error('Player controls require an authenticated player');
     this.library = library;
-    this.appearanceChoices = new Map();
+    this.gameManager = gameManager;
     document.body.dataset.sessionRole = 'player';
+    this.diceColorSelect = document.querySelector('[data-dice-color]');
+    if (this.diceColorSelect) {
+      this.diceColorSelect.value = readPlayerDiceColor();
+      this.diceColorChange = () => persistPlayerDiceColor(this.diceColorSelect.value);
+      if (!this.diceColorSelect.dataset.boundDiceColor) {
+        this.diceColorSelect.addEventListener('change', this.diceColorChange);
+        this.diceColorSelect.dataset.boundDiceColor = 'player';
+      } else {
+        this.diceColorChange = null;
+      }
+    }
     this.hidden = [];
     const restricted = [
-      ...document.querySelectorAll(
-        '[data-tab="terrain"],[data-tab="biomes"],#terrain-panel,#biomes-panel'
-      ),
+      ...document.querySelectorAll('[data-tab="biomes"],#biomes-panel'),
       document.getElementById('creature-content')?.closest('.section'),
       document.getElementById('token-remove')?.closest('.section'),
       document.querySelector('#dice-log-panel .panel-footer'),
@@ -67,6 +85,9 @@ export default class PlayerControls {
       <output aria-label="Current location"></output>
       <label>Area<select aria-label="Location area"></select></label>
       <p data-player-observer-notice></p>
+      <p data-player-passage-notice hidden>Use a doorway, stair or other access point, or the controls below, to travel with your active character.</p>
+      <p data-player-sight-notice hidden>Zoom out to view authorized connected areas.</p>
+      <div aria-label="Cavern passages" data-player-passages></div>
       <div aria-label="Nearby doors" data-player-doors></div>
       <div class="player-session-actions">
         <button type="button" data-player-reconnect>Reconnect</button>
@@ -79,7 +100,16 @@ export default class PlayerControls {
     this.status = this.root.querySelector('[aria-label="Player session status"]');
     this.retry = this.root.querySelector('[data-player-retry]');
     this.doors = this.root.querySelector('[data-player-doors]');
+    this.passages = this.root.querySelector('[data-player-passages]');
     this.onDoor = onDoor;
+    this.onPassage = onPassage;
+    this.passageClick = (event) => {
+      const button = event.target.closest('[data-player-passage]');
+      if (!button || button.disabled || !this.onPassage) return;
+      const rect = button.getBoundingClientRect();
+      this.onPassage(button.dataset.playerPassage, { clientX: rect.left, clientY: rect.bottom });
+    };
+    this.passages.addEventListener('click', this.passageClick);
     this.doorClick = async (event) => {
       const button = event.target.closest('[data-player-door]');
       if (!button || button.disabled) return;
@@ -124,7 +154,7 @@ export default class PlayerControls {
           await onArrival(grant.id);
         } else if (button.hasAttribute('data-player-place')) {
           if (!grant || !onPlace) throw new Error('The arrival placement controls are unavailable');
-          await onPlace(characterId, this.appearanceChoices.get(characterId), grant.id);
+          await onPlace(characterId, this.library.get(characterId).tokenAppearance, grant.id);
         } else {
           if (!observer || !onRetrieve)
             throw new Error('Choose the real active assigned character before retrieval');
@@ -137,22 +167,27 @@ export default class PlayerControls {
       }
     };
     this.roster.addEventListener('click', this.rosterClick);
-    this.rosterChange = (event) => {
-      const id = event.target.dataset.playerAppearance;
-      if (!id) return;
-      try {
-        if (this.state.observers.some((observer) => observer.characterId === id))
-          throw new Error('Retrieve the existing sprite before choosing its Next sprite');
-        const definition = getCharacterDefinition(event.target.value);
-        if (!definition) throw new Error('Choose a canonical sprite appearance');
-        this.appearanceChoices.set(id, definition.id);
-        this.updateRoster();
-      } catch (error) {
-        this.status.textContent = error.message;
-        GameErrors.input(error, { component: 'PlayerControls', operation: 'appearance' });
-      }
+    this.rosterDrag = (event) => {
+      const card = event.target.closest('[data-player-character]');
+      if (!card?.draggable || !event.dataTransfer || this.accessEnded) return;
+      const id = card.dataset.playerCharacter;
+      const character = this.library.get(id);
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData(
+        SAVED_CHARACTER_DRAG_MIME,
+        JSON.stringify({
+          characterId: id,
+          appearance: character.tokenAppearance,
+        })
+      );
     };
-    this.roster.addEventListener('change', this.rosterChange);
+    this.roster.addEventListener('dragstart', this.rosterDrag);
+    this.placementResult = (event) => {
+      if (event.detail?.gameManager !== this.gameManager || this.accessEnded) return;
+      const status = this.roster.querySelector('[data-player-roster-status]');
+      if (status) status.textContent = event.detail.message;
+    };
+    window.addEventListener('taverntable:savedCharacterPlacement', this.placementResult);
     this.diceButtons = [...document.querySelectorAll('[data-dice]')].map((button) => ({
       button,
       disabled: button.disabled,
@@ -185,8 +220,6 @@ export default class PlayerControls {
   update(state, { placementGrantId = null } = {}) {
     this.state = state;
     this.activeGrantId = placementGrantId;
-    for (const actor of state.publicScene?.actors || [])
-      if (actor.owned) this.appearanceChoices.set(actor.characterId, actor.type);
     this.root.querySelector('[data-player-campaign]').textContent = state.campaign.name;
     this.root.querySelector('[aria-label="Current location"]').textContent =
       state.location?.name || 'No placed assigned character';
@@ -202,22 +235,54 @@ export default class PlayerControls {
         ? state.view.id
         : state.publicScene?.presentation.mapId
     );
-    if (state.view?.mode === 'placement-preview') this.area.disabled = true;
+    if (state.view?.mode === 'placement-preview' || state.observerTokenId)
+      this.area.disabled = true;
     if (this.commandPending || this.commandUncertain) {
       this.observer.disabled = true;
       this.area.disabled = true;
     }
     this.root.querySelector('[data-player-observer-notice]').textContent = state.observerTokenId
-      ? 'Sight follows this character. Opening another sheet does not switch your viewpoint.'
+      ? 'Sight and camera follow the active assigned character. Select another assigned sprite or sheet to switch viewpoints.'
       : state.view?.mode === 'placement-preview'
         ? 'DM-granted arrival preview only. No character vision or movement budget is created.'
         : 'Assigned sheets remain available. Ask the DM for an arrival grant before placement.';
+    this.root.querySelector('[data-player-passage-notice]').hidden =
+      !state.observerTokenId ||
+      !this.gameManager?.campaignWorld?.getLogicalPassages?.(this.gameManager.campaignMapId)
+        ?.length;
+    this.root.querySelector('[data-player-sight-notice]').hidden =
+      !state.observerTokenId || !(state.publicScene?.glimpses?.length > 0);
     this.updateRoster();
     this.status.textContent = this.commandPending
       ? 'Waiting for the host command and its visual checkpoint...'
       : this.commandStateError?.message || `${state.profile.name} - Connected`;
     this.updateDiceControls();
     this.updateDoorControls();
+    this.updatePassageControls();
+  }
+
+  updatePassageControls() {
+    const world = this.gameManager?.campaignWorld;
+    const mapId = this.gameManager?.campaignMapId;
+    const passages = mapId ? world?.getLogicalPassages?.(mapId) || [] : [];
+    const disabled =
+      this.commandPending ||
+      this.commandUncertain ||
+      this.library.isSaving ||
+      this.accessEnded ||
+      !this.state?.observerTokenId ||
+      !this.onPassage;
+    const markup = passages
+      .map((passage) => {
+        const label = interiorConnectionLabel(passage);
+        return `<button type="button" data-player-passage="${escape(passage.id)}" ${disabled ? 'disabled' : ''}>${escape(label)}</button>`;
+      })
+      .join('');
+    reconcileContent(
+      this.passages,
+      markup,
+      this.passages.contains(document.activeElement) ? document.activeElement : null
+    );
   }
 
   updateDoorControls() {
@@ -246,53 +311,68 @@ export default class PlayerControls {
     const state = this.state;
     const busy = this.commandPending || this.commandUncertain || this.library.isSaving;
     const combat = !!state.gameplay.turn?.active;
-    const markup = `<div class="section-title">Assigned saved characters</div>
-      <p class="small-text">Next sprite choices last only for this workspace. A DM arrival grant is required; no temporary observer is created.</p>
-      ${this.library
-        .list()
-        .map((character) => {
-          const observer = state.observers.find((entry) => entry.characterId === character.id);
-          const grant = state.placementGrants?.find((entry) => entry.characterId === character.id);
-          const appearance = this.appearanceChoices.get(character.id);
-          const active = observer?.id === state.observerTokenId;
-          const removal = state.gameplay.ownedTokens.find((token) => token.tokenId === observer?.id)
-            ?.availability.remove;
-          const ready =
-            !busy &&
-            !combat &&
-            state.gameplay.commands.includes('place') &&
-            !!grant &&
-            !!appearance &&
-            this.activeGrantId === grant.id &&
-            state.view?.mode === 'placement-preview';
-          const reason =
-            this.commandStateError?.message ||
-            (combat
-              ? 'Only the DM may place or retrieve sprites during combat.'
-              : !grant
-                ? 'Ask the DM for an arrival grant for this assigned character.'
-                : !appearance
-                  ? 'Choose a canonical Next sprite.'
-                  : 'Open the authorized arrival preview first.');
-          return `<article class="saved-character-card" data-player-character="${escape(character.id)}" data-sheet-key="player-character:${escape(character.id)}">
-          <button type="button" data-assigned-character="${escape(character.id)}">${escape(character.name)}</button>
-          <label>Next sprite<select data-player-appearance="${escape(character.id)}" aria-label="Appearance for ${escape(character.name)}" ${observer || busy ? 'disabled' : ''}>
-            <option value="" ${appearance ? '' : 'selected'} disabled>Choose sprite appearance</option>
-            ${CHARACTER_DEFINITIONS.map((entry) => `<option value="${entry.id}" ${entry.id === appearance ? 'selected' : ''}>${escape(entry.label)}</option>`).join('')}
-          </select></label>
+    if (!Array.isArray(state.profile.characterIds))
+      throw new Error('Refresh the player character assignments');
+    const assigned = new Set(state.profile.characterIds);
+    const characters = this.library
+      .list()
+      .filter((character) => assigned.has(character.id))
+      .map((character) => this.library.get(character.id));
+    const expanded = new Set(
+      [...this.roster.querySelectorAll('.saved-character-card[open]')].map(
+        (card) => card.dataset.playerCharacter
+      )
+    );
+    const markup = `<div class="section-title">Existing Characters</div>
+      <output data-player-roster-status role="status"></output>
+      ${renderCharacterGroups(characters, (character) => {
+        const observer = state.observers.find((entry) => entry.characterId === character.id);
+        const grant = state.placementGrants?.find((entry) => entry.characterId === character.id);
+        const appearance = character.tokenAppearance;
+        const appearanceAvailable = hasCharacterAppearanceProvider(
+          appearance,
+          this.gameManager?.modelAssetCache
+        );
+        const active = observer?.id === state.observerTokenId;
+        const removal = state.gameplay.ownedTokens.find((token) => token.tokenId === observer?.id)
+          ?.availability.remove;
+        const ready =
+          !busy &&
+          !combat &&
+          state.gameplay.commands.includes('place') &&
+          !!grant &&
+          appearanceAvailable &&
+          !observer &&
+          this.gameManager?.campaignMapId === grant.mapId;
+        const reason =
+          this.commandStateError?.message ||
+          (combat
+            ? 'Only the DM may place or retrieve sprites during combat.'
+            : !grant
+              ? 'The DM must designate a placement area.'
+              : !appearance
+                ? 'This character needs a saved token type.'
+                : !appearanceAvailable
+                  ? 'Protected character models require account or local access.'
+                  : 'Open the designated area.');
+        return renderCharacterCard(character, {
+          attributes: `data-player-character="${escape(character.id)}" data-sheet-key="player-character:${escape(character.id)}" title="${ready ? 'Drag onto the map' : escape(reason)}"`,
+          expanded: expanded.has(character.id),
+          draggable: ready,
+          content: `<div class="saved-character-actions">
+          <button type="button" data-assigned-character="${escape(character.id)}">Open sheet</button>
           ${
             observer
               ? `
-            <button type="button" data-player-activate="${escape(character.id)}" ${busy || active ? 'disabled' : ''}>Make active character</button>
+            <button type="button" data-player-activate="${escape(character.id)}" ${busy || active ? 'disabled' : ''}>Focus</button>
             <button type="button" data-player-retrieve="${escape(character.id)}" ${busy || !active || !removal?.allowed ? 'disabled' : ''}
-              title="${escape(removal?.reason || (active ? removal?.code || 'Host retrieval eligibility unavailable' : 'Make this character active before retrieval'))}">Retrieve sprite</button>`
-              : `<button type="button" data-player-arrival="${escape(character.id)}" ${busy || combat || !grant ? 'disabled' : ''} title="${escape(reason)}">Preview arrival area</button>
-            <button type="button" data-player-place="${escape(character.id)}" ${ready ? '' : 'disabled'} title="${escape(reason)}">Place saved character</button>
-            <p>${ready ? 'Ready: placement goes only to the DM-granted destination.' : escape(reason)}</p>`
+              title="${escape(removal?.reason || (active ? removal?.code || 'Host retrieval eligibility unavailable' : 'Focus this character first'))}">Remove from map</button>`
+              : `<button type="button" data-player-arrival="${escape(character.id)}" ${busy || combat || !grant ? 'disabled' : ''} title="${escape(reason)}">View area</button>
+            <button type="button" data-player-place="${escape(character.id)}" ${ready ? '' : 'disabled'} title="${escape(reason)}">Place</button>`
           }
-        </article>`;
-        })
-        .join('')}`;
+        </div>`,
+        });
+      })}`;
     const focused = this.roster.contains(document.activeElement) ? document.activeElement : null;
     reconcileContent(this.roster, markup, focused);
   }
@@ -303,7 +383,6 @@ export default class PlayerControls {
       this.root.querySelector('[data-player-campaign]').textContent = 'Player access ended';
       this.root.querySelector('[aria-label="Current location"]').textContent = '';
       this.state = null;
-      this.appearanceChoices.clear();
     }
     this.roster.textContent = 'Player access ended. Reconnect with a valid invitation.';
     this.observer.replaceChildren();
@@ -312,9 +391,12 @@ export default class PlayerControls {
     this.area.disabled = true;
     this.root.querySelector('[data-player-observer-notice]').textContent =
       'Character viewpoints are unavailable until you reconnect.';
+    this.root.querySelector('[data-player-passage-notice]').hidden = true;
+    this.root.querySelector('[data-player-sight-notice]').hidden = true;
     this.updateDiceControls();
     this.updateRoster();
     this.doors.replaceChildren();
+    this.passages.replaceChildren();
   }
 
   updateCommandState(commands) {
@@ -345,6 +427,7 @@ export default class PlayerControls {
     this.updateDiceControls();
     this.updateRoster();
     this.updateDoorControls();
+    this.updatePassageControls();
   }
 
   updateDiceControls() {
@@ -380,14 +463,18 @@ export default class PlayerControls {
     if (this.destroyed) return;
     this.destroyed = true;
     this.roster.removeEventListener('click', this.rosterClick);
-    this.roster.removeEventListener('change', this.rosterChange);
+    this.roster.removeEventListener('dragstart', this.rosterDrag);
+    window.removeEventListener('taverntable:savedCharacterPlacement', this.placementResult);
     this.doors.removeEventListener('click', this.doorClick);
+    this.passages.removeEventListener('click', this.passageClick);
     for (const { button, disabled, title } of this.diceButtons) {
       button.removeEventListener('click', this.diceClick, true);
       button.disabled = disabled;
       button.title = title;
     }
     this.diceNotice.remove();
+    if (this.diceColorChange)
+      this.diceColorSelect.removeEventListener('change', this.diceColorChange);
     for (const [element, hidden, inert] of this.hidden) {
       element.hidden = hidden;
       element.inert = inert;

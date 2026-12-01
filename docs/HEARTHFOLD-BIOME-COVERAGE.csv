@@ -1,0 +1,54 @@
+biome_key,biome_label,biome_group,coverage,hearthfold_examples,missing_or_unverified,current_generation
+grassland,Grassland,Common,Direct,HF_Nat_Grass_Tuft_01; HF_Nat_Bush_Round_01; HF_Nat_Rock_Boulder_01,Open spacing and sightlines need review,Pilot
+hills,Hills,Common,Direct,HF_Nat_Hill_Grassy_01; HF_Nat_Hill_Rocky_02; HF_Nat_Rock_Cliff_01,Fit rocks and entrances to terrain,Pilot
+forestTemperate,Temperate Forest,Common,Direct,HF_Nat_Tree_Oak_01; HF_Nat_Tree_Birch_01; HF_Nat_Fern_Arching_01,Pilot liked by user; keep current density pending review,Pilot
+forestConifer,Conifer Forest,Common,Direct,HF_Nat_Tree_Pine_01; HF_Nat_Tree_Spruce_01; HF_Nat_Tree_Juniper_02,Distinct canopy and density need visual review,Pilot
+savanna,Savanna,Common,Partial,HF_Nat_Grass_Tall_01; HF_Nat_Rock_Boulder_01; HF_Hbr_Palm_Tree_Straight_01,No named acacia; avoid making palms the defining tree,Pilot
+steppe,Steppe / Prairie,Common,Partial,HF_Nat_Grass_Tall_01; HF_Nat_Grass_Tuft_01; HF_Nat_Rock_Boulder_01,Needs distinctive open prairie composition,Pilot
+desertHot,Hot Desert,Desert,Partial,HF_Hbr_Sand_Patch_Round_01; HF_Hbr_Grass_Dune_01; HF_Hbr_Palm_Tree_Leaning_01,No named cactus; palms belong near suitable water,Pilot
+desertCold,Cold Desert,Desert,Partial,HF_Nat_Rock_Flat_01; HF_Nat_Tree_Dead_01; HF_Tmp_Bush_Thorn_Dead_01,No dedicated cold-desert ground or vegetation,Pilot
+sandDunes,Sand Dunes,Desert,Partial,HF_Hbr_Sand_Patch_Long_01; HF_Hbr_Grass_Dune_01,No named dune landform; preserve dune relief,Pilot
+oasis,Oasis,Desert,Partial,HF_Hbr_Palm_Tree_Straight_01; HF_Nat_Pond_Small_01; HF_Nat_Reeds_Marsh_01,No dedicated oasis shoreline or large pool,Pilot
+thornscrub,Thornscrub / Chaparral,Desert,Partial,HF_Tmp_Bush_Thorn_Dead_01; HF_Nat_Rock_Boulder_01,Only one named thorn shrub; variety is limited,Pilot
+tundra,Tundra,Arctic,Partial,HF_Nat_Tree_Fir_Snow_01; HF_Nat_Tree_Fir_Snow_02; HF_Nat_Rock_Boulder_01,No dedicated tundra ground; use snow trees sparingly,Pilot
+glacier,Glacier / Ice Sheet,Arctic,No signature,HF_Nat_Rock_Cliff_01,No named glacier or ice formation,Pilot
+frozenLake,Frozen Lake,Arctic,No signature,HF_Nat_Rock_Boulder_01,No named frozen-lake surface or ice formation,Temporarily hidden; not integrated
+mountain,Mountain,Mountain,Direct,HF_Nat_Rock_Cliff_01; HF_Nat_Rock_Boulder_01; HF_Nat_Tree_Pine_01,Preserve climbable relief and access,Pilot
+alpine,Alpine,Mountain,Partial,HF_Nat_Tree_Fir_Snow_01; HF_Nat_Rock_Cliff_01,No dedicated snowy mountain surfaces,Pilot
+screeSlope,Scree Slope,Mountain,Partial,HF_Nat_Rock_Cliff_01; HF_Nat_Rock_Boulder_01,No dedicated scree surface; do not scatter pebbles,Pilot
+cedarHighlands,Cedar Highlands,Mountain,Partial,HF_Nat_Tree_Cypress_01; HF_Nat_Tree_Juniper_01; HF_Nat_Rock_Cliff_01,No named cedar tree,Pilot
+swamp,Swamp / Marsh,Wetlands,Partial,HF_Nat_Tree_Willow_01; HF_Nat_Reeds_Marsh_01; HF_Nat_Rock_Boulder_Mossy_01,Wet ground and water transitions need work,Pilot
+wetlands,Wetlands (Bog/Fen),Wetlands,Direct,HF_Nat_Reeds_Marsh_01; HF_Nat_Cattail_Pond_01; HF_Nat_LilyPad_Pond_01,Keep channels navigable,Pilot
+floodplain,Floodplain,Wetlands,Partial,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Nat_Pond_Small_01,No dedicated floodwater or flood-channel set,Pilot
+bloodMarsh,Blood Marsh,Wetlands,No signature,HF_Nat_Reeds_Marsh_01; HF_Nat_Tree_Willow_01; HF_Tmp_Wisp_Spirit_01,No named blood-red water or distinctive marsh vegetation,Pilot
+mangrove,Mangrove,Wetlands,No signature,HF_Hbr_Palm_Tree_Leaning_01; HF_Min_Roots_Hanging_01,No named mangrove tree or submerged root system,Temporarily hidden; not integrated
+coast,Coast / Beach,Aquatic,Direct,HF_Hbr_Grass_Dune_01; HF_Hbr_Rock_Beach_Smooth_01; HF_Hbr_Driftwood_Log_01,Do not add harbor infrastructure to every beach,Pilot
+riverLake,River / Lake,Aquatic,Partial,HF_Nat_Reeds_Marsh_01; HF_Nat_LilyPad_Pond_01; HF_Hbr_Rowboat_01,Shorelines and continuous water need compatible terrain,Pilot
+ocean,Ocean (Deep),Aquatic,Partial,HF_Hbr_Sailing_Ship_Small_01; HF_Hbr_Buoy_Channel_01,No dedicated open-ocean surface; keep dressing sparse,Pilot
+deadForest,Dead / Burnt Forest,ForestVariants,Direct,HF_Nat_Tree_Dead_01; HF_Nat_Tree_Dead_02; HF_Min_Scorched_Rocks_01,Burnt-ground treatment needs review,Pilot
+orchard,Orchard,ForestVariants,Direct,HF_Nat_Tree_Fruit_01; HF_Nat_Tree_Fruit_02; HF_Nat_Hedge_Trimmed_01,Preserve row layout and navigable spacing,Pilot
+mysticGrove,Mystic Grove,ForestVariants,Partial,HF_Nat_Tree_Ancient_01; HF_Min_Crystal_Formation_Floor_Violet_01; HF_Tmp_Wisp_Spirit_01,Needs a distinctive magical composition,Pilot
+feywildBloom,Feywild Bloom,ForestVariants,Partial,HF_Nat_Tree_Blossom_01; HF_Nat_Flower_Bluebell_01; HF_Nat_Flower_Tulip_01,No dedicated fey palette or magical plants,Pilot
+shadowfellForest,Shadowfell Forest,ForestVariants,Partial,HF_Tmp_Tree_Gnarled_Crooked_01; HF_Nat_Tree_Dead_01; HF_Tmp_Wisp_Spirit_01,Needs a distinct shadow and mist treatment,Pilot
+cavern,Cavern,Underground,Direct,HF_Min_Cave_Wall_Straight_A_01; HF_Min_Cave_Ledge_Straight_01; HF_Min_Cave_Floor_A_01,Structural pilot still needs user review and player-wall parity,Pilot
+dungeon,Dungeon,Underground,Direct,HF_Dun_Floor_Flagstone_01; HF_Dun_Door_Cell_01; HF_Dun_Wall_Broken_01,Classic player walls and some dressing remain built-in,Partial pilot; classic and planned walls and floors
+fungalGrove,Fungal Grove,Underground,Partial,HF_Nat_Mushroom_Cluster_01; HF_Nat_Mushroom_Toadstool_01; HF_Dun_Mushroom_Glow_01,Five named environment mushrooms; large fungal variety is limited,Pilot
+crystalFields,Crystal Fields,Underground,Direct,HF_Min_Crystal_Formation_Floor_Amber_01; HF_Min_Crystal_Formation_Floor_Blue_01; HF_Min_Geode_Giant_01,Composition and navigable spacing need review,Pilot
+crystalSpires,Crystal Spires,Underground,Partial,HF_Min_Crystal_Formation_Floor_Violet_01; HF_Min_Geode_Giant_01,No named tall crystal spire kit,Pilot
+eldritchRift,Eldritch Rift,Underground,No signature,HF_Min_Ruin_Gate_Rune_01; HF_Dun_Crystal_Magic_01,No named rift landform or effect,Temporarily hidden; not integrated
+volcanic,Volcanic,Volcanic,No signature,HF_Min_Scorched_Rocks_01,No named lava or volcanic landform,Temporarily hidden; not integrated
+obsidianPlain,Obsidian Plain,Volcanic,No signature,HF_Min_Scorched_Rocks_01; HF_Nat_Rock_Flat_01,No named obsidian or glass formations,Pilot
+ashWastes,Ash Wastes,Volcanic,Partial,HF_Nat_Tree_Dead_01; HF_Min_Scorched_Rocks_01,No dedicated ash ground treatment,Pilot
+lavaFields,Lava Fields,Volcanic,No signature,HF_Min_Scorched_Rocks_01; HF_Nat_Rock_Flat_01,No named lava flows or channels,Temporarily hidden; not integrated
+wasteland,Blighted Wasteland,Wasteland,Partial,HF_Nat_Tree_Dead_01; HF_Tmp_Bush_Thorn_Dead_01; HF_Min_Scorched_Rocks_01,Needs a distinctive blight treatment,Pilot
+graveyard,Graveyard / Necropolis,Wasteland,Direct,HF_Tmp_Gravestone_Broken_01; HF_Tmp_Crypt_Entrance_01; HF_Tmp_Gate_Iron_Arch_01,Keep burial paths and entrances accessible,Pilot
+town,Village / Town,Settlements,Direct,HF_Vil_House_Cottage_Small_01; HF_Vil_Building_Blacksmith_01; HF_Mkt_Stall_Bakery_01,Match buildings to physical entrances and interiors,Partial pilot; other roof shapes and interior floors remain
+city,City,Settlements,Partial,HF_Mod_Wall_Brick_2m_01; HF_Mod_Floor_Storey_Timber_2x2_01; HF_Mkt_Fountain_Market_01,No dedicated large-city shell set; modular composition needs review,Partial pilot; other roof shapes and interior floors remain
+castle,Castle / Fortress,Settlements,Direct,HF_Cas_Keep_Great_01; HF_Cas_Gatehouse_Main_01; HF_Cas_Body_Straight_01,Preserve walls; towers; floors and physical connections,Partial pilot; other roofs towers gates stairs and dressing remain
+cliffsideCastle,Cliffside Castle,Settlements,Partial,HF_Cas_Keep_Great_01; HF_Nat_Rock_Cliff_01; HF_Cas_Stairs_WallWalk_L_01,No dedicated cliff-mounted castle modules,Partial pilot; towers gates stairs and dressing remain
+mountainCastle,Mountain Fortress,Settlements,Partial,HF_Cas_Keep_Great_01; HF_Nat_Rock_Cliff_01; HF_Nat_Tree_Pine_01,Mountain fitting and terraced approaches need review,Partial pilot; towers gates stairs and dressing remain
+ruinedTown,Ruined Village / Town,Settlements,Partial,HF_Tmp_Chapel_Wall_Ruined_01; HF_Min_Ruin_Wall_Straight_01; HF_Nat_Vine_Ivy_01,No dedicated ruined village-house set,Partial pilot; roofs and interior dressing remain
+ruinedUrban,Ruined City,Settlements,Partial,HF_Min_Ruin_Wall_Straight_01; HF_Min_Ruin_Archway_Broken_01; HF_Mod_Wall_Brick_2m_01,No dedicated ruined urban facades,Partial pilot; roofs and interior dressing remain
+ruinedCastle,Ruined Castle / Fortress,Settlements,Partial,HF_Cas_Body_Breach_01; HF_Cas_Top_Damaged_01; HF_Cas_Tower_Round_Ruin_Top_01,Damaged castle modules have limited variety,Partial pilot; ruined fortifications and dressing remain
+astralPlateau,Astral Plateau,Exotic,No signature,HF_Min_Crystal_Formation_Floor_Violet_01; HF_Min_Rune_Obelisk_01,No named astral landforms or terrain,Pilot
+arcaneLeyNexus,Arcane Ley Nexus,Exotic,Partial,HF_Min_Ruin_Gate_Rune_01; HF_Min_Rune_Obelisk_01; HF_Dun_Crystal_Magic_01,No dedicated ley-line ground or effects,Pilot

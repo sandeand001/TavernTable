@@ -4,7 +4,7 @@ const {
   default: CampaignCharacters,
   campaignRecordCharacterId,
 } = require('../../src/campaigns/CampaignCharacters.js');
-const { decodeScene } = require('../../src/campaigns/CampaignScene.js');
+const { decodeScene, reuseSceneGeometry } = require('../../src/campaigns/CampaignScene.js');
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
 const { playerGameplayState } = require('../../src/campaigns/ServerGameplay.js');
 const { validatePlayerState } = require('../../src/campaigns/PlayerPublicProtocol.js');
@@ -31,39 +31,38 @@ function reuseParticipantGeometry(state, previous) {
     predecessors.set(state, {
       campaignId: source.campaignId,
       ruleset: source.ruleset,
+      library: source.library,
       world: source.world,
       graphics: source.graphics,
     });
 }
 
-function projectionSource(state, catalog, campaign) {
+function projectionSource(state, catalog, campaign, sceneryModels = null) {
   const fingerprint = stableStringify(state);
   const cached = sources.get(state);
   if (
     cached?.fingerprint === fingerprint &&
     cached.catalog === catalog &&
-    cached.ruleset === campaign.ruleset
+    cached.ruleset === campaign.ruleset &&
+    cached.sceneryModels === sceneryModels
   )
     return cached;
   const library = new CampaignCharacters({ ...state, catalog });
+  const previous = predecessors.get(state) ?? cached;
+  const reusable =
+    previous?.campaignId === state.campaign.id && previous.ruleset === campaign.ruleset;
+  if (reusable) reuseSceneGeometry(previous.library, library);
   const scene = state.scene
     ? decodeScene(state.scene, { library, ruleset: campaign.ruleset })
     : null;
-  const previous = predecessors.get(state) ?? cached;
   const context = { ruleset: campaign.ruleset, library };
   const world = scene
-    ? previous?.world &&
-      previous.campaignId === state.campaign.id &&
-      previous.ruleset === campaign.ruleset
+    ? reusable && previous.world
       ? previous.world.forkQuery(scene, context)
       : CampaignWorld.fromScene(scene, context)
     : null;
   const graphics =
-    world &&
-    previous?.world &&
-    previous.campaignId === state.campaign.id &&
-    previous.ruleset === campaign.ruleset &&
-    previous.world.hasSameMapData(world)
+    world && reusable && previous.world && previous.world.hasSameMapData(world)
       ? previous.graphics
       : new Map();
   const source = {
@@ -75,7 +74,13 @@ function projectionSource(state, catalog, campaign) {
     scene,
     world,
     graphics,
-    published: new PublishedMaps(path.resolve(__dirname, '..', '..'), world, graphics),
+    sceneryModels,
+    published: new PublishedMaps(
+      path.resolve(__dirname, '..', '..'),
+      world,
+      graphics,
+      sceneryModels
+    ),
     views: new Map(),
   };
   predecessors.delete(state);
@@ -103,8 +108,14 @@ async function projectParticipantState({
   undo,
   placementGrants = [],
   visitedRoomIds = [],
+  sceneryModels = null,
 }) {
-  const { library, scene, world, published, views } = projectionSource(state, catalog, campaign);
+  const { library, scene, world, published, views } = projectionSource(
+    state,
+    catalog,
+    campaign,
+    sceneryModels
+  );
   const known = new Set(library.list().map((character) => character.id));
   if (characterIds.some((id) => !known.has(id)))
     throw new CloudError(
@@ -163,7 +174,20 @@ async function projectParticipantState({
       if (views.get(viewKey) === pendingView) views.delete(viewKey);
     });
   }
-  const view = await pendingView;
+  let view;
+  try {
+    view = await pendingView;
+  } catch (error) {
+    if (error?.code === 'interior-sight-too-complex')
+      throw new CloudError(error.status, error.code, error.message);
+    if (error?.status === 403)
+      throw new CloudError(
+        403,
+        'participant-view-forbidden',
+        'This area is not available to the active character'
+      );
+    throw error;
+  }
   const render = arrival
     ? {
         version: 1,
@@ -212,7 +236,11 @@ async function projectParticipantState({
     world: world ?? undefined,
     observerSight: {
       tokenId: view.observerTokenId,
-      tokenIds: new Set(actors.map((actor) => actor.id)),
+      tokenIds: new Set([
+        ...actors.map((actor) => actor.id),
+        ...(view.publicScene.glimpses || []).flatMap(({ actors }) => actors.map(({ id }) => id)),
+      ]),
+      connectedActors: (view.publicScene.glimpses || []).flatMap(({ actors }) => actors),
     },
   });
   gameplay.ownedTokens = gameplay.ownedTokens.filter((actor) => visible.has(actor.tokenId));
@@ -244,7 +272,7 @@ async function projectParticipantState({
   return { state: result, imageSlots: slots, assets: render.assets };
 }
 
-function participantDelta(previous, current, { cachedAssets = null } = {}) {
+function participantDelta(previous, current, { cachedAssets = null, movementBatch = false } = {}) {
   const assets = previous?.state?.publicScene?.assets || cachedAssets;
   validateCloudParticipantSnapshot(previous, { cachedAssets });
   validateCloudParticipantSnapshot(current, {
@@ -262,7 +290,7 @@ function participantDelta(previous, current, { cachedAssets = null } = {}) {
     });
     if (stableStringify(comparable(previous)) === stableStringify(comparable(current))) return null;
   }
-  if (current.generation !== previous.generation + 1)
+  if (!movementBatch && current.generation !== previous.generation + 1)
     throw new CloudError(409, 'participant-delta-gap', 'A fresh authorized checkpoint is required');
   const common = {
     version: 1,
@@ -271,12 +299,14 @@ function participantDelta(previous, current, { cachedAssets = null } = {}) {
     baseGeneration: previous.generation,
     generation: current.generation,
     viewKey: current.viewKey,
+    ...(movementBatch ? { movementBatch: true } : {}),
   };
   const same = (left, right) => stableStringify(left) === stableStringify(right);
   const sameView =
     previous.viewKey === current.viewKey &&
     previous.state.publicScene.assetKey === current.state.publicScene.assetKey &&
     same(previous.state.publicScene.presentation, current.state.publicScene.presentation) &&
+    same(previous.state.publicScene.glimpses ?? [], current.state.publicScene.glimpses ?? []) &&
     same(previous.state.characterIds, current.state.characterIds) &&
     same(previous.state.maps, current.state.maps) &&
     same(previous.state.location, current.state.location) &&

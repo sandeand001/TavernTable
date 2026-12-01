@@ -75,6 +75,42 @@ jest.mock('three', () => {
 import { Token3DAdapter } from '../../../src/scene/Token3DAdapter.js';
 
 describe('Token3DAdapter (Phase 3)', () => {
+  test('size effects resize only their recipient and restore its original model scale without compounding', () => {
+    let multiplier = 2;
+    const recipient = {
+      id: 'recipient',
+      __threeMesh: {
+        userData: {},
+        scale: { x: -1.5, y: 1.5, z: 1.5 },
+      },
+    };
+    const other = {
+      id: 'other',
+      __threeMesh: { userData: {}, scale: { x: 1, y: 1, z: 1 } },
+    };
+    const adapter = new Token3DAdapter({
+      is3DModeActive: () => true,
+      placedTokens: [recipient, other],
+      threeSceneManager: { scene: {} },
+      characterServices: {
+        combat: { sizeMultiplier: (token) => (token === recipient ? multiplier : 1) },
+      },
+    });
+
+    adapter.syncAll();
+    expect(recipient.__threeMesh.scale).toEqual({ x: -3, y: 3, z: 3 });
+    expect(other.__threeMesh.scale).toEqual({ x: 1, y: 1, z: 1 });
+    adapter.syncAll();
+    expect(recipient.__threeMesh.scale).toEqual({ x: -3, y: 3, z: 3 });
+
+    multiplier = 0.5;
+    adapter.syncAll();
+    expect(recipient.__threeMesh.scale).toEqual({ x: -0.75, y: 0.75, z: 0.75 });
+    multiplier = 1;
+    adapter.syncAll();
+    expect(recipient.__threeMesh.scale).toEqual({ x: -1.5, y: 1.5, z: 1.5 });
+  });
+
   test('adding a token in hybrid mode schedules a 3D mesh creation and attaches reference', async () => {
     const addedCallbacks = [];
     const fakeScene = { add: jest.fn(), remove: jest.fn() };
@@ -149,9 +185,8 @@ describe('Token3DAdapter (Phase 3)', () => {
     jest.spyOn(mesh.material, 'dispose');
 
     // Use removal path
-    const { removeToken } = await import(
-      '../../../src/managers/token-manager/internals/removal.js'
-    );
+    const { removeToken } =
+      await import('../../../src/managers/token-manager/internals/removal.js');
     removeToken(c, token);
 
     expect(fakeScene.remove).toHaveBeenCalledWith(mesh);
@@ -298,6 +333,39 @@ describe('Token3DAdapter (Phase 3)', () => {
           ? materialStoreAfter.length
           : 0;
     expect(storeSizeAfter).toBe(0);
+  });
+
+  test('selecting another assigned player sprite switches the active observer', async () => {
+    const three = require('three');
+    const token = {
+      id: 'hero-2',
+      owned: true,
+      creature: { sprite: { scale: { x: 1 } } },
+      __threeMesh: new three.Mesh(new three.PlaneGeometry(1, 1), new three.MeshBasicMaterial()),
+    };
+    const chooseObserver = jest.fn().mockResolvedValue(true);
+    const gm = {
+      is3DModeActive: () => true,
+      placedTokens: [token],
+      playerInput: {},
+      playerApplication: {
+        observerId: 'hero-1',
+        state: { observers: [{ id: 'hero-1' }, { id: 'hero-2' }] },
+        chooseObserver,
+      },
+      tokenManager: {
+        tokenFacingRight: true,
+        getTokenFacingRight() {
+          return this.tokenFacingRight;
+        },
+      },
+    };
+    const adapter = new Token3DAdapter(gm);
+    adapter._threePromise = Promise.resolve(three);
+
+    await adapter.setSelectedToken(token);
+
+    expect(chooseObserver).toHaveBeenCalledWith('hero-2');
   });
 
   test('_finalizeClimbLanding attempts advance when eligible', () => {
@@ -1534,6 +1602,7 @@ describe('Token3DAdapter (Phase 3)', () => {
     expect(state.__pendingMovementResetOptions).toEqual({
       useStopBlend: true,
       clearStopFlags: true,
+      preserveAnimation: false,
     });
     expect(adapter._setAnimation).not.toHaveBeenCalled();
 
@@ -1573,6 +1642,7 @@ describe('Token3DAdapter (Phase 3)', () => {
     expect(state.__pendingMovementResetOptions).toEqual({
       useStopBlend: true,
       clearStopFlags: true,
+      preserveAnimation: false,
     });
 
     adapter._unlockTokenWorldAuthority(state);
@@ -1585,6 +1655,30 @@ describe('Token3DAdapter (Phase 3)', () => {
     expect(state.stopTriggered).toBe(false);
     expect(state.pendingStop).toBe(false);
   });
+
+  test.each([false, true])(
+    'deferred animation preservation yields to an explicit stop=%s',
+    (stop) => {
+      const adapter = new Token3DAdapter({});
+      jest.spyOn(adapter, '_clearPathState').mockImplementation(() => {});
+      jest.spyOn(adapter, '_resetSprintState').mockImplementation(() => {});
+      jest.spyOn(adapter, '_applyPendingOrientation').mockImplementation(() => {});
+      const animate = jest.spyOn(adapter, '_setAnimation').mockImplementation(() => {});
+      const state = {
+        token: { __ttWorldLock: 2 },
+        profile: { idleFadeIn: 0.1, walkFadeOut: 0.2 },
+        __worldLockActive: true,
+        stopBlendedToIdle: false,
+      };
+      adapter._resetMovementState(state, { preserveAnimation: true });
+      adapter._resetMovementState(state, { preserveAnimation: !stop });
+      adapter._unlockTokenWorldAuthority(state);
+      expect(animate).not.toHaveBeenCalled();
+      adapter._unlockTokenWorldAuthority(state);
+      if (stop) expect(animate).toHaveBeenCalledWith(state.token, 'idle', expect.any(Object));
+      else expect(animate).not.toHaveBeenCalled();
+    }
+  );
 
   test('_advanceWalkPhase keeps pre-fall speed when fall step active', () => {
     const gm = { spatial: { tileWorldSize: 1 } };

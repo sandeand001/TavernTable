@@ -11,6 +11,8 @@ import { installCameraMethods } from './camera/CameraSystem.js';
 import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { errorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 
+const METRICS_SAMPLE_INTERVAL_MS = 500;
+
 export class ThreeSceneManager {
   // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -48,6 +50,7 @@ export class ThreeSceneManager {
     this.brushOverlay = null;
     this._gridOverlayGroup = null;
     this._gridOverlayKey = null;
+    this._gridOverlayLineOffset = null;
     this._gridOverlayBaseStyle = {
       fillColor: GRID_CONFIG.TILE_COLOR,
       fillAlpha: GRID_CONFIG.TILE_FILL_ALPHA,
@@ -57,9 +60,12 @@ export class ThreeSceneManager {
     this._gridOverlayStyle = { ...this._gridOverlayBaseStyle };
     this._gridOverlayStyleStack = [];
     this._terrainMeshOpacity = 1;
+    this._boundaryWallCutaway = null;
     this._ambientLight = null;
     this._hemisphereLight = null;
     this._timeOfDayProfile = null;
+    this._sceneLightingBiome = null;
+    this._undergroundLighting = false;
     this._terrainColorAttribute = null;
     this._terrainBaseColors = null;
     this._terrainColorGeometryId = null;
@@ -104,6 +110,8 @@ export class ThreeSceneManager {
       accumulatedMs: 0,
       lastFrameTs: null,
     };
+    this._renderStatsSnapshot = null;
+    this._renderStatsSnapshotAt = null;
     this._loggedFirstFrame = false;
     this._degradeNotified = false;
     this._graphicsInfo = {
@@ -268,12 +276,7 @@ export class ThreeSceneManager {
         this._updateSunCoverage();
         this._ensureSunAnimator();
         this._applyStoredSunTime();
-        try {
-          const profile = this.getTimeOfDayProfile(this._sunTimeMinutes ?? 720);
-          this._applyTimeOfDayProfile(profile);
-        } catch (_) {
-          /* ignore initial lighting profile errors */
-        }
+        this.setSceneLightingBiome(this.gameManager?.terrainEngine?.biomeKey ?? null);
       } catch (_) {
         /* ignore sun light */
       }
@@ -412,7 +415,8 @@ export class ThreeSceneManager {
               const step = Math.exp(0.2); // ~1.22 per wheel notch
               // Inverted semantics: larger this._zoom => closer (smaller frustum via 1/zoom)
               let next = this._targetZoom * (dy > 0 ? 1 / step : step);
-              if (next < this._minZoom) next = this._minZoom;
+              const minimum = this.getMinimumZoom?.() ?? this._minZoom;
+              if (next < minimum) next = minimum;
               if (next > this._maxZoom) next = this._maxZoom;
               this._targetZoom = next;
               if (this._zoomEase === 0) {
@@ -483,6 +487,25 @@ export class ThreeSceneManager {
       averageFrameMs: Number.isFinite(avg) ? +avg.toFixed(3) : 0,
       graphics: { ...this._graphicsInfo },
     };
+  }
+
+  _updateRenderMetrics(timestamp) {
+    const elapsed =
+      this._renderStatsSnapshotAt === null ? Infinity : timestamp - this._renderStatsSnapshotAt;
+    if (this._renderStatsSnapshot && elapsed >= 0 && elapsed < METRICS_SAMPLE_INTERVAL_MS) {
+      return this._renderStatsSnapshot;
+    }
+    this._renderStatsSnapshot = this.getRenderStats();
+    this._renderStatsSnapshotAt = timestamp;
+    if (typeof window !== 'undefined') {
+      try {
+        window.__TT_METRICS__ = window.__TT_METRICS__ || {};
+        window.__TT_METRICS__.three = this._renderStatsSnapshot;
+      } catch (_) {
+        /* noop */
+      }
+    }
+    return this._renderStatsSnapshot;
   }
 
   getGraphicsStatus() {
@@ -996,10 +1019,12 @@ export class ThreeSceneManager {
       // zoom easing
       try {
         this._updateZoom(ts - (this._prevZoomTs || ts));
+        this.syncPlayerCameraFollow();
       } catch (_) {
         /* noop */
       }
       this._prevZoomTs = ts;
+      this._boundaryWallCutaway?.update(this.camera);
       // render
       try {
         this.renderer.render(this.scene, this.camera);
@@ -1030,14 +1055,7 @@ export class ThreeSceneManager {
           /* noop */
         }
       }
-      if (typeof window !== 'undefined') {
-        try {
-          window.__TT_METRICS__ = window.__TT_METRICS__ || {};
-          window.__TT_METRICS__.three = this.getRenderStats();
-        } catch (_) {
-          /* noop */
-        }
-      }
+      this._updateRenderMetrics(ts);
       this._animationHandle = requestAnimationFrame(step);
     };
     this._animationHandle = requestAnimationFrame(step);
@@ -1066,12 +1084,13 @@ export class ThreeSceneManager {
     } catch (_) {
       /* noop */
     }
-    const updateOverlay = () => {
+    const updateOverlay = (ts) => {
       if (!this.initialized) return;
       try {
-        const stats = this.getRenderStats();
+        const previousStats = this._renderStatsSnapshot;
+        const stats = this._updateRenderMetrics(ts);
         const place = (window.__TT_METRICS__ && window.__TT_METRICS__.placeables) || {};
-        if (overlay) {
+        if (overlay && (stats !== previousStats || !overlay.textContent)) {
           overlay.textContent = `3D frames:${stats.frameCount} avg:${stats.averageFrameMs.toFixed(2)}ms graphics:${stats.graphics.mode} placeableGroups:${place.groups || 0} instances:${place.liveInstances || 0}`;
         }
       } catch (_) {
@@ -1092,6 +1111,7 @@ export class ThreeSceneManager {
   // ── Cleanup ───────────────────────────────────────────────────────────
 
   dispose() {
+    this.disposeLocalLighting();
     this._disposeDebugOverlay();
     this._clearGraphicsContextListeners();
     this.gameManager?.token3DAdapter?.disposeTacticalTokens?.();
@@ -1139,6 +1159,10 @@ export class ThreeSceneManager {
     this.brushOverlay = null;
     this._gridOverlayGroup = null;
     this._gridOverlayKey = null;
+    this._gridOverlayLineOffset = null;
+    const caveClimbSurfaces = this.scene?.getObjectByName?.('HearthfoldCaveClimbSurfaces');
+    caveClimbSurfaces?.geometry?.dispose?.();
+    caveClimbSurfaces?.material?.dispose?.();
     try {
       if (this.renderer) this.renderer.dispose();
     } catch (_) {
@@ -1153,6 +1177,7 @@ export class ThreeSceneManager {
     this.renderer = null;
     this.scene = null;
     this.camera = null;
+    this._boundaryWallCutaway = null;
     this._perspectiveCamera = null;
     this._orthographicCamera = null;
     this._cameraRaycaster = null;

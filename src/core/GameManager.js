@@ -30,11 +30,7 @@ import { SpatialCoordinator } from '../scene/picking/SpatialCoordinator.js';
 import { TerrainEngine } from '../terrain/TerrainEngine.js';
 import ModelAssetCache from './ModelAssetCache.js';
 
-import {
-  enableHybridRender as enableHybridRenderImpl,
-  isTestEnvironment as isTestEnvironmentImpl,
-  ensureTestThreeSceneFallback as ensureTestThreeSceneFallbackImpl,
-} from './game-manager/internals/init.js';
+import { enableHybridRender as enableHybridRenderImpl } from './game-manager/internals/init.js';
 import {
   ensureInstancing as ensureInstancingImpl,
   enableInstancedPlaceables as enableInstancedPlaceablesImpl,
@@ -58,7 +54,7 @@ import {
 } from './game-manager/internals/tokenDrag.js';
 import { sync3DElevationScaling as sync3DElevationScalingImpl } from './game-manager/internals/elevation.js';
 
-import { logger, LOG_CATEGORY, LOG_LEVEL } from '../utils/logger/Logger.js';
+import { logger, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import {
   ErrorHandler,
   errorHandler,
@@ -67,12 +63,6 @@ import {
 } from '../utils/error/ErrorHandler.js';
 import { Sanitizers } from '../utils/Validation.js';
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
-
-// Import existing managers
-// Managers are created dynamically within StateCoordinator to avoid circular dependencies
-// import { TokenManager } from '../managers/TokenManager.js';
-// import { InteractionManager } from '../managers/InteractionManager.js';
-// import { GridRenderer } from '../managers/GridRenderer.js';
 
 /**
  * TavernTable Game Manager
@@ -335,7 +325,12 @@ class GameManager {
       const gy = Math.round(ground.grid.gy);
       if (!Number.isFinite(gx) || !Number.isFinite(gy)) return false;
       // Delegate to existing 2D pipeline (which handles validation/removal logic)
-      this.handleTokenInteraction(gx, gy);
+      this.handleTokenInteraction(
+        gx,
+        gy,
+        ground.surface ||
+          (ground.world ? { kind: 'floor', point: ground.world, mapId: this.campaignMapId } : null)
+      );
       return true;
     } catch (_) {
       return false;
@@ -412,8 +407,8 @@ class GameManager {
    * @param {number} gridX - Grid X coordinate
    * @param {number} gridY - Grid Y coordinate
    */
-  handleTokenInteraction(gridX, gridY) {
-    return this.inputCoordinator.handleTokenInteraction(gridX, gridY);
+  handleTokenInteraction(gridX, gridY, surface = null) {
+    return this.inputCoordinator.handleTokenInteraction(gridX, gridY, surface);
   }
 
   /**
@@ -542,7 +537,10 @@ class GameManager {
    * Reset all terrain heights to default
    */
   resetTerrain() {
-    return this.terrainEngine.reset();
+    const changed = this.terrainEngine.clearMap();
+    const hadPlaceables = (this.placeableMeshPool?.getStats?.().instances || 0) > 0;
+    this.placeableMeshPool?.purgeAll();
+    return changed || hadPlaceables;
   }
 
   /**
@@ -576,18 +574,21 @@ class GameManager {
    * @param {number} newCols - Number of columns
    * @param {number} newRows - Number of rows
    * @param {boolean} centerAfterResize - Whether to center the grid after resizing (default: false)
+   * @param {{plannedInterior?: boolean}} options - Allow a validated planned room below the normal grid minimum.
    * @throws {Error} When dimensions are invalid or out of range
    */
-  resizeGrid(newCols, newRows, centerAfterResize = false) {
+  resizeGrid(newCols, newRows, centerAfterResize = false, { plannedInterior = false } = {}) {
     try {
+      if (typeof plannedInterior !== 'boolean')
+        throw new TypeError('The planned interior grid option must be a boolean');
       // Sanitize and validate input parameters
       const sanitizedCols = Sanitizers.integer(newCols, GRID_CONFIG.DEFAULT_COLS, {
-        min: GRID_CONFIG.MIN_COLS,
+        min: plannedInterior ? 1 : GRID_CONFIG.MIN_COLS,
         max: GRID_CONFIG.MAX_COLS,
       });
 
       const sanitizedRows = Sanitizers.integer(newRows, GRID_CONFIG.DEFAULT_ROWS, {
-        min: GRID_CONFIG.MIN_ROWS,
+        min: plannedInterior ? 1 : GRID_CONFIG.MIN_ROWS,
         max: GRID_CONFIG.MAX_ROWS,
       });
 
@@ -684,14 +685,6 @@ class GameManager {
 
   _playIdleEmote(tokenEntry) {
     return _playIdleEmoteImpl(this, tokenEntry);
-  }
-
-  _isTestEnvironment() {
-    return isTestEnvironmentImpl(this);
-  }
-
-  _ensureTestThreeSceneFallbackReady() {
-    return ensureTestThreeSceneFallbackImpl(this);
   }
 
   // ── Cleanup ────────────────────────────────────────────────

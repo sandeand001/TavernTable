@@ -1,5 +1,7 @@
-import { CHARACTER_DEFINITIONS } from '../../../../src/config/CharacterCatalog.js';
+import * as three from 'three';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
+import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
+import snapshot from '../../../../assets/data/srd2014.json';
 import {
   executePlayerCommand,
   playerCommandReceipt,
@@ -8,9 +10,11 @@ import { sceneState } from '../../../helpers/sceneState.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
+  handPositions,
   humanoidBounds,
   installHumanoidAssetFiles,
   stepHumanoid,
+  testedHumanoidTypes,
 } from '../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -28,7 +32,187 @@ async function fixture(type, height) {
   return f;
 }
 
-describe.each(CHARACTER_DEFINITIONS.map(({ id }) => id))('%s natural manual motion', (type) => {
+test.each(
+  testedHumanoidTypes.flatMap((type) =>
+    ['item:handaxe', 'item:battleaxe', 'item:greataxe'].map((entryId) => [type, entryId])
+  )
+)('%s %s cutting edge faces away from the wielding palm', async (type, entryId) => {
+  const f = await fixture(type, 0);
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Axe bearer');
+  library.add(id, entryId, { equip: true });
+  f.gm.characterServices = { library };
+  linkTokenCharacter(f.token, library, id);
+  await f.adapter.refreshTokenWeapon(f.token);
+  f.mesh.updateMatrixWorld(true);
+  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+  const model = weapon.children[0];
+  const mesh = model.getObjectByProperty('isMesh', true);
+  const positions = mesh.geometry.getAttribute('position');
+  const meshToModel = model.matrixWorld.clone().invert().multiply(mesh.matrixWorld);
+  let edge = new three.Vector3(Infinity, 0, 0);
+  for (let index = 0; index < positions.count; index++) {
+    const point = new three.Vector3()
+      .fromBufferAttribute(positions, index)
+      .applyMatrix4(meshToModel);
+    if (point.x < edge.x) edge = point;
+  }
+  const blade = edge
+    .clone()
+    .applyMatrix4(model.matrixWorld)
+    .sub(new three.Vector3(0, edge.y, edge.z).applyMatrix4(model.matrixWorld));
+  const hand = weapon.parent;
+  const index = f.mesh.getObjectByName('mixamorigRightHandIndex1');
+  const outer =
+    f.mesh.getObjectByName('mixamorigRightHandPinky1') ||
+    f.mesh.getObjectByName('mixamorigRightHandRing1');
+  const fingers = index
+    .getWorldPosition(new three.Vector3())
+    .add(outer.getWorldPosition(new three.Vector3()))
+    .multiplyScalar(0.5)
+    .sub(hand.getWorldPosition(new three.Vector3()));
+  expect(blade.dot(fingers)).toBeGreaterThan(0);
+});
+
+test('switching weapons preserves proportional size on an enlarged creature', async () => {
+  const f = await fixture('mannequin', 0);
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Enlarged weapon bearer');
+  const sword = library.add(id, 'item:longsword', { equip: true });
+  const axe = library.add(id, 'item:battleaxe', { equip: true });
+  f.gm.characterServices = { library };
+  linkTokenCharacter(f.token, library, id);
+  await f.adapter.refreshTokenWeapon(f.token);
+  const size = () => {
+    f.mesh.updateMatrixWorld(true);
+    return new three.Box3()
+      .setFromObject(f.mesh.getObjectByName('EquippedWeapon'))
+      .getSize(new three.Vector3())
+      .length();
+  };
+  const original = size();
+  f.token.publicSizeMultiplier = 2;
+  f.adapter._syncTokenSize(f.token);
+  expect(size()).toBeCloseTo(original * 2, 4);
+  library.edit(id, { visualWeaponId: axe });
+  await f.adapter.refreshTokenWeapon(f.token);
+  library.edit(id, { visualWeaponId: sword });
+  await f.adapter.refreshTokenWeapon(f.token);
+  expect(size()).toBeCloseTo(original * 2, 4);
+});
+
+test('a late weapon model cannot replace a newer equipment choice or return after token removal', async () => {
+  const f = await fixture('mannequin', 0);
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: snapshot.entries,
+    classes: snapshot.classes,
+    storage: localStorage,
+  });
+  const id = library.create('Changing weapons');
+  const sword = library.add(id, 'item:longsword', { equip: true });
+  const axe = library.add(id, 'item:battleaxe', { equip: true });
+  f.gm.characterServices = { library };
+  linkTokenCharacter(f.token, library, id);
+  const load = f.adapter._loadWeaponTemplate.bind(f.adapter);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  jest.spyOn(f.adapter, '_loadWeaponTemplate').mockImplementation(async (path) => {
+    if (path.endsWith('Weapon-Sword.glb')) await gate;
+    return load(path);
+  });
+  const old = f.adapter.refreshTokenWeapon(f.token);
+  library.edit(id, { visualWeaponId: axe });
+  await f.adapter.refreshTokenWeapon(f.token);
+  release();
+  expect(await old).toBe(false);
+  expect(f.mesh.getObjectByName('EquippedWeapon')?.userData.weaponVisual).toBe('axe');
+  library.edit(id, { visualWeaponId: sword });
+  const loading = f.adapter.refreshTokenWeapon(f.token);
+  f.adapter.releaseTokenVisual(f.token);
+  expect(await loading).toBe(false);
+  expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
+});
+
+describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
+  test('the selected equipped weapon follows the animated hand and is replaced when equipment changes', async () => {
+    const f = await fixture(type, 0);
+    const library = new CharacterLibrary({
+      ruleset: '2014',
+      catalog: snapshot.entries,
+      classes: snapshot.classes,
+      storage: localStorage,
+    });
+    const characterId = library.create('Weapon bearer');
+    const sword = library.add(characterId, 'item:longsword', { equip: true });
+    const axe = library.add(characterId, 'item:battleaxe', { equip: true });
+    f.gm.characterServices = { library };
+    linkTokenCharacter(f.token, library, characterId);
+    await f.adapter.refreshTokenWeapon(f.token);
+    let weapon = f.mesh.getObjectByName('EquippedWeapon');
+    expect(weapon?.userData.weaponVisual).toBe('sword');
+    expect(weapon.parent.name).toBe('mixamorigRightHand');
+    const before = weapon.getWorldPosition(new three.Vector3());
+    await f.adapter.playTokenAction(f.token, 'action-sword-strike');
+    for (let frame = 0; frame < 60; frame++) stepHumanoid(f);
+    expect(weapon.getWorldPosition(new three.Vector3()).distanceTo(before)).toBeGreaterThan(0.05);
+    library.edit(characterId, { visualWeaponId: axe });
+    await f.adapter.refreshTokenWeapon(f.token);
+    weapon = f.mesh.getObjectByName('EquippedWeapon');
+    expect(weapon?.userData.weaponVisual).toBe('axe');
+    library.equip(characterId, axe, false);
+    await f.adapter.refreshTokenWeapon(f.token);
+    expect(f.mesh.getObjectByName('EquippedWeapon')?.userData.weaponVisual).toBe('sword');
+    library.equip(characterId, sword, false);
+    await f.adapter.refreshTokenWeapon(f.token);
+    expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
+    expect(f.mesh.getObjectByName('Puglin_Stick')?.visible).not.toBe(true);
+    expect(f.mesh.getObjectByName('Imp_Mace')?.visible).not.toBe(true);
+  });
+
+  test('sword and quick-spell previews visibly animate in place and recover', async () => {
+    const f = await fixture(type, 0);
+    const world = { ...f.token.world };
+    const clips = [];
+    for (const [command, key] of [
+      ['action-sword-strike', 'actionSwordStrike'],
+      ['action-sword-heavy', 'actionSwordHeavy'],
+      ['action-cast-quick', 'actionCastQuick'],
+      ['action-ranged-attack', 'actionRangedAttack'],
+    ]) {
+      const before = handPositions(f);
+      await f.adapter.playTokenAction(f.token, command);
+      const action = f.data.actions[key];
+      clips.push(action.getClip());
+      let handTravel = 0;
+      const frames = Math.ceil(action.getClip().duration * 120) + 35;
+      for (let frame = 0; frame < frames; frame++) {
+        stepHumanoid(f);
+        const hands = handPositions(f);
+        handTravel = Math.max(
+          handTravel,
+          ...hands.map((hand, index) => hand.distanceTo(before[index]))
+        );
+        expect(f.token.world).toEqual(world);
+      }
+      expect(handTravel).toBeGreaterThan(0.05);
+      expect(f.data.current).toBe('idle');
+    }
+    expect(clips[0].duration).not.toBeCloseTo(clips[1].duration, 3);
+  });
+
   test('an approved Cover replays from its authorized origin instead of snapping to or moving past its committed stance', async () => {
     const f = await fixture(type, 24);
     const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });

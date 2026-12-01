@@ -118,6 +118,8 @@ test('closing during a ground route uses its most recent completed safe step, no
 test.each([
   ['action-wave', 'actionWave'],
   ['action-cover', 'actionCover'],
+  ['action-sword-strike', 'actionSwordStrike'],
+  ['action-cast-quick', 'actionCastQuick'],
 ])(
   'a live cloud owner captures its actual %s variant while approved remote playback never echoes it',
   async (actionId, animationKey) => {

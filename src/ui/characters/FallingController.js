@@ -1,4 +1,5 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { logicalPassageLandingOccupied } from '../../campaigns/CampaignLogicalPassageTravel.js';
 
 export default class FallingController {
   constructor({ gameManager, library, combat, getCharacter, onChanged }) {
@@ -100,6 +101,40 @@ export default class FallingController {
     if (!record.land) {
       record.land = this._retry(token, async () => {
         this._assertCurrent(token, context.characterId);
+        const world = this.gameManager.campaignWorld;
+        const pose = placement?.placement.pose;
+        const hatch = pose?.kind === 'ground' && pose.surfaceId?.startsWith('hatch:');
+        if (hatch) {
+          if (!world) throw new Error('The campaign hatch is no longer available');
+          const support = world.findLocalSupport(placement.mapId, pose.world, {
+            surfaceId: pose.surfaceId,
+            clearanceFeet: 5,
+            ...(placement.mapId === this.gameManager.campaignMapId
+              ? { geometry: this.gameManager.terrainEngine.geometry }
+              : {}),
+          });
+          const scale = 5 / world.getMap(placement.mapId).grid.tileWorldSize;
+          if (!support || Math.abs(support.heightFeet - pose.world.y * scale) > 1e-4)
+            throw new Error('The hatch no longer supports this landing');
+        }
+        if (
+          pose?.kind === 'ground' &&
+          world &&
+          (hatch || !world.sharesLocation(token.mapId, placement.mapId)) &&
+          logicalPassageLandingOccupied(
+            world,
+            {
+              mapId: placement.mapId,
+              positionFeet: world.toCampaignPosition(
+                placement.mapId,
+                placement.placement.pose.world
+              ),
+              ...(placement.shaftColumns ? { shaftColumns: placement.shaftColumns } : {}),
+            },
+            this.gameManager.placedTokens.filter((actor) => actor !== token)
+          )
+        )
+          throw new Error('The landing is no longer clear');
         const result = await this.combat.applyFall(token, context, { placement });
         this.pending.delete(token);
         this.onChanged(context.characterId);

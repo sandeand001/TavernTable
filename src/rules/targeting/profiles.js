@@ -5,6 +5,7 @@ import {
   TARGETING_LIMITS,
 } from '../../config/targeting/SpellProfiles.js';
 import { edition } from '../editions.js';
+import { validateSizeChange } from './size.js';
 
 const integer = (value, minimum, maximum) =>
   Number.isInteger(value) && value >= minimum && value <= maximum;
@@ -153,6 +154,7 @@ export function targetingProfile(
     requiresWilling: spec.requiresWilling === true,
     requireCasterTarget: spec.requireCasterTarget === true,
     flightGrant: spec.flightGrant || null,
+    sizeChange: spec.sizeChange || null,
     preferred: spec.preferred || 'any',
     creatureTypes: spec.creatureTypes || [],
     creatureSizes: spec.creatureSizes || [],
@@ -272,6 +274,7 @@ export function validateTargetingProfile(value) {
     requiresWilling: false,
     requireCasterTarget: false,
     flightGrant: null,
+    sizeChange: null,
     preferred: 'any',
     creatureTypes: [],
     creatureSizes: [],
@@ -312,6 +315,7 @@ export function validateTargetingProfile(value) {
     ...value,
   };
   if (profile.movement !== null) validateEffectMovement(profile.movement);
+  if (profile.sizeChange !== null) validateSizeChange(profile.sizeChange);
   if (
     Object.keys(profile).some(
       (key) =>
@@ -329,6 +333,7 @@ export function validateTargetingProfile(value) {
           'requiresWilling',
           'requireCasterTarget',
           'flightGrant',
+          'sizeChange',
           'preferred',
           'creatureTypes',
           'creatureSizes',
@@ -471,6 +476,13 @@ export function validateTargetingProfile(value) {
         profile.followCaster ||
         !(profile.lingerTurns > 0 || profile.indefiniteDuration))) ||
     (profile.requiresWilling && !['tokens', 'self'].includes(profile.kind)) ||
+    (profile.sizeChange !== null &&
+      (!['tokens', 'self'].includes(profile.kind) ||
+        profile.durationTarget !== (profile.kind === 'self' ? 'caster' : 'targets') ||
+        profile.allowRepeat ||
+        profile.attack ||
+        profile.flightGrant !== null ||
+        !(profile.lingerTurns > 0 || profile.indefiniteDuration))) ||
     (profile.flightGrant !== null &&
       (!record(profile.flightGrant) ||
         Object.keys(profile.flightGrant).some(

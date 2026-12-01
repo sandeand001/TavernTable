@@ -1,5 +1,11 @@
 import * as three from 'three';
+import { webcrypto } from 'node:crypto';
 import TerrainSightMask from '../../../../src/scene/terrain/TerrainSightMask.js';
+import {
+  applySceneryVisibilityMask,
+  buildSceneryVisibilityMask,
+} from '../../../../src/scene/terrain/SceneryVisibilityMask.js';
+import { encodeBase64 } from '../../../../src/storage/base64.js';
 
 function floor() {
   const geometry = new three.BufferGeometry();
@@ -74,6 +80,50 @@ test('closing the doorway removes every hidden-room triangle, not just its cente
   }
 });
 
+test('a zero-thickness scenery blocker still occludes sight without failing the view', () => {
+  const source = floor();
+  const plane = { min: { x: 0.5, y: 0, z: -1 }, max: { x: 0.5, y: 8, z: 1 } };
+  const visible = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: [plane],
+  }).apply(source);
+  try {
+    expect(hits(visible, 10, 0)).toHaveLength(0);
+    expect(hits(visible, 10, 4).length).toBeGreaterThan(0);
+  } finally {
+    source.dispose();
+    visible.dispose();
+  }
+});
+
+test('a shared sight mask updates blockers without retaining stale shadows', () => {
+  const source = floor();
+  const door = { min: { x: 0.4, y: 0, z: -1 }, max: { x: 0.6, y: 8, z: 1 } };
+  const mask = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: walls,
+  });
+  const first = mask.apply(source);
+  mask.setObstacles([...walls, door], { preserveShadows: true });
+  const closed = mask.apply(source);
+  door.min.z = 20;
+  door.max.z = 22;
+  mask.setObstacles([...walls, door]);
+  const reopened = mask.apply(source);
+  try {
+    expect(hits(first, 10, 0).length).toBeGreaterThan(0);
+    expect(hits(closed, 10, 0)).toHaveLength(0);
+    expect(hits(reopened, 10, 0).length).toBeGreaterThan(0);
+  } finally {
+    source.dispose();
+    first.dispose();
+    closed.dispose();
+    reopened.dispose();
+  }
+});
+
 test('surface masking keeps map rotation, render scale and outward normals', () => {
   const source = floor();
   const toView = new three.Matrix4().makeRotationY(Math.PI / 2);
@@ -110,5 +160,291 @@ test('room-boundary clipping trims existing faces without creating vertical cap 
   } finally {
     source.dispose();
     visible.dispose();
+  }
+});
+
+test('visibility planes clip actual triangles without exposing geometry outside the beam', () => {
+  const source = floor();
+  const visible = new TerrainSightMask({ three, unrestricted: true }).apply(source, {
+    clipPlanes: [
+      { normal: { x: -1, y: 0, z: 0 }, distance: -10 },
+      { normal: { x: 0, y: 0, z: 1 }, distance: 3 },
+    ],
+  });
+
+  try {
+    expect(hits(visible, 7, 0)).toHaveLength(0);
+    expect(hits(visible, 12, 0).length).toBeGreaterThan(0);
+    expect(hits(visible, 12, 5)).toHaveLength(0);
+    expect([...new Set(visible.getAttribute('normal').array)]).toEqual([0, 1]);
+  } finally {
+    source.dispose();
+    visible.dispose();
+  }
+});
+
+test('whole-model visibility rejects even a narrow hidden interior and ignores only its own blocker', () => {
+  const box = { min: { x: 10, y: 2, z: -0.5 }, max: { x: 11, y: 3, z: 0.5 } };
+  const self = { min: { x: 10.1, y: 2.1, z: -0.2 }, max: { x: 10.9, y: 2.9, z: 0.2 } };
+  const mask = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: [...walls, self],
+  });
+  expect(mask.isBoxFullyVisible(box, { ignoreSolid: self })).toBe(true);
+  expect(mask.isBoxFullyVisible(box)).toBe(false);
+  expect(mask.maySeeBox(box, { ignoreSolid: self })).toBe(true);
+  const middle = { min: { x: 0.25, y: 2, z: -0.05 }, max: { x: 0.75, y: 5, z: 0.05 } };
+  mask.setObstacles([...walls, self, middle]);
+  expect(mask.isBoxFullyVisible(box, { ignoreSolid: self })).toBe(false);
+  expect(mask.maySeeBox(box, { ignoreSolid: self })).toBe(true);
+  mask.setObstacles(walls);
+  expect(
+    mask.isBoxFullyVisible(box, {
+      clipPlanes: [{ normal: { x: 0, y: 0, z: 1 }, distance: 0.25 }],
+    })
+  ).toBe(false);
+  expect(
+    mask.maySeeBox(box, {
+      clipPlanes: [{ normal: { x: 0, y: 0, z: 1 }, distance: -1 }],
+    })
+  ).toBe(false);
+});
+
+test('a partial scenery mask reconstructs only visible model surfaces without publishing vertices', async () => {
+  const source = floor();
+  source.setAttribute(
+    'uv',
+    new three.Float32BufferAttribute([0, 0, 0, 1, 1, 1, 0, 0, 1, 1, 1, 0], 2)
+  );
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const sight = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: walls,
+  });
+  let visible;
+  try {
+    const { mask } = await buildSceneryVisibilityMask({
+      three,
+      geometry: source,
+      material,
+      sight,
+      crypto: webcrypto,
+    });
+    expect(Object.keys(mask).sort()).toEqual([
+      'barycentric',
+      'geometryKey',
+      'materials',
+      'triangles',
+    ]);
+    expect(mask.geometryKey).toMatch(/^[a-f0-9]{64}$/);
+    visible = await applySceneryVisibilityMask({
+      three,
+      geometry: source,
+      material,
+      mask,
+      crypto: webcrypto,
+    });
+    expect(hits(visible, 10, 0).length).toBeGreaterThan(0);
+    expect(hits(visible, 10, 2.4).length).toBeGreaterThan(0);
+    expect(hits(visible, 10, 2.6)).toHaveLength(0);
+    expect(hits(visible, 10, -5)).toHaveLength(0);
+    expect(visible.getAttribute('uv').count).toBe(visible.getAttribute('position').count);
+
+    const changed = source.clone();
+    changed.getAttribute('position').setX(0, 5.25);
+    await expect(
+      applySceneryVisibilityMask({ three, geometry: changed, material, mask, crypto: webcrypto })
+    ).rejects.toThrow(/model.*changed/i);
+    changed.dispose();
+    const indices = new Float32Array([999]);
+    await expect(
+      applySceneryVisibilityMask({
+        three,
+        geometry: source,
+        material,
+        mask: { ...mask, triangles: encodeBase64(new Uint8Array(indices.buffer)) },
+        crypto: webcrypto,
+      })
+    ).rejects.toThrow(/mask/i);
+  } finally {
+    source.dispose();
+    visible?.dispose();
+    material.dispose();
+  }
+});
+
+test('partial scenery ignores only its own verified blocker and never reveals fully hidden models', async () => {
+  const source = floor();
+  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+  const self = { min: { x: 5.1, y: 0, z: -0.1 }, max: { x: 5.5, y: 5, z: 0.1 } };
+  const door = { min: { x: 0.4, y: 0, z: -1 }, max: { x: 0.6, y: 8, z: 1 } };
+  const sight = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: [...walls, self],
+  });
+  const geometries = [];
+  try {
+    for (const ignoreSolid of [null, self]) {
+      const { mask } = await buildSceneryVisibilityMask({
+        three,
+        geometry: source,
+        material,
+        sight,
+        ignoreSolid,
+        crypto: webcrypto,
+      });
+      geometries.push(
+        await applySceneryVisibilityMask({
+          three,
+          geometry: source,
+          material,
+          mask,
+          crypto: webcrypto,
+        })
+      );
+    }
+    expect(hits(geometries[0], 10, 0)).toHaveLength(0);
+    expect(hits(geometries[1], 10, 0).length).toBeGreaterThan(0);
+    sight.setObstacles([...walls, self, door]);
+    expect(
+      await buildSceneryVisibilityMask({
+        three,
+        geometry: source,
+        material,
+        sight,
+        ignoreSolid: self,
+        crypto: webcrypto,
+      })
+    ).toBeNull();
+  } finally {
+    source.dispose();
+    material.dispose();
+    geometries.forEach((geometry) => geometry.dispose());
+  }
+});
+
+test('partial scenery preserves indexed material groups and omits invisible surfaces', async () => {
+  const source = floor();
+  source.setIndex([0, 1, 2, 3, 4, 5]);
+  source.addGroup(0, 3, 0);
+  source.addGroup(3, 3, 1);
+  const materials = [
+    new three.MeshBasicMaterial({ side: three.DoubleSide }),
+    new three.MeshBasicMaterial({ side: three.DoubleSide, transparent: true, opacity: 0 }),
+  ];
+  const sight = new TerrainSightMask({
+    three,
+    observerFeet: { x: -5, y: 0, z: 0 },
+    obstacles: walls,
+  });
+  let visible;
+  try {
+    const { mask } = await buildSceneryVisibilityMask({
+      three,
+      geometry: source,
+      material: materials,
+      sight,
+      crypto: webcrypto,
+    });
+    visible = await applySceneryVisibilityMask({
+      three,
+      geometry: source,
+      material: materials,
+      mask,
+      crypto: webcrypto,
+    });
+    expect(visible.groups.every((group) => group.materialIndex === 0)).toBe(true);
+    expect(hits(visible, 8, 1).length).toBeGreaterThan(0);
+    expect(hits(visible, 12, -1)).toHaveLength(0);
+  } finally {
+    source.dispose();
+    visible?.dispose();
+    materials.forEach((material) => material.dispose());
+  }
+});
+
+test('a clipped transparent vertex-color surface is not identified when its visible part is discarded', async () => {
+  const source = new three.BufferGeometry();
+  source.setAttribute(
+    'position',
+    new three.Float32BufferAttribute([10, 0, -5, 10, 0, 5, 15, 0, 5], 3)
+  );
+  source.setAttribute(
+    'color',
+    new three.Float32BufferAttribute([1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1], 4)
+  );
+  const material = new three.MeshBasicMaterial({
+    side: three.DoubleSide,
+    vertexColors: true,
+    transparent: true,
+    alphaTest: 0.9,
+  });
+  const sight = new TerrainSightMask({ three, unrestricted: true });
+  try {
+    expect(
+      await buildSceneryVisibilityMask({
+        three,
+        geometry: source,
+        material,
+        sight,
+        clipPlanes: [{ normal: { x: 0, y: 0, z: 1 }, distance: -4 }],
+        crypto: webcrypto,
+      })
+    ).toBeNull();
+  } finally {
+    source.dispose();
+    material.dispose();
+  }
+});
+
+test('a texture alpha map reveals only fragments containing visible color and alpha', async () => {
+  const source = new three.BufferGeometry();
+  source.setAttribute('position', new three.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+  source.setAttribute('uv', new three.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2));
+  const image = {};
+  Object.defineProperty(image, 'sceneryGreen', {
+    value: {
+      width: 2,
+      height: 2,
+      minimum: 0,
+      maximum: 1,
+      values: new Uint8Array([0, 0, 255, 255]),
+    },
+  });
+  const alphaMap = new three.Texture(image);
+  alphaMap.flipY = false;
+  const material = new three.MeshBasicMaterial({
+    side: three.DoubleSide,
+    transparent: true,
+    alphaTest: 0.1,
+    alphaMap,
+  });
+  const options = {
+    three,
+    geometry: source,
+    material,
+    sight: new TerrainSightMask({ three, unrestricted: true }),
+    crypto: webcrypto,
+  };
+  try {
+    expect(
+      await buildSceneryVisibilityMask({
+        ...options,
+        clipPlanes: [{ normal: { x: 0, y: 1, z: 0 }, distance: 0.2 }],
+      })
+    ).toBeNull();
+    expect(
+      await buildSceneryVisibilityMask({
+        ...options,
+        clipPlanes: [{ normal: { x: 0, y: -1, z: 0 }, distance: -0.75 }],
+      })
+    ).not.toBeNull();
+  } finally {
+    source.dispose();
+    alphaMap.dispose();
+    material.dispose();
   }
 });

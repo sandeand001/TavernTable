@@ -83,7 +83,7 @@ test('campaign camera state preserves focus, zoom, top-down mode and its return 
   });
 });
 
-test('unchanged reframes and zoom animation frames do not repeatedly dirty saved camera state', () => {
+test('camera-only interactions never dirty scene state during a zoom sequence', () => {
   const camera = new CameraHarness();
   const changed = jest.fn();
   camera.gameManager.sceneAutosave = { changed };
@@ -94,13 +94,118 @@ test('unchanged reframes and zoom animation frames do not repeatedly dirty saved
   expect(changed).not.toHaveBeenCalled();
   camera._zoomEase = 0.1;
   camera.setZoom(1.7);
-  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
   for (let frame = 0; frame < 60; frame++) camera._updateZoom(16);
-  expect(changed).toHaveBeenCalledTimes(1);
+  expect(changed).not.toHaveBeenCalled();
   camera.setCameraTarget(8, 11, 3);
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).not.toHaveBeenCalled();
   camera.setCameraTarget(8, 11, 3);
-  expect(changed).toHaveBeenCalledTimes(2);
+  expect(changed).not.toHaveBeenCalled();
+});
+
+test('player camera follows the active assigned creature, ignores panning and permits close zoom', () => {
+  const camera = new CameraHarness({ cols: 60, rows: 60 });
+  const token = {
+    id: 'hero',
+    owned: true,
+    mapId: 'map-main',
+    world: { x: 17, y: 2, z: 23 },
+  };
+  camera.gameManager.playerInput = {};
+  camera.gameManager.placedTokens = [token];
+  camera.gameManager.campaignMapId = 'map-main';
+  camera.gameManager.campaignView = { focusTokenId: token.id };
+  camera.syncPlayerCameraFollow();
+  expect(camera.getCameraTarget()).toEqual({ x: 17, y: 2, z: 23 });
+
+  token.world = { x: 19, y: 2.5, z: 26 };
+  camera.syncPlayerCameraFollow();
+  expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
+
+  camera.panBy(120, -80);
+  expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
+  camera.setZoom(6);
+  expect(camera._targetZoom).toBe(6);
+  camera._screenToGround = jest
+    .fn()
+    .mockReturnValueOnce({ x: 10, y: 0, z: 10 })
+    .mockReturnValueOnce({ x: 12, y: 0, z: 12 });
+  camera.zoomAtScreenPoint(1.1, 50, 50);
+  expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
+  camera.setCameraTarget(0, 0, 0);
+  camera.resetCameraTarget();
+  expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
+});
+
+test.each([
+  { distance: 36, topDown: false },
+  { distance: 700, topDown: false },
+  { distance: 700, topDown: true },
+])(
+  'a player can frame an authorized room at $distance with top-down $topDown',
+  ({ distance, topDown }) => {
+    const camera = new CameraHarness({ cols: 4, rows: 4 });
+    const token = {
+      id: 'hero',
+      owned: true,
+      mapId: 'map-main',
+      world: { x: 3.5, y: 0, z: 1.5 },
+    };
+    camera.gameManager.playerInput = {};
+    camera.gameManager.placedTokens = [token];
+    camera.gameManager.campaignMapId = 'map-main';
+    camera.gameManager.campaignView = { focusTokenId: token.id };
+    camera.syncPlayerCameraFollow();
+    if (topDown) camera.setTopDownView(true);
+    if (!topDown) camera.camera.far = 3500;
+    camera.setPlayerSightBounds({
+      min: { x: distance - 1, y: 0, z: 1 },
+      max: { x: distance, y: 1, z: 2 },
+    });
+    expect(camera.getMinimumZoom()).toBeLessThan(0.35);
+    camera.setZoom(camera.getMinimumZoom());
+    camera._updateZoom(16);
+    const point = new three.Vector3(distance - 0.5, 0.5, 1.5).project(camera.camera);
+    expect(Math.abs(point.x)).toBeLessThan(1);
+    expect(Math.abs(point.y)).toBeLessThan(1);
+    expect(Math.abs(point.z)).toBeLessThan(1);
+    camera.setZoom(1);
+    camera._updateZoom(16);
+    camera.zoomAtScreenPoint(0.0001, 50, 50);
+    expect(camera.getZoom()).toBeCloseTo(camera.getMinimumZoom(), 6);
+    camera.panBy(120, -80);
+    expect(camera.getCameraTarget()).toEqual(token.world);
+    camera.setPlayerSightBounds(null);
+    expect(camera._targetZoom).toBe(0.35);
+    if (!topDown) expect(camera.camera.far).toBe(3500);
+    camera._updateZoom(16);
+  }
+);
+
+test('closing a distant player view restores perspective depth even from top-down mode', () => {
+  const camera = new CameraHarness({ cols: 4, rows: 4 });
+  const token = { id: 'hero', owned: true, mapId: 'map-main', world: { x: 2, y: 0, z: 2 } };
+  camera.gameManager.playerInput = {};
+  camera.gameManager.placedTokens = [token];
+  camera.gameManager.campaignMapId = 'map-main';
+  camera.gameManager.campaignView = { focusTokenId: token.id };
+  camera.syncPlayerCameraFollow();
+  camera.reframe();
+  expect(camera.camera.isPerspectiveCamera).toBe(true);
+  camera.camera.far = 3500;
+  camera.setPlayerSightBounds({
+    min: { x: 700, y: 0, z: 0 },
+    max: { x: 701, y: 1, z: 1 },
+  });
+  camera.setZoom(camera.getMinimumZoom());
+  camera._updateZoom(16);
+  expect(camera.camera.far).toBeGreaterThan(3500);
+  expect(camera._playerSightBaseFar).toBe(3500);
+  camera.setTopDownView(true);
+  camera.setPlayerSightBounds(null);
+  expect(camera._perspectiveCamera.far).toBe(3500);
+  camera.setTopDownView(false);
+  expect(camera.camera.far).toBe(3500);
 });
 
 function project(manager, point) {

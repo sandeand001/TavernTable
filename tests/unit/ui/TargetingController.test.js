@@ -108,6 +108,35 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('only committed attacks and spells start their corresponding creature visuals', async () => {
+  session.targeting = null;
+  context.services.targeting = null;
+  gm.token3DAdapter.playTokenAction = jest.fn().mockResolvedValue(true);
+  rollDiceExpression.mockResolvedValueOnce({ cancelled: true, text: 'Cancelled' });
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
+  expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
+  const commit = jest
+    .spyOn(session, 'commitAction')
+    .mockRejectedValueOnce(new Error('Save failed'));
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
+  expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
+  commit.mockRestore();
+  expect(await performPlayAction(context, 'attack:unarmed')).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch');
+  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  expect(await performPlayAction(context, `attack:${sword}`)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-sword-strike');
+  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
+  expect(await performPlayAction(context, `attack:${bow}`)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    'action-ranged-attack'
+  );
+  const spell = addSpell('spell:mage-hand');
+  expect(await performPlayAction(context, spell)).toBeTruthy();
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick');
+});
+
 test('two free-play characters finish independent sheet actions while the first roll is still pending', async () => {
   session.targeting = null;
   context.services.targeting = null;
@@ -255,6 +284,51 @@ test('Moonbeam placement and its Move button share the real targeting flow witho
   expect(library.get(caster.characterSheetId).slotsUsed).toEqual(slots);
   expect(session.status(caster).actions).toBe(0);
   expect(errors).not.toHaveBeenCalled();
+});
+
+test('spell-effect tickets ignore property order but reject meaningful state changes', async () => {
+  const id = addSpell('spell:moonbeam');
+  session.startTurn(caster);
+  const casting = performPlayAction(context, id);
+  await settle();
+  controller.updatePoint({ x: 5.5, y: 0, z: 1.5 }, true);
+  confirm();
+  await casting;
+  session.endTurn();
+  session.startTurn(caster);
+  const ticket = session.prepareAction(caster, `effect-move:${session.effects[0].id}`);
+  const choosing = controller.choose(caster, ticket);
+  await settle();
+  controller.updatePoint({ x: 17.5, y: 0, z: 1.5 }, true);
+
+  session.effects = [Object.fromEntries(Object.entries(session.effects[0]).reverse())];
+  expect(() =>
+    controller.validate(caster, ticket.action, { ...controller.active.selection })
+  ).not.toThrow();
+
+  session.effects[0].area.origin.x += 1;
+  expect(() =>
+    controller.validate(caster, ticket.action, { ...controller.active.selection })
+  ).toThrow('ended or changed');
+  controller.cancel();
+  await choosing;
+});
+
+test('choosing Reduce changes the confirmed creature effect without spending during preview', async () => {
+  const id = addSpell('spell:enlargereduce');
+  session.startTurn(caster);
+  const casting = performPlayAction(context, id);
+  await settle();
+  controller.root.querySelector('[data-target-variant="reduce"]').click();
+  expect(session.sizeMultiplier(target)).toBe(1);
+  expect(session.status(caster).actions).toBe(1);
+  controller.root.querySelector('[data-target-token="target"]').click();
+  confirm();
+  const cast = await casting;
+  expect(cast.targetingSelection.variant).toBe('reduce');
+  expect(session.sizeMultiplier(target)).toBe(0.5);
+  expect(session.sizeMultiplier(caster)).toBe(1);
+  expect(library.get(caster.characterSheetId).slotsUsed[1]).toBe(1);
 });
 
 test('wall-template buttons preview a ring without changing the original reservation or spending early', async () => {

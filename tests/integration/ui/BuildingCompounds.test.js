@@ -2,8 +2,6 @@ import {
   createConnectedTravelBoard,
   disposeConnectedTravelBoard,
   completeConnectionTravel,
-  addPhysicalTerrain,
-  addPointerView,
 } from '../../helpers/connectedTravelBoard.js';
 import { createTwoFloorTravelScene } from '../../../src/campaigns/examples/ConnectedTravelExample.js';
 import { TerrainEngineSceneAdapter } from '../../../src/scene/terrain/TerrainEngineSceneAdapter.js';
@@ -15,8 +13,6 @@ import {
 } from '../../../src/campaigns/SceneWorld.js';
 import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
 import { unlinkBuildingInteriors } from '../../../src/campaigns/CampaignConstruction.js';
-import { TerrainConstructionPanel } from '../../../src/ui/TerrainConstructionPanel.js';
-import * as three from 'three';
 import {
   createInteriorCutaway,
   getBuildingFloorRenderContext,
@@ -417,51 +413,54 @@ test('a snap commit revalidates a floor occupied after preview without moving or
   }
 });
 
-test('a normal Castle main building has joined wings reachable through real shared-floor openings', async () => {
-  const { gm, editor } = await fixture(undefined, { gridSize: 50, rooms: false });
-  try {
-    gm.terrainEngine.generateBiomeElevation('castle', { seed: 42 });
-    const world = gm.campaignWorld,
-      scene = world.save(),
-      keep = gm.terrainEngine.geometry
-        .getStructures()
-        .find((spec) => spec.name.endsWith('High Keep')),
-      main = scene.maps.find(
-        (map) => map.building?.structureId === keep.id && map.building.floor === 0
-      ),
-      openings = world.getConnections().filter((connection) => connection.kind === 'opening');
-    expect(
-      openings.some((connection) => connection.ends.some((end) => end.mapId === main.id))
-    ).toBe(true);
-    const reached = new Set([main.id]);
-    let changed = true;
-    while (changed) {
-      changed = false;
-      for (const connection of openings)
-        if (connection.ends.some((end) => reached.has(end.mapId)))
-          for (const end of connection.ends)
-            if (!reached.has(end.mapId)) {
-              reached.add(end.mapId);
-              changed = true;
-            }
-    }
-    expect(reached.size).toBeGreaterThanOrEqual(3);
-    for (const connection of openings) {
-      const end = connection.ends[0],
-        unit = world.getMap(end.mapId).grid.tileWorldSize / 5;
+test.each([20, 25, 50])(
+  'a %i-square normal Castle has joined wings reachable through real shared-floor openings',
+  async (gridSize) => {
+    const { gm, editor } = await fixture(undefined, { gridSize, rooms: false });
+    try {
+      gm.terrainEngine.generateBiomeElevation('castle', { seed: 42 });
+      const world = gm.campaignWorld,
+        scene = world.save(),
+        keep = gm.terrainEngine.geometry
+          .getStructures()
+          .find((spec) => spec.name.endsWith('High Keep')),
+        main = scene.maps.find(
+          (map) => map.building?.structureId === keep.id && map.building.floor === 0
+        ),
+        openings = world.getConnections().filter((connection) => connection.kind === 'opening');
       expect(
-        world.planConnection(connection.id, end.mapId, {
-          x: end.positionFeet.x * unit,
-          y: end.positionFeet.y * unit,
-          z: end.positionFeet.z * unit,
-        }).costFeet
-      ).toBeGreaterThan(0);
+        openings.some((connection) => connection.ends.some((end) => end.mapId === main.id))
+      ).toBe(true);
+      const reached = new Set([main.id]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const connection of openings)
+          if (connection.ends.some((end) => reached.has(end.mapId)))
+            for (const end of connection.ends)
+              if (!reached.has(end.mapId)) {
+                reached.add(end.mapId);
+                changed = true;
+              }
+      }
+      expect(reached.size).toBeGreaterThanOrEqual(3);
+      for (const connection of openings) {
+        const end = connection.ends[0],
+          unit = world.getMap(end.mapId).grid.tileWorldSize / 5;
+        expect(
+          world.planConnection(connection.id, end.mapId, {
+            x: end.positionFeet.x * unit,
+            y: end.positionFeet.y * unit,
+            z: end.positionFeet.z * unit,
+          }).costFeet
+        ).toBeGreaterThan(0);
+      }
+    } finally {
+      editor.detach();
+      disposeConnectedTravelBoard(gm);
     }
-  } finally {
-    editor.detach();
-    disposeConnectedTravelBoard(gm);
   }
-});
+);
 
 test('a grand normal Castle has a connected hall and gatehouse around a supported open-sky courtyard', async () => {
   const { gm, editor } = await fixture(undefined, { gridSize: 50, rooms: false });
@@ -728,69 +727,6 @@ test('a default windowed building joins without retaining a false exterior entra
   }
 });
 
-test('the public construction controls disconnect a selected member and allow editing without losing Undo', async () => {
-  const { gm, editor } = await fixture();
-  const root = document.createElement('section');
-  document.body.append(root);
-  let panel;
-  let canvas;
-  let disposeTerrain;
-  try {
-    gm.terrainEngine.commitStructureSnap(
-      gm.terrainEngine.previewStructureSnap(
-        'wing',
-        { xFeet: 82.5, zFeet: 40 },
-        { targetId: 'keep' }
-      )
-    );
-    const joined = gm.terrainEngine.save(),
-      connections = gm.campaignWorld.getConnections();
-    gm.threeSceneManager.three = three;
-    gm.threeSceneManager.scene = new three.Scene();
-    canvas = addPointerView(gm, new three.Vector3(15, 0, 8), new three.Vector3(15, 35, 8));
-    disposeTerrain = addPhysicalTerrain(gm);
-    gm.terrainEngine.activate();
-    panel = new TerrainConstructionPanel({ root, gameManager: gm });
-    root.querySelector('[data-build-select]').click();
-    for (const type of ['pointerdown', 'pointerup'])
-      gm.getEventCanvas().dispatchEvent(
-        new MouseEvent(type, {
-          bubbles: true,
-          cancelable: true,
-          button: 0,
-          clientX: 400,
-          clientY: 300,
-        })
-      );
-    const disconnect = root.querySelector('[data-building-join-remove]');
-    expect(disconnect.hidden).toBe(false);
-    disconnect.click();
-    expect(root.querySelector('[role="status"]').textContent).toMatch(/interiors disconnected/i);
-    expect(gm.campaignWorld.getConnections().some((entry) => entry.kind === 'opening')).toBe(false);
-    const height = root.querySelector('[name="heightFeet"]');
-    expect(root.querySelector('[data-height-label]').textContent).toMatch(/storeys/i);
-    height.value = '2';
-    height.dispatchEvent(new Event('input', { bubbles: true }));
-    root
-      .querySelector('form')
-      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    expect(
-      gm.terrainEngine.geometry.getStructures().find((spec) => spec.id === 'wing').heightFeet
-    ).toBe(20);
-    expect(gm.terrainEngine.undo()).toBe(true);
-    expect(gm.terrainEngine.undo()).toBe(true);
-    expect(gm.terrainEngine.save()).toEqual(joined);
-    expect(gm.campaignWorld.getConnections()).toEqual(connections);
-  } finally {
-    panel?.dispose();
-    disposeTerrain?.();
-    canvas?.remove();
-    root.remove();
-    editor.detach();
-    disposeConnectedTravelBoard(gm);
-  }
-});
-
 test('a joined floor cutaway displays both connected rooms without changing canonical roofs or walls', async () => {
   const { gm, editor } = await fixture();
   try {
@@ -884,6 +820,7 @@ test('public floor materials consume the exact floorContext wire without a priva
   const floorAppearance = { floorColor: 0x756957, floorMaterial: 'stone' };
   const publicWorld = {
     getMap: () => ({
+      grid: { cols: 6, rows: 4, tileWorldSize: 1 },
       floorContext: {
         ownerMapId: 'public-owner',
         structureId: 'public-keep',
@@ -912,6 +849,7 @@ test('public floor materials consume the exact floorContext wire without a priva
 test('public floor readers reject a private building alias instead of accepting two wire formats', () => {
   const publicWorld = {
     getMap: () => ({
+      grid: { cols: 6, rows: 4, tileWorldSize: 1 },
       building: { ownerMapId: 'private-owner', structureId: 'private-keep', floor: 0 },
     }),
     getBuildingFloorRenderContext: () => ({

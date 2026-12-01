@@ -18,6 +18,8 @@ import { escapeHtml as escape } from './escapeHtml.js';
 import TargetingProfileEditor from './TargetingProfileEditor.js';
 import { characterActionOptions } from '../../entities/characters/combat/actions.js';
 import ActionRequestQueue from '../../campaigns/ActionRequestQueue.js';
+import { sameJsonValue } from '../../utils/JsonValue.js';
+import { sizeChangeLabel } from '../../rules/targeting/size.js';
 
 export default class TargetingController {
   constructor({ gameManager, library, session, onChanged }) {
@@ -163,7 +165,7 @@ export default class TargetingController {
     this.beginQuery();
     if (action.spellEffectId) {
       const effect = this.session.effects.find((entry) => entry.id === action.spellEffectId);
-      if (!effect || JSON.stringify(effect) !== JSON.stringify(action.effectSnapshot))
+      if (!effect || !sameJsonValue(effect, action.effectSnapshot))
         throw new Error('This spell effect ended or changed while selecting its destination');
       if (!this.visibleEffects().some((entry) => entry.id === effect.id))
         throw new Error('This spell effect is in another location');
@@ -465,7 +467,7 @@ export default class TargetingController {
       }
       ${
         profile.variantOptions?.length
-          ? `<div class="targeting-cast-level" role="group" aria-label="Template for ${escape(state.action.label)}"><strong>Template</strong><div>${profile.variantOptions
+          ? `<div class="targeting-cast-level" role="group" aria-label="${profile.sizeChange ? 'Size effect' : 'Template'} for ${escape(state.action.label)}"><strong>${profile.sizeChange ? 'Size effect' : 'Template'}</strong><div>${profile.variantOptions
               .map(
                 (option) =>
                   `<button type="button" data-target-variant="${escape(option.id)}" aria-pressed="${option.id === selection.variant}">${escape(option.label)}</button>`
@@ -476,7 +478,7 @@ export default class TargetingController {
       <p>${profile.kind === 'manual' ? escape(profile.reason) : `${rangeLabel} | ${profile.kind === 'area' ? areaLabel : allocationLabel}`}</p>
       ${
         profile.durationLabel && (profile.lingerTurns > 0 || profile.indefiniteDuration)
-          ? `<p>Duration: ${escape(profile.durationLabel)}${profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
+          ? `<p>Duration: ${escape(profile.durationLabel)}${profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
           : ''
       }
       ${profile.coverageNote ? `<p>${escape(profile.coverageNote)}</p>` : ''}
@@ -836,7 +838,7 @@ export default class TargetingController {
         const moveAction =
           movable && !busy && actionsByCaster.get(caster.id).has(`effect-move:${effect.id}`);
         return `<div><strong>${escape(effect.label)}</strong> <span>${duration}</span>
-          ${recipients ? `<span>Declared targets. Visual reminder only; conditions and statistics are manual.</span><ul>${recipients}</ul>` : ''}
+          ${recipients ? `<span>${effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
           ${
             movable
               ? `<button type="button" data-move-effect="${escape(effect.id)}"
@@ -846,7 +848,7 @@ export default class TargetingController {
           }
           ${
             effect.concentrationSpellId || ['targets', 'point'].includes(effect.kind)
-              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId ? 'End spell' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
+              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
               : ''
           }
           ${!effect.kind ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}

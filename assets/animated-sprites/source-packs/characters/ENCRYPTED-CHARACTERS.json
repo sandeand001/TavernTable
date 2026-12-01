@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "keyId": "quaternius-character-v1",
+  "preparation": "Embedded PNG textures resized to at most 512 pixels; rig, geometry and materials retained.",
+  "files": [
+    {
+      "assetId": "quaternius-elf-female",
+      "sourcePack": "fantasy-races-quaternius",
+      "source": "Elf_Female.glb",
+      "sourceSha256": "afd0780c94485f2fc4d9c6e3847cc8d478f4819d6a0c8fe0bb09637b593ef528",
+      "optimizedSha256": "204391494dad7ac2feb0e889bcace12d90e62a3b2b6879d9b97e97fade34c482",
+      "encryptedSha256": "9a8172e94a070e5543f78945a0af7414359553c2a13aff7bf05287f93b689d1e",
+      "path": "assets/protected/quaternius-elf-female.ttasset"
+    },
+    {
+      "assetId": "quaternius-elf-male",
+      "sourcePack": "fantasy-races-quaternius",
+      "source": "Elf_Male.glb",
+      "sourceSha256": "074ff14075fecc038aeabbf3762ac128d5b61233c8b6236e30702c796766e6c0",
+      "optimizedSha256": "5c9a37196e64e853f4b6e7cd7670dc46543b26e02f647ce9b370f44b02b92e00",
+      "encryptedSha256": "7e1c528fce0b87dfa4d09ef005d5b10144d28076e12ef252710809a6073ec33d",
+      "path": "assets/protected/quaternius-elf-male.ttasset"
+    },
+    {
+      "assetId": "quaternius-orc-female",
+      "sourcePack": "fantasy-races-quaternius",
+      "source": "Orc_Female.glb",
+      "sourceSha256": "ca9eed833fea635f01057cc56727ac35045f24e4a89cfcd04e254979a22a8f53",
+      "optimizedSha256": "998e12e8a2e4bddd32f99ae81995a8d679f87c495d12f9297a65093ab408400e",
+      "encryptedSha256": "5fa2cbe8f214b356ca76637a7d885b8c8c925e302a2f50b9eff0a88011602964",
+      "path": "assets/protected/quaternius-orc-female.ttasset"
+    },
+    {
+      "assetId": "quaternius-orc-male",
+      "sourcePack": "fantasy-races-quaternius",
+      "source": "Orc_Male.glb",
+      "sourceSha256": "462b3fe6abd76355a9f0ed6259e7af14f2b52a2f1e1ad67b406d476ddd3e20e9",
+      "optimizedSha256": "242c52e32b6de3effcfbcea141b7cab1ce46f1f81fa2184d3f5fa5ef395b6032",
+      "encryptedSha256": "64d6c122f5e51d49363610c5756dc401d2b25eee58d401f511e437b79abdaa21",
+      "path": "assets/protected/quaternius-orc-male.ttasset"
+    },
+    {
+      "assetId": "quaternius-imp",
+      "sourcePack": "dungeon-monsters-quaternius",
+      "source": "Imp.glb",
+      "sourceSha256": "cfc689f3162f0cfe72d0d4637ae348dc54b3e34083b1c96d2721b95176186df0",
+      "optimizedSha256": "6a46480c0d668c0bc2b8651477eedd4aef8c8933ed8dc521f744f8ed69ac2b15",
+      "encryptedSha256": "11b13d6ea3538cb05e8aab0bdbbb41df7acd70197258a671cb37e5f62b461e29",
+      "path": "assets/protected/quaternius-imp.ttasset"
+    },
+    {
+      "assetId": "quaternius-puglin",
+      "sourcePack": "dungeon-monsters-quaternius",
+      "source": "Puglin.glb",
+      "sourceSha256": "8d0a87d7165e5da0761418491511d2187e46de359e2f65110538f8b91a48e6af",
+      "optimizedSha256": "f99e072f2a32d66dd343a81c8304448163338f59ddf1343c80fad604b6de5b4c",
+      "encryptedSha256": "b805bb008f1791a96673f3876b05019a8b5bceab66b56f26814ac01845be779f",
+      "path": "assets/protected/quaternius-puglin.ttasset"
+    }
+  ]
+}

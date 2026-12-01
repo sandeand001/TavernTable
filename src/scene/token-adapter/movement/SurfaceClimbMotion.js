@@ -6,7 +6,10 @@ import {
 } from '../../../campaigns/CampaignSurfaceClimb.js';
 import { getSurfaceRoute, isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 import { wallHeightAtClock, wallClockAtHeight } from './WallMovement.js';
-import { ConnectionUnavailableError } from '../../../campaigns/CampaignConnectionGeometry.js';
+import {
+  ConnectionUnavailableError,
+  windowCreatureDimensions,
+} from '../../../campaigns/CampaignConnectionGeometry.js';
 import {
   getTokenConditions,
   getTokenMovementSettings,
@@ -27,6 +30,7 @@ function surfaceClimbGrip(token) {
     {
       mapId: gm.campaignMapId,
       geometry: gm.terrainEngine.geometry,
+      creatureSize: token.creatureSize || 'medium',
     }
   );
 }
@@ -66,6 +70,7 @@ function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
       geometry: gm.terrainEngine.geometry,
       allowanceFeet: allowed,
       occupants: gm.placedTokens.filter((actor) => actor !== token),
+      creatureSize: token.creatureSize || 'medium',
     };
     const plan = grip
       ? planSurfaceClimb(gm.campaignWorld, token.mapId, token.world, grip, surface, query)
@@ -248,6 +253,7 @@ function beginSurfaceClimbPoint(state, job) {
     !gm.campaignWorld.isSurfaceGripValid(state.token.mapId, point.world, point.pose.grip, {
       mapId: gm.campaignMapId,
       geometry: gm.terrainEngine.geometry,
+      creatureSize: state.token.creatureSize || 'medium',
     })
   )
     throw new Error('The climbing route no longer has physical wall support');
@@ -296,6 +302,7 @@ function beginSurfaceClimbPoint(state, job) {
     clip === 'walk'
       ? facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z)
       : facingAngleFromDirection(zero.x - normal.x, zero.z - normal.z);
+  state.token.facingAngle = angle;
   this._applyOrientationImmediate(state.token, angle);
   state.surfaceClimb = {
     start,
@@ -308,6 +315,7 @@ function beginSurfaceClimbPoint(state, job) {
     clip,
     clipDuration: duration,
     gripHeight: point.gripHeight ?? null,
+    fromGrip: !!state.token.surfaceHold,
   };
   if (clip === 'climbWall' || clip === 'climbWallDown') {
     const clock =
@@ -337,6 +345,11 @@ function beginSurfaceClimbPoint(state, job) {
   if (clip === 'walk') {
     delete state.token.surfaceHold;
     this.clearOpeningHoldVisual(state.token);
+    if (state.surfaceClimb.fromGrip) {
+      this._setSurfaceGripVisualOffset(state.token, grip);
+      this._applyMeshWorldPosition(state.token.__threeMesh, start);
+      this._updateSelectionIndicatorTransform(state.token);
+    }
     this._setAnimation(state.token, clip, { force: true, fadeIn: 0, fadeOut: 0 });
   } else {
     const time = state.surfaceClimb.cycle ? state.surfaceClimb.cycle.clock % duration : 0;
@@ -374,7 +387,17 @@ function advanceSurfaceClimb(state, delta) {
     const point = this._lerp3(motion.start, motion.target, ratio);
     this._syncTokenAndMeshWorld(state, point);
     this._applyTokenGridFromWorld(state.token, point);
-    if (motion.clip !== 'walk') {
+    if (motion.clip === 'walk' && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
+      const weight =
+        motion.fromGrip && job.current.pose.kind === 'grip'
+          ? 1
+          : job.current.pose.kind === 'grip'
+            ? ratio
+            : 1 - ratio;
+      this._setSurfaceGripVisualOffset(state.token, job.current.pose.grip || job.grip, weight);
+      this._applyMeshWorldPosition(state.mesh, point);
+      this._updateSelectionIndicatorTransform(state.token);
+    } else if (motion.clip !== 'walk') {
       this.syncSurfaceGripVisual(
         state.token,
         motion.clip,
@@ -513,6 +536,7 @@ export function installSurfaceClimbMethods(prototype) {
       world.openingSurfaceGrip(token.mapId, targetPose.world, connectionId, {
         mapId: gm.campaignMapId,
         geometry: gm.terrainEngine.geometry,
+        creatureSize: token.creatureSize || 'medium',
       });
     const owner = world.getMap(grip.mapId),
       unit = owner.grid.tileWorldSize / 5;
@@ -538,7 +562,12 @@ export function installSurfaceClimbMethods(prototype) {
       kind: 'wall',
       mapId: owner.id,
       gripOffsetFeet: grip.offsetFeet,
-      point: { ...point, y: targetPose.world.y + gm.spatial.tileWorldSize },
+      point: {
+        ...point,
+        y:
+          targetPose.world.y +
+          (windowCreatureDimensions(token.creatureSize).height * gm.spatial.tileWorldSize) / 5,
+      },
       normal: {
         x: Math.round((outward.x - point.x) * scale),
         y: 0,

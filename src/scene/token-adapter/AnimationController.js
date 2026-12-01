@@ -21,8 +21,30 @@ import {
 } from '../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
-import { cloneHumanoidRig, retargetHumanoidClip } from './HumanoidRig.js';
+import {
+  HUMANOID_HIPS,
+  cloneHumanoidRig,
+  normalizeQuaterniusRig,
+  retargetHumanoidClip,
+  rotateClipHeading,
+} from './HumanoidRig.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+
+const EAGER_ANIMATION_BATCH_SIZE = 4;
+const GROUND_LOCOMOTION_KEYS = new Set([
+  'walk',
+  'walkBackward',
+  'run',
+  'runBackward',
+  'sprint',
+  'drunkWalk',
+  'drunkWalkBackward',
+  'drunkRunForward',
+  'drunkRunBackward',
+  'crawl',
+  'crawlBackward',
+]);
+const GROUND_TRANSITION_KEYS = new Set([...GROUND_LOCOMOTION_KEYS, 'idle', 'runStop']);
 
 // ── Animation Setup & Clip Resolution ────────────────────────────
 
@@ -40,11 +62,16 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
     targetCacheKey,
     retarget: config.retargetAnimations === true,
   };
-  for (const [key, descriptor] of Object.entries(animationsConfig)) {
-    if (descriptor.lazy) continue;
-    const clip = await this._resolveAnimationClip(descriptor, null, clipOptions);
-    if (!clip) throw new Error(`Configured character animation is unavailable: ${key}`);
-    loaded[key] = clip;
+  const eager = Object.entries(animationsConfig).filter(([, descriptor]) => !descriptor.lazy);
+  for (let index = 0; index < eager.length; index += EAGER_ANIMATION_BATCH_SIZE) {
+    const batch = await Promise.all(
+      eager.slice(index, index + EAGER_ANIMATION_BATCH_SIZE).map(async ([key, descriptor]) => {
+        const clip = await this._resolveAnimationClip(descriptor, null, clipOptions);
+        if (!clip) throw new Error(`Configured character animation is unavailable: ${key}`);
+        return [key, clip];
+      })
+    );
+    for (const [key, clip] of batch) loaded[key] = clip;
   }
   if (!animationsConfig.idle) {
     const fallback = this._selectPrimaryClip(templateBundle?.animations);
@@ -155,6 +182,9 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
           ...options,
           preserveRootMotion: descriptor.preserveRootMotion === true,
           retarget: descriptor.retarget ?? options.retarget,
+          clipName: descriptor.clipName,
+          format: descriptor.format,
+          rig: descriptor.rig,
         }
       : options;
 
@@ -164,8 +194,16 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
   }
 
   if (descriptor?.path) {
-    const clip = await this._loadAnimationClip(descriptor.path, mergedOptions);
-    return clip || this._cloneClip(fallbackClip);
+    const clip =
+      (await this._loadAnimationClip(descriptor.path, mergedOptions)) ||
+      this._cloneClip(fallbackClip);
+    if (descriptor.headingOffset !== undefined) {
+      const root = mergedOptions.targetRig?.skeleton.getBoneByName(HUMANOID_HIPS);
+      if (!root || !Number.isFinite(descriptor.headingOffset))
+        throw new Error('Animation heading correction requires a humanoid root and finite angle');
+      rotateClipHeading(clip, root.name, descriptor.headingOffset, await this._getThree());
+    }
+    return clip;
   }
 
   return this._cloneClip(fallbackClip);
@@ -175,16 +213,26 @@ async function _resolveAnimationClip(descriptor, fallbackClip, options = {}) {
 
 async function _loadAnimationClip(path, options = {}) {
   if (!path) return null;
-  const cacheKey = this._buildAnimationCacheKey(path, options.targetCacheKey, options.retarget);
+  const cacheKey = this._buildAnimationCacheKey(
+    path,
+    options.targetCacheKey,
+    options.retarget,
+    options.clipName
+  );
   if (this._animationClipCache.has(cacheKey)) {
     const cached = await this._animationClipCache.get(cacheKey);
     return cached.clone();
   }
   const loading = (async () => {
-    const source = await this._loadAnimationSource(path);
+    const source = await this._loadAnimationSource(path, options);
+    const clip = options.clipName
+      ? source.clips.find((candidate) => candidate.name === options.clipName)
+      : this._selectPrimaryClip(source.clips);
+    if (!clip)
+      throw new Error(`Animation clip not found in ${path}: ${options.clipName || 'primary'}`);
     return options.retarget === true
-      ? this._retargetAnimationClip(source.clip, source.rig, options.targetRig)
-      : source.clip;
+      ? this._retargetAnimationClip(clip, source.rig, options.targetRig)
+      : clip;
   })();
   this._animationClipCache.set(cacheKey, loading);
   try {
@@ -197,20 +245,41 @@ async function _loadAnimationClip(path, options = {}) {
   }
 }
 
-async function _loadAnimationSource(path) {
-  const cacheKey = path.toLowerCase();
+async function _loadAnimationSource(path, options = {}) {
+  const cacheKey = `${path.toLowerCase()}::${options.format || 'FBX'}::${options.rig || ''}`;
   if (this._animationSourceCache.has(cacheKey)) {
     return this._animationSourceCache.get(cacheKey);
   }
   const loading = (async () => {
-    const [three, FBXLoaderCtor] = await Promise.all([this._getThree(), this._getFBXLoaderCtor()]);
-    if (!three || !FBXLoaderCtor) throw new Error('FBX animation loading is unavailable');
+    const three = await this._getThree();
+    if (!three) throw new Error('Character animation loading requires Three.js');
     const variants = this._buildPathVariants(path);
+    if (options.format === 'GLB') {
+      const GLTFLoaderCtor = await this._getGLTFLoaderCtor();
+      if (!GLTFLoaderCtor) throw new Error('GLB animation loading is unavailable');
+      let failure;
+      for (const url of variants) {
+        try {
+          const gltf = await new GLTFLoaderCtor().loadAsync(url);
+          const root = gltf.scene || gltf.scenes?.[0];
+          if (!root || !gltf.animations?.length)
+            throw new Error('The animation library has no scene or clips');
+          if (options.rig !== 'quaternius')
+            throw new Error('The GLB animation library has an unsupported rig');
+          normalizeQuaterniusRig(root, { bakeRoot: false, animations: gltf.animations });
+          return { clips: gltf.animations, rig: cloneHumanoidRig(root, three) };
+        } catch (error) {
+          failure = error;
+        }
+      }
+      throw new Error(`Unable to load configured GLB animation: ${path}`, { cause: failure });
+    }
+    const FBXLoaderCtor = await this._getFBXLoaderCtor();
+    if (!FBXLoaderCtor) throw new Error('FBX animation loading is unavailable');
     for (const url of variants) {
       const object = await this._loadFBX(new FBXLoaderCtor(), url);
-      const clip = this._selectPrimaryClip(object?.animations);
-      if (clip) {
-        return { clip, rig: cloneHumanoidRig(object, three) };
+      if (this._selectPrimaryClip(object?.animations)) {
+        return { clips: object.animations, rig: cloneHumanoidRig(object, three) };
       }
     }
     throw new Error(`Unable to load configured FBX animation: ${path}`);
@@ -224,9 +293,9 @@ async function _loadAnimationSource(path) {
   }
 }
 
-function _buildAnimationCacheKey(path, targetKey, retarget) {
+function _buildAnimationCacheKey(path, targetKey, retarget, clipName) {
   const base = path?.toLowerCase?.() || String(path || '');
-  return `${base}::${targetKey || 'source'}::${retarget === true ? 'retarget' : 'reference'}`;
+  return `${base}::${clipName || 'primary'}::${targetKey || 'source'}::${retarget === true ? 'retarget' : 'reference'}`;
 }
 
 // ── Retargeting ───────────────────────────────────────────────────
@@ -446,6 +515,25 @@ function _extractClipDuration(action) {
 
 // ── Playback ─────────────────────────────────────────────────────
 
+function _setAnimationTimeScale(tokenEntry, key, timeScale = 1) {
+  const data = this._tokenAnimationData.get(tokenEntry);
+  const action = data?.actions?.[key];
+  if (!action) return;
+  data.baseTimeScales ||= {};
+  data.baseTimeScales[key] = timeScale;
+  const size = GROUND_LOCOMOTION_KEYS.has(key) ? this._getTokenSizeMultiplier(tokenEntry) : 1;
+  action.setEffectiveTimeScale?.(timeScale / size);
+}
+
+function _refreshLocomotionTimeScales(tokenEntry) {
+  const data = this._tokenAnimationData.get(tokenEntry);
+  if (!data) return;
+  for (const key of Object.keys(data.actions)) {
+    if (GROUND_LOCOMOTION_KEYS.has(key))
+      this._setAnimationTimeScale(tokenEntry, key, data.baseTimeScales?.[key] ?? 1);
+  }
+}
+
 function _setAnimation(tokenEntry, key, options = {}) {
   if (key === 'idle' && getTokenConditions(tokenEntry).includes('prone')) key = 'prone';
   const data = this._tokenAnimationData.get(tokenEntry);
@@ -468,15 +556,20 @@ function _setAnimation(tokenEntry, key, options = {}) {
 
   let fadeIn = options.immediate ? 0 : (options.fadeIn ?? 0.2);
   let fadeOut = options.immediate ? 0 : (options.fadeOut ?? 0.2);
+  const proneTransition = PRONE_ANIMATION_KEYS.has(data.current) || PRONE_ANIMATION_KEYS.has(key);
   if (
     !options.immediate &&
     !isManualOverride &&
     data.current !== key &&
     data.actions[data.current] &&
-    (PRONE_ANIMATION_KEYS.has(data.current) || PRONE_ANIMATION_KEYS.has(key))
+    (proneTransition ||
+      (GROUND_TRANSITION_KEYS.has(data.current) && GROUND_TRANSITION_KEYS.has(key)))
   ) {
-    const minimum =
-      data.current === 'fallLoop' ? PRONE_IMPACT_BLEND_SECONDS : PRONE_TRANSITION_BLEND_SECONDS;
+    const minimum = proneTransition
+      ? data.current === 'fallLoop'
+        ? PRONE_IMPACT_BLEND_SECONDS
+        : PRONE_TRANSITION_BLEND_SECONDS
+      : 0;
     const duration = Math.max(fadeIn, fadeOut, minimum);
     fadeIn = duration;
     fadeOut = duration;
@@ -499,7 +592,7 @@ function _setAnimation(tokenEntry, key, options = {}) {
 
   const next = data.actions[key];
   try {
-    next.setEffectiveTimeScale?.(timeScale);
+    this._setAnimationTimeScale(tokenEntry, key, timeScale);
     next.reset();
     if (options.immediate || fadeIn <= 0) {
       next.setEffectiveWeight?.(1);
@@ -829,6 +922,8 @@ export function installAnimationMethods(prototype) {
   prototype._configureAction = _configureAction;
   prototype._buildMovementProfile = _buildMovementProfile;
   prototype._extractClipDuration = _extractClipDuration;
+  prototype._setAnimationTimeScale = _setAnimationTimeScale;
+  prototype._refreshLocomotionTimeScales = _refreshLocomotionTimeScales;
   prototype._setAnimation = _setAnimation;
   prototype.hasAnimation = hasAnimation;
   prototype.playTokenAction = playTokenAction;

@@ -12,6 +12,7 @@
  *      roughness?: number,     // noise complexity multiplier (0.5..2 typical)
  *      waterBias?: number,     // pushes heights downward (negative) or upward (positive)
  *      orientation?: number,   // degrees for directional features (e.g., dunes)
+ *      elevationUnit?: number, // optional quantization scale
  *    }
  *
  *  - isAllDefaultHeight(heightArray, defaultHeight?) -> boolean
@@ -19,7 +20,11 @@
  */
 
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
-import { SETTLEMENT_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
+import {
+  BLOOD_MARSH_MIN_PLANT_LEVEL,
+  RETIRED_BIOME_FAMILIES,
+  SETTLEMENT_BIOME_KEYS,
+} from '../../config/biome/BiomeConstants.js';
 import { getSettlementProfile } from '../../config/biome/SettlementProfiles.js';
 import { generateCastleSiteHeights } from './CastleSites.js';
 import { TerrainHeightUtils } from '../../utils/terrain/TerrainHeightUtils.js';
@@ -35,12 +40,12 @@ const BIOME_AMPLITUDE_BY_KEY = {
   hills: 7,
   mountain: 10,
   alpine: 10,
+  screeSlope: 8,
   // Deserts
   desertHot: 3,
   sandDunes: 8,
   desertCold: 2,
   oasis: 3,
-  saltFlats: 1,
   thornscrub: 3,
   // Wet/flat
   wetlands: 3,
@@ -50,22 +55,18 @@ const BIOME_AMPLITUDE_BY_KEY = {
   mangrove: 3,
   riverLake: 4,
   // Cold
-  tundra: 2,
+  tundra: 3,
   glacier: 6,
   frozenLake: 3,
-  packIce: 3,
   // Coasts/oceanic
   coast: 5,
   ocean: 5,
-  coralReef: 6,
   // Forests & variants
   forestTemperate: 5,
   forestConifer: 6,
   savanna: 4,
   steppe: 3,
   deadForest: 3,
-  petrifiedForest: 6,
-  bambooThicket: 4,
   orchard: 3,
   mysticGrove: 4,
   feywildBloom: 5,
@@ -109,7 +110,7 @@ const BIOME_ELEVATION_PROFILES = (() => {
   };
 
   // Very flat
-  set(['saltFlats', 'frozenLake', 'obsidianPlain', 'ashWastes'], {
+  set(['frozenLake', 'obsidianPlain', 'ashWastes'], {
     minAmp: 1,
     maxAmp: 3,
     smoothRadius: 2,
@@ -127,6 +128,7 @@ const BIOME_ELEVATION_PROFILES = (() => {
     ridgePower: 1.0,
     jumpPx: 2.5,
   });
+  set(['tundra'], { minAmp: 2 });
   // Dunes: extra smooth
   set(['sandDunes'], {
     minAmp: 4,
@@ -138,7 +140,7 @@ const BIOME_ELEVATION_PROFILES = (() => {
   });
 
   // Undulating/rugged forests
-  set(['forestTemperate', 'forestConifer', 'wasteland', 'deadForest', 'bambooThicket'], {
+  set(['forestTemperate', 'forestConifer', 'wasteland', 'deadForest'], {
     minAmp: 4,
     maxAmp: 7,
     smoothRadius: 1,
@@ -148,7 +150,7 @@ const BIOME_ELEVATION_PROFILES = (() => {
   });
 
   // Hilly
-  set(['hills', 'cedarHighlands', 'petrifiedForest'], {
+  set(['hills', 'cedarHighlands'], {
     minAmp: 6,
     maxAmp: 9,
     ridgePower: 1.12,
@@ -162,9 +164,10 @@ const BIOME_ELEVATION_PROFILES = (() => {
     ridgePower: 1.25,
     jumpPx: 10.0,
   });
+  set(['screeSlope'], { minAmp: 6 });
 
   // Wet/lowland
-  set(['wetlands', 'swamp', 'floodplain', 'mangrove', 'riverLake', 'geyserBasin', 'bloodMarsh'], {
+  set(['wetlands', 'swamp', 'floodplain', 'mangrove', 'riverLake', 'bloodMarsh'], {
     minAmp: 3,
     maxAmp: 6,
     smoothRadius: 1,
@@ -173,6 +176,10 @@ const BIOME_ELEVATION_PROFILES = (() => {
     waterShift: -1,
     jumpPx: 2.5,
   });
+  set(['floodplain', 'mangrove', 'riverLake'], { waterShift: 1 });
+  set(['swamp', 'wetlands'], { waterShift: 0.5 });
+  set(['bloodMarsh'], { waterShift: 1.5 });
+  set(['deadForest', 'ashWastes', 'wasteland'], { waterShift: 2 });
 
   // Aquatic
   set(['ocean'], {
@@ -184,19 +191,8 @@ const BIOME_ELEVATION_PROFILES = (() => {
     waterShift: -2,
     jumpPx: 3.5,
   });
-  set(['coralReef'], {
-    minAmp: 5,
-    maxAmp: 7,
-    smoothRadius: 1,
-    smoothIterations: 1,
-    ridgePower: 1.12,
-    waterShift: -1,
-    jumpPx: 4.5,
-  });
-
   // Cold
   set(['glacier'], { minAmp: 5, maxAmp: 7, ridgePower: 1.12, jumpPx: 6.0 });
-  set(['packIce'], { minAmp: 4, maxAmp: 6, smoothRadius: 1, smoothIterations: 1, jumpPx: 3.5 });
 
   // Underground/exotic
   set(['cavern'], {
@@ -293,9 +289,13 @@ export function isAllDefaultHeight(heightArray, defaultHeight = TERRAIN_CONFIG.D
 }
 
 export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) {
+  if (Object.hasOwn(RETIRED_BIOME_FAMILIES, biomeKey))
+    throw new Error('Choose a supported biome for terrain generation');
+  if (options.saltFlatReliefVersion !== undefined)
+    throw new TypeError('Salt Flats relief settings are unavailable for new biome generation');
   if (getSettlementProfile(biomeKey)?.site)
     return generateCastleSiteHeights(biomeKey, rows, cols, options);
-  if (SETTLEMENT_BIOME_KEYS.includes(biomeKey))
+  if (biomeKey === 'dungeon' || SETTLEMENT_BIOME_KEYS.includes(biomeKey))
     return TerrainHeightUtils.createHeightArray(rows, cols, 0);
   const seed = Number.isFinite(options.seed)
     ? options.seed
@@ -320,6 +320,7 @@ export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) 
       const h = recipe(x, y, nx, ny, seed, {
         relief: reliefMul,
         roughness,
+        surfaceFrequency: roughness ?? 1,
         waterBias,
         orientation,
       });
@@ -346,7 +347,9 @@ export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) 
 
   // Determine quantization step by desired visual jump size and current elevation unit
   const baseUnit = TERRAIN_CONFIG.ELEVATION_SHADOW_OFFSET || 8;
-  const currentUnit = TerrainHeightUtils.getElevationUnit();
+  const currentUnit = Number.isFinite(options.elevationUnit)
+    ? options.elevationUnit
+    : TerrainHeightUtils.getElevationUnit();
   const unitPx = currentUnit > 0 ? currentUnit : baseUnit;
   let step = TERRAIN_CONFIG.HEIGHT_STEP || 1;
   if (typeof profile.jumpPx === 'number' && profile.jumpPx > 0 && unitPx > 0) {
@@ -359,19 +362,17 @@ export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) 
   } else if (typeof profile.quantStep === 'number' && profile.quantStep > 0) {
     step = profile.quantStep;
   }
-  const out = TerrainHeightUtils.createHeightArray(rows, cols, TERRAIN_CONFIG.DEFAULT_HEIGHT);
-
+  // Sub-level quantization preserves subtle marsh gradients.
+  if (['bloodMarsh', 'swamp', 'wetlands'].includes(biomeKey)) step = Math.min(step, 0.25);
   if (!(maxAbsRaw > 1e-6)) {
-    // Degenerate case: flat field from recipe; just return zeros (default height)
-    return out;
+    for (let y = 0; y < rows; y++)
+      for (let x = 0; x < cols; x++) raw[y][x] = TERRAIN_CONFIG.DEFAULT_HEIGHT;
+    return raw;
   }
 
-  // Work buffer for scaled floats prior to quantization
-  const work = TerrainHeightUtils.createHeightArray(rows, cols, 0);
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
-      // Scale relative to 0 to preserve net waterBias and absolute offsets from recipes
-      work[y][x] = (raw[y][x] / maxAbsRaw) * targetAmplitude;
+      raw[y][x] = (raw[y][x] / maxAbsRaw) * targetAmplitude;
     }
   }
 
@@ -382,25 +383,66 @@ export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) 
     profile.smoothIterations &&
     profile.smoothIterations > 0
   ) {
-    smoothHeightsInPlace(work, rows, cols, profile.smoothRadius, profile.smoothIterations);
+    smoothHeightsInPlace(raw, rows, cols, profile.smoothRadius, profile.smoothIterations);
   }
 
   // Optional ridge/soften power curve
   if (profile.ridgePower && profile.ridgePower !== 1) {
-    applyRidgePowerInPlace(work, rows, cols, profile.ridgePower);
+    applyRidgePowerInPlace(raw, rows, cols, profile.ridgePower);
   }
 
   // Optional water shift to bias below or above sea level (0)
   const shift = Number.isFinite(profile.waterShift) ? profile.waterShift : 0;
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
-      const v = work[y][x] + shift;
+      const v = raw[y][x] + shift;
       const quantized = Math.round(v / step) * step;
-      out[y][x] = TerrainHeightUtils.clampHeight(quantized);
+      raw[y][x] = TerrainHeightUtils.clampHeight(quantized);
     }
   }
 
-  return out;
+  // Keep a shallow bank when the entire marsh is too deep for vegetation.
+  if (
+    biomeKey === 'bloodMarsh' &&
+    raw.every((row) => row.every((height) => height < BLOOD_MARSH_MIN_PLANT_LEVEL))
+  ) {
+    const centerX = Math.floor(cols / 2);
+    const centerY = Math.floor(rows / 2);
+    let highest = { x: centerX, y: centerY, height: -Infinity, distance: Infinity };
+    for (let y = rows > 2 ? 1 : 0; y < (rows > 2 ? rows - 1 : rows); y++)
+      for (let x = cols > 2 ? 1 : 0; x < (cols > 2 ? cols - 1 : cols); x++) {
+        const height = raw[y][x];
+        const distance = Math.abs(x - centerX) + Math.abs(y - centerY);
+        if (height > highest.height || (height === highest.height && distance < highest.distance))
+          highest = { x, y, height, distance };
+      }
+    raw[highest.y][highest.x] = BLOOD_MARSH_MIN_PLANT_LEVEL;
+  }
+
+  // Keep a wet pocket when the entire marsh is above the waterline.
+  if (
+    ['swamp', 'wetlands'].includes(biomeKey) &&
+    raw.every((row) => row.every((height) => height >= 0))
+  ) {
+    let lowest = { x: 0, y: 0, height: Infinity };
+    for (let y = rows > 2 ? 1 : 0; y < (rows > 2 ? rows - 1 : rows); y++)
+      for (let x = cols > 2 ? 1 : 0; x < (cols > 2 ? cols - 1 : cols); x++)
+        if (raw[y][x] < lowest.height) lowest = { x, y, height: raw[y][x] };
+    for (const [dx, dy] of [
+      [0, 0],
+      [-1, 0],
+      [1, 0],
+      [0, -1],
+      [0, 1],
+    ]) {
+      const x = lowest.x + dx;
+      const y = lowest.y + dy;
+      if (x >= 0 && x < cols && y >= 0 && y < rows)
+        raw[y][x] = TerrainHeightUtils.clampHeight(-step);
+    }
+  }
+
+  return raw;
 }
 
 // applyBiomeElevationIfFlat removed (unused): previously generated biome elevation only if
@@ -431,13 +473,11 @@ const BIOME_UNIT_BY_KEY = {
   // Hilly
   hills: 10,
   cedarHighlands: 10,
-  petrifiedForest: 10,
   // Forest/rugged
   forestTemperate: 8,
   forestConifer: 8,
   wasteland: 8,
   deadForest: 8,
-  bambooThicket: 8,
   // Rolling plains
   grassland: 6,
   savanna: 6,
@@ -447,7 +487,6 @@ const BIOME_UNIT_BY_KEY = {
   // Dunes
   sandDunes: 6,
   // Very flat
-  saltFlats: 5,
   frozenLake: 5,
   ashWastes: 5,
   obsidianPlain: 5,
@@ -457,15 +496,12 @@ const BIOME_UNIT_BY_KEY = {
   floodplain: 6,
   mangrove: 6,
   riverLake: 6,
-  geyserBasin: 6,
   bloodMarsh: 6,
   coast: 7,
   // Aquatic
   ocean: 7,
-  coralReef: 8,
   // Arctic
   glacier: 9,
-  packIce: 7,
   // Underground/exotic
   cavern: 7,
   fungalGrove: 6,

@@ -1,13 +1,44 @@
-import { openingFrame } from '../../campaigns/CampaignOpeningClimb.js';
+import { openingHoldVisualClip } from '../../campaigns/CampaignOpeningClimb.js';
+import { hearthfoldCaveGripVisualStandOff } from '../terrain/HearthfoldCaveWalls.js';
 
 function clearOpeningHoldVisual(token) {
-  if (token.__threeMesh) delete token.__threeMesh.userData.__ttOpeningGripOffset;
+  if (token.__threeMesh) {
+    delete token.__threeMesh.userData.__ttOpeningGripOffset;
+    delete token.__threeMesh.userData.__ttSurfaceGripOffset;
+  }
   const data = this._tokenAnimationData.get(token);
   if (data) {
     delete data.openingPoseKey;
     delete data.openingHoldClip;
     delete data.gripBlending;
     delete data.gripBlendFromGround;
+    delete data.gripSceneryRevision;
+  }
+}
+
+function _setSurfaceGripVisualOffset(token, grip, weight = 1) {
+  const mesh = token.__threeMesh;
+  if (!mesh) return;
+  delete mesh.userData.__ttSurfaceGripOffset;
+  const gm = this.gameManager;
+  if (!grip?.pointFeet || token.mapId !== gm.campaignMapId || grip.mapId !== gm.campaignMapId)
+    return;
+  if (!Number.isFinite(weight) || !Number.isFinite(grip.offsetFeet))
+    throw new Error('A climbing visual requires a valid grip distance and blend');
+  const tileSize = gm.spatial.tileWorldSize;
+  const standOff = hearthfoldCaveGripVisualStandOff(
+    gm.placeableMeshPool,
+    grip,
+    token.world,
+    tileSize
+  );
+  const distance =
+    Math.max(0, standOff - (grip.offsetFeet * tileSize) / 5) * Math.max(0, Math.min(1, weight));
+  if (distance > 0) {
+    mesh.userData.__ttSurfaceGripOffset = {
+      x: grip.normal.x * distance,
+      z: grip.normal.z * distance,
+    };
   }
 }
 
@@ -22,22 +53,19 @@ function syncOpeningHoldVisual(token) {
     token.mapId,
     token.world,
     token.openingHold.openingId,
+    token.creatureSize || 'medium',
   ]);
   if (data.openingPoseKey === key) return true;
-  const connection = gm.campaignWorld
-    .getConnections()
-    .find((entry) => entry.id === token.openingHold.openingId);
-  if (!connection) throw new Error('The held opening no longer exists');
-  const frame = openingFrame(gm.campaignWorld, connection, {
+  const connection =
+    gm.campaignWorld.getOpeningConnection?.(token.mapId, token.openingHold.openingId, {
+      geometry: gm.terrainEngine.geometry,
+    }) ||
+    gm.campaignWorld.getConnections().find((entry) => entry.id === token.openingHold.openingId);
+  const clip = openingHoldVisualClip(gm.campaignWorld, connection, token.mapId, token.world, {
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
+    creatureSize: token.creatureSize || 'medium',
   });
-  const physical = gm.campaignWorld.toCampaignPosition(token.mapId, token.world);
-  const atEdge =
-    Math.abs(physical.y - frame.grip.y) < 1e-4 &&
-    physical[frame.wide] >= frame.bounds.min[frame.wide] - 1e-6 &&
-    physical[frame.wide] <= frame.bounds.max[frame.wide] + 1e-6;
-  const clip = atEdge ? 'ledgeHang' : 'climbWall';
   poseGrip.call(this, token, clip, 0);
   data.openingPoseKey = key;
   return true;
@@ -54,6 +82,7 @@ function syncSurfaceGripVisual(
   const data = this._tokenAnimationData.get(token);
   const key = clip || data.openingHoldClip || 'climbWall';
   const sampleTime = time ?? data.actions[key]?.time ?? 0;
+  const sceneryRevision = this.gameManager.placeableMeshPool?._revision ?? 0;
   const signature = JSON.stringify([
     this.gameManager.campaignMapId,
     token.mapId,
@@ -62,10 +91,12 @@ function syncSurfaceGripVisual(
     sampleTime,
     gripHeight,
     data.gripBlending ? data.actions[key]?.getEffectiveWeight() : null,
+    sceneryRevision,
   ]);
   if (data.openingPoseKey === signature) return true;
   poseGrip.call(this, token, key, sampleTime, gripHeight, fadeSeconds);
   data.openingPoseKey = signature;
+  data.gripSceneryRevision = sceneryRevision;
   return true;
 }
 
@@ -75,6 +106,7 @@ function poseGrip(token, clip, time, gripHeight = null, fadeSeconds = 0) {
   if (!data.actions[clip]) throw new Error(`The ${clip} holding animation is unavailable`);
   const mesh = token.__threeMesh;
   delete mesh.userData.__ttOpeningGripOffset;
+  delete mesh.userData.__ttSurfaceGripOffset;
   const point = this.getTokenViewPosition(token);
   this._applyMeshWorldPosition(mesh, point);
   if (data.current !== clip) {
@@ -113,12 +145,21 @@ function poseGrip(token, clip, time, gripHeight = null, fadeSeconds = 0) {
     delete data.gripBlending;
     delete data.gripBlendFromGround;
   }
+  let standOffWeight = 1;
+  if (clip === 'climb' && token.surfaceHold?.pointFeet) {
+    const duration = this._extractClipDuration(data.actions[clip]);
+    if (!(duration > 0)) throw new Error('A climbing visual requires a valid mantle duration');
+    standOffWeight = 1 - Math.max(0, Math.min(1, time / duration));
+  }
+  this._setSurfaceGripVisualOffset(token, token.surfaceHold, standOffWeight);
   this._applyMeshWorldPosition(mesh, point);
   mesh.updateMatrixWorld(true);
+  this._updateSelectionIndicatorTransform(token);
 }
 
 export function installOpeningHoldVisualMethods(prototype) {
   prototype.clearOpeningHoldVisual = clearOpeningHoldVisual;
+  prototype._setSurfaceGripVisualOffset = _setSurfaceGripVisualOffset;
   prototype.syncOpeningHoldVisual = syncOpeningHoldVisual;
   prototype.syncSurfaceGripVisual = syncSurfaceGripVisual;
 }

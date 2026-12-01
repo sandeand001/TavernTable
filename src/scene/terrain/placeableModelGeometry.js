@@ -1,35 +1,306 @@
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
 import { getModelSupportBounds } from '../../core/ModelPostProcessing.js';
 import { opaqueModelBounds } from './placeableSight.js';
+import TerrainSightMask from './TerrainSightMask.js';
+
+function connectedComponents(geometry) {
+  const positions = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const count = index?.count ?? positions?.count;
+  if (!positions || positions.itemSize !== 3 || !count || count % 3)
+    throw new Error('A modular model requires valid triangular geometry');
+  const triangles = count / 3;
+  const parents = Array.from({ length: triangles }, (_, i) => i);
+  const root = (value) => {
+    while (parents[value] !== value) {
+      parents[value] = parents[parents[value]];
+      value = parents[value];
+    }
+    return value;
+  };
+  const vertices = new Map();
+  const vertexIndex = (offset) => (index ? index.getX(offset) : offset);
+  for (let triangle = 0; triangle < triangles; triangle++)
+    for (let corner = 0; corner < 3; corner++) {
+      const vertex = vertexIndex(triangle * 3 + corner);
+      const key = [positions.getX(vertex), positions.getY(vertex), positions.getZ(vertex)]
+        .map((value) => Math.round(value * 1e5))
+        .join(':');
+      const previous = vertices.get(key);
+      if (previous === undefined) vertices.set(key, triangle);
+      else parents[root(triangle)] = root(previous);
+    }
+  const components = new Map();
+  for (let triangle = 0; triangle < triangles; triangle++) {
+    const id = root(triangle);
+    if (!components.has(id))
+      components.set(id, {
+        triangles: [],
+        minX: Infinity,
+        maxX: -Infinity,
+        minZ: Infinity,
+        maxZ: -Infinity,
+      });
+    const component = components.get(id);
+    component.triangles.push(triangle);
+    for (let corner = 0; corner < 3; corner++) {
+      const vertex = vertexIndex(triangle * 3 + corner);
+      const x = positions.getX(vertex);
+      const z = positions.getZ(vertex);
+      component.minX = Math.min(component.minX, x);
+      component.maxX = Math.max(component.maxX, x);
+      component.minZ = Math.min(component.minZ, z);
+      component.maxZ = Math.max(component.maxZ, z);
+    }
+  }
+  return { components: [...components.values()], vertexIndex };
+}
+
+function retainComponents(geometry, components, vertexIndex) {
+  geometry.setIndex(
+    components.flatMap(({ triangles }) =>
+      triangles.flatMap((triangle) => [0, 1, 2].map((corner) => vertexIndex(triangle * 3 + corner)))
+    )
+  );
+  geometry.clearGroups();
+  return geometry.toNonIndexed();
+}
+
+function retainGroundComponent(geometry) {
+  const { components, vertexIndex } = connectedComponents(geometry);
+  const area = ({ minX, maxX, minZ, maxZ }) => (maxX - minX) * (maxZ - minZ);
+  const ground = components.sort((a, b) => area(b) - area(a))[0];
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  const footprint = bounds && (bounds.max.x - bounds.min.x) * (bounds.max.z - bounds.min.z);
+  if (!ground || !Number.isFinite(footprint) || footprint <= 0 || area(ground) < footprint * 0.9)
+    throw new Error('The cave floor has no complete ground component');
+  return retainComponents(geometry, [ground], vertexIndex);
+}
+
+function retainBoundedComponents(geometry, bounds) {
+  const { minX, maxX, minZ, maxZ } = bounds;
+  if (![minX, maxX, minZ, maxZ].every(Number.isFinite) || minX >= maxX || minZ >= maxZ)
+    throw new Error('A modular model has invalid component bounds');
+  const { components, vertexIndex } = connectedComponents(geometry);
+  const retained = components.filter(
+    (component) =>
+      component.minX >= minX &&
+      component.maxX <= maxX &&
+      component.minZ >= minZ &&
+      component.maxZ <= maxZ
+  );
+  if (!retained.length) throw new Error('A modular model has no components inside its bounds');
+  return retainComponents(geometry, retained, vertexIndex);
+}
+
+function retainUpwardFaces(geometry) {
+  const positions = geometry.getAttribute('position');
+  const index = geometry.getIndex();
+  const count = index?.count ?? positions?.count;
+  if (!positions || positions.itemSize !== 3 || !count || count % 3)
+    throw new Error('A flattened floor requires valid triangular geometry');
+  const vertexIndex = (offset) => (index ? index.getX(offset) : offset);
+  const triangles = [];
+  for (let offset = 0; offset < count; offset += 3) {
+    const [a, b, c] = [0, 1, 2].map((corner) => vertexIndex(offset + corner));
+    const bx = positions.getX(b) - positions.getX(a);
+    const bz = positions.getZ(b) - positions.getZ(a);
+    const cx = positions.getX(c) - positions.getX(a);
+    const cz = positions.getZ(c) - positions.getZ(a);
+    if (bz * cx - bx * cz > 1e-10) triangles.push(a, b, c);
+  }
+  if (!triangles.length) throw new Error('A flattened floor has no upward-facing surface');
+  geometry.setIndex(triangles);
+  geometry.clearGroups();
+  return geometry.toNonIndexed();
+}
+
+function addCaveWallRelief(geometry, profile, partial) {
+  if (![1, 2, 3].includes(profile)) throw new Error('A cave wall relief profile is invalid');
+  const position = geometry.getAttribute('position');
+  if (!position || position.itemSize !== 3)
+    throw new Error('A cave wall needs position geometry for its relief');
+  geometry.computeBoundingBox();
+  const bounds = geometry.boundingBox;
+  if (!bounds || bounds.isEmpty()) throw new Error('A cave wall has no measurable geometry');
+  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
+  const normal = geometry.getAttribute('normal');
+  if (!normal || normal.itemSize !== 3)
+    throw new Error('A cave wall needs valid normals for its relief');
+  for (let index = 0; index < position.count; index++) {
+    const x = position.getX(index);
+    const y = position.getY(index);
+    const z = position.getZ(index);
+    if (
+      ![x, y, z].every(Number.isFinite) ||
+      x < -1.00001 ||
+      x > 1.00001 ||
+      y < -0.00001 ||
+      y > 2.00001
+    )
+      throw new Error('A cave wall has unsupported modular dimensions');
+    const horizontal = partial ? Math.sin(Math.PI * x) ** 2 : Math.cos((Math.PI * x) / 2) ** 2;
+    const horizontalSlope = partial
+      ? Math.PI * Math.sin(2 * Math.PI * x)
+      : -(Math.PI / 2) * Math.sin(Math.PI * x);
+    const vertical = Math.sin((Math.PI * y) / 2) ** 2;
+    const verticalSlope = (Math.PI / 2) * Math.sin(Math.PI * y);
+    const phase =
+      profile === 1 ? 2.3 * x + 1.4 * y : profile === 2 ? 2.1 * x - 1.6 * y : 2.8 * x - 1.7 * y;
+    const direction =
+      profile === 1
+        ? 0.65 + 0.35 * Math.sin(phase)
+        : profile === 2
+          ? -(0.65 + 0.35 * Math.cos(phase))
+          : Math.sin(phase);
+    const gradient =
+      profile === 2 ? 0.35 * Math.sin(phase) : (profile === 1 ? 0.35 : 1) * Math.cos(phase);
+    const directionX = gradient * (profile === 1 ? 2.3 : profile === 2 ? 2.1 : 2.8);
+    const directionY = gradient * (profile === 1 ? 1.4 : profile === 2 ? -1.6 : -1.7);
+    const depth = z + 0.4 * horizontal * vertical * direction;
+    const bounded = Math.max(bounds.min.z, Math.min(bounds.max.z, depth));
+    position.setZ(index, bounded);
+    // Transform the original smooth normal by the depth field's Jacobian.
+    const active = depth >= bounds.min.z && depth <= bounds.max.z;
+    const dx = active
+      ? 0.4 * vertical * (horizontalSlope * direction + horizontal * directionX)
+      : 0;
+    const dy = active ? 0.4 * horizontal * (verticalSlope * direction + vertical * directionY) : 0;
+    const nx = normal.getX(index) * Number(active) - normal.getZ(index) * dx;
+    const ny = normal.getY(index) * Number(active) - normal.getZ(index) * dy;
+    const nz = normal.getZ(index);
+    const length = Math.hypot(nx, ny, nz);
+    if (length > 1e-8) normal.setXYZ(index, nx / length, ny / length, nz / length);
+  }
+  position.needsUpdate = true;
+  normal.needsUpdate = true;
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+}
 
 /** Bake the complete cached model pose into geometry owned by one instance group. */
-export function createPlaceableModelGeometry(three, root) {
+export function createPlaceableModelGeometry(three, root, modelKey = null) {
   const supportBounds = getModelSupportBounds(three, root);
   const sightBounds = opaqueModelBounds(three, root);
+  const asset = getBiomeSceneryAsset(modelKey);
+  const rotationY = asset?.meshRotationY;
+  if (rotationY !== undefined && !Number.isFinite(rotationY))
+    throw new Error('A modular terrain model has an invalid rotation');
+  const scaleZ = asset?.meshScaleZ;
+  if (scaleZ !== undefined && (!Number.isFinite(scaleZ) || scaleZ <= 0))
+    throw new Error('A modular terrain model has an invalid depth scale');
+  const clip = asset?.meshClip;
+  const planes = clip
+    ? Object.entries(clip).map(([axis, sign]) => {
+        if (!['x', 'z', 'diagonal'].includes(axis) || ![-1, 1].includes(sign))
+          throw new Error('A modular terrain model has an invalid clip');
+        return {
+          normal: {
+            x: axis === 'x' || axis === 'diagonal' ? -sign : 0,
+            y: 0,
+            z: axis === 'z' || axis === 'diagonal' ? -sign : 0,
+          },
+          distance: 0,
+        };
+      })
+    : [];
+  if (asset?.meshClipY !== undefined) {
+    const { side, height } = asset.meshClipY;
+    if (!['above', 'below'].includes(side) || !Number.isFinite(height))
+      throw new Error('A modular terrain model has an invalid height clip');
+    const direction = side === 'above' ? -1 : 1;
+    planes.push({ normal: { x: 0, y: direction, z: 0 }, distance: direction * height });
+  }
   const parts = [];
-  root.traverse((child) => {
-    if (!child.isMesh) return;
-    const geometry = child.geometry.clone().applyMatrix4(child.matrixWorld);
-    // Baking a reflection removes the renderer's negative-scale front-face correction.
-    if (child.matrixWorld.determinant() < 0) {
-      if (!geometry.index) {
-        geometry.setIndex(
-          Array.from({ length: geometry.attributes.position.count }, (_, index) => index)
-        );
+  try {
+    root.traverse((child) => {
+      if (!child.isMesh) return;
+      if (planes.length && Array.isArray(child.material))
+        throw new Error('A clipped modular terrain model must use one material per mesh');
+      let geometry = child.geometry.clone().applyMatrix4(child.matrixWorld);
+      try {
+        // Baking a reflection removes the renderer's negative-scale front-face correction.
+        if (child.matrixWorld.determinant() < 0) {
+          if (!geometry.index) {
+            geometry.setIndex(
+              Array.from({ length: geometry.attributes.position.count }, (_, index) => index)
+            );
+          }
+          const index = geometry.index;
+          for (let i = 0; i < index.count; i += 3) {
+            const second = index.getX(i + 1);
+            index.setX(i + 1, index.getX(i + 2));
+            index.setX(i + 2, second);
+          }
+        }
+        if (asset?.groundComponentOnly) {
+          if (Array.isArray(child.material))
+            throw new Error('A plain cave floor must use one material per mesh');
+          const ground = retainGroundComponent(geometry);
+          geometry.dispose();
+          geometry = ground;
+        }
+        if (asset?.meshComponentBounds) {
+          if (Array.isArray(child.material))
+            throw new Error('A bounded modular model must use one material per mesh');
+          const retained = retainBoundedComponents(geometry, asset.meshComponentBounds);
+          geometry.dispose();
+          geometry = retained;
+        }
+        if (planes.length) {
+          const clipped = new TerrainSightMask({ three, unrestricted: true }).apply(geometry, {
+            clipPlanes: planes,
+          });
+          geometry.dispose();
+          geometry = clipped;
+          if (!geometry.getAttribute('position').count) return;
+        }
+        if (asset?.wallRelief !== undefined)
+          addCaveWallRelief(geometry, asset.wallRelief, asset.meshClip?.x !== undefined);
+        if (asset?.flattenTopFacesOnly) {
+          if (!asset.flattenGround || Array.isArray(child.material))
+            throw new Error('An upward-only floor requires a single flattened material');
+          const retained = retainUpwardFaces(geometry);
+          geometry.dispose();
+          geometry = retained;
+        }
+        if (asset?.flattenGround) {
+          const positions = geometry.getAttribute('position');
+          if (!positions || positions.itemSize !== 3)
+            throw new Error('A flattened floor requires valid position geometry');
+          for (let index = 0; index < positions.count; index++) positions.setY(index, 0);
+          positions.needsUpdate = true;
+          geometry.computeVertexNormals();
+        }
+        if (asset?.meshOffsetZ !== undefined) {
+          if (!Number.isFinite(asset.meshOffsetZ))
+            throw new Error('A modular terrain model has an invalid depth offset');
+          geometry.translate(0, 0, asset.meshOffsetZ);
+        }
+        if (scaleZ !== undefined) geometry.scale(1, 1, scaleZ);
+        if (rotationY !== undefined) geometry.rotateY(rotationY);
+        parts.push({ geometry, material: child.material });
+        geometry = null;
+      } finally {
+        geometry?.dispose();
       }
-      const index = geometry.index;
-      for (let i = 0; i < index.count; i += 3) {
-        const second = index.getX(i + 1);
-        index.setX(i + 1, index.getX(i + 2));
-        index.setX(i + 2, second);
-      }
-    }
-    parts.push({
-      geometry,
-      material: child.material,
     });
-  });
+  } catch (error) {
+    for (const part of parts) part.geometry.dispose();
+    throw error;
+  }
   if (!parts.length) throw new Error('Static placeable model contains no meshes');
+  if (rotationY !== undefined || scaleZ !== undefined) {
+    const transform = new three.Matrix4();
+    if (rotationY !== undefined) transform.makeRotationY(rotationY);
+    if (scaleZ !== undefined) transform.multiply(new three.Matrix4().makeScale(1, 1, scaleZ));
+    if (asset?.meshOffsetZ !== undefined)
+      transform.multiply(new three.Matrix4().makeTranslation(0, 0, asset.meshOffsetZ));
+    supportBounds.applyMatrix4(transform);
+    sightBounds?.applyMatrix4(transform);
+  }
   if (parts.length === 1) return { ...parts[0], supportBounds, sightBounds };
 
   const geometries = [];

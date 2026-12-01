@@ -446,6 +446,7 @@ function _resetMovementState(state, options = {}) {
   const normalizedOptions = {
     useStopBlend: Boolean(options.useStopBlend),
     clearStopFlags: Boolean(options.clearStopFlags),
+    preserveAnimation: Boolean(options.preserveAnimation),
   };
 
   this._clearPathState(state);
@@ -467,12 +468,13 @@ function _mergePendingMovementResetOptions(state, options = {}) {
   state.__pendingMovementResetOptions = {
     useStopBlend: pending.useStopBlend || Boolean(options.useStopBlend),
     clearStopFlags: pending.clearStopFlags || Boolean(options.clearStopFlags),
+    preserveAnimation: options.preserveAnimation === true && pending.preserveAnimation !== false,
   };
 }
 
 function _applyMovementResetCore(state, options = {}) {
   if (!state) return;
-  const { useStopBlend = false, clearStopFlags = false } = options;
+  const { useStopBlend = false, clearStopFlags = false, preserveAnimation = false } = options;
   const profile = state.profile || DEFAULT_MOVEMENT_PROFILE;
 
   state.__pendingMovementResetOptions = null;
@@ -489,7 +491,7 @@ function _applyMovementResetCore(state, options = {}) {
     state.pendingStop = false;
   }
 
-  if (!state.stopBlendedToIdle) {
+  if (!preserveAnimation && !state.stopBlendedToIdle) {
     this._setAnimation(state.token, 'idle', {
       fadeIn: profile.idleFadeIn,
       fadeOut: useStopBlend ? profile.stopFadeOut : profile.walkFadeOut,

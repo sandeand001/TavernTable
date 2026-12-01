@@ -85,6 +85,60 @@ export const CHARACTER_DEFINITIONS = [
       retargetAnimations: true,
     },
   },
+  ...[
+    {
+      id: 'quaternius-elf-female',
+      label: 'Elf (female)',
+      color: 0x9ccbab,
+      path: 'assets/protected/quaternius-elf-female.ttasset',
+    },
+    {
+      id: 'quaternius-elf-male',
+      label: 'Elf (male)',
+      color: 0x89b3ac,
+      path: 'assets/protected/quaternius-elf-male.ttasset',
+    },
+    {
+      id: 'quaternius-orc-female',
+      label: 'Orc (female)',
+      color: 0x76a86a,
+      path: 'assets/protected/quaternius-orc-female.ttasset',
+    },
+    {
+      id: 'quaternius-orc-male',
+      label: 'Orc (male)',
+      color: 0x6a9659,
+      path: 'assets/protected/quaternius-orc-male.ttasset',
+    },
+    {
+      id: 'quaternius-imp',
+      label: 'Imp',
+      color: 0xbb7067,
+      path: 'assets/protected/quaternius-imp.ttasset',
+    },
+    {
+      id: 'quaternius-puglin',
+      label: 'Puglin',
+      color: 0xb18a73,
+      path: 'assets/protected/quaternius-puglin.ttasset',
+    },
+  ].map(({ id, label, color, path }) => ({
+    id,
+    label,
+    icon: '\uD83E\uDDD9',
+    color,
+    scale: 0.06,
+    aliases: [],
+    model: {
+      path,
+      format: 'GLB',
+      protectedKeyId: 'quaternius-character-v1',
+      rig: 'quaternius',
+      motionRootName: 'mixamorigHips',
+      normalization: 'height',
+      retargetAnimations: true,
+    },
+  })),
 ];
 
 const characters = new Map(CHARACTER_DEFINITIONS.map((entry) => [entry.id, entry]));
@@ -100,4 +154,12 @@ export function normalizeCreatureType(type) {
 
 export function getCharacterDefinition(type) {
   return characters.get(normalizeCreatureType(type)) || null;
+}
+
+export function hasCharacterAppearanceProvider(type, modelAssetCache) {
+  const definition = getCharacterDefinition(type);
+  return (
+    !!definition &&
+    (!definition.model.protectedKeyId || modelAssetCache?.hasProtectedAssetKeyProvider?.() === true)
+  );
 }

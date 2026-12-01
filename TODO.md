@@ -7,6 +7,42 @@
 > Next construction priorities:
 > [settlements, natural caves and campaign locations](#settlements-natural-caves-and-campaign-locations).
 
+## Task tracking policy
+
+`TODO.md` is the canonical working backlog. The correction-intake document is
+historical input, the codebase audit is a review/evidence record, and the cloud
+checklist/preparation documents remain specialized release evidence rather than
+parallel general-purpose task lists.
+
+Agents must update an item's status before starting work and whenever they stop:
+
+- **In progress**: actively investigating, implementing or validating the item.
+  Mark it before starting and identify the agent/workstream when useful.
+- **Complete** (`[x]`): the required work, verification and any explicit user
+  acceptance are finished. Record concise verification evidence.
+- **Needs review** (`[ ]`): implementation and checks are finished, but required
+  user, visual or other review is still outstanding. State what needs review.
+- **Blocked**, **Deferred** or **Not started** (`[ ]`): work is not active.
+  Record the blocker, next step or remaining work as appropriate.
+
+Never leave paused, handed-off or finished work marked **In progress**. Preserve
+other agents' active claims unless a handoff has been agreed.
+
+Backlog status (reconciled 2026-11-29):
+
+- **Active backlog items** include remaining implementation, explicit user
+  acceptance, deferred later work and the five remaining cloud release gates.
+- Completed core workflows are checked. Items labeled **awaiting user/visual
+  review** remain unchecked until accepted. Explicitly **superseded** or
+  **consolidated** entries are closed as historical work, not as claims that
+  their abandoned implementation received final validation.
+- **5 cloud release gates** are tracked below as Cloud M5-06 and M5-08 through
+  M5-11. The archived checklist is evidence only.
+- The codebase audit's C-items are not a second backlog. Resolved findings stay
+  in the audit; remaining implementation work is represented here.
+- New requests enter this file first. Historical evidence and correction notes
+  may link back here but should not remain independent unchecked lists.
+
 ---
 
 ## Terrain Editing
@@ -20,8 +56,52 @@
       cutting higher terrain and negative-level trenches.
 - [x] **Transactional height editing and history** - Raise, Lower and Wall
       preview without changing gameplay or saved heights; commit on release and
-      cancel safely. Undo/Redo restores whole gestures and Reset Terrain, with a
+      cancel safely. Undo/Redo restores whole gestures and Clear Grid, with a
       100-edit session history and explicit load/resize/generation resets.
+      Clear Grid removes heights, physical geometry, placeables and linked
+      generated building/cavern areas atomically, then permits a smaller grid.
+- [ ] **Grid sizing, safe biome replacement and transactional generation** - Offer grid
+      width and height in every biome-generation review, including already
+      generated maps. Honor the chosen size rather than silently expanding it;
+      if a recipe cannot fit, ask the DM to adjust the size or options.
+      When generating over an existing area, offer replacement or addition.
+      For replacement, after warning and confirmation, clear the affected
+      terrain, structures, placeables and creature tokens, even when dimensions
+      do not change. For addition, preserve existing content except where the
+      DM explicitly chooses otherwise. Preserve character sheets and unrelated
+      maps, their contents and creatures. Keep valid links to
+      separate cavern areas; if an existing dependent area or connection cannot
+      remain valid, ask the DM rather than silently deleting it. Make clearing,
+      resizing and generation atomic so a failure restores the prior scene.
+      Stage and validate biome, geometry, placement, connection and asynchronous
+      asset decisions before changing the live scene. Keep TerrainEngine
+      authoritative and renderer adapters separate; do not add another persistent
+      world model. Cancellation must preserve the scene, generation recipe and
+      intentional visual choices; report failures rather than claiming success.
+      Verify repeated generation, resizing in both directions, linked areas,
+      active combat, player views and save/reopen.
+      Progress: every generation review now accepts exact dimensions and warns
+      by default before removing active-map content. Terrain, scenery, construction
+      models and their required textures are staged before commit; failed commits restore
+      the prior scene, camera, selection and terrain Undo/Redo, while uncertain
+      save outcomes require a reload. Compatible
+      physical cavern passages and linked floors are retained and checked for
+      traversal, and individual cavern chambers can be regenerated independently.
+      Isolated host tests cover resizing, same-size clearing, character-sheet
+      retention, player observer recovery and save/reopen. Connected building
+      floors can resize around their existing physical footprint; incompatible
+      links, undersized floors or overlapping cavern areas are rejected. Complete
+      broader biome/seed and failure coverage before marking this item done.
+      Planning does not require a renderer or mutate live terrain. Biome choices
+      remain drafts until generation or explicit palette-only application;
+      canceled reviews preserve the map and changed maps invalidate confirmation.
+      Compatible physical/logical links are preflighted, while unsupported
+      external links are rejected rather than silently deleting their maps.
+      Confirmed whole-interior replacement and named independent additions are
+      implemented; broader role-aware asset planning remains tracked separately.
+      All 53 configured variants (48 currently selectable) have deterministic
+      non-structure planning checks
+      at 16 x 13 and 25 x 25 with two seeds; this is not replacement coverage.
 
 ---
 
@@ -36,11 +116,12 @@
       game and terrain dimensions consistent, and reset/load trigger scene updates.
       Cover editing input, biome/flora generation, and adapter attach/detach without
       relying on legacy 2D fixtures.
-- [ ] **Paused layered shared-world proof** - Solid/void geometry, multiple
+- [x] **Superseded: layered shared-world proof** - Archived direction, not an
+      active validation task. Solid/void geometry, multiple
       supports, a bridge/cave/two-storey example and traversal tests are
-      implemented. Final validation is paused; preserve the proof without
-      extending its numeric volume editor. Separate connected grids replace
-      the shared-board layering direction.
+      implemented. The former final validation was not completed; preserve the
+      proof and still-used geometry/support code without extending its numeric
+      volume editor. Separate connected grids replace shared-board layering.
 
 ---
 
@@ -64,15 +145,18 @@
       Persist independent per-map cameras across reopening. Guard unfinished
       movement/actions/terrain gestures, roll back failed switches and never save
       a partial map load. Same-map refocusing keeps terrain Undo intact.
-- [ ] **Independent participant views** - Separate shared creature locations
+- [x] **Independent participant views** - Separate shared creature locations
       from each participant's focused character, displayed map and camera. A
       player follows their own character; the DM can focus any character on any
-      map without moving other viewers. Implement the ownership and shared-session
-      synchronization needed for actual connected players.
-      Independent local focus, live map/focus controls and persistent per-map
-      camera histories are implemented and tested; authenticated networking remains.
-      Track the active networking rollout under
+      map without moving other viewers. Authenticated per-session observers,
+      assigned-character following, independent DM focus and shared-session
+      synchronization are implemented.
+      Native multi-client, authority/reconnect and per-map camera tests cover
+      ownership, viewpoint changes and revoked or replaced observers. Remaining
+      gameplay regressions, exploration and release acceptance are tracked under
       [Local Hosting, Backups and Multiplayer](#local-hosting-backups-and-multiplayer).
+      Generic placement now waits for its first connected-world checkpoint before
+      focusing; a real browser regression verifies the placement path.
 - [x] **Render synchronized cross-grid projections** - Render visible off-map
       characters at their translated position, facing and animation. Resolve
       clicks and targeting to their original ID; do not duplicate state or grant
@@ -221,17 +305,37 @@
 - [x] **Biome geometry features** - Seed bounded caves/tunnels, dedicated town,
       city, fortress and ruined-city layouts, and occasional forest/desert castle
       ruins. Theme masonry/roofs/rock, preserve manual work and avoid flora overlap.
-- [ ] **Connected-floor outline tool (later)** - Extend Build with a closed straight-line
-      footprint. Generate a hollow exterior and separate floor grids from that
+- [x] **Biome-family generation review** - Condense the terrain picker from the
+      legacy 58-item taxonomy to 13 family buttons while retaining every old
+      biome key as a selectable variant. Review the variant and only the choices
+      supported by that family before generation, including terrain character,
+      settlement footprint, castle topology/outskirts, cavern entrances and
+      asset density. Persist the resolved versioned recipe so locked seeds and
+      saved maps can reopen the same review defaults. Cancel remains atomic, and
+      legacy saved biome identifiers continue to load without migration.
+- [ ] **Connected-floor outline authoring (later)** - Add a closed straight-line
+      native-building footprint through the current manual-planning workflow or
+      its exterior-authoring extension, not the removed Build menu. Generate a
+      hollow exterior and separate floor grids from that
       outline. Complete when the endpoints meet; support preview/cancellation
       and an atomic build without partial structures or maps.
-- [ ] **Magical portal transfers (later)** - Floating circular gates/vortices
-      transport creatures between locations. No seeing or targeting through
-      the portal. Keep this separate from physical doorway/stair connections;
-      implement the two-floor physical travel/sight slice first.
-- [ ] **Later builder extensions** - Add curved outline/circle authoring
-      and further shape editing after the basic
-      workflow. Direct parametric footprint/diameter/storey resizing, windows,
+- [x] **Portal connections and transfers** - Add a portal with an entrance and
+      exit at arbitrary locations: on the same floor, across floors, outside,
+      or on a separate map in the same campaign. Unlike physical connectors,
+      portal endpoints do not require aligned walls, floors or a physical route.
+      Support creation, editing and removal from the planner, safe authorized
+      travel and landings, persistence and existing campaigns. Snap endpoints
+      to the five-foot grid, allow one-way or bidirectional travel per portal
+      with no additional movement cost, and keep portals opaque: no seeing or
+      targeting through them.
+      Implemented: the planner supports same-room, cross-floor, outside and
+      existing-map portals, one-way in either direction or bidirectional, with
+      editable endpoints and safe saves. DM viewing needs no creature; player
+      travel is host-authorized and does not expose the hidden destination.
+- [ ] **Native building authoring extensions (later)** - Add curved exterior
+      outline/circle authoring and further shape editing after the connected-floor
+      footprint workflow. Shaped interior rooms do not complete native exterior
+      authoring. Existing parametric footprint/diameter/storey resizing, windows,
       balconies, roof styles and any-angle straight walls are implemented.
       Tall rooms, floor removal/cutouts and independent cellars are implemented.
       Cut/carving remains undecided and is not required for the first builder.
@@ -254,6 +358,817 @@ maps. This does not convert existing buildings or authorize automatic creature
 transfers.
 
 ### Near-term generation and architecture
+
+Replace generated biome assets across the 48 selectable variants with a cohesive
+Hearthfold style. Five more variants are temporarily hidden pending their asset
+gaps. Retain the playable grid, physical terrain, connected rooms and editing
+tools while reassessing each biome's appearance. The user said the initial
+Temperate Forest preview looks good; its density remains unchanged. Cave tiles
+should follow the asset pack's modular design. The current scope is biome
+generation; replacing non-biome assets is undecided.
+
+New buildings and intentional revisions follow the approved
+[building composition/playability standard](docs/BUILDING-STANDARDS.md).
+Its color rules permit and encourage suitable variation in merchandise and
+props, not just the four initial shelf finishes.
+
+- [ ] **Hearthfold-native generation rebuild (in progress: HF-BIOMES)** - Replace
+      the old asset-driven generation approach with new composition designed
+      around the Hearthfold kits, not new cladding on old layouts. Owner:
+      [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Working area: protected kit metadata, building/scene generation, physical
+      construction and interior integration, rendering and focused tests.
+      Keep saved maps and shared gameplay systems intact; movement and tactical
+      views are owned by separate work. Do not silently fall back to the old
+      generator for new Hearthfold construction.
+  - [x] **Furnished cottage pilot** - Build one
+        authentic Hearthfold cottage with an aligned, enterable and furnished
+        interior. Match actual kit proportions, openings and gameplay geometry;
+        verify host/player appearance, navigation, visibility and save/reopen.
+        Prepare a separate preview without replacing the user's maps, then stop
+        for the user's visual and interaction review before expanding.
+        Progress: a separate **Hearthfold Native Cottage Pilot** campaign now
+        contains one 6 m x 6 m modular cottage, a furnished connected floor and
+        a test creature. Its authored modules retain their proportions; the
+        doorway, landing and connected floor are physically aligned. Real-model
+        checks cover host and player rendering, creature entry, furnishing
+        clearance, door state and save/reopen. The pilot has a fixed footprint,
+        uses the existing functional door leaf, and treats the kit's opaque
+        window panes as closed, non-traversable walls. It is not yet a new
+        selectable village generator. User likes the overall cottage and noted
+        that the rug clashes, the door fit could improve, and the entrance looks
+        raised. A separate **Hearthfold Cottage Refined** preview uses a grounded
+        intermediate step and a woven rug, and its procedural door sits at the
+        opening's outside face. The matching kit door remains pending; its visual
+        must follow physical door state and player visibility, not remain closed
+        when opened. The user approved the refined cottage.
+        Test note: two pre-existing `TerrainRebuilderColor.test.js` cases use
+        fixtures without the spatial data required by the current cavern-wall
+        renderer; those unrelated failures remain open.
+  - [x] **Two additional native buildings** - Create
+        a compact log home and a village shop with genuinely distinct silhouettes,
+        furnishings and enterable interiors. Show both together for user review,
+        preserving the approved cottage and existing maps. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: kit-native composition, linked interiors, protected assets,
+        collision, player visibility, persistence and focused tests.
+        Progress: **Hearthfold Village Building Showcase** places the log home,
+        approved cottage and shop on one separate map. Each has a furnished
+        connected floor and aligned doorway; real-model host/player, travel and
+        save/reopen checks pass. The user liked both examples.
+  - [x] **Two-storey native townhouse pilot** - Build
+        a distinct Hearthfold townhouse with furnished connected floors, a real
+        usable staircase and physically aligned shell. Show it alongside the
+        approved examples on a separate preview map. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: native storey/roof composition, stair openings and
+        traversal, interior furnishings, protected assets and host/player views.
+        Progress: a brick-and-timber townhouse now has two furnished connected
+        floors, a tile-aligned opening and a matching 15-tread straight stair.
+        Host/player travel, loading fallback and save/reopen checks pass;
+        **Hearthfold Townhouse Showcase** was reviewed and approved. Nearby buildings can
+        still appear as simplified legacy shells while viewing an interior;
+        native exterior context for neighboring structures remains to be done.
+        Test note: the unrelated rotated planned-interior spell fixture currently
+        fails public wall validation because it combines `exteriorWalls` with
+        quarter-turned maps; no movement or gameplay code was changed here.
+  - [x] **Native village blacksmith pilot** - Create a
+        distinct, enterable workshop using the Hearthfold smithy and construction
+        kits, with an authentic forge, anvil and working space. Preserve existing
+        maps and prepare a separate preview for user inspection. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: kit composition, protected crafting assets, physical
+        geometry, host/player views, furnishings and focused tests.
+        Progress: the Village kit's open-sided workshop has two traversable
+        bays, a roofless interior view, aligned posts and forge/workbench
+        collision, and a Crafting kit quench trough. Built-in workstations are
+        static, fixed fixtures rather than independently editable objects.
+        **Hearthfold Blacksmith Showcase** was reviewed and approved.
+  - [x] **Three village trade pilots** - Create a
+        bakery, carpenter workshop and cooper workshop with distinct kit-native
+        structures, relevant furnishings and connected, playable interiors.
+        Preserve existing maps and prepare a separate showcase for review. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: protected kit metadata and assets, building composition,
+        physical construction, interior integration, host/player views and tests.
+        Progress: a brick bakery with a storefront and oven, a wide-opening
+        carpenter workshop with lumber storage, and a hipped-roof cooper shed
+        with barrel-making equipment now have separate connected interiors.
+        The workstations are static models. Host/player entry, physical
+        alignment and save/reopen checks pass. **Hearthfold Village Trades
+        Showcase** was reviewed and approved; existing campaigns are unchanged.
+  - [x] **Weaver, tailor and herbalist pilots** -
+        Build three distinct kit-native buildings with their trade-specific
+        work areas, connected playable interiors and a separate review showcase.
+        Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: protected kit assets, building composition and geometry,
+        furnishings, connected floors, host/player rendering and focused tests.
+        Progress: a two-storey weaver with a loom and usable straight stairs, a
+        hipped-roof tailor with fabric and a worktable, and a stone herbalist
+        cottage with drying herbs and a garden now have connected interiors.
+        Workstations are static models. Host/player entry, stair travel,
+        physical roof and doorway checks, and save/reopen pass. **Hearthfold
+        Village Workshop Showcase** was reviewed and approved.
+  - [ ] **Healer, inn and tavern pilots (in progress: HF-BIOMES)** -
+        Build three distinct kit-native buildings with connected playable
+        interiors, including guest rooms and a tavern common room. The inn
+        should have a physically supported overhanging upper storey and the
+        tavern a playable L-shaped footprint, following the kit reference.
+        Preserve existing maps and prepare a separate review showcase. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: protected kit assets, building composition, internal
+        rooms and passages, furnishings, collision, host/player views and tests.
+        Progress: three distinct pilots are assembled and validated for
+        host/player use, including real-model stairs, roof, jetty, furnished
+        routes, fallback and save/reopen. **Hearthfold Village Venue Showcase**
+        preserves these pilots. The user clarified that the L-shaped tavern
+        has not been reviewed and flagged the inn's size. Guest-room entrances
+        are currently open passages rather than closable doors.
+  - [ ] **Playable-scale building interiors (in progress: HF-BIOMES)** -
+        Keep the existing exterior models as representations while making
+        interiors large enough to explore and play in, according to each
+        building's purpose. Start with one inn: a tavern-like ground floor and
+        an upstairs hallway with multiple small guest rooms. The user chose
+        doorway transitions to separate interiors; direct sight and spell
+        targeting across the exterior boundary are not supported in this pilot.
+        Progress: the original **Hearthfold Playable Inn Pilot** remains saved.
+        In response to review, its revised generator uses the Furniture &
+        Interiors straight stair, a guarded one-square upper opening, continuous
+        plaster-and-timber walls, four working doors and varied guest rooms.
+        The straight stair costs 20 ft from its lower landing. Real-model
+        host/player door and stair travel, safe descent, room routes and
+        save/reopen have passed. The separate **Hearthfold Revised Inn Test**
+        campaign remains saved. Follow-up fixes remove individual stair
+        movement outlines, limit the native straight staircase's lower-floor
+        selection to its foot, and correct the desk and padded chairs. Focused
+        tests and real-model host/player travel pass; the user said the separate
+        **Hearthfold Inn Follow-up Test** looks good. A proportional overview
+        now prepares separate interiors for all enclosed buildings; user review
+        remains outstanding. Editing or removing the linked exterior is not yet
+        supported. Preserve existing saved buildings.
+        Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+  - [ ] **Existing interior review (in progress: HF-BIOMES)** -
+        Review built pilots for playable scale, furnishings and traversal before
+        adding more building types. Start with the unreviewed L-shaped tavern,
+        then the revised chapel. Preserve existing campaigns and pause for user
+        inspection in small batches; resize only where the review warrants it.
+        Progress: the original L-shaped tavern is open with a visitor inside;
+        host/player entry and interior routes pass with real models. The user
+        requested a larger L-shaped interior after reviewing its roughly
+        27-by-27-foot footprint and 13-foot-wide arms. The approved replacement
+        is a single-floor 60-by-45-foot L with 20-foot-wide arms, linked to the
+        existing exterior representation by a doorway. An opt-in furnished
+        pilot now passes real-model host/player movement and save/reopen checks;
+        **Hearthfold Larger Tavern Review** is open as a separate campaign with
+        a visitor inside. The user reported missing interior windows and a
+        misoriented shelf; a tested follow-up adds opaque Hearthfold interior
+        windows and turns the shelf toward the room. The existing review
+        campaign has been updated and reopened for inspection. Editing or
+        replacing its linked interior through the planner remains blocked. The
+        user requested an inn window review followed by an assessment of the
+        remaining existing interiors: enlarge only where needed for play, with
+        suitable furnishings, inward-facing furniture and logically aligned
+        interior/exterior windows. The separate inn now has matching windows on
+        both floors, including windows in all four guest rooms; its east-wall
+        shelf faces inward. The guarded update was applied and saved in
+        **Hearthfold Inn Follow-up Test**. New opt-in 50-by-40-foot
+        chapel and 35-by-25-foot village-shop interiors retain their exterior
+        representations and add appropriate furnishings and matching windows.
+        Separate **Hearthfold Larger Chapel Review** and **Hearthfold Larger
+        Shop Review** campaigns are saved for user inspection. Real-model
+        host/player movement, window visibility and save/reopen checks pass.
+        The chapel review now has its candle racks facing the pews and twelve
+        pews in six side-by-side pairs; the existing campaign was updated and
+        saved without replacing other content.
+        The log home, cooper and herbalist now have separate furnished
+        35-by-25, 40-by-25 and 35-by-30-foot interiors, with windows projected
+        from their exterior facades and reachable work areas. Their original
+        compact versions remain unchanged. **Hearthfold Compact Interiors
+        Review** contains all three and awaits user inspection; real-model
+        host/player movement, wall cutaways, location switching and
+        save/reopen checks pass. The earlier compact-review campaign retains
+        these original dimensions.
+        **Hearthfold All Buildings Review** places all
+        17 existing building exteriors on one sprite-free DM map. Each entrance
+        opens its existing or enlarged interior for viewing without a creature;
+        all entrances and save/reopen pass real-model browser checks. A separate
+        **Hearthfold Grouped Buildings Review** now groups the seven expanded
+        interiors apart from the ten not yet expanded, with no creatures.
+        All entrances and save/reopen were rechecked. The user requested a
+        consistent expansion proportional to exterior size for enclosed
+        buildings, no expansion for open workshops or barns, removal of
+        unnecessary entrance steps, and investigation of the barn roof gap.
+        A new proportional overview generator now groups 14 enclosed interiors
+        separately from the open blacksmith, carpenter and barn. New versions use
+        level entrances except the chapel, which keeps its native steps. The
+        approximate guideline is 1.75 times exterior dimensions, adjusted for
+        purpose: cottage 30 by 25 ft, log home 30 by 20, shop 35 by 25, tailor
+        40 by 25, herbalist and cooper 35 by 25, healer 35 by 30, bakery,
+        townhouse and weaver 45 by 30, and merchant 55 by 35. The accepted inn,
+        L-shaped tavern and chapel layouts remain 60 by 40, 60 by 45 and
+        50 by 40 ft, respectively. The townhouse, weaver and merchant have
+        furnished upper floors with guarded straight stairs; new windows follow
+        their facade positions. The barn
+        uses full-width gables. Existing campaigns are unchanged. Unit and
+        real-model checks cover entrance travel, furniture access, window
+        cutaways, player stair travel and save/reopen. The separate
+        **Hearthfold Proportional Buildings Review** campaign is open for
+        visual inspection. The next overview now furnishes each building for its
+        purpose, including stocked trade interiors, tavern booths and bars, six
+        healer beds, herbs and bakery equipment. Homes remain modest and the
+        chapel keeps its twelve pews. Real-model checks cover clear entrances
+        and furniture access in all 17 buildings, and five-foot window reach in
+        the 14 enclosed interiors, including the inn's upper floor. The chapel
+        also has interior panes for the four narrow gable windows. The separate,
+        sprite-free **Hearthfold Furnished Buildings Review** campaign is open
+        for user inspection, with 14 expanded buildings grouped apart from the
+        three open buildings.
+        Latest review (2026-11-29): interior windows are reported misplaced
+        across the buildings, with chapel panes facing incorrectly and
+        protruding from the walls. The furnished rooms still look too sparse.
+        The correction plan is approved and in progress. Keep the accepted room
+        sizes and preserve existing campaigns. Start with chapel, merchant and
+        herbalist models for review before rolling the furnishing baseline
+        across all 17 buildings. Traversal checks alone do not constitute
+        visual approval. The first three buildings are approved. The reported
+        missing wall around the chapel window opposite the entrance is now
+        corrected with physical masonry around its measured arch, while
+        preserving a clear centred climbing reveal and exterior window heights.
+        The first correction batch remains intact: window
+        panes now share their playable opening centres, face into the rooms
+        from glass-plane pivots, and mount on the actual wall envelope. Chapel
+        interior trim is shallow without changing the exterior or window
+        traversal rules. The merchant now has 34 stocked shelf units, two
+        product aisles, display tables and a back-wall sales counter; its
+        cross-aisle, stairs and windows remain accessible. The herbalist has
+        twelve hanging drying racks, five stocked shelves, preparation tables
+        and additional supplies. Real-model access checks pass for both
+        merchant floors, the herbalist and chapel. A separate, persisted
+        **Hearthfold Interior Correction Review** retains all 17 exteriors
+        without creatures.         The remaining furnishing rollout is implemented and validated:
+        five booths span the tavern's usable left
+        wall, the inn has seven fully seated downstairs tables and a small
+        upstairs shared lounge without changing its four guest rooms. The
+        tailor has substantial fabric and yarn stock; both weaver floors are
+        deliberately cluttered with work supplies and domestic possessions,
+        including an upstairs central stock island and sorting tables.
+        Bakery, village shop, cooper, healer and homes have purpose-specific
+        additions. Carpenter and barn stock is increased vertically without
+        closing their small existing routes; the smithy's already occupied
+        forge, anvil, quench, grindstone and workbench layout remains intact.
+        Actual model bounds and five-foot circulation checks pass on every
+        floor, including doors, windows, stairs and the central shelves' front
+        access. Validation: 414 focused unit checks, the real-model chapel
+        regression and two isolated browser checks pass; lint, layering and
+        type contracts pass. The separate **Hearthfold Full Interior Review**
+        contains all 17 exteriors and 22 maps without creatures. Its portable
+        backup and exact database close/reopen persistence are verified.
+        Whole-room rendered views have been inspected. The full review is open
+        in VS Code for user inspection; visual approval of the rollout remains
+        outstanding.
+        Adjustable-clutter control is still deferred.
+        Correction owner: [resumed cleanup session](agent-host-session://ahp-session/23758719-6531-4d20-9720-db5cf74e7473).
+    - [x] **Correct interior windows (implemented)** - Author windows against
+          actual interior walls, with correct model facing, alignment and depth,
+          especially the chapel pieces. Retain the exterior's general wall/floor
+          arrangement rather than exact projected coordinates. Keep access
+          pairing independent from decorative placement and preserve creature
+          size checks, climbing, falling and bidirectional travel. The placement
+          correction is accepted. The chapel surround is sealed and verified
+          with 2,000 real-model samples and host/player window traversal.
+    - [x] **Fill merchant retail space (approved)** - Stock most usable wall
+          sections, add substantial grouped goods, crates, barrels and central
+          displays, and furnish the sales counter as a working area. Keep the
+          upper residence lived-in rather than treating it as a warehouse.
+    - [x] **Fill herbalist work areas (approved)** - Repeat hanging drying
+          racks across usable wall sections and around preparation areas, with
+          abundant herbs, jars, plants and purpose-specific supplies.
+    - [ ] **Full-length left-wall tavern booths (awaiting visual review)** - Place repeated booths against
+          the full usable left wall from the entrance, with facing benches,
+          back-to-back dividers and tables. Fill the other seating areas
+          appropriately and retain a stocked bar.
+    - [ ] **Increase inn seating and add an upstairs shared lounge (awaiting visual review)** - Add fully
+          seated tables downstairs and furnish the bar more completely. Fit a
+          small shared sitting area upstairs while retaining all four guest
+          rooms and safe stair access; present any required structural change
+          before applying it.
+    - [ ] **Stock the tailor (awaiting visual review)** - Add substantial fabric, yarn, baskets, stocked
+          shelves and cutting-table supplies rather than isolated bundles.
+    - [ ] **Clutter both weaver floors (awaiting visual review)** - Make this the deliberately crowded
+          house, with yarn, fabric, work supplies, storage and domestic
+          possessions on both floors, while preserving usable work and access.
+    - [ ] **Complete the remaining purpose-specific furnishing pass (awaiting visual review)** - Stock
+          bakery flour, preparation equipment and bread displays; fill village
+          shop shelves and grouped wares; cluster cooper, carpenter, smithy and
+          barn materials around their work areas. Preserve the healer's six-bed
+          treatment layout and strengthen medicine, bedding and treatment
+          supplies. Keep homes and townhouse interiors modest but lived-in;
+          preserve the chapel's approved pews, candles, aisle and altar.
+    - [ ] **Real-model visual and gameplay acceptance** - Reserve five-foot
+          circulation before filling storage, work, sales and seating zones.
+          Verify furniture facing, wall placement and supported surface clutter,
+          then inspect whole-room and closer views of every floor. Recheck
+          DM/player windows, routes and save/reopen. Prepare a separate revised
+          review campaign; do not mark the correction complete before visual
+          approval.
+    - [ ] **Restrained standing-shelf finishes (implemented; awaiting visual review)** -
+          Replace the repeated green paint with saved natural-wood, original
+          green, dusty-blue and muted-burgundy finishes. Recolor painted timber
+          only; preserve the merchandise, unpainted wood, texture detail and
+          existing geometry. Herbalist shelves should be mostly green with some
+          wood, weaver shelves a stable mixed palette, and merchant/village-shop
+          sections coordinated by color. Other homes and venues should remain
+          mostly wood with restrained accents. Verify real rendered pixels and
+          save/reopen without reshuffling finishes. Prepare a separate palette
+          copy of the furnished review; do not regenerate or move furnishings.
+          Implemented on 103 standing shelves in the separate **Hearthfold Shelf
+          Palette Review**, open in VS Code. Real-model pixel comparisons retain
+          merchandise, unpainted wood and alpha exactly. Building themes,
+          unchanged furniture poses, the live saved choices and exact database
+          close/reopen persistence are verified. The original furnished review
+          remains unchanged; the palette review has its own portable backup.
+          Validation: 171 unit checks and two isolated browser checks pass;
+          scoped lint, layering and type contracts pass.
+    - [ ] **Tailor cloth-bolt variety (implemented; awaiting visual review)** - Give fabric
+          stock purpose-appropriate, saved color combinations rather than the
+          same repeated source colors. Recolor the cloth selectively; preserve
+          its supporting crate, texture detail, geometry and existing placements.
+          Verify real rendered variation and save/reopen in a separate review.
+          Four saved combinations now vary the upright and unrolled fabrics
+          without changing the crate, hardware, geometry or placements.
+          Real-model pixel checks verify every main fabric color changes while
+          crate pixels and alpha remain identical. The separate **Hearthfold
+          Tailor Fabric Review** preserves the palette review and all original
+          buildings, with its own portable backup and exact close/reopen
+          verification. Validation: 172 unit checks and two targeted browser
+          checks pass; scoped lint, layering and type contracts pass.
+  - [ ] **Usable Hearthfold building windows (in progress: resumed cleanup)** -
+        Make every visible window an
+        entrance and exit, including open workshops, shopfronts, chapel glass,
+        and upper floors. Match clearance to creature size: normal windows fit
+        Medium or smaller creatures, small windows fit Small or Tiny creatures,
+        and Large creatures require larger windows. Keep each separate-interior
+        representation linked to its corresponding exterior access point,
+        without requiring perfect position matching. Interior panes should
+        follow the same general wall/floor layout, face into the room and sit
+        flush against the actual interior walls. Preserve actual exterior
+        window height, climbing, falling, player visibility and saved campaigns.
+        Ensure furnishings do not block access and verify both directions for
+        host and player. Existing physical windows now check creature size. An opt-in
+        review prototype connects the registered separate-interior windows,
+        the chapel's four narrow gable panes, and the smithy, carpenter and barn
+        windows. Small windows admit Small or Tiny creatures; climbing, flying,
+        holds, descending, falls, player commands and save/reopen are exercised
+        against real models. Upper windows behind an overhang require flying or
+        another physically supported approach rather than climbing through the
+        overhang. Direct sight and targeting through separate interiors and
+        broader generation integration remain unfinished; keep this prototype
+        explicitly opt-in until those are addressed and the review is complete.
+  - [ ] **Adjustable building supplies and clutter** - Allow the DM to vary the
+        amount of supplies, merchandise and clutter in an individual building
+        without changing its floor plan. Retain purpose-appropriate props,
+        essential fixtures and clear routes to doors, windows, stairs and work
+        areas. Defer this control until the default furnished layouts have been
+        visually approved; do not implement it as part of the current correction.
+  - [ ] **Massively expanded interior exceptions** - Add one or more buildings
+        that intentionally depart from the normal proportional interior scale
+        and expand massively inside.
+  - [ ] **Multi-storey and cellar variants (in progress: HF-BIOMES)** -
+        Include varied numbers of above-ground floors and optional playable
+        cellars rather than giving every building the same layout. Inspect the
+        Hearthfold `HF_Mod_Found_CellarHatch_2m_01` source candidate and use
+        appropriate cellar doors, supported access and purpose-specific rooms in
+        a small review pilot. The kit reference describes an animated open/close
+        hatch; it is currently a source-only asset, not a runtime model. Keep
+        protected assets, door state, host/player traversal and existing saved
+        maps safe; do not roll out before review.
+        Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+  - [ ] **Merchant residence, barn and chapel pilots (in progress: HF-BIOMES)** -
+        Build three distinct kit-native buildings with connected playable
+        interiors. The merchant's shop should have an overhanging upper
+        residence; the barn and chapel should use their own agricultural and
+        sacred layouts and props. Preserve existing campaigns and prepare a
+        separate review showcase. Owner:
+        [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+        Working area: protected kit assets, building composition, collision,
+        furnishings, connected floors, host/player views and focused tests.
+        Progress: three separate structures are assembled and validated for
+        host/player use, including real-model roofs, chapel doorway and steps,
+        barn entrance, merchant stairs, furniture support and save/reopen.
+        **Hearthfold Village Landmark Showcase** preserves these pilots.
+        The user flagged the chapel's corner protrusions and green details.
+        The corner post now omits the separate oversized, mossy buttress
+        components; host/player rendering and fallback are tested, and the
+        revised appearance awaits user review. The barn has an open passage
+        rather than closable doors.
+  - [ ] **Village and city building backlog** - Generate appropriate buildings
+        by settlement size and purpose; no settlement needs every entry. Each
+        type needs genuine structural and interior variation, not just a reskin.
+        Illustrative candidates and distinguishing needs:
+    - **Village residential**
+      - [x] Modest cottage.
+      - [x] Compact log home.
+      - [ ] Family cottage.
+      - [x] Farmhouse with food storage and a yard (visually accepted).
+      - [ ] Longhouse with shared living space.
+    - **Village trades**
+      - [x] General shop with counter and goods.
+      - [x] Blacksmith with forge and anvil.
+      - [x] Bakery with oven.
+      - [x] Carpenter workshop.
+      - [x] Cooper workshop.
+      - [x] Weaver workshop with loom.
+      - [x] Tailor shop.
+      - [x] Herbalist cottage with supplies.
+      - [x] Healer's cottage.
+    - **Village support**
+      - [ ] Inn with guest rooms (size review in progress: HF-BIOMES).
+      - [ ] Tavern with common room (L-shape review pending: HF-BIOMES).
+      - [ ] Barn with hay and equipment (in progress: HF-BIOMES).
+      - [x] Stable with animal stalls (visually accepted).
+      - [x] Granary (visually accepted).
+      - [ ] Storehouse.
+      - [ ] Shrine.
+      - [ ] Chapel (in progress: HF-BIOMES).
+      - [ ] Watch post.
+      - [ ] Windmill with machinery and surroundings.
+      - [ ] Watermill with machinery and surroundings.
+    - **City residential**
+      - [ ] Compact row house.
+      - [x] Multi-storey townhouse.
+      - [ ] Tenement with independent rooms.
+      - [ ] Apartment building with independent rooms.
+      - [ ] Shop with a residence above (in progress: HF-BIOMES).
+      - [ ] Larger merchant residence.
+    - **City commerce and trades**
+      - [ ] Market hall.
+      - [ ] Apothecary.
+      - [ ] Butcher shop.
+      - [ ] Tailor shop.
+      - [ ] Jeweler's shop.
+      - [ ] Larger bakery.
+      - [ ] City smithy.
+      - [ ] Carpenter workshop.
+      - [ ] Warehouse.
+      - [ ] Counting house.
+      - [ ] City inn.
+      - [ ] City tavern.
+    - **City civic and landmarks**
+      - [ ] Guildhall.
+      - [ ] Town hall.
+      - [ ] Courthouse.
+      - [ ] Temple.
+      - [ ] Library.
+      - [ ] School.
+      - [ ] Infirmary.
+      - [ ] Barracks.
+      - [ ] Guardhouse.
+      - [ ] Public stable.
+      - [ ] Gatehouse.
+      - [ ] City walls.
+        The Village, Modular Building, Market, Furniture, Crafting and Castle
+        packs provide candidate pieces and props; each type still needs a
+        kit-native layout, connected interiors and physical/visibility review.
+        The farmhouse, stable and granary review batch is implemented using
+        purpose/capacity briefs, native-kit composition and purpose-specific
+        stock. The separate, creature-free **Hearthfold Farm Stock and Yard Review**
+        applies the realistic-use corrections while preserving earlier review
+        campaigns. Real-model checks pass
+        for furniture access, all four stalls, every window round trip,
+        internal doors, raised granary access, host/player rendering and
+        player movement. Save/reopen and a portable backup are verified;
+        the original 17-building overview and window-travel regressions also
+        pass. This does not enable automatic settlement generation.
+        Approved briefs: a single-storey farmhouse for a family of 4-6 with
+        cooking/dining, two sleeping areas, pantry storage and a working yard;
+        a native covered stable with four stalls plus tack/feed storage and no
+        expanded interior; and a raised granary with one storage floor and
+        supported entrance access.
+    - [x] **Farm batch visual acceptance** - User approved the final
+          **Hearthfold Farm Stock and Yard Review** on November 30. The
+          farmhouse interior, practical yard grouping, revised stable hay and
+          watering, and granary's varied corner/wall stock are accepted.
+          Preserve these arrangements during later work.
+    - [x] **Farm realistic-use corrections** -
+          The first visual review rejected the granary's regular stock rows,
+          per-stall stone troughs, a wall-facing hearth and unrealistic bed/
+          ladder placement. Replaced rows with distinct sack clusters and
+          varied-height supported crate stacks; moved two shared troughs
+          outside; wall-placed the beds and hearth by their measured authored
+          faces, with both ladders and a bedside physically accessible.
+          Preserved footprints, capacity and usable circulation. Strengthened
+          the standards and actual-model regression checks; host/player
+          rendering, movement, all window round trips and exact save/reopen
+          pass. Saved a separate corrected review and portable backup without
+          altering any of the four existing campaigns. Visual acceptance
+          remains pending above.
+    - [x] **Farm stock and yard revision** -
+          The second review still found regimented sack directions, unused
+          back corners, barrels away from walls, an implausibly duplicated
+          hay-pile stack and detached farmhouse yard furniture. Revised sack
+          headings across visibly different directions and asymmetric groups;
+          added stacked crates and loose sacks to both back corners; moved
+          barrel piles against walls; removed the raised duplicate hay pile;
+          and replaced the outdoor table/crockery/open sack with compact
+          wall-side crates and a sheaf. The new review copies the accepted
+          farmhouse's latest saved interior grid and terrain exactly, rather
+          than regenerating its seed, shading or furnishing state.
+          Focused unit checks, actual-model stock/wall/corner access checks,
+          all farm window round trips and player movement pass, as do scoped
+          lint, layering and contracts. Inspected detailed stock/stable/yard
+          views. Separate review and portable backup pass exact database
+          close/reopen; all five earlier campaigns are unchanged. Latest
+          granary, stable hay and farmhouse yard were subsequently accepted.
+  - [ ] **Kit metadata and composition (in progress: HF-BIOMES)** - Catalog required Village, Modular
+        Building, Market, Castle and Furniture assets, pivots, dimensions,
+        openings, collisions, compatible pieces and animation states. Secure the
+        models for the private pilot and calibrate the different kit grids.
+        Cottage-specific modular and furnishing models are registered and
+        encrypted; animated door integration and broader kit families remain.
+  - [ ] **Village** - Generate varied cottages, landmarks, paths, yards and
+        contextual props as a coherent settlement from the new building system.
+  - [ ] **City** - Generate urban streets, blocks, shops, markets and varied
+        multi-storey structures with their corresponding interiors.
+  - [ ] **Castle variants** - Assemble functional curtains, towers, gates,
+        keeps, walkways and yards from the castle kit, including cliffside,
+        mountain and ruined forms.
+  - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
+        settlement/castle design and approved-kit variation goals here. Create
+        distinct layouts, silhouettes, rooflines, wall treatments, entrances,
+        markets, ruins and interior dressing appropriate to each biome's climate,
+        culture and terrain. Use approved Hearthfold composition rather than
+        cladding the old generator or silently falling back to it for new
+        construction. Preserve physical topology, support, openings, sight,
+        save identities and compatibility for existing maps. Village/city
+        building coverage, grand fortresses, site-specific castles and designed
+        interiors remain tracked by their respective tasks.
+  - [ ] **Generated interiors and other biomes** - Reassess houses, inns,
+        workshops, halls, Dungeon rooms, caverns and the other biome families
+        against their Hearthfold references; replace legacy-driven generation
+        wherever it does not meet the new asset-native standard.
+  - [ ] **Acceptance and retirement** - Validate varied seeds and map sizes,
+        visual composition, real movement and visibility, save/reopen and
+        performance. Retire obsolete generators and archive old assets only when
+        saved maps and remaining runtime dependencies are safely supported.
+
+- [ ] **Hearthfold biome rollout (in progress: HF-BIOMES)** - Audit the 15 packs, protect their licensed
+      source files, and replace scenery, palettes and structures family by family.
+      Resolve missing climate and exotic assets in the same visual style. Verify
+      host/player rendering, support, collision, sight, performance, and every
+      generated biome before removing the old generated asset choices.
+      Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Scope: Hearthfold biome generation and scenery; movement and tactical views
+      are handled separately.
+      Progress: all 48 selectable variants have private scenery previews using
+      selected protected models, but the user rejected the constructed previews
+      as reskins rather than a genuine Hearthfold-native rebuild. The broader
+      rollout is paused while the cottage pilot is reviewed. Intact and ruined building walls, gabled roofs,
+      eligible fortress walls, planned constructed-room walls and torches, and
+      Dungeon floors and walls have Hearthfold previews. Planned-room walls render
+      for both host and player. Constructed variants remain partial: other roof
+      shapes, towers, gates, stairs, some ruined fortifications and other interior
+      floors still use existing assets. See the coverage list for individual status. Classic
+      Cavern uses varied modular wall insets,
+      sparse ground, aligned authored openings and optional supported tiers.
+      Raised tiers vary between freestanding and wall-following layouts; the
+      long automatic ramp has been removed. Large cave decorations are deferred
+      while the structure is reviewed. Planned rooms retain their existing
+      footprints. Visual and performance acceptance remain open.
+      Player views still use the original classic cavern, Dungeon and exterior
+      construction wall surfaces; tile parity requires visibility-safe handling.
+      Structure conversion, user visual review and distribution permissions
+      still need review.
+
+- [ ] **Conifer Forest Hearthfold preview (paused: HF-BIOMES)** - Add
+      distinct conifer scenery without changing the existing biome's density or
+      terrain. Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Working area: Hearthfold asset registration, forest flora profiles,
+      protected model manifests and related biome tests.
+      Progress: pine, spruce and appropriately scaled juniper scenery is in the
+      protected preview. Host/player rendering and save/reopen pass; user visual
+      review remains open.
+
+- [ ] **Outdoor Hearthfold rollout (paused: HF-BIOMES)** - Integrate the
+      selectable plains, forest, desert, frozen, highland, wetland and coast
+      variants without changing existing maps. Owner:
+      [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Working area: protected asset catalogs, biome scenery profiles, palettes
+      and their generation and rendering tests.
+
+- [ ] **Underground and exotic Hearthfold rollout (paused: HF-BIOMES)** -
+      Integrate fungal, crystal and exotic scenery and retain traversable cave
+      geometry. Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Working area: protected asset catalogs, cavern generation, flora profiles
+      and biome-specific material/rendering tests.
+
+- [ ] **Constructed biome Hearthfold rollout (paused: HF-BIOMES)** -
+      Integrate dungeon, settlement and castle presentation while preserving
+      their physical walls, openings, floors and connections. Owner:
+      [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+      Working area: construction asset registration, generated structure
+      appearances, planned-interior wall presentation, its visibility-safe
+      player projection, and construction rendering/tests.
+
+- [x] **Biome-by-biome Hearthfold coverage** - The
+      [coverage list](./docs/HEARTHFOLD-BIOME-COVERAGE.csv) identifies candidate
+      matches, partial coverage and missing distinctive assets for all 53
+      configured variants, including five temporarily hidden ones. This is a
+      source-catalog assessment, not visual acceptance or
+      proof that those assets are integrated.
+- [x] **Retire six biome variants from new generation** - Remove Salt Flats,
+      Pack Ice, Geyser Basin, Coral Reef, Petrified Forest and Bamboo Thicket
+      from generation choices while preserving existing maps and their appearance.
+- [ ] **Resolve biome asset gaps (paused: HF-BIOMES)** - The remaining nine
+      variants without signature Hearthfold assets need individual visual review.
+      Selectable variants have previews; Glacier and Obsidian Plain use recolored
+      Hearthfold rocks. The following items are not yet visually approved:
+      Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
+  - [ ] **Glacier / Ice Sheet** - Test icy recoloring and material treatment on
+        existing rock cliffs and terrain; distinct ice shapes may still be needed.
+  - [ ] **Frozen Lake** - Add and review a convincing frozen surface; recolored
+        terrain or rocks alone do not provide an ice sheet.
+  - [ ] **Blood Marsh** - Test recolored marsh plants and red water or ground;
+        review whether additional distinctive vegetation is needed.
+  - [ ] **Mangrove** - Obtain or model recognizable above-water prop roots and
+        canopy; recoloring existing palms or hanging roots alone may not suffice.
+  - [ ] **Eldritch Rift** - Add a convincing fissure or aperture and magical
+        effects; recolored ruins and crystals alone do not create a rift.
+  - [ ] **Volcanic** - Test recolored scorched rocks and terrain, plus visible
+        lava or heat effects where needed.
+  - [ ] **Obsidian Plain** - Test dark, glassy materials on existing flat rocks
+        and terrain; add shard geometry if the result lacks a glassy character.
+  - [ ] **Lava Fields** - Add visible lava surfaces or flows among recolored
+        rocks; recoloring rocks alone cannot provide flowing lava.
+  - [ ] **Astral Plateau** - Test existing crystals and rocks with an astral
+        palette; review whether atmospheric or floating effects are necessary.
+- [ ] **Restore temporarily hidden biome variants** - Re-enable Frozen Lake,
+      Mangrove, Eldritch Rift, Volcanic and Lava Fields after their distinctive
+      surfaces, effects or geometry are ready and visually reviewed. Preserve
+      their existing generation code and saved maps in the meantime; remove the
+      temporary asset-suitability fallbacks when restoring the selectors.
+- [ ] **Archive replaced biome assets** - After replacing and checking all
+      runtime references, archive old biome-generation assets locally outside
+      the delivered app. Preserve required license notices and keep restricted
+      source assets private. Whether to delete the archives later is undecided.
+- [ ] **Non-biome asset direction (undecided)** - Decide separately whether to
+      replace character models, animations, equipment, dice, UI and other assets
+      outside biome generation. Do not retire them as part of the biome rollout.
+- [ ] **Hearthfold cave follow-up** - Review doorway joins, wall material and
+      depth, and foreground/background corner cutaways against the source pack
+      across multiple seeds and camera angles. Verify adding or regenerating
+      connected tunnels and planned rooms preserves the new opening geometry
+      and visuals, and finish visibility-safe player wall replacement.
+- [ ] **Raised cave tier access** - DM wall and upper-floor targeting, climbing,
+      holds and save/reopen have regression coverage. Continue user testing of
+      clearance, costs and animations, and add authoritative player climbing,
+      mantling or another access method after choosing the traversal behavior.
+
+- [ ] **Deferred user testing of map generation and biomes** - The user will
+      perform a more in-depth visual and interactive review later, including
+      generated layouts, biome appearance and editing/traversal behavior.
+      Record and address their findings before claiming final acceptance.
+- [x] **Consolidated: generation planning and transactional commit** - Requirements
+      and progress now belong to **Grid sizing, safe biome replacement and
+      transactional generation** under [Terrain Editing](#terrain-editing).
+      This closes duplicate tracking, not the remaining generation acceptance.
+- [ ] **Make biome generation controls meaningful** - Audit the visible
+      roughness, moisture and other choices against the actual result for each
+      supported variant. Implement meaningful effects where applicable or make
+      unsupported choices unavailable with truthful descriptions. Test fixed
+      seeds across several sizes and variants, including actual generated
+      terrain or assets rather than only normalized option values. Do not
+      regenerate saved maps merely because a recipe changes.
+      Progress: surface character now changes landform frequency for calibrated
+      plains, forest and hills variants; uncalibrated variants hide that choice.
+      Moisture direction is corrected where supported and hidden elsewhere.
+      Existing saved settings are retained, and locked-seed heightfields no longer
+      depend on the previous biome's elevation scale. Density is hidden for
+      variants without generated flora. Tundra and Scree Slope respond to
+      all relief settings without changing their balanced defaults. Centered coastlines and
+      raised River / Lake, Floodplain and Mangrove banks restore supported flora
+      and meaningful density on sampled seeds and sizes. New Dead Forest, Ash
+      Wastes and Wasteland terrain retains dry ground; those variants and
+      Graveyard can populate supported zero-height cells. Blood Marsh retains shallow,
+      supported planting sites, including on the smallest wet maps. Swamp and
+      Wetlands now retain shallow scenery sites and a wet pocket across sampled
+      relief, moisture and density settings. Steppe and Tundra can populate level
+      ground, and Scree Slope can populate exposed rock below zero elevation,
+      making density meaningful on sampled smaller maps. Cities, ruined
+      settlements and Castle variants retry sites rejected by structures and
+      distinguish dense scenery on sampled compact and standard maps; approved
+      Village / Town generation and existing placements stay unchanged. River /
+      Lake now permits supported zero-height shoreline while keeping scenery out
+      of below-zero water, and dense compact Graveyards no longer round to the
+      sparse count. Flora-bearing variants show increased planned
+      density at 12 and 25 squares across three sampled seeds without structures;
+      this is not full visual or structure-enabled coverage. Further calibration
+      and visual acceptance remain open. With the protected scenery pack,
+      Crystal Fields, Hot Desert and Sand Dunes now generate suitable crystals
+      or cacti and expose density controls; Grassland and Scree Slope add
+      passable grass or pebbles. Across 20 supported variants, staged scenery
+      density increased from sparse to dense in 120 sampled
+      seed/size cases; these are not full visual or structure-enabled coverage.
+- [ ] **Remove Scree Slope pebbles** - Stop scattering pebbles when generating
+      Scree Slope; the user found them unnecessary and visually unsuitable.
+      Preserve existing saved placements unless the map is explicitly regenerated.
+- [ ] **Role- and context-aware biome asset planning** - Build on the audited
+      catalog and suitability matrix to select registered, reviewed assets by
+      their intended role, biome, support surface, footprint, clearance,
+      scale and physical behavior before applying weights. Preserve navigable
+      entrances and distinguish decorative from sight-blocking objects.
+      Keep source-only candidates unapproved until their license, in-game
+      fit and player presentation are checked. Correct missing weighted IDs
+      under the existing discarded-weights task, and retain deterministic
+      seeds, fallbacks and saved placement identities.
+      Progress: runtime suitability now rejects unregistered IDs and uses the
+      registered category even if a caller supplies a conflicting definition.
+      Existing registered legacy assets retain their prior eligibility; this does
+      not yet implement role-, support- or clearance-aware planning.
+      The grid is for player interaction, not a size constraint for natural
+      assets: scenery can be smaller than or span multiple squares when
+      visually appropriate. Other assets can follow the same rule; consider
+      whether changing the simpler grid-based building workflow is warranted
+      rather than assuming it is.
+- [x] **Superseded: expand Pure Poly generation** - The Hearthfold direction
+      replaces this asset-integration goal. The following is archived audit
+      history, not active integration work. Preserve inventory, license evidence,
+      source assets and existing-save compatibility.
+      Review the full [inventory](./docs/ASSET-INVENTORY.csv), including its
+      color/material variants and all candidate categories, rather than only
+      the previewed cave formations. Evaluate natural rocks, crystals, fungi,
+      plants and landforms for appropriate biomes; evaluate mine infrastructure,
+      forge equipment, treasure, tools, lighting and architectural pieces for
+      deliberate constructed or inhabited sites. Track which families are
+      selected, deferred or unsuitable; filename-based categories are candidates,
+      not proof of fit or unique geometry. Do not scatter torches or mining
+      equipment randomly in natural caves.
+      Calibrate appearance, scale, support, clearance, physical behavior,
+      performance and player presentation before enabling a model. Preserve
+      existing saves and the approved Village visuals. Package selected
+      restricted models through encrypted delivery, keeping originals and keys
+      private, and verify local/cloud behavior and release packaging.
+      Historical progress: 2,597 individual FBX variants are cataloged. One hundred and ninety-seven
+      selected formations, rocks, pebbles, crystal clusters, trees, grass, cacti, fungi, ore and
+      deliberate-site props are encrypted. The natural models default for new
+      supported biome choices only after key access is verified; built-in scenery
+      remains selectable and saved choices are preserved. Ore and built-site props are
+      manual-only. The other 2,400 remain source-only, not discarded or approved for runtime
+      placement. Further mining, forge, construction, equipment and other categories
+      remain to be reviewed and integrated; visual acceptance remains open.
+      Small Pure Poly grass and pebble clusters are passable ground cover in suitable biomes.
+      Brighter mushroom clusters generate in fungal groves and temperate forests,
+      not automatically in natural Cavern.
+      Six distinct leafless trees add variety to protected Dead Forest generation.
+      Both scenery choices use leafless legacy trees rather than the crimson-leafed
+      model previously labeled bare; existing placements are unchanged.
+      Three ore-stone shapes in seven colors are available as manual decorations;
+      mining interactions and depleted states remain unimplemented.
+      All six crystal-cluster shapes and seven colors are available; blue, green
+      and red variants generate in suitable crystal biomes, while the other colors
+      are manual-only.
+      The natural-scenery review adds six cactus shapes, two pebble clusters and
+      four dark mushroom groups. Similar variants and single grass blades remain
+      source-only pending suitability or ground-cover density review.
+      Three cave outcrops, three brown rocks and seven mossy rocks add
+      biome-appropriate variation; flat-topped plateaus remain source-only pending
+      walkable-surface behavior.
+      Twenty chest variants are manual decorative obstacles only; opening,
+      storage and loot interactions remain unimplemented.
+      Ten money bags and seven ingots are manual, passable decorations rather
+      than usable inventory; individual coin models await item or grouping support.
+      Remove Placeables now removes registered manual props as well as scenery,
+      including placements still loading, without deleting constructed walls.
+      New trees, cacti and rocks retain the existing grid-cell movement policy;
+      physical footprint and cluster collision remain a separate open task.
+- [ ] **Organic natural routes and scenery clearance** - High-density Caverns
+      can place stalagmites through boulders and leave unnaturally straight,
+      cleared walkways between entrances. Account for actual model footprints,
+      scale and placement when avoiding obvious interpenetration, while retaining
+      natural clusters and allowing appropriate contact between rocks. Larger
+      formations and tightly packed clusters can block movement; small formations
+      remain passable. Use their actual physical footprints and the creature's
+      occupied space rather than blocking every square an asset touches. Assets
+      can occupy fractions of a square or span several squares. Connect every
+      usable door and entrance with supported routes at least wide enough for a
+      Medium creature (5 feet), using organic gaps between clusters rather than
+      visible straight-cut or deliberately landscaped walkways.
+      Apply the same consideration to other natural biomes and areas needing
+      traversable access, without changing deliberately constructed roads.
+      Verify dense and sparse generation across seeds, sizes and entrances,
+      including visual clearance, real traversal, save/reopen and performance.
+      Existing saved or authored scenery must not change without explicit editing
+      or regeneration; obtain visual review before marking this complete.
+      Progress: new cavern terrain and underground scenery use bent, supported
+      entrance routes instead of broad straight strips. The new terrain recipe
+      is versioned; earlier recipes remain reproducible, and linked version-six
+      chambers remain compatible with regenerated maps.
+      Transformed model bounds protect a five-foot gap and reject formation/boulder
+      or formation/formation intersections; shifted formations require level
+      support. Clusters now leave
+      open pockets and use varied sub-square positions. The direct generation
+      path is also covered, and saved/authored scenery is unchanged.
+      Multi-square formations, size-aware physical blocking, other natural
+      biomes and visual review remain.
 
 - [x] **S1 - Restrained, architecture-aware windows** - Reduce automatic window
       density, especially on large buildings and dense city blocks. Use deliberate
@@ -341,8 +1256,14 @@ transfers.
       both views, with no shader failures, external/host requests or app storage.
       Previews also compile immutable floor/opening topology. Current-actor
       commit checks and occupied Undo after real paid movement are covered.
-      User visual signoff and combined authenticated host-command crossing
-      remain open; passing geometry tests are not artistic acceptance.
+      Authenticated player commands now cross generated joins and return on
+      25- and 50-square castles, preserving identity, health and exact movement
+      charges; retrying a command does not charge twice. User visual signoff
+      remains open; passing geometry tests are not artistic acceptance.
+      The 20-square fortress wing/bastion overlap is fixed for new layouts;
+      multiple seeds now retain supported approaches and connected keep wings.
+      New grand and ruined bastions also clear their overlapping curtain walls,
+      preserving access to their battlement stairs in both directions.
 - [ ] **S3 - Natural caves, not surface moon bases** - Generate irregular,
       excavated chambers and passages within rock/terrain instead of assembling
       exposed dome-and-tube shells. Vary chamber proportions, tunnel direction
@@ -356,18 +1277,600 @@ transfers.
       Full-map Underground interiors now use the existing elevation tools
       for Cavern, Fungal Grove, Crystal Fields/Spires and Eldritch Rift
       to sculpt tall rock ridges and low uneven floors. Procedural stalagmite/
-      stalactite generation and Build tools have been removed in favour of
-      the existing biome assets. Saved prototypes remain readable and removable.
+      stalactite generation and Build tools have been removed; reviewed
+      cave-formation models are now placed as removable scenery. Saved prototypes
+      remain readable and removable.
       No new cave-wall volume or
       floor-mask geometry is used. Automatic side chambers
       and an Add tunnel/chamber control connect separate visual
       areas retain paid movement, saved identities and authored-map protections.
-      The remaining S3 work is the appearance of outdoor cave entrances and
-      ceiling/hanging-formation presentation and artistic acceptance, not placing
+      Independent blank chamber maps now connect through logical passages.
+      Remaining S3 work includes outdoor entrance visuals, suitable cave
+      formations, ceiling presentation and artistic acceptance, not placing
       dome shells or short cutaway walls in Underground maps.
       Prerequisite progress: S4b uses real excavated approaches/halls within a
       painted mountain heightfield. The general Cavern and other natural-cave biome recipes
       no longer use the earlier surface-shell arrangement.
+- [ ] **Boundary-wall cutaway coverage and visual acceptance** - Complete the
+      remaining area-type coverage and user review; the Cavern/Dungeon core
+      implementation already passes focused checks. When surrounding terrain or
+      boundary walls, such as Cavern or Crystal Spires walls, obstruct a
+      participant's view of the scene, hide only the obstructing portions for
+      that viewer and restore them as the camera moves. Remove boundary-wall
+      portions between the camera and usable floor in the currently viewed area,
+      even without a selected creature. Never cut away the floor, interior walls
+      or buildings; the floor must remain visible and clickable for interaction.
+      Apply across area types, using the user's camera rather than the
+      character's line of sight. Keep each participant's view independent and
+      retain authoritative physical geometry, traversal, sight and player-data
+      privacy. Verify floor picking, multiple camera angles, entrances, DM and
+      player views, and unobstructed walls before visual acceptance.
+      Progress: elevation-based cavern boundaries and generated Dungeon perimeter
+      walls now cut away per viewer and follow camera rotation, with clickable
+      floors and preserved interior walls. Host/player rendering, rotation and
+      reopening are covered. Other area types and visual acceptance remain open.
+- [x] **Independently generated cavern chambers and entrances** - For every
+      natural Underground variant, let the DM choose a total chamber count
+      including the starting map. Create each additional chamber as its own
+      blank map until the DM generates or edits it independently. Build a
+      traversable, branching network through the existing Main entrances:
+      each link pairs available entrance/exit endpoints on its two maps.
+      The maps are logically connected, not required to touch or align in world
+      coordinates, and resizing one must not reposition the others.
+      Let the DM designate one or more entrances as leading outside; create
+      blank outside maps, allowing the DM to choose whether destinations are
+      shared or separate. Shared outside maps need distinct entrances for each
+      connection. Allow other entrances to remain unconnected for later use.
+      Preserve existing chambers, contents and links during per-map generation;
+      prompt for a resolution if there are too few available endpoints rather
+      than silently discarding a link. Cover real player traversal in both
+      directions, independent generation and sizing, existing saves, occupied
+      linked maps, save/reopen and privacy between separate maps.
+      Implemented: generation review creates blank linked chambers and shared
+      or separate outside maps; Maps & focus can link more blank areas later.
+      Entrance markers and accessible controls initiate paid, host-authorized
+      travel. Independent resizing preserves other maps and links. Tests cover
+      persistence, blocked landings, player privacy and cached cloud projections;
+      the physical cavern-area workflow remains available and explicitly labeled.
+- [x] **Underground local lighting** - Make every Underground biome, including
+      Dungeon, independent of the outdoor sun's direction and time of day.
+      Use local visual light from scene sources such as torches or glowing
+      crystals/fungi, with enough ambient light to remain usable. Update their
+      illumination when sources are added, moved or removed.
+      The audited Dungeon, Props and Tavern packs contain candidate torches,
+      lanterns and sconces; review their materials and licenses before use.
+      Keep this visual lighting separate from the later gameplay darkness and
+      darkvision rules. Avoid light leaking between separate maps; restore
+      outdoor lighting on return and verify DM/player views, map switching,
+      save/reopen and a bounded lighting/shadow rendering cost.
+      Implemented: all six Underground variants use a fixed ambient profile,
+      with the outdoor sun disabled. Generated Dungeons include CC0 torches,
+      which can also be added or removed as placeables. Fungi and crystal-like
+      scenery can illuminate nearby terrain. Up to eight nearby point lights
+      render without shadow maps; they are visual only and follow the current
+      map, source changes and the camera. The host/player transition and
+      save/reopen paths are covered. Cave formation assets and cave shape
+      remain separate work.
+- [ ] **Underground vegetation and asset suitability audit** - Remove ordinary
+      surface trees and tree-like placeables from true cavern/dungeon contexts.
+      Cavern and Fungal Grove already exclude ordinary trees; Eldritch Rift
+      retains the explicit magical-tree exception. Complete the replacement
+      with suitable cavern roots, mushrooms, crystals, rubble, bones, fungi,
+      stalagmites and other underground-appropriate assets. Suitability changes
+      alone must not remove authored trees; confirmed map regeneration follows
+      the clear-and-replace behavior above.
+      Progress: Fungal Grove now generates grounded, glowing purple clusters and
+      giant caps from two reviewed CC0 models. Player presentation and reopening
+      are covered; user visual review is deferred.
+- [ ] **Use the available cave-formation assets** - Review and integrate
+      suitable stalagmite clusters and stone columns. Normal Cavern previously
+      generated rocks and mushrooms, not these formations. Add appropriately
+      varied, grounded formations without blocking required passages or adding
+      duplicate overlay geometry. Verify licensing/notices, packaging, density,
+      support, navigation, player presentation and save/reopen, with multi-angle
+      visual inspection. Stalactites are not required.
+      Progress: both reviewed cave models now populate Cavern as grounded,
+      size-varied, clustered scenery, with reserved entrances clear and opaque
+      sight bounds. Density targets use eligible cave floors, and rejected
+      model-specific sites no longer consume the target.
+      Denser settings add more nearby formations; the terrain mesh,
+      grid and scenery now share the same restored elevation scale.
+      Public-runtime models now use CC0 derivatives, with their source terms
+      and fingerprints recorded; the previous restricted models remain local.
+      The formations now have embedded CC0 stone texture for surface detail
+      under ambient cave lighting. Host/player rendering and reopening are
+      covered. The Pure Poly selection adds eight stalagmites,
+      five columns and seven gray rocks without random cave torches. User visual
+      review is deferred.
+- [ ] **Make Crystal Spires look like spires** - Replace the predominantly
+      ordinary rock/pebble silhouettes with clearly tall, varied crystal spires
+      or pillars, using appropriately tinted cave formations or suitably
+      stretched existing rocks. The audited Tavern pack also contains two
+      source-only crystal-cluster models worth evaluating. Preserve suitable
+      spacing, passable routes and biome colors. Inspect multiple seeds and
+      angles and verify scale, support, performance, player presentation,
+      licensing and save/reopen.
+      Progress: size-varied, tinted cave clusters replace the generated
+      rock/pebble mix and emit bounded local light. Higher density increases
+      clustering; instance bounds are refreshed after regeneration so visible
+      spires are not culled. A depth prepass keeps overlapping formations in
+      their correct order as the camera moves, while retaining their translucent
+      colors. Grounding, clear entrances, player rendering and save/reopen are
+      covered; user visual review is deferred.
+- [ ] **Revisit crystal biome variants and palettes** - Crystal Fields and
+      Crystal Spires look very similar; decide whether both variants are needed
+      or should be combined. Consider a generation-time crystal color selector:
+      warm (orange, red and yellow), cool (blue and purple), bright (white),
+      and dead (black, gray and colorless). Preserve existing saved maps and recipes.
+- [x] **Dungeon variant and connected-layout foundation** - `Dungeon` belongs to
+      the Underground family and is distinct from natural Cavern, with deliberate
+      rooms, corridors, dressed masonry and a constructed palette. Planned
+      Dungeons use separate connected room maps rather than randomized rocky caves.
+      Generation creates variable connected rectangular rooms and corridors,
+      with open physical doorways, paving, torches and instanced masonry on
+      boards of at least 12 x 12 squares. Existing collision and sight geometry
+      remains authoritative. Existing maps retain their supported wall visuals;
+      planned door and floor connections use shared traversal/state mechanisms.
+      Overhead views now hide generated doorway lintels locally, exposing the
+      clickable openings while preserving jambs and physical collision/sight.
+      Tilted views restore the lintels; host and player rendering are covered.
+- [ ] **Dungeon furnishing and remaining interactions** - Add purpose-specific
+      cells, storage, furnishings, traps and loot, with supported gameplay
+      interactions and suitable visual dressing. Review remaining door/stair
+      integration gaps without recreating the implemented shared connectors.
+      Preserve connected-room identity, collision, sight, movement costs,
+      player privacy and existing saves. Native visual rollout and user
+      acceptance remain separate requirements.
+- [x] **Dungeon grid-edge coverage and room variation** - Extend the playable
+      layout and outer walls to the selected grid edges instead of leaving an
+      unused perimeter. Let the DM select the room count, and generate
+      meaningfully different room sizes, placements and connected layouts across
+      seeds instead of repeating an equal-sized central-corridor plan. Fit the
+      selected count with usable openings and routes; if it physically cannot
+      fit, notify the DM and request a grid-size or room-count adjustment.
+      Keep locked seeds reproducible, retain instanced visual replacement and
+      authoritative physical walls, and validate several grid sizes and seeds,
+      connectivity, save/reopen and multi-angle appearance.
+      Implemented: choose 1-16 rooms, with grid-specific fit guidance before
+      replacement. Seeded partitions vary room dimensions and straight, T or
+      cross corridors; their physical walls reach the grid edges and retain
+      connected routes and torch placements. Real geometry, host-authorized
+      player travel, saved choices, unchanged scenes after invalid choices, and
+      multiple sizes/seeds are covered. Isolated native views were inspected;
+      user visual review remains appropriate. **Next Dungeon layout** now cycles
+      genuinely different wall layouts while retaining grid size and room count,
+      even with seed lock on. The replacement warning can be skipped and restored
+      per browser; ordinary locked generation remains repeatable.
+- [ ] **Shared interior planner: remaining coverage and native building layouts** -
+      The core room/floor planner, connectors and safe edits are implemented.
+      Complete remaining integration and acceptance, including native automatic
+      building layouts when ready; do not recreate the existing planner.
+      For caves/caverns, mines, castles,
+      Dungeons and other multi-room or multi-level interiors, offer the usual size
+      and density choices plus Generate or Build manually, a floor count and
+      room/chamber counts per floor. Hide room counts in manual mode and open
+      the DM top-down planner before generating maps. Draw, move and resize room
+      areas on a five-foot grid; select floors and show the previous floor in a
+      lighter, distinct color for alignment. Connect opposite-facing walls by
+      right-clicking one wall and then its counterpart. Gaps are diagram spacing;
+      the links are logical, and hallways or tunnels can be drawn as separate
+      areas. Allow multiple links where wall space permits. Designate
+      biome- and structure-appropriate between-floor links such as stairs,
+      spiral stairs, ladders, rope shafts, ramps or trap doors; stairs may also
+      occur in caverns and mines. Require the entire room/floor network to be
+      connected before generating the planned maps; a single room is allowed
+      when connected outside. Allow safe editing after generation. Preserve
+      existing scenes and leave canceled or invalid plans unapplied. Mines do
+      not yet exist and are deferred; connector availability needs clarification.
+      Progress: generation review integrates automatic and manual planning for
+      Underground, Castle and Settlement variants. The planner supports floor
+      ghosts, explicit hallways/tunnels, positioned wall links and vertical
+      connections; deterministic multi-floor plans generate separate rooms,
+      including five-foot constructed and natural-cavern rooms. The DM overview
+      reopens saved layouts for safe edits; unchanged generated scenery can be
+      rebuilt while edited content and occupied rooms are protected. Natural
+      chambers use biome scenery and available protected models, while constructed
+      rooms use density-controlled torches. Transactions, save/reopen, player
+      travel and the core browser workflows have focused coverage.
+      The preview can replace an unlinked map or a whole planned interior after
+      explicit confirmation, or add a separate named location. It preserves
+      unrelated maps and character sheets, refuses untracked external links,
+      shared areas and active area effects, and rejects stale confirmations.
+      Building and castle exteriors are deferred while the interior workflow is
+      tested.
+      Floor links use paid access points with up/down controls. New ladders and ropes
+      have lower-floor fixtures, upper-floor openings, safe shaft landings and
+      clipped two-way sight; new trap doors have guarded physical hatches and
+      openings. New straight and spiral stairs and ramps have walkable surfaces,
+      upper openings and landing markers; their fit is checked on both floors.
+      Existing fixtures stay unchanged.
+      Controlled flight descent supports partial checkpoints, safe landings and
+      rollback. Cloud player views follow authorized floor changes and recover
+      after reconnecting when an observer has moved. Changing an existing floor's
+      elevation or name, or destructively editing occupied or authored rooms,
+      is not supported.
+      New floor connections use aligned single-point placement and directional
+      stairs and ramps; saved offset stairways remain valid.
+- [ ] **Hide rendering outside irregular room footprints (awaiting user review)** - In joined,
+      nonrectangular and circular rooms, render the actual room shape rather
+      than showing the surrounding unused grid or terrain. A ring of joined
+      boxes must retain its empty center. Keep authorized views through open
+      connections; preserve player visibility and safe movement.
+      Progress: DM and player terrain, grid and overview now follow the saved
+      footprint, including partial circular cells and holes. Focused geometry,
+      visibility and browser checks pass; awaiting user review.
+- [ ] **Fix one-sided interior door access (awaiting user review)** - Reproduce the reported doorway
+      from Room 1 to Room 2 that does nothing when clicked, although it works
+      from the opposite side. Ensure both directions work while retaining DM
+      and player access rules.
+      Progress: wall openings have an invisible doorway-sized click target,
+      including inset walls; real browser clicks work in both directions and
+      nearby obstructions still block picking. Awaiting user review.
+- [x] **Investigate flat cavern generation** - Compare the current planned
+      cavern floors and walls with the earlier cavern generator and determine
+      whether the natural variation changed. Report the comparison before
+      deciding on changes; preserve navigation, connectors and existing saves.
+      Confirmed: shaped planned caverns explicitly flatten the floor and use
+      uniform-height shaped walls. In the user's current 24-by-19 room, all
+      456 floor cells have the same height; the earlier generator for the same
+      seed and dimensions produces three floor heights and varied rock ridges.
+      The original comparison and cause report are complete. Subsequent
+      appearance and performance changes remain separate work below.
+- [ ] **Cavern appearance and generation performance follow-up** - Resolve the
+      remaining appearance feedback and measured generation/switching overhead.
+      Preserve navigation, connectors, floor support and saved room identities;
+      distinguish confirmed CPU costs from unverified GPU/camera lag.
+      The user chose uneven physical floors and natural rock walls, with usable
+      routes and landings, and wants existing generated rooms updated as well.
+      Progress: new shaped caverns use seeded physical floor variation and
+      rock-textured walls, reserving walkable routes and connector landings.
+      A guarded overview action upgrades unchanged, unoccupied older rooms;
+      recent generated scenery is preserved when it can be supported safely,
+      and legacy terrain remains reproducible.
+      The current test campaign was backed up and its eligible rooms upgraded
+      without changing the layout or other room. User feedback: the new walls
+      protrude inward as isolated blocks and the grid appears to float above
+      the floor; this does not match the earlier cavern appearance. The
+      correction removes the extra rock cells and keeps grid heights aligned
+      with physical floor support. The current rooms were backed up and
+      corrected without moving their generated scenery; awaiting user review.
+      Follow-up: the user prefers Area 2's continuous, thick rock boundaries
+      and wants similar walls on shaped rooms outside the drawn footprint, so
+      the planned walkable floor remains clear. Preserve openings, connected
+      views, floor support, existing room layouts and player visibility.
+      Progress: shaped caverns now generate physical exterior rock with varied
+      tops, doorway cutaways and privacy-safe player views. An isolated copy of
+      the current layout retained its rooms, passages, floors and scenery.
+      The current test campaign was backed up and its eligible rooms updated
+      with all scenery and connections preserved; awaiting user review.
+      User review: the shaped walls still look flat and manufactured, and the
+      circular room appears to have two stacked wall tiers. Restore a natural
+      cavern appearance comparable to the earlier biome while keeping the
+      planned floor clear, walls physical and connections usable.
+      Progress: the two wall shells now meet as one continuous boundary, with
+      physical rock facets, smoother uneven crowns and a mottled biome-colored
+      surface. The current campaign was backed up and updated after an isolated
+      verification preserved its layout, floor heights, connections and
+      scenery; awaiting user review.
+      User reports possible lag and inconsistent cavern generation after the
+      wall changes. Measure the earlier and current room geometry and isolate
+      the slow operation before deciding how to restore consistent performance.
+      An isolated comparison of the same circular room measured switches at
+      roughly 0.6-1.1 seconds with the current walls versus 0.16-0.22 seconds
+      before them. The current wall mesh and saved collision geometry are much
+      larger; profiling identified scene copying and curved-mesh rebuilding as
+      major costs. Camera cutaway CPU time was similar in this test; GPU and
+      interactive camera lag have not been independently confirmed.
+- [ ] **Restore pre-planner biome generation (awaiting user review)** - Reuse the original biome
+      generators for all affected planned interiors instead of replacing their
+      output with the newer wall/terrain generators. Keep the planner, usable
+      connections and drawn room outlines; circular outlines may be approximated
+      on the five-foot grid. Current test campaigns are disposable and must not
+      be backed up or migrated for this work. Temporary baseline: `d9835da`.
+      Progress: restored the original cavern heightfield and matching wall
+      shading, retained five-foot room masks and connected routes, reused the
+      Dungeon wall kit and settlement/castle interior palettes, and verified a
+      fresh disposable multi-room test. Awaiting user review.
+- [ ] **Rounder planned caverns and exterior walls** - Match a pixel-grid
+      circle more closely, keep the drawn footprint largely playable, and place
+      one or two rows of natural rock outside it as needed. Preserve useful
+      connections, deliberate terrain variation, and responsive rendering.
+      Progress: circle masks match the reference grid; exterior physical walls
+      now apply to planned rooms in every supported interior biome. Awaiting
+      user review.
+- [ ] **Restore the test portal** - Include a usable portal in the disposable
+      test layout and verify portal rendering and traversal after generation.
+      Progress: bidirectional portal rendering and traversal pass browser
+      checks, and the fresh test layout includes a visible portal.
+- [ ] **Clarify Location and Map navigation (awaiting user review)** - Review the confusing Location
+      and Map controls in the Map & Focus menu. The user expects the connected
+      rooms of one interior to belong to one map, with a separate site such as
+      an added castle represented as a new location. Group rooms and floors in
+      one site/map while retaining existing room-to-room transitions and
+      separate physical spaces internally.
+      Progress: the DM controls and overview group planned rooms and floors into
+      one location, while separate sites remain separate through portals.
+      Area switching and save/reopen pass focused tests; awaiting user review.
+- [x] **DM use of interior access points without a creature** - Let the DM use
+      doors, stairs, ladders and other access points without selecting a
+      creature. This moves only the DM's view, not creatures or other viewers.
+      The DM can view through a closed or locked door without changing its
+      state. Players still require a character and authorized travel; preserve
+      normal creature travel when a creature is selected.
+      Implemented: the access popup offers DM-only view navigation for physical
+      and logical connections; closed doors stay closed. Unit and browser tests
+      verify player restrictions and unchanged creature positions.
+- [x] **Replace an existing planned interior with a new biome** - Reproduce the
+      reported attempt to generate a multi-room, multi-floor cavern over a
+      multi-room, multi-floor Dungeon that left the Dungeon unchanged. The
+      earlier preview rejected linked interiors; identify the actual failure,
+      report it clearly and offer **Replace** or **Add** when generating over an
+      existing area. For replacement, replace the entire existing interior after
+      an explicit warning. A confirmed replacement may remove its room contents,
+      placed creatures and edits; preserve unrelated maps and character sheets,
+      handle affected external links safely, and make failure/cancellation atomic.
+      Implemented: a confirmed replacement removes the whole planned interior
+      and retains outside maps, unrelated maps and sheets; unsupported external
+      links, shared rooms and remaining area effects are refused explicitly.
+      A two-floor Dungeon-to-Cavern browser test covers cancel, replacement,
+      save/reopen and independent addition; a connected player whose room is
+      removed loses the old viewpoint. Classic generation also offers a named
+      addition or explicit whole-interior replacement, with cancel and reopen tests.
+- [x] **Add multiple generated maps to one campaign** - When the DM generates
+      another area over an existing one, offer to add it rather than replace
+      existing content. Support adding a separate full map/location in the
+      same campaign and make maps easy for the DM to name, access and switch
+      between. Preserve existing maps, creatures, links and character sheets;
+      respect campaign limits and atomic save/cancel. Independent locations and
+      map browsing already exist.
+      Implemented: planned and classic generation can add a named separate
+      location, preserving existing content and switching the DM to the new map.
+      Replacing a planned interior requires explicit whole-interior confirmation;
+      cancel, save/reopen, stale confirmations and failed saves are covered.
+- [ ] **Mixed-biome connected interiors (awaiting visual review)** - Allow an addition to an existing
+      interior to use a different biome or variant for a chamber or floor,
+      such as distinct cavern types in different chambers or a Dungeon level
+      below several cave levels. Each area remains a separately rendered map
+      or grid; this is not multiple biomes overlaid on one visual grid. Support
+      an editor selector for area/floor biomes that defaults to the originally
+      chosen biome, appropriate connections and safe generation/editing without
+      altering unaffected areas.
+      Progress: floor defaults and room overrides are supported in the planner
+      and saved-layout editor. New rooms inherit their floor biome, existing
+      rooms retain overrides. Hearthfold walls and torches now cover new planned
+      constructed rooms and Dungeon floors; other constructed floors remain built-in. Pure Poly
+      scenery remains limited to supported caverns. Browser tests cover
+      mixed generation, adding a chamber, editing, reopening and authorized player
+      sight across different room biomes; broader visual acceptance remains open.
+- [ ] **DM group or party transfers (later)** - Add explicit controls to move
+      selected creatures or a party between areas or independent campaign
+      locations. Keep this separate from DM-only view navigation. Preserve
+      creature identities, character state and player-following views; validate
+      arrivals and combat behavior and commit transfers atomically.
+- [x] **Restrict access-point markers and add a DM legend** - Remove the large
+      access-point circles from normal map views and from all player views.
+      Show indicators only to the DM in top-down view, with a small,
+      minimizable legend visible only in that mode. Keep doors, stairs,
+      ladders and other connections usable without exposing hidden player data;
+      decouple interaction hit targets from the visible circles.
+      Implemented: indicators appear only in the DM's top-down view, with a
+      minimizable legend; actual doors and hatches remain visible. Player ramp
+      traversal, door navigation, terrain picking and view changes have focused
+      unit and browser coverage.
+- [ ] **Make planned stairs visually continuous (awaiting visual review)** - Stairs viewed from an upper
+      floor should read as a descending staircase, not just a hole; lower-floor
+      stairs should look supported rather than like floating steps. Preserve
+      real openings, walkable geometry, sight, safe landings and saved layouts.
+      Check straight and spiral stairs from both floors and multiple angles.
+      Progress: new directional flights physically align beneath their upper
+      openings, use their actual lower landings, and add supported straight or
+      central-column spiral treads. The DM sees clipped lower-floor geometry
+      through the opening, with the grid cut around holes. The existing opening
+      now contains a depth-compressed, render-only 3D stair relief with visible
+      tread edges for the DM and players; physical movement and sight stay
+      unchanged, and the player data does not expose the lower map. Visual
+      acceptance remains open.
+- [x] **Correct the previous-floor planner ghost** - The second floor correctly
+      shows the first, but the third reportedly also shows the first. Show the
+      appropriate immediately previous floor, e.g. floor 2 behind floor 3, in
+      its lighter distinct color. Verify selecting, adding and removing floors
+      and changing between nonadjacent floors.
+      Implemented: the ghost is derived from the next lower floor rather than
+      the last floor visited; unit and browser tests cover skipped floor choices.
+- [x] **Per-floor dimensions in interior generation and planning** - In manual
+      mode remove, rather than disable, each floor's room/chamber-count field.
+      Label width and height as **Floor size**, with a choice between one size
+      for all floors and individual sizes. Let the DM adjust each floor's size
+      in the planner as well. Keep five-foot grid alignment, validate each
+      floor separately, and do not silently clip or delete existing rooms.
+      Implemented: manual mode removes room-count inputs and preserves prior
+      automatic counts. Shared or individual floor sizes flow through review,
+      generation, planner editing and save/reopen; shrinking cannot clip rooms.
+      A larger lower-floor ghost remains visible beyond the active floor.
+- [x] **Fit the interior planner to the window** - Keep the planning workspace
+      and controls usable without scrolling the whole page up and down while
+      designing; support a readable fit and navigation for larger grids. Move
+      floor selection into a selectable sidebar list where Connections is now,
+      with Add floor and Remove floor beneath it, while retaining discoverable
+      connection selection and management.
+      Implemented: the floor list and connection controls are in the sidebar;
+      the grid fits with zoom, fit and Shift-/middle-drag pan. Responsive browser
+      checks include windows as small as 720 x 600.
+- [x] **Single-point vertical connector placement** - Select one point on an
+      upper floor and automatically connect to the nearest lower floor with an
+      eligible room at that position; show an error when none exists and warn
+      when intermediate floors are skipped. Prompt for the downward direction
+      of stairs, ramps and other directional connectors, and keep physical
+      fit/clearance validation. Apply alignment to all new physical connectors,
+      replacing the previous offset-stair option; preserve existing saved
+      connections.
+      Implemented: the planner selects the nearest room below, reports missing
+      landings and skipped floors, and applies the chosen descent direction to
+      physical stairs and ramps. Automatic planning no longer creates offset
+      flights when aligned placement fails. Existing offset layouts remain
+      editable; directional generation and save/reopen have browser coverage.
+- [x] **Nonrectangular and joined interior areas** - Support L-shaped,
+      circular and other room/hallway shapes, including composing boxes.
+      Areas sharing an edge on a floor join into one room with the shared wall
+      removed; corner-only contact stays separate. A visual gap also keeps
+      areas separate and may require a connection. Circular walls should be
+      smooth, with size and position snapped to five feet. Preserve logical
+      connectivity, safe editing, physical movement/sight and saves.
+      Implemented: touching or overlapping boxes form one physical room;
+      circles, mixed pieces, exposed notch/curved wall links, per-piece edits,
+      safe regeneration, scenery clearance and cutaways are covered by focused
+      unit and browser tests. Inadequate curved overlaps are refused.
+- [x] **Edit and remove interior connections** - Make it clear how to select,
+      edit and remove wall, floor and portal connections in the planner and
+      saved layouts. Validate the resulting network and preserve occupants, authored
+      content and atomic save/cancel behavior.
+      Implemented: wall, outside, floor and portal connections can be selected,
+      edited, moved or removed while retaining identities and save guards.
+- [ ] **Connected underground areas and line of sight** - Generate Dungeons as
+      separate room areas connected by logical doorways rather than one walled
+      map. Reuse existing building-area, door, sight and travel
+      mechanisms where applicable, and adapt cavern links for unaligned areas.
+      In both Dungeons and caves/caverns, players see what their active character
+      has line of sight to, including visible parts of adjoining areas through
+      open doors, tunnels or passages; blocked or out-of-sight content stays hidden.
+      Enforce visibility in host-authorized player data, not just by hiding
+      meshes, including when a party is split across areas. Preserve character
+      identity, movement and combat state through authorized transitions. Account
+      for existing Dungeon room counts, layout cycling and campaign map limits;
+      do not silently remodel existing saved Dungeons.
+      Progress: player passage travel now preserves canonical focus and camera
+      history when the DM follows that character, while an unfocused DM stays
+      on their own map. Versioned logical passages support multiple positioned
+      wall openings and logical doors with authorized interaction and travel.
+      Open planned doorways, passages and new physical ladder/rope openings now
+      publish host-clipped terrain, scenery and authorized
+      creatures across multiple rooms and floors, including views from outside entrances, without
+      exposing destination map data, obstructed creatures or invisible creatures.
+      Closed doors and blinded observers publish no view beyond them. Local,
+      cloud-projection and browser tests cover the privacy boundary, cycles,
+      mixed door/shaft paths, 128 connected floors and long or parallel sightlines.
+      Creatures use native models, including flying and climbing poses, and can
+      be selected for host-validated targeted actions. Scenery uses
+      authorized local assets and host-checked, clipped model surfaces, including
+      partially visible encrypted models and transparent textures. Protected
+      models are processed only in host memory; player snapshots contain masks,
+      not raw model geometry. Older rooms need reopening and saving to capture
+      visibility metadata. Players
+      can zoom out to frame authorized areas while retaining character-follow.
+      Area effects can reach connected rooms through open, straight passages
+      without exposing unseen recipients. Effects can originate on visible
+      connected-room floors, and lasting effects can move between visible floors
+      with host-verified terrain, range, location and Undo. Corner spreading,
+      movement paths, triggered effects and visual acceptance remain open.
+- [x] **Multiple depths for underground networks** - Allow Dungeons and
+      caves/caverns to contain connected rooms or chambers at multiple depths.
+      Define how the DM creates levels and connects them, how players travel
+      between depths, and how the DM-only overview displays those links.
+      Choose connectors appropriate to the biome and structure: natural caves
+      may use ramps or sloping tunnels, and stairs or spiral stairs may also
+      occur in caverns and mines. Support travel in both directions. Preserve
+      line-of-sight visibility, supported
+      arrivals, split-party state, movement and combat continuity, and existing
+      maps; verify generation, traversal and save/reopen.
+      Progress: planned floors use host-authorized, bidirectional logical links
+      for stairs, spiral stairs, ladders, ropes, ramps and lockable trap doors;
+      travel preserves movement costs and landing safety. New ladder and rope
+      links add physical lower-floor fixtures and upper-floor openings without
+      blocking narrow routes, with clipped sight and guarded cross-floor falls.
+      New trap doors have physical, state-dependent hatches and openings; new
+      stairs and ramps have walkable physical geometry and upper openings.
+      Verified: the 2026-11-29 audit passed all 246 interior-assembly cases,
+      including six connector types, multiple floors, support, travel and
+      save/reopen. Broader visual rollout and user acceptance stay separate.
+- [ ] **Surface cave entrances must be terrain openings** - Replace the
+      occasional surface “moon base” cave landmark seen in Plains/Hills/Mountain
+      contexts with a readable hillside or ground entrance: sculpt a dark mouth,
+      stone rim, approach and descending interior connection. The exposed
+      entrance should not show domes or tube shells on the surface. Keep the
+      actual interior as a separate connected underground area with a natural
+      rocky ceiling/route.
+- [x] **Biome asset integration matrix** - Before importing batches of new 3D
+      assets, define a versioned suitability matrix per biome/variant covering
+      category, density, placement spacing, elevation/roof/cave constraints,
+      allowed surfaces, support footprint, scale, spectral/non-spectral
+      variants, player-view privacy and save/restore identifiers. Include an
+      ingest checklist so each asset pack can be mapped to the biomes where it
+      belongs instead of becoming a global mixed-population menu. The current
+      legacy catalog is fully enumerated, every biome has an explicit policy,
+      unreviewed provenance is reported, ordinary-cave tree violations are
+      diagnosable and Eldritch Rift remains the magical-tree exception. This
+      runtime foundation covers placeable definitions, not every downloaded
+      source model; the reassessment below records those candidates separately.
+      See [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md).
+- [x] **Source-pack usage catalog** - Catalog the downloaded packs by the
+      biomes/variants, scene role and intended generation consumer where they
+      will be used. Current entries assign the cave pack to terrain entrances,
+      modular dungeon kit to Dungeon/Castle interiors, village and castle kits
+      to settlement generation, prop packs to dressing/cover and the Jampot pack
+      to loot containers. Whole source packs remain `source-only`; selected
+      reviewed representatives are available as biome-restricted placeables
+      with packaged dependencies and browser-load coverage. The cave formation
+      models now also serve Cavern and Crystal Spires. Six additional Village
+      models are registered; four are used for generated town walls, roofs,
+      gables and balcony rails, and two window models are registered but not
+      used by that renderer. No whole source
+      pack is enabled for generation.
+- [x] **Reassess all asset packs and the biome matrix** - Inventory every
+      unique asset in the downloaded and existing runtime packs, including
+      structures, cave formations, props and equipment; account for other pack
+      types separately where biome suitability is not applicable. Reconcile
+      pack manifests, actual models and runtime registrations without counting
+      alternate formats as separate assets. Check classifications, intended
+      uses, biome/variant suitability, scale, support, materials, licensing and
+      notices. Record whether each asset is source-only, manually available or
+      used in generation, and correct missing or misleading matrix entries.
+      Report how many assets were missed or miscategorized and identify the
+      affected packs. Validate the revised catalog and representative visuals;
+      do not enable entire packs for generation without individual review.
+      The audit found 685 distinct terrain source assets in 1,559 files, of
+      which 675 were source-only at audit time, plus 118 unregistered Asset
+      Quest forest models. Corrected six missing runtime attributions, five
+      source-format descriptions and inconsistent representative-ID versus definition
+      suitability. Measured source geometry and inspected representative
+      visuals; other per-asset biome candidates remain unapproved. See
+      [ASSET-INGESTION.md](./docs/ASSET-INGESTION.md) and
+      [ASSET-INVENTORY.csv](./docs/ASSET-INVENTORY.csv).
+- [x] **Resolve silently discarded biome asset weights** - Fungal Grove uses
+      reviewed `mushroom-glow` and `mushroom-giant-cap` models. Magical-biome
+      `family-spectral` weights are distributed across concrete variants without
+      changing their total. Generation logs the biome, ID, weight and reason for
+      future invalid selections; catalog, selection, suitability, packaging and
+      host/player reopening are tested. Existing saves are not regenerated.
+- [x] **Superseded: legacy modular castle/village cladding** - Archived scope.
+      Outstanding design/variation goals now belong to **Hearthfold-native
+      architectural variation** under the native rebuild. Preserve the approved
+      legacy baseline and existing maps; the following records the earlier plan.
+      Revisit the
+      settlement generation plan after the new structure/prop packs are
+      evaluated. Replace placeholder box/kit silhouettes where modular assets
+      provide real walls, roofs, doors, towers, houses, market stalls, props,
+      roads, fences and furnishing detail. Preserve connected-floor topology,
+      doors/windows, supported stairs, player roofs and save identities while
+      changing the generated visual assembly. Cover village/town, city, active
+      and ruined castle variants, then cliffside/mountain sites. Use asset
+      suitability and fallback rules from the biome integration matrix rather
+      than coupling generation to any single pack. Village / Town uses fitted
+      instanced walls and trim, tiled gables, and three-sided balcony rails
+      without changing the physical shell. The whole-town joint pass addressed
+      protruding gable timbers, offset wall planes, mismatched window/door holes
+      and duplicate solid balcony rails. The user accepted that village visual
+      pass on 2026-11-21 after multi-angle inspection. Hipped roofs and unavailable
+      model kits retain their procedural visuals. The audit identified unused
+      stone/wood-grid walls, dormers, shutters, overhangs, roof sizes, chimneys
+      and balcony variants in the same Village pack, plus 116 separately named
+      modules in the Castle Wall Kit. The earlier plan proposed reassessing them while
+      preserving the approved baseline and physical topology; measure their
+      triangle and material costs. Remaining settlement design variation and
+      castle rollout are consolidated under the current native-building tasks.
+- [x] **Consolidated: architectural variation from approved structure packs** -
+      Unmet variation requirements now belong to **Hearthfold-native architectural
+      variation**. This is a tracking consolidation, not completed Village/City/
+      Castle generation or approval to remove legacy runtime support.
 
 ### Site-specific castles
 
@@ -433,12 +1936,20 @@ do not equate passing physical tests with satisfying the artistic requirement.
       Acceptance: locations persist within one campaign, but cannot accidentally
       share sight, attacks, occupancy, support, flight or falling. Normal
       building floors/windows/balconies keep their existing physical alignment.
-- [ ] **S5b - DM location management and creature transfers** - After S5a, add a
-      usable workflow to create, name, open and revisit locations, then send
-      selected creatures or the party to a chosen destination/arrival area.
+      Audit follow-up: the former overlapping-floor shaft-support cases in
+      [InteriorDungeonAssembly.test.js](./tests/unit/campaigns/InteriorDungeonAssembly.test.js)
+      now pass; the 2026-11-29 audit passed that full 246-case suite. The previously
+      reported descending-shaft `flight.drop` availability case in
+      [ParticipantProjection.test.js](./tests/cloud/ParticipantProjection.test.js)
+      was not revalidated by this audit and remains a location/access validation
+      follow-up, not an assumed fix.
+- [ ] **S5b - DM location management and individual creature transfers** - After
+      S5a, add a usable workflow to create, name, open and revisit locations,
+      then send a selected creature to a chosen destination/arrival area.
       Support a split party in different independent locations. Keep separate
-      controls for browsing a location as DM and moving selected characters or
-      the whole party: DM browsing never moves characters or other viewers.
+      controls for browsing a location as DM and moving a selected character:
+      DM browsing never moves characters or other viewers. Group and party
+      transfers are tracked separately above.
       Move the actual character/sprite, then move the controlling player's view
       with that character; do not merely switch access while leaving the actor
       in another location. A player with assigned characters in different
@@ -451,7 +1962,7 @@ do not equate passing physical tests with satisfying the artistic requirement.
       resetting turns or movement.
       Implemented: create/save separate empty locations and browse their internal
       areas through Maps & focus, without moving or recreating actors. Explicit
-      selected-character/party transfer controls and combat-travel policy remain.
+      selected-character transfer controls and combat-travel policy remain.
 - [x] **S5c - Character-driven location and area access** - Replace the initial
       per-grid publishing policy with access derived from the player's selected
       assigned character's location. Connected rooms, floors, cellars and other
@@ -465,14 +1976,47 @@ do not equate passing physical tests with satisfying the artistic requirement.
       selecting another assigned character follows that character's location.
       Implemented: server-authorized areas derive from the active assigned
       creature's location, without per-area publishing. Authoritative map changes
-      move that player's view; other location data stays isolated. Player movement
-      commands and area locks are separate pending tasks.
+      move that player's view; other location data stays isolated. Core player
+      commands are implemented; remaining gameplay acceptance and the separate
+      area-access lock policy are tracked below.
+- [ ] **DM-only location-wide top-down overview** - Show all areas of a chosen
+      location in a flat, connected, map-like view, not just a list or the current
+      tactical grid. Adapt the layout to the location: same-level Dungeon rooms
+      and cave/cavern chambers should read as a connected floor plan with their
+      doors and passages visible. Multi-level buildings and underground areas
+      show distinct levels and recognizable, appropriately labeled symbols
+      linking stairs, ladders, ramps or sloping tunnels to their destination
+      levels. Use biome- and structure-appropriate connections, including
+      natural ramps or sloping tunnels and stairs where appropriate.
+      Include differently sized, rotated or independently generated areas. Treat
+      logically linked cavern chambers as one network for this overview even
+      when they are stored as separate technical locations; do not include
+      unrelated sites. Arrange unaligned areas and levels clearly without
+      changing their gameplay coordinates, physical alignment or creature
+      positions. Let the DM navigate the overview without moving characters or
+      other viewers. Persist any overview layout as needed, keep it and hidden
+      areas out of player-authorized data, and verify building, Dungeon and
+      cavern examples across levels and save/reopen.
+      Progress: Maps & focus now opens a DM-only, refreshable overview with
+      connected cavern chambers, Dungeon floor plans, creature markers, distinct
+      building levels and labeled stairs/ladder links. Floors are arranged to fit
+      the available viewport, with cursor-centered wheel zoom, drag panning and
+      Fit recentering; focused unit and browser tests cover these interactions.
+      Layout does not change gameplay coordinates or player data. Natural
+      multi-depth connections and user visual acceptance remain open.
+- [x] **Portraits in the location overview** - Show the same character portrait
+      used by the top-down sprite when one is provided, while retaining the
+      existing marker for sprites without an image. Verify portrait updates and
+      overview navigation across rooms and floors. Portraits stay upright on
+      rotated maps; failed image loads are reported and fall back to a dot.
 - [ ] **S5d - DM-controlled area access locks** - Let the DM lock/unlock access
       to internal areas independently of physical door/window state. Players
       cannot bypass an access restriction by changing camera, browsed area or
       client requests. The DM can remove the restriction whenever appropriate.
       Keep access restrictions separate from physical locks, sight occlusion and
       deferred fog-of-war/exploration rules.
+      Clarify behavior for characters already inside a locked area and for
+      physically visible areas before implementing this policy.
 - [ ] **S5e - Physical opening locks and open/closed state** - Add independent
       locked/unlocked and open/closed states for doors, gates, hatches and
       applicable windows. Players can operate unlocked openings within reach of
@@ -494,6 +2038,11 @@ do not equate passing physical tests with satisfying the artistic requirement.
       strict room boundaries and single floor-surface ownership remove doorway
       texture/cap artifacts. Gates, hatches, glass/shutters and unlock/pick/force
       adjudication remain pending.
+- [ ] **Reusable hidden doors and passages** - Explore hidden entrances usable
+      across areas, including a chapel trap door concealed by a sliding altar.
+      Consider Perception checks for discovery and Sleight of Hand or other
+      interactions for operating mechanisms; leave the rules and DM controls
+      open for design. Preserve host-authoritative visibility and persistence.
 - [ ] **S6 - Designed castle and dungeon interiors** - After S5, create interiors
       that feel like complete encounter maps: entrance/guard rooms, throne or
       great halls, barracks, kitchens, storage, stairs, corridors, secret routes
@@ -518,9 +2067,18 @@ do not equate passing physical tests with satisfying the artistic requirement.
       scenes at their intended sizes. Validate real input/pathfinding latency,
       not only GPU frame rate; retain spatial-query acceleration, batched/cached
       rendering and action-boundary saves. Keep readable generation errors and
-      preserve user-authored maps and occupied structures. Verify each milestone
-      with deterministic tests, visual inspection and save/reopen before marking
-      it complete.
+      protect linked maps while warning before clearing the active map unless the
+      DM has explicitly disabled that warning in this browser. Verify each milestone
+      with deterministic tests, visual inspection and save/reopen before marking it
+      complete.
+      Benchmark representative and large, densely populated maps on DM and
+      player clients, including actual lighting and shadows. Record frame times,
+      draw calls, triangle counts and load costs on the intended hardware before
+      setting budgets. Reuse models and suitable supplied LODs where they
+      preserve appearance; investigate expensive frequently repeated pieces
+      first, and seek or simplify replacements only when measurements justify
+      them. Do not degrade the approved Village baseline or silently substitute
+      incompatible doors, openings or materials.
       Castle correction: include the user's actual 50 x 50 canvas, not only
       larger recommended defaults. Compare cliff and mountain views together;
       assert editable heightfield relief and full fortification at smaller
@@ -531,13 +2089,62 @@ do not equate passing physical tests with satisfying the artistic requirement.
       Native local 30-foot range queries measured 13.8-28 ms on their first
       run and 4.4-18.5 ms warmed; this is not a claim about full campaign input
       latency. Existing campaigns were not regenerated and no host restarted.
+      A dense 100 x 100 Dead Forest plan produced 1,313 candidate placements
+      for seed 42; this is not a rendered-performance measurement or budget.
+      One 25 x 25 Crystal Spires view used 35 draw calls and 408,520 triangles
+      without the depth pass, versus 39 calls and 611,380 triangles with it.
+      This single view is not a performance budget.
 
 ---
 
 ## Mannequin Movement Polish
 
 Completed items have regression coverage and actual-FBX browser replays described
-in [HANDOFF.md](./HANDOFF.md). Broader or unreproduced reports remain open.
+in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
+
+- [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
+      over a ledge and standing or walking. Verify the complete visible animation
+      and supported landing during ordinary and redirected movement.
+- [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
+      outline on accessible upper floors and climbable cave walls while the
+      creature is below, respecting movement costs and real physical surfaces.
+- [ ] **Automatic same-area climbing** - A click on a reachable destination in
+      the current area should continue through its wall climb and mantle without
+      stopping for a climb-up confirmation. Retain confirmation for transitions
+      into another area, such as climbing through a window. If a gap can cause
+      damage and a valid alternative exists, offer Drop and re-grab or Go around;
+      charge the full actual distance for the route chosen.
+- [ ] **Walking descents and running falls** - Walking off an edge should animate
+      the ledge descent and controlled wall climb; running off should fall, land
+      and become prone before rolling and applying damage. Do not pause before
+      the fall unless an available ability or spell can slow or prevent it.
+- [ ] **Walk-off-ledge movement error** - Reproduce and fix the reported first
+      descent error, including the live-actor conflict and unreachable-route
+      warning, without losing the creature's saved placement.
+- [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
+      with crawl animation and apply the appropriate D&D movement costs and
+      available-speed rules. The user requested this for later.
+- [ ] **Deferred: climb confirmation distance** - Check the feet shown in
+      remaining traversal confirmations against the actual charged distance;
+      the reported climb-up value appeared too high. The user requested this
+      investigation for later.
+
+**Investigation handoff** (not yet reproduced): layered `buildSurfaceRange`
+currently returns no wall ranges, and `beginSurfaceSegment` treats a large
+descent as a fall without checking Walk versus Run. `FallingController.begin`
+rolls damage before the descent. Physical-grip mantles go from `climb` to
+`walk` without the separate `climbRecover` stage used by the heightfield wall
+path. `CampaignTraversalPopup` intercepts floor clicks while holding a wall;
+preserve the cross-area and damaging-gap exceptions described above. The
+preview console showed `Refresh the live actor before continuing movement`
+and `No supported approach and clear wall route is reachable with this
+movement`; the pasted attachment itself was not exposed to this assistant.
+Relevant regressions are in
+[SurfaceMotion.test.js](./tests/unit/scene/token-adapter/movement/SurfaceMotion.test.js),
+[FallingController.test.js](./tests/unit/ui/FallingController.test.js),
+[CampaignOpeningClimb.test.js](./tests/integration/ui/CampaignOpeningClimb.test.js),
+and the Hearthfold cave cases in
+[local-host-smoke.spec.js](./tests/browser/local-host-smoke.spec.js).
 
 - [x] **Climb, crouch-to-stand, and fall alignment** — Correct root-space scale/rotation, continuous wall and mantle motion, authored recovery poses, foot grounding, and contact-timed landings for click and keyboard control.
 - [x] **High-wall animation cycle continuity** - Keep the wall action running
@@ -551,12 +2158,99 @@ in [HANDOFF.md](./HANDOFF.md). Broader or unreproduced reports remain open.
 - [x] **Sprint-to-climb on closely spaced elevations** — Verified two eight-level rises with a single intermediate tile, including sprinting approach and continued navigation.
 - [x] **Multiple in-line falls animation** — Verified two consecutive ten-level drops. Unsafe rolls use a braced landing; the next fall begins normally and releases its world lock before movement resumes.
 - [ ] **Broader fall edge cases** — Continue stress-testing irregular/diagonal terrain and retargeting during animated transitions. World-space edge tracing replaces the old stored-grid/same-elevation guard, but the validated cliff fixtures are not exhaustive coverage.
-- [ ] **Walk animation not playing for short paths** — Loaded-clip short walking paths now replay correctly. Reproduce the original cold-loading slide before declaring this report resolved.
+      Progress: actual-rig tests now cover 13.5-foot falls in all four diagonal
+      directions, including routes that encounter an earlier damaging drop,
+      a 6-foot fall redirected twice, and a redirected damaging fall. They
+      verify supported landings, damage, prone movement costs, the committed
+      fall trajectory and the latest queued destination.
+- [x] **Walk animation not playing for short paths** — Reproduced a one-square
+      move sliding while its walk clip was still loading. Local click movement
+      now waits for locomotion, keeps the latest pending destination, and
+      revalidates the creature and map before starting. Load errors are reported.
+      An isolated browser test delays the real FBX and verifies both movement and
+      the visible rig's leg animation after loading.
 
 ---
 
 ## Map View and Menus
 
+- [ ] **User-selectable layout themes and colors** - Add an option for users to
+      choose different layout themes and colors.
+- [x] **Compact compendium and two-stage copy warnings** - Show
+      each selected destination name once. Keep class-table columns out of
+      standalone feature search and retain readable progression under classes,
+      including existing pinned catalogs. Replace compendium Details buttons
+      with expandable name plates, preserving adding, equipping and dragging.
+      Always offer Copy/Move/Cancel first; Place copy opens a separate warning
+      with its per-character opt-out. Remove copy-warning checkboxes from
+      character controls.
+      Verified: focused Jest cases and five Chrome workflows cover legacy
+      class-reference cleanup, expandable entries, equipment application, target
+      labels, independent copies and two-stage warning cancellation/suppression.
+- [x] **Independent numbered NPC copies** - Duplicate placements
+      must never share one character record. DM-only NPC copies retain current
+      HP, resources, conditions, equipment and layouts in separate saved sheets.
+      Number the original and copies from 1, preserve numbering across reopening,
+      and commit copies, names and placement atomically. Offer Place copy,
+      Move existing and Cancel; allow per-character warning suppression in this
+      browser. PCs remain unique and only the DM may move them by roster drag.
+      Verified: independent copied resources/HP, name counters, storage rollback,
+      unique scene links, popup cancellation and preferences, and repeated
+      real-model placement after reopening. The copy-warning opt-out is now in
+      the second confirmation only; copied records are not automatically assigned.
+- [x] **Switch to DM view** - Add a simple DM-only control to clear
+      character/NPC focus and selection, leaving the current map and camera
+      unchanged so the DM can pan, rotate and zoom freely. Preserve creatures,
+      character data, combat state and other participants' views; do not change
+      authentication roles. Reuse existing focus-clearing and save/error guards.
+      Implemented: **Maps & focus > DM view** clears focus and selection on
+      standalone and connected maps without recentering or closing character
+      sheets. The menu remains clickable above an open sheet.
+      Verified: 53 focused Jest cases and five Chrome workflows cover detachment,
+      camera/creature preservation, save rollback, free panning and an unchanged
+      established player viewpoint. The saved menu-review NPC was released
+      without changing its camera, four actors or character records.
+- [x] **Center selected creature** - Replace the focus-based
+      camera control with centering on the current selected sprite. Support
+      standalone and connected maps, preserve zoom/angle and creature state,
+      refresh availability on selection changes, and disable it without a
+      selected creature. Keep the control DM-only and report save failures.
+      Verified: 57 focused Jest cases and six Chrome workflows cover selection
+      changes, standalone/connected centering and existing DM/player behavior.
+      The refreshed review centers the map-selected NPC while preserving zoom,
+      camera angles, selection, all four actors and character records.
+- [x] **Compact character cards and cohesive menu controls** -
+      Show only names on collapsed character cards; selecting a card reveals
+      sheet, focus, assignment and other existing controls. Keep DM/player
+      permissions, dragging and refresh state intact. Remove every remaining
+      terrain placeables control and its unused UI code, not saved scenery or
+      generation/rendering. Standardize menu buttons, text entries and framing.
+      Verified: name-only DM/player cards stay draggable, expand by mouse or
+      keyboard, and preserve open controls across refreshes. Shared control
+      typography, padding and borders pass rendered browser checks across
+      panels and character-sheet dialogs. Saved terrain remains unchanged.
+- [x] **Clean up and normalize menus** - Put
+      existing campaign character cards first and DM-only creation below them.
+      Remove the obsolete Trees and Build menus, retaining Show underground in
+      **Map creation > Terrain Tools > View**. Centralize Add map and biome generation,
+      move Grid Configuration and Terrain Tools below biome families, and retire
+      the separate Terrain tab. Remove passage lists,
+      inline asset density, scenery-model choices and biome-family images.
+      Keep only Automatic and Manual room layouts; buildings use the new native
+      Hearthfold layouts when ready, while caves and Dungeons retain automatic
+      room planning. Trim instructional prose, not errors, essential warnings,
+      rules/statblocks or license notices. Preserve shared runtime code and the
+      other session's building work.
+      Verified: 199 focused Jest cases, five real-host placement/privacy cases,
+      and two isolated Chrome workflows cover DM and assigned-player cards,
+      placement, transfer, menu cleanup and reopening. Contract type checks and
+      layering pass. Native automatic building generation remains unavailable
+      under the separate Hearthfold rollout.
+- [ ] **Delete campaigns from the campaign menu** - Let an authorized owner
+      delete a selected campaign from the user's campaign list, with an explicit
+      confirmation and clear consequences. Decide backup retention and recovery
+      behavior before implementation. Preserve all other campaigns and verify
+      cancellation, authorization, failures and the refreshed menu.
 - [x] **Move campaign/session controls into Settings** - Put the campaign name
       and ruleset, save status/retry, Campaigns, Players & sharing, Sign out and
       JSON backups under Settings instead of the floating center menu.
@@ -571,11 +2265,16 @@ in [HANDOFF.md](./HANDOFF.md). Broader or unreproduced reports remain open.
 
 ## Dice Rolling
 
+- [x] **Fix the hosted physical-drop dice failure** - Falling damage now uses
+      the landing map's dice-board context and the player's selected physical d6s.
+      A cocked roll requests a retry without moving the actor or spending Slow Fall.
+      The player sees the approved roll after movement, and the complete player
+      gameplay suite covers landing, distance, identity and resources.
 - [x] **Natural large d20 rolls** - Replace the scripted extended travel, three-axis
       spin, and late face snap with rigid-body physics. Read the real numbered
       facet, retain cocked dice for a manual reroll, and never substitute a random
-      result for an unreadable physical die. Other dice types and multiple-die
-      rolls are unchanged. Launch momentum now carries the die across the board
+      result for an unreadable physical die. Player dice counts now launch that
+      many physical dice and use every settled face. Launch momentum carries the dice across the board
       and supports physical banks off its boundary walls.
 
 ---
@@ -699,6 +2398,38 @@ in [HANDOFF.md](./HANDOFF.md). Broader or unreproduced reports remain open.
 
 ## Visual Features
 
+- [ ] **Galder's Tower spell effect** - Create a spell effect for
+      [Galder's Tower](https://dnd5e.wikidot.com/spell:galders-tower).
+- [x] **Integrate character races from the asset packs** - Inventory the
+      available character models and make the supported races selectable as
+      sprites, with compatible animation and reliable placement/rendering.
+      The downloaded standard Fantasy Races pack contains female and male Elf
+      and Orc models; the standard bestiary contains Imp and Puglin. Their models
+      use mapped rigs, protected delivery and the shared motion pipeline.
+      Sprite appearance is selected independently of sheet ancestry.
+      Protected player placement is preflighted; an arrival refresh cannot
+      overwrite the newly committed observer while its receipt is pending.
+- [ ] **Character pack variants and expanded source models** - The downloaded
+      Standard packs include three color variants per model, which are not yet
+      selectable. The creators list additional species in their paid Source
+      packs; integrate those only if the user supplies or authorizes them.
+      Discuss Universal Base Characters customization separately.
+- [ ] **Integrate weapons and combat animations** - Add weapon visuals and
+      expand attack and spellcasting animations using the available assets;
+      follow character-sheet equipment, provide a choice when several weapons
+      are equipped, and play animations for actual attacks and spells as well
+      as manual previews. Verify actual rigs, gameplay integration and
+      participant views.
+      The two CC0 animation libraries include sword and spell clips. The
+      downloaded weapon pack has seven models; review its restrictions on
+      reusable tools before relying on it for the application.
+      Progress: equipped sword, axe, dagger and pick visuals follow the sheet's
+      selectable weapon; standing, grounded committed attacks and spells and
+      manual previews use synchronized visual-only clips. Other weapon models,
+      more specialized attack motions, and prone/airborne combat animation
+      remain open. User visual acceptance is still needed.
+      The handaxe, battleaxe and greataxe blades were reoriented after the
+      first preview; confirm their appearance with the user.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,
@@ -725,20 +2456,64 @@ in [HANDOFF.md](./HANDOFF.md). Broader or unreproduced reports remain open.
       selection and committed Run vaults with clear supported landings and
       complete movement-allowance checks.
 - [x] **Generated tree trunk overhang** — Fit the actual trunk base to supported terrain and map bounds; shrink uniformly only as needed to 65% of normal size, otherwise skip. Allow canopy overhang.
-- [ ] **Tree overhang on manual placement** — Manual placement and preview do not yet apply the generated-tree support policy.
+- [x] **Tree overhang on manual placement** — New manual trees use the same
+      trunk support and minimum-size rules as generated trees. Teal/amber/red
+      brush cells show normal, reduced and blocked placement; existing saved
+      trees are unchanged. Family buttons now select concrete tree models.
 - [ ] **Tree orientation** — Investigate and fix incorrect tree orientation.
+      New Pure Poly trees are upright and use deterministic saved
+      rotations; this does not establish that all legacy trees are corrected.
 - [ ] **Tree variety** — Review and fix tree variety across generated biomes.
+      Manual family buttons now select actual variants rather than a fallback.
+      The Pure Poly set adds fir, broadleaf, autumn birch and leafless
+      trees to suitable forest, highland and dry-land biomes. New Dead Forests
+      no longer generate the crimson-leafed legacy model labeled bare;
+      protected Dead Forest generation also mixes six purchased leafless shapes.
+      Staged density increases across 36 sampled size/seed cases in the corrected
+      forest and protected dry-land profiles. Visual review remains open.
 - [ ] **Unintended biome transparency** — Fix trees and other biome assets appearing transparent in biomes where they should remain opaque.
-- [ ] **Water visuals** — Add visual water rendering for water-type biome tiles (rivers, lakes, swamps). Could include animated surface, transparency/depth effects, shoreline blending, and reflections.
+      Several exotic biomes currently have explicitly documented translucent
+      appearances; confirm the intended exceptions before changing them.
+- [ ] **Water visuals** — Add visual water rendering for water-type biome tiles
+      (rivers, lakes, swamps). Could include animated surface, transparency/depth
+      effects, shoreline blending, and reflections.
+      Progress: rivers/lakes, coasts, oceans, legacy reefs, wetlands, swamps, marshes and
+      oases now render a translucent biome-coloured surface over below-zero
+      terrain. It follows terrain edits and view opacity without changing physical
+      movement, sight or picking; host/player and reopening are covered. Connected
+      exterior water is projected through the same viewer sight mask, including
+      rotated interiors. Animated waves, reflections and user visual acceptance
+      remain open.
+- [x] **Player-selectable physical dice set** - Uses ghosted's
+      [RPG Dice Set](https://sketchfab.com/3d-models/rpg-dice-set-2498c370c56842f89fa3d7096c72ed56)
+      as the player set, retaining CC BY 4 attribution and all seven
+      authored color variants. Keep the existing gold physical d20 exclusively
+      as the DM d20 rather than replacing its calibrated model, physics key or
+      authoritative face mapping. The original source is preserved; its six dice
+      are separated in a 15 KB runtime GLB, and the 2048px maps are optimized to
+      512px. Every numbered face and convex collider is calibrated, player
+      d4/d6/d8/d10/d12/d20 rolls are deterministic and replayed from the host,
+      multiple dice are rendered and settled as a physical group, and the
+      persisted color selection is used by panel and character rolls.
+      Percentile d10 remains deferred. A separate DM-only **DM Gold d20** button
+      retains the original large gold die.
 
 ---
 
 ## Local Hosting, Backups and Multiplayer
 
-The local disk-backed host, automatic JSON backups and initial authenticated
-player workspace are implemented and locally verified. Full player gameplay and
-end-to-end internet deployment remain planned work; the player viewer is a
-deliberately read-only first slice, not a complete multiplayer combat platform.
+The local disk-backed host, automatic JSON backups, authenticated player
+workspace and supported permission-checked gameplay commands are implemented
+and locally verified. Players use native movement, turns, attacks, casting and
+flight rather than an unrestricted scene-save API. Remaining regressions,
+broader combat/visibility acceptance and end-to-end internet deployment are
+tracked below; this is not a claim of production readiness.
+
+- [x] **Resolve cloud observer-subscription test timeouts** - The two
+      [participant projection regressions](./tests/cloud/ParticipantProjection.test.js)
+      used incomplete synthetic campaign heads after checkpoint validation was
+      added. Valid heads and immediate error propagation now exercise independent
+      observer progress, catch-up, backwards-history errors and privacy.
 
 ### Completed foundation
 
@@ -754,26 +2529,20 @@ deliberately read-only first slice, not a complete multiplayer combat platform.
       can be saved, loaded and imported without recreating them each time a
       creature is placed or a campaign reopens. Multiplayer assignments must
       reference these persistent character IDs, not temporary token instances.
-- [ ] **Retrievable saved player-character roster** - Add a campaign-scoped
-      Player Characters section alongside the creature/token menu. Browse saved
-      characters, open their sheets and place/retrieve their sprites without
-      recreating character records or resetting HP, equipment, resources or
-      layouts. Distinguish an unplaced character from its existing scene token;
-      focus an already placed character instead of silently duplicating it.
-      The DM can manage the full roster; players can retrieve only assigned
-      characters through permission-checked placement/transfer commands.
-      Retain character IDs, assignments and appearances across save/load,
-      reconnect and JSON backup/restore. Removing a sprite must not delete its
-      saved character.
-      Implemented slice: DM roster placement below the creature palette,
-      saved-sheet reuse for unplaced records, existing-token Focus and guarded
-      retrieval/removal preserve character resources, layouts and images.
-      Focused validation reports 18 suites / 184 tests passing.
-      Remaining: authoritative assigned-player placement/transfer commands and
-      the full interactive player client. Placed token models and character
-      portraits persist; an unknown unplaced record requires an explicit next
-      sprite choice. That next-placement choice is session-local, not a saved
-      off-board model preference across reload/export.
+- [x] **Campaign character roster and creation** -
+      List saved campaign characters as draggable name/image cards, grouped into
+      Player Characters and NPCs; group NPCs as Friendly, Neutral or Hostile.
+      Only the DM creates characters, choosing a name, searchable available
+      token appearance and PC/NPC type. Persist that appearance before placement.
+      The DM can assign PCs or NPCs to multiple players at creation or later;
+      players receive only their assigned records. DM dragging may move/transfer
+      an existing token; players may place only unplaced assigned characters in
+      authorized areas. Never duplicate identity or reset HP, equipment,
+      resources or layouts. Add complete compendium NPC statblocks and populate
+      supported stats, leaving unsupported abilities manual; confirm replacement.
+      Retain records, assignments and appearances across reload, reconnect and
+      JSON backups. Current saves are disposable tests; no legacy-token
+      conversion is requested.
 - [x] **Explicit migration from browser-only storage** - Offer non-destructive
       Copy to host and validated campaign import/export. Never overwrite browser
       originals or claim that switching storage recovers lost in-memory data.
@@ -817,11 +2586,11 @@ deliberately read-only first slice, not a complete multiplayer combat platform.
       invitation joining, returning-player identity and assigned-character
       selection. Reuse existing character-sheet editing rather than introduce
       temporary characters or a second saved-character model.
-- [x] **Published player views** - Give players independent camera/map views of
-      maps explicitly published by the DM. The initial player viewer is a
-      read-only published-terrain/tactical-token view; label unsupported
-      movement/combat controls clearly. Never expose the canonical private
-      campaign snapshot as a shortcut.
+- [x] **Published player views (historical initial milestone)** - The initial
+      viewer provided independent, read-only terrain/tactical views of maps
+      explicitly published by the DM. Supported gameplay now uses authoritative
+      commands and native actors; unsupported controls remain explicit. Never
+      expose the canonical private campaign snapshot as a shortcut.
       The initial publication policy has been replaced by S5a/S5c location access,
       not expanded into more per-area publication controls.
 - [ ] **Role-aware top-down tactical view (in progress)** - Let the DM see all characters and
@@ -842,7 +2611,8 @@ deliberately read-only first slice, not a complete multiplayer combat platform.
       footprint, not unrelated campaign locations. Provide a Focus link beside
       each marker to open its actual map and center its creature.
       Capture opaque tree/rock sight bounds; older maps need a DM reopen/save
-      before publishing their physical sight.
+      before publishing their physical sight. The location-wide connected layout
+      is tracked separately above and may share this view's controls.
 - [ ] **Extended vision and exploration effects** - Add fog of war and explored
       terrain memory, lighting/darkness and vision distances, darkvision,
       invisibility/see-invisibility, Blinded and special senses after physical
@@ -867,15 +2637,43 @@ deliberately read-only first slice, not a complete multiplayer combat platform.
       access, DM access gates, reachable opening interactions and material-aware
       sight changes. Cover save/reopen, reconnect, JSON restore and concurrent
       requests without leaking unrelated locations or restoring stale resources.
-- [ ] **Authoritative player gameplay commands** - Enable player token movement,
-      turns, attacks and spell targeting only through permission-checked commands.
-      Preserve range/cover and 2014/2024 rules, action economy, shared movement,
+- [ ] **Authoritative player gameplay commands: remaining acceptance** - Movement,
+      turns, attacks, casting/targeting and flight already use permission-checked
+      host commands. Complete remaining targeting and full-session acceptance;
+      the rotated connected-origin regression below is resolved. Preserve range/cover
+      and 2014/2024 rules, action economy, shared movement,
       falling/Prone/standing, flight, concentration and caster-turn durations.
       Sending unrestricted scene saves from player clients is not acceptable.
-- [ ] **Movement presentation and reconnect recovery** - Synchronize approved
+- [x] **Regression: player Wave remains idle** - Fixed a stale test timing
+      assumption in
+      [PlayerAuthorityInterop.test.js](./tests/integration/ui/PlayerAuthorityInterop.test.js),
+      where command acknowledgement precedes asynchronous shared presentation.
+      The test now waits for the receipt's presentation promise and verifies
+      that the accepted native `actionWave` clip advances. Exact idle variants,
+      model identity, host eligibility and unchanged movement/action budgets
+      remain covered. Application code was unchanged.
+      Verify: `npm test -- --runInBand --runTestsByPath tests\integration\ui\PlayerAuthorityInterop.test.js --testNamePattern "real player radial cosmetics"`.
+- [x] **Regression: rotated connected-origin spell fails player state** -
+      Fixed an invalid fixture in
+      [PlayerGameplay.test.js](./tests/integration/PlayerGameplay.test.js).
+      Detached rotated rooms now use supported map-local solid walls and real
+      doorway openings instead of retaining axis-aligned planned exterior-wall
+      metadata. Production validation remains unchanged. Rotated casting,
+      closed-door and total-cover denials, saved targets/Undo and hidden-room/
+      creature privacy are verified; denials assert the actual client error
+      rather than accepting a host failure.
+      Verified: 271 tests across five affected/related suites, followed by all
+      13 focused Wave/area-spell cases. Targeted lint/format and protocol type
+      checks pass.
+      Verify: `npm test -- --runInBand --runTestsByPath tests\integration\PlayerGameplay.test.js --testNamePattern "an area spell respects.*rotated"`.
+- [x] **Movement presentation and reconnect recovery (core workflow)** - Synchronize approved
       routes/poses rather than animation frames, interpolate remote movement,
       and restore the latest acknowledged checkpoint without replaying or
       charging unfinished actions twice.
+      Verified: native approved-motion and fresh-authority reconnect suites pass,
+      including continued routes, duplicate receipts and unchanged local
+      movement costs. Cosmetic playback regressions are resolved above; performance
+      budgets and full-session release acceptance are separate gates.
 - [ ] **Secure internet access to the locally hosted game** - Test locally
       first, then configure an explicit HTTPS public origin through a trusted
       tunnel or reverse proxy. Preserve origin/host checks, secure session
@@ -886,11 +2684,322 @@ deliberately read-only first slice, not a complete multiplayer combat platform.
 - [ ] **Player-view parity and visibility rules** - Extend published views with
       full model/animation, placeable and spell-visual support as appropriate;
       add explicit fog-of-war/hidden-content rules rather than rely on hiding
-      meshes whose private data was already sent.
+      meshes whose private data was already sent. Include approved generated
+      Village and Dungeon replacement visuals without sending hidden structures
+      or revealing rooms, and verify map switching and save/reopen in both views.
 - [ ] **Multiplayer performance budgets** - Reuse geometry and assets, bound
       snapshot/notification traffic and caches, and keep per-client graphics
       quality independent of authoritative gameplay. Revisit the performance
       audit before adding particle-heavy VFX.
+      Eager humanoid clips now load in bounded parallel batches; lazy action clips
+      remain on demand and failed loads remain retryable.
+- [ ] **Cloud M5-06 - Ten-client full-session acceptance** - Run the
+      representative hosted full-session rehearsal for overlapping valid moves,
+      conflict rejection, facing/motion continuity, reconnects and animation
+      smoothness. Require the owner’s final foreground visual acceptance.
+- [ ] **Cloud M5-08 - Production deployment approval** - Obtain an explicit
+      owner decision to deploy the approved cloud release. Engineering evidence
+      alone does not authorize production. Review any protected-model licenses,
+      Secret Manager/IAM configuration, public-account eligibility, abuse controls
+      and spending limits before enabling them.
+- [ ] **Cloud M5-09 - Deploy production without cutover** - Deploy the approved
+      backend/frontend and retain the current-data isolation. Verify runtime
+      identity, health, auth, origins, IAM, rollback package and monitoring.
+- [ ] **Cloud M5-10 - Selected-data cutover approval** - Obtain the explicit
+      owner decision selecting the campaigns/data to migrate. Preserve originals
+      and prohibit unapproved bulk migration.
+- [ ] **Cloud M5-11 - Execute cutover and first production session** - Run the
+      approved restore/copy or cutover path, verify account ownership, characters,
+      maps, assignments, backups and rollback, then complete the first monitored
+      production session.
+
+---
+
+## Developer Tooling and Delivery
+
+- [x] **Codebase-wide obsolete-code audit (reviewed findings integrated; OBSOLETE-AUDIT)** - Reviewed application, tooling and
+      tests for unused or superseded implementations and commented-out code.
+      Verify dynamic references and supported behavior before removing anything;
+      retain code still in use and run targeted regression tests.
+      Owner: [Obsolete-code audit session](agent-host-session://ahp-session/08d92644-6ff3-4526-8d11-d5216c03fd4e).
+      First pass covered 822 JavaScript files, all three application stylesheets
+      and HTML entry points. Findings were presented before edits and the user
+      approved recording them here and beginning cleanup with rollback commits.
+      Use an isolated branch/worktree, not a branch switch or shared-index commit
+      in the other sessions' checkout. Revalidate references against that branch's
+      baseline before removing code. Start with independent dice work; defer
+      active menu/camera and Hearthfold/native-building areas. Mark each subtask
+      In progress only while implementing or validating it, then Complete,
+      Needs review or Blocked with evidence. Make small validated commits.
+      The user selected a private checkpoint of the current working tree as the
+      baseline, including existing uncommitted work. Label that snapshot separately
+      from cleanup commits; leave the shared branch and index unchanged.
+      Baseline checkpoint: `checkpoint/obsolete-audit-baseline-20261130`
+      (`4120c72`). The snapshot was created with a private Git index; the shared
+      branch, HEAD and staging entries were verified unchanged. This is a
+      work-in-progress baseline, not a verified release. Publish the individual
+      completed audit commits, never this checkpoint.
+      The completed audit was integrated after shared snapshot `316b627` using
+      individual cherry-picks, preserving their rollback boundaries and newer
+      menu, centering and Hearthfold work. Original audit commits:
+      `3d1e3db`, `c4afd4b`, `10e18ac`, `43dbf4c`, `6b2321e`, `516c3ab`,
+      `e404409`, `a9c64f9`, `374d350`, `65c3c74`, `d66fb73`, `9901a01`.
+      The private baseline itself was not merged. Paused, unfinished NPC
+      statblock work remains outside this release.
+  - [x] **Audit A0 - Record findings and coordinate ownership** - The findings
+        below are recorded. The active menu/camera and resumed Hearthfold-building
+        sessions have been notified; their work and live Git index stay untouched.
+  - [x] **Audit A1 - Remove unused dice path and snap helpers** - Removed the
+        unconsumed ricochet, random-waypoint and path-extension implementations in
+        [DicePhysics.js](./src/systems/dice/DicePhysics.js) and snapping helpers in
+        [DiceAnimationScheduler.js](./src/systems/dice/DiceAnimationScheduler.js).
+        Removed their orphaned cosmetic ground adjustment too; physical sampling,
+        collision, calibration and actual settled-face reading are unchanged.
+        Verified on the isolated branch: seven dice suites, 72 tests; lint,
+        formatting and protocol type checks pass.
+  - [x] **Audit A2 - Retire inert legacy sprite dragging** - Removed the unbound
+        legacy sprite-drag module and its unnecessary [HTML script entry](./index.html).
+        Verified on the isolated branch: the existing real-Chrome DM startup,
+        native card-drag placement, transfer and campaign-reopen workflow passes.
+  - [x] **Audit A3 - Remove seven unused private methods** - Removed two
+        forwarding methods in [GameManager.js](./src/core/GameManager.js), four
+        in [InteractionManager.js](./src/managers/InteractionManager.js), and the
+        unused overlay-refresh method in
+        [SidebarController.js](./src/ui/SidebarController.js). Underlying live
+        initialization, picking and terrain helpers remain. The isolated audit's
+        24 readiness/selection/input/settings checks pass; newer centering remains.
+  - [x] **Audit A4 - Remove unused brush styling** - Removed the unconsumed
+        highlight-style helpers, defaults and layer hint in
+        [BrushCommon.js](./src/terrain/brush/BrushCommon.js). Existing brush-preview
+        and overlay tests pass; current colors, sizing and footprint math remain.
+  - [x] **Audit A5 - Remove unused terrain material fallback** - Removed the
+        unused factory and fake-material fallback in
+        [TerrainMaterialFactory.js](./src/scene/terrain/TerrainMaterialFactory.js).
+        Construction-appearance and native floor-projection tests pass. The two
+        public-floor fixture failures were separately corrected in Audit A14.
+  - [x] **Audit A6 - Remove small unconsumed declarations** - Retained live
+        physical-fall and layout logic while removing verified unused branches.
+    - [x] **Unused landing thresholds and color helper** - Removed the three
+          unconsumed thresholds in
+          [MannequinConfig.js](./src/config/token-adapter/MannequinConfig.js)
+          and the unused helper in [ColorUtils.js](./src/utils/color/ColorUtils.js).
+          Existing color/falling-controller and native Slow Fall checks pass.
+    - [x] **Stair-endpoint wrapper and dead private options** - Removed the
+          uncalled wrapper and endpoint-only/first-match branches in
+          [InteriorStairGeometry.js](./src/campaigns/InteriorStairGeometry.js).
+          Active planning still enumerates complete layouts, checks both floors
+          and retains collision filtering/global flight selection. The same 20
+          planning, clearance, rotation, navigation and saved-layout cases pass
+          before/after in the isolated audit.
+  - [x] **Audit A7 - Prune retired construction-control styles** - Removed
+        eight unused families from [styles.css](./src/ui/styles.css), preserving
+        Show underground, construction/map labels and dynamic overview/access
+        classes. Stylesheet gates and native browser menu/placement checks pass.
+  - [x] **Audit A8 - Remove commented-out imports** - Deleted three disabled manager imports in
+        [GameManager.js](./src/core/GameManager.js), including the removed
+        GridRenderer reference. Actual dynamic manager wiring remains.
+  - [x] **Audit A9 - Remove unused integration-test imports** - Removed only
+        addPhysicalTerrain, addPointerView and the unused Three.js import from
+        [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
+        Assertions and shared fixtures are unchanged. Targeted lint and the
+        native floor-projection case pass. Audit A14 corrected the public-floor
+        mocks separately without weakening their assertions.
+  - [x] **Audit A10 - Reconcile retired Wall/Build UI expectations** - User
+        chose to preserve the current physical-wall tool. Updated
+        [UIControllerWallTool.test.js](./tests/unit/ui/UIControllerWallTool.test.js)
+        for live selection, shortcuts, numeric-input guards, attachment and
+        Undo/Redo. Integration also preserves the newer empty-retired-controls
+        assertion; all six combined cases pass.
+  - [x] **Audit A11 - Retire the dormant standalone player viewer** - Removed
+        `PublishedMapViewer.js` and its five viewer-only tests. Player links
+        already use the native shared client. Shared host publication, saved-data
+        compatibility, physical visibility and authorized rendering remain.
+        Eleven existing native-player/observer/revocation cases and real
+        host-to-player startup pass in the isolated audit.
+  - [x] **Audit A12 - Consolidate old renderer/view bridges** - Retired the
+        duplicate Settings toggle script/binder and dead hybrid checkbox/stats
+        branches. [Hybrid3DControls.js](./src/ui/controls/Hybrid3DControls.js)
+        owns current-manager intent and accessible state synchronization.
+        [HybridRenderToggle.js](./src/ui/controls/HybridRenderToggle.js) retains
+        early 3D startup and explicit failure reporting. Late/replaced manager,
+        rollback and actual Chrome lens/pose/zoom checks passed in the audit.
+  - [x] **Audit A13 - Correct obsolete terrain conventions** - Updated
+        [CONVENTIONS.md](./CONVENTIONS.md) on the isolated branch to match completed
+        [ADR-0001](./docs/adr/ADR-0001-terrain-engine-event-seam.md) and the actual
+        wiring-only coordinator. Deletion evidence now includes HTML, dynamic
+        imports, registries, saved data and manual tools. Documentation only.
+  - [x] **Audit A14 - Correct public-floor fixture inputs** - Corrected two mocks in
+        [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
+        They omitted grid fields required by the existing map interface.
+        No assertion was weakened or skipped and no production fallback was added.
+      Independent helper checks: 34 focused tests and two native integration
+      cases pass. Targeted lint/format, contract types and layering pass.
+      Retain saved-campaign/geometry compatibility, active Hearthfold registries,
+      shared cloud/player modules and manual authority/traversal test harnesses.
+      The 105 export flags and static CSS candidates from the first pass are
+      investigation inputs, not a mass-deletion list.
+- [x] **Refresh stale regression fixtures** - Player movement expectations now
+      include the existing dice color, and the terrain performance mesh stub
+      supports logical-passage marker lookups. Both suites pass.
+- [x] **Playwright browser acceptance tests** - Added a focused Playwright suite
+      without replacing Jest. Cover real WebGL startup, DM/player sign-in,
+      saving and recovery, EventSource reconnects, terrain editing, dice
+      settlement, map traversal and independent participant views. Include
+      multi-client coverage against the actual local host. The first isolated
+      local-host smoke creates, renders and reopens a campaign with installed
+      Chrome; CI retains failure traces. Expand scenarios incrementally rather
+      than turning the full ten-client benchmark into a per-PR gate.
+- [x] **Reviewed integration checkpoint and CI result reporting** -
+      Committed/pushed the approved shared changes and completed obsolete-code
+      audit after its private baseline, excluding the paused NPC implementation,
+      private keys, raw source packs and campaign data. CI had last run on
+      the November 23 pushed commit while newer work remained local. Added
+      a final **CI result** job that rejects failed/cancelled/skipped prerequisite
+      jobs and explicitly reports keyless hosted coverage limits. Current
+      checks and merge status are tracked in [integration PR #29](https://github.com/sandeand001/TavernTable/pull/29);
+      only its exact revision's full CI can authorize the merge.
+      The first combined full-suite run also reproduced three integration gaps:
+      Jest discovered Playwright-only specs; non-Hearthfold rebuilding read
+      unused spatial context; and a cavern color fixture mixed feet with terrain
+      levels. Browser discovery now stays in Playwright, irrelevant opening
+      analysis is avoided, and the fixture verifies cell-aligned physical color
+      sampling. All 29 focused cases pass and actual discovery finds 335 Jest
+      suites with no Playwright specs. Do not merge on an older green run.
+      Hosted CI then exposed stale browser assumptions about wall-surround
+      bounds and the removed legacy asset picker, plus a cloud fixture pinned
+      to an archived SRD revision. The browser cases now verify the exact
+      five-foot room with its one-foot wall surround and retained encrypted
+      legacy-scene loading without restoring a retired picker. Cloud creation
+      must match the current manifest's core revision, not an archived literal.
+      The full unit gate reproduced six more integration issues. Fractional
+      curved landings now retain ordinary adjacent-cell movement costs while
+      physical navigation-point limits remain enforced. Shaft projections omit
+      blockers wholly on the wrong side of the opening; doorway frames, scenery
+      self-occlusion and mergeable terrain columns retain their physical shape.
+      Clipping all blockers to the view cone caused cloud scenery/privacy and
+      deep-shaft performance regressions and was replaced, not retained. Updated lazy
+      compendium expansion, simplified map-control and geometry-revision fixtures;
+      removed only the retired free-token-palette case, retaining current saved
+      character creation/appearance/drag coverage. All 91 focused cases across
+      the affected areas pass. The complete local unit gate passes 289 suites
+      (4,996 passing cases, five explicit skips). Saved-player arrival tests now
+      use the persisted character appearance while retaining receipt/race and
+      retrieval assertions. Keyless legacy Dungeon/relief browser fixtures use
+      the retained standard-profile API without restoring retired UI controls;
+      real rendering, capacity rejection, player lighting, replacement, layout
+      cycling and exact reopen checks remain. All three Dungeon/light browser
+      cases, 68 visibility/arrival checks and all 25 cloud participant projections
+      pass locally. The 128-floor rope projection takes about 1.4 seconds against
+      the unchanged six-second limit. Full current-revision CI remains the merge gate.
+      Trusted browser CI now uses the owner-configured private
+      `TAVERNTABLE_HEARTHFOLD_KEY` Actions secret rather than synthetic artwork.
+      Only the secret's presence is verified through GitHub metadata. The
+      validated temporary keyring stays outside the checkout, network traces
+      are disabled for real-key browser runs, and cleanup precedes failure
+      artifact upload. Fork PRs receive no artwork key and cannot produce a
+      full success without trusted-branch validation. The synthetic-host
+      experiment was removed. Current planner checks retain scrollable controls
+      within the dialog and verify the last control is reachable at all four
+      viewport sizes; manual Dungeon rendering expects the real Hearthfold wall.
+      Real-artwork acceptance also retains portal travel through the visible
+      scene markers rather than retired menu buttons. Portal editors are bounded
+      and scrollable, circular-wall clicks avoid the diagonal side tie, and
+      legacy construction/manual-room fixtures no longer request retired source
+      pickers or enable unfinished automatic-building UI. All 14 focused
+      portal/planner/native-room cases pass with the real encrypted assets.
+      Non-default elevation edits also reproduced a physical-scale drift:
+      generation used an intermediate smoothed unit and later synchronization
+      moved rendered openings away from their collision frames. Explicit edits
+      now settle the physical unit immediately, while saved-map scale restoration
+      remains unchanged. The new regression and 23 coupled unit cases pass;
+      both real cave seeds pass framing, terrain interaction and persistence.
+      Cave dragging uses the current saved-character cards, sharing their tested
+      creation/drag helper instead of retaining the retired free-token palette.
+      Village asset preparation now settles all sibling model requests before
+      surfacing a failed texture, preventing an immediate retry from observing
+      half-failed cache entries. The regression and all 31 construction contracts
+      pass; the real missing-texture case rejects without changing the map and
+      then retries successfully. Live-client fixtures wait for canonical host
+      acknowledgements, use legal spell origins and current access/map controls,
+      while legacy grid/network/tree compatibility remains covered through its
+      supported APIs rather than restoring retired UI.
+      The complete local real-artwork run reached 136/138 passing; the remaining
+      two legacy fixtures now await save readiness and use the retained removal
+      API. Hosted font overflow is reproduced with wider text and fixed by
+      wrapping inspector action rows without relaxing fit bounds. Multi-client
+      checks activate the observed UI and await terminal command/visual
+      checkpoints before comparing canonical revisions. Heavy initial model
+      restoration and layout regeneration have explicit bounded wait budgets,
+      separate from ordinary control-action deadlines.
+- [x] **Align tests with current application operation** -
+      Retire obsolete coverage rather than maintaining it through hidden APIs.
+      Removed 34 browser cases for retired Classic/Pure Poly scenery, standalone
+      cave/Village/Dungeon generation, disabled automatic building layouts,
+      retired manual placeable tools and retired-biome visual preservation.
+      Removed their unused helpers, the manual tree/removal unit suites,
+      retired standalone-cavern unit/integration workflows, Classic Hearthfold
+      terrace contracts and Pure Poly source-selection/generation assertions.
+      The useful shared-door marker regression now uses current planned rooms.
+      Construction and biome-policy fixtures now exercise current Hearthfold
+      assets; selectable-variant checks no longer generate hidden biomes.
+      Current planned rooms, native buildings, furnishing, windows, character
+      menus, movement, portals, privacy, terrain editing, water and persistence
+      remain covered. Shared player startup waits for the finished application,
+      and the existing all-biome scenery matrix is split by family without
+      dropping its current variants. Heavy Underground variants are independently
+      scheduled rather than sharing a six-minute multi-generation deadline.
+      The existing CI-only half-pixel-ratio profile now applies consistently to
+      host and player contexts, preserving the CSS viewport and all geometry,
+      layout and fixed-size pixel assertions. Functional CPU-rendering CI omits
+      untested shadow maps; normal desktop rendering is unchanged. Initial player
+      opening and saved-host checks without explicit scene-specific budgets use
+      the dedicated 120-second CI model budget, with host focus restored before
+      reopening. Existing scene-specific budgets and the ordinary default
+      30-second action deadline remain unchanged. The 45 real-asset integration
+      files are partitioned into two isolated serial shards (23 + 22, verified
+      with no overlap or omissions) rather than one 44.7-minute serial job; both
+      remain required.
+      Current versioned loaders, protocol
+      rejection and supported 2014/2024 rules are not obsolete visual workflows.
+      Fixed replacement carrying stale scenery-owner indices into cleared room
+      data; the existing regression now reproduces it with current native plans.
+      DM travel bookkeeping is saved before the next player action. The Scree
+      fixture uses the normal 25-square map to provide supported sites for the
+      current authored rock footprints, without relaxing density or grounding
+      assertions. Complete desktop acceptance passed with the real encrypted
+      assets before the CI workload partition, and 588 focused retained unit
+      checks pass. The same browser coverage now registers as 120 independently
+      scheduled cases instead of 116. Full exact-head CI
+      remains required before merging PR #29.
+      A software-WebGL cross-check also exposed an old hardware-only assumption:
+      scene checks treated the supported renderer-fallback warning as an
+      application failure. Only that exact severity/category/context/message is
+      allowed; every unexpected warning and error remains a failure. The cottage
+      uses the same diagnostic helper rather than a separate raw warning check.
+- [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
+      Main currently has no required-check rule. The integration publisher waits
+      for full CI manually; adding a permanent administrator-inclusive required
+      check is a separate repository-settings decision, not implied by the
+      workflow job alone.
+- [x] **Incremental type safety for shared contracts** - Started with `checkJs`
+      and JSDoc or targeted TypeScript modules at persistence, protocol and
+      command seams. Type scene, command, receipt and snapshot contracts first;
+      do not require a whole-project rewrite or weaken runtime validation.
+      The initial opt-in gate checks command, public-player, owner, and cloud
+      protocol files. Their existing runtime validation remains authoritative.
+- [ ] **Bundled frontend delivery with Vite** - Evaluate Vite as a development
+      and production delivery tool while retaining vanilla JavaScript and the
+      Three.js/cannon-es runtime. Bundle pinned dependencies instead of loading
+      them from jsDelivr, provide local development refresh, hash production
+      assets and wire the output into local and cloud hosting. Deferred: first
+      prove self-hosted dependencies against the existing release verifier and
+      rollback package. Vite is not expected to fix gameplay-frame latency.
+- [x] **Explicit runtime and tooling versions** - Declared the supported Node and
+      npm versions in package metadata and a local version file. Keep tooling
+      upgrades such as ESLint or Babel separate, compatibility-checked changes
+      rather than coupling them to unrelated feature work. CI now reads Node from
+      `.nvmrc`, while `packageManager` and `engines` pin npm and the supported Node
+      major.
 
 ---
 

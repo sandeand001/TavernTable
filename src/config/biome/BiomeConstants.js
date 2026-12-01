@@ -24,7 +24,6 @@ export const BIOME_GROUPS = {
     { key: 'desertCold', label: 'Cold Desert', emoji: '🥶', rarity: 'uncommon' },
     { key: 'sandDunes', label: 'Sand Dunes', emoji: '🌬️', rarity: 'uncommon' },
     { key: 'oasis', label: 'Oasis', emoji: '💧', rarity: 'uncommon' },
-    { key: 'saltFlats', label: 'Salt Flats', emoji: '🧂', rarity: 'rare' },
     { key: 'thornscrub', label: 'Thornscrub / Chaparral', emoji: '🌵', rarity: 'uncommon' },
   ],
   // ── Arctic Biomes ─────────────────────────────────────────────
@@ -32,7 +31,6 @@ export const BIOME_GROUPS = {
     { key: 'tundra', label: 'Tundra', emoji: '❄️', rarity: 'uncommon' },
     { key: 'glacier', label: 'Glacier / Ice Sheet', emoji: '🧊', rarity: 'rare' },
     { key: 'frozenLake', label: 'Frozen Lake', emoji: '🧊', rarity: 'rare' },
-    { key: 'packIce', label: 'Pack Ice', emoji: '🧊', rarity: 'rare' },
   ],
   // ── Mountain Biomes ───────────────────────────────────────────
   Mountain: [
@@ -40,7 +38,6 @@ export const BIOME_GROUPS = {
     { key: 'alpine', label: 'Alpine', emoji: '⛰️', rarity: 'uncommon' },
     { key: 'screeSlope', label: 'Scree Slope', emoji: '🪨', rarity: 'uncommon' },
     { key: 'cedarHighlands', label: 'Cedar Highlands', emoji: '🌲', rarity: 'uncommon' },
-    { key: 'geyserBasin', label: 'Geyser Basin', emoji: '♨️', rarity: 'rare' },
   ],
   // ── Wetland Biomes ────────────────────────────────────────────
   Wetlands: [
@@ -55,13 +52,10 @@ export const BIOME_GROUPS = {
     { key: 'coast', label: 'Coast / Beach', emoji: '🏖️', rarity: 'common' },
     { key: 'riverLake', label: 'River / Lake', emoji: '🏞️', rarity: 'common' },
     { key: 'ocean', label: 'Ocean (Deep)', emoji: '🌊', rarity: 'uncommon' },
-    { key: 'coralReef', label: 'Coral Reef', emoji: '🐠', rarity: 'rare' },
   ],
   // ── Forest Variant Biomes ─────────────────────────────────────
   ForestVariants: [
     { key: 'deadForest', label: 'Dead / Burnt Forest', emoji: '🔥', rarity: 'uncommon' },
-    { key: 'petrifiedForest', label: 'Petrified Forest', emoji: '🪨', rarity: 'rare' },
-    { key: 'bambooThicket', label: 'Bamboo Thicket', emoji: '🎍', rarity: 'uncommon' },
     { key: 'orchard', label: 'Orchard', emoji: '🍎', rarity: 'common' },
     { key: 'mysticGrove', label: 'Mystic Grove', emoji: '✨', rarity: 'exotic' },
     { key: 'feywildBloom', label: 'Feywild Bloom', emoji: '🧚', rarity: 'exotic' },
@@ -70,6 +64,7 @@ export const BIOME_GROUPS = {
   // ── Underground Biomes ────────────────────────────────────────
   Underground: [
     { key: 'cavern', label: 'Cavern', emoji: '🕳️', rarity: 'uncommon' },
+    { key: 'dungeon', label: 'Dungeon', emoji: '🏰', rarity: 'uncommon' },
     { key: 'fungalGrove', label: 'Fungal Grove', emoji: '🍄', rarity: 'rare' },
     { key: 'crystalFields', label: 'Crystal Fields', emoji: '💎', rarity: 'rare' },
     { key: 'crystalSpires', label: 'Crystal Spires', emoji: '💠', rarity: 'exotic' },
@@ -106,7 +101,59 @@ export const BIOME_GROUPS = {
 
 // ── Derived Lookups ───────────────────────────────────────────
 export const ALL_BIOMES = Object.values(BIOME_GROUPS).flat();
+export const RETIRED_BIOME_FAMILIES = Object.freeze({
+  saltFlats: 'desert',
+  packIce: 'frozen',
+  geyserBasin: 'highlands',
+  coralReef: 'water',
+  petrifiedForest: 'forest',
+  bambooThicket: 'forest',
+});
+export const BLOOD_MARSH_MIN_PLANT_LEVEL = -2;
 export const SETTLEMENT_BIOME_KEYS = Object.freeze(BIOME_GROUPS.Settlements.map(({ key }) => key));
-export const CAVERN_BIOME_KEYS = Object.freeze(BIOME_GROUPS.Underground.map(({ key }) => key));
+export const CAVERN_BIOME_KEYS = Object.freeze(
+  BIOME_GROUPS.Underground.filter(({ key }) => key !== 'dungeon').map(({ key }) => key)
+);
+export const PLANNED_CONSTRUCTED_INTERIOR_BIOMES = Object.freeze([
+  'dungeon',
+  'town',
+  'city',
+  'ruinedTown',
+  'ruinedUrban',
+  'castle',
+  'cliffsideCastle',
+  'mountainCastle',
+  'ruinedCastle',
+]);
+export const PLANNED_INTERIOR_BIOMES = Object.freeze([
+  ...PLANNED_CONSTRUCTED_INTERIOR_BIOMES,
+  ...CAVERN_BIOME_KEYS,
+]);
+export const DUNGEON_ROOM_COUNT = Object.freeze({
+  min: 1,
+  max: 16,
+  default: 6,
+  minimumGrid: 12,
+  minimumSide: 4,
+  corridorWidth: 2,
+});
+
+export function dungeonRoomCapacity(cols, rows) {
+  const { max, minimumGrid, minimumSide, corridorWidth } = DUNGEON_ROOM_COUNT;
+  if (
+    !Number.isInteger(cols) ||
+    !Number.isInteger(rows) ||
+    cols < minimumGrid ||
+    rows < minimumGrid
+  )
+    return 0;
+  return Math.min(
+    max,
+    Math.max(
+      Math.floor((cols - corridorWidth) / minimumSide) * Math.floor(rows / minimumSide),
+      Math.floor(cols / minimumSide) * Math.floor((rows - corridorWidth) / minimumSide)
+    )
+  );
+}
 
 // CLEANUP NOTE (2025-09-19): Removed unused helper findBiome (no in-repo callers).

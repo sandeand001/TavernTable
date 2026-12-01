@@ -647,7 +647,9 @@ export function mountCampaignControls(gameManager, services) {
     });
   });
   services.autosave?.subscribe((state) => {
-    status.textContent = state.text;
+    const routine = state.state === 'saving' || state.state === 'saved';
+    status.textContent = routine ? '' : state.text;
+    status.hidden = routine;
     status.dataset.saveState = state.state;
     retry.hidden = state.state !== 'error' || !services.autosave.ready;
     bar.setAttribute('aria-busy', String(state.state === 'loading' || state.state === 'saving'));
@@ -658,11 +660,13 @@ export function mountCampaignControls(gameManager, services) {
   const role = store.identity?.role;
   const cloud = store.storageInfo?.kind === 'cloud';
   if (role === undefined || role === 'dm') {
-    const maps = new CampaignMapControls({ gameManager });
+    const maps = new CampaignMapControls({
+      gameManager,
+    });
     const mapTools = document.createElement('section');
     mapTools.className = 'campaign-tools';
     mapTools.setAttribute('aria-label', 'DM map controls');
-    mapTools.append(maps.root);
+    mapTools.append(maps.root, maps.legend);
     document.body.append(mapTools);
   }
   if (role === 'dm') {

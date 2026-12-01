@@ -208,9 +208,7 @@ Before adding a new function, search for existing implementations:
 
 - Coordinate conversion → [CoordinateUtils](./src/utils/coordinates/CoordinateUtils.js)
 - Color manipulation → [ColorUtils](./src/utils/color/ColorUtils.js)
-- Legacy container compatibility → [ContainerUtils](./src/utils/terrain/ContainerUtils.js)
-- Validation → [Validation](./src/utils/Validation.js) (general) or
-  [TerrainValidation](./src/utils/terrain/TerrainValidation.js) (terrain-specific)
+- Validation → [Validation](./src/utils/Validation.js)
 - Error handling → [ErrorHandler](./src/utils/error/ErrorHandler.js)
 - Logging → [Logger](./src/utils/logger/Logger.js)
 
@@ -237,7 +235,8 @@ See the [README](./README.md#project-layout) for the project layout and the
 file inventory here; it becomes misleading when files are moved or removed.
 
 - [GameManager](./src/core/GameManager.js) coordinates application startup and
-  currently constructs both the terrain engine and the legacy coordinator.
+  constructs the terrain engine and its wiring-only
+  [TerrainCoordinator](./src/coordinators/TerrainCoordinator.js).
 - [scene](./src/scene/) owns Three.js rendering, including terrain geometry,
   token animation, picking, and instanced placeables.
 - [terrain](./src/terrain/) contains the engine, height storage, brush logic,
@@ -251,20 +250,26 @@ modules have been removed. Remaining compatibility helpers and legacy test
 fixtures do not imply that the old renderer is still supported.
 
 [ADR-0001](./docs/adr/ADR-0001-terrain-engine-event-seam.md) remains the accepted
-terrain direction: one state-owning engine, outbound events, and external
-rendering adapters. That migration is **not complete**. The live
-[TerrainCoordinator](./src/coordinators/TerrainCoordinator.js) still has a
-separate height store and a broad compatibility interface.
+terrain direction: one state-owning engine, an outbound event seam, and external
+rendering adapters. The migration is **complete for the existing heightfield
+editor**. The live
+[TerrainCoordinator](./src/coordinators/TerrainCoordinator.js) wires input,
+resize events and the scene adapter; it does not own a separate height store.
 
-Complete the caller and event migration with integration tests before removing
-those compatibility paths. A smaller coordinator or more extracted wrappers is
-not evidence that the ownership problem is solved.
+Connected-map geometry snapshots and renderer previews do not replace the live
+terrain owner. Preserve supported saved recipes and public-interface regression
+coverage for editing, persistence and connected maps when removing compatibility
+code; an older format is not obsolete merely because new generation no longer
+produces it.
 
 ---
 
 ## 6. Dead Code & Deprecation Policy
 
-- **Dead code** (zero importers) must be deleted immediately, not commented out.
+- **Dead code** must be deleted, not commented out, after verifying that it has
+  no supported consumers. Check static and dynamic imports, HTML entry points,
+  side-effect initialization, registry lookups, manual tools, tests and
+  saved-data compatibility. Zero static importers alone is not proof of dead code.
 - **Deprecated shims** (re-export wrappers for moved files) may exist for one
   release cycle, then must be deleted and all importers updated.
 - **Empty directories** must be deleted.

@@ -36,9 +36,10 @@ async function fixture({
   withObserver = false,
   mapId = 'high-floor',
   position = { x: 0.5, y: 0, z: 2.5 },
+  sceneFactory = createOpeningsTravelScene,
 } = {}) {
   const gm = await createConnectedTravelBoard({
-    sceneFactory: createOpeningsTravelScene,
+    sceneFactory,
     mapId,
     position,
   });
@@ -66,6 +67,113 @@ async function fixture({
   session.startTurn(actor);
   return { gm, actor, adapter, library, session, observer };
 }
+
+test('a Small creature can visibly climb out of and back through a small upper window', async () => {
+  const sceneFactory = (options) => {
+    const scene = createOpeningsTravelScene(options);
+    const opening = scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window');
+    opening.bounds.max.y = opening.bounds.min.y + 2.5;
+    scene.creatures[0].creatureSize = 'small';
+    return scene;
+  };
+  const { gm, actor, adapter, session, library } = await fixture({ sceneFactory });
+  try {
+    await travelCampaignConnection(gm, actor, 'high-window');
+    expect(actor.mapId).toBe('map-main');
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    expect(
+      adapter.getSurfaceClimbOption(actor, {
+        kind: 'floor',
+        point: { ...actor.world, y: 0 },
+        normal: { x: 0, y: 1, z: 0 },
+      }).allowed
+    ).toBe(true);
+    await travelCampaignConnection(gm, actor, 'high-window');
+    expect(actor.mapId).toBe('high-floor');
+    expect(adapter.isWallAttached(actor)).toBe(false);
+    session.endTurn();
+    session.startTurn(actor);
+    await travelCampaignConnection(gm, actor, 'high-window');
+    session.endTurn();
+    session.startTurn(actor);
+    const height = actor.world.y;
+    expect(
+      adapter.requestClimbToSurface(
+        actor,
+        { point: { ...actor.world, y: 0 }, normal: { x: 0, y: 1, z: 0 } },
+        { confirmGapDrops: true }
+      )
+    ).toBeTruthy();
+    for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+      gm.advanceFrame();
+      await Promise.resolve();
+    }
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(actor.world.y).toBeLessThan(height);
+    expect(actor.world.y).toBe(0);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('a render-only connected creature can hold a real climbing pose outside the active grid', async () => {
+  const { gm, actor, adapter } = await fixture();
+  const root = new three.Group();
+  gm.threeSceneManager.scene.add(root);
+  const projection = {
+    id: 'connected-climber',
+    type: actor.type,
+    creature: actor.creature,
+    mapId: gm.campaignMapId,
+    gridX: -5,
+    gridY: 2,
+    world: { x: -4.5, y: 1, z: 2.5 },
+    facingAngle: 0,
+    movementSettings: { mode: 'walk', type: 'default' },
+    conditions: [],
+    presentationOnly: true,
+  };
+  try {
+    const mesh = await adapter.onTokenAdded(projection, {}, { parent: root });
+    expect(mesh).toBeTruthy();
+    await adapter.updatePresentationToken(projection, {
+      world: projection.world,
+      facingAngle: 0,
+      poseKind: 'grip',
+      prone: false,
+      hold: { clip: 'climbWall', time: 0 },
+    });
+    const animation = adapter._tokenAnimationData.get(projection);
+    expect(animation.current).toBe('climbWall');
+    expect(animation.actions.climbWall.paused).toBe(true);
+    const hands = new Map();
+    mesh.traverse((node) => {
+      if (node.isBone && /(LeftHand|RightHand)$/.test(node.name) && !hands.has(node.name))
+        hands.set(node.name, node.getWorldPosition(new three.Vector3()).y);
+    });
+    expect(hands.size).toBe(2);
+    expect([...hands.values()].reduce((sum, y) => sum + y, 0) / 2).toBeCloseTo(
+      projection.world.y + gm.spatial.tileWorldSize,
+      3
+    );
+    await adapter.updatePresentationToken(projection, {
+      world: projection.world,
+      facingAngle: 0,
+      poseKind: 'ground',
+      prone: false,
+    });
+    expect(projection.surfaceHold).toBeUndefined();
+    expect(adapter._savedPlacements?.has(projection)).not.toBe(true);
+  } finally {
+    const mesh = projection.__threeMesh;
+    adapter.releaseTokenVisual(projection);
+    mesh?.removeFromParent();
+    root.removeFromParent();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
 
 test('window crossings show the destination view first and animate out and back in without partial saves', async () => {
   const { gm, actor, adapter, session, library } = await fixture();

@@ -6,12 +6,35 @@ const { Token3DAdapter } = require('../src/scene/Token3DAdapter.js');
 const { CHARACTER_DEFINITIONS } = require('../src/config/CharacterCatalog.js');
 const { TOKEN_3D_MODELS } = require('../src/config/token-adapter/MannequinConfig.js');
 const { getManualAction } = require('../src/config/HumanoidActionCatalog.js');
+const { COVER_POSES } = require('../src/config/token-adapter/CoverMetrics.js');
+const { decryptProtectedAsset } = require('../src/core/ProtectedAsset.js');
+const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
+
+const PROTECTED_COVER_IMPLEMENTATION = [
+  'src/config/CharacterCatalog.js',
+  'src/config/HumanoidActionCatalog.js',
+  'src/config/WeaponVisualCatalog.js',
+  'src/config/token-adapter/MannequinConfig.js',
+  'src/scene/token-adapter/AnimationController.js',
+  'src/scene/token-adapter/HumanoidRig.js',
+  'src/scene/token-adapter/ManualActionMotion.js',
+  'src/scene/token-adapter/MeshFactory.js',
+  'src/scene/token-adapter/WeaponVisuals.js',
+  'src/scene/token-adapter/spatial/RootMotion.js',
+  'tools/measure-cover-poses.js',
+];
 
 async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
   const three = await import('three');
   const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
+  const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
   const browser = new JSDOM('', { url: 'https://native-cover.invalid/' });
-  const previous = { window: globalThis.window, document: globalThis.document };
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    self: globalThis.self,
+    textureLoad: three.TextureLoader.prototype.load,
+  };
   const urls = [];
   browser.window.URL.createObjectURL = (blob) => {
     const url = URL.createObjectURL(blob);
@@ -20,7 +43,14 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
   };
   globalThis.window = browser.window;
   globalThis.document = browser.window.document;
+  globalThis.self = globalThis;
+  three.TextureLoader.prototype.load = function (_url, onLoad) {
+    const texture = new three.Texture();
+    queueMicrotask(() => onLoad?.(texture));
+    return texture;
+  };
   const inputs = new Map();
+  const protectedModels = CHARACTER_DEFINITIONS.filter(({ model }) => model.protectedKeyId);
   class LocalFBXLoader extends FBXLoader {
     load(url, onLoad, _progress, onError) {
       const relative = decodeURIComponent(url).replace(/^[/\\]+/, '');
@@ -52,7 +82,38 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
   const clips = new Map();
   const sources = new Map();
   try {
-    for (const { id } of CHARACTER_DEFINITIONS) {
+    const protectedKeys = await loadProtectedAssetKeys(
+      root,
+      process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
+    );
+    for (const relative of protectedModels.length ? PROTECTED_COVER_IMPLEMENTATION : []) {
+      const digest = createHash('sha256')
+        .update(await fs.readFile(path.join(root, ...relative.split('/'))))
+        .digest('hex');
+      inputs.set(relative, digest);
+      if (!protectedKeys && COVER_POSES.inputs[relative] !== digest)
+        throw new Error(
+          'Protected Cover inputs changed; configure the private keyring to remeasure'
+        );
+    }
+    for (const { id, model: definition } of CHARACTER_DEFINITIONS) {
+      if (definition.protectedKeyId) {
+        const digest = createHash('sha256')
+          .update(await fs.readFile(path.join(root, ...definition.path.split('/'))))
+          .digest('hex');
+        inputs.set(definition.path, digest);
+        if (!protectedKeys) {
+          const previousPose = COVER_POSES.metrics[id];
+          if (
+            COVER_POSES.inputs[definition.path] !== digest ||
+            !(previousPose?.height > 0) ||
+            !(previousPose.back > 0)
+          )
+            throw new Error(`Protected Cover metrics require the private keyring: ${id}`);
+          metrics[id] = { ...previousPose };
+          continue;
+        }
+      }
       const token = {
         id: 'native-cover-' + id,
         type: id,
@@ -77,6 +138,27 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
           worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
         },
       };
+      if (definition.protectedKeyId) {
+        const version = 1;
+        game.modelAssetCache = {
+          hasProtectedAssetKeyProvider: () => true,
+          protectedAccessVersion: version,
+          async loadProtectedGltf(assetId, descriptor) {
+            const key = protectedKeys.get(descriptor.protectedKeyId);
+            if (!key) throw new Error(`The protected Cover key is unavailable: ${assetId}`);
+            const encrypted = new Uint8Array(
+              await fs.readFile(path.join(root, ...descriptor.path.split('/')))
+            );
+            const bytes = await decryptProtectedAsset({
+              encrypted,
+              key,
+              keyId: descriptor.protectedKeyId,
+              assetId,
+            });
+            return new GLTFLoader().parseAsync(bytes, '');
+          },
+        };
+      }
       const adapter = new CoverAdapter(game);
       game.token3DAdapter = adapter;
       adapter._modelCache = models;
@@ -113,6 +195,9 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
     else globalThis.window = previous.window;
     if (previous.document === undefined) delete globalThis.document;
     else globalThis.document = previous.document;
+    if (previous.self === undefined) delete globalThis.self;
+    else globalThis.self = previous.self;
+    three.TextureLoader.prototype.load = previous.textureLoad;
   }
 }
 

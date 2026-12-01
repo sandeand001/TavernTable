@@ -1,3 +1,48 @@
+import {
+  HEARTHFOLD_BAKERY_VERSION,
+  HEARTHFOLD_BARN_VERSION,
+  HEARTHFOLD_CARPENTER_VERSION,
+  HEARTHFOLD_CHAPEL_VERSION,
+  HEARTHFOLD_COTTAGE_VERSION,
+  HEARTHFOLD_COOPER_VERSION,
+  HEARTHFOLD_HERBALIST_VERSION,
+  HEARTHFOLD_HEALER_VERSION,
+  HEARTHFOLD_INN_VERSION,
+  HEARTHFOLD_INN_FACADE_WINDOWS,
+  HEARTHFOLD_LOG_HOME_VERSION,
+  HEARTHFOLD_MERCHANT_VERSION,
+  HEARTHFOLD_SMITHY_VERSION,
+  HEARTHFOLD_TAILOR_VERSION,
+  HEARTHFOLD_TAVERN_VERSION,
+  HEARTHFOLD_VILLAGE_SHOP_VERSION,
+  HEARTHFOLD_TOWNHOUSE_VERSION,
+  HEARTHFOLD_WEAVER_VERSION,
+  HEARTHFOLD_FARMHOUSE_VERSION,
+  HEARTHFOLD_STABLE_VERSION,
+  HEARTHFOLD_GRANARY_VERSION,
+} from '../config/assets/HearthfoldAssets.js';
+
+const HEARTHFOLD_LEVEL_ENTRANCE_KITS = [
+  HEARTHFOLD_COTTAGE_VERSION,
+  HEARTHFOLD_LOG_HOME_VERSION,
+  HEARTHFOLD_VILLAGE_SHOP_VERSION,
+  HEARTHFOLD_TOWNHOUSE_VERSION,
+  HEARTHFOLD_BAKERY_VERSION,
+  HEARTHFOLD_CARPENTER_VERSION,
+  HEARTHFOLD_COOPER_VERSION,
+  HEARTHFOLD_WEAVER_VERSION,
+  HEARTHFOLD_TAILOR_VERSION,
+  HEARTHFOLD_HERBALIST_VERSION,
+  HEARTHFOLD_HEALER_VERSION,
+  HEARTHFOLD_INN_VERSION,
+  HEARTHFOLD_TAVERN_VERSION,
+  HEARTHFOLD_MERCHANT_VERSION,
+  HEARTHFOLD_BARN_VERSION,
+  HEARTHFOLD_FARMHOUSE_VERSION,
+  HEARTHFOLD_STABLE_VERSION,
+  HEARTHFOLD_GRANARY_VERSION,
+];
+
 export const ROOF_TYPES = ['flat', 'gable', 'hipped', 'conical', 'domed', 'none', 'battlement'];
 export const BUILDING_SIDES = ['north', 'east', 'south', 'west'];
 const identifier = (value) =>
@@ -5,6 +50,10 @@ const identifier = (value) =>
 const finite = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const EPSILON = 1e-6;
+
+export function isHearthfoldJettyBuilding(spec) {
+  return [HEARTHFOLD_INN_VERSION, HEARTHFOLD_MERCHANT_VERSION].includes(spec.appearance?.kit);
+}
 
 export function structureDisplayName(spec) {
   const label = {
@@ -191,6 +240,58 @@ export function buildingFeatureLimits(spec, kind, feature) {
 export function buildingStairs(spec, riseFeet = 10) {
   if (!Number.isFinite(riseFeet) || riseFeet < 5 || riseFeet % 5 !== 0 || riseFeet > 100)
     throw new Error('Physical stairs require a positive five-foot rise');
+  if (
+    [HEARTHFOLD_TOWNHOUSE_VERSION, HEARTHFOLD_WEAVER_VERSION].includes(spec.appearance?.kit) ||
+    isHearthfoldJettyBuilding(spec)
+  ) {
+    if (riseFeet !== 10) throw new Error('The Hearthfold straight staircase needs a ten-foot rise');
+    const feet = (metres) => (metres * 10) / 3;
+    const x = feet(6.5);
+    const bottomZ = feet(4.5);
+    const steps = Array.from({ length: 15 }, (_, index) => {
+      const top = feet((index + 1) * 0.2);
+      const z = bottomZ - feet(index * 0.26);
+      return {
+        id: `step-${index}`,
+        bounds: {
+          min: { x: feet(6), y: top - feet(0.06), z: z - feet(0.175) },
+          max: { x: feet(6.96), y: top, z: z + feet(0.095) },
+        },
+      };
+    });
+    const layout = {
+      steps,
+      path: steps.map((step, index) => ({
+        x,
+        y: step.bounds.max.y,
+        z: bottomZ - feet(index * 0.26),
+      })),
+      entry: { x, y: 0, z: feet(4.95) },
+      exit: { x: feet(6) - 1, y: 0, z: bottomZ - feet(14 * 0.26) },
+      hole: {
+        min: { x: feet(6), y: -1000, z: 0 },
+        max: { x: feet(8), y: 1000, z: feet(4) },
+      },
+    };
+    if (!isHearthfoldJettyBuilding(spec)) return layout;
+    const shiftX = spec.appearance?.kit === HEARTHFOLD_MERCHANT_VERSION ? -feet(2) : 0;
+    const rotate = (point) => ({
+      x: point.z + feet(4) + shiftX,
+      y: point.y,
+      z: feet(10) - point.x,
+    });
+    const rotateBounds = ({ min, max }) => ({
+      min: { x: min.z + feet(4) + shiftX, y: min.y, z: feet(10) - max.x },
+      max: { x: max.z + feet(4) + shiftX, y: max.y, z: feet(10) - min.x },
+    });
+    return {
+      steps: layout.steps.map((step) => ({ ...step, bounds: rotateBounds(step.bounds) })),
+      path: layout.path.map(rotate),
+      entry: rotate(layout.entry),
+      exit: rotate(layout.exit),
+      hole: rotateBounds(layout.hole),
+    };
+  }
   const { length, width } = buildingDimensions(spec);
   const dx = spec.kind === 'turret' ? length / 2 - 11.25 : 0;
   const dz =
@@ -271,20 +372,28 @@ function clearLanding(spec, feature) {
 
 const WINDOW_SPACING = Object.freeze({ residential: 25, civic: 20, fortress: 30 });
 
-export function createWindowLayout(style, sides = BUILDING_SIDES, seed = undefined) {
+export function createWindowLayout(
+  style,
+  sides = BUILDING_SIDES,
+  seed = undefined,
+  rhythm = 'varied'
+) {
   if (
     !Object.hasOwn(WINDOW_SPACING, style) ||
     !Array.isArray(sides) ||
     sides.some((side) => !BUILDING_SIDES.includes(side)) ||
     new Set(sides).size !== sides.length ||
-    (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff))
+    (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) ||
+    !['varied', 'symmetric'].includes(rhythm) ||
+    (rhythm === 'symmetric' && (seed === undefined || style !== 'fortress'))
   )
     throw new Error('Choose a valid automatic window style and unique wall sides');
   return {
-    version: seed === undefined ? 1 : 2,
+    version: rhythm === 'symmetric' ? 3 : seed === undefined ? 1 : 2,
     style,
     sides: [...sides],
     ...(seed !== undefined ? { seed } : {}),
+    ...(rhythm === 'symmetric' ? { rhythm } : {}),
   };
 }
 
@@ -300,6 +409,11 @@ export function normalizeBuilding(input, spec) {
           'roof',
           'roofRiseFeet',
           'autoWindows',
+          'entryDoor',
+          'interiorMode',
+          'entranceStyle',
+          'facadeWindowLayout',
+          'nativeWindowLayout',
           'windows',
           'removedWindows',
           'balconies',
@@ -320,6 +434,15 @@ export function normalizeBuilding(input, spec) {
       (spec.kind === 'turret' ? 'battlement' : spec.kind === 'cellar' ? 'none' : 'gable'),
     roofRiseFeet: input.roofRiseFeet ?? 5,
     autoWindows: input.autoWindows ?? spec.kind !== 'cellar',
+    ...(input.entryDoor !== undefined ? { entryDoor: copy(input.entryDoor) } : {}),
+    ...(input.interiorMode !== undefined ? { interiorMode: input.interiorMode } : {}),
+    ...(input.entranceStyle !== undefined ? { entranceStyle: input.entranceStyle } : {}),
+    ...(input.facadeWindowLayout !== undefined
+      ? { facadeWindowLayout: input.facadeWindowLayout }
+      : {}),
+    ...(input.nativeWindowLayout !== undefined
+      ? { nativeWindowLayout: input.nativeWindowLayout }
+      : {}),
     stairs: input.stairs ?? true,
     windows: copy(input.windows ?? []),
     removedWindows: copy(input.removedWindows ?? []),
@@ -334,19 +457,27 @@ export function normalizeBuilding(input, spec) {
       !layout ||
       typeof layout !== 'object' ||
       Array.isArray(layout) ||
-      ![1, 2].includes(layout.version) ||
+      ![1, 2, 3].includes(layout.version) ||
       Object.keys(layout).some(
         (key) =>
-          !['version', 'style', 'sides', ...(layout.version === 2 ? ['seed'] : [])].includes(key)
+          ![
+            'version',
+            'style',
+            'sides',
+            ...(layout.version >= 2 ? ['seed'] : []),
+            ...(layout.version === 3 ? ['rhythm'] : []),
+          ].includes(key)
       ) ||
-      (layout.version === 2 && layout.seed === undefined) ||
+      (layout.version >= 2 && layout.seed === undefined) ||
+      (layout.version === 3 && layout.rhythm !== 'symmetric') ||
       !Array.isArray(layout.sides)
     )
       throw new Error('The saved automatic window layout is invalid');
     building.windowLayout = createWindowLayout(
       layout.style,
       layout.sides,
-      layout.version === 2 ? layout.seed : undefined
+      layout.version >= 2 ? layout.seed : undefined,
+      layout.version === 3 ? layout.rhythm : 'varied'
     );
   }
   if (input.cellarLayout !== undefined) {
@@ -486,6 +617,44 @@ export function normalizeBuilding(input, spec) {
     !finite(building.roofRiseFeet, 1, 30) ||
     typeof building.autoWindows !== 'boolean' ||
     typeof building.stairs !== 'boolean' ||
+    (building.interiorMode !== undefined &&
+      (spec.kind !== 'building' ||
+        ![
+          HEARTHFOLD_INN_VERSION,
+          HEARTHFOLD_TAVERN_VERSION,
+          HEARTHFOLD_CHAPEL_VERSION,
+          HEARTHFOLD_VILLAGE_SHOP_VERSION,
+          HEARTHFOLD_LOG_HOME_VERSION,
+          HEARTHFOLD_COOPER_VERSION,
+          HEARTHFOLD_HERBALIST_VERSION,
+          HEARTHFOLD_COTTAGE_VERSION,
+          HEARTHFOLD_TOWNHOUSE_VERSION,
+          HEARTHFOLD_BAKERY_VERSION,
+          HEARTHFOLD_WEAVER_VERSION,
+          HEARTHFOLD_TAILOR_VERSION,
+          HEARTHFOLD_HEALER_VERSION,
+          HEARTHFOLD_MERCHANT_VERSION,
+          HEARTHFOLD_FARMHOUSE_VERSION,
+          HEARTHFOLD_GRANARY_VERSION,
+        ].includes(spec.appearance?.kit) ||
+        building.interiorMode !== 'separate')) ||
+    (building.entranceStyle !== undefined &&
+      (spec.kind !== 'building' ||
+        !HEARTHFOLD_LEVEL_ENTRANCE_KITS.includes(spec.appearance?.kit) ||
+        building.entranceStyle !== 'level')) ||
+    (building.facadeWindowLayout !== undefined &&
+      (spec.appearance?.kit !== HEARTHFOLD_INN_VERSION ||
+        building.interiorMode !== 'separate' ||
+        building.facadeWindowLayout !== HEARTHFOLD_INN_FACADE_WINDOWS)) ||
+    (building.nativeWindowLayout !== undefined &&
+      (![
+        HEARTHFOLD_CARPENTER_VERSION,
+        HEARTHFOLD_BARN_VERSION,
+        HEARTHFOLD_SMITHY_VERSION,
+        HEARTHFOLD_STABLE_VERSION,
+      ].includes(spec.appearance?.kit) ||
+        building.nativeWindowLayout !== 1 ||
+        building.autoWindows)) ||
     !Array.isArray(building.windows) ||
     building.windows.length > 64 ||
     !Array.isArray(building.balconies) ||
@@ -497,6 +666,22 @@ export function normalizeBuilding(input, spec) {
     throw new Error(
       'Buildings use ten-foot storeys and quarter-turn orientations, with a valid roof and features'
     );
+  if (building.entryDoor !== undefined) {
+    const entry = building.entryDoor;
+    if (
+      spec.kind !== 'building' ||
+      !entry ||
+      typeof entry !== 'object' ||
+      Array.isArray(entry) ||
+      Object.keys(entry).some((key) => !['u', 'widthFeet', 'heightFeet'].includes(key)) ||
+      !finite(entry.u, 0, 1) ||
+      !finite(entry.widthFeet, 2.5, length - 2) ||
+      !finite(entry.heightFeet, 5, buildingLevelHeight({ ...spec, building }, 0) - 1) ||
+      entry.u * length - entry.widthFeet / 2 < 1 - EPSILON ||
+      entry.u * length + entry.widthFeet / 2 > length - 1 + EPSILON
+    )
+      throw new Error('The building entrance must fit its ground-floor wall');
+  }
   if (
     floors > 1 &&
     building.stairs &&
@@ -545,7 +730,8 @@ export function normalizeBuilding(input, spec) {
         kind === 'window' &&
         feature.floor === 0 &&
         feature.side === 'south' &&
-        Math.abs(feature.u - 0.5) * wallLength < (feature.widthFeet + 5) / 2 + 1 - EPSILON
+        Math.abs(feature.u - buildingEntryDoor({ ...spec, building }).u) * wallLength <
+          (feature.widthFeet + buildingEntryDoor({ ...spec, building }).widthFeet) / 2 + 1 - EPSILON
       )
         throw new Error('Leave a wall post between the window and the entrance door');
       if (kind === 'balcony' && !clearLanding({ ...spec, building }, feature))
@@ -557,7 +743,8 @@ export function normalizeBuilding(input, spec) {
 
 function composedWindows(spec, layout) {
   const { length, width } = buildingDimensions(spec),
-    levels = buildingLevels(spec, { includeDeck: false });
+    levels = buildingLevels(spec, { includeDeck: false }),
+    symmetric = layout.version === 3;
   const result = [];
   for (const [sideIndex, side] of BUILDING_SIDES.entries()) {
     if (!layout.sides.includes(side)) continue;
@@ -566,25 +753,37 @@ function composedWindows(spec, layout) {
       const random = createSeededRNG(
         (layout.seed ^
           Math.imul(level.id + 1, 0x85ebca6b) ^
-          Math.imul(sideIndex + 1, 0xc2b2ae35)) >>>
+          Math.imul(
+            (symmetric ? (['north', 'south'].includes(side) ? 0 : 1) : sideIndex) + 1,
+            0xc2b2ae35
+          )) >>>
           0,
         173
       );
       const choose = (values) => values[Math.floor(random() * values.length)];
       const roomHeight = buildingLevelHeight(spec, level.id);
       const hall =
+        !symmetric &&
         spec.kind !== 'turret' &&
         layout.style !== 'residential' &&
         levelIndex === 1 &&
         levels[levelIndex + 1]?.elevationFeet === level.elevationFeet + roomHeight &&
         span >= 25 &&
         ['north', 'east'].includes(side);
-      if (!hall && levelIndex > 1 && (level.id + sideIndex + (layout.seed % 4)) % 4 === 2) continue;
+      if (
+        !symmetric &&
+        !hall &&
+        levelIndex > 1 &&
+        (level.id + sideIndex + (layout.seed % 4)) % 4 === 2
+      )
+        continue;
       const count =
         spec.kind === 'turret' || hall
           ? 1
-          : Math.min(2, Math.max(1, Math.floor(span / WINDOW_SPACING[layout.style])));
-      const shift = choose([-0.07, 0, 0.07]);
+          : symmetric && levelIndex === 0 && side === 'south' && span >= 25
+            ? 2
+            : Math.min(2, Math.max(1, Math.floor(span / WINDOW_SPACING[layout.style])));
+      const shift = symmetric ? 0 : choose([-0.07, 0, 0.07]);
       for (let slot = 0; slot < count; slot++) {
         const sill = hall
           ? choose([1, 1.5, 2])
@@ -616,11 +815,17 @@ function composedWindows(spec, layout) {
         const u =
           spec.kind === 'turret'
             ? 0.5
-            : count === 2
-              ? (slot === 0 ? 0.28 : 0.72) + shift
-              : !level.id && side === 'south'
-                ? choose([0.22, 0.78])
-                : [0.35, 0.5, 0.65][(levelIndex + sideIndex + (layout.seed % 3)) % 3];
+            : symmetric
+              ? count === 2
+                ? slot === 0
+                  ? 0.28
+                  : 0.72
+                : 0.5
+              : count === 2
+                ? (slot === 0 ? 0.28 : 0.72) + shift
+                : !level.id && side === 'south'
+                  ? choose([0.22, 0.78])
+                  : [0.35, 0.5, 0.65][(levelIndex + sideIndex + (layout.seed % 3)) % 3];
         const window = {
           id: `f${level.id}-${side}-${slot}`,
           floor: level.id,
@@ -651,7 +856,12 @@ function composedWindows(spec, layout) {
           u * span + widthFeet / 2 > span - margin
         )
           continue;
-        if (!level.id && side === 'south' && Math.abs(u - 0.5) * span < (widthFeet + 5) / 2 + 1)
+        const entry = buildingEntryDoor(spec);
+        if (
+          !level.id &&
+          side === 'south' &&
+          Math.abs(u - entry.u) * span < (widthFeet + entry.widthFeet) / 2 + 1
+        )
           continue;
         if (!clearLanding(spec, window)) continue;
         result.push(window);
@@ -666,7 +876,7 @@ export function buildingWindows(spec) {
   const { length, width } = buildingDimensions(spec);
   const windows = new Map();
   const layout = spec.building.windowLayout;
-  if (spec.building.autoWindows && layout?.version === 2)
+  if (spec.building.autoWindows && layout?.version >= 2)
     for (const window of composedWindows(spec, layout)) windows.set(window.id, window);
   else if (spec.building.autoWindows)
     for (const { id: floor } of buildingLevels(spec, { includeDeck: false }))
@@ -697,7 +907,13 @@ export function buildingWindows(spec) {
             heightFeet: 5,
             sillFeet: 2,
           };
-          if (!floor && side === 'south' && Math.abs(window.u - 0.5) * span < 6) continue;
+          const entry = buildingEntryDoor(spec);
+          if (
+            !floor &&
+            side === 'south' &&
+            Math.abs(window.u - entry.u) * span < (window.widthFeet + entry.widthFeet) / 2 + 1
+          )
+            continue;
           if (!clearLanding(spec, window)) continue;
           windows.set(window.id, window);
         }
@@ -757,13 +973,43 @@ export function buildingWindowSections(spec, window) {
 
 export function buildingWallPoint(spec, side, u, offset = 0, y = 0) {
   const { length, width } = buildingDimensions(spec);
+  const groundWidth =
+    isHearthfoldJettyBuilding(spec) && Math.abs(y) < EPSILON ? width - 20 / 3 : width;
   return side === 'north'
-    ? { x: (u - 0.5) * length, y, z: -width / 2 - offset }
+    ? { x: (u - 0.5) * length, y, z: -groundWidth / 2 - offset }
     : side === 'south'
-      ? { x: (u - 0.5) * length, y, z: width / 2 + offset }
+      ? { x: (u - 0.5) * length, y, z: groundWidth / 2 + offset }
       : side === 'west'
         ? { x: -length / 2 - offset, y, z: (u - 0.5) * width }
         : { x: length / 2 + offset, y, z: (u - 0.5) * width };
+}
+
+const ENTRY_DOOR = Object.freeze({
+  side: 'south',
+  u: 0.5,
+  floor: 0,
+  widthFeet: 5,
+  sillFeet: 0,
+  heightFeet: 8,
+});
+
+export function buildingEntryDoor(spec) {
+  return spec.building?.entryDoor ? { ...ENTRY_DOOR, ...spec.building.entryDoor } : ENTRY_DOOR;
+}
+
+function balconyDoorOpening({ side, u, floor }) {
+  return { ...ENTRY_DOOR, side, u, floor };
+}
+
+export function buildingWallApertures(spec) {
+  return [
+    buildingEntryDoor(spec),
+    ...buildingWindows(spec),
+    ...(spec.building?.balconies ?? []).map(balconyDoorOpening),
+  ].map(({ side, u, floor, widthFeet, sillFeet, heightFeet }) => {
+    const bottom = buildingLevelElevation(spec, floor) + sillFeet;
+    return { side, u, widthFeet, bottom, top: bottom + heightFeet };
+  });
 }
 
 export function buildingLocalToFeet(spec, point) {
@@ -797,8 +1043,376 @@ function polyhedron(vertices, faces) {
   return { kind: 'polyhedron', vertices, faces };
 }
 
-export function buildingVolumes(spec) {
+function hearthfoldChapelVolumes(spec, porchBottomFeet) {
+  const { length, width } = buildingDimensions(spec);
+  const x = length / 2,
+    z = width / 2,
+    base = spec.baseFeet;
+  const wallHalf = 4 / 3;
+  const eave = base + 16,
+    ridge = eave + spec.building.roofRiseFeet;
+  const roofSpan = spec.building.roofRiseFeet / Math.tan((50 * Math.PI) / 180);
+  const entry = buildingEntryDoor(spec);
+  const center = (entry.u - 0.5) * length;
+  const solid = (name, min, max, operation = 'add', layer = 'ground') =>
+    box(spec, name, min, max, operation, layer);
+  const roof = solid(
+    'native-chapel-roof',
+    { x: -x, y: eave, z: -roofSpan },
+    { x, y: ridge, z: roofSpan },
+    'add',
+    'roof'
+  );
+  roof.shape = polyhedron(
+    [
+      { x: -x, y: eave, z: -roofSpan },
+      { x, y: eave, z: -roofSpan },
+      { x, y: eave, z: roofSpan },
+      { x: -x, y: eave, z: roofSpan },
+      { x: -x, y: ridge, z: 0 },
+      { x, y: ridge, z: 0 },
+    ],
+    [
+      [0, 1, 2, 3],
+      [0, 4, 5, 1],
+      [3, 2, 5, 4],
+      [0, 3, 4],
+      [1, 5, 2],
+    ]
+  );
+  const result = [
+    solid(
+      'shell',
+      { x: -x - wallHalf, y: base, z: -z - wallHalf },
+      { x: x + wallHalf, y: eave, z: z + wallHalf }
+    ),
+    solid(
+      'room',
+      { x: -x + wallHalf, y: base, z: -z + wallHalf },
+      { x: x - wallHalf, y: eave, z: z - wallHalf },
+      'subtract'
+    ),
+    solid(
+      'floor-surface',
+      { x: -x + wallHalf, y: base - 0.1, z: -z + wallHalf },
+      { x: x - wallHalf, y: base, z: z - wallHalf }
+    ),
+    solid(
+      'entry-door',
+      { x: center - entry.widthFeet / 2, y: base, z: z - wallHalf - 0.1 },
+      { x: center + entry.widthFeet / 2, y: base + entry.heightFeet, z: z + wallHalf + 0.1 },
+      'subtract'
+    ),
+    solid(
+      'porch',
+      { x: center - 5, y: porchBottomFeet, z: z - wallHalf },
+      { x: center + 5, y: base, z: z + 3.6 }
+    ),
+    solid(
+      'native-chapel-step-middle',
+      { x: center - 5.5, y: porchBottomFeet, z: z + 3.6 },
+      { x: center + 5.5, y: base - 0.24, z: z + 5.3 }
+    ),
+    solid(
+      'native-chapel-step-outer',
+      { x: center - 5.5, y: porchBottomFeet, z: z + 5.3 },
+      { x: center + 5.5, y: base - 0.44, z: z + 6.7 }
+    ),
+    ...[-1, 1].map((side) =>
+      solid(
+        `native-chapel-rail-${side < 0 ? 'west' : 'east'}`,
+        { x: center + (side < 0 ? -7.8 : 5.5), y: porchBottomFeet, z: z + 1.6 },
+        { x: center + (side < 0 ? -5.5 : 7.8), y: porchBottomFeet + 2.6, z: z + 8.7 }
+      )
+    ),
+    solid(
+      'native-chapel-ceiling',
+      { x: -x, y: eave - 0.5, z: -z },
+      { x, y: eave, z },
+      'add',
+      'roof'
+    ),
+    roof,
+  ];
+  if (spec.building.interiorMode === 'separate')
+    result.push(
+      solid(
+        'native-chapel-representation',
+        { x: -x + wallHalf, y: base, z: -z + wallHalf },
+        { x: x - wallHalf, y: eave, z: z - wallHalf }
+      )
+    );
+  return result;
+}
+
+export function isHearthfoldNativeExtraVolume(id, structureId) {
+  return (
+    typeof id === 'string' &&
+    typeof structureId === 'string' &&
+    id.startsWith(`${structureId}-native-`)
+  );
+}
+
+function hearthfoldTavernVolumes(spec, porchBottomFeet, porchTopFeet) {
+  const { length, width } = buildingDimensions(spec);
+  const x = length / 2,
+    z = width / 2,
+    base = spec.baseFeet,
+    top = base + spec.heightFeet;
+  const solid = (name, min, max, operation = 'add', layer = 'ground') =>
+    box(spec, name, min, max, operation, layer);
+  const entry = buildingEntryDoor(spec);
+  const center = (entry.u - 0.5) * length;
+  const mainRoof = solid(
+    'native-tavern-roof-main',
+    { x: -x, y: top, z: -z },
+    { x, y: top + spec.building.roofRiseFeet, z: 0 },
+    'add',
+    'roof'
+  );
+  mainRoof.shape = polyhedron(
+    [
+      { x: -x, y: top, z: -z },
+      { x, y: top, z: -z },
+      { x, y: top, z: 0 },
+      { x: -x, y: top, z: 0 },
+      { x: -x, y: top + spec.building.roofRiseFeet, z: -z / 2 },
+      { x, y: top + spec.building.roofRiseFeet, z: -z / 2 },
+    ],
+    [
+      [0, 1, 2, 3],
+      [0, 4, 5, 1],
+      [3, 2, 5, 4],
+      [0, 3, 4],
+      [1, 5, 2],
+    ]
+  );
+  const wingRoof = solid(
+    'native-tavern-roof-wing',
+    { x: -x, y: top, z: -z / 2 },
+    { x: 0, y: top + spec.building.roofRiseFeet, z },
+    'add',
+    'roof'
+  );
+  wingRoof.shape = polyhedron(
+    [
+      { x: -x, y: top, z: -z / 2 },
+      { x: 0, y: top, z: -z / 2 },
+      { x: 0, y: top, z },
+      { x: -x, y: top, z },
+      { x: -x / 2, y: top + spec.building.roofRiseFeet, z: -z / 2 },
+      { x: -x / 2, y: top + spec.building.roofRiseFeet, z },
+    ],
+    [
+      [0, 1, 2, 3],
+      [0, 4, 1],
+      [3, 2, 5],
+      [0, 3, 5, 4],
+      [1, 4, 5, 2],
+    ]
+  );
+  const result = [
+    solid('shell', { x: -x, y: base, z: -z }, { x, y: top, z: 0 }),
+    solid('native-tavern-wing-shell', { x: -x, y: base, z: 0 }, { x: 0, y: top, z }),
+    solid('room', { x: -x + 1, y: base, z: -z + 1 }, { x: x - 1, y: top, z: -1 }, 'subtract'),
+    solid(
+      'native-tavern-wing-room',
+      { x: -x + 1, y: base, z: 1 },
+      { x: -1, y: top, z: z - 1 },
+      'subtract'
+    ),
+    solid('native-tavern-join', { x: -x + 1, y: base, z: -1 }, { x: -1, y: top, z: 1 }, 'subtract'),
+    solid('floor-surface', { x: -x + 1, y: base - 0.1, z: -z + 1 }, { x: x - 1, y: base, z: 0 }),
+    solid(
+      'native-tavern-wing-floor',
+      { x: -x + 1, y: base - 0.1, z: 0 },
+      { x: -1, y: base, z: z - 1 }
+    ),
+    solid(
+      'entry-door',
+      { x: center - entry.widthFeet / 2, y: base, z: z - 1.5 },
+      { x: center + entry.widthFeet / 2, y: base + entry.heightFeet, z: z + 0.1 },
+      'subtract'
+    ),
+    ...(spec.building.entranceStyle === 'level'
+      ? []
+      : [
+          solid(
+            'porch',
+            { x: center - entry.widthFeet / 2, y: porchBottomFeet, z: z - 1 },
+            { x: center + entry.widthFeet / 2, y: porchTopFeet, z: z + 3 }
+          ),
+        ]),
+    solid(
+      'native-tavern-ceiling-main',
+      { x: -x, y: top - 0.5, z: -z },
+      { x, y: top, z: 0 },
+      'add',
+      'roof'
+    ),
+    solid(
+      'native-tavern-ceiling-wing',
+      { x: -x, y: top - 0.5, z: 0 },
+      { x: 0, y: top, z },
+      'add',
+      'roof'
+    ),
+    mainRoof,
+    wingRoof,
+  ];
+  if (spec.building.interiorMode === 'separate')
+    result.push(
+      solid(
+        'native-tavern-representation-main',
+        { x: -x + 1, y: base, z: -z + 1 },
+        { x: x - 1, y: top, z: 0 }
+      ),
+      solid(
+        'native-tavern-representation-wing',
+        { x: -x + 1, y: base, z: 0 },
+        { x: -1, y: top, z: z - 1 }
+      )
+    );
+  return result;
+}
+
+const smithyFeet = (metres) => (metres * 10) / 3;
+export const HEARTHFOLD_SMITHY_FLOOR_RISE_FEET = smithyFeet(0.16);
+export const HEARTHFOLD_SMITHY_ENTRIES = Object.freeze([
+  Object.freeze({ id: 'entry', u: 2.3 / 7, widthFeet: smithyFeet(2.4) }),
+  Object.freeze({ id: 'entry-east', u: 5.95 / 7, widthFeet: smithyFeet(0.6) }),
+]);
+
+export function isHearthfoldSmithyRenderedVolume(id, structureId) {
+  if (typeof id !== 'string' || typeof structureId !== 'string') return false;
+  const prefix = `${structureId}-`;
+  if (!id.startsWith(prefix)) return false;
+  const suffix = id.slice(prefix.length);
+  return (
+    ['shell', 'side-west', 'side-east', 'floor-surface', 'roof-shape'].includes(suffix) ||
+    suffix.startsWith('post-') ||
+    suffix.startsWith('fixture-')
+  );
+}
+
+export function hearthfoldSmithyFixtures() {
+  return [
+    ['forge', [0.85, 0, -1.84], [2.75, 2.79, -0.52]],
+    ['anvil', [-1.25, 0, -0.05], [-0.28, 0.97, 0.75]],
+    ['workbench', [-2.77, 0, -1.77], [-1.22, 0.79, -1.13]],
+    ['bellows', [0.07, 0, -1.66], [0.69, 0.72, -1.04]],
+    ['grindstone', [1.39, 0, 1.05], [2.25, 1.18, 1.85]],
+    ['sacks', [-2.87, 0, 0.79], [-1.89, 0.73, 1.72]],
+    ['quench', [-2.716, 0, -0.452], [-1.303, 0.76, 0.466]],
+  ].map(([id, min, max]) => ({
+    id,
+    bounds: {
+      min: { x: smithyFeet(min[0]), y: smithyFeet(min[1]), z: smithyFeet(min[2]) },
+      max: { x: smithyFeet(max[0]), y: smithyFeet(max[1]), z: smithyFeet(max[2]) },
+    },
+  }));
+}
+
+function hearthfoldSmithyVolumes(spec) {
+  const y = (metres) => spec.baseFeet + smithyFeet(metres - 0.16);
+  const add = (suffix, low, high, operation = 'add', layer = 'ground') =>
+    box(
+      spec,
+      suffix,
+      { x: smithyFeet(low[0]), y: y(low[1]), z: smithyFeet(low[2]) },
+      { x: smithyFeet(high[0]), y: y(high[1]), z: smithyFeet(high[2]) },
+      operation,
+      layer
+    );
+  const sloped = (x0, x1, z0, z1, bottom0, bottom1, top0, top1) =>
+    polyhedron(
+      [
+        [x0, bottom0, z0],
+        [x1, bottom0, z0],
+        [x1, bottom1, z1],
+        [x0, bottom1, z1],
+        [x0, top0, z0],
+        [x1, top0, z0],
+        [x1, top1, z1],
+        [x0, top1, z1],
+      ].map(([x, height, z]) => ({ x: smithyFeet(x), y: y(height), z: smithyFeet(z) })),
+      [
+        [0, 3, 2, 1],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+      ]
+    );
+  const west = add('side-west', [-3.25, 0.16, -1.85], [-2.69, 4.33, 2.29]);
+  west.shape = sloped(-3.25, -2.69, -1.85, 2.29, 0.16, 0.16, 4.33, 3.1);
+  const result = [
+    add('floor-surface', [-3.5, 0, -2.5], [3.5, 0.16, 2.5]),
+    add('shell', [-3.2, 0.16, -2.4], [3.2, 4.53, -1.85]),
+    west,
+    add('side-east', [2.68, 0.16, -1.91], [3.26, 1.07, 1.21]),
+    add('post-west', [-3.11, 0.16, 1.88], [-2.79, 2.82, 2.23]),
+    add('post-middle', [0.39, 0.16, 1.84], [0.71, 2.82, 2.2]),
+    add('post-east', [2.79, 0.16, 1.88], [3.11, 2.82, 2.22]),
+  ];
+  for (const entry of HEARTHFOLD_SMITHY_ENTRIES) {
+    const center = (entry.u - 0.5) * spec.lengthFeet;
+    result.push(
+      box(
+        spec,
+        entry.id === 'entry' ? 'entry-door' : entry.id,
+        { x: center - entry.widthFeet / 2, y: spec.baseFeet, z: smithyFeet(2.2) },
+        { x: center + entry.widthFeet / 2, y: y(2.8), z: smithyFeet(2.6) },
+        'subtract'
+      )
+    );
+  }
+  for (const window of buildingWindows(spec)) {
+    const center = (window.u - 0.5) * spec.lengthFeet;
+    result.push(
+      box(
+        spec,
+        `window-${window.id}`,
+        {
+          x: center - window.widthFeet / 2,
+          y: spec.baseFeet + window.sillFeet,
+          z: -spec.widthFeet / 2 - 0.1,
+        },
+        {
+          x: center + window.widthFeet / 2,
+          y: spec.baseFeet + window.sillFeet + window.heightFeet,
+          z: smithyFeet(-1.85) + 0.5,
+        },
+        'subtract'
+      )
+    );
+  }
+  for (const fixture of hearthfoldSmithyFixtures())
+    result.push(
+      box(
+        spec,
+        `fixture-${fixture.id}`,
+        { ...fixture.bounds.min, y: fixture.bounds.min.y + spec.baseFeet },
+        { ...fixture.bounds.max, y: fixture.bounds.max.y + spec.baseFeet }
+      )
+    );
+  const roof = add('roof-shape', [-3.62, 2.71, -2.8], [3.62, 4.76, 2.88], 'add', 'roof');
+  roof.shape = sloped(-3.62, 3.62, -2.8, 2.88, 4.6, 2.71, 4.76, 2.99);
+  result.push(roof);
+  return result;
+}
+
+export function buildingVolumes(
+  spec,
+  { porchBottomFeet = spec.baseFeet - 0.5, porchTopFeet = spec.baseFeet } = {}
+) {
   if (spec.kind === 'cellar') return cellarVolumes(spec);
+  if (spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION) return hearthfoldSmithyVolumes(spec);
+  if (spec.appearance?.kit === HEARTHFOLD_CHAPEL_VERSION)
+    return hearthfoldChapelVolumes(spec, porchBottomFeet);
+  if (spec.appearance?.kit === HEARTHFOLD_TAVERN_VERSION)
+    return hearthfoldTavernVolumes(spec, porchBottomFeet, porchTopFeet);
   const { length, width } = buildingDimensions(spec),
     base = spec.baseFeet,
     top = base + spec.heightFeet;
@@ -862,7 +1476,10 @@ export function buildingVolumes(spec) {
         'subtract'
       )
     );
-  const cut = (id, side, u, floor, apertureWidth, sill, height) => {
+  const cut = (
+    id,
+    { side, u, floor, widthFeet: apertureWidth, sillFeet: sill, heightFeet: height }
+  ) => {
     const along = ['north', 'south'].includes(side) ? 'x' : 'z';
     const thin = along === 'x' ? 'z' : 'x';
     const elevation = buildingLevelElevation(spec, floor);
@@ -886,27 +1503,106 @@ export function buildingVolumes(spec) {
     hi[thin] = Math.max(point[thin] + sign * 0.1, point[thin] - sign * thickness);
     result.push(box(spec, id, lo, hi, 'subtract'));
   };
-  cut('entry-door', 'south', 0.5, 0, 5, 0, 8);
-  result.push(
-    box(
-      spec,
-      'porch',
-      { x: -2.5, y: base - 0.5, z: width / 2 - 1 },
-      { x: 2.5, y: base, z: width / 2 + 3 }
-    )
-  );
-  for (const window of buildingWindows(spec))
-    cut(
-      `window-${window.id}`,
-      window.side,
-      window.u,
-      window.floor,
-      window.widthFeet,
-      window.sillFeet,
-      window.heightFeet
+  const entry = buildingEntryDoor(spec);
+  cut('entry-door', entry);
+  const entryCenter = (entry.u - 0.5) * length;
+  if (isHearthfoldJettyBuilding(spec)) {
+    const inset = 10 / 3,
+      lowerTop = base + 10,
+      low = -width / 2 + inset,
+      high = width / 2 - inset;
+    for (const [name, z0, z1] of [
+      ['north', -width / 2, low],
+      ['south', high, width / 2],
+    ]) {
+      result.push(
+        box(
+          spec,
+          `native-jetty-trim-${name}`,
+          {
+            x: -length / 2,
+            y: spec.building.entranceStyle === 'level' ? base : base - 0.11,
+            z: z0,
+          },
+          { x: length / 2, y: lowerTop, z: z1 },
+          'subtract'
+        )
+      );
+      result.push(
+        box(
+          spec,
+          `native-jetty-deck-${name}`,
+          { x: -length / 2, y: lowerTop - 0.5, z: z0 },
+          { x: length / 2, y: lowerTop, z: z1 }
+        )
+      );
+      const outer = 1.15;
+      const beamMinZ = name === 'north' ? z0 - outer : z0;
+      const beamMaxZ = name === 'south' ? z1 + outer : z1;
+      result.push(
+        box(
+          spec,
+          `native-jetty-beam-${name}`,
+          { x: -length / 2, y: lowerTop - 4 / 3, z: beamMinZ },
+          { x: length / 2, y: lowerTop, z: beamMaxZ }
+        )
+      );
+      for (const [end, x] of [
+        ['west', -length / 2],
+        ['east', length / 2],
+      ]) {
+        result.push(
+          box(
+            spec,
+            `native-jetty-bracket-${name}-${end}`,
+            { x: x - 5 / 6, y: lowerTop - 3.55, z: name === 'north' ? beamMinZ : z0 + 0.4 },
+            { x: x + 5 / 6, y: lowerTop + 0.15, z: name === 'north' ? z1 - 0.4 : beamMaxZ }
+          )
+        );
+      }
+    }
+    result.push(
+      box(
+        spec,
+        'native-jetty-wall-north',
+        { x: -length / 2, y: base, z: low },
+        { x: length / 2, y: lowerTop, z: low + 1 }
+      )
     );
+    for (const [name, x0, x1] of [
+      ['left', -length / 2, entryCenter - entry.widthFeet / 2],
+      ['right', entryCenter + entry.widthFeet / 2, length / 2],
+    ])
+      result.push(
+        box(
+          spec,
+          `native-jetty-wall-south-${name}`,
+          { x: x0, y: base, z: high - 1 },
+          { x: x1, y: lowerTop, z: high }
+        )
+      );
+    result.push(
+      box(
+        spec,
+        'native-jetty-wall-lintel',
+        { x: entryCenter - entry.widthFeet / 2, y: base + entry.heightFeet, z: high - 1 },
+        { x: entryCenter + entry.widthFeet / 2, y: lowerTop, z: high }
+      )
+    );
+  }
+  const entryWallZ = isHearthfoldJettyBuilding(spec) ? width / 2 - 10 / 3 : width / 2;
+  if (spec.building.entranceStyle !== 'level')
+    result.push(
+      box(
+        spec,
+        'porch',
+        { x: entryCenter - entry.widthFeet / 2, y: porchBottomFeet, z: entryWallZ - 1 },
+        { x: entryCenter + entry.widthFeet / 2, y: porchTopFeet, z: entryWallZ + 3 }
+      )
+    );
+  for (const window of buildingWindows(spec)) cut(`window-${window.id}`, window);
   for (const balcony of spec.building.balconies) {
-    cut(`balcony-${balcony.id}-door`, balcony.side, balcony.u, balcony.floor, 5, 0, 8);
+    cut(`balcony-${balcony.id}-door`, balconyDoorOpening(balcony));
     const along = ['north', 'south'].includes(balcony.side) ? 'x' : 'z',
       thin = along === 'x' ? 'z' : 'x';
     const sign = ['east', 'south'].includes(balcony.side) ? 1 : -1;
@@ -941,6 +1637,17 @@ export function buildingVolumes(spec) {
     rail('outer-rail', { ...low, [thin]: outside - 0.25 }, { ...high, [thin]: outside + 0.25 });
     rail('left-rail', low, { ...high, [along]: low[along] + 0.5 });
     rail('right-rail', { ...low, [along]: high[along] - 0.5 }, high);
+  }
+  if (spec.building.interiorMode === 'separate') {
+    const inset = isHearthfoldJettyBuilding(spec) ? 10 / 3 : 0;
+    result.push(
+      box(
+        spec,
+        'native-representation-block',
+        { x: min.x + 1, y: base, z: min.z + inset + 1 },
+        { x: max.x - 1, y: top, z: max.z - inset - 1 }
+      )
+    );
   }
   const { roof, roofRiseFeet: rise } = spec.building;
   if (roof === 'battlement') {

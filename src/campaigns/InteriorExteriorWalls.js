@@ -1,0 +1,315 @@
+import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
+import { getConstructionAppearance } from '../config/biome/ConstructionPalettes.js';
+import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
+import { PROTECTED_SCENERY_PACKS } from '../config/assets/BiomeSceneryAssets.js';
+import { cavernRidgeElevation, cavernRockColor } from '../terrain/generation/CavernInteriors.js';
+import { createBoxCell, createConvexCell, subtractCell } from '../terrain/ConvexGeometry.js';
+import { interiorWallGridLocation } from './InteriorAreaShape.js';
+import { windowCreatureDimensions } from './CampaignConnectionGeometry.js';
+
+const CELL_FEET = 5;
+const PADDING_CELLS = 2;
+const DIRECTIONS = {
+  north: [0, -1],
+  east: [1, 0],
+  south: [0, 1],
+  west: [-1, 0],
+};
+
+export function createInteriorExteriorWalls(map, openings, { assetPack = 'standard' } = {}) {
+  const { grid, terrain } = map;
+  const mask = grid.interiorMask;
+  if (
+    grid.exteriorWalls !== true ||
+    !PLANNED_INTERIOR_BIOMES.includes(terrain.biome) ||
+    !Array.isArray(mask) ||
+    !Array.isArray(openings) ||
+    !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack)
+  )
+    throw new Error('Exterior walls require a planned room footprint and its openings');
+  const inside = (x, z) => mask[z]?.[x] === true;
+  const key = (x, z) => `${x}:${z}`;
+  const tunnel = new Set();
+  const openingEdges = new Map();
+  const area = { widthFeet: grid.cols * CELL_FEET, depthFeet: grid.rows * CELL_FEET };
+  for (const end of openings) {
+    if (!end.side) continue;
+    const direction = DIRECTIONS[end.side];
+    if (!direction) throw new Error('An exterior wall opening has an invalid direction');
+    const { x, z } = interiorWallGridLocation(grid, end);
+    const edge = `${x}:${z}:${end.side}`;
+    if (openingEdges.has(edge)) throw new Error('Exterior wall openings cannot overlap');
+    openingEdges.set(edge, end.window || null);
+    for (let distance = 1; ; distance++) {
+      const px = x + direction[0] * distance;
+      const pz = z + direction[1] * distance;
+      if (
+        px < -PADDING_CELLS ||
+        pz < -PADDING_CELLS ||
+        px >= grid.cols + PADDING_CELLS ||
+        pz >= grid.rows + PADDING_CELLS ||
+        inside(px, pz)
+      )
+        break;
+      tunnel.add(key(px, pz));
+    }
+  }
+  const tallestWindow = Math.max(
+    0,
+    ...[...openingEdges.values()].map((window) =>
+      window ? window.sillFeet + window.heightFeet : 0
+    )
+  );
+  const wallHeightFeet = Math.max(10, Math.ceil(tallestWindow / 10) * 10);
+  const natural = CAVERN_BIOME_KEYS.includes(terrain.biome);
+  const feetPerLevel = (terrain.worldElevationUnit * CELL_FEET) / grid.tileWorldSize;
+  const floorFeet = natural
+    ? Math.min(...terrain.heights.flatMap((row, z) => row.filter((_, x) => inside(x, z)))) *
+      feetPerLevel
+    : 0;
+  const paddingFeet = PADDING_CELLS * CELL_FEET;
+  const appearance = natural
+    ? null
+    : getConstructionAppearance(terrain.biome, terrain.constructionVariant ?? terrain.seed);
+  const material = natural
+    ? { materialRole: 'rock', materialColor: cavernRockColor(terrain.biome), materialStyle: 'none' }
+    : {
+        materialRole: 'masonry',
+        materialColor: appearance.wallColor,
+        materialStyle: appearance.wallMaterial,
+      };
+  const cells = [];
+  const specs = [];
+  const add = (bounds, id, gridX, gridZ, lintel = false, side = null) => {
+    const translated = {
+      min: { ...bounds.min, x: bounds.min.x + paddingFeet, z: bounds.min.z + paddingFeet },
+      max: { ...bounds.max, x: bounds.max.x + paddingFeet, z: bounds.max.z + paddingFeet },
+    };
+    const cell = createBoxCell(translated, {
+      id: natural ? 'terrain' : id,
+      layerId: 'ground',
+      source: 'generated',
+      gridX,
+      gridZ,
+      lintel,
+      ...material,
+    });
+    if (!cell) throw new Error('An exterior wall has invalid physical dimensions');
+    cells.push(cell);
+    const facadeModelKey =
+      assetPack === 'hearthfold'
+        ? HEARTHFOLD_INTERIOR_WALLS[terrain.biome]
+        : terrain.biome === 'dungeon'
+          ? 'source-dungeon-wall'
+          : null;
+    if (!facadeModelKey) return;
+    const horizontal = ['north', 'south'].includes(side);
+    specs.push({
+      id,
+      kind: 'wall',
+      style: 'plain',
+      source: 'generated',
+      xFeet: (bounds.min.x + bounds.max.x) / 2,
+      zFeet: (bounds.min.z + bounds.max.z) / 2,
+      baseFeet: bounds.min.y,
+      heightFeet: bounds.max.y - bounds.min.y,
+      lengthFeet: horizontal ? bounds.max.x - bounds.min.x : bounds.max.z - bounds.min.z,
+      widthFeet: 1.02,
+      angleRadians: horizontal ? 0 : Math.PI / 2,
+      appearance: { ...appearance, facadeModelKey },
+    });
+  };
+  if (natural) {
+    const rock = new Map();
+    for (let z = 0; z < grid.rows; z++)
+      for (let x = 0; x < grid.cols; x++) {
+        if (!inside(x, z)) continue;
+        for (let dz = -PADDING_CELLS; dz <= PADDING_CELLS; dz++)
+          for (let dx = -PADDING_CELLS; dx <= PADDING_CELLS; dx++) {
+            const px = x + dx;
+            const pz = z + dz;
+            if (!inside(px, pz) && !tunnel.has(key(px, pz)))
+              rock.set(key(px, pz), { x: px, z: pz });
+          }
+      }
+    for (const { x, z } of rock.values()) {
+      const top = Math.max(floorFeet + 10, cavernRidgeElevation(x, z, terrain.seed) * feetPerLevel);
+      add(
+        {
+          min: { x: x * CELL_FEET, y: floorFeet, z: z * CELL_FEET },
+          max: { x: (x + 1) * CELL_FEET, y: top, z: (z + 1) * CELL_FEET },
+        },
+        `exterior:rock:${x + PADDING_CELLS}:${z + PADDING_CELLS}`,
+        x,
+        z
+      );
+    }
+  } else {
+    for (let z = 0; z < grid.rows; z++)
+      for (let x = 0; x < grid.cols; x++) {
+        if (!inside(x, z)) continue;
+        for (const [side, [dx, dz]] of Object.entries(DIRECTIONS)) {
+          if (inside(x + dx, z + dz)) continue;
+          const edge = `${x}:${z}:${side}`;
+          const window = openingEdges.get(edge);
+          const segments = window
+            ? [
+                [0, window.sillFeet, 'sill'],
+                [window.sillFeet + window.heightFeet, wallHeightFeet, 'lintel'],
+              ]
+            : [[openingEdges.has(edge) ? 8 : 0, wallHeightFeet, 'wall']];
+          const wallBounds = (bottom, top, start, finish) => {
+            const min = { x: x * CELL_FEET, y: bottom, z: z * CELL_FEET };
+            const max = { x: (x + 1) * CELL_FEET, y: top, z: (z + 1) * CELL_FEET };
+            if (side === 'north') [min.z, max.z] = [min.z - 1, min.z];
+            if (side === 'south') [min.z, max.z] = [max.z, max.z + 1];
+            if (side === 'west') [min.x, max.x] = [min.x - 1, min.x];
+            if (side === 'east') [min.x, max.x] = [max.x, max.x + 1];
+            if (['north', 'south'].includes(side)) [min.x, max.x] = [start, finish];
+            else [min.z, max.z] = [start, finish];
+            return { min, max };
+          };
+          const along = ['north', 'south'].includes(side) ? x : z;
+          const start = along * CELL_FEET;
+          const finish = start + CELL_FEET;
+          const id = `exterior:wall:${side}:${x}:${z}`;
+          for (const [bottom, top, part] of segments) {
+            if (top <= bottom) continue;
+            add(
+              wallBounds(bottom, top, start, finish),
+              window ? `${id}:${part}` : id,
+              x,
+              z,
+              window ? part === 'lintel' : openingEdges.has(edge),
+              side
+            );
+          }
+          if (window) {
+            if (
+              !Number.isFinite(window.centerFeet) ||
+              !Number.isFinite(window.widthFeet) ||
+              window.widthFeet <= 0
+            )
+              throw new Error('An exterior window requires its physical width and position');
+            const low = Math.max(start, window.centerFeet - window.widthFeet / 2);
+            const high = Math.min(finish, window.centerFeet + window.widthFeet / 2);
+            if (low >= high) throw new Error('An exterior window does not meet its wall');
+            for (const [first, last, name] of [
+              [start, low, 'left'],
+              [high, finish, 'right'],
+            ])
+              if (last > first)
+                add(
+                  wallBounds(window.sillFeet, window.sillFeet + window.heightFeet, first, last),
+                  `${id}:jamb-${name}`,
+                  x,
+                  z,
+                  false,
+                  side
+                );
+            if (window.openingOutlineFeet !== undefined) {
+              const outline = window.openingOutlineFeet;
+              if (
+                !Array.isArray(outline) ||
+                outline.length < 3 ||
+                outline.length > 64 ||
+                outline.some(
+                  (point) =>
+                    !Array.isArray(point) || point.length !== 2 || !point.every(Number.isFinite)
+                )
+              )
+                throw new Error('An arched exterior window requires a valid opening outline');
+              const bounds = wallBounds(
+                window.sillFeet,
+                window.sillFeet + window.heightFeet,
+                low,
+                high
+              );
+              const normal = ['north', 'south'].includes(side) ? 'z' : 'x';
+              const face = (coordinate) =>
+                outline.map(([alongFeet, heightFeet]) => ({
+                  x: (normal === 'z' ? alongFeet : coordinate) + paddingFeet,
+                  y: heightFeet,
+                  z: (normal === 'x' ? alongFeet : coordinate) + paddingFeet,
+                }));
+              const front = face(bounds.min[normal]);
+              const back = face(bounds.max[normal]);
+              const center = Object.fromEntries(
+                ['x', 'y', 'z'].map((axis) => [
+                  axis,
+                  [...front, ...back].reduce((sum, point) => sum + point[axis], 0) /
+                    (outline.length * 2),
+                ])
+              );
+              const opening = createConvexCell(
+                [
+                  front,
+                  [...back].reverse(),
+                  ...front.map((point, index) => {
+                    const next = (index + 1) % front.length;
+                    return [point, front[next], back[next], back[index]];
+                  }),
+                ],
+                {},
+                center
+              );
+              const aperture = createBoxCell(
+                {
+                  min: {
+                    ...bounds.min,
+                    x: bounds.min.x + paddingFeet,
+                    z: bounds.min.z + paddingFeet,
+                  },
+                  max: {
+                    ...bounds.max,
+                    x: bounds.max.x + paddingFeet,
+                    z: bounds.max.z + paddingFeet,
+                  },
+                },
+                { layerId: 'ground', source: 'generated', ...material }
+              );
+              if (!opening || !aperture)
+                throw new Error('An arched exterior window has invalid physical dimensions');
+              const body = windowCreatureDimensions(window.maxCreatureSize ?? 'medium');
+              const alongAxis = normal === 'z' ? 'x' : 'z';
+              // Retain the centred climbing-body reveal underneath the stone frame.
+              const clearance = createBoxCell({
+                min: {
+                  ...aperture.bounds.min,
+                  [alongAxis]: window.centerFeet + paddingFeet - body.width / 2,
+                },
+                max: {
+                  ...aperture.bounds.max,
+                  [alongAxis]: window.centerFeet + paddingFeet + body.width / 2,
+                  y: Math.min(aperture.bounds.max.y, window.sillFeet + body.height),
+                },
+              });
+              if (!clearance)
+                throw new Error('An arched exterior window has invalid climbing clearance');
+              const infill = subtractCell(aperture, opening).flatMap((cell) =>
+                subtractCell(cell, clearance)
+              );
+              for (const [index, cell] of infill.entries())
+                cells.push({
+                  ...cell,
+                  id: `${id}:arch:${index}`,
+                  gridX: x,
+                  gridZ: z,
+                  lintel: false,
+                });
+            }
+          }
+        }
+      }
+  }
+  return {
+    kind: 'grid',
+    cells,
+    specs,
+    paddingFeet,
+    passageDepthFeet: natural ? paddingFeet : 0,
+    floorFeet,
+    widthFeet: area.widthFeet + paddingFeet * 2,
+    depthFeet: area.depthFeet + paddingFeet * 2,
+  };
+}

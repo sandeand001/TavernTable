@@ -6,6 +6,7 @@ import {
   coalesceMovementPresentations,
 } from '../../scene/token-adapter/SavedPlacements.js';
 import {
+  validateLivePlayerPresentation,
   validatePlayerMotion,
   validatePlayerVisual,
 } from '../../campaigns/PlayerPublicProtocol.js';
@@ -27,12 +28,18 @@ export function attachHostSessionUpdates({
   discard.hidden = true;
   parent.append(discard);
   let pending = false;
+  let pendingRequiresUpdate = false;
   let updating = false;
   let closed = false;
   let timer = null;
   let lastKind = null;
   let presentations = [];
+  const presented = new Set();
   let initialCheckpointReady = services.autosave.ready;
+  const presentationKey = (entry) =>
+    entry?.kind === 'move' && typeof entry.commandId === 'string'
+      ? JSON.stringify([entry.commandId, entry.tokenId, entry.motion?.from, entry.motion?.route])
+      : null;
   const conflictingWork = () =>
     services.autosave?.dirty ||
     services.autosave?.writing ||
@@ -40,12 +47,75 @@ export function attachHostSessionUpdates({
     services.autosave?.sharedConflict ||
     services.library.failure ||
     services.library.isSaving ||
-    services.library.pendingScenes ||
-    isCampaignActionInProgress(gameManager);
+    services.library.pendingScenes;
+  const saveInProgress = () =>
+    !!(services.autosave?.writing || services.library.isSaving || services.library.pendingScenes);
   const pauseConflict = () => {
     pending = true;
+    pendingRequiresUpdate = true;
     const error = services.autosave.pauseForSharedUpdate();
     output.textContent = `Paused / conflict: ${error.message}`;
+  };
+  const finishCommittedMotion = (token, entry) => {
+    const adapter = gameManager.token3DAdapter;
+    const finish = () => adapter.finishApprovedMovement?.(token, entry.motion.route.at(-1));
+    if (finish()) return;
+    const pending = adapter._approvedMovementRequests?.get(token);
+    if (pending?.ready)
+      void pending.ready
+        .then((ready) => {
+          if (ready) finish();
+        })
+        .catch((error) =>
+          GameErrors.rendering(error, {
+            component: 'HostSessionUpdates',
+            operation: 'finishCommittedPresentation',
+            tokenId: token.id,
+          })
+        );
+  };
+  const presentImmediately = (entry, { live = false } = {}) => {
+    try {
+      if (live) validateLivePlayerPresentation(entry);
+      else if (entry.motion) validatePlayerMotion(entry.motion);
+      const token = gameManager.placedTokens.find(({ id }) => id === entry.tokenId);
+      if (!token) return;
+      if (entry.kind === 'move-finish') {
+        gameManager.token3DAdapter.finishApprovedMovement?.(token, entry.placement);
+        return;
+      }
+      if (entry.kind !== 'move') return;
+      const key = presentationKey(entry);
+      if (key && presented.has(key)) {
+        if (!live && entry.motion.completed === true) finishCommittedMotion(token, entry);
+        return;
+      }
+      if (key) {
+        if (presented.size >= 512) presented.delete(presented.values().next().value);
+        presented.add(key);
+      }
+      const completion = gameManager.token3DAdapter.playApprovedMovement(token, {
+        tokenId: entry.tokenId,
+        commandId: entry.commandId,
+        ...entry.motion,
+        continuing: entry.motion.completed === false ? entry.motion.continuing : live,
+        holdUntilFinish: live && entry.motion.completed === true,
+      });
+      if (!live && entry.motion.completed === true) finishCommittedMotion(token, entry);
+      void completion.catch((error) => {
+        if (key) presented.delete(key);
+        GameErrors.rendering(error, {
+          component: 'HostSessionUpdates',
+          operation: live ? 'livePresentation' : 'acceptedPresentation',
+          tokenId: entry.tokenId,
+        });
+      });
+    } catch (error) {
+      GameErrors.gameState(error, {
+        component: 'HostSessionUpdates',
+        operation: live ? 'readLivePresentation' : 'readAcceptedPresentation',
+      });
+    }
   };
   const applyState = async (state, options = {}) => {
     const library = services.library;
@@ -105,6 +175,8 @@ export function attachHostSessionUpdates({
             gameManager.campaignMapId,
             entry.motion.from.mapId
           )) &&
+        !gameManager.token3DAdapter._approvedMovements?.has(token) &&
+        !gameManager.token3DAdapter._approvedMovementRequests?.has(token) &&
         samePlacement(current, entry.motion.from) &&
         samePlacement(entry.motion.route.at(-1), sceneActorPlacement(scene, actor))
       )
@@ -112,6 +184,10 @@ export function attachHostSessionUpdates({
     }
     if (JSON.stringify(state.campaign.sourcePacks) !== JSON.stringify(library.campaign.sourcePacks))
       throw new Error('Campaign sources changed in another host window. Reopen this campaign.');
+    if (options.rebaseShared)
+      await services.autosave.rebaseSharedUpdate(state, {
+        allowMovementInProgress: options.preserveMovingActors === true,
+      });
     if (
       !options.discardLocal &&
       state.sceneRevision !== library.sceneRevision &&
@@ -130,6 +206,11 @@ export function attachHostSessionUpdates({
       else library.reload(state);
       services.campaign = library.campaign;
       for (const character of library.list()) notifyCharacterChanged(gameManager, character.id);
+    }
+    for (const actor of scene?.creatures || []) {
+      const token = gameManager.placedTokens.find(({ id }) => id === actor.id);
+      if (!token) continue;
+      gameManager.token3DAdapter.finishApprovedMovement?.(token, sceneActorPlacement(scene, actor));
     }
     presentations = presentations.filter((entry) => entry.sceneRevision > state.sceneRevision);
     await Promise.all(
@@ -155,7 +236,22 @@ export function attachHostSessionUpdates({
       output.textContent = services.autosave.status.text;
       return;
     }
-    if (conflictingWork()) {
+    if (isCampaignActionInProgress(gameManager, { allowMovementCheckpoint: true })) {
+      pending = true;
+      output.textContent =
+        'Waiting for the current DM action to finish before applying the player update.';
+      timer = setTimeout(() => void refresh(), 100);
+      return;
+    }
+    const canRebase =
+      services.autosave.canRebaseSharedUpdate?.({ allowMovementInProgress: true }) === true;
+    if (saveInProgress() && !canRebase) {
+      pending = true;
+      output.textContent = 'Player update waiting for the current save to finish.';
+      timer = setTimeout(() => void refresh(), 50);
+      return;
+    }
+    if (conflictingWork() && !canRebase && pendingRequiresUpdate) {
       pauseConflict();
       return;
     }
@@ -165,16 +261,62 @@ export function attachHostSessionUpdates({
       return;
     }
     updating = true;
+    const connectionOnly = !pendingRequiresUpdate;
     pending = false;
+    pendingRequiresUpdate = false;
     try {
       const state = await store.readCharacters(services.campaign.id);
       if (closed) return;
-      if (conflictingWork()) {
+      if (isCampaignActionInProgress(gameManager, { allowMovementCheckpoint: true })) {
+        pending = true;
+        pendingRequiresUpdate ||= !connectionOnly;
+        return;
+      }
+      const rebaseShared =
+        services.autosave.canRebaseSharedUpdate?.({ allowMovementInProgress: true }) === true;
+      if (saveInProgress() && !rebaseShared) {
+        pending = true;
+        pendingRequiresUpdate ||= !connectionOnly;
+        return;
+      }
+      if (
+        connectionOnly &&
+        !pendingRequiresUpdate &&
+        !services.autosave.error &&
+        !services.autosave.sharedConflict &&
+        !services.library.failure &&
+        state.sceneRevision === services.library.sceneRevision &&
+        state.revision === services.library.revision &&
+        JSON.stringify(state.campaign.sourcePacks) ===
+          JSON.stringify(services.library.campaign.sourcePacks) &&
+        conflictingWork()
+      ) {
+        output.textContent = 'Shared scene and character data are up to date.';
+        return;
+      }
+      if (conflictingWork() && !rebaseShared) {
         pauseConflict();
         return;
       }
-      await applyState(state);
+      const movementActive = isCampaignActionInProgress(gameManager);
+      const preserveMovingActors =
+        movementActive &&
+        (rebaseShared ||
+          services.autosave.canReconcileSharedUpdate?.(state, {
+            allowMovementInProgress: true,
+          }) === true);
+      if (movementActive && !preserveMovingActors) {
+        pauseConflict();
+        return;
+      }
+      await applyState(state, {
+        rebaseShared,
+        preserveMovingActors,
+      });
     } catch (error) {
+      for (const token of gameManager.placedTokens)
+        if (gameManager.token3DAdapter._approvedMovements?.get(token)?.holdUntilFinish)
+          gameManager.token3DAdapter.cancelApprovedMovement(token);
       output.textContent = error.message;
       GameErrors.gameState(error, { component: 'HostSessionUpdates', operation: 'refresh' });
     } finally {
@@ -209,6 +351,7 @@ export function attachHostSessionUpdates({
     const expectedGeneration = services.autosave.generation;
     updating = true;
     pending = false;
+    pendingRequiresUpdate = false;
     updateDiscard();
     try {
       const state = await store.readCharacters(services.campaign.id);
@@ -216,6 +359,7 @@ export function attachHostSessionUpdates({
       await applyState(state, { discardLocal: true, expectedGeneration });
     } catch (error) {
       pending = true;
+      pendingRequiresUpdate = true;
       output.textContent = error.message;
       GameErrors.gameState(error, {
         component: 'HostSessionUpdates',
@@ -229,6 +373,11 @@ export function attachHostSessionUpdates({
   };
   discard.addEventListener('click', discardDraft);
   const unsubscribe = store.subscribeChanges((event) => {
+    if (event.type === 'live-presentations') {
+      if (event.campaignId !== services.campaign.id || !Array.isArray(event.presentations)) return;
+      for (const entry of event.presentations) presentImmediately(entry, { live: true });
+      return;
+    }
     if (event.type === 'disconnected') {
       output.textContent = 'Session connection interrupted. Reconnecting...';
       return;
@@ -244,6 +393,7 @@ export function attachHostSessionUpdates({
     if (local && event.reconcile !== true) return;
     if (event.reconcile === true) {
       presentations = [];
+      presented.clear();
       for (const token of gameManager.placedTokens)
         gameManager.token3DAdapter.cancelApprovedMovement(token);
     }
@@ -259,8 +409,10 @@ export function attachHostSessionUpdates({
           return;
         }
         presentations = [...presentations, ...event.presentations].slice(-256);
+        for (const entry of event.presentations) presentImmediately(entry);
       }
       lastKind = event.kind || lastKind;
+      pendingRequiresUpdate ||= event.type !== 'connected';
       pending = true;
       void refresh();
     }

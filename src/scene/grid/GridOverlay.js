@@ -2,7 +2,28 @@
 // Extracted from ThreeSceneManager.js (Phase 6). Installed via mixin pattern.
 
 import { GRID_CONFIG } from '../../config/GameConstants.js';
+import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
+import { HEARTHFOLD_CAVE_GRID_LINE_OFFSET } from '../../config/assets/HearthfoldAssets.js';
 import { TerrainBrushOverlay3D } from '../terrain/TerrainBrushOverlay3D.js';
+import {
+  interiorFootprint,
+  clipInteriorFootprint,
+  clipInteriorFootprintLine,
+} from '../terrain/InteriorFootprint.js';
+
+function subtractOpening(rectangle, opening) {
+  const left = Math.max(rectangle.x0, opening.x0);
+  const right = Math.min(rectangle.x1, opening.x1);
+  const top = Math.max(rectangle.z0, opening.z0);
+  const bottom = Math.min(rectangle.z1, opening.z1);
+  if (left >= right || top >= bottom) return [rectangle];
+  return [
+    { ...rectangle, x1: left },
+    { ...rectangle, x0: right },
+    { x0: left, x1: right, z0: rectangle.z0, z1: top },
+    { x0: left, x1: right, z0: bottom, z1: rectangle.z1 },
+  ].filter(({ x0, x1, z0, z1 }) => x1 - x0 > 1e-8 && z1 - z0 > 1e-8);
+}
 
 // ── Grid Rebuild ───────────────────────────────────────────────────
 
@@ -15,7 +36,20 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
 
   const { cols, rows, tileSize } = data;
   const cavern = this.gameManager?.terrainEngine?.cavern;
-  const key = `${cols}x${rows}x${tileSize}${cavern ? `:cavern:${cavern.seed}` : ''}`;
+  const mapId = this.gameManager?.campaignMapId;
+  const world = this.gameManager?.campaignWorld;
+  const map = mapId && world ? (world.getMapSnapshot?.(mapId) ?? world.getMap(mapId)) : null;
+  const mask = map?.grid?.interiorMask;
+  const footprint = mask ? null : interiorFootprint(map, this.gameManager?.terrainEngine?.geometry);
+  const cavernStyle = cavern?.version >= 2 || map?.terrain?.renderStyle === 'cavern';
+  const hearthfoldCave =
+    cavernStyle &&
+    (this.gameManager?.terrainEngine?.generationRecipe?.values?.assetPack === 'hearthfold' ||
+      map?.terrain?.placeables?.some(({ modelKey }) =>
+        modelKey?.startsWith('hearthfold-cave-floor-')
+      ));
+  const shapeSignature = mask ? JSON.stringify(mask) : footprint?.signature;
+  const key = `${cols}x${rows}x${tileSize}${cavernStyle ? `:cavern:${cavern?.seed ?? ''}` : ''}${hearthfoldCave ? ':hearthfold' : ''}${shapeSignature ? `:shape:${shapeSignature}` : ''}`;
   if (!force && this._gridOverlayGroup && this._gridOverlayKey === key) {
     this._gridOverlayGroup.visible = !!this.showBootstrapGrid;
     return;
@@ -54,18 +88,137 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
   this._gridOverlayGroup.position.set(0, 0, 0);
 
   const { heights: tileHeights, elevationUnit } = this._computeTileHeights(cols, rows);
+  const volumes = this.gameManager?.terrainEngine?.geometry?.save?.().volumes || [];
+  const shapeWall = footprint
+    ? volumes.find(
+        (volume) =>
+          volume.operation === 'add' &&
+          volume.source === 'generated' &&
+          volume.id.endsWith(':shape:wall')
+      )
+    : null;
+  const shapeParts = shapeWall
+    ? volumes.filter(
+        (volume) =>
+          volume.operation === 'subtract' &&
+          volume.id.startsWith(`${shapeWall.id.slice(0, -'wall'.length)}part:`)
+      )
+    : [];
+  if (
+    shapeWall &&
+    shapeParts.length &&
+    shapeParts.every(
+      (part) =>
+        Math.abs(part.bounds.min.y - shapeWall.bounds.min.y) < 1e-7 &&
+        Math.abs(part.bounds.max.y - shapeWall.bounds.max.y) < 1e-7
+    )
+  ) {
+    // The shaped room carve caps raised terrain at the wall's nominal floor.
+    const floor = (shapeWall.bounds.min.y * tileSize) / 5;
+    const top = (shapeWall.bounds.max.y * tileSize) / 5;
+    for (let index = 0; index < tileHeights.length; index++)
+      if (tileHeights[index] > floor + 1e-7 && tileHeights[index] <= top + 1e-7)
+        tileHeights[index] = floor;
+  }
   const tileCount = cols * rows;
   const visibleTiles = Array(tileCount).fill(true);
-  if (cavern?.version >= 2 && !this.gameManager.terrainEngine.isActive)
+  if (mask)
+    for (let gy = 0; gy < rows; gy++)
+      for (let gx = 0; gx < cols; gx++) visibleTiles[gy * cols + gx] = mask[gy][gx];
+  if (cavernStyle && !this.gameManager.terrainEngine.isActive)
     for (let gy = 0; gy < rows; gy++)
       for (let gx = 0; gx < cols; gx++) {
         const index = gy * cols + gx;
-        visibleTiles[index] = this.gameManager.terrainEngine.getHeightAt(gx, gy) <= -5;
+        visibleTiles[index] &&=
+          this.gameManager.terrainEngine.getHeightAt(gx, gy) <= CAVERN_FLOOR_MAX_LEVEL;
       }
+  const geometry = this.gameManager?.terrainEngine?.geometry;
+  const terraceVolumes = hearthfoldCave
+    ? volumes.filter(
+        ({ id }) =>
+          id === 'generated-hearthfold-cave-terrace-ramp' ||
+          id === 'generated-hearthfold-cave-terrace-platform'
+      )
+    : [];
+  const terraceCells = new Uint8Array(tileCount);
+  for (const { bounds } of terraceVolumes)
+    for (
+      let z = Math.max(0, Math.floor(bounds.min.z / 5));
+      z < Math.min(rows, Math.ceil(bounds.max.z / 5));
+      z++
+    )
+      for (
+        let x = Math.max(0, Math.floor(bounds.min.x / 5));
+        x < Math.min(cols, Math.ceil(bounds.max.x / 5));
+        x++
+      )
+        terraceCells[z * cols + x] = 1;
+  const terraceHeight = (gx, gy, x, z) => {
+    const inset = 1e-4;
+    const xFeet = Math.max(gx * 5 + inset, Math.min((gx + 1) * 5 - inset, (x * 5) / tileSize));
+    const zFeet = Math.max(gy * 5 + inset, Math.min((gy + 1) * 5 - inset, (z * 5) / tileSize));
+    const support = geometry.findSupport(xFeet, zFeet);
+    if (!support) throw new Error('A cave terrace grid has no physical support');
+    return (support.heightFeet * tileSize) / 5;
+  };
+  for (let gy = 0; gy < rows; gy++)
+    for (let gx = 0; gx < cols; gx++) {
+      const index = gy * cols + gx;
+      if (terraceCells[index] && visibleTiles[index])
+        tileHeights[index] = terraceHeight(gx, gy, (gx + 0.5) * tileSize, (gy + 0.5) * tileSize);
+    }
   const unitAbs = Math.max(Math.abs(elevationUnit), 0.0001);
   const scaleUnit = Math.max(tileSize, unitAbs);
   const fillOffset = -scaleUnit * 0.01;
-  const lineOffset = scaleUnit * 0.004;
+  const lineOffset = scaleUnit * (hearthfoldCave ? HEARTHFOLD_CAVE_GRID_LINE_OFFSET : 0.004);
+  this._gridOverlayLineOffset = lineOffset;
+  const openings = volumes
+    .filter((volume) => volume.throughTerrain)
+    .map(({ bounds }) => ({
+      x0: (bounds.min.x * tileSize) / 5,
+      x1: (bounds.max.x * tileSize) / 5,
+      z0: (bounds.min.z * tileSize) / 5,
+      z1: (bounds.max.z * tileSize) / 5,
+      minY: bounds.min.y,
+      maxY: bounds.max.y,
+    }));
+  const openingBuckets = openings.length ? Array.from({ length: tileCount }, () => []) : null;
+  for (const opening of openings) {
+    const minX = Math.max(0, Math.floor(opening.x0 / tileSize));
+    const maxX = Math.min(cols - 1, Math.ceil(opening.x1 / tileSize) - 1);
+    const minZ = Math.max(0, Math.floor(opening.z0 / tileSize));
+    const maxZ = Math.min(rows - 1, Math.ceil(opening.z1 / tileSize) - 1);
+    for (let z = minZ; z <= maxZ; z++)
+      for (let x = minX; x <= maxX; x++) openingBuckets[z * cols + x].push(opening);
+  }
+  const openingsAt = (height, candidates) =>
+    candidates.filter(
+      (opening) =>
+        opening.minY <= (height * 5) / tileSize + 1e-6 &&
+        opening.maxY >= (height * 5) / tileSize - 1e-6
+    );
+  const tileFragments = openings.length
+    ? Array.from({ length: tileCount }, (_, index) => {
+        if (!visibleTiles[index]) return [];
+        const gx = index % cols;
+        const gy = Math.floor(index / cols);
+        let fragments = [
+          {
+            x0: gx * tileSize,
+            x1: (gx + 1) * tileSize,
+            z0: gy * tileSize,
+            z1: (gy + 1) * tileSize,
+          },
+        ];
+        for (const opening of openingsAt(tileHeights[index] || 0, openingBuckets[index]))
+          fragments = fragments.flatMap((fragment) => subtractOpening(fragment, opening));
+        return fragments;
+      })
+    : null;
+  const fragmentsAt = (gx, gy) =>
+    tileFragments?.[gy * cols + gx] || [
+      { x0: gx * tileSize, x1: (gx + 1) * tileSize, z0: gy * tileSize, z1: (gy + 1) * tileSize },
+    ];
 
   const activeStyle = this._gridOverlayStyle || this._gridOverlayBaseStyle;
   const fillColor =
@@ -98,8 +251,41 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
       fillMaterial.depthTest = true;
       fillMaterial.toneMapped = false;
 
-      if (three.InstancedMesh && three.Object3D) {
-        const fillMesh = new three.InstancedMesh(baseGeometry, fillMaterial, tileCount);
+      if (footprint) {
+        const positions = [];
+        const scale = 5 / tileSize;
+        for (let gy = 0; gy < rows; gy++)
+          for (let gx = 0; gx < cols; gx++) {
+            const index = gy * cols + gx;
+            if (!visibleTiles[index]) continue;
+            const height = (tileHeights[index] || 0) + fillOffset;
+            for (const fragment of fragmentsAt(gx, gy)) {
+              const points = [
+                { x: fragment.x0 * scale, y: height, z: fragment.z0 * scale },
+                { x: fragment.x0 * scale, y: height, z: fragment.z1 * scale },
+                { x: fragment.x1 * scale, y: height, z: fragment.z1 * scale },
+                { x: fragment.x1 * scale, y: height, z: fragment.z0 * scale },
+              ];
+              for (const polygon of clipInteriorFootprint(footprint, points))
+                for (let index = 1; index < polygon.length - 1; index++)
+                  for (const point of [polygon[0], polygon[index], polygon[index + 1]])
+                    positions.push(point.x / scale, point.y, point.z / scale);
+            }
+          }
+        const fillGeometry = new three.BufferGeometry();
+        fillGeometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
+        fillGeometry.computeBoundingSphere();
+        const fillMesh = new three.Mesh(fillGeometry, fillMaterial);
+        fillMesh.name = 'GridBaseFill';
+        fillMesh.frustumCulled = false;
+        fillMesh.renderOrder = -10;
+        this._gridOverlayGroup.add(fillMesh);
+        baseGeometry.dispose();
+      } else if (three.InstancedMesh && three.Object3D) {
+        const capacity = tileFragments
+          ? tileFragments.reduce((total, fragments) => total + fragments.length, 0)
+          : tileCount;
+        const fillMesh = new three.InstancedMesh(baseGeometry, fillMaterial, capacity);
         fillMesh.name = 'GridBaseFill';
         fillMesh.instanceMatrix.setUsage?.(three.DynamicDrawUsage || three.StreamDrawUsage);
         fillMesh.frustumCulled = false;
@@ -113,16 +299,22 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
             const tileIdx = gy * cols + gx;
             if (!visibleTiles[tileIdx]) continue;
             const baseHeight = tileHeights[tileIdx] || 0;
-            dummy.position.set(
-              (gx + 0.5) * tileSize,
-              baseHeight + fillOffset,
-              (gy + 0.5) * tileSize
-            );
-            dummy.rotation.set(0, 0, 0);
-            dummy.scale.set(1, 1, 1);
-            dummy.updateMatrix();
-            fillMesh.setMatrixAt(idx, dummy.matrix);
-            idx += 1;
+            for (const fragment of fragmentsAt(gx, gy)) {
+              dummy.position.set(
+                (fragment.x0 + fragment.x1) / 2,
+                baseHeight + fillOffset,
+                (fragment.z0 + fragment.z1) / 2
+              );
+              dummy.rotation.set(0, 0, 0);
+              dummy.scale.set(
+                (fragment.x1 - fragment.x0) / tileSize,
+                1,
+                (fragment.z1 - fragment.z0) / tileSize
+              );
+              dummy.updateMatrix();
+              fillMesh.setMatrixAt(idx, dummy.matrix);
+              idx += 1;
+            }
           }
         }
         fillMesh.count = idx;
@@ -134,17 +326,24 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
             const tileIdx = gy * cols + gx;
             if (!visibleTiles[tileIdx]) continue;
             const baseHeight = tileHeights[tileIdx] || 0;
-            const mesh = new three.Mesh(baseGeometry.clone(), fillMaterial.clone());
-            mesh.position.set(
-              (gx + 0.5) * tileSize,
-              baseHeight + fillOffset,
-              (gy + 0.5) * tileSize
-            );
-            mesh.renderOrder = -10;
-            mesh.frustumCulled = false;
-            mesh.castShadow = false;
-            mesh.receiveShadow = false;
-            this._gridOverlayGroup.add(mesh);
+            for (const fragment of fragmentsAt(gx, gy)) {
+              const mesh = new three.Mesh(baseGeometry.clone(), fillMaterial.clone());
+              mesh.position.set(
+                (fragment.x0 + fragment.x1) / 2,
+                baseHeight + fillOffset,
+                (fragment.z0 + fragment.z1) / 2
+              );
+              mesh.scale.set(
+                (fragment.x1 - fragment.x0) / tileSize,
+                1,
+                (fragment.z1 - fragment.z0) / tileSize
+              );
+              mesh.renderOrder = -10;
+              mesh.frustumCulled = false;
+              mesh.castShadow = false;
+              mesh.receiveShadow = false;
+              this._gridOverlayGroup.add(mesh);
+            }
           }
         }
       }
@@ -156,8 +355,44 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
   if (three.BufferGeometry && three.LineSegments && three.LineBasicMaterial) {
     try {
       const segments = [];
-      const pushSegment = (x1, y1, z1, x2, y2, z2) => {
-        segments.push(x1, y1, z1, x2, y2, z2);
+      const pushSegment = (x1, y1, z1, x2, y2, z2, localOpenings) => {
+        const alongX = Math.abs(x2 - x1) > 1e-8;
+        const constant = alongX ? z1 : x1;
+        let pieces = [
+          [
+            alongX ? Math.min(x1, x2) : Math.min(z1, z2),
+            alongX ? Math.max(x1, x2) : Math.max(z1, z2),
+          ],
+        ];
+        for (const opening of localOpenings) {
+          const low = alongX ? opening.z0 : opening.x0;
+          const high = alongX ? opening.z1 : opening.x1;
+          if (constant <= low + 1e-8 || constant >= high - 1e-8) continue;
+          const cutLow = alongX ? opening.x0 : opening.z0;
+          const cutHigh = alongX ? opening.x1 : opening.z1;
+          pieces = pieces.flatMap(([start, end]) =>
+            cutHigh <= start || cutLow >= end
+              ? [[start, end]]
+              : [
+                  [start, Math.min(end, cutLow)],
+                  [Math.max(start, cutHigh), end],
+                ].filter(([a, b]) => b - a > 1e-8)
+          );
+        }
+        for (const [start, end] of pieces) {
+          const first = alongX
+            ? { x: start, y: y1, z: constant }
+            : { x: constant, y: y1, z: start };
+          const second = alongX ? { x: end, y: y2, z: constant } : { x: constant, y: y2, z: end };
+          if (!footprint) {
+            segments.push(first.x, first.y, first.z, second.x, second.y, second.z);
+            continue;
+          }
+          const scale = 5 / tileSize;
+          const scaled = (point) => ({ x: point.x * scale, y: point.y, z: point.z * scale });
+          for (const [a, b] of clipInteriorFootprintLine(footprint, scaled(first), scaled(second)))
+            segments.push(a.x / scale, a.y, a.z / scale, b.x / scale, b.y, b.z / scale);
+        }
       };
 
       for (let gy = 0; gy < rows; gy += 1) {
@@ -165,15 +400,33 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
           const baseIdx = gy * cols + gx;
           if (!visibleTiles[baseIdx]) continue;
           const baseHeight = tileHeights[baseIdx] || 0;
-          const h = baseHeight + lineOffset;
+          const localOpenings = openingBuckets
+            ? openingsAt(baseHeight, openingBuckets[baseIdx])
+            : [];
           const x0 = gx * tileSize;
           const x1 = (gx + 1) * tileSize;
           const z0 = gy * tileSize;
           const z1 = (gy + 1) * tileSize;
-          pushSegment(x0, h, z0, x1, h, z0);
-          pushSegment(x1, h, z0, x1, h, z1);
-          pushSegment(x1, h, z1, x0, h, z1);
-          pushSegment(x0, h, z1, x0, h, z0);
+          const heightAt = (x, z) =>
+            (terraceCells[baseIdx] ? terraceHeight(gx, gy, x, z) : baseHeight) + lineOffset;
+          const h00 = heightAt(x0, z0);
+          const h01 = heightAt(x0, z1);
+          const h10 = heightAt(x1, z0);
+          const h11 = heightAt(x1, z1);
+          const east = gx + 1 < cols ? gy * cols + gx + 1 : -1;
+          const south = gy + 1 < rows ? (gy + 1) * cols + gx : -1;
+          const sharedEast =
+            east >= 0 &&
+            visibleTiles[east] &&
+            Math.abs((tileHeights[east] || 0) - baseHeight) <= 1e-7;
+          const sharedSouth =
+            south >= 0 &&
+            visibleTiles[south] &&
+            Math.abs((tileHeights[south] || 0) - baseHeight) <= 1e-7;
+          pushSegment(x0, h00, z0, x0, h01, z1, localOpenings);
+          pushSegment(x0, h00, z0, x1, h10, z0, localOpenings);
+          if (!sharedEast) pushSegment(x1, h10, z0, x1, h11, z1, localOpenings);
+          if (!sharedSouth) pushSegment(x1, h11, z1, x0, h01, z1, localOpenings);
         }
       }
 
@@ -297,6 +550,9 @@ function setTerrainMeshOpacity(opacity = 1) {
     if ('depthWrite' in mat) mat.depthWrite = clamped >= 0.999;
     if ('needsUpdate' in mat) mat.needsUpdate = true;
   }
+  const water = mesh.getObjectByName?.('TerrainWater');
+  if (water?.material && Number.isFinite(water.userData?.baseOpacity))
+    water.material.opacity = water.userData.baseOpacity * clamped;
 }
 
 // ── Grid Sync & Helpers ───────────────────────────────────────────

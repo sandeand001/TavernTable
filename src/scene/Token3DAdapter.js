@@ -2,20 +2,8 @@
 // Method groups are installed via mixins from ./token-adapter/*.
 
 import {
-  MANNEQUIN_MODEL,
-  TOKEN_3D_MODELS,
-  DEFAULT_BILLBOARD_SIZE,
   DEFAULT_MOVEMENT_PROFILE,
-  DEFAULT_FALL_TRIGGER_PROGRESS,
-  DEFAULT_HEIGHT_SNAP_PROGRESS,
-  HARD_LANDING_HEIGHT_THRESHOLD,
-  ROLLING_LANDING_HEIGHT_THRESHOLD,
-  FALL_MIN_HEIGHT_THRESHOLD,
   CONTINUOUS_ROTATION_SPEED,
-  FALL_EDGE_TRIGGER_TILE_RATIO,
-  PATH_STALL_REPATH_DELAY,
-  SELECTION_COLLIDER_HEIGHT,
-  SELECTION_COLLIDER_RADIUS_RATIO,
   TOKEN_WORLD_LOCK_PROP,
 } from '../config/token-adapter/MannequinConfig.js';
 import { installAnimationMethods } from './token-adapter/AnimationController.js';
@@ -23,6 +11,7 @@ import { installManualActionMotionMethods } from './token-adapter/ManualActionMo
 import { installTraversalMotionMethods } from './token-adapter/movement/TraversalMotion.js';
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
+import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
 
 import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
@@ -73,11 +62,13 @@ export class Token3DAdapter {
     this._tokenAnimationData = new Map();
     this._movementStates = new Map();
     this._movementRoutes = new Map();
+    this._pendingLocomotionMoves = new Map();
     this._movementRange = null;
     this._movementRangeOverlay = null;
     this._movementRangeDirty = true;
     this._movementRangeSpatialKey = null;
     this._movementRangeScene = null;
+    this._movementRangeWorld = null;
     this._rootBones = new Map();
     this._lastFrameTime = null;
     this._lastFacingRight = null;
@@ -91,6 +82,7 @@ export class Token3DAdapter {
     this._tacticalTokens = new Map();
     this._tacticalTokenFailures = new WeakSet();
     this._tacticalView = false;
+    this._tacticalViewSynced = false;
   }
 
   // ── Pathing & Debug Logging (installed via PathingLogger mixin) ──────────
@@ -111,10 +103,19 @@ export class Token3DAdapter {
       const gm = this.gameManager;
       if (gm?.threeSceneManager?.addAnimationCallback && !this._frameCallback) {
         this._frameCallback = () => {
+          const activePresentation =
+            !!this._approvedMovements?.size ||
+            !!this._movementRoutes?.size ||
+            !!this.gameManager.placedTokens.some((token) => this.isMovementInProgress(token));
+          const continuingDuringViewUpdate =
+            this.gameManager.campaignViewBusy &&
+            !this.gameManager.campaignMapTransition &&
+            activePresentation;
           if (
             (this.gameManager.campaignViewBusy || this.gameManager.campaignMapTransition) &&
             !this.gameManager.campaignFallSettling &&
-            !this.gameManager.campaignTraversalAnimating
+            !this.gameManager.campaignTraversalAnimating &&
+            !continuingDuringViewUpdate
           )
             return;
           const gmRef = this.gameManager;
@@ -174,7 +175,17 @@ export class Token3DAdapter {
           }
 
           try {
-            void this.syncMapProjections().catch((error) => {
+            for (const token of gmRef.placedTokens || []) {
+              this._syncTokenSize(token);
+              const data = this._tokenAnimationData.get(token);
+              if (
+                token.surfaceHold?.pointFeet &&
+                data &&
+                data.gripSceneryRevision !== (gmRef.placeableMeshPool?._revision ?? 0)
+              )
+                this.syncSurfaceGripVisual(token);
+            }
+            void this.requestMapProjectionSync().catch((error) => {
               GameErrors.rendering(error, {
                 component: 'MapProjections',
                 operation: 'loadCreature',
@@ -225,17 +236,56 @@ export class Token3DAdapter {
     const scene = gm.threeSceneManager?.scene;
     if (!scene) return;
     const tokens = gm.placedTokens || [];
-    for (const t of tokens) this._ensureTokenMesh(t, scene);
+    for (const t of tokens) {
+      this._ensureTokenMesh(t, scene);
+      this._syncTokenSize(t);
+    }
   }
 
-  onTokenAdded(tokenEntry, checkpoint = null) {
+  onTokenAdded(tokenEntry, checkpoint = null, { parent = null } = {}) {
     const gm = this.gameManager;
     if (!gm || !gm.is3DModeActive?.()) return;
-    const scene = gm.threeSceneManager?.scene;
+    const scene = parent || gm.threeSceneManager?.scene;
     if (!scene) return;
     if (gm.campaignWorld && tokenEntry.mapId !== gm.campaignMapId) return;
     if (!checkpoint) this.recordStablePlacement(tokenEntry);
-    return this._ensureTokenMesh(tokenEntry, scene);
+    return this._ensureTokenMesh(tokenEntry, scene, { recordOrientation: !checkpoint });
+  }
+
+  async updatePresentationToken(token, { world, facingAngle, poseKind, prone, hold = null }) {
+    const attached = ['wall', 'ledge', 'grip'].includes(poseKind);
+    if (
+      token?.presentationOnly !== true ||
+      !token.__threeMesh ||
+      !world ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(world[axis])) ||
+      !Number.isFinite(facingAngle) ||
+      !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(poseKind) ||
+      typeof prone !== 'boolean' ||
+      (!attached && hold !== null) ||
+      (attached &&
+        (!hold ||
+          !['climbWall', 'climbWallDown', 'ledgeHang'].includes(hold.clip) ||
+          !Number.isFinite(hold.time) ||
+          hold.time < 0))
+    )
+      throw new Error('A projected creature requires a valid render-only position and pose');
+    this.clearOpeningHoldVisual(token);
+    delete token.surfaceHold;
+    token.world = { ...world };
+    token.facingAngle = facingAngle;
+    token.flightActive = poseKind === 'flight';
+    token.conditions = prone ? ['prone'] : [];
+    this._applyMeshWorldPosition(token.__threeMesh, world);
+    this._applyOrientationImmediate(token, facingAngle);
+    if (attached) {
+      token.surfaceHold = { presentationOnly: true };
+      this.syncSurfaceGripVisual(token, hold.clip, hold.time);
+    } else {
+      if (token.flightActive) await this._ensureFlightAnimations(token);
+      this.syncProneState(token);
+    }
+    token.__threeMesh.updateMatrixWorld(true);
   }
 
   /** Teleport a token to a new grid cell immediately (used by token-drag in InteractionManager). */
@@ -631,6 +681,7 @@ export class Token3DAdapter {
 
   onTokenRemoved(tokenEntry) {
     if (!tokenEntry) return;
+    this._pendingLocomotionMoves.delete(tokenEntry);
     this.cancelApprovedMovement(tokenEntry);
     this.cancelOpeningCrossing(tokenEntry, new Error('The crossing creature was removed'));
     this._mapProjectionVisible?.delete(tokenEntry);
@@ -652,6 +703,7 @@ export class Token3DAdapter {
 
   releaseTokenVisual(tokenEntry) {
     if (!tokenEntry) return;
+    this.releaseTokenWeapon(tokenEntry);
     this._discardTacticalToken(tokenEntry);
     if (!tokenEntry.__threeMesh) {
       delete tokenEntry.__threeMeshPromise;
@@ -822,6 +874,7 @@ installManualActionMotionMethods(Token3DAdapter.prototype);
 installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);
+installWeaponVisualMethods(Token3DAdapter.prototype);
 installPathingLoggerMethods(Token3DAdapter.prototype);
 installClimbMethods(Token3DAdapter.prototype);
 installWallMovementMethods(Token3DAdapter.prototype);

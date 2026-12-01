@@ -1,5 +1,8 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
-import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
+import {
+  getTokenDisplayName,
+  getTokenPortraitSource,
+} from '../../entities/creatures/creatureHelpers.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import TacticalOverview from './TacticalOverview.js';
 
@@ -22,11 +25,18 @@ function getTokenVisual(token) {
 }
 
 function refreshTokenAppearance(token, character) {
+  void this.refreshTokenWeapon(token, character).catch((error) =>
+    GameErrors.rendering(error, {
+      component: 'Token3DAdapter',
+      operation: 'refreshTokenWeapon',
+      tokenId: token?.id,
+    })
+  );
   const visual = this._tacticalTokens.get(token);
   if (!visual) return;
   const record = character ?? getTokenCharacterRecord(token);
   visual.characterId = token.characterSheetId || null;
-  const source = record?.portraitImage || token.publicPortraitImage || null;
+  const source = getTokenPortraitSource(token, record);
   if (visual.source === source) return;
   if (visual.loadingImage) {
     visual.loadingImage.onload = null;
@@ -65,6 +75,7 @@ function disposeTacticalTokens() {
   this._tacticalOverview?.dispose();
   this._tacticalOverview = null;
   this._tacticalView = false;
+  this._tacticalViewSynced = false;
   this._tacticalDirection = null;
   this._tacticalTokenFailures = new WeakSet();
 }
@@ -86,6 +97,7 @@ function _syncTacticalTokens() {
   camera.getWorldDirection(this._tacticalDirection);
   const down = -this._tacticalDirection.y;
   this._tacticalView = down + 1e-10 >= (this._tacticalView ? EXIT_DOWN : ENTER_DOWN);
+  if (!this._tacticalView && this._tacticalViewSynced !== true) return;
   const overview = this.isTacticalOverview();
   const overviewTokens = [];
   if (!overview && this._tacticalOverview) {
@@ -133,7 +145,7 @@ function _syncTacticalTokens() {
     if (!this._tacticalView) continue;
     const world = this.getTokenViewPosition(token);
     visual.mesh.position.set(world.x, world.y + tile * 0.12, world.z);
-    visual.mesh.scale.setScalar(tile);
+    visual.mesh.scale.setScalar(tile * this._getTokenSizeMultiplier(token));
     visual.mesh.material.depthTest = !overview && !this.gameManager.publicPlayerPresentation;
     visual.mesh.renderOrder = overview ? 1000 : 0;
     camera.getWorldQuaternion(visual.mesh.quaternion);
@@ -154,6 +166,7 @@ function _syncTacticalTokens() {
       scene
     );
   }
+  this._tacticalViewSynced = this._tacticalView;
 }
 
 // -- Token texture and resources --

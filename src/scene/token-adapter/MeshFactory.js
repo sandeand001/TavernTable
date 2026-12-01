@@ -11,12 +11,12 @@ import {
   SELECTION_COLLIDER_HEIGHT,
   SELECTION_COLLIDER_RADIUS_RATIO,
 } from '../../config/token-adapter/MannequinConfig.js';
-import { cloneHumanoidRig } from './HumanoidRig.js';
+import { cloneHumanoidRig, normalizeQuaterniusRig } from './HumanoidRig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 // ── Mesh Creation ───────────────────────────────────────────────
 
-function _ensureTokenMesh(tokenEntry, scene) {
+function _ensureTokenMesh(tokenEntry, scene, { recordOrientation = true } = {}) {
   if (!tokenEntry || tokenEntry.__threeMesh) return;
   const gm = this.gameManager;
   if (this.isTokenProjection(tokenEntry) && !this.isTokenProjectionVisible(tokenEntry)) return;
@@ -32,6 +32,7 @@ function _ensureTokenMesh(tokenEntry, scene) {
       this._positionMesh(mesh, tokenEntry);
       scene.add(mesh);
       tokenEntry.__threeMesh = mesh;
+      this._syncTokenSize(tokenEntry);
       return Promise.resolve(mesh);
     } catch (_) {
       return Promise.resolve(null);
@@ -42,12 +43,12 @@ function _ensureTokenMesh(tokenEntry, scene) {
   const config = TOKEN_3D_MODELS[typeKey] || null;
 
   if (config) {
-    const promise = this._create3DToken(tokenEntry, scene, config);
+    const promise = this._create3DToken(tokenEntry, scene, config, { recordOrientation });
     this._attachPromise(tokenEntry, promise);
     return promise;
   }
 
-  const promise = this._createBillboardToken(tokenEntry, scene);
+  const promise = this._createBillboardToken(tokenEntry, scene, { recordOrientation });
   this._attachPromise(tokenEntry, promise);
   return promise;
 }
@@ -66,7 +67,7 @@ function _attachPromise(tokenEntry, promise) {
   }
 }
 
-async function _createBillboardToken(tokenEntry, scene) {
+async function _createBillboardToken(tokenEntry, scene, { recordOrientation = true } = {}) {
   const three = await this._getThree();
   if (!three) return null;
   try {
@@ -77,7 +78,8 @@ async function _createBillboardToken(tokenEntry, scene) {
     this._positionMesh(mesh, tokenEntry);
     scene.add(mesh);
     tokenEntry.__threeMesh = mesh;
-    this.updateTokenOrientation(tokenEntry);
+    this._syncTokenSize(tokenEntry);
+    this.updateTokenOrientation(tokenEntry, { record: recordOrientation });
     this._refreshVisualState(tokenEntry);
     return mesh;
   } catch (error) {
@@ -85,15 +87,29 @@ async function _createBillboardToken(tokenEntry, scene) {
   }
 }
 
-async function _create3DToken(tokenEntry, scene, config) {
+async function _create3DToken(tokenEntry, scene, config, { recordOrientation = true } = {}) {
   let container;
+  const protectedCache = config.protectedKeyId ? this.gameManager?.modelAssetCache : null;
+  const accessVersion = protectedCache?.protectedAccessVersion;
+  const requireProtectedAccess = () => {
+    if (
+      config.protectedKeyId &&
+      (this.gameManager?.modelAssetCache !== protectedCache ||
+        !protectedCache?.hasProtectedAssetKeyProvider?.() ||
+        protectedCache.protectedAccessVersion !== accessVersion)
+    )
+      throw new Error('Protected character model access changed while loading');
+  };
   try {
     const typeKey = (tokenEntry.type || tokenEntry.creature?.type || '').toLowerCase();
     const templateBundle = await this._loadModelTemplate(typeKey, config);
+    requireProtectedAccess();
     if (!templateBundle) throw new Error(`Unable to load character model: ${config.path}`);
     const clone = await this._cloneTemplate(templateBundle.template);
+    requireProtectedAccess();
     if (!clone) throw new Error(`Unable to clone character model: ${config.path}`);
     const three = await this._getThree();
+    requireProtectedAccess();
     if (!three) return null;
 
     container = new three.Group();
@@ -140,16 +156,29 @@ async function _create3DToken(tokenEntry, scene, config) {
       baseYaw: config.baseRotation?.y || 0,
     });
 
+    if (config.motionRootName) container.userData.__ttMotionRootName = config.motionRootName;
     this._registerRootBones(tokenEntry, container);
 
     container.userData.__ttTintMaterials = this._collectTintTargets(container);
     this._positionMesh(container, tokenEntry);
     scene.add(container);
     tokenEntry.__threeMesh = container;
-    this.updateTokenOrientation(tokenEntry);
+    this._syncTokenSize(tokenEntry);
+    this.updateTokenOrientation(tokenEntry, { record: recordOrientation });
     this._refreshVisualState(tokenEntry);
 
     await this._setupAnimationSet(tokenEntry, container, config, templateBundle);
+    requireProtectedAccess();
+    try {
+      await this.refreshTokenWeapon(tokenEntry);
+    } catch (error) {
+      GameErrors.rendering(error, {
+        component: 'Token3DAdapter',
+        operation: 'refreshTokenWeapon',
+        tokenId: tokenEntry.id,
+      });
+    }
+    requireProtectedAccess();
 
     // Loading can cache skin bounds before animation setup refreshes the bind matrices.
     container.updateMatrixWorld(true);
@@ -239,6 +268,15 @@ async function _getFBXLoaderCtor() {
   return this._fbxCtorPromise;
 }
 
+async function _getGLTFLoaderCtor() {
+  if (!this._gltfCtorPromise) {
+    this._gltfCtorPromise = import('three/examples/jsm/loaders/GLTFLoader.js').then(
+      (module) => module.GLTFLoader
+    );
+  }
+  return this._gltfCtorPromise;
+}
+
 async function _getSkeletonUtils() {
   if (!this._skeletonUtilsPromise) {
     this._skeletonUtilsPromise = (async () => {
@@ -275,26 +313,49 @@ function _buildPathVariants(path) {
   return variants;
 }
 
+async function prepareTokenAppearance(type) {
+  const key = typeof type === 'string' ? type.toLowerCase() : '';
+  const config = TOKEN_3D_MODELS[key];
+  if (!config) throw new Error('Choose an available character appearance');
+  if (!(await this._loadModelTemplate(key, config)))
+    throw new Error(`The character appearance "${type}" could not be loaded`);
+}
+
 async function _loadModelTemplate(typeKey, config) {
   const type = typeKey?.toLowerCase?.();
   if (!type) return null;
   const tileSize = this.gameManager?.spatial?.tileWorldSize || 1;
-  const key = `${type}@${tileSize}`;
+  const protectedCache = config.protectedKeyId ? this.gameManager?.modelAssetCache : null;
+  if (config.protectedKeyId && !protectedCache?.hasProtectedAssetKeyProvider?.())
+    throw new Error('Protected character models are unavailable for this account');
+  const accessVersion = protectedCache?.protectedAccessVersion;
+  const key = `${type}@${tileSize}${protectedCache ? `:protected:${accessVersion}` : ''}`;
   if (!this._modelCache.has(key)) {
     const promise = (async () => {
       const three = await this._getThree();
-      const FBXLoaderCtor = await this._getFBXLoaderCtor();
-      if (!three || !FBXLoaderCtor) return null;
-      const variants = this._buildPathVariants(config.path);
+      if (!three) return null;
       let loaded = null;
-      for (const url of variants) {
-        try {
-          const loader = new FBXLoaderCtor();
-          loaded = await this._loadFBX(loader, url);
-          if (loaded) break;
-        } catch (_) {
-          /* try next */
+      let animations = [];
+      if (protectedCache) {
+        const gltf = await protectedCache.loadProtectedGltf(type, config);
+        loaded = gltf.scene || gltf.scenes?.[0];
+        if (!loaded) throw new Error('The protected character model has no scene');
+        if (config.rig === 'quaternius') normalizeQuaterniusRig(loaded);
+        animations = gltf.animations || [];
+      } else {
+        const FBXLoaderCtor = await this._getFBXLoaderCtor();
+        if (!FBXLoaderCtor) return null;
+        const variants = this._buildPathVariants(config.path);
+        for (const url of variants) {
+          try {
+            const loader = new FBXLoaderCtor();
+            loaded = await this._loadFBX(loader, url);
+            if (loaded) break;
+          } catch (_) {
+            /* try next */
+          }
         }
+        animations = Array.isArray(loaded?.animations) ? loaded.animations : [];
       }
       if (!loaded) return null;
       const rig = cloneHumanoidRig(loaded, three);
@@ -330,12 +391,24 @@ async function _loadModelTemplate(typeKey, config) {
         template: templateRoot,
         rig,
         tileWorldSize: tileSize,
-        animations: Array.isArray(loaded.animations) ? loaded.animations : [],
+        animations,
       };
     })();
     this._modelCache.set(key, promise);
+    if (protectedCache)
+      promise.catch(() => {
+        if (this._modelCache.get(key) === promise) this._modelCache.delete(key);
+      });
   }
-  return this._modelCache.get(key);
+  const result = await this._modelCache.get(key);
+  if (
+    protectedCache &&
+    (this.gameManager?.modelAssetCache !== protectedCache ||
+      !protectedCache.hasProtectedAssetKeyProvider() ||
+      protectedCache.protectedAccessVersion !== accessVersion)
+  )
+    throw new Error('Protected character model access changed while loading');
+  return result;
 }
 
 function _loadFBX(loader, url) {
@@ -377,6 +450,31 @@ async function _cloneTemplate(template) {
 }
 
 // ── Metadata, Tinting & Positioning ──────────────────────────────
+
+function _getTokenSizeMultiplier(tokenEntry) {
+  return (
+    tokenEntry.publicSizeMultiplier ??
+    this.gameManager.characterServices?.combat?.sizeMultiplier?.(tokenEntry) ??
+    1
+  );
+}
+
+function _syncTokenSize(tokenEntry) {
+  const mesh = tokenEntry.__threeMesh;
+  if (!mesh) return;
+  const multiplier = this._getTokenSizeMultiplier(tokenEntry);
+  const previous = mesh.userData?.__ttSizeMultiplier ?? 1;
+  if (previous === multiplier) return;
+  const ratio = multiplier / previous;
+  mesh.scale.x *= ratio;
+  mesh.scale.y *= ratio;
+  mesh.scale.z *= ratio;
+  mesh.userData ||= {};
+  mesh.userData.__ttSizeMultiplier = multiplier;
+  this._refreshLocomotionTimeScales(tokenEntry);
+  mesh.updateMatrixWorld?.(true);
+  this._updateSelectionIndicatorTransform(tokenEntry);
+}
 
 function _applyCommonMetadata(mesh, tokenEntry, options = {}) {
   const type = tokenEntry?.type || tokenEntry?.creature?.type || 'unk';
@@ -464,6 +562,10 @@ function _updateSelectionColliderHeight(container) {
 }
 
 function _positionMesh(mesh, tokenEntry) {
+  if (tokenEntry?.presentationOnly === true) {
+    this._applyMeshWorldPosition(mesh, tokenEntry.world);
+    return true;
+  }
   if (this.isTokenProjection(tokenEntry)) {
     this._applyMeshWorldPosition(mesh, this.getTokenViewPosition(tokenEntry));
     return true;
@@ -527,6 +629,8 @@ function _positionMesh(mesh, tokenEntry) {
 // ── Installer ───────────────────────────────────────────────────
 
 export function installMeshFactoryMethods(prototype) {
+  prototype._getTokenSizeMultiplier = _getTokenSizeMultiplier;
+  prototype._syncTokenSize = _syncTokenSize;
   prototype._ensureTokenMesh = _ensureTokenMesh;
   prototype._attachPromise = _attachPromise;
   prototype._createBillboardToken = _createBillboardToken;
@@ -535,8 +639,10 @@ export function installMeshFactoryMethods(prototype) {
   prototype._collectTintTargets = _collectTintTargets;
   prototype._getThree = _getThree;
   prototype._getFBXLoaderCtor = _getFBXLoaderCtor;
+  prototype._getGLTFLoaderCtor = _getGLTFLoaderCtor;
   prototype._getSkeletonUtils = _getSkeletonUtils;
   prototype._buildPathVariants = _buildPathVariants;
+  prototype.prepareTokenAppearance = prepareTokenAppearance;
   prototype._loadModelTemplate = _loadModelTemplate;
   prototype._loadFBX = _loadFBX;
   prototype._cloneTemplate = _cloneTemplate;

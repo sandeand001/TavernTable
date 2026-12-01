@@ -1,6 +1,6 @@
 const { DatabaseSync } = require('node:sqlite');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
-const { playerRoomVisits } = require('./player-room-visits.js');
+const { playerRoomVisitEntries } = require('./player-room-visits.js');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const denied = (message = 'This operation requires the DM') =>
@@ -45,12 +45,27 @@ class SessionAuthority {
         grid_x INTEGER NOT NULL,
         grid_y INTEGER NOT NULL,
         surface_id TEXT,
+        area INTEGER NOT NULL DEFAULT 0,
         UNIQUE(player_id, character_id)
       );
     `);
+    if (
+      !this.database
+        .prepare('PRAGMA table_info(placement_grants)')
+        .all()
+        .some((column) => column.name === 'area')
+    )
+      this.database.exec('ALTER TABLE placement_grants ADD COLUMN area INTEGER NOT NULL DEFAULT 0');
+  }
+
+  _pruneExpiredSessions(now = this.now()) {
+    for (const [key, session] of this.sessions)
+      if (session.expiresAt <= now) this.sessions.delete(key);
   }
 
   _issue(role, playerId = null, generation = null) {
+    const issuedAt = this.now();
+    this._pruneExpiredSessions(issuedAt);
     const token = randomBytes(32).toString('base64url');
     const session = {
       id: randomUUID(),
@@ -58,7 +73,7 @@ class SessionAuthority {
       playerId,
       generation,
       csrf: randomBytes(32).toString('base64url'),
-      expiresAt: this.now() + this.sessionTtlMs,
+      expiresAt: issuedAt + this.sessionTtlMs,
     };
     this.sessions.set(digest(token), session);
     return { token, session };
@@ -86,6 +101,8 @@ class SessionAuthority {
   }
 
   authenticate(cookie, name = 'tt-session') {
+    const now = this.now();
+    this._pruneExpiredSessions(now);
     const token = (cookie || '')
       .split(';')
       .map((part) => part.trim())
@@ -96,7 +113,7 @@ class SessionAuthority {
     const session = this.sessions.get(key);
     if (!session) return null;
     if (
-      session.expiresAt <= this.now() ||
+      session.expiresAt <= now ||
       (session.role === 'player' &&
         this._player(session.playerId)?.generation !== session.generation)
     ) {
@@ -128,11 +145,9 @@ class SessionAuthority {
   }
 
   _assertSession(session) {
-    if (
-      !session ||
-      session.expiresAt <= this.now() ||
-      ![...this.sessions.values()].includes(session)
-    )
+    const now = this.now();
+    this._pruneExpiredSessions(now);
+    if (!session || session.expiresAt <= now || ![...this.sessions.values()].includes(session))
       throw Object.assign(new Error('Sign in as the host or join with a private invitation'), {
         status: 401,
       });
@@ -257,14 +272,49 @@ class SessionAuthority {
   }
 
   recordRoomVisits(campaignId, scene) {
+    this.recordRoomVisitEntries(campaignId, playerRoomVisitEntries(scene));
+  }
+
+  recordRoomVisitEntries(campaignId, entries) {
+    if (
+      typeof campaignId !== 'string' ||
+      !campaignId ||
+      !Array.isArray(entries) ||
+      entries.length > 10000 ||
+      entries.some(
+        (entry) =>
+          !entry ||
+          typeof entry.characterId !== 'string' ||
+          !entry.characterId ||
+          entry.characterId.length > 300 ||
+          typeof entry.mapId !== 'string' ||
+          !entry.mapId ||
+          entry.mapId.length > 300
+      )
+    )
+      throw new Error('Room discovery requires a valid campaign and character-room checkpoints');
+    if (!entries.length) return;
     const insert = this.database.prepare(`
       INSERT OR IGNORE INTO player_rooms(player_id, map_id)
       SELECT players.id, ? FROM players
       JOIN assignments ON assignments.player_id = players.id
       WHERE players.campaign_id = ? AND assignments.character_id = ?
     `);
-    for (const [characterId, rooms] of playerRoomVisits(scene))
-      for (const mapId of rooms) insert.run(mapId, campaignId, characterId);
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      for (const { characterId, mapId } of entries) insert.run(mapId, campaignId, characterId);
+      this.database.exec('COMMIT');
+    } catch (error) {
+      try {
+        this.database.exec('ROLLBACK');
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          'Room discovery could not roll back after an access database failure'
+        );
+      }
+      throw error;
+    }
   }
 
   visitedRoomIds(session) {
@@ -285,32 +335,51 @@ class SessionAuthority {
       this._player(playerId)?.campaignId !== campaignId ||
       !assignment ||
       typeof destination?.mapId !== 'string' ||
-      !Number.isInteger(destination.gridX) ||
-      !Number.isInteger(destination.gridY)
+      !destination.mapId ||
+      (destination.area !== undefined && typeof destination.area !== 'boolean') ||
+      (destination.area !== true &&
+        (!Number.isInteger(destination.gridX) || !Number.isInteger(destination.gridY)))
     )
       throw new Error('Choose an assigned character and explicit placement destination');
     const id = randomUUID();
     this.database
       .prepare(
-        'INSERT INTO placement_grants(id, player_id, character_id, map_id, grid_x, grid_y, surface_id) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id, character_id) DO UPDATE SET id = excluded.id, map_id = excluded.map_id, grid_x = excluded.grid_x, grid_y = excluded.grid_y, surface_id = excluded.surface_id'
+        'INSERT INTO placement_grants(id, player_id, character_id, map_id, grid_x, grid_y, surface_id, area) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(player_id, character_id) DO UPDATE SET id = excluded.id, map_id = excluded.map_id, grid_x = excluded.grid_x, grid_y = excluded.grid_y, surface_id = excluded.surface_id, area = excluded.area'
       )
       .run(
         id,
         playerId,
         characterId,
         destination.mapId,
-        destination.gridX,
-        destination.gridY,
-        destination.surfaceId ?? null
+        destination.gridX ?? 0,
+        destination.gridY ?? 0,
+        destination.surfaceId ?? null,
+        Number(destination.area === true)
       );
-    return { id, characterId, ...destination };
+    return {
+      id,
+      characterId,
+      ...destination,
+      gridX: destination.gridX ?? 0,
+      gridY: destination.gridY ?? 0,
+    };
+  }
+
+  revokePlacement(session, campaignId, playerId, characterId) {
+    this.requireDM(session);
+    if (this._player(playerId)?.campaignId !== campaignId || typeof characterId !== 'string')
+      throw new Error('Choose a campaign player and character');
+    this.database
+      .prepare('DELETE FROM placement_grants WHERE player_id = ? AND character_id = ?')
+      .run(playerId, characterId);
+    return { characterId, revoked: true };
   }
 
   placementGrant(session, id) {
     const profile = this.profile(session);
     const row = this.database
       .prepare(
-        'SELECT id, player_id AS playerId, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId FROM placement_grants WHERE id = ?'
+        'SELECT id, player_id AS playerId, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId, area FROM placement_grants WHERE id = ?'
       )
       .get(id);
     if (
@@ -319,7 +388,8 @@ class SessionAuthority {
       !profile.characterIds.includes(row.characterId)
     )
       throw denied('This placement destination is not authorized');
-    return row;
+    const { area, ...grant } = row;
+    return area ? { ...grant, area: true } : grant;
   }
 
   placementGrants(session) {
@@ -368,6 +438,12 @@ class SessionAuthority {
             )
             .all(player.id)
             .map((row) => row.id),
+          placementGrants: this.database
+            .prepare(
+              'SELECT id, character_id AS characterId, map_id AS mapId, grid_x AS gridX, grid_y AS gridY, surface_id AS surfaceId, area FROM placement_grants WHERE player_id = ?'
+            )
+            .all(player.id)
+            .map(({ area, ...grant }) => (area ? { ...grant, area: true } : grant)),
         })),
       publishedMapIds: this.publishedMapIds(campaignId),
     };

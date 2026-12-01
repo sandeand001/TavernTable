@@ -1,8 +1,45 @@
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
 
+test('disposing an interaction manager removes its input lifecycle listeners', () => {
+  const canvas = document.createElement('canvas');
+  const manager = new InteractionManager({
+    getEventCanvas: () => canvas,
+  });
+  manager.handleLeftClick = jest.fn();
+  manager.setupGridInteraction();
+
+  canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+  expect(manager.handleLeftClick).toHaveBeenCalledTimes(1);
+  document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+  expect(manager.getIsSpacePressed()).toBe(true);
+
+  manager.dispose();
+  document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', bubbles: true }));
+  canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+  expect(manager.getIsSpacePressed()).toBe(false);
+  expect(manager.handleLeftClick).toHaveBeenCalledTimes(1);
+});
+
+test('replacing the interaction canvas leaves listeners only on the new canvas', () => {
+  const first = document.createElement('canvas');
+  const second = document.createElement('canvas');
+  let canvas = first;
+  const manager = new InteractionManager({ getEventCanvas: () => canvas });
+  manager.handleLeftClick = jest.fn();
+  manager.setupGridInteraction();
+
+  canvas = second;
+  manager.setupGridInteraction();
+  first.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+  second.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true }));
+
+  expect(manager.handleLeftClick).toHaveBeenCalledTimes(1);
+  manager.dispose();
+});
+
 describe('InteractionManager.getGridCoordinatesFromClick', () => {
   test.each([false, true])(
-    'left-clicking a creature opens its radial menu; already selected=%s',
+    'left-clicking a creature selects it without opening a radial menu; already selected=%s',
     async (alreadySelected) => {
       const token = { id: 'creature', gridX: 2, gridY: 3 };
       const adapter = {
@@ -28,15 +65,53 @@ describe('InteractionManager.getGridCoordinatesFromClick', () => {
         await Promise.resolve();
         expect(adapter.setSelectedToken).toHaveBeenCalledWith(token);
         expect(adapter.requestMoveToGrid).not.toHaveBeenCalled();
-        expect(requested).toHaveBeenCalledTimes(1);
-        expect(requested.mock.calls[0][0].detail).toMatchObject({
-          token,
-          tokenId: token.id,
-          gridX: 2,
-          gridY: 3,
-          screenX: 120,
-          screenY: 80,
+        expect(requested).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('taverntable:tokenRadial', requested);
+      }
+    }
+  );
+
+  test.each([
+    ['assigned', true, true],
+    ['unassigned', false, false],
+  ])(
+    'a right-click captures the radial only for an %s player token=%s',
+    async (_label, owned, expected) => {
+      const token = {
+        id: 'creature',
+        gridX: 2,
+        gridY: 3,
+        owned,
+        characterSheetId: owned ? 'character' : null,
+      };
+      const gm = {
+        placedTokens: [token],
+        is3DModeActive: () => true,
+        pickingService: {
+          pickGroundSync: () => ({
+            token,
+            grid: { gx: 2, gy: 3 },
+          }),
+        },
+        playerInput: {
+          canOpenRadial: jest.fn(() => owned),
+        },
+      };
+      const manager = new InteractionManager(gm);
+      const requested = jest.fn();
+      window.addEventListener('taverntable:tokenRadial', requested);
+      try {
+        const captured = manager._tryCaptureRadialTrigger({
+          clientX: 20,
+          clientY: 30,
+          preventDefault: jest.fn(),
+          stopPropagation: jest.fn(),
         });
+        expect(captured).toBe(expected);
+        expect(gm.playerInput.canOpenRadial).toHaveBeenCalledWith(token);
+        if (captured) manager._dispatchRadialMenuRequest(manager._pendingRadialContext);
+        expect(requested).toHaveBeenCalledTimes(expected ? 1 : 0);
       } finally {
         window.removeEventListener('taverntable:tokenRadial', requested);
       }
@@ -223,6 +298,114 @@ describe('InteractionManager.getGridCoordinatesFromClick', () => {
     expect(adapter.requestMoveToGrid).not.toHaveBeenCalled();
     expect(adapter.setSelectedToken).not.toHaveBeenCalled();
   });
+
+  test.each(['host', 'player'])(
+    'a %s cannot select a higher tread of the authored straight staircase',
+    async (role) => {
+      const token = { id: 'visitor' };
+      const surface = {
+        kind: 'floor',
+        mapId: 'lower',
+        surfaceId: 'stair-step',
+        point: { x: 1.5, y: 1, z: 4 },
+        normal: { x: 0, y: 1, z: 0 },
+      };
+      const adapter = {
+        getSelectedToken: () => (role === 'host' ? token : null),
+        requestMoveToGrid: jest.fn(),
+        requestMoveToSurface: jest.fn(),
+      };
+      const passage = {
+        id: 'flight',
+        kind: 'stairs',
+        direction: 'up',
+        stairEntry: { x: 7.5, z: 27.5 },
+        stairTop: { x: 7.5, y: 10, z: 12.5 },
+      };
+      const world = {
+        getMap: () => ({
+          grid: { tileWorldSize: 1 },
+          terrain: {
+            placeables: [
+              {
+                type: 'path',
+                modelKey: 'hearthfold-townhouse-straight-stairs',
+                gridX: 1,
+                gridY: 5,
+                gridOffsetY: -0.5,
+              },
+            ],
+          },
+        }),
+        getLogicalPassages: () => [passage],
+        ...(role === 'host'
+          ? {
+              getPlannedStairLayout: () => ({
+                lowerMapId: 'lower',
+                lowerPath: [passage.stairEntry, passage.stairTop, { x: 7.5, y: 10, z: 10 }],
+              }),
+            }
+          : {}),
+      };
+      const playerInput = role === 'player' ? { requestMove: jest.fn() } : undefined;
+      const gm = {
+        is3DModeActive: () => true,
+        campaignMapId: 'lower',
+        campaignWorld: world,
+        campaignView: { focusTokenId: token.id },
+        placedTokens: [token],
+        playerInput,
+        spatial: { tileWorldSize: 1 },
+        token3DAdapter: adapter,
+        terrainEngine: {
+          getSelectedPlaceable: () => null,
+          geometry: {
+            getVolume: (id) => (id === 'stair-step' ? { layerId: 'stairs' } : null),
+          },
+        },
+      };
+      const manager = new InteractionManager(gm);
+      manager._resolvePointerTarget = jest.fn(async () => ({
+        gridX: 1,
+        gridY: 4,
+        token: null,
+        wallSurface: surface,
+      }));
+      await manager.handleLeftClick({ button: 0, clientX: 500, clientY: 300 });
+      expect(adapter.requestMoveToSurface).not.toHaveBeenCalled();
+      if (playerInput) expect(playerInput.requestMove).not.toHaveBeenCalled();
+
+      const request = playerInput?.requestMove || adapter.requestMoveToSurface;
+      surface.kind = 'wall';
+      surface.surfaceId = null;
+      surface.normal = { x: -1, y: 0, z: 0 };
+      gm.terrainEngine.geometry.getSolidSpansAt = () => [
+        { id: 'stair-step', layerId: 'stairs', bottom: 4.5, top: 5.5 },
+      ];
+      await manager.handleLeftClick({ button: 0, clientX: 500, clientY: 300 });
+      expect(request).not.toHaveBeenCalled();
+
+      surface.kind = 'floor';
+      surface.surfaceId = 'stair-step';
+      surface.normal = { x: 0, y: 1, z: 0 };
+      surface.point.x = 5.5;
+      await manager.handleLeftClick({ button: 0, clientX: 500, clientY: 300 });
+      expect(request).toHaveBeenCalledTimes(1);
+      request.mockClear();
+
+      surface.point.x = 1.5;
+      token.flightActive = true;
+      await manager.handleLeftClick({ button: 0, clientX: 500, clientY: 300 });
+      expect(request).toHaveBeenCalledTimes(1);
+      request.mockClear();
+
+      token.flightActive = false;
+      token.world = { x: 1.5, y: 1, z: 4 };
+      gm.terrainEngine.geometry.findSupport = () => ({ layerId: 'stairs' });
+      await manager.handleLeftClick({ button: 0, clientX: 500, clientY: 300 });
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test('clicking a wall below a creature does not select the creature standing on top', async () => {
     const token = { id: 'on-top', gridX: 3, gridY: 4 };

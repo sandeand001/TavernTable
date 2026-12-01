@@ -41,6 +41,17 @@ function fixture(getHeight = () => 2) {
 }
 
 describe('Terrain-aligned reachable-tile overlay', () => {
+  test('remains above a raised visual floor when the grid uses extra clearance', async () => {
+    const { adapter, token, scene, gm } = fixture();
+    gm.threeSceneManager._gridOverlayLineOffset = 0.045;
+    await adapter.setSelectedToken(token);
+    const positions = scene.getObjectByName('TokenMovementRange').geometry.attributes.position;
+    expect(positions.count).toBeGreaterThan(0);
+    for (let index = 0; index < positions.count; index++)
+      expect(positions.getY(index)).toBeGreaterThan(token.world.y + 0.03);
+    adapter.disposeMovementRange();
+  });
+
   test('flight outline projects onto the ground while altitude still controls reachability', async () => {
     const { adapter, token, scene } = fixture((x) => (x >= 13 ? 2 : 1));
     token.fallTraits = { flySpeed: 60 };

@@ -2,10 +2,13 @@ import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../config/TokenMovem
 
 export const WALKABLE_ROOF_NORMAL_Y =
   FEET_PER_GRID_SQUARE / Math.hypot(FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET);
+export const WALKABLE_RAMP_NORMAL_Y = 2 / Math.sqrt(5);
 export function isFloorSurface(surface) {
   return (
     surface?.normal?.y > 0.9 ||
-    (surface?.kind === 'floor' && surface.normal?.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6)
+    (surface?.kind === 'floor' &&
+      (surface.normal?.y >= WALKABLE_ROOF_NORMAL_Y - 1e-6 ||
+        (surface.walkableRamp === true && surface.normal?.y >= WALKABLE_RAMP_NORMAL_Y - 1e-6)))
   );
 }
 
@@ -113,9 +116,15 @@ export function buildSurfaceRange({
         continue;
       const key = `${gridX},${gridY}`;
       if (!navigation.has(key)) navigation.set(key, []);
-      navigation
-        .get(key)
-        .push({ gridX, gridY, support, xFeet: point.x, zFeet: point.z, navKey: `nav-${index}` });
+      const target = {
+        gridX,
+        gridY,
+        support,
+        xFeet: point.x,
+        zFeet: point.z,
+        navKey: `nav-${index}`,
+      };
+      navigation.get(key).push(target);
     }
   for (let cursor = 0; cursor < queue.length; cursor++) {
     const current = queue[cursor];
@@ -142,6 +151,7 @@ export function buildSurfaceRange({
       const targetX = target.xFeet ?? center(x),
         targetZ = target.zFeet ?? center(y);
       const distance = Math.max(Math.abs(targetX - currentX), Math.abs(targetZ - currentZ));
+      // Regular grid steps keep their five-foot cost from fractional landings.
       if (
         (target.navKey || current.navKey) &&
         (distance > FEET_PER_GRID_SQUARE + 1e-7 ||
@@ -150,6 +160,34 @@ export function buildSurfaceRange({
           (distance < 1e-7 && Math.abs(current.heightFeet - support.heightFeet) < 1e-7))
       )
         continue;
+      if (
+        !target.navKey &&
+        current.layerId === 'stairs' &&
+        current.heightFeet - support.heightFeet > MAX_STEP_HEIGHT_FEET + 1e-7
+      ) {
+        const dxFeet = targetX - currentX;
+        const dzFeet = targetZ - currentZ;
+        const lengthSquared = dxFeet * dxFeet + dzFeet * dzFeet;
+        const alongStairs = targets.some((point) => {
+          if (
+            !point.navKey ||
+            point.support.layerId !== 'stairs' ||
+            point.support.heightFeet >= current.heightFeet - 1e-7 ||
+            point.support.heightFeet <= support.heightFeet + 1e-7 ||
+            lengthSquared < 1e-7
+          )
+            return false;
+          const x = point.xFeet - currentX;
+          const z = point.zFeet - currentZ;
+          const ratio = (x * dxFeet + z * dzFeet) / lengthSquared;
+          return (
+            ratio > 0.05 &&
+            ratio < 0.95 &&
+            Math.hypot(x - ratio * dxFeet, z - ratio * dzFeet) <= 0.5
+          );
+        });
+        if (alongStairs) continue;
+      }
       if (
         support.requiresTransfer &&
         current.heightFeet - support.heightFeet <= MAX_STEP_HEIGHT_FEET + 1e-7
@@ -252,7 +290,20 @@ export function buildSurfaceRange({
   };
 }
 
-export function getSurfaceRoute(range, gridX, gridY, { surfaceId = null, heightFeet = null } = {}) {
+export function getSurfaceRoute(
+  range,
+  gridX,
+  gridY,
+  { surfaceId = null, heightFeet = null, nearFeet = null } = {}
+) {
+  if (nearFeet && !['x', 'y', 'z'].every((axis) => Number.isFinite(nearFeet[axis])))
+    throw new Error('A surface destination requires a valid point');
+  const distanceToPoint = (cell) =>
+    Math.hypot(
+      (cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE) - nearFeet.x,
+      cell.heightFeet - nearFeet.y,
+      (cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE) - nearFeet.z
+    );
   const candidates = [...range.tiles]
     .filter(
       ([, cell]) =>
@@ -261,7 +312,9 @@ export function getSurfaceRoute(range, gridX, gridY, { surfaceId = null, heightF
         (surfaceId === null || cell.surfaceId === surfaceId) &&
         (heightFeet === null || Math.abs(cell.heightFeet - heightFeet) < 1e-5)
     )
-    .sort(([, a], [, b]) => a.cost - b.cost);
+    .sort(
+      ([, a], [, b]) => (nearFeet ? distanceToPoint(a) - distanceToPoint(b) : 0) || a.cost - b.cost
+    );
   let key = candidates[0]?.[0];
   if (!key) return null;
   const route = [];

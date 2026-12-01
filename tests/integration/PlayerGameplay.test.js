@@ -12,12 +12,30 @@ import { testIndexedDB } from '../helpers/indexedDB.js';
 import { fetchBundledResource } from '../helpers/bundledResources.js';
 import { sceneState } from '../helpers/sceneState.js';
 import { TerrainGeometry } from '../../src/terrain/TerrainGeometry.js';
+import { TerrainEngine } from '../../src/terrain/TerrainEngine.js';
+import { createDungeonLayout } from '../../src/terrain/generation/DungeonLayouts.js';
 import CampaignWorld from '../../src/campaigns/CampaignWorld.js';
+import {
+  addBlankLocationMap,
+  ensureCampaignLocations,
+} from '../../src/campaigns/CampaignLocations.js';
+import { prepareDungeonInteriorScene } from '../../src/campaigns/InteriorDungeonAssembly.js';
+import { prepareDungeonInteriorEdit } from '../../src/campaigns/InteriorDungeonEditing.js';
+import { createShapedInteriorAreaWalls } from '../../src/campaigns/InteriorDungeonWalls.js';
+import { createInteriorAreaTerrain } from '../../src/campaigns/InteriorAreaTerrain.js';
+import { interiorStairLayout } from '../../src/campaigns/InteriorStairGeometry.js';
+import {
+  buildingJoinConnections,
+  reconcileBuildingScene,
+} from '../../src/campaigns/BuildingAssembly.js';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  decodePlayerTerrainBuffer,
   validatePlayerState,
   validatePlayerCommandResult,
 } from '../../src/campaigns/PlayerPublicProtocol.js';
+import { facingAngleFromDirection } from '../../src/entities/creatures/TokenMovement.js';
+import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeDiceReplay.js';
 
 const root = path.resolve(__dirname, '..', '..');
 globalThis.TextDecoder ??= TextDecoder;
@@ -29,7 +47,7 @@ function request(url, body = null, headers = {}) {
   return new Promise((resolve, reject) => {
     const outgoing = http.request(
       url,
-      { method: body === null ? 'GET' : 'POST', headers },
+      { method: body === null ? 'GET' : 'POST', headers, agent: false },
       (response) => {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
@@ -183,6 +201,7 @@ async function table(
     conditions = [],
     gridSize = 5,
     npcPosition = { gridX: 4, gridY: 4 },
+    npcUpdates = {},
     characterUpdates = {},
     spells = [],
     activeTurn = true,
@@ -213,7 +232,7 @@ async function table(
       await opened.library.prepare(characterId, spellId, true);
     }
     const privateId = await opened.library.create('Private NPC');
-    await opened.library.edit(privateId, { notes: 'DM SECRET NOTES' });
+    await opened.library.edit(privateId, { notes: 'DM SECRET NOTES', ...npcUpdates });
     scene = sceneState({ ruleset, characterId, name: 'Owned hero' });
     scene.creatures[0].gridX = heroPosition.gridX;
     scene.creatures[0].gridY = heroPosition.gridY;
@@ -295,6 +314,25 @@ async function table(
   };
 }
 
+async function settleFallCommand(player, campaignId, initialCommand) {
+  let command = initialCommand;
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const response = await player.request('playerCommand', [campaignId, command]);
+    if (response.status !== 200 || !response.body.result.receipt.rerollRequired) return response;
+    const current = await player.request('playerState', [
+      { observerTokenId: command.observerTokenId },
+    ]);
+    expect(current.status).toBe(200);
+    command = {
+      ...command,
+      commandId: randomUUID(),
+      sceneRevision: current.body.result.sceneRevision,
+      charactersRevision: current.body.result.revision,
+    };
+  }
+  throw new Error('Falling dice remained cocked after twelve attempts');
+}
+
 test('an assigned active-turn player move is acknowledged with canonical cost and retrievable committed pose', async () => {
   const { campaignId, player } = await table();
   const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
@@ -327,6 +365,7 @@ test('an assigned active-turn player move is acknowledged with canonical cost an
       },
     },
   });
+
   const saved = await host.request('readScene', [campaignId]);
   const canonical = JSON.parse(saved.body.result.scene);
   expect(canonical.creatures.find((actor) => actor.id === 'token-1')).toMatchObject({
@@ -339,6 +378,2396 @@ test('an assigned active-turn player move is acknowledged with canonical cost an
   );
   expect(moved.body.result.applied.sceneRevision).toBe(before.body.result.sceneRevision + 1);
 }, 30000);
+
+test('an assigned player uses both ends of a same-map portal with no movement remaining', async () => {
+  const { campaignId, player } = await table('2024', {
+    sceneTransform: (source, library) => {
+      const world = CampaignWorld.fromScene(source, { ruleset: '2024', library });
+      world.addLogicalPassage({
+        version: 4,
+        id: 'same-map-portal',
+        kind: 'portal',
+        bidirectional: true,
+        ends: [
+          { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+          { mapId: 'map-main', xFeet: 10, zFeet: 10 },
+        ],
+      });
+      const scene = world.save();
+      scene.combat.states.find(({ tokenId }) => tokenId === 'token-1').movementSpent = 30;
+      return scene;
+    },
+  });
+  const state = async () =>
+    (await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]))
+      .body.result;
+  const traverse = (current, connectionId) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: current.sceneRevision,
+        charactersRevision: current.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId },
+        view: { mapId: 'map-main', assetKey: current.publicScene.assetKey },
+      },
+    ]);
+  const before = await state();
+  expect(before.gameplay.ownedTokens[0].movement.remainingFeet).toBe(0);
+  expect(before.gameplay.ownedTokens[0].availability.traverse.allowed).toBe(true);
+  const outbound = await traverse(before, 'same-map-portal:portal:0');
+  expect(outbound.status).toBe(200);
+  expect(outbound.body.result.receipt).toMatchObject({
+    costFeet: 0,
+    placement: { mapId: 'map-main', gridX: 2, gridY: 2 },
+  });
+  const after = await state();
+  const returned = await traverse(after, 'same-map-portal:portal:1');
+  expect(returned.status).toBe(200);
+  expect(returned.body.result.receipt).toMatchObject({
+    costFeet: 0,
+    placement: { mapId: 'map-main', gridX: 1, gridY: 1 },
+  });
+  expect((await state()).gameplay.ownedTokens[0].movement.spentFeet).toBe(30);
+}, 30000);
+
+test('a player cannot spoof the reverse direction of a one-way portal', async () => {
+  const { campaignId, player } = await table('2024', {
+    sceneTransform: (source, library) => {
+      const world = CampaignWorld.fromScene(source, { ruleset: '2024', library });
+      world.addLogicalPassage({
+        version: 4,
+        id: 'one-way-portal',
+        kind: 'portal',
+        bidirectional: false,
+        ends: [
+          { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+          { mapId: 'map-main', xFeet: 15, zFeet: 15 },
+        ],
+      });
+      return world.save();
+    },
+  });
+  const state = async () =>
+    (await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]))
+      .body.result;
+  const traverse = (current, connectionId) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: current.sceneRevision,
+        charactersRevision: current.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId },
+        view: { mapId: 'map-main', assetKey: current.publicScene.assetKey },
+      },
+    ]);
+  const before = await state();
+  const portalIds = before.publicScene.assets.logicalPassages
+    .filter(({ kind }) => kind === 'portal')
+    .map(({ id }) => id);
+  expect(portalIds).toEqual(['one-way-portal:portal:0']);
+  const forward = await traverse(before, portalIds[0]);
+  expect(forward.status).toBe(200);
+  const after = await state();
+  expect((await traverse(after, 'one-way-portal:portal:1')).status).toBe(422);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({ gridX: 3, gridY: 3 });
+}, 30000);
+
+test.each(
+  ['ladder', 'rope'].flatMap((kind) => [1, 2, 3].map((fixtureVersion) => [kind, fixtureVersion]))
+)(
+  'a generated multi-floor Dungeon preserves private rooms during %s travel with fixture version %s after reopening',
+  async (kind, fixtureVersion) => {
+    let shaftId;
+    let upperId;
+    const { campaignId, player, invite } = await table('2024', {
+      characterUpdates: { speed: 60 },
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        original.view.focusTokenId = null;
+        const plan = {
+          version: 1,
+          floors: [
+            { id: 'lower', elevationFeet: 0 },
+            { id: 'upper', elevationFeet: 10 },
+          ],
+          areas: [
+            {
+              id: 'entry',
+              name: 'Entry',
+              floorId: 'lower',
+              xFeet: 0,
+              zFeet: 0,
+              widthFeet: 5,
+              depthFeet: 10,
+            },
+            {
+              id: 'secret',
+              name: 'SECRET UPPER ROOM',
+              floorId: 'upper',
+              xFeet: 0,
+              zFeet: 0,
+              widthFeet: 10,
+              depthFeet: 10,
+            },
+          ],
+          connections: [
+            {
+              id: 'shaft',
+              kind: 'ladder',
+              ends: [
+                { areaId: 'entry', xFeet: 0, zFeet: 0 },
+                { areaId: 'secret', xFeet: 0, zFeet: 0 },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        const layout = prepared.scene.interiorLayouts[0];
+        if (layout.connectorFixtureVersion !== fixtureVersion) {
+          layout.connectorFixtureVersion = fixtureVersion;
+          for (const { areaId, mapId } of layout.areas) {
+            const map = prepared.scene.maps.find(({ id }) => id === mapId);
+            map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
+              biomeKey: 'dungeon',
+              seed: map.terrain.seed,
+              feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
+              connectorFixtureVersion: fixtureVersion,
+            }).geometry;
+          }
+        }
+        if (kind === 'rope') {
+          const edited = JSON.parse(JSON.stringify(plan));
+          edited.connections[0].kind = 'rope';
+          prepared.scene = prepareDungeonInteriorEdit(
+            prepared.scene,
+            context,
+            prepared.scene.interiorLayouts[0].id,
+            edited
+          );
+        }
+        shaftId = prepared.connections[0].passageId;
+        upperId = prepared.areas[1].mapId;
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 0,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: upperId,
+          gridX: 1,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(before.status).toBe(200);
+    expect(JSON.stringify(before.body.result)).not.toContain('SECRET UPPER ROOM');
+    expect(JSON.stringify(before.body.result)).not.toContain(upperId);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: shaftId },
+        view: { mapId: 'map-main', assetKey: before.body.result.publicScene.assetKey },
+      },
+    ]);
+    expect(moved.body.error).toBeUndefined();
+    expect(moved.status).toBe(200);
+    expect(moved.body.result.receipt.costFeet).toBe(25);
+    const saved = (await host.request('readScene', [campaignId])).body.result;
+    const savedScene = JSON.parse(saved.scene);
+    expect(
+      savedScene.maps
+        .find(({ id }) => id === 'map-main')
+        .terrain.geometry.volumes.some(({ id }) => id.includes(`:shaft:${kind}:`))
+    ).toBe(true);
+    if (fixtureVersion >= 2)
+      expect(
+        savedScene.maps
+          .find(({ id }) => id === upperId)
+          .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
+      ).toBe(true);
+    await stopFixtureHost();
+    await startFixtureHost();
+    const joined = await request(
+      host.url + '/api/session/join',
+      { invite },
+      { 'Content-Type': 'application/json' }
+    );
+    expect(joined.status).toBe(200);
+    const cookie = joined.headers['set-cookie'][0].split(';')[0];
+    const returning = participant(host.url, cookie, joined.body.csrf);
+    expect((await host.request('readScene', [campaignId])).body.result).toEqual(saved);
+    const after = await returning.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(after.body.result.publicScene.assets.maps[0].id).toBe(upperId);
+    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(25);
+    const returned = await returning.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: after.body.result.sceneRevision,
+        charactersRevision: after.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: shaftId },
+        view: { mapId: upperId, assetKey: after.body.result.publicScene.assetKey },
+      },
+    ]);
+    expect(returned.status).toBe(200);
+    expect(returned.body.result.receipt.costFeet).toBe(20);
+    const back = await returning.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(back.body.result.publicScene.assets.maps[0].id).toBe('map-main');
+    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(45);
+  },
+  30000
+);
+
+test.each(
+  ['stairs', 'spiral-stairs', 'ramp'].flatMap((kind) =>
+    ['legacy', 'aligned', ...(kind === 'ramp' ? ['fractional'] : [])].flatMap((style) =>
+      ['bottom', 'top', 'walk'].map((start) => [kind, style, start])
+    )
+  )
+)(
+  'an assigned player traverses physical %s (%s) from %s and returns',
+  async (kind, style, start) => {
+    let passageId;
+    let upperId;
+    let fullCost;
+    let topTread;
+    let topSurfaceId;
+    let bottomLanding;
+    const modern = style !== 'legacy';
+    const { campaignId, player } = await table('2024', {
+      characterUpdates: { speed: 120 },
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.view.focusTokenId = null;
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        const plan = {
+          version: 1,
+          floors: [
+            { id: 'lower', elevationFeet: 0 },
+            { id: 'upper', elevationFeet: style === 'fractional' ? 7.3 : 10 },
+          ],
+          areas: [
+            {
+              id: 'a',
+              floorId: 'lower',
+              xFeet: 0,
+              zFeet: 0,
+              widthFeet: modern ? 60 : 30,
+              depthFeet: modern ? 60 : 25,
+            },
+            {
+              id: 'b',
+              name: 'SECRET UPPER ROOM',
+              floorId: 'upper',
+              xFeet: modern ? 0 : 100,
+              zFeet: 0,
+              widthFeet: modern ? 60 : 30,
+              depthFeet: modern ? 60 : 25,
+            },
+          ],
+          connections: [
+            {
+              id: 'flight',
+              kind,
+              ...(modern ? { downDirection: 'north' } : {}),
+              ends: modern
+                ? ['a', 'b'].map((areaId) => ({ areaId, xFeet: 25, zFeet: 30 }))
+                : [
+                    { areaId: 'a', xFeet: 0, zFeet: 5 },
+                    {
+                      areaId: 'b',
+                      xFeet: kind === 'ramp' ? 25 : 0,
+                      zFeet: kind === 'ramp' ? 5 : 10,
+                    },
+                  ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 1,
+        });
+        passageId = prepared.connections[0].passageId;
+        upperId = prepared.areas[1].mapId;
+        const flight = interiorStairLayout(plan, plan.connections[0]);
+        bottomLanding = { x: flight.lowerPath[0].x / 5, z: flight.lowerPath[0].z / 5 };
+        topTread = flight.lowerPath.at(-2);
+        const point = start === 'top' ? topTread : flight.lowerPath[0];
+        const world = { x: point.x / 5, y: point.y / 5, z: point.z / 5 };
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: Math.floor(world.x),
+          gridY: Math.floor(world.z),
+          pose: { kind: 'ground', world },
+        });
+        Object.assign(creatures[1], {
+          mapId: upperId,
+          gridX: modern ? 10 : 4,
+          gridY: modern ? 10 : 4,
+          pose: {
+            kind: 'ground',
+            world: modern ? { x: 10.5, y: 0, z: 10.5 } : { x: 4.5, y: 0, z: 4.5 },
+          },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        const campaign = CampaignWorld.fromScene(prepared.scene, context);
+        topSurfaceId = campaign
+          .getMapGeometry('map-main')
+          .findSupport(topTread.x, topTread.z, { belowFeet: topTread.y + 1e-5 }).id;
+        fullCost = campaign.planLogicalPassage(passageId, 'map-main', {
+          x: flight.lowerPath[0].x / 5,
+          y: 0,
+          z: flight.lowerPath[0].z / 5,
+        }).costFeet;
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const traverse = (current, mapId) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: current.body.result.sceneRevision,
+          charactersRevision: current.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'traverse',
+          payload: { connectionId: passageId },
+          view: { mapId, assetKey: current.body.result.publicScene.assetKey },
+        },
+      ]);
+    const before = await state();
+    expect(before.status).toBe(200);
+    expect(JSON.stringify(before.body.result)).not.toContain('SECRET UPPER ROOM');
+    expect(JSON.stringify(before.body.result)).not.toContain(upperId);
+    let current = before;
+    if (start === 'walk') {
+      const moveTo = (surface) =>
+        player.request('playerCommand', [
+          campaignId,
+          {
+            version: 1,
+            commandId: randomUUID(),
+            sceneRevision: current.body.result.sceneRevision,
+            charactersRevision: current.body.result.revision,
+            observerTokenId: 'token-1',
+            tokenId: 'token-1',
+            kind: 'move',
+            payload: {
+              target: {
+                mapId: 'map-main',
+                gridX: Math.floor(topTread.x / 5),
+                gridY: Math.floor(topTread.z / 5),
+                surface,
+              },
+            },
+            view: { mapId: 'map-main', assetKey: current.body.result.publicScene.assetKey },
+          },
+        ]);
+      const selectedSurface = { id: topSurfaceId, ...topTread };
+      if (kind === 'stairs') {
+        const savedBefore = (await host.request('readScene', [campaignId])).body.result;
+        for (const surface of [
+          { ...selectedSurface, id: 'not-a-surface' },
+          { ...selectedSurface, x: -5 },
+          { ...selectedSurface, y: selectedSurface.y + 50 },
+        ]) {
+          const invalid = await moveTo(surface);
+          expect(invalid.status).toBe(422);
+          expect((await host.request('readScene', [campaignId])).body.result).toEqual(savedBefore);
+        }
+      }
+      const move = await moveTo(selectedSurface);
+      expect(move.body.error).toBeUndefined();
+      expect(move.status).toBe(200);
+      expect(move.body.result.receipt.placement.pose.world.y * 5).toBeCloseTo(topTread.y);
+      current = await state();
+    }
+    const up = await traverse(current, 'map-main');
+    expect(up.body.error).toBeUndefined();
+    expect(up.status).toBe(200);
+    expect(up.body.result.receipt.costFeet).toBe(start === 'bottom' ? fullCost : 5);
+    const upstairs = await state();
+    expect(upstairs.body.result.publicScene.assets.maps[0].id).toBe(upperId);
+    const down = await traverse(upstairs, upperId);
+    expect(down.body.error).toBeUndefined();
+    expect(down.status).toBe(200);
+    expect(down.body.result.receipt.costFeet).toBe(fullCost);
+    const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const landed = saved.creatures.find(({ id }) => id === 'token-1').pose.world;
+    expect(landed.x).toBeCloseTo(bottomLanding.x);
+    expect(landed.z).toBeCloseTo(bottomLanding.z);
+    expect((await state()).body.result.publicScene.assets.maps[0].id).toBe('map-main');
+  },
+  30000
+);
+
+test.each(
+  ['stairs', 'spiral-stairs', 'ramp'].flatMap((kind) =>
+    ['flight.drop', 'flight.lower'].map((action) => [kind, action])
+  )
+)(
+  '%s openings support safe player descent using %s',
+  async (kind, action) => {
+    let upperId;
+    const { campaignId, player } = await table('2014', {
+      characterUpdates: { fallTraits: { flySpeed: 60, hover: true, featherFall: true } },
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2014', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.view.focusTokenId = null;
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        const plan = {
+          version: 1,
+          floors: [
+            { id: 'lower', elevationFeet: 0 },
+            { id: 'upper', elevationFeet: 10 },
+          ],
+          areas: [
+            { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 25 },
+            { id: 'b', floorId: 'upper', xFeet: 100, zFeet: 0, widthFeet: 30, depthFeet: 25 },
+          ],
+          connections: [
+            {
+              id: 'flight',
+              kind,
+              ends: [
+                { areaId: 'a', xFeet: 0, zFeet: 5 },
+                {
+                  areaId: 'b',
+                  xFeet: kind === 'ramp' ? 25 : 0,
+                  zFeet: kind === 'ramp' ? 5 : 10,
+                },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 1,
+        });
+        upperId = prepared.areas[1].mapId;
+        const flight = interiorStairLayout(plan, plan.connections[0]);
+        const point = flight.lowerPath.at(-3);
+        const lowerExit = flight.lowerPath.at(-1);
+        const upperExit = flight.upperPath.at(-1);
+        const x = (point.x - lowerExit.x + upperExit.x) / 5;
+        const z = (point.z - lowerExit.z + upperExit.z) / 5;
+        Object.assign(creatures[0], {
+          mapId: upperId,
+          gridX: Math.floor(x),
+          gridY: Math.floor(z),
+          pose: { kind: 'flight', world: { x, y: 1, z } },
+        });
+        Object.assign(creatures[1], {
+          mapId: upperId,
+          gridX: 4,
+          gridY: 4,
+          pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 4.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(before.status).toBe(200);
+    const command = (snapshot, kind, payload) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: snapshot.body.result.sceneRevision,
+          charactersRevision: snapshot.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind,
+          payload,
+        },
+      ]);
+    let current = before;
+    if (action === 'flight.lower') {
+      const savedBefore = (await host.request('readScene', [campaignId])).body.result;
+      const tooFar = await command(current, action, { feet: 15 });
+      expect(tooFar.status).toBe(422);
+      expect(tooFar.body.error).toMatch(/below the supported floor/i);
+      expect((await host.request('readScene', [campaignId])).body.result).toEqual(savedBefore);
+      const partial = await command(current, action, { feet: 5 });
+      expect(partial.body.error).toBeUndefined();
+      expect(partial.status).toBe(200);
+      current = await player.request('playerState', [
+        { observerTokenId: 'token-1', presentationVersion: 1 },
+      ]);
+      expect(current.body.result.publicScene.assets.maps[0].id).toBe(upperId);
+    }
+    const response = await command(current, 'flight.drop', { useSlowFall: false });
+    expect(response.body.error).toBeUndefined();
+    expect(response.status).toBe(200);
+    const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({
+      mapId: 'map-main',
+      pose: { kind: 'ground', surfaceId: expect.stringContaining(':stairs:flight:') },
+    });
+    const after = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(after.body.result.publicScene.assets.maps[0].id).toBe('map-main');
+  },
+  30000
+);
+
+test('moving an ongoing point effect respects its caster range on the host', async () => {
+  let privateLocationId;
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    gridSize: 12,
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:mage-hand'],
+    sceneTransform: (source, library) => {
+      const scene = CampaignWorld.fromScene(source, { ruleset: '2024', library }).save();
+      ensureCampaignLocations(scene);
+      const privateMapId = addBlankLocationMap(scene, scene.maps[0], 'Private effect location');
+      privateLocationId = scene.maps.find(({ id }) => id === privateMapId).locationId;
+      return scene;
+    },
+  });
+  const state = () => player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  const use = async (actionId, origin) => {
+    const snapshot = await state();
+    return player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: snapshot.body.result.sceneRevision,
+        charactersRevision: snapshot.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: { actionId, targeting: { origin } },
+      },
+    ]);
+  };
+  const initial = await state();
+  const spell = initial.body.result.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Mage Hand'
+  );
+  expect(spell).toBeDefined();
+  const cast = await use(spell.id, { x: 32.5, y: 0, z: 7.5 });
+  expect(cast.status).toBe(200);
+  const before = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  const effect = before.combat.effects.find(({ kind }) => kind === 'point');
+  expect(effect).toBeDefined();
+
+  const rejected = await use(`effect-move:${effect.id}`, { x: 42.5, y: 0, z: 7.5 });
+  expect(rejected.status).not.toBe(200);
+  const after = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(after.combat.effects).toEqual(before.combat.effects);
+
+  const allowed = await use(`effect-move:${effect.id}`, { x: 37.5, y: 0, z: 7.5 });
+  expect(allowed.status).toBe(200);
+  const moved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(moved.combat.effects.find(({ id }) => id === effect.id).origin).toEqual({
+    x: 37.5,
+    y: 0,
+    z: 7.5,
+  });
+  const saved = (await host.request('readCharacters', [campaignId])).body.result;
+  const relocated = JSON.parse(saved.scene);
+  relocated.combat.effects.find(({ id }) => id === effect.id).locationId = privateLocationId;
+  const committed = await host.request('commitScene', [
+    campaignId,
+    {
+      ruleset: '2024',
+      revision: saved.sceneRevision,
+      charactersRevision: saved.revision,
+      scene: JSON.stringify(relocated),
+    },
+  ]);
+  expect(committed.status).toBe(200);
+  const outside = await state();
+  expect(
+    outside.body.result.gameplay.ownedTokens[0].availableActions.some(
+      ({ id }) => id === `effect-move:${effect.id}`
+    )
+  ).toBe(false);
+  expect(JSON.stringify(outside.body.result)).not.toContain(privateLocationId);
+  const wrongLocation = await use(`effect-move:${effect.id}`, { x: 32.5, y: 0, z: 7.5 });
+  expect(wrongLocation.status).not.toBe(200);
+}, 30000);
+
+test('a visible floor below a physical shaft can receive a lasting point effect', async () => {
+  let lowerId;
+  let lowerLocation;
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    characterUpdates: {
+      classId: 'wizard',
+      level: 5,
+      fallTraits: { flySpeed: 60, hover: true },
+    },
+    spells: ['spell:mage-hand'],
+    sceneTransform: (source, library) => {
+      const context = { ruleset: '2024', library };
+      const original = CampaignWorld.fromScene(source, context).save();
+      const creatures = original.creatures;
+      original.creatures = [];
+      original.view.focusTokenId = null;
+      const plan = {
+        version: 1,
+        floors: [
+          { id: 'lower', elevationFeet: 0 },
+          { id: 'upper', elevationFeet: 10 },
+        ],
+        areas: [
+          { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+          { id: 'b', floorId: 'upper', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+        ],
+        connections: [
+          {
+            id: 'shaft',
+            kind: 'rope',
+            ends: ['a', 'b'].map((areaId) => ({ areaId, xFeet: 5, zFeet: 5 })),
+          },
+        ],
+      };
+      const prepared = prepareDungeonInteriorScene(original, context, plan, {
+        mapId: 'map-main',
+        seed: 42,
+      });
+      lowerId = prepared.areas[0].mapId;
+      const upperId = prepared.areas[1].mapId;
+      lowerLocation = prepared.scene.maps.find(({ id }) => id === lowerId).locationId;
+      Object.assign(creatures[0], {
+        mapId: upperId,
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'flight', world: { x: 1.5, y: 1, z: 1.5 } },
+      });
+      Object.assign(creatures[1], {
+        mapId: lowerId,
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+      });
+      prepared.scene.creatures = creatures;
+      return prepared.scene;
+    },
+  });
+  const snapshot = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  expect(snapshot.status).toBe(200);
+  const floors = snapshot.body.result.publicScene.glimpses.flatMap(({ positions }) => {
+    const values = decodePlayerTerrainBuffer(positions);
+    const result = [];
+    for (let index = 0; index + 8 < values.length; index += 9) {
+      const [ax, ay, az, bx, by, bz, cx, cy, cz] = values.slice(index, index + 9);
+      const normalY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+      if (normalY > 1e-8)
+        result.push({ x: (ax + bx + cx) / 3, y: (ay + by + cy) / 3, z: (az + bz + cz) / 3 });
+    }
+    return result;
+  });
+  expect(floors.length).toBeGreaterThan(0);
+  const origin = { x: floors[0].x * 5, y: 0, z: floors[0].z * 5 };
+  const spell = snapshot.body.result.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Mage Hand'
+  );
+  expect(spell).toBeDefined();
+  const cast = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: snapshot.body.result.sceneRevision,
+      charactersRevision: snapshot.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: spell.id,
+        targeting: { origin, connectedOrigin: true },
+      },
+    },
+  ]);
+  if (cast.status !== 200) throw new Error(JSON.stringify(cast.body));
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.combat.effects[0]).toMatchObject({
+    kind: 'point',
+    mapId: lowerId,
+    locationId: lowerLocation,
+  });
+  for (const axis of ['x', 'y', 'z'])
+    expect(saved.combat.effects[0].origin[axis]).toBeCloseTo(origin[axis], 6);
+  const projected = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  expect(
+    projected.body.result.gameplay.ownedTokens[0].availableActions.some(
+      ({ id }) => id === `effect-move:${saved.combat.effects[0].id}`
+    )
+  ).toBe(true);
+  expect(JSON.stringify(projected.body.result)).not.toContain(lowerId);
+  expect(JSON.stringify(projected.body.result)).not.toContain(lowerLocation);
+}, 30000);
+
+test.each([
+  { kind: 'point', entry: 'spell:mage-hand', label: 'Mage Hand' },
+  { kind: 'area', entry: 'spell:flaming-sphere', label: 'Flaming Sphere', slotLevel: 2 },
+  { kind: 'area', entry: 'spell:moonbeam', label: 'Moonbeam', slotLevel: 2 },
+])(
+  'a lasting $kind effect can cross an open connected room without revealing its location',
+  async ({ kind, entry, label, slotLevel }) => {
+    let roomId;
+    let doorId;
+    let roomLocation;
+    let sourceLocation;
+    let physicalOrigin;
+    let validationLibrary;
+    let secondCharacterId;
+    const { campaignId, playerId, player } = await table('2024', {
+      activeTurn: false,
+      characterUpdates: { classId: 'wizard', level: 5 },
+      spells: [entry],
+      sceneTransform: (source, library) => {
+        validationLibrary = library;
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        secondCharacterId = creatures[1].characterId;
+        original.creatures = [];
+        original.view.focusTokenId = null;
+        const plan = {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [
+            { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            { id: 'private', floorId: 'floor', xFeet: 35, zFeet: 0, widthFeet: 40, depthFeet: 20 },
+          ],
+          connections: [
+            {
+              id: 'door',
+              kind: 'door',
+              ends: [
+                { areaId: 'entry', side: 'east', offsetFeet: 5 },
+                { areaId: 'private', side: 'west', offsetFeet: 5 },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        roomId = prepared.areas[1].mapId;
+        doorId = prepared.connections[0].passageId;
+        roomLocation = prepared.scene.maps.find(({ id }) => id === roomId).locationId;
+        sourceLocation = prepared.scene.maps.find(({ id }) => id === 'map-main').locationId;
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 3,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: 'map-main',
+          gridX: 1,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        const world = CampaignWorld.fromScene(prepared.scene, context);
+        physicalOrigin = world.toCampaignPosition(roomId, { x: 0.5, y: 0, z: 1.5 });
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const command = async (kind, payload) => {
+      const snapshot = await state();
+      return player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: snapshot.body.result.sceneRevision,
+          charactersRevision: snapshot.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind,
+          payload,
+        },
+      ]);
+    };
+    const door = async (open) => {
+      const snapshot = await state();
+      return player.request('doorState', [
+        campaignId,
+        {
+          doorId,
+          open,
+          sceneRevision: snapshot.body.result.sceneRevision,
+          observerTokenId: 'token-1',
+        },
+      ]);
+    };
+    expect((await door(true)).status).toBe(200);
+    const opened = await state();
+    const spell = opened.body.result.gameplay.ownedTokens[0].availableActions.find(
+      (action) => action.label === label
+    );
+    expect(spell).toBeDefined();
+    const cast = await command('action.use', {
+      actionId: spell.id,
+      ...(slotLevel ? { choice: { slotLevel } } : {}),
+      targeting: {
+        origin: { x: 22.5, y: 0, z: 7.5 },
+        connectedOrigin: true,
+        ...(kind === 'area' ? { aim: { x: 22.5, y: 0, z: 8.5 } } : {}),
+      },
+    });
+    expect(cast.status).toBe(200);
+    const initial = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const effect = initial.combat.effects.find((candidate) =>
+      kind === 'point' ? candidate.kind === 'point' : candidate.area
+    );
+    const position = (candidate) => (kind === 'point' ? candidate.origin : candidate.area.origin);
+    expect(effect).toMatchObject({ locationId: roomLocation, mapId: roomId });
+    expect(position(effect)).toEqual(physicalOrigin);
+    if (kind === 'point') {
+      const invalid = structuredClone(initial);
+      invalid.combat.effects[0].mapId = 'map-main';
+      expect(() =>
+        CampaignWorld.fromScene(invalid, { ruleset: '2024', library: validationLibrary })
+      ).toThrow('spell effect map');
+    }
+
+    const visible = await state();
+    const moveAction = visible.body.result.gameplay.ownedTokens[0].availableActions.find(
+      ({ id }) => id === `effect-move:${effect.id}`
+    );
+    expect(moveAction.effectOrigin).toEqual({ x: 22.5, y: 0, z: 7.5 });
+    expect(moveAction).not.toHaveProperty('effectSnapshot');
+    expect(JSON.stringify(visible.body.result)).not.toContain(roomId);
+    expect(JSON.stringify(visible.body.result)).not.toContain(roomLocation);
+    expect(
+      (await host.request('assignCharacter', [campaignId, playerId, secondCharacterId, true]))
+        .status
+    ).toBe(200);
+    const otherView = await player.request('playerState', [
+      { observerTokenId: 'token-2', presentationVersion: 1 },
+    ]);
+    expect(otherView.status).toBe(200);
+    const otherCaster = otherView.body.result.gameplay.ownedTokens.find(
+      ({ tokenId }) => tokenId === 'token-1'
+    );
+    expect(otherCaster).toBeDefined();
+    expect(otherCaster.availableActions.some(({ id }) => id === moveAction.id)).toBe(false);
+    if (kind === 'point') {
+      const outOfRange = await command('action.use', {
+        actionId: moveAction.id,
+        targeting: { origin: { x: 52.5, y: 0, z: 7.5 }, connectedOrigin: true },
+      });
+      expect(outOfRange.status).not.toBe(200);
+      expect(outOfRange.body.error).toContain('within 30 feet of the caster');
+      expect(
+        JSON.parse((await host.request('readScene', [campaignId])).body.result.scene).combat
+          .effects[0]
+      ).toEqual(effect);
+    }
+    const move = await command('action.use', {
+      actionId: moveAction.id,
+      targeting: { origin: { x: 17.5, y: 0, z: 7.5 } },
+    });
+    expect(move.status).toBe(200);
+    const moved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(moved.combat.effects[0]).toMatchObject({
+      locationId: sourceLocation,
+      mapId: 'map-main',
+      remainingTurns: effect.remainingTurns,
+    });
+    expect(position(moved.combat.effects[0])).toEqual({ x: 17.5, y: 0, z: 7.5 });
+    if (kind === 'area')
+      expect(moved.combat.effects[0].area.direction).toEqual(effect.area.direction);
+    const otherLocalView = await player.request('playerState', [
+      { observerTokenId: 'token-2', presentationVersion: 1 },
+    ]);
+    const otherLocalCaster = otherLocalView.body.result.gameplay.ownedTokens.find(
+      ({ tokenId }) => tokenId === 'token-1'
+    );
+    expect(otherLocalCaster).toBeDefined();
+    expect(otherLocalCaster.availableActions.some(({ id }) => id === moveAction.id)).toBe(false);
+    expect((await command('action.undo', {})).status).toBe(200);
+    const restored = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(restored.combat.effects[0]).toEqual(effect);
+    expect((await door(false)).status).toBe(200);
+    const closed = await state();
+    expect(
+      closed.body.result.gameplay.ownedTokens[0].availableActions.some(
+        ({ id }) => id === moveAction.id
+      )
+    ).toBe(false);
+    expect(JSON.stringify(closed.body.result)).not.toContain(roomId);
+    expect(JSON.stringify(closed.body.result)).not.toContain(roomLocation);
+    expect(
+      (
+        await command('action.use', {
+          actionId: moveAction.id,
+          targeting: { origin: { x: 17.5, y: 0, z: 7.5 } },
+        })
+      ).status
+    ).not.toBe(200);
+    expect((await door(true)).status).toBe(200);
+    expect(
+      (
+        await command('action.use', {
+          actionId: moveAction.id,
+          targeting: { origin: { x: 17.5, y: 0, z: 7.5 } },
+        })
+      ).status
+    ).toBe(200);
+    const local = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene)
+      .combat.effects[0];
+    expect(
+      (
+        await command('action.use', {
+          actionId: moveAction.id,
+          targeting: { origin: { x: 22.5, y: 0, z: 7.5 }, connectedOrigin: true },
+        })
+      ).status
+    ).toBe(200);
+    const returned = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene)
+      .combat.effects[0];
+    expect(returned).toEqual(effect);
+    expect((await command('action.undo', {})).status).toBe(200);
+    expect(
+      JSON.parse((await host.request('readScene', [campaignId])).body.result.scene).combat
+        .effects[0]
+    ).toEqual(local);
+  },
+  30000
+);
+
+test.each([
+  ...['flight.drop', 'flight.lower'].flatMap((kind) =>
+    ['clear', 'lower', 'middle'].map((occupied) => [kind, occupied, 0, false])
+  ),
+  ['flight.lower', 'lower', 5, false],
+  ['flight.lower', 'lower', 10, false],
+  ['flight.drop', 'clear', 0, true],
+  ['flight.raise', 'clear', 10, false],
+  ['flight.raise', 'middle', 10, false],
+  ['flight.drop', 'clear', 0, false, true],
+  ['flight.drop', 'upper', 0, false, true],
+  ['flight.lower', 'clear', 0, false, true],
+  ['flight.lower', 'upper', 0, false, true],
+  ['flight.drop', 'clear', 0, false, true, true],
+  ['flight.drop', 'lower', 0, false, true, true],
+])(
+  '%s through a physical shaft preserves safety with an occupant at %s, partial descent %s, damage %s, hatch %s, below %s',
+  async (kind, occupied, partial, damage, hatch = false, below = false) => {
+    let upperId;
+    let lowerId;
+    const { campaignId, player } = await table('2014', {
+      characterUpdates: {
+        hp: { max: 60, current: 60 },
+        fallTraits: { flySpeed: 60, hover: true, featherFall: !damage },
+      },
+      npcUpdates: { conditions: ['invisible'] },
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2014', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.view.focusTokenId = null;
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        const plan = {
+          version: 1,
+          floors: [
+            { id: 'lower', elevationFeet: 0 },
+            { id: 'upper', elevationFeet: 10 },
+            ...(occupied === 'middle' ? [{ id: 'middle', elevationFeet: 5 }] : []),
+          ],
+          areas: [
+            { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+            { id: 'b', floorId: 'upper', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 },
+            ...(occupied === 'middle'
+              ? [{ id: 'm', floorId: 'middle', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 15 }]
+              : []),
+          ],
+          connections: (occupied === 'middle'
+            ? [
+                ['a', 'm'],
+                ['m', 'b'],
+              ]
+            : [['a', 'b']]
+          ).map((areas, index) => ({
+            id: `shaft-${index}`,
+            kind: hatch ? 'trap-door' : 'rope',
+            ends: areas.map((areaId) => ({ areaId, xFeet: 5, zFeet: 5 })),
+          })),
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        expect(prepared.scene.interiorLayouts[0].connectorFixtureVersion).toBe(4);
+        lowerId = prepared.areas[0].mapId;
+        upperId = prepared.areas[1].mapId;
+        const lower = prepared.scene.maps.find(({ id }) => id === lowerId);
+        lower.originFeet.x += 50;
+        lower.originFeet.z += 30;
+        const upper = prepared.scene.maps.find(({ id }) => id === upperId);
+        const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
+        const x = (hole.bounds.min.x + hole.bounds.max.x) / 10;
+        const z = (hole.bounds.min.z + hole.bounds.max.z) / 10;
+        Object.assign(creatures[0], {
+          mapId: upperId,
+          gridX: 1,
+          gridY: 1,
+          pose: {
+            kind: 'flight',
+            world: { x, y: below ? -1.1 : kind === 'flight.raise' ? -1 : 1, z },
+          },
+        });
+        Object.assign(creatures[1], {
+          mapId:
+            hatch && !below ? upperId : occupied === 'middle' ? prepared.areas[2].mapId : lowerId,
+          gridX: occupied === 'clear' ? 2 : 1,
+          gridY: occupied === 'clear' ? 2 : 1,
+          pose: {
+            kind: occupied === 'middle' ? 'flight' : 'ground',
+            world:
+              occupied === 'middle'
+                ? { x, y: 1, z }
+                : occupied === 'lower' || occupied === 'upper'
+                  ? { x, y: 0, z }
+                  : { x: 2.5, y: 0, z: 2.5 },
+          },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(before.body.error).toBeUndefined();
+    expect(before.status).toBe(200);
+    const publicContent = JSON.stringify({
+      publicScene: before.body.result.publicScene,
+      view: before.body.result.view,
+      records: before.body.result.records,
+    });
+    expect(publicContent).not.toContain('DM SECRET NOTES');
+    if (!hatch) expect(publicContent).not.toContain('Private NPC');
+    if (kind === 'flight.drop')
+      expect(before.body.result.gameplay.ownedTokens[0].availability[kind].allowed).toBe(
+        occupied === 'clear'
+      );
+    const savedBefore = (await host.request('readScene', [campaignId])).body.result;
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind,
+      payload:
+        kind === 'flight.drop' ? { useSlowFall: false } : { feet: partial || (hatch ? 5 : 15) },
+    };
+    const dropped = damage
+      ? await settleFallCommand(player, campaignId, command)
+      : await player.request('playerCommand', [campaignId, command]);
+    if (occupied !== 'clear' && (!partial || kind === 'flight.raise')) {
+      expect(dropped.status).toBe(422);
+      expect(dropped.body.error).toMatch(/landing/i);
+      expect(JSON.stringify(dropped.body)).not.toContain('Private NPC');
+      expect((await host.request('readScene', [campaignId])).body.result).toEqual(savedBefore);
+      const after = await player.request('playerState', [
+        { observerTokenId: 'token-1', presentationVersion: 1 },
+      ]);
+      expect(after.body.result.publicScene.assets.maps[0].id).toBe(upperId);
+    } else {
+      expect(dropped.body.error).toBeUndefined();
+      expect(dropped.status).toBe(200);
+      if (kind === 'flight.drop') {
+        expect(dropped.body.result.receipt.distanceFeet).toBe(below ? 4.5 : hatch ? 5 : 15);
+        if (damage) {
+          expect(dropped.body.result.receipt.result).toMatchObject({
+            rawDamage: dropped.body.result.receipt.roll.total,
+            prone: true,
+          });
+          expect(dropped.body.result.receipt.roll).toMatchObject({
+            mapId: lowerId,
+            expression: '1d6',
+            physical: true,
+          });
+        } else expect(dropped.body.result.receipt.result.damage).toBe(0);
+      } else expect(dropped.body.result.receipt.costFeet).toBe(partial || (hatch ? 5 : 15));
+      const after = await player.request('playerState', [
+        { observerTokenId: 'token-1', presentationVersion: 1 },
+      ]);
+      expect(after.body.result.publicScene.assets.maps[0].id).toBe(
+        partial || (hatch && !below) ? upperId : lowerId
+      );
+      const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+      expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({
+        mapId: partial || (hatch && !below) ? upperId : lowerId,
+        pose: { kind: partial ? 'flight' : 'ground' },
+      });
+      if (hatch && !below)
+        expect(saved.creatures.find(({ id }) => id === 'token-1').pose.surfaceId).toMatch(
+          /^hatch:/
+        );
+    }
+  },
+  30000
+);
+
+test.each([
+  { label: 'a sighted observer', conditions: [], visible: true },
+  { label: 'a blinded observer', conditions: ['blinded'], visible: false },
+])(
+  'an open planned doorway respects visibility for $label',
+  async ({ conditions, visible }) => {
+    let roomId;
+    let doorId;
+    const { campaignId, player } = await table('2024', {
+      conditions,
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        original.view.focusTokenId = null;
+        const plan = {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [
+            { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            {
+              id: 'secret',
+              name: 'SECRET ROOM',
+              floorId: 'floor',
+              xFeet: 35,
+              zFeet: 0,
+              widthFeet: 20,
+              depthFeet: 20,
+            },
+          ],
+          connections: [
+            {
+              id: 'door',
+              kind: 'door',
+              ends: [
+                { areaId: 'entry', side: 'east', offsetFeet: 5 },
+                { areaId: 'secret', side: 'west', offsetFeet: 5 },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        roomId = prepared.areas[1].mapId;
+        doorId = prepared.connections[0].passageId;
+        prepared.scene.maps.find(({ id }) => id === roomId).terrain.sightBounds = [
+          { min: { x: 2.4, y: 0, z: 2 }, max: { x: 2.6, y: 2, z: 4 } },
+        ];
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 3,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: roomId,
+          gridX: 1,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+        });
+        creatures.push({
+          ...structuredClone(creatures[1]),
+          id: 'token-3',
+          instanceNumber: 3,
+          characterId: null,
+          name: 'HIDDEN NPC',
+          nameMode: 'custom',
+          movement: { mode: 'walk', type: 'default', speed: 30 },
+          gridX: 3,
+          gridY: 3,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 3.5 } },
+        });
+        creatures.push({
+          ...structuredClone(creatures[2]),
+          id: 'token-4',
+          instanceNumber: 4,
+          name: 'INVISIBLE NPC',
+          conditions: ['invisible'],
+          gridX: 2,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.tokenCounters = { nextId: 4, types: [['mannequin', 4]] };
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const before = await state();
+    expect(before.status).toBe(200);
+    expect(before.body.result.publicScene.glimpses ?? []).toEqual([]);
+    expect(JSON.stringify(before.body.result)).not.toContain(roomId);
+    const change = (snapshot, open) =>
+      player.request('doorState', [
+        campaignId,
+        {
+          doorId,
+          open,
+          sceneRevision: snapshot.body.result.sceneRevision,
+          observerTokenId: 'token-1',
+        },
+      ]);
+    expect((await change(before, true)).status).toBe(200);
+    const opened = await state();
+    expect(opened.status).toBe(200);
+    validatePlayerState(opened.body.result);
+    const glimpses = opened.body.result.publicScene.glimpses ?? [];
+    expect(glimpses).toHaveLength(visible ? 1 : 0);
+    if (visible) {
+      expect(glimpses[0].positions.length).toBeGreaterThan(0);
+      expect(glimpses[0].actors.map(({ id }) => id)).toEqual(['token-2']);
+    }
+    const payload = JSON.stringify(opened.body.result);
+    expect(payload).not.toContain(roomId);
+    expect(payload).not.toMatch(/SECRET ROOM|HIDDEN NPC|INVISIBLE NPC|DM SECRET NOTES/);
+    expect((await change(opened, false)).status).toBe(200);
+    expect((await state()).body.result.publicScene.glimpses ?? []).toEqual([]);
+  },
+  30000
+);
+
+test.each([
+  { label: 'visible', conditions: [], npcUpdates: {}, allowed: true },
+  { label: 'blinded observer', conditions: ['blinded'], npcUpdates: {}, allowed: false },
+  {
+    label: 'invisible target',
+    conditions: [],
+    npcUpdates: { conditions: ['invisible'] },
+    allowed: false,
+  },
+  {
+    label: 'a willing spell recipient',
+    conditions: [],
+    npcUpdates: {},
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:fly'],
+    allowed: true,
+    flight: true,
+  },
+])(
+  'connected-room targeting respects $label',
+  async ({ conditions, npcUpdates, characterUpdates, spells, allowed, flight }) => {
+    let roomId;
+    let doorId;
+    const { campaignId, player } = await table('2024', {
+      conditions,
+      npcUpdates,
+      characterUpdates,
+      spells,
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        original.view.focusTokenId = null;
+        const plan = {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [
+            { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            {
+              id: 'private',
+              name: 'SECRET TARGET ROOM',
+              floorId: 'floor',
+              xFeet: 35,
+              zFeet: 0,
+              widthFeet: 20,
+              depthFeet: 20,
+            },
+          ],
+          connections: [
+            {
+              id: 'door',
+              kind: 'door',
+              ends: [
+                { areaId: 'entry', side: 'east', offsetFeet: 5 },
+                { areaId: 'private', side: 'west', offsetFeet: 5 },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        roomId = prepared.areas[1].mapId;
+        doorId = prepared.connections[0].passageId;
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 3,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: roomId,
+          gridX: 0,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 1.5 } },
+        });
+        creatures.push({
+          ...structuredClone(creatures[1]),
+          id: 'token-3',
+          instanceNumber: 3,
+          characterId: null,
+          name: 'Distant creature',
+          nameMode: 'custom',
+          movement: { mode: 'walk', type: 'default', speed: 30 },
+          gridX: 3,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.tokenCounters = { nextId: 3, types: [['mannequin', 3]] };
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const attack = (snapshot, tokenId) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: snapshot.body.result.sceneRevision,
+          charactersRevision: snapshot.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'action.use',
+          payload: {
+            actionId: 'attack:unarmed',
+            choice: {},
+            targeting: { targets: [{ tokenId, count: 1 }] },
+          },
+        },
+      ]);
+    const closed = await state();
+    expect(closed.body.result.publicScene.glimpses ?? []).toEqual([]);
+    expect((await attack(closed, 'token-2')).status).not.toBe(200);
+    expect(
+      (
+        await player.request('doorState', [
+          campaignId,
+          {
+            doorId,
+            open: true,
+            sceneRevision: closed.body.result.sceneRevision,
+            observerTokenId: 'token-1',
+          },
+        ])
+      ).status
+    ).toBe(200);
+    const opened = await state();
+    const glimpseActors = (opened.body.result.publicScene.glimpses || []).flatMap(
+      ({ actors }) => actors
+    );
+    expect(JSON.stringify(opened.body.result)).not.toMatch(
+      new RegExp(`${roomId}|SECRET TARGET ROOM|DM SECRET NOTES`)
+    );
+    if (!allowed) {
+      expect(glimpseActors.map(({ id }) => id)).not.toContain('token-2');
+      expect(opened.body.result.gameplay.ownedTokens[0].availableActions).not.toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: 'attack:unarmed' })])
+      );
+      expect((await attack(opened, 'token-2')).status).not.toBe(200);
+      return;
+    }
+    expect(glimpseActors.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(['token-2', 'token-3'])
+    );
+    expect(opened.body.result.gameplay.ownedTokens[0].availableActions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'attack:unarmed' })])
+    );
+    if (flight) {
+      const spell = opened.body.result.gameplay.ownedTokens[0].availableActions.find(
+        ({ targeting }) => targeting?.flightGrant
+      );
+      expect(spell).toBeDefined();
+      const cast = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: opened.body.result.sceneRevision,
+          charactersRevision: opened.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'action.use',
+          payload: {
+            actionId: spell.id,
+            choice: { slotLevel: 3 },
+            targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+          },
+        },
+      ]);
+      expect(cast.body.error).toBeUndefined();
+      expect(cast.status).toBe(200);
+      const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+      expect(saved.combat.effects).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: 'flight', targetTokenIds: ['token-2'] }),
+        ])
+      );
+      expect(saved.creatures.find(({ id }) => id === 'token-2').mapId).toBe(roomId);
+      return;
+    }
+    expect((await attack(opened, 'token-3')).status).not.toBe(200);
+    let result;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const snapshot = await state();
+      result = await attack(snapshot, 'token-2');
+      expect(result.status).toBe(200);
+      if (!result.body.result.receipt.rerollRequired) break;
+    }
+    expect(result.body.result.receipt.rerollRequired).not.toBe(true);
+    const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(saved.creatures.find(({ id }) => id === 'token-2').mapId).toBe(roomId);
+    expect(saved.combat.states[0].budget.actions).toBe(0);
+  },
+  30000
+);
+
+test.each([
+  {
+    label: 'an open doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    hit: true,
+  },
+  {
+    label: 'a closed doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: false,
+    hit: false,
+  },
+  {
+    label: 'total cover',
+    ruleset: '2024',
+    spellEntry: 'spell:shatter',
+    spellLabel: 'Shatter',
+    slotLevel: 2,
+    open: true,
+    blocked: true,
+    hit: false,
+  },
+  {
+    label: 'a blinded caster and open doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    blinded: true,
+    hit: true,
+  },
+  {
+    label: 'an origin on visible ground in an open connected room',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    remoteOrigin: true,
+    hit: true,
+  },
+  {
+    label: 'a connected origin with independently rotated map coordinates',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    remoteOrigin: true,
+    rotated: true,
+    hit: true,
+  },
+  {
+    label: 'a rotated connected-room destination beyond a closed doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: false,
+    remoteOrigin: true,
+    rotated: true,
+    accepted: false,
+  },
+  {
+    label: 'a rotated connected-room destination hidden by total cover',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    blocked: true,
+    remoteOrigin: true,
+    rotated: true,
+    accepted: false,
+  },
+  {
+    label: 'a destination beyond a closed doorway',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: false,
+    remoteOrigin: true,
+    accepted: false,
+  },
+  {
+    label: 'a destination hidden by total cover',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    blocked: true,
+    remoteOrigin: true,
+    accepted: false,
+  },
+  {
+    label: 'a floating destination in a connected room',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    remoteOrigin: true,
+    originY: 3,
+    accepted: false,
+  },
+  {
+    label: 'a connected-room destination while blinded',
+    ruleset: '2014',
+    spellEntry: 'spell:fireball',
+    spellLabel: 'Fireball',
+    slotLevel: 3,
+    open: true,
+    blinded: true,
+    remoteOrigin: true,
+    accepted: false,
+  },
+])(
+  'an area spell respects $label without revealing unseen creatures',
+  async ({
+    ruleset,
+    spellEntry,
+    spellLabel,
+    slotLevel,
+    open,
+    blocked,
+    blinded,
+    hit,
+    remoteOrigin = false,
+    accepted = true,
+    originY = 0,
+    rotated = false,
+  }) => {
+    let roomId;
+    let doorId;
+    const { campaignId, player } = await table(ruleset, {
+      characterUpdates: { classId: 'wizard', level: 5 },
+      conditions: blinded ? ['blinded'] : [],
+      npcUpdates: { conditions: ['invisible'] },
+      spells: [spellEntry],
+      sceneTransform: (source, library) => {
+        const context = { ruleset, library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        original.view.focusTokenId = null;
+        const plan = {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [
+            { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            {
+              id: 'private',
+              name: 'PRIVATE AREA ROOM',
+              floorId: 'floor',
+              xFeet: 35,
+              zFeet: 0,
+              widthFeet: 20,
+              depthFeet: 20,
+            },
+          ],
+          connections: [
+            {
+              id: 'door',
+              kind: 'door',
+              ends: [
+                { areaId: 'entry', side: 'east', offsetFeet: 5 },
+                { areaId: 'private', side: 'west', offsetFeet: 5 },
+              ],
+            },
+          ],
+        };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+        });
+        roomId = prepared.areas[1].mapId;
+        doorId = prepared.connections[0].passageId;
+        if (rotated) {
+          delete prepared.scene.interiorLayouts;
+          // Detached rotated rooms use local walls, not axis-aligned planned exterior walls.
+          const localWallPlan = {
+            ...plan,
+            areas: plan.areas.map((area) => ({
+              ...area,
+              shape: {
+                parts: [
+                  {
+                    kind: 'rectangle',
+                    xFeet: 0,
+                    zFeet: 0,
+                    widthFeet: area.widthFeet,
+                    depthFeet: area.depthFeet,
+                  },
+                ],
+              },
+            })),
+          };
+          for (const { areaId, mapId } of prepared.areas) {
+            const map = prepared.scene.maps.find(({ id }) => id === mapId);
+            map.terrain.geometry = createShapedInteriorAreaWalls(localWallPlan, areaId, {
+              biomeKey: 'dungeon',
+            });
+            delete map.grid.exteriorWalls;
+            delete map.grid.interiorMask;
+          }
+          Object.assign(
+            prepared.scene.maps.find(({ id }) => id === 'map-main'),
+            {
+              originFeet: { x: 100, y: 0, z: 30 },
+              quarterTurns: 1,
+            }
+          );
+          Object.assign(
+            prepared.scene.maps.find(({ id }) => id === roomId),
+            {
+              originFeet: { x: -40, y: 0, z: 80 },
+              quarterTurns: 3,
+            }
+          );
+        }
+        if (blocked)
+          prepared.scene.maps.find(({ id }) => id === roomId).terrain.sightBounds = [
+            { min: { x: 0.1, y: 0, z: 1 }, max: { x: 0.2, y: 2, z: 2 } },
+          ];
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 3,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: roomId,
+          gridX: 0,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const closed = await state();
+    if (closed.status !== 200) throw new Error(JSON.stringify(closed.body));
+    if (open)
+      expect(
+        (
+          await player.request('doorState', [
+            campaignId,
+            {
+              doorId,
+              open: true,
+              sceneRevision: closed.body.result.sceneRevision,
+              observerTokenId: 'token-1',
+            },
+          ])
+        ).status
+      ).toBe(200);
+    const opened = await state();
+    const spell = opened.body.result.gameplay.ownedTokens[0].availableActions.find(
+      ({ label }) => label === spellLabel
+    );
+    expect(spell).toBeDefined();
+    let cast;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const snapshot = await state();
+      cast = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: snapshot.body.result.sceneRevision,
+          charactersRevision: snapshot.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'action.use',
+          payload: {
+            actionId: spell.id,
+            choice: { slotLevel },
+            targeting: {
+              origin: rotated
+                ? { x: 92.5, y: originY, z: 52.5 }
+                : { x: remoteOrigin ? 22.5 : 17.5, y: originY, z: 7.5 },
+              ...(remoteOrigin ? { connectedOrigin: true } : {}),
+            },
+          },
+        },
+      ]);
+      if (!accepted) {
+        expect(cast.status).toBe(400);
+        if (rotated)
+          expect(cast.body.error).toBe('Choose a visible connected-room floor destination');
+        const after = await state();
+        expect(after.body.result.sceneRevision).toBe(snapshot.body.result.sceneRevision);
+        const wire = JSON.stringify({ cast: cast.body, state: after.body });
+        expect(wire).not.toContain(roomId);
+        expect(wire).not.toContain('PRIVATE AREA ROOM');
+        return;
+      }
+      expect(cast.status).toBe(200);
+      if (!cast.body.result.receipt.rerollRequired) break;
+    }
+    expect(cast.body.result.receipt.rerollRequired).not.toBe(true);
+    const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const history = saved.combat.histories.flatMap(({ entries }) => entries);
+    const use = history.find(({ id }) => id === spell.id);
+    expect(use.targetingSelection.targets.some(({ tokenId }) => tokenId === 'token-2')).toBe(hit);
+    if (remoteOrigin)
+      expect(use.targetingSelection.targets.some(({ tokenId }) => tokenId === 'token-1')).toBe(
+        true
+      );
+    const playerWire = JSON.stringify({ cast: cast.body, state: (await state()).body });
+    expect(playerWire).not.toContain(roomId);
+    expect(playerWire).not.toContain('PRIVATE AREA ROOM');
+    expect(playerWire).not.toContain('Private NPC');
+    expect(playerWire).not.toContain('DM SECRET NOTES');
+    if (remoteOrigin) {
+      const snapshot = await state();
+      const undo = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: snapshot.body.result.sceneRevision,
+          charactersRevision: snapshot.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'action.undo',
+          payload: {},
+        },
+      ]);
+      expect(undo.status).toBe(200);
+      const restored = JSON.parse(
+        (await host.request('readScene', [campaignId])).body.result.scene
+      );
+      expect(
+        restored.combat.histories
+          .flatMap(({ entries }) => entries)
+          .find(({ sequence }) => sequence === use.sequence).undone
+      ).toBe(true);
+      expect(restored.combat.states[0].budget.actions).toBe(1);
+    }
+  },
+  30000
+);
+
+test.each(['dungeon', 'cavern'])(
+  'a player sees through multiple open planned %s rooms without exposing blocked rooms',
+  async (biomeKey) => {
+    let thirdMapId;
+    let farMapId;
+    let secondDoorId;
+    let middleMapId;
+    const { campaignId, player } = await table('2024', {
+      sceneTransform: (source, library) => {
+        const context = { ruleset: '2024', library };
+        const original = CampaignWorld.fromScene(source, context).save();
+        const creatures = original.creatures;
+        const combat = original.combat;
+        original.creatures = [];
+        original.view.focusTokenId = null;
+        original.combat = {
+          version: 1,
+          active: false,
+          turn: 0,
+          activeTokenId: null,
+          states: [],
+          histories: [],
+        };
+        const plan = {
+          version: 1,
+          floors: [{ id: 'floor', elevationFeet: 0 }],
+          areas: [
+            { id: 'entry', floorId: 'floor', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            { id: 'middle', floorId: 'floor', xFeet: 35, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+            {
+              id: 'third',
+              floorId: 'floor',
+              xFeet: 70,
+              zFeet: 0,
+              widthFeet: 20,
+              depthFeet: 20,
+            },
+            {
+              id: 'far',
+              name: 'SECRET FAR ROOM',
+              floorId: 'floor',
+              xFeet: 105,
+              zFeet: 0,
+              widthFeet: 20,
+              depthFeet: 20,
+            },
+          ],
+          connections: [
+            {
+              id: 'first-door',
+              kind: 'door',
+              ends: [
+                { areaId: 'entry', side: 'east', offsetFeet: 5 },
+                { areaId: 'middle', side: 'west', offsetFeet: 5 },
+              ],
+            },
+            {
+              id: 'second-door',
+              kind: 'door',
+              ends: [
+                { areaId: 'middle', side: 'east', offsetFeet: 5 },
+                { areaId: 'third', side: 'west', offsetFeet: 5 },
+              ],
+            },
+            {
+              id: 'third-door',
+              kind: 'door',
+              ends: [
+                { areaId: 'third', side: 'east', offsetFeet: 5 },
+                { areaId: 'far', side: 'west', offsetFeet: 5 },
+              ],
+            },
+          ],
+        };
+        if (biomeKey === 'cavern')
+          for (const area of plan.areas)
+            area.shape = {
+              parts: [
+                {
+                  kind: 'rectangle',
+                  xFeet: 0,
+                  zFeet: 0,
+                  widthFeet: area.widthFeet,
+                  depthFeet: area.depthFeet,
+                },
+              ],
+            };
+        const prepared = prepareDungeonInteriorScene(original, context, plan, {
+          mapId: 'map-main',
+          seed: 42,
+          biomeKey,
+        });
+        middleMapId = prepared.areas.find(({ areaId }) => areaId === 'middle').mapId;
+        thirdMapId = prepared.areas.find(({ areaId }) => areaId === 'third').mapId;
+        farMapId = prepared.areas.find(({ areaId }) => areaId === 'far').mapId;
+        secondDoorId = prepared.connections.find(
+          ({ connectionId }) => connectionId === 'second-door'
+        ).passageId;
+        for (const passage of prepared.scene.logicalPassages) passage.open = true;
+        const heightAt = (mapId, gridX, gridY) => {
+          const terrain = prepared.scene.maps.find(({ id }) => id === mapId).terrain;
+          return terrain.heights[gridY][gridX] * terrain.worldElevationUnit;
+        };
+        Object.assign(creatures[0], {
+          mapId: 'map-main',
+          gridX: 2,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 2.5, y: heightAt('map-main', 2, 1), z: 1.5 } },
+        });
+        Object.assign(creatures[1], {
+          mapId: farMapId,
+          gridX: 1,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 1.5, y: heightAt(farMapId, 1, 1), z: 1.5 } },
+        });
+        prepared.scene.creatures = creatures;
+        prepared.scene.combat = combat;
+        return prepared.scene;
+      },
+    });
+    const state = () =>
+      player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+    const visible = await state();
+    expect(visible.status).toBe(200);
+    validatePlayerState(visible.body.result);
+    expect(
+      visible.body.result.publicScene.glimpses.flatMap(({ actors }) => actors.map(({ id }) => id))
+    ).toContain('token-2');
+    expect(JSON.stringify(visible.body.result)).not.toMatch(
+      new RegExp(`${middleMapId}|${thirdMapId}|${farMapId}|SECRET FAR ROOM|DM SECRET NOTES`)
+    );
+    const update = async (change) => {
+      const saved = (await host.request('readCharacters', [campaignId])).body.result;
+      const scene = JSON.parse(saved.scene);
+      change(scene);
+      const committed = await host.request('commitScene', [
+        campaignId,
+        {
+          ruleset: '2024',
+          revision: saved.sceneRevision,
+          charactersRevision: saved.revision,
+          scene: JSON.stringify(scene),
+        },
+      ]);
+      expect(committed.status).toBe(200);
+    };
+    await update((scene) => {
+      scene.logicalPassages.find(({ id }) => id === secondDoorId).open = false;
+    });
+    const closed = await state();
+    expect(closed.status).toBe(200);
+    expect(JSON.stringify(closed.body.result)).not.toContain('Private NPC');
+    expect(JSON.stringify(closed.body.result)).not.toContain(farMapId);
+    await update((scene) => {
+      scene.logicalPassages.find(({ id }) => id === secondDoorId).open = true;
+      const terrain = scene.maps.find(({ id }) => id === middleMapId).terrain;
+      const floor = terrain.heights[1][2] * terrain.worldElevationUnit;
+      terrain.sightBounds = [
+        { min: { x: 1.9, y: floor, z: 0 }, max: { x: 2.1, y: floor + 2, z: 4 } },
+      ];
+    });
+    const blocked = await state();
+    expect(blocked.status).toBe(200);
+    expect(JSON.stringify(blocked.body.result)).not.toContain('Private NPC');
+    expect(JSON.stringify(blocked.body.result)).not.toContain(farMapId);
+  },
+  30000
+);
+
+test.each([
+  'source-cave-stalagmite',
+  'source-cave-column',
+  'mushroom-glow',
+  'mushroom-giant-cap',
+  'pure-poly-grass-01',
+  'pure-poly-pebbles-01',
+  'pure-poly-money-bag-gems-red',
+  'pure-poly-ingot-gold',
+])('a player can move through decorative %s scenery', async (modelKey) => {
+  const { campaignId, player } = await table('2024', {
+    sceneTransform: (scene) => {
+      scene.terrain.placeables.push({
+        type: 'plant',
+        placeableId: modelKey,
+        variantKey: modelKey,
+        modelKey,
+        gridX: 2,
+        gridY: 1,
+        biomeKey: modelKey.startsWith('mushroom-')
+          ? 'fungalGrove'
+          : modelKey.startsWith('pure-poly-grass-')
+            ? 'grassland'
+            : 'cavern',
+        persistedScale: { x: 1, y: 1, z: 1 },
+      });
+      scene.terrain.sightBounds = [];
+      return scene;
+    },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  expect(before.body.error).toBeUndefined();
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  expect(moved.body.result.receipt.placement).toMatchObject({
+    mapId: 'map-main',
+    gridX: 2,
+    gridY: 1,
+  });
+});
+
+test.each([
+  ['source-cave-stalagmite', 'source-cave-stalagmite', 200],
+  ['mushroom-giant-cap', 'mushroom-giant-cap', 200],
+  ['pure-poly-grass-01', 'pure-poly-grass-01', 200],
+  ['pure-poly-pebbles-01', 'pure-poly-pebbles-01', 200],
+  ['pure-poly-money-bag-gems-red', 'pure-poly-money-bag-gems-red', 200],
+  ['tree-green-deciduous', 'common-broadleaf-1', 422],
+])('flying movement respects the solidity of %s', async (placeableId, modelKey, status) => {
+  const { campaignId, player } = await table('2024', {
+    flightHeightFeet: 5,
+    characterUpdates: { fallTraits: { flySpeed: 60, hover: true } },
+    sceneTransform: (scene) => {
+      scene.terrain.placeables.push({
+        type: 'plant',
+        placeableId,
+        variantKey: placeableId,
+        modelKey,
+        gridX: 2,
+        gridY: 1,
+        persistedScale: { x: 1, y: 1, z: 1 },
+      });
+      scene.terrain.sightBounds = [];
+      return scene;
+    },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  expect(before.body.error).toBeUndefined();
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+    },
+  ]);
+  expect(moved.status).toBe(status);
+  if (status === 200) expect(moved.body.result.receipt.placement.gridX).toBe(2);
+});
+
+test('ordinary tree placeables still block ground movement', async () => {
+  const { campaignId, player } = await table('2024', {
+    sceneTransform: (scene) => {
+      scene.terrain.placeables.push({
+        type: 'plant',
+        placeableId: 'tree-green-deciduous',
+        modelKey: 'common-broadleaf-1',
+        gridX: 2,
+        gridY: 1,
+        persistedScale: { x: 1, y: 1, z: 1 },
+      });
+      scene.terrain.sightBounds = [];
+      return scene;
+    },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  expect(before.body.error).toBeUndefined();
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+    },
+  ]);
+  expect(moved.status).toBe(422);
+});
+
+test.each([2, 42])(
+  'an authorized player can walk through a generated Dungeon doorway for seed %i',
+  async (seed) => {
+    const cols = 18;
+    const rows = 18;
+    const layout = createDungeonLayout({ cols, rows, seed, roomCount: 6 });
+    const doorway = layout.structures.find(
+      (structure) => structure.opening && structure.name.endsWith('Room Doorway')
+    );
+    const normal = { x: -Math.sin(doorway.angleRadians), z: Math.cos(doorway.angleRadians) };
+    const cell = (direction) => ({
+      gridX: Math.floor((doorway.xFeet + direction * normal.x * 2.5) / 5),
+      gridY: Math.floor((doorway.zFeet + direction * normal.z * 2.5) / 5),
+    });
+    const start = cell(-1);
+    const target = cell(1);
+    const npcPosition = [start, target].some(({ gridX, gridY }) => gridX === 0 && gridY === 0)
+      ? { gridX: cols - 1, gridY: rows - 1 }
+      : { gridX: 0, gridY: 0 };
+    const engine = new TerrainEngine(cols, rows);
+    engine.generateBiomeElevation('dungeon', { seed, dungeonRoomCount: 6 });
+    const { campaignId, player } = await table('2024', {
+      gridSize: cols,
+      heroPosition: start,
+      npcPosition,
+      sceneTransform: (scene) => {
+        scene.version = 2;
+        scene.terrain.biome = 'dungeon';
+        scene.terrain.geometry = engine.geometry.save();
+        return scene;
+      },
+    });
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'move',
+        payload: { target: { mapId: 'map-main', ...target } },
+      },
+    ]);
+    expect(moved.status).toBe(200);
+    expect(moved.body.result.receipt).toMatchObject({
+      kind: 'move',
+      costFeet: 5,
+      placement: target,
+    });
+  },
+  30000
+);
+
+test('an approved player route faces each segment in the direction of travel', async () => {
+  const { campaignId, player } = await table('2024', {
+    gridSize: 6,
+    activeTurn: false,
+    npcPosition: { gridX: 5, gridY: 5 },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 3, gridY: 2 } },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  let previous = moved.body.result.receipt.motion.from;
+  expect(moved.body.result.receipt.motion.route.length).toBeGreaterThan(1);
+  for (const point of moved.body.result.receipt.motion.route) {
+    const dx = point.pose.world.x - previous.pose.world.x;
+    const dz = point.pose.world.z - previous.pose.world.z;
+    expect(point.facingAngle).toBeCloseTo(
+      Math.hypot(dx, dz) > 1e-6 ? facingAngleFromDirection(dx, dz) : previous.facingAngle
+    );
+    previous = point;
+  }
+}, 30000);
+
+test.each([
+  ['2014', 'spell:enlarge-reduce', 'enlarge', 2],
+  ['2024', 'spell:enlargereduce', 'reduce', 0.5],
+])(
+  '%s %s projects the %s recipient size without exposing its private character',
+  async (ruleset, entryId, variant, multiplier) => {
+    const { campaignId, player } = await table(ruleset, {
+      characterUpdates: { classId: 'wizard', level: 5 },
+      spells: [entryId],
+    });
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    const own = JSON.parse(
+      before.body.result.records.find((row) => row.key.startsWith('taverntable.character.v1.'))
+        .value
+    );
+    const cast = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `spell:${own.spells[0].id}`,
+          choice: { slotLevel: 2, variant },
+          targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      },
+    ]);
+    expect(cast.body.error).toBeUndefined();
+    expect(cast.status).toBe(200);
+    const after = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(validatePlayerState(after.body.result)).toBe(after.body.result);
+    expect(
+      after.body.result.publicScene.actors.find((actor) => actor.id === 'token-2')
+    ).toMatchObject({
+      characterId: null,
+      sizeMultiplier: multiplier,
+    });
+    expect(JSON.stringify(after.body.result)).not.toContain('DM SECRET NOTES');
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(canonical.combat.effects[0]).toMatchObject({
+      targetTokenIds: ['token-2'],
+      sizeChange: { multiplier },
+    });
+    expect(canonical.combat.states[0].budget.actions).toBe(0);
+  },
+  30000
+);
 
 test.each(['2014', '2024'])(
   'multiplayer regression: DM switching to freeplay enables assigned movement with a fresh per-route budget (%s)',
@@ -424,6 +2853,105 @@ test('multiplayer regression: the DM receives the approved player route with the
         motion: moved.body.result.receipt.motion,
       })
     );
+  } finally {
+    events.close();
+  }
+}, 30000);
+
+test('multiplayer committed spells present once to the DM and visible players without private action data', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    gridSize: 12,
+    npcPosition: { gridX: 2, gridY: 1 },
+    characterUpdates: { classId: 'wizard', level: 5 },
+    spells: ['spell:mage-hand'],
+  });
+  const saved = await host.request('readCharacters', [campaignId]);
+  const otherCharacterId = JSON.parse(saved.body.result.scene).creatures.find(
+    ({ id }) => id === 'token-2'
+  ).characterId;
+  const invitation = await host.request('createInvite', [campaignId, { name: 'Observer' }]);
+  await host.request('assignCharacter', [
+    campaignId,
+    invitation.body.result.id,
+    otherCharacterId,
+    true,
+  ]);
+  const joined = await request(
+    host.url + '/api/session/join',
+    { invite: invitation.body.result.invite },
+    { 'Content-Type': 'application/json' }
+  );
+  const second = participant(
+    host.url,
+    joined.headers['set-cookie'][0].split(';')[0],
+    joined.body.csrf
+  );
+  const before = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  const observerBefore = await second.request('playerState', [
+    { observerTokenId: 'token-2', presentationVersion: 1 },
+  ]);
+  const actionId = before.body.result.gameplay.ownedTokens[0].availableActions.find(
+    ({ label }) => label === 'Mage Hand'
+  ).id;
+  const command = {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: before.body.result.sceneRevision,
+    charactersRevision: before.body.result.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: { actionId, targeting: { origin: { x: 7.5, y: 0, z: 12.5 } } },
+  };
+  const events = await campaignEvents(host);
+  try {
+    const notice = events.next('playerCommand');
+    const used = await player.request('playerCommand', [campaignId, command]);
+    expect(used.status).toBe(200);
+    expect(
+      validatePlayerCommandResult(used.body.result, {
+        cachedAssets: before.body.result.publicScene.assets,
+      })
+    ).toBe(used.body.result);
+    const forged = JSON.parse(JSON.stringify(used.body.result));
+    forged.receipt.visual = { actionId: 'action-cover', animationKey: 'actionCover' };
+    expect(() =>
+      validatePlayerCommandResult(forged, { cachedAssets: before.body.result.publicScene.assets })
+    ).toThrow(/invalid visual/);
+    const presentation = {
+      commandId: command.commandId,
+      tokenId: 'token-1',
+      kind: 'emote',
+      actionId: 'action-cast-quick',
+      animationKey: 'actionCastQuick',
+    };
+    expect((await notice).presentations).toContainEqual(expect.objectContaining(presentation));
+    const updated = await second.request('playerState', [
+      {
+        observerTokenId: 'token-2',
+        presentationVersion: 1,
+        sinceSceneRevision: observerBefore.body.result.sceneRevision,
+      },
+    ]);
+    expect(updated.status).toBe(200);
+    const visual = updated.body.result.publicScene.updates.find(
+      ({ commandId }) => commandId === command.commandId
+    );
+    expect(visual).toMatchObject(presentation);
+    expect(JSON.stringify(visual)).not.toContain(actionId);
+    const retried = await player.request('playerCommand', [campaignId, command]);
+    expect(retried.body.result.outcome).toBe('duplicate');
+    const refreshed = await second.request('playerState', [
+      {
+        observerTokenId: 'token-2',
+        presentationVersion: 1,
+        sinceSceneRevision: updated.body.result.sceneRevision,
+      },
+    ]);
+    expect(refreshed.body.result.publicScene.updates).toEqual([]);
   } finally {
     events.close();
   }
@@ -624,6 +3152,9 @@ test('multiplayer regression: invalid DM motion metadata is rejected before any 
     },
     (entry) => {
       entry.motion.route[0].mapId = 'unknown-map';
+    },
+    (entry) => {
+      entry.motion.continuing = 'yes';
     },
     (entry) => {
       entry.budget = { movementRemainingFeet: 10000 };
@@ -1218,25 +3749,40 @@ test('a legal visible unarmed target uses host physical attack roll and canonica
     gridSize: 25,
     npcPosition: { gridX: 2, gridY: 1 },
   });
-  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const used = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'action.use',
-      payload: {
-        actionId: 'attack:unarmed',
-        choice: {},
-        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+  const initialScene = JSON.parse(
+    (await host.request('readScene', [campaignId])).body.result.scene
+  );
+  let used;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    used = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: 'attack:unarmed',
+          choice: {},
+          targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
       },
-    },
-  ]);
-  expect(used.status).toBe(200);
+    ]);
+    expect(used.status).toBe(200);
+    if (!used.body.result.receipt.rerollRequired) break;
+    expect(used.body.result.receipt.roll.physics.at(-1)).toMatchObject({
+      type: 'physical-d20',
+      cocked: true,
+      value: null,
+    });
+    const cancelled = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(cancelled.combat.states[0].budget).toEqual(initialScene.combat.states[0].budget);
+  }
+  expect(used.body.result.receipt.rerollRequired).not.toBe(true);
   expect(used.body.result.receipt).toMatchObject({
     kind: 'action.use',
     tokenId: 'token-1',
@@ -1299,6 +3845,83 @@ test.each(['2014', '2024'])(
   },
   30000
 );
+
+test('assigned characters can be placed on valid floors in a DM-designated area without exposing private actors', async () => {
+  const { campaignId, characterId, playerId, player } = await table('2024', {
+    activeTurn: false,
+    placed: false,
+  });
+  const board = (await host.request('readCharacters', [campaignId])).body.result;
+  const records = board.records.map((row) => {
+    if (row.key !== `taverntable.character.v1.${characterId}`) return row;
+    return {
+      ...row,
+      value: JSON.stringify({ ...JSON.parse(row.value), tokenAppearance: 'knight' }),
+    };
+  });
+  expect(
+    (
+      await host.request('commitCharacters', [
+        campaignId,
+        {
+          ruleset: '2024',
+          revision: board.revision,
+          records,
+        },
+      ])
+    ).status
+  ).toBe(200);
+  const granted = await host.request('grantPlacement', [
+    campaignId,
+    playerId,
+    characterId,
+    { mapId: 'map-main', area: true },
+  ]);
+  expect(granted.status).toBe(200);
+  const grantId = granted.body.result.id;
+  const before = (
+    await player.request('playerState', [
+      {
+        observerTokenId: null,
+        placementGrantId: grantId,
+        presentationVersion: 1,
+      },
+    ])
+  ).body.result;
+  validatePlayerState(before);
+  expect(before.publicScene.actors).toEqual([]);
+  expect(before.scene).toBeNull();
+  const place = (appearance, target) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.sceneRevision,
+        charactersRevision: before.revision,
+        observerTokenId: null,
+        tokenId: null,
+        kind: 'place',
+        payload: { characterId, appearance, grantId, target },
+      },
+    ]);
+  expect((await place('knight', { mapId: 'unapproved', gridX: 3, gridY: 3 })).status).toBe(403);
+  expect((await place('mutant', { mapId: 'map-main', gridX: 3, gridY: 3 })).status).toBe(403);
+  expect((await place('knight', { mapId: 'map-main', gridX: -1, gridY: 3 })).status).toBe(422);
+  const placed = await place('knight', { mapId: 'map-main', gridX: 3, gridY: 3 });
+  expect(placed.status).toBe(200);
+  expect(placed.body.result.receipt).toMatchObject({
+    kind: 'place',
+    characterId,
+    placement: { mapId: 'map-main', gridX: 3, gridY: 3 },
+  });
+  const after = (
+    await player.request('playerState', [{ observerTokenId: placed.body.result.receipt.tokenId }])
+  ).body.result;
+  expect(after.records).toEqual(before.records);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.creatures.filter((actor) => actor.characterId === characterId)).toHaveLength(1);
+}, 30000);
 
 test('an actorless assigned character is placed only at an explicit DM grant using an explicit canonical model', async () => {
   const { campaignId, characterId, playerId, player } = await table('2024', {
@@ -1439,21 +4062,39 @@ test('voluntary flight drop computes authoritative fall damage/prone from physic
     flightHeightFeet: 20,
     characterUpdates: { fallTraits: { flySpeed: 60, hover: true } },
   });
-  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const dropped = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'flight.drop',
-      payload: { useSlowFall: false },
-    },
-  ]);
+  let before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  let dropped;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    dropped = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'flight.drop',
+        payload: { useSlowFall: false },
+      },
+    ]);
+    expect(dropped.body.error).toBeUndefined();
+    expect(dropped.status).toBe(200);
+    if (!dropped.body.result.receipt.rerollRequired) break;
+    before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  }
   expect(dropped.status).toBe(200);
+  const roll = dropped.body.result.receipt.roll;
+  expect(validateAuthoritativeRoll(roll)).toBe(roll);
+  expect(roll).toMatchObject({ expression: '2d6', mapId: 'map-main', physical: true });
+  expect(roll.physics).toHaveLength(2);
+  expect(
+    roll.physics.every(
+      (die) =>
+        die.type === 'physical-die' && die.sides === 6 && die.color === 'ocean' && !die.cocked
+    )
+  ).toBe(true);
+  expect(roll.values).toEqual(roll.physics.map((die) => die.value));
   const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
   const own = JSON.parse(
     after.body.result.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
@@ -1462,6 +4103,7 @@ test('voluntary flight drop computes authoritative fall damage/prone from physic
   expect(own.lastFall).toMatchObject({ distanceFeet: 20, dice: 2, prone: true });
   expect(own.lastFall.damage).toBeGreaterThanOrEqual(2);
   expect(own.lastFall.damage).toBeLessThanOrEqual(12);
+  expect(own.lastFall.rawDamage).toBe(roll.total);
   const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
   expect(canonical.creatures.find((actor) => actor.id === 'token-1').pose).toMatchObject({
     kind: 'ground',
@@ -1541,6 +4183,992 @@ test('an owned doorway traversal keeps canonical IDs and charges existing physic
   expect(after.body.result.observerTokenId).toBe('token-1');
   expect(after.body.result.view.id).toBe('inside');
   expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(5);
+}, 30000);
+
+test.each([
+  ['small', 4.5, 200],
+  ['medium', 4.5, 422],
+  ['medium', 7, 200],
+  ['large', 7, 422],
+])(
+  'player window traversal uses the owned %s creature size for a %s-foot opening',
+  async (size, top, expectedStatus) => {
+    const geometry = new TerrainGeometry({
+      widthFeet: 25,
+      depthFeet: 25,
+      getTerrainHeightFeet: () => 0,
+    });
+    geometry.addSolid({
+      id: 'window-wall',
+      bounds: { min: { x: 24, y: 0, z: 0 }, max: { x: 25, y: 10, z: 25 } },
+    });
+    geometry.carve({
+      id: 'window-cut',
+      bounds: { min: { x: 24, y: 2, z: 10 }, max: { x: 25, y: top, z: 15 } },
+    });
+    const { campaignId, player } = await table('2024', {
+      geometry: geometry.save(),
+      heroPosition: { gridX: 4, gridY: 2 },
+      sceneTransform: (scene, library) => {
+        scene.creatures[0].creatureSize = size;
+        const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+        world.addMap({
+          id: 'inside',
+          name: 'Inside',
+          originFeet: { x: 25, y: 0, z: 0 },
+          quarterTurns: 0,
+          base: 'ground',
+          grid: scene.grid,
+          terrain: { ...scene.terrain, geometry: { version: 1, volumes: [] } },
+        });
+        world.addConnection({
+          id: 'window',
+          name: 'Window',
+          kind: 'window',
+          outsideMapId: 'map-main',
+          ends: [
+            { mapId: 'map-main', positionFeet: { x: 22.5, y: 0, z: 12.5 } },
+            { mapId: 'inside', positionFeet: { x: 2.5, y: 0, z: 12.5 } },
+          ],
+          feature: { mapId: 'map-main', volumeIds: ['window-cut'] },
+          pathFeet: [],
+        });
+        return world.save();
+      },
+    });
+    const before = (await player.request('playerState', [{ observerTokenId: 'token-1' }])).body
+      .result;
+    expect(validatePlayerState(before)).toBe(before);
+    expect(before.publicScene.actors.find(({ id }) => id === 'token-1').creatureSize).toBe(size);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.sceneRevision,
+        charactersRevision: before.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'window' },
+      },
+    ]);
+    expect(moved.status).toBe(expectedStatus);
+    if (expectedStatus === 200) expect(moved.body.result.receipt.placement.mapId).toBe('inside');
+    else expect(moved.body.error).toMatch(/too small/i);
+  },
+  30000
+);
+
+test.each([
+  [25, 42],
+  [50, 7],
+])(
+  'an authenticated player crosses a generated %i-square Castle join and returns without losing character state',
+  async (size, seed) => {
+    const engine = new TerrainEngine(size, size);
+    const plan = engine.planBiomeGeneration('castle', { seed });
+    engine.generateBiomeElevation('castle', { seed });
+    let opening;
+    const { campaignId, player, characterId } = await table('2024', {
+      gridSize: size,
+      characterUpdates: { hp: { max: 30, current: 23 } },
+      sceneTransform: (scene, library) => {
+        scene.version = 2;
+        scene.terrain.geometry = engine.geometry.save();
+        scene.terrain.heights = engine.save().heights;
+        scene.terrain.biome = 'castle';
+        const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library }).save();
+        const joined = reconcileBuildingScene(world, { ruleset: '2024', library });
+        joined.connections.push(...buildingJoinConnections(joined, joined.maps[0].id, plan.joins));
+        opening = joined.connections.find((connection) => connection.kind === 'opening');
+        if (!opening) throw new Error('The generated Castle has no joined interior passage');
+        const source = joined.maps.find((map) => map.id === opening.ends[0].mapId);
+        const point = opening.ends[0].positionFeet;
+        const scale = source.grid.tileWorldSize / 5;
+        const position = { x: point.x * scale, y: point.y * scale, z: point.z * scale };
+        Object.assign(joined.creatures[0], {
+          mapId: source.id,
+          gridX: Math.floor(position.x),
+          gridY: Math.floor(position.z),
+          pose: { kind: 'ground', world: position },
+        });
+        joined.view.mapId = source.id;
+        joined.view.camera.target = position;
+        return joined;
+      },
+    });
+
+    const before = (await player.request('playerState', [{ observerTokenId: 'token-1' }])).body
+      .result;
+    const traverse = (state, commandId) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId,
+          sceneRevision: state.sceneRevision,
+          charactersRevision: state.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'traverse',
+          payload: { connectionId: opening.id },
+        },
+      ]);
+    const commandId = randomUUID();
+    const outbound = await traverse(before, commandId);
+    expect(outbound.status).toBe(200);
+    expect(outbound.body.result.receipt).toMatchObject({
+      tokenId: 'token-1',
+      kind: 'traverse',
+      costFeet: 5,
+      placement: { mapId: opening.ends[1].mapId },
+    });
+    expect((await traverse(before, commandId)).body.result.receipt).toEqual(
+      outbound.body.result.receipt
+    );
+    const inside = (await player.request('playerState', [{ observerTokenId: 'token-1' }])).body
+      .result;
+    expect(inside.view.id).toBe(opening.ends[1].mapId);
+    expect(inside.gameplay.ownedTokens[0].movement.spentFeet).toBe(5);
+
+    const inbound = await traverse(inside, randomUUID());
+    expect(inbound.status).toBe(200);
+    expect(inbound.body.result.receipt).toMatchObject({
+      tokenId: 'token-1',
+      costFeet: 5,
+      placement: { mapId: opening.ends[0].mapId },
+    });
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    const actor = canonical.creatures.find(({ id }) => id === 'token-1');
+    expect(actor).toMatchObject({ characterId, mapId: opening.ends[0].mapId });
+    expect(canonical.creatures.filter(({ id }) => id === actor.id)).toHaveLength(1);
+    expect(canonical.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent).toBe(
+      10
+    );
+    const after = (await player.request('playerState', [{ observerTokenId: 'token-1' }])).body
+      .result;
+    expect(after.view.id).toBe(opening.ends[0].mapId);
+    const character = JSON.parse(
+      after.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    expect(character).toMatchObject({ id: characterId, hp: { max: 30, current: 23 } });
+  },
+  60000
+);
+
+test.each([1, 42])(
+  'an authorized player can walk through a dense Castle gate with seed %i',
+  async (seed) => {
+    const engine = new TerrainEngine(50, 50);
+    const plan = engine.planBiomeGeneration('castle', {
+      seed,
+      densityMultiplier: 1.65,
+      structures: true,
+    });
+    const gate = plan.geometry.structures.find(
+      (structure) => structure.kind === 'wall' && structure.name.endsWith('Royal Gate')
+    );
+    expect(gate).toBeDefined();
+    const normal = { x: -Math.sin(gate.angleRadians), z: Math.cos(gate.angleRadians) };
+    const side = (direction) => ({
+      gridX: Math.floor((gate.xFeet + direction * normal.x * (gate.widthFeet / 2 + 5)) / 5),
+      gridY: Math.floor((gate.zFeet + direction * normal.z * (gate.widthFeet / 2 + 5)) / 5),
+    });
+    const start = side(-1);
+    const target = side(1);
+    const { campaignId, player } = await table('2024', {
+      gridSize: 50,
+      heroPosition: start,
+      npcPosition: { gridX: 0, gridY: 0 },
+      sceneTransform: (scene) => {
+        scene.version = 2;
+        scene.terrain.geometry = plan.geometry;
+        scene.terrain.heights = plan.heights;
+        scene.terrain.biome = 'castle';
+        scene.terrain.placeables = plan.placements.map((placement) => ({
+          ...placement,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        }));
+        scene.terrain.sightBounds = [];
+        return scene;
+      },
+    });
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    expect(before.body).toHaveProperty('result');
+    expect(before.status).toBe(200);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'move',
+        payload: { target: { mapId: 'map-main', ...target } },
+      },
+    ]);
+    expect(moved.status).toBe(200);
+    expect(moved.body.result.receipt).toMatchObject({
+      kind: 'move',
+      placement: target,
+    });
+    expect(moved.body.result.receipt.costFeet).toBeLessThanOrEqual(30);
+  },
+  60000
+);
+
+test.each([
+  ['no DM focus', null],
+  ['the DM following the traveler', 'token-1'],
+  ['the DM following another creature', 'token-2'],
+])(
+  'an authorized player crosses a logical cavern passage with %s',
+  async (_label, focusTokenId) => {
+    const { campaignId, player } = await table('2024', {
+      heroPosition: { gridX: 4, gridY: 2 },
+      sceneTransform: (scene, library) => {
+        const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+        world.addLocation({
+          id: 'hidden-location',
+          name: 'SECRET LOCATION',
+          map: {
+            ...world.getMap('map-main'),
+            id: 'hidden-chamber',
+            name: 'SECRET CHAMBER',
+            terrain: {
+              ...scene.terrain,
+              heights: Array.from({ length: 5 }, () => Array(5).fill(0)),
+            },
+          },
+        });
+        world.addLogicalPassage({
+          version: 1,
+          id: 'cavern-passage',
+          kind: 'chamber',
+          ends: [
+            { mapId: 'map-main', side: 'east' },
+            { mapId: 'hidden-chamber', side: 'west' },
+          ],
+        });
+        const connected = world.save();
+        connected.view.focusTokenId = focusTokenId;
+        return connected;
+      },
+    });
+    const savedBefore = JSON.parse(
+      (await host.request('readScene', [campaignId])).body.result.scene
+    );
+    const before = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(before.status).toBe(200);
+    expect(before.body.result.publicScene.assets.logicalPassages).toEqual([
+      { id: 'cavern-passage', mapId: 'map-main', side: 'east' },
+    ]);
+    expect(JSON.stringify(before.body.result)).not.toContain('SECRET');
+    expect(JSON.stringify(before.body.result)).not.toContain('hidden-chamber');
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'cavern-passage' },
+        view: { mapId: 'map-main', assetKey: before.body.result.publicScene.assetKey },
+      },
+    ]);
+    expect(moved.status).toBe(200);
+    expect(moved.body.result.receipt).toMatchObject({
+      kind: 'traverse',
+      tokenId: 'token-1',
+      costFeet: 5,
+    });
+    const savedAfter = JSON.parse(
+      (await host.request('readScene', [campaignId])).body.result.scene
+    );
+    if (focusTokenId === 'token-1') {
+      expect(savedAfter.view).toMatchObject({
+        mapId: 'hidden-chamber',
+        focusTokenId,
+        camera: { target: savedAfter.creatures.find(({ id }) => id === focusTokenId).pose.world },
+      });
+      expect(savedAfter.view.cameras.find(({ mapId }) => mapId === 'map-main').camera).toEqual(
+        savedBefore.view.camera
+      );
+    } else expect(savedAfter.view).toEqual(savedBefore.view);
+    const after = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(after.body.result.publicScene.assets.maps.map((map) => map.id)).toEqual([
+      'hidden-chamber',
+    ]);
+    expect(after.body.result.observerTokenId).toBe('token-1');
+    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(5);
+    expect(JSON.stringify(after.body.result)).not.toContain('map-main');
+    const returned = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: after.body.result.sceneRevision,
+        charactersRevision: after.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'cavern-passage' },
+        view: { mapId: 'hidden-chamber', assetKey: after.body.result.publicScene.assetKey },
+      },
+    ]);
+    expect(returned.status).toBe(200);
+    expect(returned.body.result.receipt.costFeet).toBe(5);
+    const back = await player.request('playerState', [
+      { observerTokenId: 'token-1', presentationVersion: 1 },
+    ]);
+    expect(back.body.result.publicScene.assets.maps.map((map) => map.id)).toEqual(['map-main']);
+    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(10);
+    const savedBack = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(savedBack.view.mapId).toBe('map-main');
+    expect(savedBack.view.focusTokenId).toBe(focusTokenId);
+    if (focusTokenId === 'token-1') {
+      expect(savedBack.view.camera.zoom).toBe(savedBefore.view.camera.zoom);
+      expect(savedBack.view.camera.target).toEqual(savedBack.creatures[0].pose.world);
+    }
+  },
+  30000
+);
+
+test('host authorizes travel through distinct positioned openings without publishing hidden rooms', async () => {
+  const { campaignId, player } = await table('2024', {
+    heroPosition: { gridX: 4, gridY: 0 },
+    sceneTransform: (scene, library) => {
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+      world.addLocation({
+        id: 'hidden-location',
+        name: 'SECRET LOCATION',
+        map: {
+          ...world.getMap('map-main'),
+          id: 'hidden-chamber',
+          name: 'SECRET CHAMBER',
+        },
+      });
+      for (const [id, sourceOffset, targetOffset] of [
+        ['first', 0, 15],
+        ['second', 15, 0],
+      ])
+        world.addLogicalPassage({
+          version: 2,
+          id,
+          kind: 'chamber',
+          ends: [
+            { mapId: 'map-main', side: 'east', offsetFeet: sourceOffset },
+            { mapId: 'hidden-chamber', side: 'west', offsetFeet: targetOffset },
+          ],
+        });
+      return world.save();
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const before = await state();
+  expect(before.body.result.publicScene.assets.logicalPassages).toEqual([
+    { id: 'first', mapId: 'map-main', side: 'east', offsetFeet: 0 },
+    { id: 'second', mapId: 'map-main', side: 'east', offsetFeet: 15 },
+  ]);
+  expect(JSON.stringify(before.body.result)).not.toMatch(/SECRET|hidden-chamber/);
+  const command = (snapshot, connectionId, mapId) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: snapshot.body.result.sceneRevision,
+        charactersRevision: snapshot.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId },
+        view: { mapId, assetKey: snapshot.body.result.publicScene.assetKey },
+      },
+    ]);
+  const tooFar = await command(before, 'second', 'map-main');
+  expect(tooFar.status).toBe(422);
+  const stillHere = await state();
+  expect(stillHere.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(0);
+  const moved = await command(stillHere, 'first', 'map-main');
+  expect(moved.status).toBe(200);
+  expect(moved.body.result.receipt).toMatchObject({ costFeet: 5 });
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({
+    mapId: 'hidden-chamber',
+    gridX: 0,
+    gridY: 3,
+  });
+  const after = await state();
+  expect(JSON.stringify(after.body.result)).not.toContain('map-main');
+  expect((await command(after, 'first', 'hidden-chamber')).status).toBe(200);
+});
+
+test('a prepared Dungeon uses separate walled maps and authorized door travel', async () => {
+  let doorway;
+  const { campaignId, player } = await table('2024', {
+    sceneTransform: (source, library) => {
+      const context = { ruleset: '2024', library };
+      const original = CampaignWorld.fromScene(source, context).save();
+      const creatures = original.creatures;
+      const combat = original.combat;
+      original.creatures = [];
+      original.combat = {
+        version: 1,
+        active: false,
+        turn: 0,
+        activeTokenId: null,
+        states: [],
+        histories: [],
+      };
+      original.view.focusTokenId = null;
+      const plan = {
+        version: 1,
+        floors: [{ id: 'ground', elevationFeet: 0 }],
+        areas: [
+          {
+            id: 'entry',
+            name: 'Entry',
+            floorId: 'ground',
+            xFeet: 0,
+            zFeet: 0,
+            widthFeet: 5,
+            depthFeet: 10,
+          },
+          {
+            id: 'vault',
+            name: 'SECRET VAULT',
+            floorId: 'ground',
+            xFeet: 20,
+            zFeet: 0,
+            widthFeet: 10,
+            depthFeet: 10,
+          },
+        ],
+        connections: [
+          {
+            id: 'door',
+            kind: 'door',
+            ends: [
+              { areaId: 'entry', side: 'east', offsetFeet: 0 },
+              { areaId: 'vault', side: 'west', offsetFeet: 0 },
+            ],
+          },
+          {
+            id: 'outside',
+            kind: 'outside',
+            ends: [{ areaId: 'entry', side: 'west', offsetFeet: 0 }],
+          },
+        ],
+      };
+      const prepared = prepareDungeonInteriorScene(original, context, plan, {
+        mapId: 'map-main',
+        seed: 42,
+      });
+      doorway = prepared.connections.find(({ connectionId }) => connectionId === 'door').passageId;
+      Object.assign(creatures[0], {
+        mapId: 'map-main',
+        gridX: 0,
+        gridY: 0,
+        pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } },
+      });
+      Object.assign(creatures[1], {
+        mapId: prepared.areas[1].mapId,
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+      });
+      prepared.scene.creatures = creatures;
+      prepared.scene.combat = combat;
+      return prepared.scene;
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const before = await state();
+  expect(before.status).toBe(200);
+  expect(JSON.stringify(before.body.result)).not.toContain('SECRET VAULT');
+  expect(before.body.result.doors).toContainEqual({
+    id: doorway,
+    name: 'Door',
+    open: false,
+    locked: false,
+  });
+  const opened = await player.request('doorState', [
+    campaignId,
+    {
+      doorId: doorway,
+      open: true,
+      sceneRevision: before.body.result.sceneRevision,
+      observerTokenId: 'token-1',
+    },
+  ]);
+  expect(opened.status).toBe(200);
+  const current = await state();
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: current.body.result.sceneRevision,
+      charactersRevision: current.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'traverse',
+      payload: { connectionId: doorway },
+      view: { mapId: 'map-main', assetKey: current.body.result.publicScene.assetKey },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  const after = await state();
+  expect(after.body.result.publicScene.assets.maps[0].name).toBe('SECRET VAULT');
+  expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(5);
+});
+
+test.each([
+  ['stairs', 10],
+  ['spiral-stairs', 10],
+  ['ladder', 20],
+  ['rope', 20],
+  ['ramp', 10],
+  ['trap-door', 10],
+])('an assigned player uses a %s between private floors', async (kind, costFeet) => {
+  const { campaignId, player } = await table('2024', {
+    heroPosition: { gridX: 1, gridY: 1 },
+    sceneTransform: (scene, library) => {
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+      world.addLocation({
+        id: 'hidden-floor',
+        name: 'SECRET FLOOR',
+        map: {
+          ...world.getMap('map-main'),
+          id: 'upper-room',
+          name: 'SECRET UPPER ROOM',
+          originFeet: { x: 0, y: 10, z: 0 },
+        },
+      });
+      world.addLogicalPassage({
+        version: 3,
+        id: 'vertical-link',
+        kind,
+        ...(kind === 'trap-door' ? { open: false, locked: false } : {}),
+        ends: [
+          { mapId: 'map-main', xFeet: 5, zFeet: 5 },
+          { mapId: 'upper-room', xFeet: 15, zFeet: 10 },
+        ],
+      });
+      return world.save();
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  let current = await state();
+  expect(current.status).toBe(200);
+  expect(JSON.stringify(current.body.result)).not.toMatch(/SECRET|upper-room|hidden-floor/);
+  expect(current.body.result.publicScene.assets.logicalPassages[0]).toMatchObject({
+    id: 'vertical-link',
+    kind,
+    xFeet: 5,
+    zFeet: 5,
+    floorDistanceFeet: 10,
+  });
+  if (kind === 'trap-door') {
+    expect(current.body.result.doors).toContainEqual({
+      id: 'vertical-link',
+      name: 'Trap door',
+      open: false,
+      locked: false,
+    });
+    const opened = await player.request('doorState', [
+      campaignId,
+      {
+        doorId: 'vertical-link',
+        open: true,
+        sceneRevision: current.body.result.sceneRevision,
+        observerTokenId: 'token-1',
+      },
+    ]);
+    expect(opened.status).toBe(200);
+    current = await state();
+  }
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: current.body.result.sceneRevision,
+      charactersRevision: current.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'traverse',
+      payload: { connectionId: 'vertical-link' },
+      view: { mapId: 'map-main', assetKey: current.body.result.publicScene.assetKey },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  expect(moved.body.result.receipt.costFeet).toBe(costFeet);
+  const after = await state();
+  expect(after.body.result.publicScene.assets.maps[0].id).toBe('upper-room');
+  expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(costFeet);
+});
+
+test('a player operates a physical hatch in a five-foot room without trapping occupants', async () => {
+  let hatchId;
+  let upperId;
+  let holeCenter;
+  const { campaignId, player } = await table('2024', {
+    npcUpdates: { fallTraits: { flySpeed: 60 } },
+    sceneTransform: (source, library) => {
+      const context = { ruleset: '2024', library };
+      const original = CampaignWorld.fromScene(source, context).save();
+      const creatures = original.creatures;
+      original.creatures = [];
+      original.view.focusTokenId = null;
+      original.combat = {
+        version: 1,
+        active: false,
+        turn: 0,
+        activeTokenId: null,
+        states: [],
+        histories: [],
+      };
+      const plan = {
+        version: 1,
+        floors: [
+          { id: 'lower', elevationFeet: 0 },
+          { id: 'upper', elevationFeet: 10 },
+        ],
+        areas: [
+          { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 5, depthFeet: 5 },
+          { id: 'b', floorId: 'upper', xFeet: 0, zFeet: 0, widthFeet: 5, depthFeet: 5 },
+        ],
+        connections: [
+          {
+            id: 'hatch',
+            kind: 'trap-door',
+            ends: ['a', 'b'].map((areaId) => ({ areaId, xFeet: 0, zFeet: 0 })),
+          },
+        ],
+      };
+      const prepared = prepareDungeonInteriorScene(original, context, plan, {
+        mapId: 'map-main',
+        seed: 42,
+      });
+      expect(prepared.scene.interiorLayouts[0].connectorFixtureVersion).toBe(4);
+      hatchId = prepared.connections[0].passageId;
+      upperId = prepared.areas[1].mapId;
+      const upper = prepared.scene.maps.find(({ id }) => id === upperId);
+      const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
+      holeCenter = {
+        x: (hole.bounds.min.x + hole.bounds.max.x) / 10,
+        z: (hole.bounds.min.z + hole.bounds.max.z) / 10,
+      };
+      Object.assign(creatures[0], {
+        mapId: upperId,
+        gridX: 0,
+        gridY: 0,
+        pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } },
+      });
+      Object.assign(creatures[1], {
+        mapId: upperId,
+        gridX: 0,
+        gridY: 0,
+        pose: {
+          kind: 'ground',
+          world: { ...holeCenter, y: 0 },
+          surfaceId: `hatch:${hatchId}`,
+        },
+      });
+      prepared.scene.creatures = creatures;
+      prepared.scene.view.mapId = upperId;
+      prepared.scene.view.focusTokenId = creatures[0].id;
+      return prepared.scene;
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const change = (client, snapshot, values) =>
+    client.request('doorState', [
+      campaignId,
+      {
+        doorId: hatchId,
+        ...values,
+        sceneRevision: snapshot.body.result.sceneRevision,
+        observerTokenId: 'token-1',
+      },
+    ]);
+  const updateOccupant = async (crossing) => {
+    const saved = (await host.request('readCharacters', [campaignId])).body.result;
+    const scene = JSON.parse(saved.scene);
+    const occupant = scene.creatures.find(({ id }) => id === 'token-2');
+    occupant.mapId = crossing ? upperId : 'map-main';
+    occupant.pose = crossing
+      ? { kind: 'flight', world: { ...holeCenter, y: -0.5 } }
+      : { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } };
+    const committed = await host.request('commitScene', [
+      campaignId,
+      {
+        ruleset: '2024',
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    expect(committed.status).toBe(200);
+  };
+
+  const initial = await state();
+  expect(initial.body.result.doors).toContainEqual({
+    id: hatchId,
+    name: 'Trap door',
+    open: false,
+    locked: false,
+  });
+  const terrain = initial.body.result.publicScene.assets.maps[0].terrain.geometry;
+  const blockedOpen = await change(player, initial, { open: true });
+  expect(blockedOpen.status).toBeGreaterThanOrEqual(400);
+  expect(blockedOpen.body.error).toMatch(/hatch/i);
+  await updateOccupant(false);
+  expect((await change(player, initial, { open: true })).status).toBe(409);
+  const clear = await state();
+  expect((await change(player, clear, { open: true })).status).toBe(200);
+  const open = await state();
+  expect(open.body.result.publicScene.assets.doorPanels).toEqual([]);
+  expect(open.body.result.publicScene.assets.maps[0].terrain.geometry).toEqual(terrain);
+  await updateOccupant(true);
+  const crossing = await state();
+  const blockedClose = await change(player, crossing, { open: false });
+  expect(blockedClose.status).toBeGreaterThanOrEqual(400);
+  expect(blockedClose.body.error).toMatch(/hatch/i);
+  await updateOccupant(false);
+  const ready = await state();
+  expect((await change(player, ready, { open: false })).status).toBe(200);
+  const closed = await state();
+  expect(closed.body.result.publicScene.assets.doorPanels).toHaveLength(1);
+  expect(closed.body.result.publicScene.assets.maps[0].terrain.geometry).toEqual(terrain);
+  expect((await change(host, closed, { locked: true })).status).toBe(200);
+  const locked = await state();
+  expect((await change(player, locked, { open: true })).status).toBe(403);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  expect(saved.logicalPassages.find(({ id }) => id === hatchId)).toMatchObject({
+    open: false,
+    locked: true,
+  });
+}, 30000);
+
+test('a player crosses into and returns from a five-foot planned room', async () => {
+  const { campaignId, player } = await table('2024', {
+    heroPosition: { gridX: 4, gridY: 0 },
+    sceneTransform: (scene, library) => {
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+      const room = world.getMap('map-main');
+      room.id = 'tiny-room';
+      room.name = 'SECRET ROOM';
+      room.grid = { ...room.grid, cols: 1, rows: 1, plannedInterior: true };
+      room.terrain.heights = [[0]];
+      room.terrain.placeables = [];
+      room.terrain.sightBounds = [];
+      delete room.terrain.geometry;
+      world.addLocation({ id: 'hidden-location', name: 'SECRET LOCATION', map: room });
+      world.addLogicalPassage({
+        version: 2,
+        id: 'tiny-entrance',
+        kind: 'chamber',
+        ends: [
+          { mapId: 'map-main', side: 'east', offsetFeet: 0 },
+          { mapId: 'tiny-room', side: 'west', offsetFeet: 0 },
+        ],
+      });
+      return world.save();
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const cross = (snapshot, mapId) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: snapshot.body.result.sceneRevision,
+        charactersRevision: snapshot.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'tiny-entrance' },
+        view: { mapId, assetKey: snapshot.body.result.publicScene.assetKey },
+      },
+    ]);
+  const before = await state();
+  expect(JSON.stringify(before.body.result)).not.toMatch(/SECRET|tiny-room/);
+  expect(before.body.result.publicScene.glimpses).toHaveLength(1);
+  expect(before.body.result.publicScene.glimpses[0].positions.length).toBeGreaterThan(0);
+  expect((await cross(before, 'map-main')).status).toBe(200);
+  const inside = await state();
+  expect(inside.body.result.publicScene.assets.maps[0].grid).toMatchObject({
+    cols: 1,
+    rows: 1,
+    plannedInterior: true,
+  });
+  expect(JSON.stringify(inside.body.result)).not.toContain('map-main');
+  expect((await cross(inside, 'tiny-room')).status).toBe(200);
+  const after = await state();
+  expect(after.body.result.publicScene.assets.maps[0].id).toBe('map-main');
+});
+
+test('only an authorized nearby player can open and cross a logical door', async () => {
+  const { campaignId, player } = await table('2024', {
+    heroPosition: { gridX: 4, gridY: 0 },
+    sceneTransform: (scene, library) => {
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+      world.addLocation({
+        id: 'hidden-location',
+        name: 'SECRET LOCATION',
+        map: {
+          ...world.getMap('map-main'),
+          id: 'hidden-chamber',
+          name: 'SECRET CHAMBER',
+        },
+      });
+      for (const [id, offsetFeet] of [
+        ['near-door', 0],
+        ['far-door', 15],
+      ])
+        world.addLogicalPassage({
+          version: 2,
+          id,
+          kind: 'door',
+          open: false,
+          locked: false,
+          ends: [
+            { mapId: 'map-main', side: 'east', offsetFeet },
+            { mapId: 'hidden-chamber', side: 'west', offsetFeet },
+          ],
+        });
+      return world.save();
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const before = await state();
+  expect(before.body.result.doors).toEqual([
+    { id: 'near-door', name: 'Door', open: false, locked: false },
+  ]);
+  expect(JSON.stringify(before.body.result)).not.toMatch(/SECRET|hidden-chamber/);
+  const change = (client, snapshot, doorId, values) =>
+    client.request('doorState', [
+      campaignId,
+      {
+        doorId,
+        ...values,
+        sceneRevision: snapshot.body.result.sceneRevision,
+        observerTokenId: 'token-1',
+      },
+    ]);
+  const cross = (snapshot) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: snapshot.body.result.sceneRevision,
+        charactersRevision: snapshot.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: 'near-door' },
+        view: { mapId: 'map-main', assetKey: snapshot.body.result.publicScene.assetKey },
+      },
+    ]);
+  expect((await cross(before)).status).toBe(422);
+  expect((await change(player, before, 'far-door', { open: true })).status).toBe(403);
+  expect((await change(player, before, 'near-door', { locked: true })).status).toBe(403);
+  expect((await change(host, before, 'near-door', { locked: true })).status).toBe(200);
+  const locked = await state();
+  expect(locked.body.result.doors[0].locked).toBe(true);
+  expect((await change(player, locked, 'near-door', { open: true })).status).toBe(403);
+  expect((await change(host, locked, 'near-door', { locked: false })).status).toBe(200);
+  const unlocked = await state();
+  expect((await change(player, unlocked, 'near-door', { open: true })).status).toBe(200);
+  const opened = await state();
+  expect(opened.body.result.doors[0].open).toBe(true);
+  expect(opened.body.result.publicScene.assetKey).not.toBe(before.body.result.publicScene.assetKey);
+  expect(opened.body.result.publicScene.assets.logicalPassages[0]).toMatchObject({
+    id: 'near-door',
+    kind: 'door',
+    open: true,
+  });
+  const moved = await cross(opened);
+  expect(moved.status).toBe(200);
+  expect(moved.body.result.receipt.costFeet).toBe(5);
+  const after = await state();
+  expect(after.body.result.publicScene.assets.maps.map(({ id }) => id)).toEqual(['hidden-chamber']);
+});
+
+test('an occupied logical-passage landing rejects player travel without spending movement', async () => {
+  const { campaignId, player } = await table('2024', {
+    heroPosition: { gridX: 4, gridY: 2 },
+    sceneTransform: (scene, library) => {
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+      world.addLocation({
+        id: 'hidden-location',
+        name: 'Hidden chamber',
+        map: { ...world.getMap('map-main'), id: 'hidden-chamber', name: 'Hidden chamber' },
+      });
+      world.addLogicalPassage({
+        version: 1,
+        id: 'cavern-passage',
+        kind: 'chamber',
+        ends: [
+          { mapId: 'map-main', side: 'east' },
+          { mapId: 'hidden-chamber', side: 'west' },
+        ],
+      });
+      const result = world.save();
+      Object.assign(
+        result.creatures.find((actor) => actor.id === 'token-2'),
+        {
+          mapId: 'hidden-chamber',
+          gridX: 0,
+          gridY: 2,
+          pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 2.5 } },
+        }
+      );
+      return result;
+    },
+  });
+  const before = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  const result = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'traverse',
+      payload: { connectionId: 'cavern-passage' },
+      view: { mapId: 'map-main', assetKey: before.body.result.publicScene.assetKey },
+    },
+  ]);
+  expect(result.status).toBe(422);
+  const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(0);
+  expect(after.body.result.view.id).toBe('map-main');
 }, 30000);
 
 test('owned walking cannot pass through a foreign same-location wall and an explicit refusal leaves the turn unchanged', async () => {
@@ -1651,19 +5279,16 @@ test('running off a physical ledge stops at the first landing with fall damage a
     },
   });
   const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const moved = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'move',
-      payload: { target: { mapId: 'map-main', gridX: 3, gridY: 1 } },
-    },
-  ]);
+  const moved = await settleFallCommand(player, campaignId, {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: before.body.result.sceneRevision,
+    charactersRevision: before.body.result.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'move',
+    payload: { target: { mapId: 'map-main', gridX: 3, gridY: 1 } },
+  });
   expect(moved.status).toBe(200);
   expect(moved.body.result.receipt).toMatchObject({
     kind: 'move',
@@ -1717,13 +5342,10 @@ test('an eligible ledge fall requires an explicit Slow Fall choice and pays only
   expect(pending.status).toBe(422);
   expect(pending.body.code).toBe('confirmation-required');
   expect((await host.request('readScene', [campaignId])).body.result).toEqual(saved);
-  const moved = await player.request('playerCommand', [
-    campaignId,
-    {
-      ...command,
-      payload: { ...command.payload, useSlowFall: true },
-    },
-  ]);
+  const moved = await settleFallCommand(player, campaignId, {
+    ...command,
+    payload: { ...command.payload, useSlowFall: true },
+  });
   expect(moved.status).toBe(200);
   expect(moved.body.result.receipt.fall).toMatchObject({ damage: 0, prone: false, reduction: 20 });
   const after = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
@@ -1861,6 +5483,38 @@ test('owned airborne movement uses the shared physical route and exact flying bu
     spentFeet: 10,
     remainingFeet: 50,
   });
+}, 30000);
+
+test('an approved airborne route faces each changing horizontal segment', async () => {
+  const { campaignId, player } = await table('2024', {
+    gridSize: 6,
+    flightHeightFeet: 10,
+    characterUpdates: { fallTraits: { flySpeed: 60, hover: true } },
+  });
+  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: before.body.result.sceneRevision,
+      charactersRevision: before.body.result.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 3, gridY: 2 } },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  let previous = moved.body.result.receipt.motion.from;
+  for (const point of moved.body.result.receipt.motion.route) {
+    const dx = point.pose.world.x - previous.pose.world.x;
+    const dz = point.pose.world.z - previous.pose.world.z;
+    expect(point.facingAngle).toBeCloseTo(
+      Math.hypot(dx, dz) > 1e-6 ? facingAngleFromDirection(dx, dz) : previous.facingAngle
+    );
+    previous = point;
+  }
 }, 30000);
 
 test('a native flight destination at its exact supported floor lands normally without a fall or duplicate debit', async () => {
@@ -2197,6 +5851,40 @@ test('an explicit unplaced-character grant exposes render-only destination geome
   expect(denied.body.result).toBeUndefined();
 }, 30000);
 
+test('a grounded grappled player still presents a committed attack', async () => {
+  const { campaignId, player } = await table('2024', {
+    conditions: ['grappled'],
+    gridSize: 25,
+    npcPosition: { gridX: 2, gridY: 1 },
+  });
+  let used;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const state = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    used = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.body.result.sceneRevision,
+        charactersRevision: state.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: 'attack:unarmed',
+          targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      },
+    ]);
+    expect(used.status).toBe(200);
+    if (!used.body.result.receipt.rerollRequired) break;
+  }
+  expect(used.body.result.receipt.visual).toEqual({
+    actionId: 'action-punch',
+    animationKey: 'actionPunch',
+  });
+}, 30000);
+
 test('a prone owned attacker uses canonical disadvantage with two physical dice while preserving prone and exact action cost', async () => {
   const { campaignId, player } = await table('2024', {
     conditions: ['prone'],
@@ -2226,6 +5914,7 @@ test('a prone owned attacker uses canonical disadvantage with two physical dice 
     if (!used.body.result.receipt.rerollRequired) break;
   }
   expect(used.body.result.receipt.roll.mode).toBe('disadvantage');
+  expect(used.body.result.receipt.visual).toBeUndefined();
   expect(used.body.result.receipt.roll.physics).toHaveLength(2);
   expect(used.body.result.receipt.roll.values).toEqual(
     used.body.result.receipt.roll.physics.map((entry) => entry.value)
@@ -2278,8 +5967,14 @@ test('Scorching Ray resolves every allocated physical attack before one canonica
       },
     ]);
     expect(used.status).toBe(200);
+    if (used.body.result.receipt.rerollRequired)
+      expect(used.body.result.receipt.visual).toBeUndefined();
     if (!used.body.result.receipt.rerollRequired) break;
   }
+  expect(used.body.result.receipt.visual).toEqual({
+    actionId: 'action-cast-quick',
+    animationKey: 'actionCastQuick',
+  });
   const rolls = used.body.result.receipt.rolls;
   expect(rolls).toHaveLength(3);
   for (const roll of rolls) {
@@ -2436,54 +6131,84 @@ test.each(['friendly', 'neutral'])(
   30000
 );
 
-test('a physical drop lands on the highest foreign floor in the same location, retaining that map ID and real fall distance', async () => {
-  const { campaignId, player } = await table('2024', {
-    flightHeightFeet: 20,
-    characterUpdates: { hp: { max: 60, current: 60 }, fallTraits: { flySpeed: 60, hover: true } },
-    sceneTransform: (scene, library) => {
-      const world = CampaignWorld.fromScene(scene, { library, ruleset: '2024' });
-      world.addMap({
-        id: 'intercept-floor',
-        name: 'Supported upper floor',
-        originFeet: { x: 0, y: 10, z: 0 },
-        quarterTurns: 0,
-        base: 'floor',
-        grid: scene.grid,
-        terrain: { ...scene.terrain, geometry: { version: 1, volumes: [] } },
-      });
-      return world.save();
-    },
-  });
-  const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  const dropped = await player.request('playerCommand', [
-    campaignId,
-    {
-      version: 1,
-      commandId: randomUUID(),
-      sceneRevision: before.body.result.sceneRevision,
-      charactersRevision: before.body.result.revision,
-      observerTokenId: 'token-1',
-      tokenId: 'token-1',
-      kind: 'flight.drop',
-      payload: { useSlowFall: false },
-    },
-  ]);
-  expect(dropped.status).toBe(200);
-  expect(dropped.body.result.receipt).toMatchObject({
-    distanceFeet: 10,
-    placement: {
+test.each([false, true])(
+  'a physical drop lands on the highest foreign floor while DM follows: %s',
+  async (follow) => {
+    const { campaignId, player } = await table('2024', {
+      flightHeightFeet: 20,
+      characterUpdates: { hp: { max: 60, current: 60 }, fallTraits: { flySpeed: 60, hover: true } },
+      sceneTransform: (scene, library) => {
+        const world = CampaignWorld.fromScene(scene, { library, ruleset: '2024' });
+        world.addMap({
+          id: 'intercept-floor',
+          name: 'Supported upper floor',
+          originFeet: { x: 0, y: 10, z: 0 },
+          quarterTurns: 0,
+          base: 'floor',
+          grid: scene.grid,
+          terrain: { ...scene.terrain, geometry: { version: 1, volumes: [] } },
+        });
+        const connected = world.save();
+        connected.view.focusTokenId = follow ? 'token-1' : null;
+        return connected;
+      },
+    });
+    let before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    let dropped;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      dropped = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: before.body.result.sceneRevision,
+          charactersRevision: before.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'flight.drop',
+          payload: { useSlowFall: false, diceColor: 'amethyst' },
+        },
+      ]);
+      expect(dropped.body.error).toBeUndefined();
+      expect(dropped.status).toBe(200);
+      if (!dropped.body.result.receipt.rerollRequired) break;
+      expect(dropped.body.result.receipt.roll).toBeUndefined();
+      const unchanged = JSON.parse(
+        (await host.request('readScene', [campaignId])).body.result.scene
+      );
+      expect(unchanged.creatures[0]).toMatchObject({ mapId: 'map-main', pose: { kind: 'flight' } });
+      before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    }
+    expect(dropped.status).toBe(200);
+    expect(dropped.body.result.receipt).toMatchObject({
+      distanceFeet: 10,
+      placement: {
+        mapId: 'intercept-floor',
+        gridX: 1,
+        gridY: 1,
+        pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+      },
+    });
+    const roll = dropped.body.result.receipt.roll;
+    expect(validateAuthoritativeRoll(roll)).toBe(roll);
+    expect(roll).toMatchObject({
+      expression: '1d6',
       mapId: 'intercept-floor',
-      gridX: 1,
-      gridY: 1,
-      pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
-    },
-  });
-  const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
-  expect(after.body.result.view.id).toBe('intercept-floor');
-  const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
-  expect(canonical.view.mapId).toBe('map-main');
-  expect(canonical.creatures[0].mapId).toBe('intercept-floor');
-}, 30000);
+      physical: true,
+      physics: [{ type: 'physical-die', sides: 6, color: 'amethyst', cocked: false }],
+    });
+    expect(roll.values).toEqual(roll.physics.map((die) => die.value));
+    expect(dropped.body.result.receipt.result.rawDamage).toBe(roll.total);
+    expect(roll.physics[0].frames.length).toBeGreaterThan(20);
+    const after = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    expect(after.body.result.view.id).toBe('intercept-floor');
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(canonical.view.mapId).toBe(follow ? 'intercept-floor' : 'map-main');
+    expect(canonical.view.focusTokenId).toBe(follow ? 'token-1' : null);
+    expect(canonical.creatures[0].mapId).toBe('intercept-floor');
+  },
+  30000
+);
 
 test('an authorized cosmetic emote exposes only a visible animation command and never spends actions or moves the actor', async () => {
   const { campaignId, player } = await table();
@@ -2851,4 +6576,83 @@ test('a player-first commit makes stale DM scene writes a typed CAS conflict wit
     charactersRevision: canonical.revision,
   });
   expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(canonical);
+}, 30000);
+
+test('continuous unrelated DM checkpoints do not reject an old player movement intent', async () => {
+  const { campaignId, player } = await table();
+  const baseline = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  for (let step = 0; step < 8; step++) {
+    const saved = (await host.request('readCharacters', [campaignId])).body.result;
+    const scene = JSON.parse(saved.scene);
+    const dm = scene.creatures.find(({ id }) => id === 'token-2');
+    dm.gridX = Math.max(0, dm.gridX - 1);
+    dm.pose.world.x = dm.gridX + 0.5;
+    const committed = await host.request('commitScene', [
+      campaignId,
+      {
+        ruleset: scene.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    expect(committed.status).toBe(200);
+  }
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: baseline.sceneRevision,
+      charactersRevision: baseline.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+    },
+  ]);
+  expect(moved.status).toBe(200);
+  expect(moved.body.result.receipt).toMatchObject({
+    kind: 'move',
+    tokenId: 'token-1',
+    placement: { gridX: 2, gridY: 1 },
+  });
+}, 30000);
+
+test('an unrelated actor rebase still rejects when the player actor changed', async () => {
+  const { campaignId, player } = await table();
+  const baseline = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const saved = (await host.request('readCharacters', [campaignId])).body.result;
+  const scene = JSON.parse(saved.scene);
+  const playerActor = scene.creatures.find(({ id }) => id === 'token-1');
+  playerActor.gridX = 3;
+  playerActor.pose.world.x = 3.5;
+  await host.request('commitScene', [
+    campaignId,
+    {
+      ruleset: scene.ruleset,
+      revision: saved.sceneRevision,
+      charactersRevision: saved.revision,
+      scene: JSON.stringify(scene),
+    },
+  ]);
+  const moved = await player.request('playerCommand', [
+    campaignId,
+    {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: baseline.sceneRevision,
+      charactersRevision: baseline.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'move',
+      payload: { target: { mapId: 'map-main', gridX: 2, gridY: 1 } },
+    },
+  ]);
+  expect(moved.status).toBe(409);
+  expect(moved.body.code).toBe('stale-revision');
 }, 30000);

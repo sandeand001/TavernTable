@@ -12,6 +12,17 @@ import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { characterActionOptions } from '../../../src/entities/characters/combat/actions.js';
 import { installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
+import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+
+async function waitFor(condition, message = 'Condition was not reached') {
+  const deadline = Date.now() + 1000;
+  while (!condition()) {
+    if (Date.now() >= deadline) throw new Error(message);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+}
+
+const copy = (value) => JSON.parse(JSON.stringify(value));
 
 function fixture(connectionOptions = {}) {
   const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
@@ -44,6 +55,464 @@ function fixture(connectionOptions = {}) {
 afterEach(() => {
   document.body.replaceChildren();
   delete document.body.dataset.sessionRole;
+});
+
+test('a compact committed command starts own motion without waiting for full projection hydration', async () => {
+  let notify;
+  let command;
+  const transport = new Promise(() => {});
+  const { app, state, gameManager } = fixture({
+    subscribe: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+    call: async (operation, [, intent]) => {
+      if (operation !== 'playerCommand') throw new Error(`Unexpected operation: ${operation}`);
+      command = JSON.parse(JSON.stringify(intent));
+      return transport;
+    },
+  });
+  state.profile.id = 'player-session';
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockResolvedValue({ completed: true });
+  try {
+    await app.start();
+    const actor = state.publicScene.actors[0];
+    const moving = app.input.requestMove(gameManager.placedTokens[0], {
+      mapId: actor.mapId,
+      gridX: actor.gridX + 1,
+      gridY: actor.gridY,
+    });
+    await waitFor(() => command);
+    const destination = {
+      ...copy(actor),
+      gridX: actor.gridX + 1,
+      facingAngle: 0,
+      pose: {
+        ...copy(actor.pose),
+        world: { ...actor.pose.world, x: actor.pose.world.x + 1 },
+      },
+    };
+    const motion = {
+      kind: 'walk',
+      completed: true,
+      from: {
+        mapId: actor.mapId,
+        gridX: actor.gridX,
+        gridY: actor.gridY,
+        facingAngle: actor.facingAngle,
+        pose: copy(actor.pose),
+      },
+      route: [
+        {
+          mapId: destination.mapId,
+          gridX: destination.gridX,
+          gridY: destination.gridY,
+          facingAngle: destination.facingAngle,
+          pose: copy(destination.pose),
+        },
+      ],
+    };
+    notify({
+      type: 'command-accepted',
+      campaignId: state.campaign.id,
+      actorId: state.profile.id,
+      version: 1,
+      commandId: command.commandId,
+      outcome: 'applied',
+      applied: {
+        sceneRevision: state.sceneRevision + 1,
+        charactersRevision: state.revision,
+      },
+      receipt: {
+        kind: 'move',
+        tokenId: actor.id,
+        costFeet: 5,
+        budget: {
+          movementSpentFeet: 5,
+          movementRemainingFeet: 25,
+          movementAllowanceFeet: 30,
+        },
+        route: motion.route,
+        placement: motion.route.at(-1),
+        motion,
+      },
+    });
+    await expect(moving).resolves.toMatchObject({
+      commandId: command.commandId,
+      outcome: 'applied',
+    });
+    expect(app.commands.pending).toBe(false);
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(app.state.sceneRevision).toBe(state.sceneRevision + 1);
+    expect(app.state.publicScene.actors[0]).toMatchObject({
+      id: actor.id,
+      gridX: destination.gridX,
+      pose: destination.pose,
+    });
+  } finally {
+    play.mockRestore();
+    await app.destroy();
+  }
+});
+
+test('a fall acknowledgement waits for its full receipt before refreshing the actor', async () => {
+  let notify;
+  const { app, state } = fixture({
+    subscribe: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+  });
+  state.profile.id = 'player-session';
+  await app.start();
+  const actor = state.publicScene.actors[0];
+  const destination = {
+    mapId: actor.mapId,
+    gridX: actor.gridX + 1,
+    gridY: actor.gridY,
+    facingAngle: actor.facingAngle,
+    pose: { kind: 'ground', world: { ...actor.pose.world, x: actor.pose.world.x + 1 } },
+  };
+  const motion = {
+    kind: 'fall',
+    completed: true,
+    from: {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: actor.facingAngle,
+      pose: copy(actor.pose),
+    },
+    route: [destination],
+  };
+  const commandId = '00000000-0000-4000-8000-0000000000b0';
+  app.commands.pending = true;
+  app.commands.lastRequest = {
+    campaignId: state.campaign.id,
+    command: { commandId, tokenId: actor.id, kind: 'flight.drop' },
+    acceptLive: jest.fn(),
+  };
+  const refresh = jest.spyOn(app, 'refresh').mockResolvedValue({ applied: true });
+  try {
+    notify({
+      type: 'command-accepted',
+      version: 1,
+      campaignId: state.campaign.id,
+      actorId: state.profile.id,
+      commandId,
+      outcome: 'applied',
+      applied: { sceneRevision: state.sceneRevision + 1, charactersRevision: state.revision },
+      receipt: {
+        kind: 'flight.drop',
+        tokenId: actor.id,
+        costFeet: 0,
+        budget: { movementSpentFeet: 0, movementRemainingFeet: 30, movementAllowanceFeet: 30 },
+        route: motion.route,
+        placement: destination,
+        motion,
+        roll: { expression: '1d6' },
+      },
+    });
+    expect(app.commands.lastRequest.awaitingFullReceipt).toBe(true);
+    notify({
+      type: 'campaign',
+      version: 1,
+      campaignId: state.campaign.id,
+      actorId: state.profile.id,
+      kind: 'playerCommand',
+      sceneRevision: state.sceneRevision + 1,
+      charactersRevision: state.revision,
+      hasPresentations: true,
+    });
+    expect(refresh).not.toHaveBeenCalled();
+  } finally {
+    app.commands.pending = false;
+    refresh.mockRestore();
+    await app.destroy();
+  }
+});
+
+test('a confirmed Free Roam run keeps moving through an older snapshot and its saved endpoint', async () => {
+  const { app, state, gameManager } = fixture();
+  const restoreFiles = installHumanoidAssetFiles();
+  delete gameManager.__threeTestDouble;
+  try {
+    await app.start();
+    const actor = state.publicScene.actors[0];
+    const token = gameManager.placedTokens[0];
+    const adapter = gameManager.token3DAdapter;
+    const { mapId, gridX, gridY, facingAngle, pose } = actor;
+    const from = { mapId, gridX, gridY, facingAngle, pose: copy(pose) };
+    const destination = {
+      ...from,
+      gridX: gridX + 1,
+      pose: { ...pose, world: { ...pose.world, x: pose.world.x + 1 } },
+    };
+    await app.receiveLivePresentations({
+      campaignId: state.campaign.id,
+      confirmed: true,
+      sceneRevision: state.sceneRevision + 2,
+      presentations: [
+        {
+          commandId: 'free-roam-own-move',
+          tokenId: actor.id,
+          kind: 'move',
+          motion: { kind: 'walk', completed: true, from, route: [destination] },
+        },
+      ],
+    });
+    await waitFor(() => adapter.isMovementInProgress(token));
+    adapter.advanceApprovedMovement(1 / 12);
+    const between = token.world.x;
+    expect(between).toBeGreaterThan(pose.world.x);
+    expect(between).toBeLessThan(destination.pose.world.x);
+    const peerSave = copy(state);
+    peerSave.sceneRevision++;
+    peerSave.publicScene.assets = null;
+    await app.showState(peerSave);
+    expect(token.world.x).toBe(between);
+    const ownSave = copy(peerSave);
+    ownSave.sceneRevision++;
+    Object.assign(ownSave.publicScene.actors[0], destination);
+    await app.showState(ownSave);
+    expect(token.world.x).toBe(between);
+    for (let frame = 0; frame < 300 && adapter.isMovementInProgress(token); frame++)
+      adapter.advanceApprovedMovement(1 / 60);
+    await Promise.all(app.presentationTasks);
+    expect(token.world.x).toBe(destination.pose.world.x);
+  } finally {
+    await app.destroy();
+    restoreFiles();
+  }
+});
+
+test('a finished live Knight move survives an unrelated saved update until its own checkpoint arrives', async () => {
+  const { app, state, gameManager } = fixture();
+  const restoreFiles = installHumanoidAssetFiles();
+  delete gameManager.__threeTestDouble;
+  const actor = {
+    ...copy(state.publicScene.actors[0]),
+    id: 'visible-dm-knight',
+    name: 'Knight',
+    owned: false,
+    characterId: null,
+    gridX: 2,
+    pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+  };
+  state.publicScene.actors.push(actor);
+  try {
+    await app.start();
+    const adapter = gameManager.token3DAdapter;
+    const knight = gameManager.placedTokens.find(({ id }) => id === actor.id);
+    const from = {
+      mapId: actor.mapId,
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      facingAngle: 0,
+      pose: copy(actor.pose),
+    };
+    const destination = {
+      ...from,
+      gridX: 3,
+      pose: { ...from.pose, world: { ...from.pose.world, x: 3.5 } },
+    };
+    const receipt = {
+      commandId: 'live-knight-journey',
+      tokenId: actor.id,
+      kind: 'move',
+      motion: { kind: 'walk', completed: false, continuing: true, from, route: [destination] },
+    };
+    const deliver = (presentation) =>
+      app.receiveLivePresentations({
+        campaignId: state.campaign.id,
+        presentations: [presentation],
+      });
+    await deliver(receipt);
+    await waitFor(() => adapter.isMovementInProgress(knight));
+    await deliver({
+      commandId: 'live-knight-finish',
+      tokenId: actor.id,
+      kind: 'move-finish',
+      placement: destination,
+    });
+    for (let frame = 0; frame < 300 && adapter.isMovementInProgress(knight); frame++)
+      adapter.advanceApprovedMovement(1 / 60);
+    await Promise.all(app.presentationTasks);
+    expect(knight.world.x).toBe(3.5);
+
+    const unrelated = copy(state);
+    unrelated.sceneRevision++;
+    unrelated.publicScene.assets = null;
+    await app.showState(unrelated);
+    expect(knight.world.x).toBe(3.5);
+
+    const committed = copy(unrelated);
+    committed.sceneRevision++;
+    Object.assign(committed.publicScene.actors[1], destination);
+    committed.publicScene.updates = [
+      {
+        ...receipt,
+        sceneRevision: committed.sceneRevision,
+        charactersRevision: committed.revision,
+        motion: { ...receipt.motion, completed: true, continuing: false },
+      },
+    ];
+    await app.showState(committed);
+    expect(knight.world.x).toBe(3.5);
+    expect(adapter.isMovementInProgress(knight)).toBe(false);
+    const correction = copy(committed);
+    correction.sceneRevision++;
+    correction.publicScene.updates = [];
+    Object.assign(correction.publicScene.actors[1], from);
+    await app.showState(correction);
+    expect(knight.world.x).toBe(2.5);
+  } finally {
+    await app.destroy();
+    restoreFiles();
+  }
+});
+
+test('selecting a visible unowned creature exposes no player gameplay actions', async () => {
+  const { app, state } = fixture();
+  const token = { id: 'visible-dm-knight' };
+  state.publicScene.actors.push({
+    ...copy(state.publicScene.actors[0]),
+    id: token.id,
+    name: 'Knight',
+    owned: false,
+    characterId: 'dm-only',
+  });
+  expect(app.input.availableActions(token)).toEqual([]);
+  await app.destroy();
+});
+
+test('a live peer movement does not block the assigned character command path', async () => {
+  let notify;
+  let command;
+  let finishPeer;
+  const peerPresentation = new Promise((resolve) => {
+    finishPeer = resolve;
+  });
+  const { app, state, gameManager } = fixture({
+    subscribe: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+    call: async (operation, [, intent]) => {
+      if (operation !== 'playerCommand') throw new Error(`Unexpected operation: ${operation}`);
+      command = intent;
+      return new Promise(() => {});
+    },
+  });
+  state.profile.id = 'player-session';
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockImplementation((token) =>
+      token.id === 'visible-dm-knight' ? peerPresentation : Promise.resolve({ completed: true })
+    );
+  try {
+    await app.start();
+    const next = copy(state);
+    next.publicScene.actors.push({
+      ...copy(state.publicScene.actors[0]),
+      id: 'visible-dm-knight',
+      name: 'Knight',
+      owned: false,
+      characterId: null,
+      gridX: 3,
+      pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+    });
+    await app.showState(next);
+    const from = {
+      mapId: 'main',
+      gridX: 3,
+      gridY: 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+    };
+    const destination = {
+      ...from,
+      gridX: 4,
+      pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 1.5 } },
+    };
+    notify({
+      type: 'live-presentations',
+      campaignId: state.campaign.id,
+      presentations: [
+        {
+          commandId: 'dm-live-peer-motion',
+          tokenId: 'visible-dm-knight',
+          kind: 'move',
+          motion: {
+            kind: 'walk',
+            completed: false,
+            continuing: true,
+            from,
+            route: [destination],
+          },
+        },
+      ],
+    });
+    await waitFor(() => play.mock.calls.some(([token]) => token.id === 'visible-dm-knight'));
+    const moving = app.input.requestMove(
+      gameManager.placedTokens.find(({ owned }) => owned),
+      {
+        mapId: 'main',
+        gridX: 2,
+        gridY: 1,
+      }
+    );
+    await waitFor(() => command);
+    const own = app.state.publicScene.actors.find(({ owned }) => owned);
+    const ownDestination = {
+      mapId: own.mapId,
+      gridX: 2,
+      gridY: own.gridY,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 2.5, y: 0, z: own.pose.world.z } },
+    };
+    notify({
+      type: 'command-accepted',
+      campaignId: state.campaign.id,
+      actorId: state.profile.id,
+      version: 1,
+      commandId: command.commandId,
+      outcome: 'applied',
+      applied: { sceneRevision: 2, charactersRevision: state.revision },
+      receipt: {
+        kind: 'move',
+        tokenId: own.id,
+        costFeet: 5,
+        budget: {
+          movementSpentFeet: 5,
+          movementRemainingFeet: 25,
+          movementAllowanceFeet: 30,
+        },
+        route: [ownDestination],
+        placement: ownDestination,
+        motion: {
+          kind: 'walk',
+          completed: true,
+          from: {
+            mapId: own.mapId,
+            gridX: own.gridX,
+            gridY: own.gridY,
+            facingAngle: own.facingAngle,
+            pose: copy(own.pose),
+          },
+          route: [ownDestination],
+        },
+      },
+    });
+    await expect(moving).resolves.toMatchObject({ outcome: 'applied' });
+    expect(app.commands.pending).toBe(false);
+  } finally {
+    finishPeer({ completed: false, reason: 'test-complete' });
+    play.mockRestore();
+    await app.destroy();
+  }
 });
 
 test('a disconnected native player visibly retains an unconfirmed command and protects its same-ID online recovery from navigation', async () => {
@@ -200,6 +669,7 @@ test('an ended private view recovers only the original account command receipt w
   gameManager.cloudSaveFeedback = feedback;
   try {
     await app.start();
+    gameManager.modelAssetCache = { setProtectedAssetKeyProvider: jest.fn() };
     const actor = state.publicScene.actors.find(({ id }) => id === state.observerTokenId);
     await expect(
       app.commands.move(actor.id, {
@@ -215,6 +685,7 @@ test('an ended private view recovers only the original account command receipt w
       error: { status: 409, code: 'account-changed', message: 'Account changed' },
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(gameManager.modelAssetCache.setProtectedAssetKeyProvider).toHaveBeenCalledWith(null);
     expect(app.controls.root.textContent).not.toContain(state.campaign.name);
     expect(gameManager.placedTokens).toHaveLength(0);
     await expect(app.recoverPendingCommand()).rejects.toMatchObject({ code: 'account-changed' });
@@ -609,6 +1080,198 @@ test('bursts of authorized revision notices coalesce into one read and one fresh
   await app.destroy();
 });
 
+test('a refresh promise waits for a revision queued during its final allowed follow-up', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const reads = [];
+  app.connection.call = () => new Promise((resolve) => reads.push(resolve));
+  const refreshing = app.refresh();
+  let settled = false;
+  void refreshing.finally(() => {
+    settled = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  void app.refresh();
+  reads[0](state);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  void app.refresh();
+  const intermediate = JSON.parse(JSON.stringify(state));
+  intermediate.sceneRevision++;
+  intermediate.publicScene.assets = null;
+  intermediate.publicScene.actors[0].gridX = 2;
+  intermediate.publicScene.actors[0].pose.world.x = 2.5;
+  reads[1](intermediate);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(settled).toBe(false);
+  expect(reads).toHaveLength(3);
+  const fresh = JSON.parse(JSON.stringify(intermediate));
+  fresh.sceneRevision++;
+  fresh.publicScene.actors[0].gridX = 3;
+  fresh.publicScene.actors[0].pose.world.x = 3.5;
+  reads[2](fresh);
+  await refreshing;
+  expect(gameManager.placedTokens[0].world.x).toBe(3.5);
+  expect(app.state.sceneRevision).toBe(fresh.sceneRevision);
+  await app.destroy();
+});
+
+test('a live peer snapshot refreshes while the local player command is still pending', async () => {
+  let notify;
+  const { app, state } = fixture({
+    subscribe: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+  });
+  await app.start();
+  const fresh = JSON.parse(JSON.stringify(state));
+  fresh.sceneRevision++;
+  fresh.publicScene.assets = null;
+  let release;
+  let reads = 0;
+  app.connection.call = async (operation) => {
+    if (operation === 'playerState') {
+      reads++;
+      return fresh;
+    }
+    if (operation === 'playerCommand')
+      return new Promise((_resolve, reject) => {
+        release = () => reject(Object.assign(new Error('Lost acknowledgement'), { status: 503 }));
+      });
+    throw new Error(`Unexpected operation: ${operation}`);
+  };
+  const command = app.commands.move(state.observerTokenId, {
+    mapId: state.publicScene.presentation.mapId,
+    gridX: 2,
+    gridY: 1,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  notify({
+    type: 'campaign',
+    campaignId: state.campaign.id,
+    kind: 'playerCommand',
+    version: 1,
+    sceneRevision: fresh.sceneRevision,
+    charactersRevision: fresh.revision,
+    hasPresentations: true,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reads).toBe(1);
+  expect(app.state.sceneRevision).toBe(fresh.sceneRevision);
+  release();
+  await expect(command).rejects.toThrow('Lost acknowledgement');
+  await app.destroy();
+});
+
+test('an acknowledged player command releases input while its native movement is still presenting', async () => {
+  const { app, state, gameManager } = fixture();
+  state.gameplay.commands.push('facing');
+  state.gameplay.ownedTokens[0].availability.facing = { allowed: true, code: 'allowed' };
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  const actor = next.publicScene.actors[0];
+  actor.gridX = 2;
+  actor.pose.world.x = 2.5;
+  next.gameplay.ownedTokens[0].movement = {
+    spentFeet: 5,
+    remainingFeet: 25,
+    allowanceFeet: 30,
+  };
+  const motion = {
+    kind: 'walk',
+    completed: true,
+    from: {
+      mapId: state.publicScene.actors[0].mapId,
+      gridX: state.publicScene.actors[0].gridX,
+      gridY: state.publicScene.actors[0].gridY,
+      facingAngle: state.publicScene.actors[0].facingAngle,
+      pose: JSON.parse(JSON.stringify(state.publicScene.actors[0].pose)),
+    },
+    route: [
+      {
+        mapId: actor.mapId,
+        gridX: actor.gridX,
+        gridY: actor.gridY,
+        facingAngle: actor.facingAngle,
+        pose: JSON.parse(JSON.stringify(actor.pose)),
+      },
+    ],
+  };
+  let commands = 0;
+  app.connection.call = async (operation, [, command]) => {
+    if (operation !== 'playerCommand') throw new Error(`Unexpected operation: ${operation}`);
+    commands++;
+    if (command.kind === 'facing') {
+      const faced = JSON.parse(JSON.stringify(next));
+      faced.sceneRevision++;
+      faced.publicScene.actors[0].facingAngle = command.payload.angle;
+      return {
+        version: 1,
+        commandId: command.commandId,
+        outcome: 'applied',
+        applied: { sceneRevision: faced.sceneRevision, charactersRevision: faced.revision },
+        receipt: {
+          kind: 'facing',
+          tokenId: command.tokenId,
+          facingAngle: command.payload.angle,
+        },
+        state: faced,
+      };
+    }
+    return {
+      version: 1,
+      commandId: command.commandId,
+      outcome: 'applied',
+      applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+      receipt: {
+        kind: 'move',
+        tokenId: actor.id,
+        costFeet: 5,
+        budget: {
+          movementSpentFeet: 5,
+          movementRemainingFeet: 25,
+          movementAllowanceFeet: 30,
+        },
+        route: motion.route,
+        placement: motion.route[0],
+        motion,
+      },
+      state: next,
+    };
+  };
+  let finishPresentation;
+  const presentation = new Promise((resolve) => {
+    finishPresentation = resolve;
+  });
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockReturnValue(presentation);
+  let acknowledged = false;
+  const command = app.commands
+    .move(state.observerTokenId, { mapId: actor.mapId, gridX: 2, gridY: 1 })
+    .then(() => {
+      acknowledged = true;
+    });
+  for (let check = 0; check < 20 && !play.mock.calls.length; check++)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(acknowledged).toBe(true);
+    expect(app.commands.pending).toBe(false);
+    expect(app.state.sceneRevision).toBe(next.sceneRevision);
+    await app.input.requestFacing(gameManager.placedTokens[0], Math.PI / 2);
+    expect(commands).toBe(2);
+    expect(app.commands.pending).toBe(false);
+  } finally {
+    finishPresentation({ completed: true });
+    await command;
+    play.mockRestore();
+    await app.destroy();
+  }
+});
+
 test('a changed authorized map scope applies the host destination without replaying motion in the replacement terrain', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();
@@ -659,6 +1322,427 @@ test('a changed authorized map scope applies the host destination without replay
   expect(gameManager.placedTokens[0].world).toEqual({ x: 2.5, y: 0, z: 1.5 });
   expect(gameManager.threeSceneManager.scene.visible).toBe(true);
   await app.destroy();
+});
+
+test('a rebased receipt animates when the assigned actor origin and destination still match', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision += 2;
+  next.publicScene.assets = null;
+  const motion = {
+    kind: 'walk',
+    completed: true,
+    from: {
+      mapId: state.publicScene.presentation.mapId,
+      gridX: 1,
+      gridY: 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+    },
+    route: [
+      {
+        mapId: state.publicScene.presentation.mapId,
+        gridX: 2,
+        gridY: 1,
+        facingAngle: 0,
+        pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+      },
+    ],
+  };
+  Object.assign(next.publicScene.actors[0], motion.route[0]);
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockResolvedValue({ completed: true });
+  await app.receiveReceipt(
+    {
+      state: next,
+      applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+      receipt: { kind: 'move', tokenId: state.observerTokenId, motion },
+    },
+    {
+      animate: true,
+      command: {
+        kind: 'move',
+        tokenId: state.observerTokenId,
+        observerTokenId: state.observerTokenId,
+        sceneRevision: state.sceneRevision + 1,
+      },
+    }
+  );
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(play.mock.calls[0][1]).toEqual({
+    tokenId: state.observerTokenId,
+    commandId: undefined,
+    ...motion,
+  });
+  await app.destroy();
+});
+
+test('a rebased emote still plays when its final assigned placement matches', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision += 2;
+  next.publicScene.assets = null;
+  const placement = {
+    mapId: state.publicScene.actors[0].mapId,
+    gridX: state.publicScene.actors[0].gridX,
+    gridY: state.publicScene.actors[0].gridY,
+    facingAngle: state.publicScene.actors[0].facingAngle,
+    pose: state.publicScene.actors[0].pose,
+  };
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  await app.receiveReceipt(
+    {
+      state: next,
+      applied: {
+        sceneRevision: next.sceneRevision - 1,
+        charactersRevision: next.revision,
+      },
+      receipt: {
+        kind: 'emote',
+        tokenId: state.observerTokenId,
+        actionId: 'action-wave',
+        animationKey: 'actionWave',
+        placement,
+      },
+    },
+    {
+      animate: true,
+      command: {
+        commandId: '00000000-0000-4000-8000-0000000000ac',
+        kind: 'emote',
+        tokenId: state.observerTokenId,
+        observerTokenId: state.observerTokenId,
+        sceneRevision: state.sceneRevision + 1,
+      },
+    }
+  );
+  expect(play).toHaveBeenCalledTimes(1);
+  await app.destroy();
+});
+
+test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  const visual = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const dice = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const report = jest.spyOn(GameErrors, 'rendering').mockImplementation(() => {});
+  const receipt = {
+    state: next,
+    applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+    receipt: {
+      kind: 'action.use',
+      tokenId: state.observerTokenId,
+      visual: { actionId: 'action-punch', animationKey: 'actionPunch' },
+      roll: {
+        version: 1,
+        expression: '1d20',
+        values: [14],
+        total: 14,
+        summary: 'd20 14',
+        text: '14',
+      },
+    },
+  };
+  const command = {
+    commandId: '00000000-0000-4000-8000-0000000000ab',
+    kind: 'action.use',
+    tokenId: state.observerTokenId,
+    observerTokenId: state.observerTokenId,
+  };
+  try {
+    await app.receiveReceipt(receipt, { animate: true, command });
+    expect(visual).toHaveBeenCalledWith(
+      expect.objectContaining({ id: state.observerTokenId }),
+      expect.objectContaining({ commandId: command.commandId, actionId: 'action-punch' })
+    );
+    expect(dice).toHaveBeenCalledTimes(1);
+    await app.receiveReceipt(receipt, { animate: false, command });
+    expect(visual).toHaveBeenCalledTimes(1);
+    expect(dice).toHaveBeenCalledTimes(1);
+    visual.mockRejectedValueOnce(new Error('Model unavailable'));
+    await app.receiveReceipt(receipt, {
+      animate: true,
+      command: { ...command, commandId: '00000000-0000-4000-8000-0000000000aa' },
+    });
+    expect(dice).toHaveBeenCalledTimes(2);
+    expect(report).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Model unavailable' }),
+      expect.objectContaining({ operation: 'combatVisual' })
+    );
+    expect(app.controls.status.textContent).toContain('Action saved');
+  } finally {
+    report.mockRestore();
+    await app.destroy();
+  }
+});
+
+test('a rebased authoritative roll still presents its accepted face and log entry', async () => {
+  const { app, state } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision += 2;
+  next.publicScene.assets = null;
+  const roll = {
+    version: 1,
+    expression: '1d20',
+    values: [14],
+    total: 14,
+    summary: 'd20 14',
+    text: '14',
+  };
+  const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const previousSidebar = window.sidebarController;
+  const log = jest.fn();
+  window.sidebarController = { addDiceLogEntry: log };
+  await app.receiveReceipt(
+    {
+      state: next,
+      applied: {
+        sceneRevision: next.sceneRevision - 1,
+        charactersRevision: next.revision,
+      },
+      receipt: { kind: 'roll', tokenId: state.observerTokenId, roll },
+    },
+    {
+      animate: true,
+      command: {
+        commandId: '00000000-0000-4000-8000-0000000000ad',
+        kind: 'roll',
+        tokenId: state.observerTokenId,
+        observerTokenId: state.observerTokenId,
+        sceneRevision: state.sceneRevision + 1,
+      },
+    }
+  );
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(log).toHaveBeenCalledWith('14', 'roll', 'd20 14');
+  expect(app.controls.diceResult.textContent).toBe('14');
+  if (previousSidebar) window.sidebarController = previousSidebar;
+  else delete window.sidebarController;
+  await app.destroy();
+});
+
+test('a fall replays its physical damage roll after the approved movement finishes', async () => {
+  const { app, state, gameManager } = fixture();
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision++;
+  next.publicScene.assets = null;
+  const motion = {
+    kind: 'fall',
+    completed: true,
+    from: {
+      mapId: state.publicScene.presentation.mapId,
+      gridX: 1,
+      gridY: 1,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 1.5, y: 0, z: 1.5 } },
+    },
+    route: [
+      {
+        mapId: state.publicScene.presentation.mapId,
+        gridX: 2,
+        gridY: 1,
+        facingAngle: 0,
+        pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+      },
+    ],
+  };
+  Object.assign(next.publicScene.actors[0], motion.route[0]);
+  let finishMovement;
+  const movement = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishMovement = resolve;
+        })
+    );
+  const roll = { text: '1d6 = 4', summary: 'd6 4' };
+  const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
+  const previousSidebar = window.sidebarController;
+  const log = jest.fn();
+  window.sidebarController = { addDiceLogEntry: log };
+  try {
+    const receipt = {
+      state: next,
+      applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+      receipt: { kind: 'move', tokenId: state.observerTokenId, motion, roll },
+    };
+    const receiving = app.receiveReceipt(receipt, {
+      animate: true,
+      command: {
+        commandId: '00000000-0000-4000-8000-0000000000ae',
+        kind: 'move',
+        tokenId: state.observerTokenId,
+        observerTokenId: state.observerTokenId,
+        sceneRevision: state.sceneRevision,
+      },
+    });
+    await waitFor(() => finishMovement, 'The fall presentation did not start');
+    expect(movement).toHaveBeenCalledTimes(1);
+    expect(play).not.toHaveBeenCalled();
+    await receiving;
+    finishMovement({ completed: true });
+    await receipt.presentation;
+    expect(play).toHaveBeenCalledWith(
+      roll,
+      expect.objectContaining({ commandId: '00000000-0000-4000-8000-0000000000ae' })
+    );
+    expect(log).toHaveBeenCalledWith('1d6 = 4', 'roll', 'd6 4');
+  } finally {
+    finishMovement?.({ completed: false });
+    if (previousSidebar) window.sidebarController = previousSidebar;
+    else delete window.sidebarController;
+    await app.destroy();
+  }
+});
+
+test('a cocked fall without an authorized replay tells the player to retry', async () => {
+  const { app, state } = fixture();
+  await app.start();
+  try {
+    const next = copy(state);
+    next.sceneRevision++;
+    next.publicScene.assets = null;
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+        receipt: { kind: 'flight.drop', tokenId: state.observerTokenId, rerollRequired: true },
+      },
+      {
+        animate: true,
+        command: {
+          commandId: '00000000-0000-4000-8000-0000000000af',
+          kind: 'flight.drop',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+        },
+      }
+    );
+    expect(app.controls.status.textContent).toMatch(/cocked.*try the fall again/i);
+  } finally {
+    await app.destroy();
+  }
+});
+
+test('an own rebased move starts alongside a visible peer movement', async () => {
+  const { app, state, gameManager } = fixture();
+  const own = state.publicScene.actors[0];
+  const peer = {
+    ...JSON.parse(JSON.stringify(own)),
+    id: 'visible-peer',
+    name: 'Peer',
+    owned: false,
+    characterId: null,
+    gridX: 3,
+    pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 1.5 } },
+  };
+  state.publicScene.actors.push(peer);
+  await app.start();
+  const next = JSON.parse(JSON.stringify(state));
+  next.sceneRevision += 2;
+  next.publicScene.assets = null;
+  const ownMotion = {
+    kind: 'walk',
+    completed: true,
+    from: JSON.parse(
+      JSON.stringify({
+        mapId: own.mapId,
+        gridX: own.gridX,
+        gridY: own.gridY,
+        facingAngle: own.facingAngle,
+        pose: own.pose,
+      })
+    ),
+    route: [
+      {
+        mapId: own.mapId,
+        gridX: 2,
+        gridY: 1,
+        facingAngle: 0,
+        pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+      },
+    ],
+  };
+  const peerMotion = {
+    kind: 'walk',
+    completed: true,
+    from: {
+      mapId: peer.mapId,
+      gridX: peer.gridX,
+      gridY: peer.gridY,
+      facingAngle: peer.facingAngle,
+      pose: JSON.parse(JSON.stringify(peer.pose)),
+    },
+    route: [
+      {
+        mapId: peer.mapId,
+        gridX: 4,
+        gridY: 1,
+        facingAngle: 0,
+        pose: { kind: 'ground', world: { x: 4.5, y: 0, z: 1.5 } },
+      },
+    ],
+  };
+  Object.assign(next.publicScene.actors[0], ownMotion.route[0]);
+  Object.assign(next.publicScene.actors[1], peerMotion.route[0]);
+  next.publicScene.updates = [
+    {
+      commandId: '00000000-0000-4000-8000-0000000000aa',
+      tokenId: peer.id,
+      kind: 'move',
+      sceneRevision: state.sceneRevision + 1,
+      charactersRevision: state.revision,
+      motion: peerMotion,
+    },
+  ];
+  let releasePeer;
+  const peerFinished = new Promise((resolve) => {
+    releasePeer = resolve;
+  });
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
+    .mockImplementation((token) =>
+      token.id === peer.id ? peerFinished : Promise.resolve({ completed: true })
+    );
+  const receiving = app.receiveReceipt(
+    {
+      state: next,
+      applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+      receipt: { kind: 'move', tokenId: own.id, motion: ownMotion },
+    },
+    {
+      animate: true,
+      command: {
+        commandId: '00000000-0000-4000-8000-0000000000ab',
+        kind: 'move',
+        tokenId: own.id,
+        observerTokenId: own.id,
+        sceneRevision: state.sceneRevision + 1,
+      },
+    }
+  );
+  for (let check = 0; check < 20 && play.mock.calls.length < 2; check++)
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  try {
+    expect(play.mock.calls.map(([token]) => token.id).sort()).toEqual([own.id, peer.id].sort());
+  } finally {
+    releasePeer({ completed: true });
+    await receiving;
+    await app.destroy();
+  }
 });
 
 test('the normal shared d20 button sends an owned host roll intent and never rolls a local face while awaiting acknowledgement', async () => {
@@ -1202,9 +2286,9 @@ test('an older authorized response cannot rewind saved character records or the 
   await app.showState(newer);
   expect(await app.showState(state)).toEqual({ applied: false, reason: 'stale-snapshot' });
   expect(app.sheets.library.get(characterId).name).toBe('Ranger');
-  expect(document.querySelector(`[data-assigned-character="${characterId}"]`).textContent).toBe(
-    'Ranger'
-  );
+  expect(
+    document.querySelector(`[data-player-character="${characterId}"] > summary`).textContent
+  ).toBe('Ranger');
   expect(gameManager.placedTokens[0].world.x).toBe(2.5);
   await app.destroy();
 });
@@ -1396,8 +2480,47 @@ test('player creature actions are host-gated instead of falling back to local po
   await expect(manager.applyTokenCommand(token, 'take-flight')).rejects.toThrow('host-authorized');
   expect(token.conditions).toEqual([]);
   const availability = app.input.radialAvailability(token);
+  expect(app.input.canOpenRadial(token)).toBe(true);
   expect(availability['character-sheet'].allowed).toBe(true);
   expect(availability['take-flight'].allowed).toBe(false);
+  await app.destroy();
+});
+
+test('opening another assigned sheet switches the active player viewpoint instead of roaming to an unassigned sprite', async () => {
+  const { app, gameManager } = fixture();
+  await app.start();
+  const current = gameManager.placedTokens[0];
+  const second = {
+    ...current,
+    id: 'hero-2',
+    owned: true,
+    characterSheetId: 'hero-character-2',
+    world: { x: 7, y: 0, z: 8 },
+  };
+  gameManager.placedTokens.push(second);
+  app.state.observers.push({
+    id: second.id,
+    name: 'Second hero',
+    characterId: second.characterSheetId,
+    mapId: current.mapId,
+  });
+  gameManager.publicPlayerPresentation.visibleIds.add(second.id);
+  const chooseObserver = jest.spyOn(app, 'chooseObserver').mockResolvedValue(true);
+
+  await app.input.focus(second);
+  expect(chooseObserver).toHaveBeenCalledWith(second.id);
+
+  const unassigned = { ...second, id: 'dragon', owned: false };
+  await expect(app.input.focus(unassigned)).rejects.toThrow(/assigned/i);
+  await app.destroy();
+});
+
+test('a player cannot browse a different authorized map away from the active character', async () => {
+  const { app, state } = fixture();
+  state.maps.push({ id: 'adjacent', name: 'Adjacent chamber' });
+  await app.start();
+
+  await expect(app.chooseArea('adjacent')).rejects.toThrow(/active assigned character/i);
   await app.destroy();
 });
 

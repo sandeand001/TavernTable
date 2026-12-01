@@ -17,6 +17,8 @@ import {
 } from './combat/falling.js';
 import { movementSpeed } from '../../rules/flight.js';
 import { getTokenTravelMode } from '../creatures/TokenMovement.js';
+import { sameJsonValue } from '../../utils/JsonValue.js';
+import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import {
   actionTargetingEffect,
   advanceTargetingEffects,
@@ -238,8 +240,8 @@ export default class CombatSession {
     this._publish();
   }
 
-  status(token, travelMode = getTokenTravelMode(token)) {
-    const character = this._character(token);
+  status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+    const character = this._characterFor(token, characterSnapshot);
     const state = this._state(token);
     const speed = movementSpeed(character, travelMode);
     const total = Math.max(0, speed * (1 + state.dashes) + state.movementBonus);
@@ -261,7 +263,7 @@ export default class CombatSession {
             state.actions *
               attacksPerAction(
                 character,
-                this.library.actions.snapshot(character.id).attackCountOverride
+                this.library.actions.snapshot(character).attackCountOverride
               )
           : 0,
       bonusAttacksRemaining: state.bonusAttacksRemaining,
@@ -282,9 +284,9 @@ export default class CombatSession {
   }
 
   // -- Selected-character session history --
-  history(token, filter = 'all') {
+  history(token, filter = 'all', characterSnapshot = null) {
     if (!['all', 'turn'].includes(filter)) throw new Error('Choose All rolls or This turn');
-    const character = this._character(token);
+    const character = this._characterFor(token, characterSnapshot);
     const entries = this.histories.get(character.id) || [];
     return entries
       .filter((entry) => filter === 'all' || (this.active && entry.turn === this.turn))
@@ -358,9 +360,9 @@ export default class CombatSession {
   }
 
   // -- Action reservations --
-  _actionOptions(token, choices = {}) {
-    const actions = characterActionOptions(this.library, token, choices);
-    const character = this.library.get(token.characterSheetId);
+  _actionOptions(token, choices = {}, snapshot = null) {
+    const actions = characterActionOptions(this.library, token, choices, snapshot);
+    const character = snapshot?.character ?? this.library.get(token.characterSheetId);
     const movable = this.effects.filter(
       (effect) =>
         effect.movement &&
@@ -377,11 +379,18 @@ export default class CombatSession {
     return [...actions, ...movable.map((effect) => effectMoveAction(effect, tileSize))];
   }
 
-  availableActions(token, choices = {}, { includeQueued = false } = {}) {
-    this._character(token);
+  availableActions(token, choices = {}, { includeQueued = false, snapshot = null } = {}) {
+    const resolved =
+      snapshot === null
+        ? null
+        : {
+            ...snapshot,
+            movementCharacter: this._characterFor(token, snapshot.character),
+          };
+    if (resolved === null) this._character(token);
     this.targeting?.beginQuery();
-    return this._actionOptions(token, choices).filter((action) =>
-      this._available(token, action, includeQueued, includeQueued)
+    return this._actionOptions(token, choices, resolved).filter((action) =>
+      this._available(token, action, includeQueued, includeQueued, resolved)
     );
   }
 
@@ -447,7 +456,7 @@ export default class CombatSession {
       character.level !== ticket.level ||
       ticket.turn !== this.turn ||
       ticket.attackCount !== attackCount ||
-      JSON.stringify(action) !== JSON.stringify(ticket.action)
+      !sameJsonValue(action, ticket.action)
     )
       throw new Error(
         'The character or action changed while resolving the use; no costs were spent'
@@ -511,6 +520,8 @@ export default class CombatSession {
       const { character, action, attackCount } = this._currentAction(ticket);
       if (action.targeting?.flightGrant && !this.targeting)
         throw new Error('Fly requires confirmed targets from the board targeting service');
+      if (action.targeting?.sizeChange && !this.targeting)
+        throw new Error('Size changes require confirmed targets from the board targeting service');
       this.targeting?.beginQuery();
       if (!this._available(ticket.token, action, true))
         throw new Error('The action cost is no longer available');
@@ -525,7 +536,15 @@ export default class CombatSession {
       const state = this._state(ticket.token);
       const before = this._actionSnapshot(state);
       const sequence = globalThis.crypto.randomUUID();
-      const plannedEffect = actionTargetingEffect(this, ticket.token, action, selected, sequence);
+      const placement = this.targeting?.effectPlacement?.() ?? null;
+      const plannedEffect = actionTargetingEffect(
+        this,
+        ticket.token,
+        action,
+        selected,
+        sequence,
+        placement
+      );
       const replacesConcentration = action.kind === 'spell' && action.spellConcentration;
       const replaces = (effect) =>
         (replacesConcentration &&
@@ -601,9 +620,20 @@ export default class CombatSession {
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {
             if (effect.id !== action.spellEffectId) return effect;
+            const destination = placement
+              ? { locationId: placement.locationId, mapId: placement.mapId }
+              : {};
             return effect.kind === 'point'
-              ? { ...effect, origin: JSON.parse(JSON.stringify(selected.origin)) }
-              : { ...effect, area: JSON.parse(JSON.stringify(selected.area)) };
+              ? {
+                  ...effect,
+                  ...destination,
+                  origin: JSON.parse(JSON.stringify(placement?.origin ?? selected.origin)),
+                }
+              : {
+                  ...effect,
+                  ...destination,
+                  area: JSON.parse(JSON.stringify(placement?.area ?? selected.area)),
+                };
           });
         } else if (plannedEffect) session.effects = [...session.effects, plannedEffect];
         if (!session.histories.has(character.id)) session.histories.set(character.id, []);
@@ -672,8 +702,10 @@ export default class CombatSession {
       throw new Error('No matching action use can be undone');
     if (
       entry.movedEffect &&
-      JSON.stringify(this.effects.find((effect) => effect.id === entry.movedEffect.after.id)) !==
-        JSON.stringify(entry.movedEffect.after)
+      !sameJsonValue(
+        this.effects.find((effect) => effect.id === entry.movedEffect.after.id),
+        entry.movedEffect.after
+      )
     )
       throw new Error('The moved spell effect ended or changed; its movement cannot be undone');
     if (
@@ -693,7 +725,18 @@ export default class CombatSession {
         Object.assign(state, entry.before);
         state.undo.pop();
         const recent = state.recent.find((row) => row.sequence === entry.sequence);
-        if (recent) recent.undone = true;
+        if (recent) {
+          const undone = { ...recent, undone: true };
+          for (const candidate of session.states.values())
+            candidate.recent = candidate.recent.map((row) =>
+              row.sequence === entry.sequence ? undone : row
+            );
+          const history = session.histories.get(character.id) || [];
+          session.histories.set(
+            character.id,
+            history.map((row) => (row.sequence === entry.sequence ? undone : row))
+          );
+        }
         session.effects = session.effects.filter((effect) => effect.id !== entry.sequence);
         if (entry.movedEffect)
           session.effects = session.effects.map((effect) =>
@@ -720,9 +763,7 @@ export default class CombatSession {
   _persistWithScene(operation, apply, scenePlacements = null) {
     if (!this.library.withCombatSnapshot) return operation();
     return this.library.withCombatSnapshot((engine) => {
-      const histories = new Map(
-        [...this.histories].map(([id, entries]) => [id, JSON.parse(JSON.stringify(entries))])
-      );
+      const histories = new Map([...this.histories].map(([id, entries]) => [id, [...entries]]));
       const bySequence = new Map(
         [...histories.values()].flat().map((entry) => [entry.sequence, entry])
       );
@@ -731,7 +772,7 @@ export default class CombatSession {
           token,
           {
             ...state,
-            ...JSON.parse(JSON.stringify(this._actionSnapshot(state))),
+            ...this._actionSnapshot(state),
             recent: state.recent.map((entry) => bySequence.get(entry.sequence)),
             undo: [...state.undo],
           },
@@ -743,7 +784,7 @@ export default class CombatSession {
         histories,
         listeners: new Set(),
         scenePlacements,
-        effects: this.effects.map((effect) => JSON.parse(JSON.stringify(effect))),
+        effects: [...this.effects],
         _movementSnapshot: new Map(
           [...this.states].map(([token, state]) => [token, state.movementSpent])
         ),
@@ -833,7 +874,7 @@ export default class CombatSession {
     };
   }
 
-  _available(token, action, ignorePending = false, includeQueued = false) {
+  _available(token, action, ignorePending = false, includeQueued = false, snapshot = null) {
     if (
       !includeQueued &&
       (this.library.isSaving ||
@@ -846,20 +887,25 @@ export default class CombatSession {
       (this._exclusivePending || (this.active ? this.pending : this.pendingActions.has(token)))
     )
       return false;
-    if (this.library.rules.cannotTakeActions(this._character(token))) return false;
+    const character = snapshot?.movementCharacter ?? this._characterFor(token, snapshot?.character);
+    if (this.library.rules.cannotTakeActions(character)) return false;
     if (action.targeting && this.targeting && !this.targeting.availability(token, action).allowed)
       return false;
     if (action.spellReady === false) return false;
     if (action.resourceId) {
-      const resource = this.library.rest
-        .status(token.characterSheetId)
-        .resources.find((entry) => entry.id === action.resourceId);
+      const status = snapshot?.readRestStatus
+        ? snapshot.readRestStatus()
+        : this.library.rest.status(
+            snapshot?.character ?? token.characterSheetId,
+            snapshot ?? undefined
+          );
+      const resource = status.resources.find((entry) => entry.id === action.resourceId);
       if (!resource || (resource.maximum !== null && resource.remaining < action.resourceCost))
         return false;
     }
     if (action.customId && action.maximum !== null) {
       const entry = this.library.actions
-        .list(token.characterSheetId)
+        .list(snapshot?.character ?? token.characterSheetId, snapshot?.actions ?? null)
         .find((candidate) => candidate.id === action.customId);
       if (!entry || (entry.reset !== 'turn' && entry.remaining < 1)) return false;
       if (
@@ -899,8 +945,8 @@ export default class CombatSession {
   }
 
   // -- Committed movement --
-  standingAvailability(token) {
-    return standingAvailability(this, token);
+  standingAvailability(token, characterSnapshot = null) {
+    return standingAvailability(this, token, characterSnapshot);
   }
 
   standUp(token) {
@@ -919,8 +965,8 @@ export default class CombatSession {
     return applyFall(this, token, context, options);
   }
 
-  freeMovementAllowance(token, travelMode = getTokenTravelMode(token)) {
-    const character = this._character(token);
+  freeMovementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+    const character = this._characterFor(token, characterSnapshot);
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
     return Math.max(0, movementSpeed(character, travelMode) - this._state(token).movementSpent);
   }
@@ -932,9 +978,9 @@ export default class CombatSession {
     }
   }
 
-  movementAllowance(token, travelMode = getTokenTravelMode(token)) {
+  movementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
     if (!this.active || this.activeToken !== token) return 0;
-    return this.status(token, travelMode).movement.remaining;
+    return this.status(token, travelMode, characterSnapshot).movement.remaining;
   }
 
   adjustMovement(token, remaining) {
@@ -1057,14 +1103,14 @@ export default class CombatSession {
     if (effect?.kind !== 'targets' || !effect.targetTokenIds.includes(tokenId))
       throw new Error('That spell reminder no longer includes this target');
     if (effect.targetTokenIds.length === 1) return this.endEffect(effectId);
-    const expected = JSON.stringify(effect);
+    const expected = JSON.parse(JSON.stringify(effect));
     const ticket = Object.freeze({ characterId: effect.characterId, removeRecipient: tokenId });
     this.pending = ticket;
     let managed = false;
     try {
       const apply = (_, session = this) => {
         const current = session.effects.find((entry) => entry.id === effectId);
-        if (JSON.stringify(current) !== expected)
+        if (!sameJsonValue(current, expected))
           throw new Error('The spell reminder changed before the target removal could be saved');
         session.effects = session.effects.map((entry) =>
           entry.id === effectId
@@ -1122,6 +1168,19 @@ export default class CombatSession {
     }
   }
 
+  sizeMultiplier(token) {
+    return sizeEffectMultiplier(
+      token,
+      this.effects.filter(
+        (effect) =>
+          effect.sizeChange &&
+          effect.targetTokenIds.includes(token.id) &&
+          (!effect.concentrationSpellId ||
+            this.library.get(effect.characterId).concentration === effect.concentrationSpellId)
+      )
+    );
+  }
+
   movementCharacter(token, character) {
     const fallTraits = { ...character.fallTraits };
     for (const effect of this.effects) {
@@ -1129,7 +1188,9 @@ export default class CombatSession {
         effect.kind !== 'flight' ||
         !effect.targetTokenIds.includes(token.id) ||
         (this.targeting && !this.targeting.hasTokenId(effect.casterTokenId, effect.characterId)) ||
-        this.library.get(effect.characterId).concentration !== effect.concentrationSpellId
+        (effect.characterId === character.id
+          ? character.concentration
+          : this.library.get(effect.characterId).concentration) !== effect.concentrationSpellId
       )
         continue;
       fallTraits.flySpeed = Math.max(fallTraits.flySpeed ?? 0, effect.flySpeed);
@@ -1144,6 +1205,13 @@ export default class CombatSession {
       throw new Error('Load a saved character for a creature in this scene');
     }
     return this.movementCharacter(token, this.library.get(token.characterSheetId));
+  }
+
+  _characterFor(token, characterSnapshot) {
+    if (!token || !this.hasToken(token) || !token.characterSheetId) return this._character(token);
+    return characterSnapshot?.id === token.characterSheetId
+      ? this.movementCharacter(token, characterSnapshot)
+      : this._character(token);
   }
 
   _state(token) {

@@ -5,8 +5,12 @@ import {
   getWallMovementTarget,
   getTokenConditions,
 } from '../../../entities/creatures/TokenMovement.js';
-import { MAX_STANDARD_CLIMB_LEVELS } from '../../../config/token-adapter/MannequinConfig.js';
+import {
+  MAX_STANDARD_CLIMB_LEVELS,
+  TOKEN_3D_MODELS,
+} from '../../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
+import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 import { MovementRangeOverlay } from '../MovementRangeOverlay.js';
 import {
   FEET_PER_GRID_SQUARE,
@@ -139,8 +143,7 @@ function getTokenMovementRange(token, allowance = null) {
   }
   const blocked = new Set();
   for (const [key, entries] of gm.terrainManager?.placeables || []) {
-    if (entries.some((entry) => ['plant', 'structure'].includes(entry.placeableType)))
-      blocked.add(key);
+    if (entries.some(blocksCreatureMovement)) blocked.add(key);
   }
   return buildMovementRange({
     cols: gm.cols,
@@ -221,7 +224,16 @@ function refreshMovementRange() {
         tileSize
       );
     }
-    this._movementRangeOverlay.update(range, gm.spatial, (x, y) => gm.getTerrainHeight(x, y));
+    const gridOffset = manager._gridOverlayLineOffset;
+    const floorOffset = Number.isFinite(gridOffset)
+      ? Math.max(tileSize * 0.008, gridOffset + tileSize * 0.002)
+      : tileSize * 0.008;
+    this._movementRangeOverlay.update(
+      range,
+      gm.spatial,
+      (x, y) => gm.getTerrainHeight(x, y),
+      floorOffset
+    );
     return range;
   } catch (error) {
     this._movementRange = null;
@@ -238,6 +250,52 @@ function requestMoveToGrid(token, gridX, gridY) {
 
 function requestMoveToSurface(token, surface, { closest = false } = {}) {
   return this._requestPlannedMovement(token, { surface }, { closest });
+}
+
+function _queueLocomotionMove(token, destination, options) {
+  const pending = this._pendingLocomotionMoves.get(token);
+  if (pending && pending.loading === token.__threeMeshPromise) {
+    pending.destination = destination;
+    pending.options = options;
+    return pending.promise;
+  }
+  const gm = this.gameManager;
+  const request = {
+    loading: token.__threeMeshPromise,
+    mapId: gm.campaignMapId,
+    tokenMapId: token.mapId,
+    destination,
+    options,
+    promise: null,
+  };
+  this._pendingLocomotionMoves.set(token, request);
+  request.promise = Promise.resolve(request.loading)
+    .then((mesh) => {
+      if (this._pendingLocomotionMoves.get(token) !== request) return null;
+      if (
+        !gm.placedTokens.includes(token) ||
+        gm.campaignMapId !== request.mapId ||
+        token.mapId !== request.tokenMapId ||
+        token.__threeMeshPromise !== request.loading
+      )
+        throw new Error('The creature or map changed while its movement was waiting to start');
+      const animation = this._tokenAnimationData.get(token);
+      if (!mesh || !animation?.actions?.walk || !animation.profile)
+        throw new Error('The creature locomotion animations could not be loaded');
+      this._pendingLocomotionMoves.delete(token);
+      return this._requestPlannedMovement(token, request.destination, request.options);
+    })
+    .catch((error) => {
+      if (this._pendingLocomotionMoves.get(token) !== request) return null;
+      this._pendingLocomotionMoves.delete(token);
+      GameErrors.input(error, {
+        component: 'TokenMovement',
+        operation: 'queuedLocomotion',
+        tokenId: token.id,
+      });
+      return null;
+    });
+  return request.promise;
 }
 
 function _requestPlannedMovement(token, destination, options = {}) {
@@ -290,6 +348,13 @@ function _requestPlannedMovement(token, destination, options = {}) {
       throw new Error('Focus the creature on its own grid before requesting movement');
     if (this.gameManager.sceneAutosave?.ready === false)
       throw new Error('Wait for the campaign to finish opening before moving');
+    const type = (token.type || token.creature?.type || '').toLowerCase();
+    if (
+      TOKEN_3D_MODELS[type] &&
+      token.__threeMeshPromise?.then &&
+      !this._tokenAnimationData.has(token)
+    )
+      return this._queueLocomotionMove(token, destination, options);
     const services = this.gameManager.characterServices;
     if (this.isMovementInProgress(token)) {
       const queued = this._queueMovementRedirect(token, destination);
@@ -516,6 +581,7 @@ function _beginPlannedMovementSegment(token, job) {
     movementType: job.settings.type,
   });
   if (!result?.goal) throw new Error('The reachable movement route could not be started');
+  this.publishPlannedSharedMovement?.(token, result.goal);
   return result;
 }
 
@@ -600,13 +666,23 @@ function _advancePlannedMovement(state) {
 function _updatePlannedMovements() {
   this._resumeLandingMovementRedirects();
   const gm = this.gameManager;
-  const spatialKey = [gm.cols, gm.rows, gm.spatial?.tileWorldSize, gm.spatial?.elevationUnit].join(
-    ':'
-  );
+  const spatialKey = [
+    gm.cols,
+    gm.rows,
+    gm.spatial?.tileWorldSize,
+    gm.spatial?.elevationUnit,
+    gm.campaignMapId,
+    gm.campaignWorld?.mapRevision,
+  ].join(':');
   const scene = gm.threeSceneManager?.scene;
-  if (this._movementRangeSpatialKey !== spatialKey || this._movementRangeScene !== scene) {
+  if (
+    this._movementRangeSpatialKey !== spatialKey ||
+    this._movementRangeScene !== scene ||
+    this._movementRangeWorld !== gm.campaignWorld
+  ) {
     this._movementRangeSpatialKey = spatialKey;
     this._movementRangeScene = scene;
+    this._movementRangeWorld = gm.campaignWorld;
     this._movementRangeDirty = true;
   }
   for (const [token, job] of this._movementRoutes) {
@@ -681,6 +757,7 @@ function _isPlannedLandingPositionAllowed(state, world) {
 }
 
 function disposeMovementRange() {
+  this._pendingLocomotionMoves?.clear();
   this._landingMovementRedirects?.clear();
   this._movementRangeOverlay?.dispose();
   this._movementRangeOverlay = null;
@@ -688,6 +765,7 @@ function disposeMovementRange() {
   for (const token of this._movementRoutes.keys()) this._finishPlannedMovement(token, true);
   this._movementRangeSpatialKey = null;
   this._movementRangeScene = null;
+  this._movementRangeWorld = null;
   this._movementRangeDirty = true;
 }
 
@@ -725,6 +803,7 @@ function _finishPlannedMovement(token, interrupted = false, { recordPlacement = 
     job.combat.finishMovement(ticket, cost);
   }
   if (job && !interrupted && recordPlacement) this.recordStablePlacement?.(token);
+  if (job) this.publishSharedMovementFinish?.(token);
   if (job && !job.continuing && !job.combat?.active && token.characterSheetId)
     job.combat?.completeFreeMovement(token);
 }
@@ -772,6 +851,7 @@ export function installMovementRangeMethods(prototype) {
   prototype.refreshMovementRange = refreshMovementRange;
   prototype.requestMoveToGrid = requestMoveToGrid;
   prototype.requestMoveToSurface = requestMoveToSurface;
+  prototype._queueLocomotionMove = _queueLocomotionMove;
   prototype._requestPlannedMovement = _requestPlannedMovement;
   prototype._getWallClimbThreshold = _getWallClimbThreshold;
   prototype._getWallRestHeight = _getWallRestHeight;

@@ -14,7 +14,7 @@ class HostResources {
   async _pack(source) {
     const key = `${source.id}@${source.version}`;
     if (this.packs.has(key)) return this.packs.get(key);
-    const seed = this.manifest.packs.find(
+    const seed = [...this.manifest.packs, ...(this.manifest.historicalPacks || [])].find(
       (entry) =>
         entry.id === source.id &&
         entry.version === source.version &&

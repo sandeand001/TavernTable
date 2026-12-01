@@ -10,9 +10,16 @@ const { CampaignBackups } = require('./campaign-backups.js');
 const { SessionAuthority } = require('./session-authority.js');
 const { HostResources } = require('./host-resources.js');
 const { PlayerCampaigns } = require('./player-campaigns.js');
+const { LoginThrottle } = require('./login-throttle.js');
 const { PlayerGameplay } = require('./player-gameplay.js');
 const { readLimitedBody } = require('./http-body.js');
 const { resolvePublicFile } = require('./public-files.js');
+const { playerRoomVisitEntries } = require('./player-room-visits.js');
+const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
+const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
+const { SceneryModels } = require('./scenery-models.js');
+const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
+const { receiptVisualPresentation } = require('../src/scene/token-adapter/SavedPlacements.js');
 
 const operations = new Map([
   ['create', 1],
@@ -37,7 +44,9 @@ const operations = new Map([
   ['playerCommit', 2],
   ['doorState', 2],
   ['playerCommand', 2],
+  ['publishLivePresentations', 2],
   ['grantPlacement', 4],
+  ['revokePlacement', 3],
 ]);
 
 function failure(status, message) {
@@ -101,9 +110,17 @@ async function startLocalHost({
   backupIntervalMs = 300000,
   backupRetain = 20,
   publicOrigin = process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
+  protectedAssetKeysFile = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+  sceneryModels: suppliedSceneryModels = null,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('Choose a valid local host port');
+  if (
+    suppliedSceneryModels !== null &&
+    (typeof suppliedSceneryModels?.get !== 'function' ||
+      typeof suppliedSceneryModels?.dispose !== 'function')
+  )
+    throw new Error('Local player sight requires the host scenery model provider');
   if (publicOrigin) {
     const external = new URL(publicOrigin);
     if (
@@ -118,6 +135,7 @@ async function startLocalHost({
     publicOrigin = external.origin;
   }
   root = await fs.realpath(root);
+  const protectedAssetKeys = await loadProtectedAssetKeys(root, protectedAssetKeysFile);
   dataDirectory = path.resolve(dataDirectory);
   const relativeData = path.relative(root, dataDirectory);
   if (
@@ -136,6 +154,9 @@ async function startLocalHost({
   const { default: CampaignStore } = await import(
     pathToFileURL(path.join(root, 'src', 'campaigns', 'CampaignStore.js')).href
   );
+  const { validateCampaignBackup } = await import(
+    pathToFileURL(path.join(root, 'src', 'campaigns', 'CampaignBackupValidation.js')).href
+  );
   const manifest = JSON.parse(
     await fs.readFile(path.join(root, 'assets', 'data', 'resources', 'manifest.json'), 'utf8')
   );
@@ -147,7 +168,8 @@ async function startLocalHost({
     hostKey,
   });
   const resources = new HostResources({ root, manifest });
-  const players = new PlayerCampaigns({ root, store, authority, resources });
+  const sceneryModels = suppliedSceneryModels ?? new SceneryModels({ root, protectedAssetKeys });
+  const players = new PlayerCampaigns({ root, store, authority, resources, sceneryModels });
   const gameplay = new PlayerGameplay({ root, players });
   const backups = new CampaignBackups({
     directory: path.join(dataDirectory, 'backups'),
@@ -178,7 +200,53 @@ async function startLocalHost({
         );
     }
   };
-  const loginAttempts = new Map();
+  const broadcastCommandAccepted = (campaignId, actorId, accepted) => {
+    for (const stream of streams) {
+      const session = authority.authenticate(stream.cookie, stream.cookieName);
+      if (!session) {
+        stream.response.end();
+        continue;
+      }
+      const profile = authority.profile(session);
+      if (profile.id !== actorId || profile.campaignId !== campaignId) continue;
+      stream.response.write(
+        `event: command-accepted\ndata: ${JSON.stringify({ campaignId, ...accepted })}\n\n`
+      );
+    }
+  };
+  const broadcastLive = async (campaignId, actorId, published, { includeDM = true } = {}) => {
+    await Promise.all(
+      [...streams].map(async (stream) => {
+        const session = authority.authenticate(stream.cookie, stream.cookieName);
+        if (!session) {
+          stream.response.end();
+          return;
+        }
+        const profile = authority.profile(session);
+        if (profile.id === actorId) return;
+        if (profile.role !== 'dm' && profile.campaignId !== campaignId) return;
+        if (profile.role === 'dm' && !includeDM) return;
+        let presentations = published.presentations;
+        if (profile.role === 'player')
+          presentations = await players.visibleLivePresentations(
+            session,
+            campaignId,
+            presentations
+          );
+        if (!presentations.length) return;
+        stream.response.write(
+          `event: live-presentations\ndata: ${JSON.stringify({
+            campaignId,
+            version: published.version,
+            sequence: published.sequence,
+            actorId,
+            presentations,
+          })}\n\n`
+        );
+      })
+    );
+  };
+  const loginAttempts = new LoginThrottle();
   const server = http.createServer(async (request, response) => {
     try {
       const currentPort = server.address().port;
@@ -190,6 +258,12 @@ async function startLocalHost({
       if (!local && request.headers['x-forwarded-proto'] !== 'https')
         throw failure(426, 'Internet sessions require HTTPS through the configured trusted proxy');
       const origin = local ? `http://${host}` : publicOrigin;
+      const localKeyAccess =
+        local &&
+        ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress) &&
+        !['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(
+          (header) => request.headers[header]
+        );
       const url = new URL(request.url, origin);
       if (url.pathname.startsWith('/api/')) {
         if (
@@ -199,8 +273,12 @@ async function startLocalHost({
           throw failure(403, 'Cross-origin campaign access is not allowed');
         const cookieName = `tt-session-${currentPort}`;
         const session = authority.authenticate(request.headers.cookie, cookieName);
+        const sessionProfile = (current) => ({
+          ...authority.profile(current),
+          ...(localKeyAccess && protectedAssetKeys ? { localProtectedAssets: true } : {}),
+        });
         if (url.pathname === '/api/session' && request.method === 'GET') {
-          jsonResponse(response, 200, authority.profile(session));
+          jsonResponse(response, 200, sessionProfile(session));
           return;
         }
         if (
@@ -216,24 +294,57 @@ async function startLocalHost({
           )
             throw failure(403, 'Host sign-in is available only directly on the host computer');
           const key = `${request.socket.remoteAddress}:${url.pathname}`;
-          const previous = loginAttempts.get(key);
-          const attempts =
-            previous && Date.now() - previous.since < 60000
-              ? previous
-              : { since: Date.now(), count: 0 };
-          if (++attempts.count > 30)
+          if (!loginAttempts.allow(key))
             throw failure(429, 'Too many sign-in attempts. Wait a minute and retry.');
-          loginAttempts.set(key, attempts);
           const credentials = await requestBody(request, 4096);
           const issued = url.pathname.endsWith('/host')
             ? authority.signInHost(credentials?.key)
             : authority.join(credentials?.invite);
-          jsonResponse(response, 200, authority.profile(issued.session), {
+          jsonResponse(response, 200, sessionProfile(issued.session), {
             'Set-Cookie': authority.cookie(issued.token, remote, cookieName),
           });
           return;
         }
         const identity = authority.profile(session);
+        if (url.pathname === '/api/protected-asset-key') {
+          if (request.method !== 'POST') throw failure(405, 'Use POST for protected model access');
+          if (!localKeyAccess)
+            throw failure(403, 'Local protected models require direct loopback access');
+          if (!protectedAssetKeys) {
+            jsonResponse(response, 503, { error: 'Local protected-asset keys are not configured' });
+            return;
+          }
+          if (request.headers['x-taverntable-host'] !== identity.csrf)
+            throw failure(403, 'Invalid session request');
+          if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            throw failure(415, 'Protected model requests require application/json');
+          const input = await requestBody(request, 1024);
+          if (
+            !input ||
+            typeof input !== 'object' ||
+            Array.isArray(input) ||
+            Object.keys(input).sort().join(',') !== 'campaignId,keyId' ||
+            typeof input.campaignId !== 'string' ||
+            !input.campaignId ||
+            input.campaignId.length > 100 ||
+            !isProtectedAssetId(input.keyId)
+          )
+            throw failure(400, 'Protected model request is invalid');
+          if (identity.role === 'player' && identity.campaignId !== input.campaignId)
+            throw failure(403, 'This protected model is not available for that campaign');
+          await store.get(input.campaignId);
+          const current = authority.profile(
+            authority.authenticate(request.headers.cookie, cookieName)
+          );
+          if (current.id !== identity.id || current.csrf !== identity.csrf)
+            throw failure(401, 'This session is no longer authorized');
+          if (current.role === 'player' && current.campaignId !== input.campaignId)
+            throw failure(403, 'This protected model is not available for that campaign');
+          const key = protectedAssetKeys.get(input.keyId);
+          if (key === null) throw failure(404, 'The requested protected model key is unavailable');
+          jsonResponse(response, 200, { version: 1, keyId: input.keyId, key });
+          return;
+        }
         if (url.pathname === '/api/events' && request.method === 'GET') {
           response.writeHead(200, {
             'Content-Type': 'text/event-stream',
@@ -304,13 +415,84 @@ async function startLocalHost({
           !['playerState', 'playerCommit', 'doorState', 'playerCommand'].includes(command.operation)
         )
           throw failure(403, 'Players can access only their assigned character workspace');
+        let playerCommitBroadcast = false;
         const sessionOperations = {
           playerState: (options) => players.state(session, options),
           playerCommit: (id, change) => players.commit(session, id, change),
           doorState: (id, change) => players.doorState(session, id, change),
-          playerCommand: (id, change) => gameplay.command(session, id, change),
+          publishLivePresentations: async (id, packet) => {
+            const published = await players.publishLivePresentations(session, id, packet);
+            await broadcastLive(id, identity.id, published);
+            return published;
+          },
+          playerCommand: (id, change) =>
+            gameplay.command(session, id, change, {
+              afterCommit: async (committed) => {
+                if (committed.duplicate) return;
+                const receipt = committed.response.receipt;
+                const visual = receiptVisualPresentation(
+                  committed.response.commandId,
+                  receipt,
+                  committed.snapshot
+                );
+                const presentations = receipt.motion
+                  ? [
+                      {
+                        commandId: committed.response.commandId,
+                        tokenId: receipt.tokenId,
+                        kind: receipt.kind,
+                        costFeet: receipt.costFeet,
+                        budget: receipt.budget,
+                        motion: receipt.motion,
+                      },
+                    ]
+                  : visual
+                    ? [visual]
+                    : [];
+                const shared = players.rememberPresentations(
+                  identity.campaignId,
+                  presentations,
+                  committed.response.applied
+                );
+                playerCommitBroadcast = true;
+                if (receipt.motion)
+                  broadcastCommandAccepted(identity.campaignId, identity.id, {
+                    version: 1,
+                    actorId: identity.id,
+                    commandId: committed.response.commandId,
+                    outcome: 'applied',
+                    applied: committed.response.applied,
+                    receipt,
+                  });
+                if (receipt.motion)
+                  await broadcastLive(
+                    identity.campaignId,
+                    identity.id,
+                    {
+                      version: 1,
+                      sequence: committed.response.applied.sceneRevision,
+                      presentations: presentations.map(({ commandId, tokenId, kind, motion }) => ({
+                        commandId,
+                        tokenId,
+                        kind,
+                        motion,
+                      })),
+                    },
+                    { includeDM: false }
+                  );
+                broadcast(
+                  identity.campaignId,
+                  identity.id,
+                  'playerCommand',
+                  committed.response.applied,
+                  shared
+                );
+              },
+            }),
           grantPlacement: (id, playerId, characterId, destination) =>
             gameplay.grant(session, id, playerId, characterId, destination),
+          revokePlacement: (id, playerId, characterId) =>
+            authority.revokePlacement(session, id, playerId, characterId),
           sessionInfo: async (id) => {
             authority.requireDM(session);
             const state = await store.readCharacters(id);
@@ -350,6 +532,11 @@ async function startLocalHost({
               throw new Error('Save the board and choose an existing map before publishing it');
             return authority.publishMap(session, id, mapId, published);
           },
+          importBackup: async (text) => {
+            const data = store.parseBackup(text);
+            validateCampaignBackup(data, await resources.catalog(data.campaign));
+            return store.importBackup(text);
+          },
         };
         const backupOperations = {
           backupNow: (id) => backups.backupNow(id),
@@ -373,6 +560,7 @@ async function startLocalHost({
             !Array.isArray(visitedScene.creatures)
           )
             throw failure(400, 'Room discovery requires a connected scene checkpoint');
+          sceneChange.roomVisits = playerRoomVisitEntries(visitedScene);
         }
         if (sceneChange && Object.hasOwn(sceneChange, 'presentations'))
           await players.validatePresentations(
@@ -405,7 +593,23 @@ async function startLocalHost({
           : ['playerCommit', 'playerCommand'].includes(command.operation)
             ? identity.campaignId
             : command.args[0];
-        if (visitedScene) authority.recordRoomVisits(changedCampaign, visitedScene);
+        if (
+          [
+            'commitScene',
+            'commitCharacters',
+            'doorState',
+            'playerCommit',
+            'playerCommand',
+          ].includes(command.operation)
+        ) {
+          const visitedRoomIds = await recoverRoomVisitsAfterCommit({
+            store,
+            authority,
+            session,
+            campaignId: changedCampaign,
+          });
+          if (visitedRoomIds && result?.state) result.state.visitedRoomIds = visitedRoomIds;
+        }
         const revisions =
           command.operation === 'playerCommand'
             ? result.applied
@@ -435,9 +639,12 @@ async function startLocalHost({
                   },
                 ]
               : sceneChange?.presentations || [];
-        const shared = players.rememberPresentations(changedCampaign, presentations, revisions);
+        const shared = playerCommitBroadcast
+          ? []
+          : players.rememberPresentations(changedCampaign, presentations, revisions);
         if (
           result?.outcome !== 'duplicate' &&
+          !playerCommitBroadcast &&
           [
             'create',
             'importBackup',
@@ -452,6 +659,7 @@ async function startLocalHost({
             'assignCharacter',
             'publishMap',
             'grantPlacement',
+            'revokePlacement',
           ].includes(command.operation)
         )
           broadcast(changedCampaign, identity.id, command.operation, revisions, shared);
@@ -512,6 +720,7 @@ async function startLocalHost({
     try {
       await backups.close();
     } finally {
+      sceneryModels.dispose();
       await store.close();
       authority.close();
     }
@@ -531,6 +740,7 @@ async function startLocalHost({
       try {
         await backups.close();
       } finally {
+        sceneryModels.dispose();
         await store.close();
         authority.close();
       }

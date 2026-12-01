@@ -38,6 +38,25 @@ test('expired and explicitly signed-out cookies cannot authenticate again', () =
   expect(authority.authenticate(cookie(renewed))).toBeNull();
 });
 
+test('issuing a session purges unrelated expired sessions that were never reused', () => {
+  authority.close();
+  let time = 1000;
+  authority = new SessionAuthority({
+    filename: path.join(folder, 'access.sqlite'),
+    hostKey,
+    now: () => time,
+    sessionTtlMs: 1000,
+  });
+  authority.signInHost(hostKey);
+  authority.signInHost(hostKey);
+  expect(authority.sessions.size).toBe(2);
+
+  time += 1001;
+  authority.signInHost(hostKey);
+
+  expect(authority.sessions.size).toBe(1);
+});
+
 test('private invitations retain assigned saved characters after server restart', () => {
   const dm = authority.signInHost(hostKey).session;
   const invitation = authority.createInvite(dm, 'campaign', 'Player');
@@ -54,6 +73,41 @@ test('private invitations retain assigned saved characters after server restart'
   });
   expect(authority.publishedMapIds('campaign')).toEqual(['visible-map']);
   expect(authority.authenticate(cookie(returning))).toBe(returning.session);
+});
+
+test('DM-designated placement areas persist, remain assignment-scoped, and can be revoked independently', () => {
+  const dm = authority.signInHost(hostKey).session;
+  const first = authority.createInvite(dm, 'campaign', 'First');
+  const second = authority.createInvite(dm, 'campaign', 'Second');
+  for (const player of [first, second])
+    authority.assignCharacter(dm, 'campaign', player.id, 'character', true);
+  const grant = authority.grantPlacement(dm, 'campaign', first.id, 'character', {
+    mapId: 'map-main',
+    area: true,
+  });
+  authority.grantPlacement(dm, 'campaign', second.id, 'character', {
+    mapId: 'map-main',
+    area: true,
+  });
+  authority.close();
+  authority = new SessionAuthority({ filename: path.join(folder, 'access.sqlite'), hostKey });
+  const returning = authority.join(first.invite).session;
+  expect(authority.placementGrant(returning, grant.id)).toMatchObject({
+    characterId: 'character',
+    mapId: 'map-main',
+    area: true,
+  });
+  expect(() => authority.revokePlacement(returning, 'campaign', first.id, 'character')).toThrow(
+    'DM'
+  );
+  authority.revokePlacement(
+    authority.signInHost(hostKey).session,
+    'campaign',
+    first.id,
+    'character'
+  );
+  expect(authority.placementGrants(returning)).toEqual([]);
+  expect(authority.placementGrants(authority.join(second.invite).session)).toHaveLength(1);
 });
 
 test('players cannot grant ownership, publish maps or mint invitations, and revocation ends existing access', () => {
@@ -122,4 +176,27 @@ test('unassigning a character revokes its explicit placement grant and reassignm
   authority.assignCharacter(dm, 'campaign', invite.id, 'character', true);
   expect(authority.placementGrants(player)).toEqual([]);
   expect(() => authority.placementGrant(player, grant.id)).toThrow('not authorized');
+});
+
+test('room discovery checkpoints are idempotent across access database restarts', () => {
+  const dm = authority.signInHost(hostKey).session;
+  const invitation = authority.createInvite(dm, 'campaign', 'Player');
+  authority.assignCharacter(dm, 'campaign', invitation.id, 'hero', true);
+  const player = authority.join(invitation.invite).session;
+  const visits = [
+    { characterId: 'hero', mapId: 'room-b' },
+    { characterId: 'hero', mapId: 'room-a' },
+    { characterId: 'hero', mapId: 'room-a' },
+    { characterId: 'unassigned', mapId: 'room-c' },
+  ];
+
+  authority.recordRoomVisitEntries('campaign', visits);
+  authority.recordRoomVisitEntries('campaign', visits);
+  expect(authority.visitedRoomIds(player)).toEqual(['room-a', 'room-b']);
+
+  authority.close();
+  authority = new SessionAuthority({ filename: path.join(folder, 'access.sqlite'), hostKey });
+  const returning = authority.join(invitation.invite).session;
+  authority.recordRoomVisitEntries('campaign', visits);
+  expect(authority.visitedRoomIds(returning)).toEqual(['room-a', 'room-b']);
 });

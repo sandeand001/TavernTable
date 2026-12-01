@@ -120,7 +120,7 @@ export default class CompendiumSidebar {
       {
         id: 'selected',
         name: selected
-          ? `Selected creature: ${getTokenDisplayName(selected)}${linked ? ` / ${linked.name}` : ''}`
+          ? `Selected creature: ${linked?.name || getTokenDisplayName(selected)}`
           : 'Selected creature: none',
       },
       ...characters.map((character) => ({
@@ -145,7 +145,18 @@ export default class CompendiumSidebar {
       this.targetChoice === 'selected'
         ? !!selected
         : characters.some((character) => character.id === this.targetChoice);
-    this.panel.setAddEnabled(available);
+    const destination =
+      this.targetChoice === 'selected'
+        ? linked
+        : available
+          ? this.services.library.get(this.targetChoice)
+          : null;
+    this.panel.setAddEnabled(available, {
+      npc:
+        destination?.characterKind === 'npc' &&
+        this.services.sessionRole !== 'player' &&
+        this.services.library.store?.identity?.role !== 'player',
+    });
     if (!available) {
       this.status.textContent =
         'Select a creature on the map or choose a saved character to add content.';
@@ -169,15 +180,27 @@ export default class CompendiumSidebar {
       } else {
         character = library.get(this.targetChoice);
       }
-      const added = afterCharacterCommit(character, (target) =>
-        afterCharacterCommit(library.add(target.id, entryId, { equip }), () => {
-          this._refreshTargets();
-          this.status.textContent = `Added ${entry.name} to ${target.name}${equip ? ' and equipped it' : ''}.`;
-          this.status.classList.remove('sheet-error');
-          notifyCharacterChanged(this.gameManager, target.id, entry.kind);
-          return true;
-        })
-      );
+      const added = afterCharacterCommit(character, (target) => {
+        if (entry.kind === 'monster') {
+          if (this.services.sessionRole === 'player' || library.store?.identity?.role === 'player')
+            throw new Error('Only the DM can apply NPC statblocks');
+          if (target.characterKind !== 'npc') throw new Error('Choose an NPC destination');
+          if (!window.confirm(`Replace ${target.name}'s stats and HP with ${entry.name}?`)) {
+            this.status.textContent = 'Statblock unchanged.';
+            return false;
+          }
+        }
+        return afterCharacterCommit(
+          library.add(target.id, entryId, { equip, replaceNpc: entry.kind === 'monster' }),
+          () => {
+            this._refreshTargets();
+            this.status.textContent = `Added ${entry.name} to ${target.name}${equip ? ' and equipped it' : ''}.`;
+            this.status.classList.remove('sheet-error');
+            notifyCharacterChanged(this.gameManager, target.id, entry.kind);
+            return true;
+          }
+        );
+      });
       if (typeof added?.then === 'function') {
         this.status.textContent = 'Saving content to the selected campaign character...';
         this.panel.setAddEnabled(false);

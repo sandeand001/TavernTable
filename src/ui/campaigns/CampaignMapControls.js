@@ -1,9 +1,14 @@
-import { changeCampaignView } from '../../campaigns/SceneWorld.js';
+import {
+  centerSelectedCampaignCreature,
+  changeCampaignView,
+  clearCampaignFocus,
+} from '../../campaigns/SceneWorld.js';
 import { getTokenDisplayName } from '../../entities/creatures/creatureHelpers.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { createCampaignLocation } from '../../campaigns/CampaignLocationEditing.js';
-import { createCampaignCavernArea } from '../../campaigns/CampaignCavernEditing.js';
-import { oppositeCavernSide } from '../../terrain/generation/CavernInteriors.js';
+import { campaignSiteGroups } from '../../campaigns/CampaignLocations.js';
+import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
+import { INTERIOR_ACCESS_SYMBOLS } from '../../scene/terrain/LogicalPassageMarkers.js';
+import LocationOverviewView from './LocationOverviewView.js';
 
 function options(select, rows) {
   const signature = JSON.stringify(rows);
@@ -19,6 +24,48 @@ function options(select, rows) {
   select.dataset.options = signature;
 }
 
+function createAccessLegend() {
+  const legend = document.createElement('details');
+  legend.className = 'interior-access-legend';
+  legend.setAttribute('aria-label', 'Access point legend');
+  legend.open = true;
+  legend.innerHTML = '<summary>Access points</summary><ul></ul>';
+  const list = legend.querySelector('ul');
+  for (const [kind, label, symbolKind = kind] of [
+    ['passage', 'Open passage'],
+    ['door', 'Closed door'],
+    ['stairs', 'Stairs'],
+    ['spiral-stairs', 'Spiral stairs'],
+    ['ladder', 'Ladder'],
+    ['rope', 'Rope'],
+    ['ramp', 'Ramp'],
+    ['portal', 'Portal'],
+    ['trap-door', 'Open hatch'],
+    ['closed-hatch', 'Closed hatch', 'trap-door'],
+  ]) {
+    const item = document.createElement('li');
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('viewBox', '-0.3 -0.3 0.6 0.6');
+    icon.setAttribute('aria-hidden', 'true');
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('r', '0.27');
+    circle.setAttribute('class', `interior-access-swatch interior-access-${kind}`);
+    icon.append(circle);
+    const points = INTERIOR_ACCESS_SYMBOLS[symbolKind];
+    if (points) {
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      let data = '';
+      for (let index = 0; index < points.length; index += 4)
+        data += `M${points[index]} ${points[index + 1]}L${points[index + 2]} ${points[index + 3]}`;
+      path.setAttribute('d', data);
+      icon.append(path);
+    }
+    item.append(icon, document.createTextNode(label));
+    list.append(item);
+  }
+  return legend;
+}
+
 export default class CampaignMapControls {
   constructor({ gameManager }) {
     this.gameManager = gameManager;
@@ -27,6 +74,7 @@ export default class CampaignMapControls {
     this.error = null;
     this.root = document.createElement('details');
     this.root.className = 'campaign-map-controls';
+    this.legend = createAccessLegend();
     this.loading = document.createElement('div');
     this.loading.className = 'campaign-map-loading';
     this.loading.textContent = 'Changing map view...';
@@ -34,42 +82,36 @@ export default class CampaignMapControls {
     this.root.innerHTML = `<summary>Maps &amp; focus</summary>
       <div class="campaign-map-panel">
         <label>Location<select aria-label="Viewed location"></select></label>
-        <label>Map<select aria-label="Viewed map"></select></label>
+        <label>Room / floor<select aria-label="Viewed area"></select></label>
+        <button type="button" aria-label="Open location overview">Location overview</button>
         <label>Focus creature<select aria-label="Focused creature"></select></label>
-        <button type="button" aria-label="Center focused creature">Center focused creature</button>
+        <button type="button" aria-label="Switch to DM view" title="Clear creature focus and browse freely">DM view</button>
+        <button type="button" aria-label="Center selected creature">Center selected creature</button>
         <output role="status" aria-live="polite" aria-label="Map view status"></output>
-        <form aria-label="Create independent location">
-          <label>New location<input aria-label="New location name" maxlength="100" required></label>
-          <button type="submit">Create empty location</button>
-        </form>
-        <form aria-label="Add connected cavern area" hidden>
-          <label>New cavern area<input aria-label="Cavern area name" maxlength="100" placeholder="Optional name"></label>
-          <label>Area type<select aria-label="Cavern area type"><option value="chamber">Cavern chamber</option><option value="tunnel">Winding tunnel</option></select></label>
-          <label>Side<select aria-label="Cavern passage side"><option value="south">South</option><option value="west">West</option><option value="north">North</option><option value="east">East</option></select></label>
-          <button type="submit">Add tunnel / chamber</button>
-        </form>
       </div>`;
     this.location = this.root.querySelector('[aria-label="Viewed location"]');
-    this.map = this.root.querySelector('[aria-label="Viewed map"]');
+    this.map = this.root.querySelector('[aria-label="Viewed area"]');
+    this.overviewButton = this.root.querySelector('[aria-label="Open location overview"]');
+    this.overview = new LocationOverviewView({
+      gameManager,
+      onViewMap: async (id) => {
+        await this.change({ mapId: id });
+        return !this.error;
+      },
+    });
+    this.overviewButton.addEventListener('click', () => void this.openOverview());
     this.focus = this.root.querySelector('[aria-label="Focused creature"]');
-    this.center = this.root.querySelector('[aria-label="Center focused creature"]');
-    this.newLocation = this.root.querySelector('[aria-label="Create independent location"]');
-    this.newCavern = this.root.querySelector('[aria-label="Add connected cavern area"]');
+    this.dmView = this.root.querySelector('[aria-label="Switch to DM view"]');
+    this.center = this.root.querySelector('[aria-label="Center selected creature"]');
     this.status = this.root.querySelector('output');
     this.location.addEventListener('change', () => {
-      const world = gameManager.campaignWorld;
-      const map = world
-        .listMaps()
-        .find((entry) => world.getLocationId(entry.id) === this.location.value);
-      if (map) void this.change({ mapId: map.id });
-    });
-    this.newLocation.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void this.createLocation();
-    });
-    this.newCavern.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void this.createCavernArea();
+      const site = this.sites.find((entry) => entry.id === this.location.value);
+      if (!site?.maps.length) {
+        this.error = new Error('The selected location is no longer available');
+        this.render();
+        return;
+      }
+      void this.change({ mapId: site.maps[0].id });
     });
     this.map.addEventListener('change', () => {
       void this.change({ mapId: this.map.value });
@@ -77,21 +119,31 @@ export default class CampaignMapControls {
     this.focus.addEventListener('change', () => {
       void this.change({ focusTokenId: this.focus.value || null });
     });
+    this.dmView.addEventListener('click', () => {
+      void this.change({ focusTokenId: null });
+    });
     this.center.addEventListener('click', () => {
-      void this.change({ focusTokenId: gameManager.campaignView.focusTokenId });
+      void this.performViewChange(() => centerSelectedCampaignCreature(gameManager));
     });
     this.update = (event) => {
-      if (event?.type === 'taverntable:campaignViewStateChanged') {
+      if (
+        event?.type === 'taverntable:campaignViewStateChanged' ||
+        event?.type === 'taverntable:tokenSelected'
+      ) {
         if (event.detail?.gameManager !== gameManager) return;
         if (gameManager.campaignViewBusy) this.error = null;
       }
+      if (event?.type === 'viewmode:changed')
+        gameManager.terrainRebuilder?.refreshLogicalPassageMarkers?.();
       this.render();
     };
     this.unsubscribe = gameManager.sceneAutosave?.subscribe(this.update);
     for (const event of [
       'taverntable:tokenNamesChanged',
       'taverntable:characterChanged',
+      'taverntable:tokenSelected',
       'taverntable:campaignViewStateChanged',
+      'viewmode:changed',
     ])
       window.addEventListener(event, this.update);
     this.render();
@@ -101,20 +153,25 @@ export default class CampaignMapControls {
     const gm = this.gameManager;
     this.root.hidden = !gm.campaignWorld && !gm.characterServices?.library?.saveScene;
     if (this.root.hidden) {
+      this.legend.hidden = true;
       this.loading.remove();
       return;
     }
-    const maps = gm.campaignWorld?.listLocationMaps(gm.campaignMapId) || [];
+    const scene = gm.campaignWorld?.save();
+    this.sites = scene ? campaignSiteGroups(scene) : [];
+    const activeLocation = gm.campaignWorld?.getLocationId(gm.campaignMapId);
+    const site = this.sites.find((entry) => entry.locations.includes(activeLocation));
+    const maps = site?.maps || [];
     const allMaps = gm.campaignWorld?.listMaps() || [];
     const names = new Map(allMaps.map((map) => [map.id, map.name]));
     options(
       this.location,
-      gm.campaignWorld?.listLocations().map((location) => [location.id, location.name]) || []
+      this.sites.map((location) => [location.id, location.name])
     );
-    this.location.value = gm.campaignWorld?.getLocationId(gm.campaignMapId) || '';
+    this.location.value = site?.id || '';
     options(
       this.map,
-      maps.map((map) => [map.id, map.name])
+      maps.map((map) => [map.id, map.label])
     );
     options(this.focus, [
       ['', 'No focus - browse map'],
@@ -134,29 +191,19 @@ export default class CampaignMapControls {
     } else this.loading.remove();
     const unavailable = !!gm.campaignMapFailure || gm.sceneAutosave?.ready === false;
     const disabled = !!busy || unavailable;
+    const playerView = isPlayerCampaignView(gm);
+    this.dmView.hidden = playerView;
+    this.dmView.disabled = disabled || playerView;
     this.location.disabled =
       this.map.disabled =
       this.focus.disabled =
         unavailable || !gm.campaignWorld;
-    this.center.disabled = unavailable || !focusId;
-    for (const control of this.newLocation.querySelectorAll('input,button'))
-      control.disabled = disabled || !gm.characterServices?.library?.saveScene;
-    this.newCavern.hidden = !gm.campaignWorld || !gm.terrainEngine?.cavern;
-    const used = new Set(
-      (gm.campaignWorld?.getConnections(gm.campaignMapId) || [])
-        .filter((connection) => connection.cavern)
-        .map((connection) =>
-          connection.cavern.parentMapId === gm.campaignMapId
-            ? connection.cavern.side
-            : oppositeCavernSide(connection.cavern.side)
-        )
-    );
-    const side = this.newCavern.querySelector('[aria-label="Cavern passage side"]');
-    for (const option of side.options) option.disabled = used.has(option.value);
-    if (used.has(side.value))
-      side.value = [...side.options].find((option) => !option.disabled)?.value || '';
-    for (const control of this.newCavern.querySelectorAll('input,select,button'))
-      control.disabled = disabled || !side.value || !gm.characterServices?.library?.saveScene;
+    this.center.hidden = playerView;
+    this.center.disabled = disabled || playerView || !gm.token3DAdapter.getSelectedToken();
+    this.overviewButton.disabled = disabled || !gm.campaignWorld;
+    const logicalPassages = gm.campaignWorld?.getLogicalPassages?.(gm.campaignMapId) || [];
+    this.legend.hidden =
+      playerView || gm.threeSceneManager?._topDownView !== true || logicalPassages.length === 0;
     this.root.setAttribute('aria-busy', String(!!busy));
     const error = this.error || gm.campaignMapFailure;
     this.status.textContent = busy
@@ -166,60 +213,37 @@ export default class CampaignMapControls {
       : error
         ? error.message
         : gm.campaignWorld
-          ? `Viewing ${names.get(gm.campaignMapId)}.${focusId ? ` Focused on ${getTokenDisplayName(gm.placedTokens.find((token) => token.id === focusId))}.` : ' Browsing without creature focus.'}`
-          : 'Current board is one location. Create a separate location to enable location browsing.';
+          ? `${names.get(gm.campaignMapId)}${focusId ? `: ${getTokenDisplayName(gm.placedTokens.find((token) => token.id === focusId))}` : ''}`
+          : 'Current map';
     this.status.dataset.state = error ? 'error' : 'ready';
   }
 
-  async createLocation() {
-    if (this.pending) return;
-    this.pending = true;
+  async openOverview() {
     this.error = null;
-    const field = this.newLocation.querySelector('input');
-    const name = field.value;
-    this.render();
     try {
-      await createCampaignLocation(this.gameManager, name);
-      field.value = '';
+      await this.overview.open();
     } catch (error) {
       this.error = error;
-      GameErrors.input(error, { component: 'CampaignMapControls', operation: 'createLocation' });
-    } finally {
-      this.pending = false;
-      this.render();
-    }
-  }
-
-  async createCavernArea() {
-    if (this.pending) return;
-    this.pending = true;
-    this.error = null;
-    const field = this.newCavern.querySelector('[aria-label="Cavern area name"]');
-    const options = {
-      name: field.value,
-      side: this.newCavern.querySelector('[aria-label="Cavern passage side"]').value,
-      kind: this.newCavern.querySelector('[aria-label="Cavern area type"]').value,
-    };
-    this.render();
-    try {
-      await createCampaignCavernArea(this.gameManager, options);
-      field.value = '';
-    } catch (error) {
-      this.error = error;
-      GameErrors.input(error, { component: 'CampaignMapControls', operation: 'createCavernArea' });
-    } finally {
-      this.pending = false;
+      GameErrors.input(error, { component: 'CampaignMapControls', operation: 'locationOverview' });
       this.render();
     }
   }
 
   async change(selection) {
+    return this.performViewChange(() =>
+      selection.focusTokenId === null && Object.keys(selection).length === 1
+        ? clearCampaignFocus(this.gameManager)
+        : changeCampaignView(this.gameManager, selection)
+    );
+  }
+
+  async performViewChange(operation) {
     this.pendingViews++;
     this.pending = true;
     this.error = null;
     this.render();
     try {
-      await changeCampaignView(this.gameManager, selection);
+      await operation();
     } catch (error) {
       this.error = error;
       GameErrors.input(error, { component: 'CampaignMapControls', operation: 'changeView' });
@@ -231,14 +255,18 @@ export default class CampaignMapControls {
   }
 
   dispose() {
+    this.overview.dispose();
     this.unsubscribe?.();
     for (const event of [
       'taverntable:tokenNamesChanged',
       'taverntable:characterChanged',
+      'taverntable:tokenSelected',
       'taverntable:campaignViewStateChanged',
+      'viewmode:changed',
     ])
       window.removeEventListener(event, this.update);
     this.root.remove();
+    this.legend.remove();
     this.loading.remove();
   }
 }

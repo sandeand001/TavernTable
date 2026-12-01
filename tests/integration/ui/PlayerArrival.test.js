@@ -49,11 +49,15 @@ test('a real DM arrival grant previews native authorized terrain without creatin
   }
 }, 30000);
 
-test('the assigned roster reaches grant preview, explicit Next sprite placement and safe retrieval without writing appearance preferences', async () => {
+test('the assigned roster uses the saved appearance for grant placement and safe retrieval without rewriting it', async () => {
   const table = await createPlayerAuthorityTable({
     placed: false,
     activeTurn: false,
-    characterUpdates: { hp: { current: 12, max: 20, temp: 4 }, speed: 45 },
+    characterUpdates: {
+      hp: { current: 12, max: 20, temp: 4 },
+      speed: 45,
+      tokenAppearance: 'female-archer',
+    },
   });
   let app;
   try {
@@ -77,14 +81,10 @@ test('the assigned roster reaches grant preview, explicit Next sprite placement 
       { mapId: 'map-main', gridX: 2, gridY: 2 },
     ]);
     await app.refresh();
-    const selector = document.querySelector(`[data-player-appearance="${table.characterId}"]`);
-    expect(selector).not.toBeNull();
-    expect(selector.value).toBe('');
+    expect(app.sheets.library.get(table.characterId).tokenAppearance).toBe('female-archer');
     expect(document.querySelector(`[data-player-place="${table.characterId}"]`).disabled).toBe(
       true
     );
-    selector.value = 'female-archer';
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector(`[data-player-arrival="${table.characterId}"]`).click();
     for (let wait = 0; app.state.view?.mode !== 'placement-preview' && wait < 100; wait++)
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -94,18 +94,162 @@ test('the assigned roster reaches grant preview, explicit Next sprite placement 
     await app.commands.idle;
     expect(gameManager.placedTokens).toHaveLength(1);
     expect(gameManager.placedTokens[0].type).toBe('female-archer');
+    expect(gameManager.threeSceneManager.scene.visible).toBe(true);
+    expect(app.commands.canRetry).toBe(false);
     document.querySelector(`[data-player-retrieve="${table.characterId}"]`).click();
     await app.commands.idle;
     expect(gameManager.placedTokens).toEqual([]);
     expect(app.sheets.library.get(table.characterId)).toMatchObject({
       hp: { current: 12, max: 20, temp: 4 },
       speed: 45,
+      tokenAppearance: 'female-archer',
     });
-    expect(document.querySelector(`[data-player-appearance="${table.characterId}"]`).value).toBe(
-      'female-archer'
-    );
     expect(table.calls.filter(({ operation }) => operation === 'playerCommit')).toEqual([]);
   } finally {
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('a live update during committed arrival waits for its receipt before refreshing the preview', async () => {
+  const table = await createPlayerAuthorityTable({
+    placed: false,
+    activeTurn: false,
+    characterUpdates: { tokenAppearance: 'female-archer' },
+  });
+  let app;
+  let releaseReceipt;
+  try {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    document.body.innerHTML = new DOMParser().parseFromString(
+      readFileSync(path.join(root, 'index.html'), 'utf8'),
+      'text/html'
+    ).body.innerHTML;
+    const gameManager = createCampaignBoard(null);
+    app = await preparePlayerApplication({
+      gameManager,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const grant = await table.dm.connection.call('grantPlacement', [
+      table.campaign.id,
+      table.playerId,
+      table.characterId,
+      { mapId: 'map-main', gridX: 2, gridY: 2 },
+    ]);
+    await app.refresh();
+    await app.chooseArrivalGrant(grant.id);
+    const originalCall = table.connection.call.bind(table.connection);
+    let committed;
+    const committedReceipt = new Promise((resolve) => {
+      committed = resolve;
+    });
+    const receiptGate = new Promise((resolve) => {
+      releaseReceipt = resolve;
+    });
+    jest.spyOn(table.connection, 'call').mockImplementation(async (operation, args) => {
+      const result = await originalCall(operation, args);
+      if (operation === 'playerCommand' && args[1].kind === 'place') {
+        committed();
+        await receiptGate;
+      }
+      return result;
+    });
+    document.querySelector(`[data-player-place="${table.characterId}"]`).click();
+    await committedReceipt;
+    const before = table.calls.length;
+    const refreshing = app.refresh().then(
+      (value) => ({ value }),
+      (error) => ({ error })
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(
+      table.calls
+        .slice(before)
+        .some(
+          ({ operation, args }) =>
+            operation === 'playerState' && args[0]?.placementGrantId === grant.id
+        )
+    ).toBe(false);
+    releaseReceipt();
+    await app.commands.idle;
+    expect((await refreshing).error).toBeUndefined();
+    expect(app.state.observerTokenId).toBe(gameManager.placedTokens[0].id);
+    expect(gameManager.placedTokens[0].type).toBe('female-archer');
+    expect(gameManager.threeSceneManager.scene.visible).toBe(true);
+  } finally {
+    releaseReceipt?.();
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test('a stale preview refresh started before arrival cannot clear the newly placed observer', async () => {
+  const table = await createPlayerAuthorityTable({
+    placed: false,
+    activeTurn: false,
+    characterUpdates: { tokenAppearance: 'female-archer' },
+  });
+  let app;
+  let releaseRefresh;
+  try {
+    const root = path.resolve(__dirname, '..', '..', '..');
+    document.body.innerHTML = new DOMParser().parseFromString(
+      readFileSync(path.join(root, 'index.html'), 'utf8'),
+      'text/html'
+    ).body.innerHTML;
+    const gameManager = createCampaignBoard(null);
+    app = await preparePlayerApplication({
+      gameManager,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const grant = await table.dm.connection.call('grantPlacement', [
+      table.campaign.id,
+      table.playerId,
+      table.characterId,
+      { mapId: 'map-main', gridX: 2, gridY: 2 },
+    ]);
+    await app.refresh();
+    await app.chooseArrivalGrant(grant.id);
+    const originalCall = table.connection.call.bind(table.connection);
+    let started;
+    const pending = new Promise((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise((resolve) => {
+      releaseRefresh = resolve;
+    });
+    let delay = true;
+    jest.spyOn(table.connection, 'call').mockImplementation(async (operation, args) => {
+      if (delay && operation === 'playerState' && args[0]?.placementGrantId === grant.id) {
+        delay = false;
+        started();
+        await gate;
+      }
+      return originalCall(operation, args);
+    });
+    const refreshing = app.refresh();
+    await pending;
+    document.querySelector(`[data-player-place="${table.characterId}"]`).click();
+    await app.commands.idle;
+    const token = gameManager.placedTokens[0];
+    expect(token?.type).toBe('female-archer');
+    releaseRefresh();
+    await refreshing;
+    expect(app.state.observerTokenId).toBe(token.id);
+    expect(gameManager.placedTokens).toContain(token);
+    expect(gameManager.threeSceneManager.scene.visible).toBe(true);
+  } finally {
+    releaseRefresh?.();
     if (app) await app.destroy();
     await table.close();
     document.body.replaceChildren();

@@ -1,5 +1,6 @@
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 
 test('a bridge preserves ground support below its independent upper walkable surface', () => {
   const geometry = new TerrainGeometry({
@@ -47,6 +48,110 @@ test('a bounded cave cut creates a floor and ceiling without removing the hill a
     { id: 'terrain', heightFeet: 30, ceilingFeet: null, layerId: 'ground' },
   ]);
 });
+
+test('a through-terrain shaft has no artificial bottom and survives save and reopen', () => {
+  const options = { widthFeet: 10, depthFeet: 10, getTerrainHeightFeet: () => 0 };
+  const geometry = new TerrainGeometry(options);
+  geometry.carve({
+    id: 'shaft',
+    layerId: 'ground',
+    throughTerrain: true,
+    bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+  });
+  expect(geometry.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+  expect(geometry.findSupport(4, 4, { belowFeet: 0 }).heightFeet).toBe(0);
+  const cells = geometry.getSolidCells({ floorFeet: -2000000 });
+  expect(
+    cells.some((cell) =>
+      pointInsideSolid({ x: 2, y: -1500000, z: 2 }, { ...cell.bounds, planes: cell.planes })
+    )
+  ).toBe(false);
+  const saved = geometry.save();
+  expect(saved.version).toBe(4);
+  const reopened = new TerrainGeometry(options);
+  reopened.load(saved);
+  expect(reopened.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+  expect(() => reopened.load({ ...saved, version: 1 })).toThrow(/version/i);
+  expect(() =>
+    reopened.addSolid({
+      id: 'invalid-shaft',
+      throughTerrain: true,
+      bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+    })
+  ).toThrow(/rectangular cut/i);
+});
+
+test('a shaft stays open below the finite mesh range when curved terrain is present', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 10,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'rock',
+    bounds: { min: { x: 6, y: 0, z: 6 }, max: { x: 9, y: 6, z: 9 } },
+    shape: { kind: 'ellipsoid' },
+  });
+  geometry.carve({
+    id: 'shaft',
+    throughTerrain: true,
+    bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+  });
+  expect(
+    geometry.isSpaceClear({
+      min: { x: 1.5, y: -1500000, z: 1.5 },
+      max: { x: 2.5, y: -1499999, z: 2.5 },
+    })
+  ).toBe(true);
+});
+
+test('ordinary terrain edits, structure edits and resizing preserve a through-terrain shaft', () => {
+  const engine = new TerrainEngine(10, 10);
+  engine.addVolume(
+    {
+      id: 'shaft',
+      throughTerrain: true,
+      bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+    },
+    'subtract'
+  );
+  engine.addVolume({
+    id: 'wall',
+    bounds: { min: { x: 15, y: 0, z: 15 }, max: { x: 20, y: 5, z: 16 } },
+  });
+  engine.placeStructure({ id: 'dome', kind: 'dome', xFeet: 35, zFeet: 35, diameterFeet: 20 });
+  engine.resizeStructure('dome', { heightFeet: 15 });
+  engine.removeStructure('dome');
+  engine.undo();
+  expect(engine.geometry.getStructures().some(({ id }) => id === 'dome')).toBe(true);
+  expect(engine.geometry.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+  engine.redo();
+  engine.resize(11, 10);
+  expect(engine.geometry.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+  const saved = engine.save();
+  const reopened = new TerrainEngine(1, 1);
+  reopened.load(saved);
+  expect(reopened.geometry.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+});
+
+test.each(['dungeon', 'cavern', 'grassland'])(
+  '%s generation retains an explicitly authored through-terrain cut',
+  (biomeKey) => {
+    const engine = new TerrainEngine(25, 25);
+    engine.addVolume(
+      {
+        id: 'authored-shaft',
+        source: 'manual',
+        throughTerrain: true,
+        bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+      },
+      'subtract'
+    );
+    engine.generateBiomeElevation(biomeKey, { seed: 42, structures: false });
+    expect(engine.geometry.getVolume('authored-shaft')).toMatchObject({ throughTerrain: true });
+    expect(engine.geometry.save().version).toBe(4);
+  }
+);
 
 test('landing finds the next floor below, while clearance rejects a hidden overhead slab', () => {
   const geometry = new TerrainGeometry({

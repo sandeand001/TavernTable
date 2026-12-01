@@ -1,3 +1,4 @@
+// @ts-check
 import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
 
 export const PLAYER_COMMAND_VERSION = 1;
@@ -25,6 +26,25 @@ const only = (value, names) =>
   record(value) && Object.keys(value).every((key) => names.includes(key));
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
+
+export function pickedGroundSurface(surface, tileWorldSize) {
+  if (surface?.kind !== 'floor' || surface.surfaceId == null) return {};
+  if (
+    !identifier(surface.surfaceId) ||
+    !['x', 'y', 'z'].every((axis) => Number.isFinite(surface.point?.[axis])) ||
+    !Number.isFinite(tileWorldSize) ||
+    tileWorldSize <= 0
+  )
+    throw new Error('Choose a valid supported floor surface');
+  return {
+    surface: {
+      id: surface.surfaceId,
+      x: (surface.point.x * 5) / tileWorldSize,
+      y: (surface.point.y * 5) / tileWorldSize,
+      z: (surface.point.z * 5) / tileWorldSize,
+    },
+  };
+}
 
 export function validatePlayerCommand(command) {
   const invalid = () => {
@@ -71,13 +91,20 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'move' &&
-    (!only(command.payload, ['target', 'useSlowFall', 'closest']) ||
+    (!only(command.payload, ['target', 'useSlowFall', 'closest', 'diceColor']) ||
       (command.payload.closest !== undefined && typeof command.payload.closest !== 'boolean') ||
       (command.payload.useSlowFall !== undefined &&
         typeof command.payload.useSlowFall !== 'boolean') ||
-      !only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet']) ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
+      !only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet', 'surface']) ||
       (command.payload.target.elevationFeet !== undefined &&
         !Number.isFinite(command.payload.target.elevationFeet)) ||
+      (command.payload.target.surface !== undefined &&
+        (!only(command.payload.target.surface, ['id', 'x', 'y', 'z']) ||
+          !identifier(command.payload.target.surface.id) ||
+          !['x', 'y', 'z'].every((axis) => Number.isFinite(command.payload.target.surface[axis])) ||
+          command.payload.target.elevationFeet !== undefined ||
+          command.payload.closest === true)) ||
       !identifier(command.payload.target.mapId) ||
       !Number.isSafeInteger(command.payload.target.gridX) ||
       !Number.isSafeInteger(command.payload.target.gridY))
@@ -90,7 +117,9 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'flight.drop' &&
-    (!only(command.payload, ['useSlowFall']) || typeof command.payload.useSlowFall !== 'boolean')
+    (!only(command.payload, ['useSlowFall', 'diceColor']) ||
+      typeof command.payload.useSlowFall !== 'boolean' ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();
   if (
@@ -128,29 +157,38 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'roll' &&
-    (!only(command.payload, ['expression', 'label', 'mode']) ||
+    (!only(command.payload, ['expression', 'label', 'mode', 'diceColor']) ||
       typeof command.payload.expression !== 'string' ||
       command.payload.expression.length > 160 ||
       typeof command.payload.label !== 'string' ||
       command.payload.label.length > 240 ||
-      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode))
+      !['normal', 'advantage', 'disadvantage'].includes(command.payload.mode) ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
     invalid();
   if (
     command.kind === 'action.use' &&
-    (!only(command.payload, ['actionId', 'choice', 'targeting']) ||
+    (!only(command.payload, ['actionId', 'choice', 'targeting', 'diceColor']) ||
       !identifier(command.payload.actionId) ||
+      (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
       (command.payload.choice !== undefined &&
         !only(command.payload.choice, ['slotLevel', 'amount', 'variant'])))
   )
     invalid();
   if (
     command.kind === 'place' &&
-    (!only(command.payload, ['characterId', 'appearance', 'grantId']) ||
+    (!only(command.payload, ['characterId', 'appearance', 'grantId', 'target']) ||
       !identifier(command.payload.characterId) ||
       !identifier(command.payload.grantId) ||
       typeof command.payload.appearance !== 'string' ||
-      !command.payload.appearance)
+      !command.payload.appearance ||
+      (command.payload.target !== undefined &&
+        (!only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet']) ||
+          !identifier(command.payload.target.mapId) ||
+          !Number.isInteger(command.payload.target.gridX) ||
+          !Number.isInteger(command.payload.target.gridY) ||
+          (command.payload.target.elevationFeet !== undefined &&
+            !Number.isFinite(command.payload.target.elevationFeet)))))
   )
     invalid();
   return command;

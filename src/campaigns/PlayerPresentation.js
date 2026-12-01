@@ -1,11 +1,120 @@
+import * as three from 'three';
 import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.js';
+import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
+import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
 import { doorLeafCells } from './CampaignDoors.js';
+import { campaignFeetBounds, campaignToMapFeet } from './CampaignCoordinates.js';
+import { connectionFeatureBounds, connectionOpeningAxis } from './CampaignConnectionGeometry.js';
+import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
+import { mappedWindowView, portalPassageEntries } from './CampaignLogicalPassages.js';
+import { createShapedInteriorAreaWalls, publicCavernLayout } from './InteriorDungeonWalls.js';
+import { hearthfoldBuildingInteriorSpec } from './HearthfoldBuildingView.js';
+import {
+  hearthfoldBuildingPlacements,
+  isHearthfoldBuilding,
+} from '../terrain/generation/HearthfoldCottage.js';
+import {
+  CAVERN_FLOOR_LEVEL,
+  SHAPED_CAVERN_NATURAL_WALL_VERSION,
+} from '../terrain/generation/CavernInteriors.js';
+import {
+  logicalPassageElevationFeet,
+  logicalStairLowerEntry,
+  logicalVerticalDirection,
+  logicalVerticalDistanceFeet,
+} from './CampaignLogicalPassageTravel.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const fields = (value, names) =>
   Object.fromEntries(
     names.filter((name) => value[name] !== undefined).map((name) => [name, copy(value[name])])
   );
+
+function publicNativeWindow(world, connection, end) {
+  const map = world.getMapSnapshot(end.mapId);
+  const owner = world.getMapSnapshot(connection.feature.mapId);
+  const bounds = connectionFeatureBounds(world, connection)[0];
+  const first = campaignToMapFeet(map, bounds.min);
+  const second = campaignToMapFeet(map, bounds.max);
+  const low = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [axis, Math.min(first[axis], second[axis])])
+  );
+  const high = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [axis, Math.max(first[axis], second[axis])])
+  );
+  const physicalAxis = connectionOpeningAxis(owner, connection, bounds);
+  const origin = campaignToMapFeet(map, { x: 0, y: 0, z: 0 });
+  const forward = campaignToMapFeet(map, {
+    x: physicalAxis === 'x' ? 1 : 0,
+    y: 0,
+    z: physicalAxis === 'z' ? 1 : 0,
+  });
+  const normal = Math.abs(forward.x - origin.x) > Math.abs(forward.z - origin.z) ? 'x' : 'z';
+  const along = normal === 'x' ? 'z' : 'x';
+  const centerNormalFeet = (low[normal] + high[normal]) / 2;
+  const sign = Math.sign(end.positionFeet[normal] - centerNormalFeet);
+  if (!sign) throw new Error('The native window has no visible approach side');
+  const side = normal === 'x' ? (sign < 0 ? 'east' : 'west') : sign < 0 ? 'south' : 'north';
+  const faceFeet = sign < 0 ? low[normal] : high[normal];
+  return {
+    id: connection.id,
+    mapId: map.id,
+    kind: 'window',
+    side,
+    offsetFeet: Math.floor((low[along] + high[along]) / 2 / 5) * 5,
+    wallFeet: faceFeet,
+    heightFeet: end.positionFeet.y,
+    window: {
+      exterior: map.id === connection.outsideMapId,
+      sillFeet: low.y,
+      heightFeet: high.y - low.y,
+      widthFeet: high[along] - low[along],
+      centerFeet: (low[along] + high[along]) / 2,
+      faceFeet,
+      centerNormalFeet,
+      approachFeet: { x: end.positionFeet.x, z: end.positionFeet.z },
+      ...(map.id === connection.outsideMapId ? {} : { insideFaceFeet: faceFeet }),
+    },
+  };
+}
+
+function publicCavernVolumes(world, map, volumes, exterior) {
+  if (!exterior || map.terrain.cavern.version < SHAPED_CAVERN_NATURAL_WALL_VERSION) return volumes;
+  const openings = (world.getLogicalPassages?.(map.id) || [])
+    .filter((passage) => passage.version === 2)
+    .flatMap((passage) => passage.ends.filter((end) => end.mapId === map.id));
+  const plan = publicCavernLayout({
+    areaId: exterior.areaId,
+    shape: exterior.shape,
+    grid: map.grid,
+    openings,
+  });
+  const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+  const prefix = `${exterior.areaId}:shape:natural:`;
+  const safe = createShapedInteriorAreaWalls(plan, exterior.areaId, {
+    biomeKey: map.terrain.biome,
+    seed: map.terrain.seed,
+    floorFeet: CAVERN_FLOOR_LEVEL * feetPerLevel,
+    feetPerLevel,
+    recipeVersion: map.terrain.cavern.version,
+    requireComplete: false,
+  }).volumes.filter((volume) => volume.id.startsWith(prefix));
+  const first = volumes.findIndex((volume) => volume.id.startsWith(prefix));
+  const insertion =
+    first >= 0
+      ? first
+      : volumes.findLastIndex(
+          (volume) =>
+            volume.id === `${exterior.areaId}:shape:wall` ||
+            volume.id.startsWith(`${exterior.areaId}:shape:part:`) ||
+            volume.id.startsWith(`${exterior.areaId}:opening:`)
+        ) + 1;
+  return [
+    ...volumes.slice(0, insertion).filter((volume) => !volume.id.startsWith(prefix)),
+    ...safe,
+    ...volumes.slice(insertion).filter((volume) => !volume.id.startsWith(prefix)),
+  ];
+}
 
 export function playerRenderAssets(
   world,
@@ -22,6 +131,7 @@ export function playerRenderAssets(
         'heights',
         'biome',
         'seed',
+        'constructionVariant',
         'elevationScale',
         'worldElevationUnit',
         'treeDensity',
@@ -31,8 +141,58 @@ export function playerRenderAssets(
         'structureGenerationEnabled',
       ]);
       const physical = world.getMapGeometry(id).save();
-      const volumes = physical.volumes.map((volume) =>
-        fields(volume, [
+      const exteriorWallModelKey = HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome];
+      if (
+        map.grid.exteriorWalls === true &&
+        typeof exteriorWallModelKey === 'string' &&
+        world
+          .getExteriorInteriorWalls?.(id)
+          ?.specs.some(({ appearance }) => appearance?.facadeModelKey === exteriorWallModelKey)
+      )
+        terrain.exteriorWallModelKey = exteriorWallModelKey;
+      const structures =
+        map.grid.plannedInterior === true
+          ? (physical.structures || [])
+              .filter(
+                (spec) =>
+                  spec.source === 'generated' &&
+                  spec.kind === 'wall' &&
+                  ((map.terrain.biome === 'dungeon' &&
+                    /:wall:(north|east|south|west)$/.test(spec.id) &&
+                    spec.appearance?.facadeModelKey === 'source-dungeon-wall') ||
+                    (terrain.exteriorWallModelKey &&
+                      spec.style === 'plain' &&
+                      !spec.ruined &&
+                      !spec.opening &&
+                      !spec.wallStairs &&
+                      spec.appearance?.facadeModelKey === terrain.exteriorWallModelKey))
+              )
+              .map((spec) =>
+                spec.appearance?.facadeModelKey === 'source-dungeon-wall'
+                  ? spec
+                  : fields(spec, [
+                      'id',
+                      'kind',
+                      'xFeet',
+                      'zFeet',
+                      'baseFeet',
+                      'heightFeet',
+                      'diameterFeet',
+                      'lengthFeet',
+                      'widthFeet',
+                      'angleRadians',
+                      'style',
+                      'source',
+                      'ruined',
+                      'opening',
+                      'appearance',
+                    ])
+              )
+          : [];
+      const structureIds = new Set(structures.map((spec) => spec.id));
+      const exterior = world.getExteriorCavernWalls?.(id);
+      const volumes = publicCavernVolumes(world, map, physical.volumes, exterior).map((volume) => ({
+        ...fields(volume, [
           'id',
           'operation',
           'layerId',
@@ -41,15 +201,45 @@ export function playerRenderAssets(
           'materialRole',
           'materialColor',
           'materialStyle',
-        ])
-      );
-      terrain.geometry = { version: volumes.some((volume) => volume.shape) ? 2 : 1, volumes };
+          'throughTerrain',
+        ]),
+        ...(structureIds.has(volume.structureId) ? { structureId: volume.structureId } : {}),
+        ...(volume.source === 'generated' &&
+        ((map.grid.plannedInterior === true &&
+          /:(?:wall:(?:north|east|south|west)$|shape:wall$|opening:)/.test(volume.id)) ||
+          /^generated-hearthfold-cave-(?:opening-(?:north|east|south|west)-(?:left|right|lintel)|terrace-platform)$/.test(
+            volume.id
+          ))
+          ? { source: 'generated' }
+          : {}),
+      }));
+      terrain.geometry = {
+        version: volumes.some((volume) => volume.throughTerrain)
+          ? 4
+          : structures.length
+            ? 3
+            : volumes.some((volume) => volume.shape)
+              ? 2
+              : 1,
+        ...(structures.length ? { structures } : {}),
+        volumes,
+      };
       if (map.terrain.cavern?.version >= 2) terrain.renderStyle = 'cavern';
+      if (exterior)
+        terrain.exteriorCavern = {
+          areaId: exterior.areaId,
+          shape: copy(exterior.shape),
+          ...(map.terrain.cavern.version >= SHAPED_CAVERN_NATURAL_WALL_VERSION
+            ? { version: map.terrain.cavern.version }
+            : {}),
+        };
       terrain.placeables = map.terrain.placeables.map((entry) =>
         fields(entry, [
           'type',
           'gridX',
           'gridY',
+          'gridOffsetX',
+          'gridOffsetY',
           'heightOffset',
           'persistedScale',
           'modelKey',
@@ -57,17 +247,33 @@ export function playerRenderAssets(
           'placeableId',
           'rotation',
           'angleRadians',
+          'alignedCaveModules',
         ])
       );
+      const nativeInterior = hearthfoldBuildingInteriorSpec(world, map, {
+        includeExterior: visibleMapIds.has(map.building?.ownerMapId),
+      });
+      const nativeBuildings = nativeInterior
+        ? [nativeInterior]
+        : (map.terrain.geometry?.structures || []).filter(isHearthfoldBuilding);
+      for (const building of nativeBuildings)
+        terrain.placeables.push(
+          ...hearthfoldBuildingPlacements(building, map, { interior: !!nativeInterior })
+        );
       const result = {
         ...fields(map, ['id', 'name', 'originFeet', 'quarterTurns', 'base', 'grid']),
         locationId,
         terrain,
       };
+      const stairNavigationPoints = world.getPlannedStairNavigationPoints?.(id) || [];
+      if (stairNavigationPoints.length) result.stairNavigationPoints = stairNavigationPoints;
       if (map.building) {
         result.floorContext = {
           ownerMapId: map.building.ownerMapId,
           ...getBuildingFloorRenderContext(world, id),
+          ...(nativeInterior && visibleMapIds.has(map.building.ownerMapId)
+            ? { cottageShellId: `${map.building.structureId}-shell` }
+            : {}),
         };
       }
       return result;
@@ -97,15 +303,140 @@ export function playerRenderAssets(
     .filter((entry) => entry.kind === 'door' && entry.ends.some((end) => ids.has(end.mapId)))
     .map((entry) => ({
       id: entry.id,
-      mapIds: entry.ends.filter((end) => ids.has(end.mapId)).map((end) => end.mapId),
+      mapIds: [...new Set(entry.ends.filter((end) => ids.has(end.mapId)).map((end) => end.mapId))],
       cells: doorLeafCells(world, entry).map((cell) =>
         fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
       ),
     }));
+  for (const hatch of world.getInteriorHatches?.() || []) {
+    if (hatch.open || !ids.has(hatch.mapId)) continue;
+    doorPanels.push({
+      id: hatch.id,
+      mapIds: [hatch.mapId],
+      cells: [campaignFeetBounds(world.getMap(hatch.mapId), hatch.bounds)],
+    });
+  }
+  const logicalPassages = (world.getLogicalPassages?.() || []).flatMap((passage) => {
+    if (passage.kind === 'portal')
+      return portalPassageEntries(passage)
+        .filter((entry) => ids.has(entry.ends[0].mapId))
+        .map((entry) => ({
+          id: entry.id,
+          mapId: entry.ends[0].mapId,
+          kind: 'portal',
+          xFeet: entry.ends[0].xFeet,
+          zFeet: entry.ends[0].zFeet,
+        }));
+    let floorDistanceFeet;
+    let elevations;
+    if (passage.version === 3) {
+      elevations = passage.ends.map((end) =>
+        logicalPassageElevationFeet(world.getMap(end.mapId), end)
+      );
+      floorDistanceFeet = logicalVerticalDistanceFeet(elevations[0], elevations[1]);
+    }
+    return passage.ends
+      .filter((end) => ids.has(end.mapId))
+      .map(({ mapId, side, offsetFeet, wallFeet, heightFeet, xFeet, zFeet }) => {
+        if (passage.version === 3) {
+          const index = passage.ends.findIndex((entry) => entry.mapId === mapId);
+          const direction = logicalVerticalDirection(elevations[index], elevations[1 - index]);
+          const opening =
+            direction === 'down' ? world.getPlannedShaftOpening?.(passage.id, mapId) : null;
+          const flight = world.getPlannedStairLayout?.(passage.id);
+          const top = flight?.lowerMapId === mapId ? flight.lowerPath.at(-2) : null;
+          const lowerEntry =
+            flight?.lowerMapId === mapId
+              ? logicalStairLowerEntry(world.getMap(mapId), flight, 0)
+              : null;
+          const floor = top
+            ? logicalPassageElevationFeet(world.getMap(mapId), passage.ends[index]) -
+              world.getMap(mapId).originFeet.y
+            : null;
+          let stairRelief;
+          if (flight?.upperMapId === mapId && opening) {
+            const map = world.getMap(mapId);
+            const built = createInteriorStairReliefGeometry({
+              world,
+              map,
+              flight,
+              opening,
+              upperHeight: map.terrain.heights[zFeet / 5][xFeet / 5],
+              three,
+            });
+            if (built) {
+              try {
+                const positions = built.getAttribute('position').array;
+                if (positions.length > MAX_STAIR_RELIEF_COORDINATES)
+                  throw new Error('The stairwell view is too complex to publish safely');
+                if (positions.length)
+                  stairRelief = {
+                    positions: Array.from(positions),
+                    colors: Array.from(built.getAttribute('color').array),
+                    materials: Array.from(built.getAttribute('constructionMaterial').array),
+                  };
+              } finally {
+                built.dispose();
+              }
+            }
+          }
+          return {
+            id: passage.id,
+            mapId,
+            kind: passage.kind,
+            xFeet: lowerEntry ? lowerEntry.gridX * 5 : xFeet,
+            zFeet: lowerEntry ? lowerEntry.gridY * 5 : zFeet,
+            floorDistanceFeet,
+            ...(direction ? { direction } : {}),
+            ...(opening ? { openingId: opening.id } : {}),
+            ...(flight ? { travelCostFeet: interiorStairTravelCost(flight) } : {}),
+            ...(lowerEntry
+              ? { stairEntry: { x: flight.lowerPath[0].x, z: flight.lowerPath[0].z } }
+              : {}),
+            ...(top ? { stairTop: { ...top, y: top.y + floor } } : {}),
+            ...(stairRelief ? { stairRelief } : {}),
+            ...(passage.kind === 'trap-door' ? { open: passage.open } : {}),
+          };
+        }
+        const window =
+          passage.version === 6 && passage.kind === 'window'
+            ? mappedWindowView(world, passage, mapId)
+            : null;
+        return {
+          id: passage.id,
+          mapId,
+          side,
+          ...(offsetFeet === undefined ? {} : { offsetFeet }),
+          ...(wallFeet === undefined ? {} : { wallFeet }),
+          ...(heightFeet === undefined ? {} : { heightFeet }),
+          ...(passage.kind === 'door' ? { kind: 'door', open: passage.open } : {}),
+          ...(window ? { kind: 'window', window } : {}),
+        };
+      });
+  });
+  const logicalIds = new Set(logicalPassages.map(({ id }) => id));
+  const physicalIds = new Set(connections.map(({ id }) => id));
+  for (const connection of world.getConnections()) {
+    if (
+      connection.kind !== 'window' ||
+      logicalIds.has(connection.id) ||
+      physicalIds.has(connection.id) ||
+      connection.building?.kind !== 'window'
+    )
+      continue;
+    const owner = world.getMapSnapshot(connection.building.ownerMapId);
+    const spec = owner.terrain.geometry?.structures?.find(
+      ({ id }) => id === connection.building.structureId
+    );
+    if (spec?.building?.nativeWindowLayout !== 1) continue;
+    for (const end of connection.ends)
+      if (ids.has(end.mapId)) logicalPassages.push(publicNativeWindow(world, connection, end));
+  }
   return {
     location: world.listLocations().find((entry) => entry.id === locationId),
     maps,
     connections,
     doorPanels,
+    ...(logicalPassages.length ? { logicalPassages } : {}),
   };
 }

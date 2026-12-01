@@ -8,16 +8,31 @@ import {
   purgeAll as _purgeAll,
   validateHidden as _validateHidden,
   debugSnapshot as _debugSnapshot,
+  disposePlaceableDepthPrepass,
+  invalidatePlaceableBounds,
 } from './PlaceablePoolLifecycle.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { createPlaceableModelGeometry } from './placeableModelGeometry.js';
-import { fitGeneratedTreeScale } from './treeSupport.js';
+import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
+import { fitTreeScale } from './treeSupport.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
+import { hash32 } from '../../utils/SeededRNG.js';
+import {
+  getBiomeSceneryAsset,
+  isBiomeSceneryFormation,
+} from '../../config/assets/BiomeSceneryAssets.js';
+import {
+  HEARTHFOLD_CAVE_FLOOR_OFFSET,
+  HEARTHFOLD_DUNGEON_TORCH,
+} from '../../config/assets/HearthfoldAssets.js';
+import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
+import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
 import {
   disposePlaceableMaterials,
   preparePlaceableMaterials,
   resolvePlaceableAppearance,
+  compensateCrystalOpacity,
 } from './materials/placeable-appearance.js';
 
 // PlaceableMeshPool.js - Phase 4 scaffold
@@ -27,15 +42,24 @@ import {
 export class PlaceableMeshPool {
   // ── Constructor ───────────────────────────────────────────────────
 
-  constructor({ gameManager, initialCapacity = 256, maxCapacity = 4096 } = {}) {
+  constructor({
+    gameManager,
+    initialCapacity = 256,
+    maxCapacity = 4096,
+    publishMetrics = true,
+    captureVisibility = false,
+  } = {}) {
     this.gameManager = gameManager;
+    this._publishMetrics = publishMetrics;
+    this._captureVisibility = captureVisibility;
     this._groups = new Map(); // key -> { instancedMesh, capacity, count, freeIndices[] }
     this._pendingGroups = new Map();
     this._pendingPlacements = new Set();
-    // Per-group metadata: Map<key, Map<index, { gx, gy }>> for reverse height recompute
+    // Per-group metadata: live instance coordinates and cached world transforms.
     this._metadata = new Map();
     this._three = null; // cached namespace once loaded
     this._metrics = { groups: 0, instances: 0, capacityExpansions: 0 };
+    this._revision = 0;
     this._initialCapacity = Math.max(1, initialCapacity);
     this._maxCapacity = Math.max(this._initialCapacity, maxCapacity);
     // Preview (hover) single-mesh indicator state (experimental)
@@ -103,6 +127,87 @@ export class PlaceableMeshPool {
       }
     }
     return result;
+  }
+
+  snapshotVisibilityModels() {
+    const models = new Map();
+    const gm = this.gameManager;
+    if (
+      !this._captureVisibility &&
+      !gm?.campaignWorld
+        ?.getLogicalPassages?.(gm.campaignMapId)
+        .some(({ kind }) => kind !== 'portal')
+    )
+      return [];
+    for (const [key, metadata] of this._metadata) {
+      const group = this._groups.get(key);
+      if (!group || group.profile !== 'model') continue;
+      const three = this._three;
+      const mesh = group.instancedMesh;
+      const entries = [...metadata.values()].filter(
+        (entry) => entry.source?.modelKey && !entry.source.metricsOnly
+      );
+      if (!entries.length) continue;
+      if (!three || !mesh?.geometry || !group.supportBounds)
+        throw new Error('A scenery model has no visibility geometry');
+      mesh.updateMatrixWorld(true);
+      const identity = new three.Matrix4().elements;
+      if (
+        mesh.matrixWorld.elements.some(
+          (value, index) => !Number.isFinite(value) || Math.abs(value - identity[index]) > 1e-8
+        )
+      )
+        throw new Error('A scenery model has an unsupported parent transform');
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const box = (bounds) => ({
+        min: { x: bounds.min.x, y: bounds.min.y, z: bounds.min.z },
+        max: { x: bounds.max.x, y: bounds.max.y, z: bounds.max.z },
+      });
+      const modelKey = entries[0].source.modelKey;
+      if (entries.some((entry) => entry.source.modelKey !== modelKey))
+        throw new Error('A scenery visibility group mixes different models');
+      const model = {
+        modelKey,
+        bounds: box(mesh.geometry.boundingBox),
+        supportMinY: group.supportBounds.min.y,
+        ...(group.sightBounds ? { sightBounds: box(group.sightBounds) } : {}),
+      };
+      if (
+        !Number.isFinite(model.supportMinY) ||
+        [model.bounds, model.sightBounds]
+          .filter(Boolean)
+          .some(
+            (value) =>
+              !['x', 'y', 'z'].every(
+                (axis) =>
+                  Number.isFinite(value.min[axis]) &&
+                  Number.isFinite(value.max[axis]) &&
+                  value.min[axis] <= value.max[axis]
+              )
+          )
+      )
+        throw new Error('A scenery model has invalid visibility bounds');
+      if (models.has(modelKey) && JSON.stringify(models.get(modelKey)) !== JSON.stringify(model))
+        throw new Error('A scenery model has inconsistent visibility geometry');
+      models.set(modelKey, model);
+    }
+    return [...models.values()].sort((first, second) =>
+      first.modelKey < second.modelKey ? -1 : first.modelKey > second.modelKey ? 1 : 0
+    );
+  }
+
+  snapshotVisibilityOwners() {
+    const owners = [];
+    let placementIndex = 0;
+    for (const [key, metadata] of this._metadata) {
+      const group = this._groups.get(key);
+      if (!group) throw new Error('A scenery visibility group is missing');
+      for (const entry of metadata.values()) {
+        if (group.sightBounds && isSightPlaceable(entry.source)) owners.push(placementIndex);
+        placementIndex++;
+      }
+    }
+    return owners;
   }
 
   async _ensureThree() {
@@ -206,8 +311,8 @@ export class PlaceableMeshPool {
   // ── Public API: Add / Remove ─────────────────────────────────────
 
   /** Public: add a placeable instance; returns handle with group key + index (or null). */
-  addPlaceable(placeable) {
-    const pending = this._addPlaceable(placeable);
+  addPlaceable(placeable, { strict = false, fitManualTree = false, signal = null } = {}) {
+    const pending = this._addPlaceable(placeable, { strict, fitManualTree, signal });
     this._pendingPlacements.add(pending);
     pending.then(
       () => this._pendingPlacements.delete(pending),
@@ -225,6 +330,95 @@ export class PlaceableMeshPool {
     return readPlaceablePlacements(this);
   }
 
+  _projectionGroup(handle, matrix, bounds) {
+    const group = this._groups.get(handle?.key);
+    if (
+      this._publishMetrics ||
+      !group ||
+      group.profile !== 'model' ||
+      !Number.isInteger(handle.index) ||
+      !this._metadata.get(handle.key)?.has(handle.index) ||
+      !matrix?.isMatrix4 ||
+      !matrix.elements.every(Number.isFinite) ||
+      !['min', 'max'].every((side) =>
+        ['x', 'y', 'z'].every((axis) => Number.isFinite(bounds?.[side]?.[axis]))
+      ) ||
+      ['x', 'y', 'z'].some((axis) => bounds.min[axis] > bounds.max[axis])
+    )
+      throw new Error('A scenery projection requires a valid staged instance transform');
+    return group;
+  }
+
+  setProjectionMatrix(handle, matrix, bounds) {
+    const group = this._projectionGroup(handle, matrix, bounds);
+    const geometry = group.instancedMesh.geometry;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    if (!geometry.boundingBox || geometry.boundingBox.isEmpty())
+      throw new Error('A visible scenery model has no finite geometry bounds');
+    const actual = geometry.boundingBox.clone().applyMatrix4(matrix);
+    if (
+      ['x', 'y', 'z'].some(
+        (axis) =>
+          !Number.isFinite(actual.min[axis]) ||
+          !Number.isFinite(actual.max[axis]) ||
+          actual.min[axis] < bounds.min[axis] - 1e-4 ||
+          actual.max[axis] > bounds.max[axis] + 1e-4
+      )
+    )
+      throw new Error('A visible scenery model differs from its host-authorized bounds');
+    group.instancedMesh.setMatrixAt(handle.index, matrix);
+    group.instancedMesh.instanceMatrix.needsUpdate = true;
+    group.instancedMesh.raycast = () => {};
+    invalidatePlaceableBounds(group);
+  }
+
+  async createMaskedProjection(handle, matrix, bounds, mask) {
+    const group = this._projectionGroup(handle, matrix, bounds);
+    const geometry = await applySceneryVisibilityMask({
+      three: this._three,
+      geometry: group.instancedMesh.geometry,
+      material: group.instancedMesh.material,
+      mask,
+    });
+    try {
+      if (this._projectionGroup(handle, matrix, bounds) !== group)
+        throw new Error('A scenery projection changed while its visibility was prepared');
+      const actual = geometry.boundingBox.clone().applyMatrix4(matrix);
+      if (
+        ['x', 'y', 'z'].some(
+          (axis) =>
+            !Number.isFinite(actual.min[axis]) ||
+            !Number.isFinite(actual.max[axis]) ||
+            actual.min[axis] < bounds.min[axis] - 1e-4 ||
+            actual.max[axis] > bounds.max[axis] + 1e-4
+        )
+      )
+        throw new Error('A visible scenery fragment exceeds its host-authorized bounds');
+      const root = new this._three.Group();
+      root.matrix.copy(matrix);
+      root.matrixAutoUpdate = false;
+      root.userData.renderOnly = true;
+      const mesh = new this._three.Mesh(geometry, group.instancedMesh.material);
+      mesh.name = 'PartialLogicalScenery';
+      mesh.castShadow = group.instancedMesh.castShadow;
+      mesh.receiveShadow = group.instancedMesh.receiveShadow;
+      mesh.userData.renderOnly = true;
+      mesh.raycast = () => {};
+      root.add(mesh);
+      if (group.depthPrepass) {
+        const depth = new this._three.Mesh(geometry, group.depthPrepass.material);
+        depth.renderOrder = group.depthPrepass.renderOrder;
+        depth.raycast = () => {};
+        root.add(depth);
+      }
+      this.removePlaceable({ __meshPoolHandle: { ...handle } });
+      return { root, geometry };
+    } catch (error) {
+      geometry.dispose();
+      throw error;
+    }
+  }
+
   async restorePlacements(placements) {
     this.clearAll();
     const handles = await Promise.all(
@@ -236,32 +430,42 @@ export class PlaceableMeshPool {
       );
   }
 
-  async _addPlaceable(placeable) {
+  async _addPlaceable(placeable, { strict = false, fitManualTree = false, signal = null } = {}) {
+    if (signal?.aborted) return null;
+    const unavailable = (message) => {
+      if (strict) throw new Error(message);
+      return null;
+    };
     const gm = this.gameManager;
     if (!gm || !gm.is3DModeActive?.()) {
-      return null;
+      return unavailable('The terrain placement renderer is unavailable');
     }
     // Capture epoch so we can detect if a clear happened while awaiting dynamic imports.
     const epochAtStart = this._clearEpoch;
     const biomeKey = placeable?.biomeKey ?? gm.terrainEngine?.biomeKey;
     const biomeSeed = placeable?.biomeSeed ?? gm.terrainEngine?.biomeSeed;
-    const appearance = resolvePlaceableAppearance(biomeKey, {
-      modelKey: placeable?.modelKey,
-      variantKey: placeable?.variantKey,
-      gridX: placeable?.gridX,
-      gridY: placeable?.gridY,
-      biomeSeed,
-    });
+    const appearance =
+      placeable?.modelKey === 'source-dungeon-torch'
+        ? null
+        : resolvePlaceableAppearance(biomeKey, {
+            modelKey: placeable?.modelKey,
+            variantKey: placeable?.variantKey,
+            gridX: placeable?.gridX,
+            gridY: placeable?.gridY,
+            biomeSeed,
+            appearanceVariant: placeable?.appearanceVariant,
+          });
     const three = await this._ensureThree();
+    if (signal?.aborted) return null;
     if (!three) {
-      return null;
+      return unavailable('The terrain placement renderer could not be loaded');
     }
     if (!gm.threeSceneManager?.scene) {
-      return null;
+      return unavailable('The terrain placement scene is unavailable');
     }
     // Abort if a clearAll occurred during the await window.
     if (epochAtStart !== this._clearEpoch) {
-      return null;
+      return unavailable('Terrain placement was interrupted by a map change');
     }
     const rawVariant = placeable?.variantKey;
     const modelKey = this._deriveKey(placeable);
@@ -274,7 +478,7 @@ export class PlaceableMeshPool {
     }
     // Debug aggregation of key mapping
     try {
-      if (typeof window !== 'undefined') {
+      if (this._publishMetrics && typeof window !== 'undefined') {
         const dbg = (window.__TT_PLACEABLE_KEYS__ = window.__TT_PLACEABLE_KEYS__ || {
           mappings: {},
           counts: {},
@@ -293,12 +497,15 @@ export class PlaceableMeshPool {
       placeable,
       appearance
     );
-    if (!group) return null;
+    if (signal?.aborted) return null;
+    if (!group)
+      return unavailable(
+        `Terrain asset "${placeable?.modelKey || modelKey}" could not be prepared`
+      );
     // Re-check epoch after potential async _createGroup work (defensive double-guard)
     if (epochAtStart !== this._clearEpoch) {
-      return null;
+      return unavailable('Terrain placement was interrupted by a map change');
     }
-    const { instancedMesh } = group;
     const profile =
       group.profile ||
       placeable?.renderProfile ||
@@ -319,37 +526,184 @@ export class PlaceableMeshPool {
     if (
       profile === 'model' &&
       !placeable.persistedScale &&
-      placeable.generatedBiome === true &&
-      /^tree-/.test(placeable.placeableId || '')
+      /^mushroom-(glow|giant-cap)$/.test(modelKey)
     ) {
-      try {
-        const fit = fitGeneratedTreeScale(gm, placeable, group.supportBounds);
-        if (fit === null) {
-          logMeshPoolDebug('[PlaceableMeshPool] unsupported generated tree site skipped', {
-            modelKey,
-            gridX: placeable.gridX,
-            gridY: placeable.gridY,
-          });
-          return null;
+      const tileSize = gm.spatial?.tileWorldSize;
+      if (!Number.isFinite(tileSize) || tileSize <= 0)
+        throw new Error('Fungal models require a valid tile size');
+      scale.x = scale.y = scale.z = tileSize;
+    }
+    let placementAngle = null;
+    let offsetX = 0;
+    let offsetZ = 0;
+    let hasGridOffset = false;
+    const formation = profile === 'model' && isBiomeSceneryFormation(modelKey);
+    const surface = profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'surface';
+    const surfaceOffset = surface
+      ? (getBiomeSceneryAsset(modelKey)?.surfaceOffset ?? HEARTHFOLD_CAVE_FLOOR_OFFSET)
+      : null;
+    if (surface && !Number.isFinite(surfaceOffset))
+      throw new Error('A terrain surface has an invalid visual offset');
+    const wallSurface =
+      profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'wall-surface';
+    const authoredPiece =
+      profile === 'model' &&
+      ['construction-piece', 'furniture'].includes(getBiomeSceneryAsset(modelKey)?.kind);
+    if (
+      authoredPiece &&
+      placeable.persistedScale &&
+      (Math.abs(scale.x - scale.y) > 1e-8 || Math.abs(scale.x - scale.z) > 1e-8)
+    )
+      throw new Error('Authored modular models require a saved uniform scale');
+    const torch =
+      profile === 'model' &&
+      ((modelKey === 'source-dungeon-torch' && placeable.generatedBiome === true) ||
+        modelKey === HEARTHFOLD_DUNGEON_TORCH);
+    const hasX = placeable.gridOffsetX !== undefined;
+    const hasZ = placeable.gridOffsetY !== undefined;
+    if ((formation || torch || surface || wallSurface || authoredPiece) && (hasX || hasZ)) {
+      if (
+        hasX !== hasZ ||
+        ![placeable.gridOffsetX, placeable.gridOffsetY].every(Number.isFinite) ||
+        Math.abs(placeable.gridOffsetX) > 0.5 ||
+        Math.abs(placeable.gridOffsetY) > 0.5
+      )
+        throw new Error('Saved terrain model offsets are invalid');
+      offsetX = placeable.gridOffsetX;
+      offsetZ = placeable.gridOffsetY;
+      hasGridOffset = true;
+    }
+    if (formation) {
+      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
+        throw new Error('Saved cave formation orientation is invalid');
+      const identity = `${modelKey}:${biomeKey}:${biomeSeed}:${placeable.gridX}:${placeable.gridY}`;
+      placementAngle =
+        placeable.angleRadians ?? ((hash32(`${identity}:rotation`) % 4) * Math.PI) / 2;
+      if (!placeable.persistedScale) {
+        const tileSize = gm.spatial?.tileWorldSize;
+        if (!Number.isFinite(tileSize) || tileSize <= 0)
+          throw new Error('Cave formations require a valid tile size');
+        const variation = hash32(`${identity}:height`) / 0x100000000;
+        const width = 0.34 + 0.3 * Math.sqrt(variation);
+        if (getBiomeSceneryAsset(modelKey)?.preserveProportions) {
+          scale.x = scale.y = scale.z = tileSize * (0.8 + variation * 0.4);
+        } else {
+          scale.x = scale.z = tileSize * width;
+          scale.y =
+            tileSize *
+            (biomeKey === 'crystalSpires' ? 0.65 + variation * 1.7 : 0.35 + variation * 1.5);
         }
-        scale.x *= fit;
-        scale.y *= fit;
-        scale.z *= fit;
+        if (!hasGridOffset) {
+          const margin = Math.min(0.18, Math.max(0, 0.48 - width * 0.74));
+          offsetX = (2 * (hash32(`${identity}:offsetX`) / 0x100000000) - 1) * margin;
+          offsetZ = (2 * (hash32(`${identity}:offsetZ`) / 0x100000000) - 1) * margin;
+          hasGridOffset = true;
+        }
+      }
+    } else if (surface || wallSurface || authoredPiece) {
+      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
+        throw new Error('Saved modular model orientation is invalid');
+      placementAngle = placeable.angleRadians ?? 0;
+      if (!placeable.persistedScale) {
+        if (authoredPiece) throw new Error('Authored modular models require a saved uniform scale');
+        const tileSize = gm.spatial?.tileWorldSize;
+        if (!Number.isFinite(tileSize) || tileSize <= 0)
+          throw new Error('Cave tiles require a valid tile size');
+        scale.x = scale.y = scale.z = tileSize;
+        if (wallSurface && !placeable.authoredWallScale) {
+          if (
+            ![1, 2].includes(placeable.tileSpan) ||
+            !Number.isFinite(placeable.wallHeightLevels) ||
+            placeable.wallHeightLevels <= 0 ||
+            !Number.isFinite(gm.spatial.elevationUnit) ||
+            gm.spatial.elevationUnit <= 0
+          )
+            throw new Error('Cave wall tiles require valid dimensions and elevation');
+          scale.x *= placeable.tileSpan / 2;
+          scale.y = (placeable.wallHeightLevels * gm.spatial.elevationUnit) / 2;
+        }
+      }
+    } else if (profile === 'model' && getBiomeSceneryAsset(modelKey)?.kind === 'tree') {
+      if (placeable.angleRadians !== undefined && !Number.isFinite(placeable.angleRadians))
+        throw new Error('Saved tree orientation is invalid');
+      if (placeable.generatedBiome || placeable.angleRadians !== undefined) {
+        const identity = `${modelKey}:${biomeKey}:${biomeSeed}:${placeable.gridX}:${placeable.gridY}`;
+        placementAngle =
+          placeable.angleRadians ?? (hash32(`${identity}:rotation`) / 0x100000000) * Math.PI * 2;
+      }
+    }
+    if (
+      profile === 'model' &&
+      !placeable.persistedScale &&
+      (placeable.generatedBiome === true || fitManualTree) &&
+      (/^tree-/.test(placeable.placeableId || '') ||
+        ['cactus', 'rock', 'prop', 'ore', 'treasure', 'light', 'tree'].includes(
+          getBiomeSceneryAsset(placeable.placeableId)?.kind
+        ))
+    ) {
+      let fit;
+      try {
+        const support =
+          getBiomeSceneryAsset(modelKey)?.kind === 'tree' && placementAngle !== null
+            ? group.supportBounds
+                .clone()
+                .applyMatrix4(new three.Matrix4().makeRotationY(placementAngle))
+            : group.supportBounds;
+        fit = fitTreeScale(gm, placeable, support);
       } catch (error) {
         logger.error(
-          '[PlaceableMeshPool] generated tree support failed',
+          '[PlaceableMeshPool] tree support failed',
           { modelKey, gridX: placeable.gridX, gridY: placeable.gridY, error: error.message },
           LOG_CATEGORY.RENDERING
         );
+        if (strict)
+          throw new Error(`Terrain asset "${modelKey}" could not be grounded`, { cause: error });
         return null;
       }
+      if (fit === null) {
+        if (fitManualTree && !placeable.generatedBiome) {
+          const error = Object.assign(
+            new Error(
+              ['cactus', 'rock', 'prop', 'ore', 'treasure', 'light'].includes(
+                getBiomeSceneryAsset(placeable.placeableId)?.kind
+              )
+                ? 'This scenery needs more supported, level ground'
+                : 'The tree trunk needs more supported, level ground'
+            ),
+            {
+              code: 'tree-support-unavailable',
+            }
+          );
+          if (strict) throw error;
+          logger.warn(error.message, { modelKey, gridX: placeable.gridX, gridY: placeable.gridY });
+          return null;
+        }
+        logMeshPoolDebug('[PlaceableMeshPool] unsupported generated tree site skipped', {
+          modelKey,
+          gridX: placeable.gridX,
+          gridY: placeable.gridY,
+        });
+        return null;
+      }
+      scale.x *= fit;
+      scale.y *= fit;
+      scale.z *= fit;
     }
     placeable.__worldScale = scale;
     const heightOffset = Number.isFinite(placeable?.heightOffset)
       ? placeable.heightOffset
-      : profile === 'ground'
-        ? 0.005
+      : surface
+        ? surfaceOffset * gm.spatial.tileWorldSize
+        : profile === 'ground'
+          ? 0.005
+          : 0;
+    const supportOffset =
+      profile === 'model' && group.supportBounds && !getBiomeSceneryAsset(modelKey)?.groundPivot
+        ? group.supportBounds.min.y * (scale.y ?? 1)
         : 0;
+    const index = this._allocateIndex(group);
+    if (index < 0) return unavailable(`Terrain asset "${modelKey}" exceeds its instance capacity`);
+    const { instancedMesh } = group;
     // If this placeable is metrics-only (no visual), ensure group stays hidden
     try {
       if (placeable.metricsOnly) {
@@ -363,25 +717,32 @@ export class PlaceableMeshPool {
     } catch (_) {
       /* ignore visibility adjustments */
     }
-    const index = this._allocateIndex(group);
-    if (index < 0) return null; // capacity exhaustion (future: grow)
+    let position = null;
     // Position from grid (approx center)
     try {
       const gx = placeable.gridX ?? 0;
       const gy = placeable.gridY ?? 0;
-      const world = gm.spatial.gridToWorld(gx + 0.5, gy + 0.5, 0);
+      const world = gm.spatial.gridToWorld(gx + 0.5 + offsetX, gy + 0.5 + offsetZ, 0);
+      if (strict && (!Number.isFinite(world.x) || !Number.isFinite(world.z)))
+        throw new Error('The terrain position is not finite');
       const dummy = new three.Object3D();
       // Sample terrain height (grid center). Falls back to 0 if unavailable.
       let h = 0;
       try {
         if (typeof gm.getTerrainHeight === 'function') {
-          h = gm.getTerrainHeight(gx, gy) || 0; // height in elevation levels
+          const height = gm.getTerrainHeight(gx, gy);
+          if (strict && !Number.isFinite(height))
+            throw new Error('The terrain height is not finite');
+          h = height || 0; // height in elevation levels
         }
-      } catch (_) {
+      } catch (error) {
+        if (strict) throw error;
         h = 0;
       }
       const worldY = gm.spatial?.elevationUnit ? h * gm.spatial.elevationUnit : 0;
-      dummy.position.set(world.x, worldY + heightOffset, world.z);
+      position = { x: world.x, y: worldY + heightOffset - supportOffset, z: world.z };
+      dummy.position.set(position.x, position.y, position.z);
+      if (placementAngle !== null) dummy.rotation.y = placementAngle;
       dummy.scale.set(scale.x ?? 1, scale.y ?? 1, scale.z ?? 1);
       dummy.updateMatrix();
       instancedMesh.setMatrixAt(index, dummy.matrix);
@@ -394,8 +755,10 @@ export class PlaceableMeshPool {
       } catch (_) {
         /* ignore */
       }
-    } catch (_) {
-      /* ignore positioning errors */
+      invalidatePlaceableBounds(group);
+    } catch (error) {
+      if (strict)
+        throw new Error(`Terrain asset "${modelKey}" could not be positioned`, { cause: error });
     }
     placeable.__meshPoolHandle = { key, index };
     const source = {
@@ -411,11 +774,17 @@ export class PlaceableMeshPool {
       'placeableId',
       'generatedBiome',
       'metricsOnly',
+      'alignedCaveModules',
     ]) {
       if (placeable[property] !== undefined) source[property] = placeable[property];
     }
     if (biomeKey !== undefined) source.biomeKey = biomeKey;
     if (biomeSeed !== undefined) source.biomeSeed = biomeSeed;
+    if (placementAngle !== null) source.angleRadians = placementAngle;
+    if (hasGridOffset) {
+      source.gridOffsetX = offsetX;
+      source.gridOffsetY = offsetZ;
+    }
     const metaGroup = this._metadata.get(key) || new Map();
     metaGroup.set(index, {
       gx: source.gridX,
@@ -423,9 +792,12 @@ export class PlaceableMeshPool {
       scale,
       profile,
       heightOffset,
+      supportOffset,
       source,
+      position,
     });
     this._metadata.set(key, metaGroup);
+    this._revision += 1;
     // Update metrics to reflect new live instance
     this._updateMetrics();
     gm.sceneAutosave?.changed('terrain placement');
@@ -447,35 +819,46 @@ export class PlaceableMeshPool {
       delete placeable.__meshPoolHandle;
       return;
     }
-    // Mark index free (do not compact now for simplicity)
-    if (!group.freeIndices.includes(handle.index)) {
-      group.freeIndices.push(handle.index);
+    const metaGroup = this._metadata.get(handle.key);
+    if (!metaGroup?.has(handle.index)) {
+      delete placeable.__meshPoolHandle;
+      return;
     }
+    group.freeIndices.push(handle.index);
+    metaGroup.delete(handle.index);
+    this._revision += 1;
     const hidden = new this._three.Object3D();
     hidden.scale.set(0, 0, 0);
     hidden.updateMatrix();
     group.instancedMesh.setMatrixAt(handle.index, hidden.matrix);
     group.instancedMesh.instanceMatrix.needsUpdate = true;
-    // Remove metadata
-    try {
-      const metaGroup = this._metadata.get(handle.key);
-      if (metaGroup) metaGroup.delete(handle.index);
-    } catch (_) {
-      /* ignore */
-    }
+    invalidatePlaceableBounds(group);
     delete placeable.__meshPoolHandle;
     this._updateMetrics();
     this.gameManager.sceneAutosave?.changed('terrain placement removed');
   }
 
   removePlantsAt(gridX, gridY) {
+    return this._removeAt(gridX, gridY, (source) => source?.type === 'plant');
+  }
+
+  removeTerrainPlaceablesAt(gridX, gridY) {
+    return this._removeAt(gridX, gridY, (source) => {
+      if (source?.type === 'plant') return true;
+      if (source?.type !== 'structure' || source.generatedBiome || source.metricsOnly) return false;
+      const definition = TERRAIN_PLACEABLES[source.placeableId];
+      return definition?.type === 'structure' && definition.modelKey === source.modelKey;
+    });
+  }
+
+  _removeAt(gridX, gridY, matches) {
     if (!Number.isInteger(gridX) || !Number.isInteger(gridY) || gridX < 0 || gridY < 0) {
-      throw new RangeError('Terrain plant removal requires a valid grid position');
+      throw new RangeError('Terrain placeable removal requires a valid grid position');
     }
     let removed = 0;
     for (const [key, metadata] of this._metadata) {
       for (const [index, entry] of [...metadata]) {
-        if (entry.gx === gridX && entry.gy === gridY && entry.source?.type === 'plant') {
+        if (entry.gx === gridX && entry.gy === gridY && matches(entry.source)) {
           this.removePlaceable({ __meshPoolHandle: { key, index } });
           removed++;
         }
@@ -497,6 +880,7 @@ export class PlaceableMeshPool {
       .then((group) => {
         if (!group) return null;
         if (epoch !== this._clearEpoch) {
+          disposePlaceableDepthPrepass(group);
           group.instancedMesh.geometry.dispose();
           disposePlaceableMaterials(group.instancedMesh.material);
           group.instancedMesh.dispose?.();
@@ -507,7 +891,8 @@ export class PlaceableMeshPool {
         this._metadata.set(key, new Map());
         this._updateMetrics();
         try {
-          const profile = this.gameManager.threeSceneManager?.getTimeOfDayProfile?.();
+          const scene = this.gameManager.threeSceneManager;
+          const profile = scene?.getSceneLightingProfile?.() || scene?.getTimeOfDayProfile?.();
           if (profile?.placeables) this.applyLightingProfile(profile.placeables);
         } catch (error) {
           logger.warn(
@@ -537,7 +922,8 @@ export class PlaceableMeshPool {
         let modelGeom = null;
         let modelMat = null;
         try {
-          const modelRoot = await this.gameManager.modelAssetCache.getModel(modelKey);
+          const sourceKey = getBiomeSceneryAsset(modelKey)?.geometrySource ?? modelKey;
+          const modelRoot = await this.gameManager.modelAssetCache.getModel(sourceKey);
           if (!modelRoot) {
             logger.warn(
               '[PlaceableMeshPool] requested model is unavailable',
@@ -546,10 +932,58 @@ export class PlaceableMeshPool {
             );
             return null;
           }
-          const prepared = createPlaceableModelGeometry(three, modelRoot);
+          const prepared = createPlaceableModelGeometry(three, modelRoot, modelKey);
           modelGeom = prepared.geometry;
           if (modelGeom && prepared.material) {
             modelMat = preparePlaceableMaterials(three, prepared.material, appearance);
+            if (modelKey === 'mushroom-glow') {
+              for (const material of Array.isArray(modelMat) ? modelMat : [modelMat]) {
+                if (!material.emissive)
+                  throw new Error('Glowing mushrooms require an emissive model material');
+                material.emissive.setHex(0x9b69db);
+                material.emissiveMap = material.map;
+                material.emissiveIntensity = 0.3;
+                material.needsUpdate = true;
+              }
+            }
+            if (
+              /^source-cave-(stalagmite|column)$/.test(modelKey) &&
+              (placeable?.biomeKey ?? this.gameManager.terrainEngine?.biomeKey) === 'cavern'
+            ) {
+              const materials = Array.isArray(modelMat) ? modelMat : [modelMat];
+              for (const material of materials) {
+                if (!material?.color) throw new Error('A cave formation has no stone color');
+                if (!material.map) material.color.multiplyScalar(4);
+              }
+            }
+            if (
+              ['formation', 'rock', 'pebble'].includes(getPurePolyAsset(modelKey)?.kind) &&
+              (placeable?.biomeKey ?? this.gameManager.terrainEngine?.biomeKey) === 'cavern'
+            ) {
+              const gray = new three.Color().setRGB(
+                187 / 255,
+                187 / 255,
+                187 / 255,
+                three.SRGBColorSpace
+              );
+              const dark = new three.Color().setRGB(
+                115 / 255,
+                115 / 255,
+                115 / 255,
+                three.SRGBColorSpace
+              );
+              for (const material of Array.isArray(modelMat) ? modelMat : [modelMat]) {
+                if (!material?.color) throw new Error('A cave formation has no stone color');
+                material.color.multiplyScalar(dark.r / gray.r);
+              }
+            }
+            if (modelKey === 'source-dungeon-torch') {
+              const materials = Array.isArray(modelMat) ? modelMat : [modelMat];
+              const flame = materials.find((material) => material?.name === 'Fire');
+              if (!flame?.emissive) throw new Error('The dungeon torch has no flame material');
+              flame.emissive.setHex(0xff6a16);
+              flame.emissiveIntensity = 0.85;
+            }
             const instanced = new three.InstancedMesh(modelGeom, modelMat, capacity);
             instanced.name = `Placeables:${key}`;
             try {
@@ -566,6 +1000,27 @@ export class PlaceableMeshPool {
             const baseColorRef = modelMat?.color
               ? { r: modelMat.color.r, g: modelMat.color.g, b: modelMat.color.b }
               : null;
+            let depthPrepass = null;
+            if (appearance?.biomeKey === 'crystalSpires' && isBiomeSceneryFormation(modelKey)) {
+              // Resolve the nearest surface because transparent instances cannot be sorted.
+              compensateCrystalOpacity(three, modelMat);
+              const depthMaterial = new three.MeshBasicMaterial({
+                transparent: true,
+                colorWrite: false,
+                depthWrite: true,
+                side: three.DoubleSide,
+              });
+              depthMaterial.name = 'CrystalSpiresDepth';
+              depthMaterial.forceSinglePass = true;
+              depthPrepass = new three.InstancedMesh(modelGeom, depthMaterial, capacity);
+              depthPrepass.name = 'CrystalSpiresDepth';
+              depthPrepass.instanceMatrix = instanced.instanceMatrix;
+              depthPrepass.count = 0;
+              // Keep the grid visible beneath the translucent nearest surface.
+              depthPrepass.renderOrder = -1;
+              depthPrepass.raycast = () => {};
+              instanced.add(depthPrepass);
+            }
             return {
               key,
               type,
@@ -573,6 +1028,7 @@ export class PlaceableMeshPool {
               appearance,
               tintCategory,
               instancedMesh: instanced,
+              depthPrepass,
               capacity,
               freeIndices: [],
               count: 0,
@@ -590,6 +1046,10 @@ export class PlaceableMeshPool {
             { key, modelKey, error: modelErr.message },
             LOG_CATEGORY.RENDERING
           );
+          if (getBiomeSceneryAsset(modelKey))
+            throw new Error(`Protected terrain asset "${modelKey}" failed: ${modelErr.message}`, {
+              cause: modelErr,
+            });
           return null;
         }
       }
@@ -736,22 +1196,42 @@ export class PlaceableMeshPool {
                 const metaMap = this._metadata.get(gKey);
                 if (!metaMap) continue;
                 for (const [index, coords] of metaMap.entries()) {
-                  if (g.freeIndices.includes(index)) continue;
-                  const { gx, gy, scale, heightOffset } = coords || {
+                  const {
+                    gx,
+                    gy,
+                    scale,
+                    heightOffset,
+                    supportOffset = 0,
+                    position,
+                  } = coords || {
                     gx: 0,
                     gy: 0,
                     scale: { x: 1, y: 1, z: 1 },
                     heightOffset: 0,
+                    position: null,
                   };
-                  let h = 0;
-                  try {
-                    h = gm.getTerrainHeight?.(gx, gy) || 0;
-                  } catch (_) {
-                    h = 0;
+                  let instancePosition = position;
+                  if (!instancePosition) {
+                    let h = 0;
+                    try {
+                      h = gm.getTerrainHeight?.(gx, gy) || 0;
+                    } catch (_) {
+                      h = 0;
+                    }
+                    const world = gm.spatial.gridToWorld(
+                      gx + 0.5 + (coords.source?.gridOffsetX ?? 0),
+                      gy + 0.5 + (coords.source?.gridOffsetY ?? 0),
+                      0
+                    );
+                    const worldY = gm.spatial?.elevationUnit ? h * gm.spatial.elevationUnit : 0;
+                    instancePosition = {
+                      x: world.x,
+                      y: worldY + (heightOffset || 0) - supportOffset,
+                      z: world.z,
+                    };
+                    coords.position = instancePosition;
                   }
-                  const world = gm.spatial.gridToWorld(gx + 0.5, gy + 0.5, 0);
-                  const worldY = gm.spatial?.elevationUnit ? h * gm.spatial.elevationUnit : 0;
-                  dummy.position.set(world.x, worldY + (heightOffset || 0), world.z);
+                  dummy.position.set(instancePosition.x, instancePosition.y, instancePosition.z);
                   // Full spherical billboard: always face the camera at any pitch & yaw
                   // so the tree quad never collapses into a line from overhead or oblique angles.
                   // NOTE: This introduces pitch tilt (the sprite leans toward the camera) which
@@ -761,8 +1241,8 @@ export class PlaceableMeshPool {
                     dummy.lookAt(worldCamPos.x, worldCamPos.y, worldCamPos.z);
                   } else {
                     // Fallback: manually compute facing yaw (rare path if lookAt unavailable)
-                    const dx = worldCamPos.x - world.x;
-                    const dz = worldCamPos.z - world.z;
+                    const dx = worldCamPos.x - instancePosition.x;
+                    const dz = worldCamPos.z - instancePosition.z;
                     const faceYaw = Math.atan2(dx, dz);
                     dummy.rotation.set(0, faceYaw, 0);
                   }
@@ -777,6 +1257,8 @@ export class PlaceableMeshPool {
                 }
                 try {
                   inst.instanceMatrix.needsUpdate = true;
+                  inst.boundingSphere = null;
+                  inst.boundingBox = null;
                 } catch (_) {
                   /* ignore */
                 }
@@ -808,6 +1290,7 @@ export class PlaceableMeshPool {
         { key, type, error: err.message },
         LOG_CATEGORY.RENDERING
       );
+      if (getBiomeSceneryAsset(placeable?.modelKey)) throw err;
       // Capture error for diagnostics and attempt a fallback lightweight group so tests can proceed
       try {
         this._lastGroupCreateError = (err && err.message) || 'unknown';
@@ -879,9 +1362,15 @@ export class PlaceableMeshPool {
             newInst.setMatrixAt(i, m);
           }
         }
+        newInst.count = group.count;
         newInst.instanceMatrix.needsUpdate = true;
       } catch (_) {
         /* ignore copy failures */
+      }
+      if (group.depthPrepass) {
+        group.depthPrepass.instanceMatrix = newInst.instanceMatrix;
+        group.depthPrepass.count = newInst.count;
+        newInst.add(group.depthPrepass);
       }
       // Scene swap
       try {
@@ -895,6 +1384,7 @@ export class PlaceableMeshPool {
         /* ignore */
       }
       group.instancedMesh = newInst;
+      invalidatePlaceableBounds(group);
       // Migrate metadata map untouched; capacity change does not invalidate indices < count
       group.capacity = newCapacity;
       this._metrics.capacityExpansions += 1;
@@ -916,10 +1406,13 @@ export class PlaceableMeshPool {
   _updateMetrics() {
     this.gameManager?.sceneAutosave?.changed('terrain placements');
     let totalInstances = 0;
-    for (const g of this._groups.values()) totalInstances += g.count - g.freeIndices.length;
+    for (const g of this._groups.values()) {
+      totalInstances += g.count - g.freeIndices.length;
+      if (g.depthPrepass) g.depthPrepass.count = g.instancedMesh.count;
+    }
     this._metrics.groups = this._groups.size;
     this._metrics.instances = totalInstances;
-    if (typeof window !== 'undefined') {
+    if (this._publishMetrics && typeof window !== 'undefined') {
       window.__TT_METRICS__ = window.__TT_METRICS__ || {};
       window.__TT_METRICS__.placeables = {
         groups: this._metrics.groups,
@@ -992,8 +1485,9 @@ export class PlaceableMeshPool {
   /** Recompute Y positions for all live instances (call after terrain height changes). */
   async resyncHeights() {
     const start = (typeof performance !== 'undefined' && performance.now()) || Date.now();
+    const gm = this.gameManager;
+    let resynced = false;
     try {
-      const gm = this.gameManager;
       if (!gm || !gm.is3DModeActive?.()) return;
       const three = await this._ensureThree();
       if (!three) return;
@@ -1004,8 +1498,13 @@ export class PlaceableMeshPool {
         const metaMap = this._metadata.get(key);
         if (!metaMap) continue;
         for (const [index, coords] of metaMap.entries()) {
-          if (group.freeIndices.includes(index)) continue;
-          const { gx, gy, scale, heightOffset } = coords || {
+          const {
+            gx,
+            gy,
+            scale,
+            heightOffset,
+            supportOffset = 0,
+          } = coords || {
             gx: 0,
             gy: 0,
             scale: { x: 1, y: 1, z: 1 },
@@ -1017,9 +1516,24 @@ export class PlaceableMeshPool {
           } catch (_) {
             h = 0;
           }
-          const world = gm.spatial.gridToWorld(gx + 0.5, gy + 0.5, 0);
+          const world = gm.spatial.gridToWorld(
+            gx + 0.5 + (coords.source?.gridOffsetX ?? 0),
+            gy + 0.5 + (coords.source?.gridOffsetY ?? 0),
+            0
+          );
           const worldY = gm.spatial?.elevationUnit ? h * gm.spatial.elevationUnit : 0;
-          dummy.position.set(world.x, worldY + (heightOffset || 0), world.z);
+          const position = {
+            x: world.x,
+            y: worldY + (heightOffset || 0) - supportOffset,
+            z: world.z,
+          };
+          coords.position = position;
+          dummy.position.set(position.x, position.y, position.z);
+          dummy.rotation.set(0, coords.source?.angleRadians ?? 0, 0);
+          if (group.profile === 'billboard' && gm.threeSceneManager?.camera) {
+            const cameraPosition = gm.threeSceneManager.camera.position;
+            dummy.lookAt?.(cameraPosition.x, cameraPosition.y, cameraPosition.z);
+          }
           const useScale = scale || { x: 1, y: 1, z: 1 };
           dummy.scale.set(useScale.x ?? 1, useScale.y ?? 1, useScale.z ?? 1);
           dummy.updateMatrix();
@@ -1031,10 +1545,13 @@ export class PlaceableMeshPool {
         }
         try {
           inst.instanceMatrix.needsUpdate = true;
+          invalidatePlaceableBounds(group);
         } catch (_) {
           /* ignore */
         }
       }
+      this._revision += 1;
+      resynced = true;
     } catch (_) {
       /* ignore */
     } finally {
@@ -1052,6 +1569,12 @@ export class PlaceableMeshPool {
         /* ignore */
       }
     }
+    // Resync replaces hidden matrices, so the cutaway must recapture and reapply them.
+    if (
+      resynced &&
+      gm.threeSceneManager?._boundaryWallCutaway?.wallModels.some((model) => model.pool === this)
+    )
+      gm.terrainRebuilder?.request();
   }
 
   // ── Delegated methods (extracted to PlaceablePoolLifecycle.js) ──────────────

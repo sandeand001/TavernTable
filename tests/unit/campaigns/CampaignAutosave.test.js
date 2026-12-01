@@ -21,7 +21,12 @@ async function fixture({ timers = false, shared = false } = {}) {
   });
   board = { store };
   const campaign = await store.create({ name: 'Action-complete saves', ruleset: '2014' });
-  if (shared) store.storageInfo = { kind: 'host' };
+  let liveWrites = null;
+  if (shared) {
+    store.storageInfo = { kind: 'host' };
+    liveWrites = jest.fn().mockResolvedValue({ version: 1 });
+    store.publishLivePresentations = liveWrites;
+  }
   const catalog = { ruleset: '2014', entries: [], classes: [], enabledEntryIds: [] };
   const library = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
   const id = await library.create('Scout');
@@ -58,7 +63,18 @@ async function fixture({ timers = false, shared = false } = {}) {
     combat.syncMovementStatus();
   };
   if (timers) jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate'] });
-  return { ...board, actor, adapter, combat, writes, enqueues, begin, checkpoint, finish };
+  return {
+    ...board,
+    actor,
+    adapter,
+    combat,
+    writes,
+    enqueues,
+    liveWrites,
+    begin,
+    checkpoint,
+    finish,
+  };
 }
 
 afterEach(() => {
@@ -79,6 +95,7 @@ test('a saved external player step reconciles at an idle checkpoint and cannot b
   const camera = { ...gm.threeSceneManager.snapshotView(), zoom: 1.6 };
   gm.threeSceneManager.restoreView(camera);
   const visual = actor.__threeMesh;
+  const geometry = gm.campaignWorld.getMapGeometry(actor.mapId);
   await store.commitScene(campaign.id, {
     ruleset: library.ruleset,
     revision: before.sceneRevision,
@@ -89,6 +106,7 @@ test('a saved external player step reconciles at an idle checkpoint and cannot b
   await autosave.reconcile(accepted);
   expect(gm.placedTokens[0]).toBe(actor);
   expect(actor.__threeMesh).toBe(visual);
+  expect(gm.campaignWorld.getMapGeometry(actor.mapId)).toBe(geometry);
   expect(actor.world.x).toBe(2.5);
   expect(gm.threeSceneManager.snapshotView()).toEqual(camera);
   expect(library.sceneRevision).toBe(accepted.sceneRevision);
@@ -166,6 +184,109 @@ test('safe checkpoints remain in memory without enqueuing scene writes before th
   expect(autosave.status.state).toBe('saved');
 });
 
+test('a shared DM move publishes live checkpoints while coalescing durable writes', async () => {
+  const { autosave, adapter, actor, begin, checkpoint, enqueues, writes, liveWrites, library } =
+    await fixture({ shared: true, timers: true });
+  begin();
+  checkpoint(3);
+  await Promise.resolve();
+  expect(liveWrites).toHaveBeenCalledTimes(1);
+  expect(liveWrites.mock.calls[0][1].presentations[0]).toMatchObject({
+    motion: { completed: false, continuing: true, route: [{ gridX: 3 }] },
+  });
+  await jest.advanceTimersByTimeAsync(100);
+  expect(enqueues).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1899);
+  expect(enqueues).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(1);
+  await library.flush();
+  await autosave.writing;
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(adapter.isMovementInProgress(actor)).toBe(true);
+  expect(autosave.status.state).toBe('saved');
+  expect(writes.mock.calls[0][1].presentations[0].motion.continuing).toBe(true);
+  expect(writes.mock.calls[0][1].presentations[0].motion.route[0].gridX).toBe(3);
+  checkpoint(4);
+  await jest.advanceTimersByTimeAsync(2000);
+  await library.flush();
+  await autosave.writing;
+  expect(writes).toHaveBeenCalledTimes(2);
+  expect(writes.mock.calls[1][1].presentations[0]).toMatchObject({
+    motion: {
+      from: { gridX: 3 },
+      route: [expect.objectContaining({ gridX: 4 })],
+      continuing: true,
+    },
+  });
+  expect(adapter.isMovementInProgress(actor)).toBe(true);
+});
+
+test('live movement keeps the order of notices queued behind an in-flight packet', async () => {
+  const { autosave, actor, liveWrites } = await fixture({ shared: true });
+  let release;
+  liveWrites.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+  const point = (gridX) => ({
+    mapId: 'map-main',
+    gridX,
+    gridY: 1,
+    facingAngle: 0,
+    pose: { kind: 'ground', world: { x: gridX + 0.5, y: 0, z: 1.5 } },
+  });
+  const publish = (name, x) =>
+    autosave.publishLivePresentation({
+      tokenId: actor.id,
+      commandId: `live-order-${name}`,
+      kind: 'move',
+      motion: {
+        kind: 'walk',
+        completed: false,
+        continuing: true,
+        from: point(x),
+        route: [point(x + 1)],
+      },
+    });
+  publish('first', 1);
+  await Promise.resolve();
+  publish('second', 2);
+  publish('third', 3);
+  release();
+  await autosave.liveTask;
+  await autosave.liveTask;
+  expect(
+    liveWrites.mock.calls.map(([, packet]) =>
+      packet.presentations.map(({ commandId }) => commandId)
+    )
+  ).toEqual([['live-order-first'], ['live-order-second', 'live-order-third']]);
+});
+
+test('same-journey live checkpoints coalesce into one bounded presentation', async () => {
+  const { begin, checkpoint, finish, liveWrites, writes, autosave } = await fixture({
+    shared: true,
+  });
+  begin();
+  checkpoint(2);
+  checkpoint(3);
+  for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+  expect(liveWrites).toHaveBeenCalledTimes(1);
+  const packet = liveWrites.mock.calls[0][1];
+  expect(packet.presentations).toHaveLength(1);
+  expect(new Set(packet.presentations.map(({ commandId }) => commandId)).size).toBe(1);
+  expect(packet.presentations[0].motion).toMatchObject({
+    from: { gridX: 1 },
+    route: [
+      { gridX: 2, pose: { world: { x: 2.5 } } },
+      { gridX: 3, pose: { world: { x: 3.5 } } },
+    ],
+    completed: false,
+    continuing: true,
+  });
+  finish();
+  await autosave.flush();
+  expect(writes.mock.calls[0][1].presentations[0].commandId).toBe(
+    packet.presentations[0].commandId
+  );
+});
+
 test('multiplayer regression: DM autosave sends the actual safe route separately from the persisted checkpoint and acknowledges its prefix', async () => {
   const { autosave, begin, checkpoint, finish, writes, actor } = await fixture({ shared: true });
   begin();
@@ -177,7 +298,7 @@ test('multiplayer regression: DM autosave sends the actual safe route separately
   expect(change.presentations[0]).toMatchObject({
     tokenId: actor.id,
     kind: 'move',
-    motion: { kind: 'walk', completed: true, from: { gridX: 1 } },
+    motion: { kind: 'walk', completed: true, continuing: false, from: { gridX: 1 } },
   });
   expect(change.presentations[0].motion.route.map(({ gridX }) => gridX)).toEqual([2, 3, 4]);
   expect(JSON.parse(change.scene)).not.toHaveProperty('presentations');
@@ -187,9 +308,28 @@ test('multiplayer regression: DM autosave sends the actual safe route separately
   finish();
   await autosave.flush();
   expect(writes.mock.calls[0][1].presentations[0].motion.from.gridX).toBe(4);
+  expect(writes.mock.calls[0][1].presentations[0].motion.continuing).toBe(false);
   expect(writes.mock.calls[0][1].presentations[0].motion.route.map(({ gridX }) => gridX)).toEqual([
     5,
   ]);
+});
+
+test('DM checkpoint capture preserves the controller facing at a route corner', async () => {
+  const { autosave, begin, finish, writes, actor, adapter } = await fixture({
+    shared: true,
+  });
+  begin();
+  actor.gridX = 1;
+  actor.gridY = 2;
+  actor.world = { x: 1.5, y: 0, z: 2.5 };
+  actor.facingAngle = 0;
+  adapter.recordStablePlacement(actor);
+  finish();
+  await autosave.flush();
+  const route = writes.mock.calls[0][1].presentations[0].motion.route;
+  expect(route[0].facingAngle).toBe(0);
+  expect(actor.facingAngle).toBe(0);
+  expect(adapter.getStablePlacement(actor).facingAngle).toBe(0);
 });
 
 test('multiplayer regression: an atomic character-and-scene commit carries pending DM movement too', async () => {
