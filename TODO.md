@@ -2956,6 +2956,10 @@ tracked below; this is not a claim of production readiness.
       assertions. All 116 current browser cases pass with the real encrypted
       assets, and 588 focused retained unit checks pass. Full exact-head CI
       remains required before merging PR #29.
+      A software-WebGL cross-check also exposed an old hardware-only assumption:
+      scene checks treated the supported renderer-fallback warning as an
+      application failure. Only that exact severity/category/context/message is
+      allowed; every unexpected warning and error remains a failure.
 - [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
       Main currently has no required-check rule. The integration publisher waits
       for full CI manually; adding a permanent administrator-inclusive required

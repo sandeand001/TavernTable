@@ -2474,6 +2474,9 @@ Player startup waits for the real application and its opening dialog to finish,
 not just the first model to appear. The Hearthfold scenery matrix is partitioned
 by current biome family so each failure identifies its variants and independent
 families can use the existing CI shards.
+Software WebGL is supported. Scene-diagnostic assertions allow only the known
+renderer-fallback warning; unexpected warnings, asset failures and application
+errors still fail acceptance.
 Fork pull requests do not receive the secret; their skipped browser gate cannot
 produce a full **CI result** success. A maintainer must review and validate those
 changes on a trusted branch before merging. Other protected artwork/rig packs

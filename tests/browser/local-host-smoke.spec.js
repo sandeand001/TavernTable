@@ -95,6 +95,27 @@ async function openPlayerPage(target, url) {
   });
 }
 
+async function expectNoSceneErrors(target) {
+  const errors = await target.evaluate(async () => {
+    const { errorHandler, ERROR_SEVERITY, ERROR_CATEGORY } =
+      await import('/src/utils/error/ErrorHandler.js');
+    return errorHandler
+      .getErrors()
+      .filter(
+        ({ severity, category, context, message }) =>
+          !(
+            severity === ERROR_SEVERITY.WARNING &&
+            category === ERROR_CATEGORY.RENDERING &&
+            context?.context === 'ThreeSceneManager.createRenderer' &&
+            message ===
+              'Hardware graphics are unavailable in this browser; using software rendering'
+          )
+      )
+      .map(({ message }) => message);
+  });
+  expect(errors).toEqual([]);
+}
+
 async function clickLogicalPortal(target, id) {
   await target.waitForFunction(
     (key) => !!window.gameManager?.threeSceneManager?.scene.getObjectByName(`LogicalPortal:${key}`),
@@ -5752,11 +5773,7 @@ test('the native building showcase has distinct enterable homes and a shop for h
       showcase.cases[1].floorId,
       { timeout: 60000 }
     );
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -6001,11 +6018,7 @@ test('the native townhouse has enterable, furnished floors and usable stairs for
     }, fixture);
     expect(restored.ground).toContain('hearthfold-townhouse-settle');
     expect(restored.upper).toContain('hearthfold-townhouse-double-bed');
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -6224,11 +6237,7 @@ test('the native village trade trio has enterable furnished buildings for host a
       };
     }, showcase.exteriorId);
     expect(restored).toEqual({ buildings: 3, yards: 3, floors: 3 });
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -6521,11 +6530,7 @@ test('the native weaver tailor and herbalist are playable for host and player', 
     }, showcase);
     expect(restored.buildings).toBe(3);
     expect(restored.upper).toContain('hearthfold-weaver-spinning-wheel');
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -6866,11 +6871,7 @@ test('the native healer, jetty inn and L-shaped tavern are playable for host and
     }, showcase);
     expect(restored.buildings).toBe(3);
     expect(restored.upper).toContain('hearthfold-cottage-bed');
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -12117,11 +12118,7 @@ test('the native merchant, barn and chapel are playable for host and player', as
     }, showcase);
     expect(restored.buildings).toBe(3);
     expect(restored.upper).toContain('hearthfold-townhouse-double-bed');
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
@@ -12402,11 +12399,7 @@ test('the native open smithy has usable entrances and a roofless workshop for ho
       };
     }, fixture);
     expect(restored).toEqual({ entrances: 2, fixtures: 7 });
-    const errors = await page.evaluate(async () => {
-      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
-      return errorHandler.getErrors().map(({ message }) => message);
-    });
-    expect(errors).toEqual([]);
+    await expectNoSceneErrors(page);
   } finally {
     await playerContext?.close();
     await stopFixtureHost(protectedHost);
