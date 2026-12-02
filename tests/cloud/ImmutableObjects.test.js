@@ -40,10 +40,28 @@ test(
     t.after(() => runtime.close());
     const campaignId = randomUUID();
     const scene = '{"fixture":"one immutable value"}';
+    const absent = Promise.withResolvers();
+    const firstFinished = Promise.withResolvers();
+    let reservations = 0;
     const references = await Promise.all(
-      Array.from({ length: 4 }, () =>
-        new ImmutableCloudObjects({ bucket: runtime.bucket }).stage(campaignId, 'scene', scene)
-      )
+      Array.from({ length: 4 }, async (_, index) => {
+        let calls = 0;
+        try {
+          return await new ImmutableCloudObjects({ bucket: runtime.bucket }).stage(
+            campaignId,
+            'scene',
+            scene,
+            async () => {
+              if (++calls !== 2) return;
+              if (++reservations === 4) absent.resolve();
+              await absent.promise;
+              if (index !== 0) await firstFinished.promise;
+            }
+          );
+        } finally {
+          if (index === 0) firstFinished.resolve();
+        }
+      })
     );
     for (const reference of references) assert.deepEqual(reference, references[0]);
     const [files] = await runtime.bucket.getFiles({ prefix: `campaigns/${campaignId}/objects/` });
@@ -60,17 +78,61 @@ test(
 );
 
 test(
-  'the pinned Firebase emulator omits GCS create-only preconditions; real-service enforcement needs its separate approved proof',
+  'GCS upload generation conditions preserve existing bytes and reject stale replacements for one-shot and resumable uploads',
+  { timeout: 30000 },
+  async (t) => {
+    const runtime = await createEmulatorRuntime();
+    t.after(() => runtime.close());
+    for (const resumable of [false, true]) {
+      const file = runtime.bucket.file(`precondition-fixture/${randomUUID()}.bin`);
+      const options = { resumable, preconditionOpts: { ifGenerationMatch: 0 } };
+      await file.save(Buffer.from('original'), structuredClone(options));
+      const [original] = await file.getMetadata();
+      await assert.rejects(file.save(Buffer.from('different'), structuredClone(options)), {
+        code: 412,
+      });
+      assert.deepEqual((await file.download())[0], Buffer.from('original'));
+      assert.equal((await file.getMetadata())[0].generation, original.generation);
+      const replace = {
+        resumable,
+        preconditionOpts: { ifGenerationMatch: original.generation },
+      };
+      await file.save(Buffer.from('replacement'), structuredClone(replace));
+      const [replacement] = await file.getMetadata();
+      assert.notEqual(replacement.generation, original.generation);
+      await assert.rejects(file.save(Buffer.from('stale'), structuredClone(replace)), {
+        code: 412,
+      });
+      assert.deepEqual((await file.download())[0], Buffer.from('replacement'));
+      assert.equal((await file.getMetadata())[0].generation, replacement.generation);
+    }
+  }
+);
+
+test(
+  'competing create-only GCS uploads publish exactly one winner without replacing its bytes or generation',
   { timeout: 30000 },
   async (t) => {
     const runtime = await createEmulatorRuntime();
     t.after(() => runtime.close());
     const file = runtime.bucket.file(`precondition-fixture/${randomUUID()}.bin`);
-    const options = { resumable: false, preconditionOpts: { ifGenerationMatch: 0 } };
-    await file.save(Buffer.from('original'), structuredClone(options));
-    await file.save(Buffer.from('different'), structuredClone(options));
+    const values = ['first', 'second', 'third', 'fourth'];
+    const results = await Promise.allSettled(
+      values.map((value) =>
+        file.save(Buffer.from(value), {
+          resumable: false,
+          preconditionOpts: { ifGenerationMatch: 0 },
+        })
+      )
+    );
+    const winners = results.flatMap((result, index) =>
+      result.status === 'fulfilled' ? [index] : []
+    );
+    assert.equal(winners.length, 1);
+    for (const result of results)
+      if (result.status === 'rejected') assert.equal(result.reason.code, 412);
     const [persisted] = await file.download();
-    assert.equal(persisted.toString('utf8'), 'different');
+    assert.equal(persisted.toString('utf8'), values[winners[0]]);
   }
 );
 

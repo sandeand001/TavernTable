@@ -424,8 +424,12 @@ Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
 See the [archived setup and compatibility evidence](./.attic/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
 
-The pinned Storage emulator does not enforce GCS generation preconditions.
-Its explicit characterization test is not a create-only safety proof.
+The source-patched Storage emulator enforces GCS upload `ifGenerationMatch`,
+including create-only writes and resumable uploads, at its atomic write point.
+Real SDK regressions require one concurrent winner and preserve the original
+bytes/generation after a rejected write. Other GCS generation operations, including
+conditional deletion, still require separate real-service evidence; emulator
+coverage is not a production safety proof. See the [toolchain source fixes](./tools/vendor/README.md).
 The [separately approved real Storage canary](./.attic/proposals/cloud-migration-preparation.md#immutable-object-primitive-approved-production-proof)
 verified overwrite rejection and cleanup; production-only error branches also
 have focused external-service fault tests. Normal test commands never run that

@@ -650,8 +650,9 @@
 - **Private immutable cloud object (development storage/publication implemented)**:
   server-scoped content-addressed JSON, exact UTF-8 bytes/SHA-256 and GCS generation.
   Existing content is verified, never silently overwritten or repaired.
-  The pinned Firebase emulator omits GCS create-only enforcement; a separately
-  approved, cleaned-up real canary proved 412 rejection. Normal tests remain
+  The source-patched Firebase emulator enforces upload generation conditions;
+  deterministic SDK races require one immutable generation. A separately
+  approved, cleaned-up real canary proved real-service 412 rejection. Normal tests remain
   demo-only, and production-only fault branches have explicit external-service
   fixtures. Upload completion alone is not a committed campaign save.
 - **Durable cloud command receipt (canonical/access/import development implemented)**: a UID/context-bound
