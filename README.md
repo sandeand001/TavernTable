@@ -83,9 +83,15 @@ Restart the local host after changing server code or bundled resource manifests.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
-- **Characters** lists campaign-owned character cards above DM-only creation.
+- **Characters** lists campaign-owned cards in collapsible **Player Characters**
+  and **NPCs** sections, with Friendly/Neutral/Hostile NPC disclosures. Groups
+  start expanded and keep their open/closed state during roster refreshes and
+  filtering. **Create Character** opens the DM-only in-app creation dialog;
+  creation options are no longer inline.
   Cards initially show only names. Select a name to reveal sheet, focus,
   assignment and placement controls; collapsed cards remain draggable.
+  **Remove from map** on a placed card saves only the placement removal, keeping
+  the character and its sheet. The old Placement Mode section is retired.
   Create a character with a name, searchable token appearance and PC/NPC type.
   The available appearances include Mannequin, Knight, Mutant, Female Archer,
   Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
@@ -93,6 +99,8 @@ Restart the local host after changing server code or bundled resource manifests.
   appearances require configured protected-model access.
   NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
   before placement and survives reopening and JSON backups.
+  The picker shows public appearance names, including **Zombie**, rather than
+  exposing legacy internal IDs.
 - The DM can assign PCs or NPCs to several players, at creation or afterward.
   Players see only assigned roster records. A DM-designated placement area
   allows them to drag an unplaced character onto a valid floor; the DM can also
@@ -128,9 +136,53 @@ Restart the local host after changing server code or bundled resource manifests.
   terrain placeables controls are retired; saved scenery and shared generation
   remain supported. Grid Configuration and Terrain Tools sit below biome families
   in **Map creation**, including **Terrain Tools > View > Show underground**.
+  Biome Families expands within the blade; it has no separate nested scrollbar.
+- The main menu opens on **Characters**, with **Compendium**, **Map creation**
+  and **Settings** completing the four-tab layout. Dice history lives in each
+  character sheet; the old shared Dice Log tab is retired. The separate
+  **Roll Dice** controls remain available, and existing shared-roll archives
+  are retained in campaign saves.
 - Menu buttons and text entries share consistent typography, padding, borders
   and corners. Selected, disabled and destructive controls retain distinct
   states; radial geometry and native toggles keep their functional shapes.
+- **Settings > Appearance** offers **Preset**, independent
+  **Light/Dark/Follow system**, and a live **Opacity** slider. Opacity runs from
+  0-100% for every preset and Custom, changing panel backgrounds without fading
+  text or controls. A manual value survives preset, material and mode changes;
+  **Default** restores the current material's preset opacity.
+  The presets are Monochrome, CRT Terminal,
+  Aero, Windows 10, Windows 11, Pastel Desktop, Retro Desktop, Botanical Journal
+  and Art Deco. They replace the old style set with different typography,
+  section arrangements, window chrome, button shapes and materials, without
+  moving menus or the map. Colorful presets combine contrasting hues across
+  neutral surfaces and independently colored titles; Monochrome and Terminal
+  intentionally retain their reference looks. Aero, Acrylic and Mica materials
+  use a shared translucent backing, faint inset tints and backdrop blur.
+  The map draws behind see-through menus without shifting the playable view,
+  picking or elevation calibration. Opaque mode retains the original viewport.
+  **Custom** is a separate disclosure. **Start from preset** copies the selected
+  appearance; **Style** and **Colors** can then be sourced independently.
+  Typography, button shape, borders, section layout, title bars and material
+  each have their own selector. Light and dark colors are independent, with
+  explicit background, surface, text, accent, title, secondary, tertiary and
+  border roles, including paired foreground colors. All pickers preview live;
+  custom colors are not automatically corrected for contrast. Choosing a preset
+  turns Custom off without discarding its choices. Previously stored custom
+  colors and mode survive the appearance-schema upgrade without an account write.
+  Version-one/two settings keep their existing material opacity until explicitly
+  adjusted; saved manual opacity follows the account, including an exact 0%.
+  Preset readability checks cover navigation, settings, the compendium, all six
+  sheet views and gradient/translucent surfaces against black and white map
+  extremes. Rendered-pixel tests verify that real sidebar and sheet content
+  actually transmit the backdrop, rather than only checking CSS alpha.
+  Native dropdown rows have
+  opaque backgrounds and paired normal, selected and disabled colors.
+  **Save** stores the choices on the account, **Revert** restores loaded choices,
+  and **Reload** resolves another window's changes or an unconfirmed save. Cloud
+  choices follow the signed-in UID across campaigns and devices; local choices
+  follow the host identity or individual invitation, not browser storage.
+  Character-sheet popouts follow live colors and feature changes. Monochrome is
+  the provisional default for new accounts, pending visual review.
 - Click a creature to select it and open its radial menu; right-click also works.
   Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
@@ -1470,7 +1522,8 @@ Character sheets share one non-modal window:
 - Inside the game, drag the title bar to move it, and the bottom-right handle to resize it.
   The map remains interactive around the window.
 - In-app **− (Minimize)** collapses it to a movable title bar. **□ (Restore)** brings back
-  its tabs and previous full size.
+  its tabs and previous full size. The collapsed height fits the actual themed
+  title bar and borders, and stays within the viewport when styles change.
 - Selecting creatures while minimized updates the selected sheet but leaves the
   window collapsed. Choosing **Character Sheet** from a creature menu restores it.
 - Each creature gets its own tab. Selecting a creature on the map creates or
@@ -1487,7 +1540,8 @@ Character sheets share one non-modal window:
   Selecting creatures does not reopen a closed window; use Character Sheet again.
 - The `x` on a tab closes just that sheet. Deleting a creature also removes its tab.
 - Each tab includes the selected campaign's character sheet and a health bar. **Core** holds
-  editable speed; **Combat** shows remaining movement with a progress bar.
+  editable speed and concise labelled controls without inline help; **Combat**
+  shows remaining movement with a progress bar.
   Pace/style controls stay available across sections. The **Compendium** has its own sidebar tab.
   Character records persist locally; the board, token links and window layout
   do not yet persist across page reloads.
@@ -1647,7 +1701,7 @@ Equipment/spell **Details** buttons on the sheet open the same sidebar entry.
   slot and track concentration. Casting values, supported upcast/cantrip damage
   and class spell-slot progression are calculated. Concentration can be ended
   explicitly; **Long rest** restores HP/slots and clears concentration.
-- Roll buttons use the shared dice system and Dice Log. Single
+- Roll buttons use the shared dice system and record character-sheet history. Single
   d4/d6/d8/d10/d12/d20 rolls use the selected player color when the 3D renderer
   is available. Authorized player commands can carry multiple physical dice in
   the same roll. Rolling damage does not cast a spell or spend another slot.
@@ -1946,9 +2000,8 @@ not automatic item-use effects.
 **Recent uses & follow-up rolls** is a vertical panel on the right of the character
 window. It stays visible while the main sheet scrolls and has its own scrollbar.
 In narrow windows it stacks above the sheet instead of squeezing the controls.
-Character names are omitted from this per-character panel; the shared Dice Log
-still identifies who rolled.
-Both logs show compact results such as **Longsword attack: 23**. Hover over the
+Character names are omitted from this per-character panel.
+Results are compact, such as **Longsword attack: 23**. Hover over the
 dotted-underlined total for the actual dice, modifiers, kept advantage/disadvantage
 die and physical/digital source. Totals can also receive keyboard focus and expose
 the breakdown to assistive technology. Non-roll uses/messages remain plain text.

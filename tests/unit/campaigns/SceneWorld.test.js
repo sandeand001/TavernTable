@@ -398,10 +398,10 @@ test('autosave acknowledges a complete board and rejects conflicting scene/chara
     gameManager: gm,
     library,
     combat,
-    getRollLog: () => [{ message: 'Check: 17', type: 'roll', timestamp: '12:01', id: 1 }],
   });
   try {
     await autosave.start();
+    autosave.restoreRollLog([{ message: 'Check: 17', type: 'roll', timestamp: '12:01', id: 1 }]);
     expect(autosave.status.state).toBe('saved');
     terrain.setHeightAt(2, 2, 9);
     await library.edit(id, { name: 'Saved name' });

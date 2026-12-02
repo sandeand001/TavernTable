@@ -85,6 +85,36 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+test('legacy shared-roll archives survive reconciliation and later saves without a sidebar', async () => {
+  const { autosave, store, campaign, library } = await fixture();
+  const current = await store.readCharacters(campaign.id);
+  const scene = decodeScene(current.scene, { ruleset: library.ruleset, library });
+  const archive = [
+    {
+      id: 1,
+      type: 'roll',
+      timestamp: '12:00:00',
+      message: 'Archived d20: 17',
+      rollResult: null,
+    },
+  ];
+  scene.rollLog = archive;
+  await store.commitScene(campaign.id, {
+    ruleset: library.ruleset,
+    revision: current.sceneRevision,
+    charactersRevision: current.revision,
+    scene: encodeScene(scene, { ruleset: library.ruleset, library }),
+  });
+  await autosave.reconcile(await store.readCharacters(campaign.id));
+  autosave.changed('camera');
+  await autosave.flush();
+  const saved = decodeScene((await store.readScene(campaign.id)).scene, {
+    ruleset: library.ruleset,
+    library,
+  });
+  expect(saved.rollLog).toEqual(archive);
+});
+
 test('a saved external player step reconciles at an idle checkpoint and cannot be overwritten by the next DM autosave', async () => {
   const { autosave, gm, store, campaign, library, actor } = await fixture();
   const before = await store.readCharacters(campaign.id);

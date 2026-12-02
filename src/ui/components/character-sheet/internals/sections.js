@@ -79,7 +79,6 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
           <option value="" ${selected(character.classId === '')}>Custom / no class</option>
           ${context.services.catalog.classes.map((entry) => `<option value="${escape(entry.id)}" ${selected(entry.id === character.classId)}>${escape(entry.name)}</option>`).join('')}
         </select></label>
-        <p class="sheet-reference">Temporary manual selection. A future character builder (charactermancer) will determine class.</p>
       </section>
       <div class="sheet-core-grid">
         <section class="sheet-card"><h4>Ability scores</h4>
@@ -93,7 +92,6 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
         </section>
         <section class="sheet-card"><h4>Movement</h4>
           ${field('Character speed (feet)', 'speed', character.speed, 'number', 'min="0" max="1000" step="1"')}
-          <p class="sheet-reference">Base speed for this character. Combat shows remaining turn movement.</p>
           <h4>Creature targeting tags</h4>
           <div class="sheet-target-tags" data-sheet-key="targeting-tags" role="group" aria-label="Targeting tags">
             <label>Allegiance<select aria-label="Creature allegiance" data-targeting-tag="allegiance">
@@ -129,15 +127,6 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
             aria-label="${label}" ${checked(traits[key])}> ${label}</label>`
             )
             .join('')}
-          <p class="sheet-reference">Flying speed grants Take flight on the creature radial menu. Take flight rises 5 feet; Raise and Lower spend their chosen distance.
-            Drop relinquishes flight for a zero-movement-cost fall, with normal damage and Prone rules.
-            This speed setting is base/manual flight. Casting Fly automatically grants separate, temporary flight to selected willing creatures, including self, without changing this field.
-            Other spell and item flight still requires manual application; owning an item does not activate its effect.
-            Available flight otherwise prevents ledge-fall damage. Hover, or magical support such as 2014 Fly, keeps a creature aloft while Prone or unable to move.
-            Can hover is a rules protection, not the stationary flying animation.
-            Feather Fall is an already-applied effect and ends on landing; this toggle does not cast or spend a spell slot.
-            Monk Slow Fall (level 4+) prompts for a reaction at the start of a damaging fall.
-            Other protections and condition changes are manual.</p>
           <h4>Targeting configuration</h4>
           <label class="sheet-field">Action<select aria-label="Action targeting configuration">
             ${characterActionOptions(context.services.library, context.token, {}, snapshot)
@@ -152,7 +141,6 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
               .join('')}
           </select></label>
           <button type="button" data-sheet-action="configure-targeting">Edit targeting profile</button>
-          <p class="sheet-reference">Reviewed targeting follows this campaign's edition. Configure unsupported abilities here; overrides are static and can be reset.</p>
           <h4>Saving throws</h4>
           ${ABILITIES.map(
             (ability) => `<div class="sheet-check-row">

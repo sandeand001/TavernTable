@@ -43,6 +43,23 @@ const history = () => sheets.root.querySelector('aside[aria-label="Recent action
 const labels = () =>
   Array.from(history().querySelectorAll('[data-history-entry] > strong'), (row) => row.textContent);
 
+test('sheet rolls keep their character history and breakdown without a global dice logger', async () => {
+  const previous = window.sidebarController;
+  window.sidebarController = { switchTab: jest.fn() };
+  jest.spyOn(Math, 'random').mockReturnValue(0.5);
+  try {
+    await sheets.open(token);
+    sheets.root.querySelector('[aria-label="Roll Strength check"]').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(labels()).toHaveLength(1);
+    expect(labels()[0]).toContain('Strength check');
+    expect(history().querySelector('.roll-total').title).toContain('1d20');
+  } finally {
+    if (previous) window.sidebarController = previous;
+    else delete window.sidebarController;
+  }
+});
+
 test('a separate history rail stays outside customizable sections and switches between All and This turn', async () => {
   await sheets.open(token);
   expect(history()).not.toBeNull();

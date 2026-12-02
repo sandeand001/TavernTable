@@ -436,7 +436,7 @@ describe('Tabbed in-app character sheets', () => {
 
     expect(sheets.minimized).toBe(true);
     expect(sheets.root.hidden).toBe(false);
-    expect(sheets.root.style.height).toBe('48px');
+    expect(sheets.root.style.height).toBe('auto');
     expect(sheets.root.dataset.minimized).toBe('true');
     expect(toggle.getAttribute('aria-label')).toBe('Restore character sheets');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
@@ -460,7 +460,7 @@ describe('Tabbed in-app character sheets', () => {
 
     expect(sheets.root.style.left).toBe('160px');
     expect(sheets.root.style.top).toBe('170px');
-    expect(sheets.root.style.height).toBe('48px');
+    expect(sheets.root.style.height).toBe('auto');
     sheets.restore();
     expect(sheets.root.style.left).toBe('160px');
     expect(sheets.root.style.top).toBe('170px');
@@ -477,7 +477,7 @@ describe('Tabbed in-app character sheets', () => {
     await gameManager.token3DAdapter.setSelectedToken(second);
 
     expect(sheets.minimized).toBe(true);
-    expect(sheets.root.style.height).toBe('48px');
+    expect(sheets.root.style.height).toBe('auto');
     expect(sheets.activeToken).toBe(second);
     expect(sheets.tabs.size).toBe(2);
     sheets.restore();

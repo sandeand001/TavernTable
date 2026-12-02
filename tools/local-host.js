@@ -306,6 +306,21 @@ async function startLocalHost({
           return;
         }
         const identity = authority.profile(session);
+        if (url.pathname === '/api/session/appearance') {
+          if (request.method === 'GET') {
+            jsonResponse(response, 200, authority.getAppearance(session));
+            return;
+          }
+          if (request.method !== 'POST')
+            throw failure(405, 'Use GET or POST for account appearance');
+          if (request.headers['x-taverntable-host'] !== identity.csrf)
+            throw failure(403, 'Invalid session request');
+          if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            throw failure(415, 'Appearance requests require application/json');
+          const input = await requestBody(request, 4096);
+          jsonResponse(response, 200, authority.saveAppearance(session, input));
+          return;
+        }
         if (url.pathname === '/api/protected-asset-key') {
           if (request.method !== 'POST') throw failure(405, 'Use POST for protected model access');
           if (!localKeyAccess)

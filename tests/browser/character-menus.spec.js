@@ -3,7 +3,20 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { test, expect } = require('@playwright/test');
+const { createCanvas, loadImage } = require('canvas');
 const { createCharacter, dragCard } = require('../helpers/browserSavedCharacters.js');
+
+const appearancePresets = [
+  'monochrome',
+  'terminal',
+  'aero',
+  'windows10',
+  'windows11',
+  'pastel',
+  'retro',
+  'botanical',
+  'deco',
+];
 
 const root = path.resolve(__dirname, '..', '..');
 let child, directory, url, key;
@@ -57,7 +70,13 @@ async function openCampaign(page, name) {
   await picker.getByLabel('Campaign ruleset').selectOption('2014');
   await picker.getByRole('button', { name: 'Create & open campaign' }).click();
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
-  await page.getByRole('tab', { name: 'Characters', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Characters', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
+  await expect(page.locator('#creatures-panel')).toBeVisible();
+  await expect(page.getByRole('tab', { name: /Dice Log/ })).toHaveCount(0);
+  await expect(page.locator('#dice-log-panel')).toHaveCount(0);
 }
 
 async function floorPoint(page, gridX, gridY) {
@@ -83,10 +102,152 @@ async function floorPoint(page, gridX, gridY) {
   );
 }
 
+async function inspectAppearanceContrast(page) {
+  return page.evaluate(() => {
+    const styles = new Map();
+    const css = (element) => {
+      if (!styles.has(element)) styles.set(element, getComputedStyle(element));
+      return styles.get(element);
+    };
+    const rgba = (value) => {
+      if (value === 'transparent') return [0, 0, 0, 0];
+      if (!/^rgba?\(/.test(value)) throw new Error(`Unsupported contrast color: ${value}`);
+      const channels = value.match(/[\d.]+/g).map(Number);
+      return [...channels.slice(0, 3), channels[3] ?? 1];
+    };
+    const over = (front, back) => {
+      const alpha = front[3] + back[3] * (1 - front[3]);
+      return alpha === 0
+        ? [0, 0, 0, 0]
+        : [
+            ...front
+              .slice(0, 3)
+              .map(
+                (value, index) =>
+                  (value * front[3] + back[index] * back[3] * (1 - front[3])) / alpha
+              ),
+            alpha,
+          ];
+    };
+    const luminance = (color) =>
+      color
+        .slice(0, 3)
+        .map((channel) => {
+          const value = channel / 255;
+          return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        })
+        .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+    const gradients = new Set();
+    const pixel = (element, foreground = null) => {
+      let candidates = [foreground || [0, 0, 0, 0]];
+      const pane = element.closest('.character-sheet-window,#right-sidebar');
+      for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+        const style = css(ancestor);
+        let stops = [[0, 0, 0, 0]];
+        if (style.backgroundImage !== 'none') {
+          gradients.add(ancestor.className);
+          const colors = style.backgroundImage.match(/rgba?\([^)]+\)/g);
+          if (!style.backgroundImage.startsWith('linear-gradient(') || !colors)
+            throw new Error(`Unsupported contrast background: ${style.backgroundImage}`);
+          stops = colors.map(rgba);
+        }
+        candidates = candidates.flatMap((color) =>
+          stops.map((stop) => {
+            const composed = over(color, over(stop, rgba(style.backgroundColor)));
+            composed[3] *= Number(style.opacity);
+            return composed;
+          })
+        );
+        if (ancestor === pane) break;
+      }
+      return candidates.flatMap((color) =>
+        [
+          [0, 0, 0, 1],
+          [255, 255, 255, 1],
+        ].map((backdrop) => over(color, backdrop))
+      );
+    };
+    const failures = [];
+    let checked = 0;
+    for (const selector of ['.character-sheet-window', '#right-sidebar']) {
+      const root = document.querySelector(selector);
+      if (!root) throw new Error(`Missing contrast root: ${selector}`);
+      const elements = new Set();
+      const text = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      while (text.nextNode())
+        if (text.currentNode.textContent.trim()) elements.add(text.currentNode.parentElement);
+      for (const control of root.querySelectorAll(
+        'input:not([type="hidden"],[type="checkbox"],[type="radio"],[type="range"],[type="file"],[type="color"]),select,textarea'
+      ))
+        elements.add(control);
+      for (const element of elements) {
+        const style = css(element);
+        const bounds = element.getBoundingClientRect();
+        if (
+          !element.getClientRects().length ||
+          style.visibility !== 'visible' ||
+          (bounds.width <= 1 && bounds.height <= 1) ||
+          element.closest('[hidden],[aria-hidden="true"],button:disabled,fieldset:disabled') ||
+          element.matches(':disabled')
+        )
+          continue;
+        const placeholder =
+          element.matches('input,textarea') && !element.value && element.placeholder;
+        const textStyle = placeholder ? getComputedStyle(element, '::placeholder') : style;
+        const foreground = rgba(textStyle.color);
+        if (placeholder) foreground[3] *= Number(textStyle.opacity);
+        const backgrounds = pixel(element);
+        const contrast = Math.min(
+          ...pixel(element, foreground).map((front, index) => {
+            const first = luminance(front);
+            const second = luminance(backgrounds[index]);
+            return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+          })
+        );
+        checked++;
+        if (contrast < 4.5)
+          failures.push({
+            text: (
+              placeholder ||
+              [...element.childNodes]
+                .filter((node) => node.nodeType === Node.TEXT_NODE)
+                .map((node) => node.textContent)
+                .join('')
+                .trim() ||
+              element.value
+            ).slice(0, 80),
+            className: element.className,
+            contrast: Number(contrast.toFixed(2)),
+          });
+      }
+    }
+    const surfaces = [
+      '.compendium-sidebar',
+      '.sheet-compendium',
+      '.sheet-identity-card',
+      '.sheet-health-display',
+      '.sheet-rest-controls',
+      '.sheet-history-rail',
+    ].map((selector) => {
+      const element = document.querySelector(selector);
+      if (!element) throw new Error(`Missing themed surface: ${selector}`);
+      return { selector, background: pixel(element)[0].slice(0, 3).map(Math.round) };
+    });
+    return { checked, failures: failures.slice(0, 12), gradients: [...gradients], surfaces };
+  });
+}
+
 test('DM cards create, drag, transfer and reopen the same character, with simplified authoring menus', async ({
   page,
 }) => {
   await openCampaign(page, 'Character menu acceptance');
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  await page
+    .getByRole('form', { name: 'Menu appearance' })
+    .getByLabel('Preset', { exact: true })
+    .selectOption('aero');
+  await page.getByRole('tab', { name: 'Characters', exact: true }).click();
   const card = await createCharacter(page, 'Menu knight');
   await expect(card.locator('.character-roster-details')).toBeHidden();
   expect((await card.boundingBox()).height).toBeLessThan(40);
@@ -249,6 +410,89 @@ test('DM cards create, drag, transfer and reopen the same character, with simpli
   ).toBe('knight');
 });
 
+test('character groups collapse, creation uses a dialog, and map removal keeps the saved record', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Collapsible menu acceptance');
+  await expect(page.locator('#creatures-panel form')).toHaveCount(0);
+  await expect(page.locator('#token-remove')).toHaveCount(0);
+  const create = page.getByRole('button', { name: 'Create Character', exact: true });
+  await create.click();
+  const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
+  await expect(dialog.getByLabel('New saved character name')).toBeFocused();
+  await expect(dialog.locator('datalist option[value="Zombie"]')).toHaveAttribute(
+    'label',
+    'Zombie'
+  );
+  await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
+  await dialog.getByLabel('Character type').selectOption('npc');
+  await expect(dialog.getByLabel('NPC disposition')).toBeVisible();
+  await dialog.getByLabel('Character type').selectOption('pc');
+  await expect(dialog.getByLabel('NPC disposition')).toBeHidden();
+  await dialog.screenshot({ path: test.info().outputPath('character-create-dialog.png') });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(create).toBeFocused();
+  const hero = await createCharacter(page, 'Collapsible hero');
+  const id = await hero.getAttribute('data-roster-character');
+  await createCharacter(page, 'Collapsible guard', 'npc', 'Zombie');
+  const pc = page.locator('[data-character-group="pc"]');
+  const npcs = page.locator('[data-character-group="npc"]');
+  const neutral = page.locator('[data-character-group="npc-neutral"]');
+  await neutral.locator(':scope > summary').click();
+  await pc.locator(':scope > summary').click();
+  await npcs.locator(':scope > summary').click();
+  await page.getByLabel('Search saved characters').fill('hero');
+  await page.getByLabel('Search saved characters').fill('');
+  for (const group of [pc, npcs, neutral]) await expect(group).not.toHaveAttribute('open');
+  await pc.locator(':scope > summary').click();
+  await dragCard(page, hero, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) => window.gameManager.placedTokens.some((token) => token.characterSheetId === id),
+    id
+  );
+  await hero.locator(':scope > summary').click();
+  await hero.getByRole('button', { name: 'Remove from map', exact: true }).click();
+  await page.waitForFunction(
+    (id) => !window.gameManager.placedTokens.some((token) => token.characterSheetId === id),
+    id
+  );
+  await expect(hero.getByRole('button', { name: 'Place', exact: true })).toBeEnabled();
+  await page.evaluate(async () => {
+    await window.gameManager.sceneAutosave.flush();
+  });
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('[data-campaign-id]')
+    .filter({ hasText: 'Collapsible menu acceptance' })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await expect(page.locator(`[data-roster-character="${id}"]`)).toHaveAttribute(
+    'draggable',
+    'true'
+  );
+  expect(
+    await page.evaluate((id) => window.gameManager.characterServices.library.get(id).name, id)
+  ).toBe('Collapsible hero');
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  const scrolling = await page.locator('#biome-menu-root').evaluate((element) => {
+    const style = getComputedStyle(element);
+    const blade = document.getElementById('sidebar-content');
+    return {
+      maxHeight: style.maxHeight,
+      overflow: style.overflowY,
+      nestedOverflow: element.scrollHeight - element.clientHeight,
+      bladeScrolls: blade.scrollHeight > blade.clientHeight,
+    };
+  });
+  expect(scrolling.maxHeight).toBe('none');
+  expect(scrolling.overflow).toBe('visible');
+  expect(scrolling.nestedOverflow).toBeLessThanOrEqual(1);
+  expect(scrolling.bladeScrolls).toBe(true);
+});
+
 test('assigned player cards place through the host without showing unassigned characters or creation controls', async ({
   page,
   browser,
@@ -279,6 +523,11 @@ test('assigned player cards place through the host without showing unassigned ch
     await player.waitForFunction(
       () => window.gameManager?.playerInput && window.gameManager.campaignMapId
     );
+    await player.getByRole('tab', { name: /Settings/ }).click();
+    await player.locator('#appearance-settings > summary').click();
+    const appearance = player.getByRole('form', { name: 'Menu appearance' });
+    await expect(appearance.getByLabel('Preset', { exact: true })).toBeEnabled();
+    await appearance.getByLabel('Preset', { exact: true }).selectOption('aero');
     await player.getByRole('tab', { name: 'Characters', exact: true }).click();
     await expect(
       player.getByRole('button', { name: 'Switch to DM view', exact: true })
@@ -354,16 +603,17 @@ test('assigned player cards place through the host without showing unassigned ch
   }
 });
 
-test('menu buttons and text entries share the same formatting across panels and dialogs', async ({
+test('non-navigation menu controls share formatting with the character creation dialog', async ({
   page,
 }) => {
   await openCampaign(page, 'Cohesive menu controls');
   const measurements = [];
+  const frames = [];
   const measure = async () => {
     measurements.push(
       ...(await page
         .locator(
-          'button:not(.radial-center-button):visible, input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"],[type="color"]):visible, select:visible, textarea:visible'
+          'button:not(.radial-center-button,[role="tab"]):visible, input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"],[type="color"]):visible, select:visible, textarea:visible'
         )
         .evaluateAll((elements) =>
           elements.map((element) => {
@@ -378,6 +628,13 @@ test('menu buttons and text entries share the same formatting across panels and 
           })
         ))
     );
+    frames.push(
+      ...(await page
+        .locator('fieldset:visible')
+        .evaluateAll((elements) =>
+          elements.map((element) => getComputedStyle(element).borderRadius)
+        ))
+    );
   };
   for (const tab of [/Characters/, /Map creation/, /Settings/, /Compendium/]) {
     await page.getByRole('tab', { name: tab }).click();
@@ -385,6 +642,9 @@ test('menu buttons and text entries share the same formatting across panels and 
   }
   const card = await (async () => {
     await page.getByRole('tab', { name: 'Characters', exact: true }).click();
+    await page.getByRole('button', { name: 'Create Character', exact: true }).click();
+    await measure();
+    await page.keyboard.press('Escape');
     return createCharacter(page, 'Style review');
   })();
   await card.locator(':scope > summary').click();
@@ -401,9 +661,6 @@ test('menu buttons and text entries share the same formatting across panels and 
     .getByRole('button', { name: 'Roll 6-sided die' })
     .evaluate((button) => getComputedStyle(button).backgroundColor);
   expect(gold).not.toBe(normal);
-  const frames = await page
-    .locator('fieldset:visible')
-    .evaluateAll((elements) => elements.map((element) => getComputedStyle(element).borderRadius));
   expect(frames.length).toBeGreaterThan(0);
   expect(frames.every((radius) => radius !== '0px')).toBe(true);
 });
@@ -650,4 +907,807 @@ test('compendium shows useful name plates, expands equipment inline and uses a s
   await shield.locator('summary').focus();
   await page.keyboard.press('Enter');
   await expect(shield.locator('.sheet-compendium-entry-content')).toBeHidden();
+});
+
+test('custom picker input previews every color role and painted border without automatic substitutions', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Custom color fidelity');
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  const writes = [];
+  page.on('request', (request) => {
+    if (
+      new URL(request.url()).pathname === '/api/session/appearance' &&
+      request.method() === 'POST'
+    )
+      writes.push(request.url());
+  });
+  await form.locator('.appearance-custom > summary').click();
+  await form.getByRole('checkbox', { name: 'Use custom', exact: true }).check();
+  await form.getByLabel('Mode', { exact: true }).selectOption('dark');
+  for (const [field, color] of Object.entries({
+    background: '#101b14',
+    surface: '#0f0f10',
+    text: '#f4f8ff',
+    accent: '#ffffff',
+    onAccent: '#426b44',
+    heading: '#183f18',
+    onHeading: '#f4f8ff',
+    secondary: '#a43e20',
+    onSecondary: '#eeeeee',
+    tertiary: '#183f18',
+    onTertiary: '#183f18',
+  })) {
+    await form.locator(`[name="dark-${field}"]`).evaluate((input, value) => {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, color);
+    expect(
+      await page
+        .locator('html')
+        .evaluate(
+          (element, name) =>
+            element.style.getPropertyValue(
+              `--appearance-${name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`
+            ),
+          field
+        )
+    ).toBe(color);
+  }
+  for (const style of appearancePresets) {
+    await form.getByLabel('Custom style', { exact: true }).selectOption(style);
+    for (const accent of ['#183f18', '#234f37', '#426b44', '#7aa984', '#c4dfc8']) {
+      await form.getByLabel('Dark border', { exact: true }).evaluate((input, value) => {
+        input.value = value;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }, accent);
+      const actual = await form.evaluate((element) => {
+        const root = document.documentElement;
+        const edges = [
+          ...document.querySelectorAll(
+            '#right-sidebar,#appearance-settings,#appearance-settings select,#appearance-settings input'
+          ),
+        ].flatMap((node) => {
+          const css = getComputedStyle(node);
+          return ['Top', 'Right', 'Bottom', 'Left']
+            .filter(
+              (edge) =>
+                parseFloat(css[`border${edge}Width`]) > 0 && css[`border${edge}Style`] !== 'none'
+            )
+            .map((edge) => css[`border${edge}Color`]);
+        });
+        return {
+          border: root.style.getPropertyValue('--appearance-border'),
+          controlBorder: root.style.getPropertyValue('--menu-border-color'),
+          input: element.elements.namedItem('dark-border').value,
+          edges,
+        };
+      });
+      expect(actual.border).toBe(accent);
+      expect(actual.controlBorder).toBe(accent);
+      expect(actual.input).toBe(accent);
+      const channels = accent.match(/[a-f0-9]{2}/g).map((part) => parseInt(part, 16));
+      expect(actual.edges.length).toBeGreaterThan(3);
+      expect([...new Set(actual.edges)], JSON.stringify({ style, accent })).toEqual([
+        `rgb(${channels.join(', ')})`,
+      ]);
+      await form.getByLabel('Dark border', { exact: true }).dispatchEvent('change');
+      expect(
+        await page
+          .locator('html')
+          .evaluate((element) => element.style.getPropertyValue('--appearance-border'))
+      ).toBe(accent);
+    }
+  }
+  expect(writes).toEqual([]);
+});
+
+test('glass materials reveal the map through real sidebar and sheet content without shifting its projection', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Painted glass regression');
+  await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
+  const character = await createCharacter(page, 'Glass reader');
+  await character.locator(':scope > summary').click();
+  await character.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  const projection = () =>
+    page.evaluate(() => {
+      const manager = window.gameManager.threeSceneManager;
+      const rect = manager.canvas.getBoundingClientRect();
+      return {
+        view: manager.snapshotView(),
+        points: [
+          [10, 0, 10],
+          [12, 1, 13],
+        ].map((coordinates) => {
+          const point = new manager.three.Vector3(...coordinates).project(manager.camera);
+          return {
+            x: rect.x + ((point.x + 1) * rect.width) / 2,
+            y: rect.y + ((1 - point.y) * rect.height) / 2,
+          };
+        }),
+      };
+    });
+  const before = await projection();
+  const pixel = async (target, color) => {
+    await target.scrollIntoViewIfNeeded();
+    const box = await target.boundingBox();
+    await page.evaluate((color) => {
+      const canvas = window.gameManager.threeSceneManager.canvas;
+      let backdrop = document.getElementById('glass-test-map-backdrop');
+      if (!backdrop) {
+        backdrop = document.createElement('div');
+        backdrop.id = 'glass-test-map-backdrop';
+        canvas.parentElement.append(backdrop);
+      }
+      Object.assign(backdrop.style, {
+        position: 'absolute',
+        pointerEvents: 'none',
+        zIndex: '1',
+        left: `${canvas.offsetLeft}px`,
+        top: `${canvas.offsetTop}px`,
+        width: `${canvas.clientWidth}px`,
+        height: `${canvas.clientHeight}px`,
+        background: color,
+      });
+    }, color);
+    const screenshot = await page.screenshot({
+      clip: { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + 5), width: 1, height: 1 },
+    });
+    const canvas = createCanvas(1, 1);
+    const context = canvas.getContext('2d');
+    context.drawImage(await loadImage(screenshot), 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3);
+  };
+  const observations = [];
+  for (const [preset, custom, material] of [
+    ['aero', false, 'glass'],
+    ['windows10', false, 'acrylic'],
+    ['windows11', false, 'mica'],
+    ['retro', true, 'glass'],
+    ['retro', true, 'acrylic'],
+    ['deco', true, 'mica'],
+  ]) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(preset);
+    if (custom) {
+      await form.locator('.appearance-custom > summary').click();
+      await form.getByRole('button', { name: 'Start from preset', exact: true }).click();
+      await form.getByLabel('Material', { exact: true }).selectOption(material);
+    }
+    for (const mode of ['light', 'dark']) {
+      await form.getByLabel('Mode', { exact: true }).selectOption(mode);
+      for (const selector of ['.camera-driver-control', '.sheet-identity-card']) {
+        const target = page.locator(selector).first();
+        const black = await pixel(target, '#000000');
+        const white = await pixel(target, '#ffffff');
+        const transmission = Math.max(...white.map((channel, index) => channel - black[index]));
+        observations.push({ preset, custom, material, mode, selector, black, white, transmission });
+      }
+      const after = await projection();
+      expect(after.view).toEqual(before.view);
+      for (let index = 0; index < before.points.length; index++) {
+        expect(Math.abs(after.points[index].x - before.points[index].x)).toBeLessThan(1);
+        expect(Math.abs(after.points[index].y - before.points[index].y)).toBeLessThan(1);
+      }
+    }
+  }
+  await form.getByLabel('Preset', { exact: true }).selectOption('monochrome');
+  for (const selector of ['.camera-driver-control', '.sheet-identity-card']) {
+    const black = await pixel(page.locator(selector).first(), '#000000');
+    const white = await pixel(page.locator(selector).first(), '#ffffff');
+    expect(white).toEqual(black);
+  }
+  const opacity = form.getByRole('slider', { name: 'Opacity', exact: true });
+  await expect(opacity).toBeEnabled();
+  await opacity.press('Home');
+  await expect(opacity).toHaveValue('0');
+  await opacity.press('ArrowRight');
+  await expect(opacity).toHaveAttribute('aria-valuetext', '1%');
+  const levels = new Map();
+  for (const value of [0, 25, 60, 100]) {
+    await opacity.evaluate((element, value) => {
+      element.value = String(value);
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    await expect(opacity).toHaveAttribute('aria-valuetext', `${value}%`);
+    const transmission = [];
+    for (const selector of ['.camera-driver-control', '.sheet-identity-card']) {
+      const black = await pixel(page.locator(selector).first(), '#000000');
+      const white = await pixel(page.locator(selector).first(), '#ffffff');
+      transmission.push(Math.max(...white.map((channel, index) => channel - black[index])));
+    }
+    levels.set(value, transmission);
+  }
+  for (let index = 0; index < 2; index++) {
+    expect(levels.get(0)[index]).toBeGreaterThanOrEqual(250);
+    expect(levels.get(25)[index]).toBeGreaterThan(140);
+    expect(levels.get(60)[index]).toBeGreaterThan(50);
+    expect(levels.get(60)[index]).toBeLessThan(levels.get(25)[index]);
+    expect(levels.get(100)[index]).toBeLessThanOrEqual(1);
+  }
+  await form.getByRole('button', { name: 'Use default opacity' }).click();
+  await form.getByLabel('Preset', { exact: true }).selectOption('aero');
+  await expect(opacity).toHaveValue('70');
+  await form.getByLabel('Mode', { exact: true }).selectOption('light');
+  await page.locator('#glass-test-map-backdrop').evaluate((element) => {
+    element.style.width = `${window.gameManager.threeSceneManager.canvas.clientWidth}px`;
+    element.style.background =
+      'repeating-conic-gradient(#2563eb 0% 25%, #f97316 25% 50%, #16a34a 50% 75%, #f8fafc 75% 100%) 0 0 / 240px 240px';
+  });
+  await page.locator('#sidebar-content').evaluate((element) => {
+    element.scrollTop = 0;
+  });
+  await page.screenshot({ path: test.info().outputPath('painted-aero-glass.png') });
+  await page.evaluate(() => document.getElementById('glass-test-map-backdrop').remove());
+  expect(
+    observations
+      .filter(
+        ({ transmission, material }) =>
+          transmission < { glass: 32, acrylic: 20, mica: 12 }[material]
+      )
+      .slice(0, 4)
+  ).toEqual([]);
+});
+
+test('Custom feature overrides change painted controls and geometry independently of colors and mode', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Custom feature combinations');
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  await form.getByLabel('Preset', { exact: true }).selectOption('retro');
+  await form.getByLabel('Mode', { exact: true }).selectOption('light');
+  await form.locator('.appearance-custom > summary').click();
+  await form.getByRole('button', { name: 'Start from preset', exact: true }).click();
+  await form.getByLabel('Custom colors', { exact: true }).selectOption('windows11');
+  const before = await page.evaluate(() => ({
+    colors: window.gameManager.menuAppearanceControls.draft.custom.light,
+    camera: window.gameManager.threeSceneManager.snapshotView(),
+  }));
+  await form.getByLabel('Typography', { exact: true }).selectOption('mono');
+  await form.getByLabel('Button shape', { exact: true }).selectOption('pill');
+  await form.getByLabel('Borders', { exact: true }).selectOption('double');
+  await form.getByLabel('Section layout', { exact: true }).selectOption('pixel');
+  await form.getByLabel('Title bars', { exact: true }).selectOption('aero');
+  await form.getByLabel('Material', { exact: true }).selectOption('glass');
+  const actual = await form.evaluate((element) => {
+    const button = getComputedStyle(element.querySelector('[data-appearance-reload]'));
+    const select = getComputedStyle(element.querySelector('[name="preset"]'));
+    const sidebar = getComputedStyle(document.getElementById('right-sidebar'));
+    const toggles = [...document.querySelectorAll('#hybrid-3d-extended-section .setting-item')]
+      .filter((item) => item.querySelector('.toggle-switch'))
+      .map((item) => item.getBoundingClientRect());
+    return {
+      font: button.fontFamily,
+      radius: parseFloat(button.borderRadius),
+      border: select.borderTopStyle,
+      columns: toggles[0].right <= toggles[1].left + 1,
+      title: getComputedStyle(document.querySelector('#settings-panel .panel-header'))
+        .backgroundImage,
+      material: sidebar.backgroundColor,
+      filter: sidebar.backdropFilter,
+    };
+  });
+  expect(actual.font).toContain('consolas');
+  expect(actual.radius).toBeGreaterThanOrEqual(20);
+  expect(actual.border).toBe('double');
+  expect(actual.columns).toBe(true);
+  expect(actual.title).toContain('linear-gradient');
+  expect(actual.material).toMatch(/^rgba\(/);
+  expect(actual.filter).toContain('blur(');
+  await form.getByLabel('Button shape', { exact: true }).selectOption('square');
+  await form.getByLabel('Borders', { exact: true }).selectOption('none');
+  await form.getByLabel('Material', { exact: true }).selectOption('opaque');
+  const after = await page.evaluate(() => {
+    const root = document.documentElement;
+    const button = getComputedStyle(document.querySelector('[data-appearance-reload]'));
+    const select = getComputedStyle(document.querySelector('[name="preset"]'));
+    return {
+      colors: window.gameManager.menuAppearanceControls.draft.custom.light,
+      mode: root.dataset.menuMode,
+      camera: window.gameManager.threeSceneManager.snapshotView(),
+      radius: button.borderRadius,
+      border: select.borderTopStyle,
+      material: getComputedStyle(document.getElementById('right-sidebar')).backdropFilter,
+    };
+  });
+  expect(after).toEqual({
+    ...before,
+    mode: 'light',
+    radius: '0px',
+    border: 'none',
+    material: 'none',
+  });
+});
+
+test('native dropdown options have opaque readable normal, selected and disabled rows in every preset', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Native dropdown readability');
+  const character = await createCharacter(page, 'Dropdown reader');
+  await character.locator(':scope > summary').click();
+  await character.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  for (const preset of appearancePresets) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(preset);
+    for (const mode of ['dark', 'light']) {
+      await form.getByLabel('Mode', { exact: true }).selectOption(mode);
+      const dropdown = form.getByLabel('Preset', { exact: true });
+      const disabled = dropdown.locator('option[value="deco"]');
+      await disabled.evaluate((option) => {
+        option.disabled = true;
+      });
+      if (preset === 'pastel') {
+        await dropdown.click();
+        await page.screenshot({ path: test.info().outputPath(`native-dropdown-${mode}.png`) });
+        await page.keyboard.press('Escape');
+      }
+      const rows = await page.evaluate(() => {
+        const channels = (color) => color.match(/[\d.]+/g).map(Number);
+        const luminance = (color) =>
+          color
+            .slice(0, 3)
+            .map((channel) => {
+              const value = channel / 255;
+              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            })
+            .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+        return [...document.querySelectorAll('select option,select optgroup,datalist option')].map(
+          (option) => {
+            const css = getComputedStyle(option);
+            const background = channels(css.backgroundColor);
+            const foreground = channels(css.color);
+            const first = luminance(foreground),
+              second = luminance(background);
+            return {
+              label: option.label || option.textContent.trim(),
+              selected: option.matches('option:checked'),
+              disabled: option.matches(':disabled'),
+              alpha: background[3] ?? 1,
+              contrast: Number(
+                ((Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05)).toFixed(3)
+              ),
+            };
+          }
+        );
+      });
+      expect(rows.length).toBeGreaterThan(30);
+      expect(rows.some((row) => row.selected)).toBe(true);
+      expect(rows.some((row) => row.disabled)).toBe(true);
+      expect(
+        rows.filter((row) => row.alpha !== 1 || row.contrast < 4.5).slice(0, 12),
+        JSON.stringify({ preset, mode })
+      ).toEqual([]);
+      await disabled.evaluate((option) => {
+        option.disabled = false;
+      });
+    }
+  }
+});
+
+test('all built-in presets theme complete compendium and sheet content with readable text', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Complete preset readability');
+  const character = await createCharacter(page, 'Readability NPC', 'npc');
+  const id = await character.getAttribute('data-roster-character');
+  await page.evaluate(async (characterId) => {
+    const library = window.gameManager.characterServices.library;
+    const monster = [...library.catalog.values()].find(
+      (entry) => entry.kind === 'monster' && entry.statBlock && entry.name === 'Aboleth'
+    );
+    if (!monster) throw new Error('The readability fixture requires the bundled Aboleth statblock');
+    await library.add(characterId, monster.id, { replaceNpc: true });
+    await library.add(characterId, 'item:shield');
+    const spell = [...library.catalog.values()].find(
+      (entry) => entry.kind === 'spell' && entry.name === 'Magic Missile'
+    );
+    if (!spell) throw new Error('The readability fixture requires the bundled Magic Missile spell');
+    await library.add(characterId, spell.id);
+    await library.edit(characterId, { notes: 'Readability fixture', hp: { temp: 5 } });
+    await library.flush();
+  }, id);
+  await dragCard(page, character, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (characterId) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === characterId && token.__threeMesh
+      ),
+    id
+  );
+  await character.locator(':scope > summary').click();
+  await character.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  await expect(page.locator('.sheet-health-display')).toBeVisible();
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  for (const preset of appearancePresets) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(preset);
+    for (const mode of ['dark', 'light']) {
+      await form.getByLabel('Mode', { exact: true }).selectOption(mode);
+      await page.getByRole('tab', { name: /Compendium/ }).click();
+      const entry = page.locator('.sheet-compendium-entry').first();
+      await expect(entry).toBeVisible();
+      if (!(await entry.evaluate((element) => element.open)))
+        await entry.locator('summary').click();
+      for (const section of ['core', 'equipment', 'spells', 'notes', 'combat', 'noncombat']) {
+        const tab = page.locator(
+          `.character-sheet-window .sheet-section-nav [data-sheet-section="${section}"]`
+        );
+        await tab.click();
+        await expect(tab).toHaveAttribute('aria-pressed', 'true');
+        const result = await inspectAppearanceContrast(page);
+        const context = JSON.stringify({ preset, mode, section, ...result });
+        expect(result.checked, context).toBeGreaterThan(40);
+        expect(result.failures, context).toEqual([]);
+        expect(
+          result.surfaces.every(({ background }) => background.length === 3),
+          context
+        ).toBe(true);
+      }
+      await page.getByRole('tab', { name: /Settings/ }).click();
+      const settings = await inspectAppearanceContrast(page);
+      expect(settings.failures, JSON.stringify({ preset, mode, ...settings })).toEqual([]);
+    }
+  }
+  await expect(form.getByLabel('Preset', { exact: true }).locator('option')).toHaveCount(9);
+});
+
+test('minimized themed sheets contain the whole title bar and stay on screen during style changes', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Minimized themed sheet regression');
+  const card = await createCharacter(page, 'Title bar reader');
+  await card.locator(':scope > summary').click();
+  await card.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Character sheets', exact: true });
+  const full = await sheet.boundingBox();
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await sheet.getByRole('button', { name: 'Minimize character sheets' }).click();
+  const bar = await sheet.locator('.character-sheet-titlebar').boundingBox();
+  await page.mouse.move(bar.x + 40, bar.y + bar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + 40, page.viewportSize().height - 2, { steps: 8 });
+  await page.mouse.up();
+  const failures = [];
+  for (const preset of appearancePresets) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(preset);
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    );
+    const measured = await sheet.evaluate((root) => {
+      const bounds = root.getBoundingClientRect();
+      const title = root.querySelector('.character-sheet-titlebar').getBoundingClientRect();
+      const css = getComputedStyle(root);
+      const top = parseFloat(css.borderTopWidth);
+      const bottom = parseFloat(css.borderBottomWidth);
+      const controls = [...root.querySelectorAll('.character-sheet-window-actions button')].map(
+        (button) => button.getBoundingClientRect()
+      );
+      return {
+        height: bounds.height,
+        required: title.height + top + bottom,
+        clipped:
+          title.bottom > bounds.bottom - bottom + 0.5 ||
+          controls.some((button) => button.bottom > bounds.bottom - bottom + 0.5),
+        outside: bounds.bottom > innerHeight - 7,
+      };
+    });
+    if (measured.clipped || measured.outside || Math.abs(measured.height - measured.required) > 1)
+      failures.push({ preset, ...measured });
+  }
+  await sheet.getByRole('button', { name: 'Restore character sheets' }).click();
+  const restored = await sheet.boundingBox();
+  expect(restored.width).toBe(full.width);
+  expect(restored.height).toBe(full.height);
+  expect(failures).toEqual([]);
+});
+
+test('themed sidebars fit short and tall windows without cropped navigation or horizontal overflow', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Appearance fit review');
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  for (const style of appearancePresets) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(style);
+    for (const viewport of [
+      { width: 1280, height: 720 },
+      { width: 1568, height: 1249 },
+    ]) {
+      await page.setViewportSize(viewport);
+      for (const name of [/Characters/, /Compendium/, /Map creation/, /Settings/]) {
+        await page.getByRole('tab', { name }).click();
+        const fit = await page.evaluate(() => {
+          const sidebar = document.getElementById('right-sidebar');
+          const panel = sidebar.querySelector('.tab-panel.active');
+          return {
+            bottom: sidebar.getBoundingClientRect().bottom,
+            viewport: innerHeight,
+            panel: panel.id,
+            horizontalOverflow: panel.scrollWidth - panel.clientWidth,
+            croppedTabs: [...sidebar.querySelectorAll('[role="tab"]')]
+              .filter((button) => button.scrollWidth > button.clientWidth + 1)
+              .map((button) => button.textContent.trim()),
+          };
+        });
+        expect(fit.bottom, JSON.stringify({ style, ...fit })).toBeLessThanOrEqual(fit.viewport);
+        expect(fit.horizontalOverflow, JSON.stringify({ style, ...fit })).toBeLessThanOrEqual(1);
+        expect(fit.croppedTabs, JSON.stringify({ style, ...fit })).toEqual([]);
+      }
+    }
+  }
+});
+
+test('preset appearances have distinct layouts, chrome and materials without moving menus or the camera', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Appearance style review');
+  const character = await createCharacter(page, 'Appearance sheet');
+  await character.locator(':scope > summary').click();
+  await character.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  await expect(page.locator('.character-sheet-window')).toBeVisible();
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  await expect(form.locator('p,small')).toHaveCount(0);
+  const before = await page.evaluate(() => ({
+    camera: window.gameManager.threeSceneManager.snapshotView(),
+    sidebar: document.getElementById('right-sidebar').getBoundingClientRect().toJSON(),
+  }));
+  const signatures = [];
+  for (const style of appearancePresets) {
+    await form.getByLabel('Preset', { exact: true }).selectOption(style);
+    for (const mode of ['light', 'dark']) {
+      await form.getByLabel('Mode', { exact: true }).selectOption(mode);
+      await expect(page.locator('html')).toHaveAttribute('data-menu-style', style);
+      await expect(page.locator('html')).toHaveAttribute('data-menu-mode', mode);
+      await expect(form.locator('[name="palette"]')).toHaveCount(0);
+      const measured = await form.evaluate((element) => {
+        const button = element.querySelector('[data-appearance-reload]');
+        const control = getComputedStyle(button);
+        const backgroundOf = (node) => {
+          for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
+            const value = getComputedStyle(ancestor).backgroundColor;
+            if (value !== 'transparent' && value !== 'rgba(0, 0, 0, 0)') return value;
+          }
+          throw new Error('The menu has no opaque backing surface');
+        };
+        const background = backgroundOf(button);
+        const luminance = (color) => {
+          const [red, green, blue] = color
+            .match(/[\d.]+/g)
+            .slice(0, 3)
+            .map((part) => {
+              const value = Number(part) / 255;
+              return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+            });
+          return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+        };
+        const text = luminance(control.color);
+        const surface = luminance(background);
+        const driver = document.getElementById('graphics-status');
+        const driverCaption = driver.previousElementSibling.getBoundingClientRect();
+        const driverValue = driver.getBoundingClientRect();
+        const toggles = [...document.querySelectorAll('#hybrid-3d-extended-section .setting-item')]
+          .filter((item) => item.querySelector('.toggle-switch'))
+          .map((item) => item.getBoundingClientRect());
+        const rows = [...element.querySelectorAll(':scope > label')];
+        const caption = document.createRange();
+        caption.selectNodeContents(rows[0].firstChild);
+        const captionBounds = caption.getBoundingClientRect();
+        const styleControl = rows[0].querySelector('select').getBoundingClientRect();
+        const samples = [
+          '#settings-panel .toggle-label',
+          '.character-roster-name',
+          '.character-sheet-titlebar h2',
+          '.sheet-card h4',
+        ].map((selector) => {
+          const node = document.querySelector(selector);
+          if (!node) throw new Error(`Missing menu contrast sample: ${selector}`);
+          const foreground = luminance(getComputedStyle(node).color);
+          const backing = luminance(backgroundOf(node));
+          return {
+            selector,
+            contrast:
+              (Math.max(foreground, backing) + 0.05) / (Math.min(foreground, backing) + 0.05),
+          };
+        });
+        return {
+          color: control.color,
+          background,
+          surface: getComputedStyle(document.documentElement).getPropertyValue(
+            '--appearance-surface'
+          ),
+          controlBackground: control.getPropertyValue('--menu-control-background'),
+          contrast: Math.min(
+            (Math.max(text, surface) + 0.05) / (Math.min(text, surface) + 0.05),
+            ...samples.map((sample) => sample.contrast)
+          ),
+          samples,
+          layout: {
+            driverInline: driverCaption.right <= driverValue.left + 1,
+            toggleColumns: toggles[0].right <= toggles[1].left + 1,
+            captionAbove: captionBounds.bottom <= styleControl.top + 1,
+          },
+          sheetBackground: getComputedStyle(document.querySelector('.character-sheet-editor'))
+            .backgroundImage,
+          height: button.getBoundingClientRect().height,
+          signature: JSON.stringify({
+            radius: control.borderRadius,
+            clip: control.clipPath,
+            border: control.borderStyle,
+            shadow: control.boxShadow,
+            font: control.fontFamily,
+            grouping: getComputedStyle(element.closest('.section')).borderWidth,
+            header: getComputedStyle(document.querySelector('#settings-panel .panel-header')).font,
+            layout: document.documentElement.dataset.menuLayout,
+          }),
+          material: {
+            background: getComputedStyle(document.getElementById('right-sidebar')).backgroundColor,
+            filter: getComputedStyle(document.getElementById('right-sidebar')).backdropFilter,
+          },
+          titleBackground: getComputedStyle(document.querySelector('#settings-panel .panel-header'))
+            .backgroundImage,
+          sidebar: document.getElementById('right-sidebar').getBoundingClientRect().toJSON(),
+        };
+      });
+      expect(
+        measured.contrast,
+        JSON.stringify({ style, mode, ...measured })
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(measured.height).toBeGreaterThanOrEqual(28);
+      expect(measured.layout, `${style} must change the internal layout`).toEqual({
+        driverInline: ['terminal', 'windows10', 'retro', 'botanical'].includes(style),
+        toggleColumns: style === 'monochrome' || style === 'pastel',
+        captionAbove: ['monochrome', 'pastel', 'deco'].includes(style),
+      });
+      if (['aero', 'windows10', 'windows11'].includes(style)) {
+        expect(measured.material.background).toMatch(/^rgba\(/);
+        expect(measured.material.filter).toContain('blur(');
+      } else {
+        expect(measured.material.filter).toBe('none');
+      }
+      if (style === 'aero') expect(measured.titleBackground).toContain('linear-gradient');
+      expect(measured.sheetBackground).toBe('none');
+      expect(Math.abs(measured.sidebar.x - before.sidebar.x)).toBeLessThanOrEqual(6);
+      if (mode === 'light') signatures.push(measured.signature);
+      await page.locator('#sidebar-content').evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      await page.locator('#right-sidebar').screenshot({
+        path: test.info().outputPath(`appearance-${style}-${mode}.png`),
+      });
+    }
+  }
+  expect(new Set(signatures).size).toBe(9);
+  expect(await page.evaluate(() => window.gameManager.threeSceneManager.snapshotView())).toEqual(
+    before.camera
+  );
+  const opening = page.waitForEvent('popup');
+  await page.getByRole('button', { name: 'Pop out character sheets', exact: true }).click();
+  const popup = await opening;
+  await expect(popup.locator('html')).toHaveAttribute('data-menu-style', 'deco');
+  await form.getByLabel('Preset', { exact: true }).selectOption('aero');
+  await form.getByLabel('Mode', { exact: true }).selectOption('light');
+  await expect(popup.locator('html')).toHaveAttribute('data-menu-style', 'aero');
+  await expect(popup.locator('html')).toHaveAttribute('data-menu-transparency', 'glass');
+  await expect(popup.locator('html')).toHaveAttribute('data-menu-titlebar', 'aero');
+  await expect(popup.locator('html')).toHaveAttribute('data-menu-mode', 'light');
+  expect(
+    await popup.evaluate(() =>
+      document.documentElement.style.getPropertyValue('--appearance-surface')
+    )
+  ).toBe(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue('--appearance-surface')
+    )
+  );
+  await popup.getByRole('button', { name: 'Dock character sheets', exact: true }).click();
+  await expect(page.locator('.character-sheet-window')).toBeVisible();
+});
+
+test('custom menu appearance follows the account into another browser and campaign, including system mode changes', async ({
+  page,
+  browser,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' });
+  await openCampaign(page, 'Account appearance review');
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await page.locator('#appearance-settings > summary').click();
+  const form = page.getByRole('form', { name: 'Menu appearance' });
+  await expect(form.getByLabel('Preset', { exact: true })).toBeEnabled();
+  await form.getByLabel('Preset', { exact: true }).selectOption('pastel');
+  await form.locator('.appearance-custom > summary').click();
+  await form.getByRole('button', { name: 'Start from preset', exact: true }).click();
+  await form.getByLabel('Typography', { exact: true }).selectOption('serif');
+  await form.getByLabel('Button shape', { exact: true }).selectOption('cut');
+  await form.getByLabel('Borders', { exact: true }).selectOption('double');
+  await form.getByLabel('Section layout', { exact: true }).selectOption('journal');
+  await form.getByLabel('Title bars', { exact: true }).selectOption('retro');
+  await form.getByLabel('Material', { exact: true }).selectOption('glass');
+  await form.getByLabel('Mode', { exact: true }).selectOption('system');
+  await form.getByRole('slider', { name: 'Opacity' }).evaluate((element) => {
+    element.value = '25';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  for (const [name, value] of Object.entries({
+    'light-background': '#f1ead8',
+    'light-surface': '#fff9ed',
+    'light-text': '#282016',
+    'light-accent': '#8b4526',
+    'dark-background': '#161f19',
+    'dark-surface': '#213529',
+    'dark-text': '#e9f2d9',
+    'dark-accent': '#bacf75',
+  })) {
+    await form.locator(`[name="${name}"]`).evaluate((input, color) => {
+      input.value = color;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, value);
+  }
+  await form.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(form.getByRole('status')).toHaveText('Saved');
+  const context = await browser.newContext({ colorScheme: 'dark' });
+  try {
+    const other = await context.newPage();
+    await other.goto(url);
+    await other.getByLabel('Host access key').fill(key);
+    await other.getByRole('button', { name: 'Sign in as host', exact: true }).click();
+    await expect(other.locator('html')).toHaveAttribute('data-menu-style', 'custom');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-typography', 'serif');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-buttons', 'cut');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-borders', 'double');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-layout', 'journal');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-titlebar', 'retro');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-transparency', 'glass');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-mode', 'dark');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-opacity', '25');
+    expect(
+      await other.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--appearance-accent')
+      )
+    ).toBe('#bacf75');
+    const picker = other.getByRole('dialog', { name: 'Choose your campaign' });
+    await picker.getByLabel('Campaign name', { exact: true }).fill('Another appearance campaign');
+    await picker.getByLabel('Campaign ruleset').selectOption('2014');
+    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+    await other.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    await other.getByRole('tab', { name: /Settings/ }).click();
+    await other.locator('#appearance-settings > summary').click();
+    const loaded = other.getByRole('form', { name: 'Menu appearance' });
+    await expect(loaded.getByLabel('Mode', { exact: true })).toHaveValue('system');
+    await expect(loaded.getByRole('slider', { name: 'Opacity' })).toHaveValue('25');
+    await expect(loaded.getByLabel('Light accent', { exact: true })).toHaveValue('#8b4526');
+    await expect(loaded.getByLabel('Dark accent', { exact: true })).toHaveValue('#bacf75');
+    await other.emulateMedia({ colorScheme: 'light' });
+    await expect(other.locator('html')).toHaveAttribute('data-menu-mode', 'light');
+    await expect(other.locator('html')).toHaveAttribute('data-menu-opacity', '25');
+    expect(
+      await other.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--appearance-accent')
+      )
+    ).toBe('#8b4526');
+    await expect(loaded.getByLabel('Mode', { exact: true })).toHaveValue('system');
+  } finally {
+    await context.close();
+  }
 });

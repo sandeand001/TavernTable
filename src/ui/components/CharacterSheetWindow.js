@@ -6,7 +6,7 @@ import CharacterSheetContent from './CharacterSheetContent.js';
 const VIEWPORT_MARGIN = 8;
 const MIN_WIDTH = 280;
 const MIN_HEIGHT = 220;
-const MINIMIZED_HEIGHT = 48;
+const FALLBACK_MINIMIZED_HEIGHT = 48;
 
 export default class CharacterSheetWindow {
   // ── Construction & Lifecycle ───────────────────────────────
@@ -46,6 +46,13 @@ export default class CharacterSheetWindow {
     this._onPointerEnd = () => this._endGesture();
     this._onPageHide = () => this.dock({ focus: false });
     this._build();
+    this._sizeObserver =
+      typeof ResizeObserver === 'function'
+        ? new ResizeObserver(() => {
+            if (this.minimized && !this._popout && !this._destroyed && !this.root.hidden)
+              this._applyBounds(this._bounds);
+          })
+        : null;
     this._applyBounds(this._bounds);
   }
 
@@ -54,6 +61,7 @@ export default class CharacterSheetWindow {
     this._parent = parent;
     if (this.root.parentNode === parent) return this;
     parent.appendChild(this.root);
+    this._sizeObserver?.observe(this.root, { box: 'border-box' });
     window.addEventListener('taverntable:tokenSelected', this._onSelected);
     window.addEventListener('taverntable:tokenRemoved', this._onRemoved);
     window.addEventListener('taverntable:tokenNamesChanged', this._onNamesChanged);
@@ -66,6 +74,7 @@ export default class CharacterSheetWindow {
   destroy() {
     this._nameEdit = null;
     this._destroyed = true;
+    this._sizeObserver?.disconnect();
     this._endGesture();
     this.dock({ focus: false });
     this.characterContent.destroy();
@@ -135,6 +144,19 @@ export default class CharacterSheetWindow {
       for (const style of document.querySelectorAll('style, link[rel~="stylesheet"]')) {
         popoutDocument.head.append(style.cloneNode(true));
       }
+      this._syncPopoutAppearance();
+      this._appearanceObserver = new MutationObserver((records) => {
+        if (
+          records.some(
+            ({ attributeName }) =>
+              attributeName === 'style' || attributeName.startsWith('data-menu-')
+          )
+        )
+          this._syncPopoutAppearance();
+      });
+      this._appearanceObserver.observe(document.documentElement, {
+        attributes: true,
+      });
       popoutDocument.body.className = 'character-sheet-popout';
       this._commitNameEdit();
       this._blurFocusedControl();
@@ -162,6 +184,8 @@ export default class CharacterSheetWindow {
   dock({ focus = true } = {}) {
     const popout = this._popout;
     if (!popout) return;
+    this._appearanceObserver?.disconnect();
+    this._appearanceObserver = null;
     this._commitNameEdit();
     this._blurFocusedControl();
     popout.removeEventListener('resize', this._onViewportResize);
@@ -175,6 +199,23 @@ export default class CharacterSheetWindow {
       window.focus();
       this.popoutButton.focus({ preventScroll: true });
     }
+  }
+
+  _syncPopoutAppearance() {
+    if (!this._popout || this._popout.closed) return;
+    const source = document.documentElement;
+    const target = this._popout.document.documentElement;
+    for (const { name } of Array.from(target.attributes))
+      if (name.startsWith('data-menu-') && !source.hasAttribute(name)) target.removeAttribute(name);
+    for (const { name, value } of Array.from(source.attributes))
+      if (name.startsWith('data-menu-')) target.setAttribute(name, value);
+    const appearanceVariable = (name) =>
+      name.startsWith('--appearance-') || name.startsWith('--menu-');
+    for (const name of Array.from(target.style))
+      if (appearanceVariable(name)) target.style.removeProperty(name);
+    for (const name of Array.from(source.style))
+      if (appearanceVariable(name))
+        target.style.setProperty(name, source.style.getPropertyValue(name));
   }
 
   closeTab(token) {
@@ -580,7 +621,13 @@ export default class CharacterSheetWindow {
       availableHeight,
       Math.max(Math.min(MIN_HEIGHT, availableHeight), bounds.height)
     );
-    const visibleHeight = this.minimized ? Math.min(MINIMIZED_HEIGHT, availableHeight) : height;
+    if (this.minimized) Object.assign(this.root.style, { width: `${width}px`, height: 'auto' });
+    const visibleHeight = this.minimized
+      ? Math.min(
+          this.root.getBoundingClientRect().height || FALLBACK_MINIMIZED_HEIGHT,
+          availableHeight
+        )
+      : height;
     const left = Math.max(
       VIEWPORT_MARGIN,
       Math.min(bounds.left, window.innerWidth - width - VIEWPORT_MARGIN)
@@ -590,9 +637,12 @@ export default class CharacterSheetWindow {
       Math.min(bounds.top, window.innerHeight - visibleHeight - VIEWPORT_MARGIN)
     );
     this._bounds = { left, top, width, height };
-    for (const [property, value] of Object.entries({ ...this._bounds, height: visibleHeight })) {
-      this.root.style[property] = `${value}px`;
-    }
+    Object.assign(this.root.style, {
+      left: `${left}px`,
+      top: `${top}px`,
+      width: `${width}px`,
+      height: this.minimized ? 'auto' : `${height}px`,
+    });
     this.root.style.setProperty('--sheet-window-height', `${height}px`);
   }
 

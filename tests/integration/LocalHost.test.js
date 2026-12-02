@@ -10,6 +10,7 @@ import CampaignWorkspace from '../../src/campaigns/CampaignWorkspace.js';
 import { testIndexedDB } from '../helpers/indexedDB.js';
 import { sceneState } from '../helpers/sceneState.js';
 import { TerrainGeometry } from '../../src/terrain/TerrainGeometry.js';
+import { defaultMenuAppearance } from '../../src/config/MenuAppearance.js';
 
 const root = path.resolve(__dirname, '..', '..');
 let folder;
@@ -121,6 +122,45 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all([...processes].map(terminate));
   await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('account appearance saves user-chosen colors with sign-in and CSRF, surviving a new host process', async () => {
+  const host = await start();
+  const endpoint = host.url + '/api/session/appearance';
+  expect((await fetch(endpoint)).status).toBe(401);
+  const appearance = {
+    ...defaultMenuAppearance(),
+    preset: 'botanical',
+    mode: 'system',
+    opacity: 25,
+  };
+  appearance.custom.enabled = true;
+  appearance.custom.features.titlebar = 'retro';
+  appearance.custom.features.transparency = 'glass';
+  appearance.custom.light.text = appearance.custom.light.surface;
+  appearance.custom.dark.text = appearance.custom.dark.background;
+  const request = { revision: 0, appearance };
+  const post = (body, csrf) =>
+    fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Cookie: host.cookie,
+        'Content-Type': 'application/json',
+        ...(csrf ? { 'X-TavernTable-Host': csrf } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+  expect((await post(request)).status).toBe(403);
+  expect((await post({ ...request, uid: 'another-account' }, host.host.token)).status).toBe(400);
+  const saved = await post(request, host.host.token);
+  expect(saved.status).toBe(200);
+  expect(await saved.json()).toEqual({ version: 1, revision: 1, appearance });
+  await terminate(host.child);
+  const restarted = await start();
+  const restored = await fetch(restarted.url + '/api/session/appearance', {
+    headers: { Cookie: restarted.cookie },
+  });
+  expect(await restored.json()).toEqual({ version: 1, revision: 1, appearance });
 });
 
 test('local protected keys require direct authenticated campaign access and stop after revocation', async () => {

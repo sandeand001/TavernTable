@@ -24,7 +24,7 @@ describe('Large d20 result authority', () => {
       <button data-dice data-sides="20"></button>
       <div data-dice-result></div>
     `;
-    window.sidebarController = { addDiceLogEntry: jest.fn() };
+    window.sidebarController = {};
     errorHandler = jest.spyOn(ErrorHandler.prototype, 'handle').mockReturnValue('test-error');
     random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
     playD20RollOnGrid.mockReset();
@@ -51,15 +51,10 @@ describe('Large d20 result authority', () => {
     return document.querySelector('[data-dice-result]').textContent;
   }
 
-  test('shows and logs the actual settled numbered face', async () => {
+  test('shows the actual settled numbered face without a sidebar log', async () => {
     playD20RollOnGrid.mockResolvedValue({ success: true, value: 17 });
 
     expect(await roll(20, { goldD20: true })).toBe('Result: d20 \u2192 17');
-    expect(window.sidebarController.addDiceLogEntry).toHaveBeenCalledWith(
-      'Rolled d20: 17',
-      'roll',
-      expect.objectContaining({ label: 'd20', total: 17 })
-    );
   });
 
   test.each([null, 0, 21])(
@@ -72,7 +67,6 @@ describe('Large d20 result authority', () => {
       expect(text).not.toContain('\u2192');
       expect(text).toMatch(/unable|failed|again/i);
       expect(errorHandler).toHaveBeenCalled();
-      expect(window.sidebarController.addDiceLogEntry).not.toHaveBeenCalled();
       expect(document.querySelector('[data-dice]').disabled).toBe(false);
     }
   );
@@ -81,15 +75,13 @@ describe('Large d20 result authority', () => {
     playD20RollOnGrid.mockResolvedValue({ success: false, value: null, reason: 'cancelled' });
 
     expect(await roll(20, { goldD20: true })).toMatch(/cancel/i);
-    expect(window.sidebarController.addDiceLogEntry).not.toHaveBeenCalled();
     expect(document.querySelector('[data-dice]').disabled).toBe(false);
   });
 
-  test('a cocked die asks for a manual reroll without logging a result or an error', async () => {
+  test('a cocked die asks for a manual reroll without showing a result or an error', async () => {
     playD20RollOnGrid.mockResolvedValue({ success: false, value: null, reason: 'cocked' });
 
     expect(await roll(20, { goldD20: true })).toMatch(/cocked.*roll again/i);
-    expect(window.sidebarController.addDiceLogEntry).not.toHaveBeenCalled();
     expect(errorHandler).not.toHaveBeenCalled();
     expect(document.querySelector('[data-dice]').disabled).toBe(false);
   });

@@ -5,6 +5,10 @@ import CloudEventStream from './CloudEventStream.js';
 import CloudParticipantCache, { CloudParticipantCacheError } from './CloudParticipantCache.js';
 import { sha256 } from '../storage/sha256.js';
 import {
+  validateMenuAppearanceChange,
+  validateMenuAppearanceReceipt,
+} from '../config/MenuAppearance.js';
+import {
   isCloudAccessScope,
   isCloudAssetReference,
   isCloudParticipantAssetRequest,
@@ -171,8 +175,16 @@ const denialCodes = new Set([
   'cloud-campaigns-unavailable',
   'campaign-request-failed',
   'account-request-failed',
+  'invalid-appearance-settings',
+  'invalid-appearance-state',
+  'appearance-unavailable',
+  'appearance-conflict',
 ]);
 const denialMessages = new Map([
+  ['invalid-appearance-settings', 'Choose valid appearance settings and six-digit hex colors.'],
+  ['invalid-appearance-state', 'Stored account appearance is invalid.'],
+  ['appearance-unavailable', 'Account appearance is unavailable. Retry online.'],
+  ['appearance-conflict', 'Appearance changed in another window. Reload before saving.'],
   ['invalid-command', 'Choose a current canonical gameplay command.'],
   ['undo-unavailable', 'No matching action use can be undone in this sign-in and turn.'],
   ['door-unavailable', 'The requested nearby door is not available. Refresh the current view.'],
@@ -956,5 +968,18 @@ export default class CloudAccountConnection {
     )
       throw invalidResponse();
     return Object.freeze({ uid: result.uid, emailVerified: true, eligible: true });
+  }
+
+  async getAppearance() {
+    return validateMenuAppearanceReceipt(await this.request('account/appearance'));
+  }
+
+  async saveAppearance(input) {
+    return validateMenuAppearanceReceipt(
+      await this.request('account/appearance', {
+        method: 'POST',
+        body: validateMenuAppearanceChange(input),
+      })
+    );
   }
 }

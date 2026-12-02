@@ -122,12 +122,12 @@ function mergeCombatSnapshots(base, local, remote, movedActorIds) {
 }
 
 export default class CampaignAutosave {
-  constructor({ gameManager, library, combat, getRollLog = () => [], restoreRollLog = () => {} }) {
+  constructor({ gameManager, library, combat }) {
     this.gameManager = gameManager;
     this.library = library;
     this.combat = combat;
-    this.getRollLog = getRollLog;
-    this.restoreRollLog = restoreRollLog;
+    // Keep saved shared-roll archives independent of the retired sidebar display.
+    this.rollLog = [];
     this.generation = 0;
     this.acknowledged = 0;
     this.ready = false;
@@ -143,6 +143,15 @@ export default class CampaignAutosave {
     this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
+  }
+
+  getRollLog() {
+    return copyJson(this.rollLog);
+  }
+
+  restoreRollLog(entries) {
+    if (!Array.isArray(entries)) throw new Error('The saved shared-roll archive is invalid.');
+    this.rollLog = copyJson(entries);
   }
 
   get dirty() {

@@ -1,11 +1,14 @@
 const { expect } = require('@playwright/test');
 
 async function createCharacter(page, name, kind = 'pc', creatureType = 'Knight') {
-  const form = page.getByRole('form', { name: 'Create character' });
+  await page.getByRole('button', { name: 'Create Character', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Create Character', exact: true });
+  const form = dialog.getByRole('form', { name: 'Create character' });
   await form.getByLabel('New saved character name', { exact: true }).fill(name);
   await form.getByLabel('Creature type', { exact: true }).fill(creatureType);
   await form.getByLabel('Character type', { exact: true }).selectOption(kind);
-  await form.getByRole('button', { name: 'Create character', exact: true }).click();
+  await form.getByRole('button', { name: 'Create', exact: true }).click();
+  await expect(dialog).toBeHidden();
   const card = page
     .locator('[data-roster-character]')
     .filter({ has: page.getByText(name, { exact: true }) });

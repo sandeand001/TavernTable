@@ -105,11 +105,6 @@ export function getGameContainer() {
   return document.getElementById('game-container');
 }
 
-/** Returns the dice log content container element. */
-export function getDiceLogContentEl() {
-  return document.getElementById('dice-log-content');
-}
-
 // ── Shading & Biome Controls ───────────────────────────
 /** Returns the rich shading controls elements (shading intensity, density, shoreline sand, perf). */
 export function getShadingControls() {

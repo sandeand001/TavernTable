@@ -2200,8 +2200,62 @@ and the Hearthfold cave cases in
 
 ## Map View and Menus
 
-- [ ] **User-selectable layout themes and colors** - Add an option for users to
-      choose different layout themes and colors.
+- [x] **Collapsible character sections and creation dialog** - Player Characters,
+      NPCs and their disposition groups fold without losing state on live roster
+      refresh/filtering. Create Character launches the existing DM-only fields
+      in an in-app dialog instead of inline controls. Placed cards offer Remove
+      from map while retaining the saved record; Placement Mode is retired.
+      Biome Families uses the blade scrollbar rather than a nested scroll area.
+- [ ] **Right-click Remove from map** - Add the character-card removal action
+      to the creature context menu, with the same permissions and saved-record
+      preservation. Card removal is available; context-menu removal is follow-up.
+- [x] **Retire the main-menu Dice Log** - Removed its tab, panel, renderer,
+      listeners and global-log writes. Characters is the initial tab in the
+      four-tab menu. Per-character histories, roll breakdowns and standalone
+      Roll Dice controls remain; autosave retains older shared-roll archives
+      without depending on the sidebar.
+- [ ] **User-selectable layout themes and colors (needs visual review)** -
+      Rebuilt from the supplied visual references: Monochrome, CRT Terminal,
+      Aero, Windows 10, Windows 11, Pastel Desktop and Retro Desktop, plus
+      Botanical Journal and Art Deco. Removed the superseded style renderer.
+      **Preset** applies a complete appearance; **Light/Dark/Follow system**
+      remains independent. A global 0-100% **Opacity** slider sits directly below
+      those controls, previews on input and persists on the account. It works
+      with every preset and Custom while keeping text and controls solid.
+      Manual opacity survives preset/material/mode changes; Default restores
+      the material's preset value. Zero clears backing and inset tints, and
+      100% restores the original opaque viewport. Solid is the unblurred material.
+      Colorful presets use multiple hues with paired text
+      colors rather than deriving every surface from one accent. Monochrome
+      and Terminal intentionally follow their monochromatic references.
+      A separate **Custom** disclosure provides independent style/color sources
+      and typography, button shape, borders, section layout, title-bar and
+      transparency controls. Twelve explicit color roles per mode include
+      separate border and paired accent/title/secondary/tertiary text colors.
+      Pickers preview live, without custom contrast substitutions. Preset
+      selection disables Custom without discarding it; Start from preset is
+      the explicit reset/copy action. No descriptive prose in the submenu.
+      Version-one/two preferences migrate on read, preserving custom colors,
+      light/dark mode and account revision without writing. Cloud choices remain
+      UID-scoped; local choices remain host/invitation-scoped across browsers
+      and restarts. Save/Revert/Reload and conflict handling are unchanged.
+      Popouts mirror all live feature attributes and color variables.
+      Actual geometry/material checks cover all nine presets, short/tall
+      sidebar fit, composable overrides and unchanged map/camera state.
+      Fixed hidden translucency: opaque nested fills no longer cover the glass,
+      material tints expose the backdrop, and the renderer draws behind the
+      sidebar while retaining its logical viewport and screen-to-world mapping.
+      Perspective/top-down projection, ground picking, tile/elevation calibration
+      and opaque-mode restoration are checked. Actual pixel changes are measured
+      through sidebar and sheet content for preset and Custom Glass/Acrylic/Mica,
+      with a fully opaque negative control.
+      Rendered readability covers all 18 preset/mode combinations across six
+      sheet views, expanded compendium content, settings and navigation,
+      including black/white backdrop, alpha and gradient extremes. Native option rows
+      have separate normal/selected/disabled and opened-popup checks.
+      Account/UI and real host/cloud tests cover mixed custom features,
+      unrestricted colors and persistence. Final visual/default acceptance
+      remains open; Monochrome is provisional for new accounts only.
 - [x] **Compact compendium and two-stage copy warnings** - Show
       each selected destination name once. Keep class-table columns out of
       standalone feature search and retain readable progression under classes,

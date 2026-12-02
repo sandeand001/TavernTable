@@ -616,7 +616,6 @@ export default class PlayerGameApplication {
     ) {
       const roll = receipt.receipt.roll;
       if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
-      window.sidebarController?.addDiceLogEntry(roll.text, 'roll', roll.summary);
     }
     return presentation;
   }

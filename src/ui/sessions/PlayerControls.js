@@ -8,6 +8,7 @@ import {
   SAVED_CHARACTER_DRAG_MIME,
   renderCharacterGroups,
   renderCharacterCard,
+  rememberCharacterGroups,
 } from '../characters/CharacterRosterContent.js';
 
 function setOptions(select, rows, value) {
@@ -48,6 +49,7 @@ export default class PlayerControls {
     if (identity.role !== 'player')
       throw new Error('Player controls require an authenticated player');
     this.library = library;
+    this.groupState = new Map();
     this.gameManager = gameManager;
     document.body.dataset.sessionRole = 'player';
     this.diceColorSelect = document.querySelector('[data-dice-color]');
@@ -65,8 +67,6 @@ export default class PlayerControls {
     const restricted = [
       ...document.querySelectorAll('[data-tab="biomes"],#biomes-panel'),
       document.getElementById('creature-content')?.closest('.section'),
-      document.getElementById('token-remove')?.closest('.section'),
-      document.querySelector('#dice-log-panel .panel-footer'),
     ].filter(Boolean);
     for (const element of restricted) {
       this.hidden.push([element, element.hidden, element.inert]);
@@ -323,43 +323,46 @@ export default class PlayerControls {
         (card) => card.dataset.playerCharacter
       )
     );
+    rememberCharacterGroups(this.roster, this.groupState);
     const markup = `<div class="section-title">Existing Characters</div>
       <output data-player-roster-status role="status"></output>
-      ${renderCharacterGroups(characters, (character) => {
-        const observer = state.observers.find((entry) => entry.characterId === character.id);
-        const grant = state.placementGrants?.find((entry) => entry.characterId === character.id);
-        const appearance = character.tokenAppearance;
-        const appearanceAvailable = hasCharacterAppearanceProvider(
-          appearance,
-          this.gameManager?.modelAssetCache
-        );
-        const active = observer?.id === state.observerTokenId;
-        const removal = state.gameplay.ownedTokens.find((token) => token.tokenId === observer?.id)
-          ?.availability.remove;
-        const ready =
-          !busy &&
-          !combat &&
-          state.gameplay.commands.includes('place') &&
-          !!grant &&
-          appearanceAvailable &&
-          !observer &&
-          this.gameManager?.campaignMapId === grant.mapId;
-        const reason =
-          this.commandStateError?.message ||
-          (combat
-            ? 'Only the DM may place or retrieve sprites during combat.'
-            : !grant
-              ? 'The DM must designate a placement area.'
-              : !appearance
-                ? 'This character needs a saved token type.'
-                : !appearanceAvailable
-                  ? 'Protected character models require account or local access.'
-                  : 'Open the designated area.');
-        return renderCharacterCard(character, {
-          attributes: `data-player-character="${escape(character.id)}" data-sheet-key="player-character:${escape(character.id)}" title="${ready ? 'Drag onto the map' : escape(reason)}"`,
-          expanded: expanded.has(character.id),
-          draggable: ready,
-          content: `<div class="saved-character-actions">
+      ${renderCharacterGroups(
+        characters,
+        (character) => {
+          const observer = state.observers.find((entry) => entry.characterId === character.id);
+          const grant = state.placementGrants?.find((entry) => entry.characterId === character.id);
+          const appearance = character.tokenAppearance;
+          const appearanceAvailable = hasCharacterAppearanceProvider(
+            appearance,
+            this.gameManager?.modelAssetCache
+          );
+          const active = observer?.id === state.observerTokenId;
+          const removal = state.gameplay.ownedTokens.find((token) => token.tokenId === observer?.id)
+            ?.availability.remove;
+          const ready =
+            !busy &&
+            !combat &&
+            state.gameplay.commands.includes('place') &&
+            !!grant &&
+            appearanceAvailable &&
+            !observer &&
+            this.gameManager?.campaignMapId === grant.mapId;
+          const reason =
+            this.commandStateError?.message ||
+            (combat
+              ? 'Only the DM may place or retrieve sprites during combat.'
+              : !grant
+                ? 'The DM must designate a placement area.'
+                : !appearance
+                  ? 'This character needs a saved token type.'
+                  : !appearanceAvailable
+                    ? 'Protected character models require account or local access.'
+                    : 'Open the designated area.');
+          return renderCharacterCard(character, {
+            attributes: `data-player-character="${escape(character.id)}" data-sheet-key="player-character:${escape(character.id)}" title="${ready ? 'Drag onto the map' : escape(reason)}"`,
+            expanded: expanded.has(character.id),
+            draggable: ready,
+            content: `<div class="saved-character-actions">
           <button type="button" data-assigned-character="${escape(character.id)}">Open sheet</button>
           ${
             observer
@@ -371,8 +374,10 @@ export default class PlayerControls {
             <button type="button" data-player-place="${escape(character.id)}" ${ready ? '' : 'disabled'} title="${escape(reason)}">Place</button>`
           }
         </div>`,
-        });
-      })}`;
+          });
+        },
+        this.groupState
+      )}`;
     const focused = this.roster.contains(document.activeElement) ? document.activeElement : null;
     reconcileContent(this.roster, markup, focused);
   }

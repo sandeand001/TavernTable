@@ -47,7 +47,9 @@ import { rollDice } from '../systems/dice/dice.js';
 import CampaignLauncher, { mountCampaignControls } from './campaigns/CampaignLauncher.js';
 import CloudSaveFeedback from './campaigns/CloudSaveFeedback.js';
 import { ensureSession } from './sessions/SessionLogin.js';
-import { createLocalProtectedAssetKeyProvider } from '../campaigns/SessionConnection.js';
+import SessionConnection, {
+  createLocalProtectedAssetKeyProvider,
+} from '../campaigns/SessionConnection.js';
 import CloudAccountLogin, {
   consumeCloudInvitation,
   reopenCloudInvitation,
@@ -67,6 +69,7 @@ import SavedCharacterRoster, {
 } from './characters/SavedCharacterRoster.js';
 import { chooseDuplicateCharacterPlacement } from './characters/DuplicateCharacterPlacement.js';
 import { captureCampaignScene, changeCampaignView } from '../campaigns/SceneWorld.js';
+import MenuAppearanceControls from './controls/MenuAppearanceControls.js';
 
 // ── Constants ──────────────────────────────────────────────────
 const TOKEN_DRAG_MIME = 'application/taverntable-token';
@@ -1095,6 +1098,11 @@ async function startCampaignApplication() {
       if (!['dm', 'player'].includes(identity.role))
         throw new Error('The host returned an unsupported session role');
     }
+    manager.menuAppearanceControls?.destroy();
+    manager.menuAppearanceControls = new MenuAppearanceControls({
+      connection: manager.cloudAccountSession?.connection || new SessionConnection({ identity }),
+    });
+    manager.menuAppearanceControls.ready = manager.menuAppearanceControls.load();
     const openPlayerSheet = (id) => {
       const token = manager.placedTokens.find(
         (entry) => entry.owned && entry.characterSheetId === id
@@ -1142,8 +1150,6 @@ async function startCampaignApplication() {
         gameManager: manager,
         library: services.library,
         combat: manager.characterServices.combat,
-        getRollLog: () => window.sidebarController.snapshotDiceLog(),
-        restoreRollLog: (entries) => window.sidebarController.restoreDiceLog(entries),
       });
       services.autosave = autosave;
       if (cloudMode) {

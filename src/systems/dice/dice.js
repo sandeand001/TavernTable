@@ -9,12 +9,9 @@
  * Features:
  * - Animated rolling effect with random number display
  * - Color-coded results (green for max, red for min, white for normal)
- * - Automatic logging integration with sidebar dice log
  * - Support for multiple dice of the same type
  * - Prevention of concurrent rolls during animation
  * - Comprehensive error handling and input validation
- *
- * Integration: Automatically integrates with sidebarController when available
  *
  * @module DiceSystem
  * @author TavernTable
@@ -223,8 +220,6 @@ export function rollDice(sides, options = {}) {
       const finalize = async () => {
         const results = [];
         let total = 0;
-        let physical = false;
-        let digitalReason = '';
 
         try {
           if (physicalRollPromise) {
@@ -252,7 +247,6 @@ export function rollDice(sides, options = {}) {
               )
             ) {
               results.push(...physicalValues);
-              physical = true;
             } else if (
               physicalRoll?.reason === 'no-manager' ||
               physicalRoll?.reason === 'no-window'
@@ -265,7 +259,6 @@ export function rollDice(sides, options = {}) {
               );
               for (let index = 0; index < diceCount; index += 1)
                 results.push(Math.floor(Math.random() * sides) + 1);
-              digitalReason = physicalRoll.reason;
             } else {
               throw physicalRoll?.error || new Error(`Unable to read the settled d${sides} face`);
             }
@@ -322,27 +315,6 @@ export function rollDice(sides, options = {}) {
           resultEl.style.color = resultColor;
           resultEl.style.textShadow = `0 0 5px ${resultColor}`;
 
-          // Log to sidebar dice log
-          if (window.sidebarController) {
-            const logMessage =
-              diceCount === 1
-                ? `Rolled d${sides}: ${results[0]}`
-                : `Rolled ${diceCount}d${sides}: [${results.join(', ')}] = ${total}`;
-            const expression = `${diceCount}d${sides}`;
-            window.sidebarController.addDiceLogEntry(logMessage, 'roll', {
-              label: diceCount === 1 ? `d${sides}` : expression,
-              total,
-              breakdown: buildRollBreakdown({
-                expression,
-                terms: [{ count: diceCount, sides, sign: 1, values: results }],
-                mode: 'normal',
-                total,
-                physical,
-                digitalReason,
-              }),
-            });
-          }
-
           const t = setTimeout(() => {
             resultEl.style.color = DICE_CONFIG.COLORS.NORMAL_ROLL;
             resultEl.style.textShadow = 'none';
@@ -357,7 +329,6 @@ export function rollDice(sides, options = {}) {
             total: total || 0,
             diceType: `d${sides}`,
             diceCount: diceCount,
-            sidebarAvailable: !!window.sidebarController,
           });
           if (!results.length) resultEl.textContent = `Unable to roll d${sides}. Please try again.`;
           _releaseRollControls();
@@ -551,8 +522,6 @@ export async function rollDiceExpression(
       }),
     };
     if (resultElement) resultElement.textContent = text;
-    if (typeof window !== 'undefined')
-      window.sidebarController?.addDiceLogEntry(text, 'roll', summary);
     return { expression: notation, label, mode, values, total, physical, text, summary };
   } catch (error) {
     if (resultElement) resultElement.textContent = `Unable to roll: ${error.message}`;

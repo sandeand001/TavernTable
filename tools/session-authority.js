@@ -1,6 +1,12 @@
 const { DatabaseSync } = require('node:sqlite');
 const { createHash, randomBytes, randomUUID, timingSafeEqual } = require('node:crypto');
 const { playerRoomVisitEntries } = require('./player-room-visits.js');
+const {
+  defaultMenuAppearance,
+  MenuAppearanceError,
+  validateMenuAppearanceChange,
+  validateMenuAppearanceReceipt,
+} = require('../src/config/MenuAppearance.js');
 
 const digest = (value) => createHash('sha256').update(value).digest('hex');
 const denied = (message = 'This operation requires the DM') =>
@@ -47,6 +53,9 @@ class SessionAuthority {
         surface_id TEXT,
         area INTEGER NOT NULL DEFAULT 0,
         UNIQUE(player_id, character_id)
+      );
+      CREATE TABLE IF NOT EXISTS user_appearance (
+        identity TEXT PRIMARY KEY, preferences TEXT NOT NULL
       );
     `);
     if (
@@ -172,6 +181,58 @@ class SessionAuthority {
 
   requireDM(session) {
     if (this.profile(session).role !== 'dm') throw denied();
+  }
+
+  getAppearance(session) {
+    const profile = this.profile(session);
+    const identity = profile.role === 'dm' ? 'host' : `player:${profile.playerId}`;
+    const row = this.database
+      .prepare('SELECT preferences FROM user_appearance WHERE identity = ?')
+      .get(identity);
+    if (!row) return { version: 1, revision: 0, appearance: defaultMenuAppearance() };
+    try {
+      return validateMenuAppearanceReceipt(JSON.parse(row.preferences));
+    } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof MenuAppearanceError)) throw error;
+      throw Object.assign(new Error('Stored account appearance is invalid.', { cause: error }), {
+        status: 500,
+      });
+    }
+  }
+
+  saveAppearance(session, input) {
+    const profile = this.profile(session);
+    const identity = profile.role === 'dm' ? 'host' : `player:${profile.playerId}`;
+    let change;
+    try {
+      change = validateMenuAppearanceChange(input);
+    } catch (error) {
+      if (!(error instanceof MenuAppearanceError)) throw error;
+      throw Object.assign(error, { status: 400, code: 'invalid-appearance-settings' });
+    }
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const current = this.getAppearance(session);
+      if (current.revision !== change.revision)
+        throw Object.assign(
+          new Error('Appearance changed in another window. Reload before saving.'),
+          {
+            status: 409,
+            code: 'appearance-conflict',
+          }
+        );
+      const saved = { version: 1, revision: current.revision + 1, appearance: change.appearance };
+      this.database
+        .prepare(
+          'INSERT INTO user_appearance (identity, preferences) VALUES (?, ?) ON CONFLICT(identity) DO UPDATE SET preferences = excluded.preferences'
+        )
+        .run(identity, JSON.stringify(saved));
+      this.database.exec('COMMIT');
+      return saved;
+    } catch (error) {
+      this.database.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   createInvite(session, campaignId, name, playerId = null) {

@@ -6,8 +6,7 @@ afterEach(() => {
 });
 
 test('a character check uses the settled physical d20 value and applies its modifier once', async () => {
-  const log = jest.fn();
-  window.sidebarController = { addDiceLogEntry: log };
+  window.sidebarController = {};
   const physicalRoll = jest.fn(async () => ({ success: true, value: 13 }));
   const result = await rollDiceExpression(
     { expression: '1d20+7', label: 'Aster: Athletics' },
@@ -21,11 +20,8 @@ test('a character check uses the settled physical d20 value and applies its modi
   expect(result).toMatchObject({ total: 20, values: [13], physical: true });
   expect(result.text).toContain('Aster: Athletics');
   expect(physicalRoll).toHaveBeenCalledTimes(1);
-  expect(log).toHaveBeenCalledWith(
-    expect.stringContaining('20'),
-    'roll',
-    expect.objectContaining({ total: 20, label: 'Aster: Athletics' })
-  );
+  expect(result.summary).toMatchObject({ total: 20, label: 'Aster: Athletics' });
+  expect(result.summary.breakdown).toContain('1d20');
 });
 
 test.each([
