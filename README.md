@@ -434,6 +434,9 @@ against Playwright's supported test-list filter before execution; all eight
 partitions cover the complete catalog exactly once. This spreads adjacent
 artwork-heavy cases without increasing the existing test/job time limits.
 Append `--list` to inspect a partition without starting its fixtures.
+Linux CI installs Canvas's compiler and Cairo/Pixman/Pango/image headers before
+`npm ci`; the quality gate also forces a real Canvas source rebuild. A missing
+or interrupted prebuilt download must not leave the native fallback untested.
 See the [archived setup and compatibility evidence](./.attic/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
 
 The source-patched Storage emulator enforces GCS upload `ifGenerationMatch`,

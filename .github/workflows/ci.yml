@@ -25,7 +25,12 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: ./.github/actions/setup-native-test-deps
       - run: npm ci
+      - name: Verify native Canvas source build
+        env:
+          npm_config_build_from_source: 'true'
+        run: npm rebuild canvas
       - run: npm run format:check
       - run: npm run lint:all
       - run: npm run typecheck:contracts
@@ -68,6 +73,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: ./.github/actions/setup-native-test-deps
       - run: npm ci
       - name: Prepare private artwork access
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -102,6 +108,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: ./.github/actions/setup-native-test-deps
       - run: npm ci
       - name: Prepare private artwork access
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -129,6 +136,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - uses: ./.github/actions/setup-native-test-deps
       - run: npm ci
       - run: npx playwright install --with-deps chrome
       - name: Prepare private artwork access
