@@ -1,5 +1,6 @@
 // @ts-check
 import { supportedEditions } from '../rules/editions.js';
+import { DICE_MODES } from '../config/DicePreferences.js';
 import {
   CHARACTER_IMAGE_TYPES,
   CHARACTER_IMAGE_FIELDS,
@@ -297,8 +298,10 @@ export function isCloudImportReceipt(value) {
       'sceneRevision',
       'sceneSavedAt',
       'createdAt',
+      ...(Object.hasOwn(campaign, 'diceMode') ? ['diceMode'] : []),
     ]) &&
     campaign.version === 1 &&
+    (campaign.diceMode === undefined || DICE_MODES.includes(campaign.diceMode)) &&
     isCloudUUID(campaign.id) &&
     typeof campaign.name === 'string' &&
     campaign.name.trim().length > 0 &&
@@ -429,6 +432,7 @@ export function isCloudCampaignSettings(value) {
     value.generation > 0 &&
     record(value.campaign) &&
     value.campaign.version === 1 &&
+    (value.campaign.diceMode === undefined || DICE_MODES.includes(value.campaign.diceMode)) &&
     isCloudUUID(value.campaign.id)
   );
 }
@@ -750,7 +754,9 @@ export function isCloudAssignedCharacterState(value) {
       'charactersRevision',
       'sceneRevision',
       'sceneSavedAt',
+      ...(Object.hasOwn(value.campaign, 'diceMode') ? ['diceMode'] : []),
     ]) &&
+    (value.campaign.diceMode === undefined || DICE_MODES.includes(value.campaign.diceMode)) &&
     Array.isArray(value.characterIds) &&
     value.characterIds.every((id) => typeof id === 'string' && id.length > 0) &&
     new Set(value.characterIds).size === value.characterIds.length &&

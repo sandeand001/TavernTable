@@ -4,6 +4,8 @@ export const PLAY_LAYOUT_STORAGE_PREFIX = 'taverntable.character-layout.v1.';
 export const PLAY_LAYOUT_MODES = ['combat', 'noncombat'];
 export const PLAY_LAYOUT_SECTIONS = [
   'favorites',
+  'legendary',
+  'recharge',
   'action',
   'bonus',
   'reaction',

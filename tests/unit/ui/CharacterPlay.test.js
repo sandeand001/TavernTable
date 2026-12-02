@@ -2,7 +2,12 @@ import CharacterSheetWindow from '../../../src/ui/components/CharacterSheetWindo
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { CompendiumCatalog } from '../../../src/entities/characters/CompendiumCatalog.js';
 import snapshot from '../../../assets/data/srd2014.json';
+import npcPack from '../../../assets/data/resources/srd-2014-5.1-seed.2.json';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
+import {
+  targetingAvailability,
+  validateTargetSelection,
+} from '../../../src/rules/targeting/assessment.js';
 
 let sheets;
 let token;
@@ -10,7 +15,11 @@ let services;
 
 beforeEach(() => {
   localStorage.clear();
-  const catalog = new CompendiumCatalog({ ...snapshot, ruleset: '2014' });
+  const catalog = new CompendiumCatalog({
+    ...snapshot,
+    ruleset: '2014',
+    entries: [...snapshot.entries, ...npcPack.entries.filter((entry) => entry.kind === 'monster')],
+  });
   services = {
     catalog,
     library: new CharacterLibrary({
@@ -37,6 +46,405 @@ afterEach(() => {
   jest.restoreAllMocks();
   sheets.destroy();
   document.body.replaceChildren();
+});
+
+test('imported NPC attacks render and an explicit Multiattack sequence pays one action', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Veteran'
+  );
+  token.characterSheetId = services.library.create('My veteran', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="equipment"]').click();
+  expect(sheets.root.querySelector('[aria-label="Attack with Longsword"]')).toBeNull();
+  const dagger = services.library.add(token.characterSheetId, 'item:dagger', { equip: true });
+  await sheets.open(token);
+  expect(sheets.root.querySelector('[aria-label="Attack with Dagger"]')).not.toBeNull();
+  expect(services.library.get(token.characterSheetId).equipment[0].id).toBe(dagger);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  sheets.root.querySelector('[aria-label="Start turn"]').click();
+  const sequence = sheets.root.querySelector('[aria-label="Sequence for Multiattack"]');
+  expect(sequence.options).toHaveLength(2);
+  sequence.value = 'conditional';
+  sequence.dispatchEvent(new Event('input', { bubbles: true }));
+  sheets.root.querySelector('[aria-label="Use Multiattack"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const combat = sheets.gameManager.characterServices.combat;
+  expect(combat.history(token)[0].followups.filter((roll) => roll.attack)).toHaveLength(3);
+  expect(sheets.root.querySelector('[aria-label="Actions remaining"]').textContent).toBe('0');
+});
+
+test('legendary actions and recharge checks precede Actions even with a legacy saved section order', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  services.library.layouts.savePage(token.characterSheetId, 'combat', {
+    sectionOrder: ['favorites', 'action', 'bonus', 'reaction', 'free'],
+    cardOrder: {},
+    favorites: [],
+  });
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const sections = [...sheets.root.querySelectorAll('[data-play-section]')].map(
+    (section) => section.dataset.playSection
+  );
+  expect(sections.indexOf('legendary')).toBeGreaterThanOrEqual(0);
+  expect(sections.indexOf('recharge')).toBeGreaterThanOrEqual(0);
+  expect(sections.indexOf('legendary')).toBeLessThan(sections.indexOf('action'));
+  expect(sections.indexOf('recharge')).toBeLessThan(sections.indexOf('action'));
+  expect(sheets.root.querySelector('[data-play-section="bonus"]').textContent).toContain('None.');
+  expect(
+    sheets.root.querySelector('[data-play-section="legendary"] [aria-label="Use Wing Attack"]')
+  ).not.toBeNull();
+  const resistance = sheets.root.querySelector(
+    '[data-play-section="legendary"] [aria-label="Use Legendary Resistance (3/Day)"]'
+  );
+  expect(resistance).not.toBeNull();
+  expect(resistance.textContent).not.toContain('Legendary action (');
+  expect(
+    sheets.root.querySelector(
+      '[data-play-section="recharge"] [aria-label="Use Recharge Acid Breath"]'
+    )
+  ).not.toBeNull();
+  const combat = sheets.gameManager.characterServices.combat;
+  const option = combat
+    .availableActions(token)
+    .find((action) => action.label.startsWith('Legendary Resistance'));
+  combat.useAction(token, option.id);
+  const pools = services.library.rest.status(token.characterSheetId).resources;
+  expect(pools.find((pool) => pool.name === 'Legendary actions').remaining).toBe(3);
+  expect(pools.find((pool) => pool.name.startsWith('Legendary Resistance')).remaining).toBe(2);
+  expect(combat.status(token)).toMatchObject({ actions: 1, bonusActions: 1, reactions: 1 });
+});
+
+test('Non-combat excludes natural attacks, Multiattack, breath damage, legendary actions and recharge checks', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  const combat = sheets.gameManager.characterServices.combat;
+  combat.startTurn(token);
+  const breath = combat.availableActions(token).find((action) => action.label === 'Acid Breath');
+  combat.useAction(token, breath.id);
+  combat.endTurn();
+  combat.startTurn(token);
+  sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
+  const excluded = [
+    'Bite',
+    'Claw',
+    'Tail',
+    'Multiattack',
+    'Acid Breath',
+    'Recharge Acid Breath',
+    'Detect',
+    'Tail Attack',
+    'Wing Attack',
+  ];
+  const check = () => {
+    for (const name of excluded)
+      expect(sheets.root.querySelector(`[data-play-label="${name}"]`)).toBeNull();
+    expect(sheets.root.querySelector('[data-play-label="Amphibious"]')).not.toBeNull();
+  };
+  check();
+  combat.endTurn();
+  const other = { id: 'other', characterSheetId: services.library.create('Other') };
+  sheets.gameManager.placedTokens.push(other);
+  combat.startTurn(other);
+  check();
+});
+
+test('Non-combat retains utility spells but excludes damaging spells without attack rolls', async () => {
+  await sheets.open(token);
+  const library = services.library;
+  library.edit(token.characterSheetId, { classId: 'wizard', level: 5 });
+  for (const id of ['spell:magic-missile', 'spell:fly']) {
+    const owned = library.add(token.characterSheetId, id);
+    library.prepare(token.characterSheetId, owned, true);
+  }
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
+  expect(sheets.root.querySelector('[data-play-label="Magic Missile"]')).toBeNull();
+  expect(sheets.root.querySelector('[data-play-label="Fly"]')).not.toBeNull();
+  sheets.root.querySelector('[data-sheet-section="spells"]').click();
+  expect(sheets.root.querySelector('[aria-label="Remove Magic Missile"]')).not.toBeNull();
+});
+
+test('Core shows automatic hover protection for a natural flyer', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  const hover = sheets.root.querySelector('[aria-label="Can hover"]');
+  expect(hover.checked).toBe(true);
+  expect(hover.disabled).toBe(true);
+});
+
+test('Core reflects temporary Fly protection and removes it when concentration ends without changing base traits', async () => {
+  await sheets.open(token);
+  const library = services.library;
+  library.edit(token.characterSheetId, { classId: 'wizard', level: 5 });
+  const fly = library.add(token.characterSheetId, 'spell:fly');
+  library.prepare(token.characterSheetId, fly, true);
+  await sheets.open(token);
+  const before = library.get(token.characterSheetId).fallTraits;
+  expect(sheets.root.querySelector('[aria-label="Can hover"]')?.checked ?? false).toBe(false);
+  const combat = sheets.gameManager.characterServices.combat;
+  const actor = {
+    id: token.id,
+    name: 'Caster',
+    world: { x: 0, y: 0, z: 0 },
+    allegiance: 'friendly',
+    creatureType: 'humanoid',
+    conditions: [],
+    abilities: {},
+  };
+  const board = {
+    tokens: [actor],
+    tileSize: 1,
+    clearPath: () => true,
+    clearPoint: () => true,
+    clearArea: () => true,
+    inside: () => true,
+  };
+  combat.targeting = {
+    beginQuery: () => {},
+    hasTokenId: (id) => id === token.id,
+    availability: (_, action) => targetingAvailability(board, actor, action.targeting),
+    validate: (_, action, selection) =>
+      validateTargetSelection(board, actor, action.targeting, selection),
+  };
+  combat.commitAction(combat.prepareAction(token, `spell:${fly}`), '', null, {
+    targets: [{ tokenId: token.id, count: 1 }],
+    willingConfirmed: true,
+  });
+  expect(sheets.root.querySelector('[aria-label="Can hover"]').checked).toBe(true);
+  expect(sheets.root.querySelector('[aria-label="Flying speed"]').textContent).toBe('60 ft');
+  library.endConcentration(token.characterSheetId);
+  combat.syncEffects();
+  expect(sheets.root.querySelector('[aria-label="Can hover"]')?.checked ?? false).toBe(false);
+  expect(sheets.root.querySelector('[aria-label="Flying speed"]')).toBeNull();
+  expect(library.get(token.characterSheetId).fallTraits).toEqual(before);
+});
+
+test('sheet pages retain character notes and source rules without instructional boilerplate', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  services.library.edit(token.characterSheetId, { notes: 'Keep my campaign notes.' });
+  await sheets.open(token);
+  for (const section of ['combat', 'noncombat', 'core', 'equipment', 'spells', 'notes']) {
+    sheets.root.querySelector(`[data-sheet-section="${section}"]`).click();
+    expect(sheets.root.querySelector('.sheet-rules-coverage')).toBeNull();
+    expect(sheets.root.querySelector('.sheet-reference')).toBeNull();
+    expect(sheets.root.querySelector('[aria-label="Bio and notes"]').value).toBe(
+      'Keep my campaign notes.'
+    );
+  }
+  sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
+  expect(sheets.root.querySelector('[data-play-label="Amphibious"]').textContent).toContain(
+    'breathe air and water'
+  );
+});
+
+test('Adult Black Dragon applied to an existing NPC exposes attacks before combat and tracks its Multiattack', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Neutral Trader', { characterKind: 'npc' });
+  await sheets.open(token);
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  for (const name of ['Bite', 'Claw', 'Tail', 'Acid Breath', 'Multiattack'])
+    expect(sheets.root.querySelector(`[aria-label="Use ${name}"]`)).not.toBeNull();
+  const combat = sheets.gameManager.characterServices.combat;
+  expect(combat.active).toBe(false);
+  expect(combat.history(token)).toHaveLength(0);
+  sheets.root.querySelector('[aria-label="Start turn"]').click();
+  sheets.root.querySelector('[aria-label="Use Multiattack"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(combat.history(token)[0].followups.filter((roll) => roll.attack)).toHaveLength(3);
+  expect(sheets.root.querySelector('[aria-label="Actions remaining"]').textContent).toBe('0');
+});
+
+test('unavailable NPC attacks stay visible without permitting uses', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Neutral Trader', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  const combat = sheets.gameManager.characterServices.combat;
+  jest.spyOn(combat, 'availableActions').mockReturnValue([]);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const bite = sheets.root.querySelector('[aria-label="Use Bite"]');
+  expect(bite).not.toBeNull();
+  expect(bite.disabled).toBe(true);
+  expect(bite.closest('article').textContent).toContain('Unavailable');
+  bite.click();
+  expect(combat.history(token)).toHaveLength(0);
+});
+
+test('NPC passive traits appear in Non-combat without becoming activations or disappearing during combat', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Black Dragon'
+  );
+  token.characterSheetId = services.library.create('Neutral Trader', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  for (const active of [false, true]) {
+    if (active) {
+      sheets.root.querySelector('[data-sheet-section="combat"]').click();
+      sheets.root.querySelector('[aria-label="Start turn"]').click();
+    }
+    sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
+    const trait = sheets.root.querySelector('[data-play-label="Amphibious"]');
+    expect(trait).not.toBeNull();
+    expect(trait.textContent).toContain('breathe air and water');
+    expect(trait.querySelector('[data-sheet-action="use-action"]')).toBeNull();
+  }
+});
+
+test.each([
+  [
+    'Adult Black Dragon',
+    { 'Walking speed': '40 ft', 'Flying speed': '80 ft', 'Swimming speed': '40 ft' },
+  ],
+  ['Brown Bear', { 'Walking speed': '40 ft', 'Climbing speed': '30 ft' }],
+  ['Giant Shark', { 'Swimming speed': '50 ft' }],
+  ['Purple Worm', { 'Walking speed': '50 ft', 'Burrowing speed': '30 ft' }],
+])('%s shows only its applicable movement modes across the sheet', async (name, speeds) => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === name
+  );
+  token.characterSheetId = services.library.create('Movement test', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  for (const section of ['combat', 'noncombat', 'core']) {
+    sheets.root.querySelector(`[data-sheet-section="${section}"]`).click();
+    const movement = sheets.root.querySelector('[aria-label="Movement speeds"]');
+    expect(movement).not.toBeNull();
+    expect(
+      Object.fromEntries(
+        [...movement.querySelectorAll('output')].map((output) => [
+          output.getAttribute('aria-label'),
+          output.textContent,
+        ])
+      )
+    ).toEqual(speeds);
+  }
+  for (const [mode, label] of [
+    ['swim', 'Swimming'],
+    ['climb', 'Climbing'],
+    ['burrow', 'Burrowing'],
+  ])
+    expect(sheets.root.querySelector(`[aria-label="${label} speed (feet)"]`).value).toBe(
+      String(source.statBlock.fields[mode] ?? 0)
+    );
+});
+
+test('Core configures every movement mode while the overview omits modes set to zero', async () => {
+  await sheets.open(token);
+  const movement = sheets.root.querySelector('[data-sheet-disclosure="core-movement"]');
+  for (const label of ['Character', 'Flying', 'Swimming', 'Climbing', 'Burrowing'])
+    expect(
+      sheets.root.querySelector(`[aria-label="${label} speed (feet)"]`).closest('details')
+    ).toBe(movement);
+  const modes = [
+    ['Swimming', 'swimSpeed', 30],
+    ['Climbing', 'climbSpeed', 20],
+    ['Burrowing', 'burrowSpeed', 10],
+  ];
+  for (const [label, key, speed] of modes) {
+    const input = sheets.root.querySelector(`[aria-label="${label} speed (feet)"]`);
+    expect(input.value).toBe('0');
+    expect(sheets.root.querySelector(`[aria-label="${label} speed"]`)).toBeNull();
+    input.value = String(speed);
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(services.library.get(token.characterSheetId)[key]).toBe(speed);
+    expect(sheets.root.querySelector(`[aria-label="${label} speed"]`).textContent).toBe(
+      `${speed} ft`
+    );
+  }
+  for (const [label] of modes) {
+    const input = sheets.root.querySelector(`[aria-label="${label} speed (feet)"]`);
+    input.value = '0';
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    expect(sheets.root.querySelector(`[aria-label="${label} speed"]`)).toBeNull();
+    expect(sheets.root.querySelector(`[aria-label="${label} speed (feet)"]`).value).toBe('0');
+  }
+});
+
+test('replacing a flying NPC removes its old movement modes without removing manual flight configuration', async () => {
+  token.characterSheetId = services.library.create('Changing NPC', { characterKind: 'npc' });
+  for (const name of ['Adult Black Dragon', 'Goblin']) {
+    const source = services.catalog.entries.find(
+      (entry) => entry.kind === 'monster' && entry.name === name
+    );
+    services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  }
+  await sheets.open(token);
+  expect(sheets.root.querySelector('[aria-label="Flying speed"]')).toBeNull();
+  expect(sheets.root.querySelector('[aria-label="Swimming speed"]')).toBeNull();
+  const flying = sheets.root.querySelector('[aria-label="Flying speed (feet)"]');
+  expect(flying.closest('details')).toBe(
+    sheets.root.querySelector('[data-sheet-disclosure="core-movement"]')
+  );
+  flying.value = '60';
+  flying.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(services.library.get(token.characterSheetId).fallTraits.flySpeed).toBe(60);
+  expect(sheets.root.querySelector('[aria-label="Flying speed"]').textContent).toBe('60 ft');
+});
+
+test('NPC resource controls show recharge/own-turn recovery and save explicit maximum adjustments', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Red Dragon'
+  );
+  token.characterSheetId = services.library.create('My dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  sheets.root.querySelector('[data-rest-action="resources"]').click();
+  const maximum = sheets.root.querySelector('[aria-label="Maximum Legendary actions"]');
+  expect(maximum.value).toBe('3');
+  maximum.value = '4';
+  maximum.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(
+    services.library.rest
+      .status(token.characterSheetId)
+      .resources.find((entry) => entry.name === 'Legendary actions').maximum
+  ).toBe(4);
+  expect(sheets.root.textContent).toContain('Explicit recharge check');
+  expect(sheets.root.textContent).toContain('Start of own turn');
+});
+
+test('opening assigned NPC resource panels never exposes DM maximum controls', async () => {
+  const source = services.catalog.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Red Dragon'
+  );
+  token.characterSheetId = services.library.create('Assigned dragon', { characterKind: 'npc' });
+  services.library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  const gm = { ...sheets.gameManager, characterServices: null };
+  sheets.destroy();
+  sheets = new CharacterSheetWindow({
+    gameManager: gm,
+    characterServices: { ...services, sessionRole: 'player' },
+  }).attach();
+  await sheets.open(token);
+  const resources = () => sheets.root.querySelector('[data-rest-action="resources"]').click();
+  resources();
+  expect(sheets.root.querySelector('[aria-label="Remaining Fire Breath"]')).not.toBeNull();
+  expect(sheets.root.querySelector('[data-npc-resource-maximum]')).toBeNull();
+  sheets.root.querySelector('[data-rest-action="close"]').click();
+  resources();
+  expect(sheets.root.querySelector('[data-npc-resource-maximum]')).toBeNull();
 });
 
 test.each([
@@ -123,10 +531,14 @@ test('movement pace and style explicitly dirty the board only when their saved v
   expect(changed).toHaveBeenLastCalledWith('movement pace');
   click('movement-mode', 'mode', 'run');
   expect(changed).toHaveBeenCalledTimes(1);
-  click('movement-style', 'style', 'drunk');
+  const style = () => sheets.root.querySelector('select[aria-label="Movement style"]');
+  expect(style()).not.toBeNull();
+  style().value = 'drunk';
+  style().dispatchEvent(new Event('change', { bubbles: true }));
   expect(changed).toHaveBeenCalledTimes(2);
   expect(changed).toHaveBeenLastCalledWith('movement style');
-  click('movement-style', 'style', 'drunk');
+  style().value = 'drunk';
+  style().dispatchEvent(new Event('change', { bubbles: true }));
   expect(changed).toHaveBeenCalledTimes(2);
 });
 

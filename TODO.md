@@ -605,7 +605,7 @@ props, not just the four initial shelf finishes.
         and additional supplies. Real-model access checks pass for both
         merchant floors, the herbalist and chapel. A separate, persisted
         **Hearthfold Interior Correction Review** retains all 17 exteriors
-        without creatures.         The remaining furnishing rollout is implemented and validated:
+        without creatures. The remaining furnishing rollout is implemented and validated:
         five booths span the tavern's usable left
         wall, the inn has seven fully seated downstairs tables and a small
         upstairs shared lounge without changing its four guest rooms. The
@@ -831,24 +831,24 @@ props, not just the four initial shelf finishes.
       - [ ] Public stable.
       - [ ] Gatehouse.
       - [ ] City walls.
-        The Village, Modular Building, Market, Furniture, Crafting and Castle
-        packs provide candidate pieces and props; each type still needs a
-        kit-native layout, connected interiors and physical/visibility review.
-        The farmhouse, stable and granary review batch is implemented using
-        purpose/capacity briefs, native-kit composition and purpose-specific
-        stock. The separate, creature-free **Hearthfold Farm Stock and Yard Review**
-        applies the realistic-use corrections while preserving earlier review
-        campaigns. Real-model checks pass
-        for furniture access, all four stalls, every window round trip,
-        internal doors, raised granary access, host/player rendering and
-        player movement. Save/reopen and a portable backup are verified;
-        the original 17-building overview and window-travel regressions also
-        pass. This does not enable automatic settlement generation.
-        Approved briefs: a single-storey farmhouse for a family of 4-6 with
-        cooking/dining, two sleeping areas, pantry storage and a working yard;
-        a native covered stable with four stalls plus tack/feed storage and no
-        expanded interior; and a raised granary with one storage floor and
-        supported entrance access.
+            The Village, Modular Building, Market, Furniture, Crafting and Castle
+            packs provide candidate pieces and props; each type still needs a
+            kit-native layout, connected interiors and physical/visibility review.
+            The farmhouse, stable and granary review batch is implemented using
+            purpose/capacity briefs, native-kit composition and purpose-specific
+            stock. The separate, creature-free **Hearthfold Farm Stock and Yard Review**
+            applies the realistic-use corrections while preserving earlier review
+            campaigns. Real-model checks pass
+            for furniture access, all four stalls, every window round trip,
+            internal doors, raised granary access, host/player rendering and
+            player movement. Save/reopen and a portable backup are verified;
+            the original 17-building overview and window-travel regressions also
+            pass. This does not enable automatic settlement generation.
+            Approved briefs: a single-storey farmhouse for a family of 4-6 with
+            cooking/dining, two sleeping areas, pantry storage and a working yard;
+            a native covered stable with four stalls plus tack/feed storage and no
+            expanded interior; and a raised granary with one storage floor and
+            supported entrance access.
     - [x] **Farm batch visual acceptance** - User approved the final
           **Hearthfold Farm Stock and Yard Review** on November 30. The
           farmhouse interior, practical yard grouping, revised stable hay and
@@ -2361,6 +2361,104 @@ and the Hearthfold cave cases in
 
 ## Character Sheets
 
+- [ ] **Integrate completed NPC, sheet and dice changes** - **In progress.**
+      User approved all completed work from this chat for integration with the
+      menu/Core-prose and CI repair release when possible, not just checkboxes.
+      Coordinate against the publication owner's stable tested baseline.
+      Preserve menu/preset changes, global Dice Log retirement, approved Core
+      prose removal and dependency fixes. Do not copy whole files or merge
+      unrelated/private audit history. Future swim/burrow traversal stays queued.
+      Local bundle verified: 615 cases across 35 suites, all 11 character-menu
+      and multiplayer-dice Chrome workflows, scoped JS/CSS lint, formatting,
+      contract types and layering pass. Final combined validation must follow
+      reconciliation against the publisher's stable menu/CI baseline.
+- [ ] **Core protection checkbox alignment** - **Needs review.**
+      Stack Can hover, Feather Fall active and Immune to Prone in one aligned
+      column. Preserve automatic read-only hover and existing checkbox behavior.
+      Reused existing sheet-check-row markup without CSS or behavior changes.
+      Verified 35 UI cases and the native Chrome checkbox edge/center/row geometry
+      regression; lint and contract types pass. Release owner notified; no
+      publication or shared-worktree changes.
+- [ ] **Core movement speeds** - **Needs review.**
+      Make walking, flying, swimming, climbing and burrowing speeds editable
+      together in Core > Movement, including zero-valued fields. Show only
+      positive speeds in the main overview. Preserve NPC source speeds for old
+      records, explicit zero overrides, replacements, copies and backups.
+      Swim/climb/burrow remain reference rates; new traversal behavior is separate.
+      Verified: 108 focused domain/UI cases and two Chrome workflows pass,
+      including campaign reopening and replacement. Lint, contract types,
+      layering and formatting pass. The backed-up review campaign is preserved
+      on the updated server, with all five Core fields verified in live Chrome.
+- [ ] **Character-sheet fixed upper controls** - **Needs review.**
+      Restore the overview, health/recovery, condition, movement/roll controls
+      and turn tracking to the compact non-collapsible layout. Keep Pace, Style
+      and Roll together horizontally. Only lower content sections remain
+      collapsible; existing upper collapsed preferences must not hide controls.
+      Preserve lower disclosure state, combat budgets, recovery and dice settings.
+      Validated with 174 UI tests and two Chrome workflows, including horizontal
+      movement controls, retained lower collapse preferences and recovery/turn
+      behavior. The existing review session serves the updated controls.
+- [ ] **Character-sheet action grouping refinement** - **Needs review.**
+      Stack general sections and Action subcategory headings vertically. Allow
+      choice cards within each section/subcategory to use responsive columns,
+      returning to one column when narrow. Show reactions in one
+      Reactions list and bonus choices in one Bonus actions list, without nested
+      attack/spell/other categories. Omit the generic Use a reaction choice.
+      Keep saving throw, skill and ability check panels side by side, with a
+      single-column list inside each. Preserve fixed upper controls, costs,
+      collapse state, Favorites and ordering.
+      Verified: 14 layout cases and two measured Chrome workflows pass, covering
+      stacked sections/category headings, columns within attack/spell/reaction
+      lists, narrow single-column wrapping and unchanged check panels.
+      JS/CSS lint passes. The existing review session serves the updated layout.
+- [ ] **Character-sheet review: disclosures, checks and dice preferences** -
+      **Needs review.** Group Legendary Resistance with legendary options while
+      preserving its independent daily uses and costs. Omit physical/digital
+      provenance from roll tooltips without removing the actual roll details.
+      Place saving throws, skills and ability checks in three responsive columns,
+      with one check/stat per row, and keep lower sheet content collapsible.
+      Upper controls are restored by the fixed-controls refinement above.
+      Add an individual 3D-dice preference controlling that participant's own
+      rolls, not which other participants' dice they can see. Digital results
+      replace 3D rolling when disabled. DM override has three modes: Player
+      choice, force 3D on for everyone, or force 3D off for everyone. Preserve
+      individual choices, trusted roll authority and in-flight roll results.
+      Implemented and verified: 181 sheet/UI cases, 280 focused dice/protocol
+      cases, four real cloud-emulator cases and all ten combined Chrome
+      workflows pass. Browser checks cover responsive single-column check
+      lists, restored disclosures, independent history scrolling, two-player/DM
+      visibility, both force modes, preserved preferences and actual trajectories.
+      Lint/format, contract types and layering pass. A fresh isolated review
+      campaign is ready; no publication performed.
+- [ ] **Character-sheet review: compact content and play workflow** - **Needs review.**
+      Remove nonessential explanatory prose throughout the sheet, retaining
+      necessary rules, user notes, errors and warnings. Replace each completed
+      history follow-up button with its roll result; keep unrolled/pending/failed
+      rolls distinguishable without losing history or changing costs.
+      Stack Action subcategories vertically, keep Favorites in
+      its own row, and show legendary actions/recharge checks above Actions.
+      Exclude attack/legendary options from Non-combat and printed NPC natural
+      attacks from Equipment. Use a dropdown for walking style.
+      As explicitly confirmed, any currently active flying speed grants hover
+      protection, including temporary Fly only during its active duration;
+      owning or knowing the spell does not grant flight or protection.
+      Verify shared turn movement using each mode's speed minus all distance
+      spent: walk 40 then fly 40 is allowed; fly 40 then walk 40 and fly 80 then
+      walk 40 are not.
+      Verified by focused regressions, broader flight/falling/authority and
+      persistence suites, 126 final directly affected cases and all nine Chrome
+      character-menu workflows. Current stacked-layout refinement is tracked above; prior checks
+      measured adjacent categories,
+      full-row Favorites and completed roll results after reopening. Lint,
+      formatting, contract types and layering pass. An isolated review campaign
+      is ready with a dragon, a mage and a PC target; no publication performed.
+- [ ] **Native burrowing/swimming traversal and visibility** - **Queued. Not this
+      session.** Burrowing creatures travel beneath
+      the grid and are visible only to their owning user. Add corresponding
+      swimming movement, with visibility based on the water surface/conditions
+      rather than automatically hiding swimmers. Enforce visibility through
+      authoritative ownership/projection, not only local rendering; preserve
+      existing movement budgets, persistence and host permissions.
 - [x] **In-app character sheet window** - One movable/resizable non-modal
       window with per-creature tabs, two-way map/tab selection sync, retained
       layout on close, movable minimized title bar, and tab cleanup on token removal.
@@ -2395,6 +2493,31 @@ and the Hearthfold cave cases in
       item/spell data, drag/drop and Add alternatives, inventory/equip/attune,
       derived checks/AC/attacks, prepared casting, slot/concentration/rest tracking
       and shared dice rolls. Reference-only effects are labeled explicitly.
+- [ ] **Populate NPC combat from compendium statblocks** - **Needs review.**
+      Verified Adult Black Dragon applied to an existing Neutral Trader through
+      the actual compendium UI. Printed attacks/damage, action categories,
+      Multiattack sequences, legendary/use/recharge pools and supported spells
+      populate without invented equipment or a player class.
+      NPC combat choices remain visible in free play and when unavailable;
+      denied uses are disabled with targeting/availability explanations instead
+      of hiding the imported attack. Multiattack spends one action and records
+      its declared attack/damage sequence, not extra full actions.
+      Passive traits such as Amphibious appear in Non-combat, including during
+      combat. Movement summaries show only positive walking, flying, swimming,
+      climbing and burrowing speeds. Zero-speed walking/flight controls remain
+      under explicit Movement overrides. Swim/climb/burrow rates are references
+      for manual terrain adjudication, not new traversal modes.
+      Existing explicit recharge checks, day/rest/legendary recovery, DM-only
+      resource maximums, caster level and spell restrictions are preserved.
+      Imports and usage writes remain atomic; copies/backups/reopening retain
+      independent usage. Replacements retire only statblock-granted spells and
+      preserve manual equipment, abilities and spells. Reapply older blocks once
+      to populate their spellbook; reading derived capabilities never saves data.
+      Verified: 205 affected Jest cases in seven suites and all nine real-Chrome
+      character-menu workflows pass, including unavailable/valid targets,
+      replacement, resource limits and reopening. Targeted lint/format, contract
+      types and layering pass. A separate corrected NPC review campaign is ready;
+      no shared workspace changes or publication were performed.
 - [x] **Minimal campaign system and immutable edition** - Startup Create/Open
       picker, campaign-owned characters, explicit 2014/2024 rule implementations,
       source settings and acknowledged board saves before returning to the picker.
@@ -2912,12 +3035,12 @@ tracked below; this is not a claim of production readiness.
         [BuildingCompounds.test.js](./tests/integration/ui/BuildingCompounds.test.js).
         They omitted grid fields required by the existing map interface.
         No assertion was weakened or skipped and no production fallback was added.
-      Independent helper checks: 34 focused tests and two native integration
-      cases pass. Targeted lint/format, contract types and layering pass.
-      Retain saved-campaign/geometry compatibility, active Hearthfold registries,
-      shared cloud/player modules and manual authority/traversal test harnesses.
-      The 105 export flags and static CSS candidates from the first pass are
-      investigation inputs, not a mass-deletion list.
+        Independent helper checks: 34 focused tests and two native integration
+        cases pass. Targeted lint/format, contract types and layering pass.
+        Retain saved-campaign/geometry compatibility, active Hearthfold registries,
+        shared cloud/player modules and manual authority/traversal test harnesses.
+        The 105 export flags and static CSS candidates from the first pass are
+        investigation inputs, not a mass-deletion list.
 - [x] **Refresh stale regression fixtures** - Player movement expectations now
       include the existing dice color, and the terrain performance mesh stub
       supports logical-passage marker lookups. Both suites pass.

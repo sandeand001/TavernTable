@@ -484,7 +484,7 @@ export default class TargetingController {
       ${profile.coverageNote ? `<p>${escape(profile.coverageNote)}</p>` : ''}
       ${
         profile.maxAreaTargets !== null && profile.maxAreaTargets !== undefined
-          ? `<p>Choose up to ${profile.maxAreaTargets} recipients by clicking other creatures to exclude them.</p>`
+          ? `<p>Up to ${profile.maxAreaTargets} recipients</p>`
           : ''
       }
       ${state.action.spellEffectId ? `<p>${escape(state.action.note)}</p>` : ''}
@@ -492,9 +492,9 @@ export default class TargetingController {
         profile.kind === 'area' || profile.kind === 'point'
           ? `<p>${
               profile.anchor === 'point' && ['cone', 'line', 'cube', 'wall'].includes(profile.shape)
-                ? 'Click to place the origin, then aim and click to lock its direction.'
-                : 'Move the pointer to preview. Left-click to place/lock the area.'
-            } Confirm commits the cast.</p>`
+                ? 'Place origin, then direction.'
+                : 'Click to place area.'
+            }</p>`
           : ''
       }
       ${
@@ -546,7 +546,7 @@ export default class TargetingController {
         <ul>${(assessed?.targets || potentialTargets).map((target) => `<li>${escape(target.name)}</li>`).join('')}</ul>`
           : ''
       }
-      <p role="status">${escape(state.error || (!valid ? state.validation || 'Choose a target or area' : profile.flightGrant ? 'Ready to confirm. Fly will grant temporary flight; Take flight remains a separate movement choice.' : 'Ready to confirm. Damage and saves remain manual.'))}</p>
+      <p role="status">${escape(state.error || (!valid ? state.validation || 'Choose a target or area' : 'Ready'))}</p>
       <button type="button" data-target-action="confirm" aria-label="Confirm targets" ${valid ? '' : 'disabled'}>${state.action.spellEffectId ? 'Confirm move' : profile.kind === 'manual' ? 'Confirm manual targeting' : 'Confirm targets / cast'}</button>`;
   }
 
@@ -803,7 +803,7 @@ export default class TargetingController {
               : token?.name || id;
           });
           return `<div><strong>${escape(effect.label)}</strong>
-        <span>${effect.flySpeed} ft flying speed${effect.hover ? ' + Hover' : ''}: ${escape(names.join(', '))}</span>
+        <span>${effect.flySpeed} ft flying speed + Hover: ${escape(names.join(', '))}</span>
         <span>Concentration | ${effect.remainingTurns} caster turns remaining</span>
         <button type="button" data-end-flight="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}
         title="End concentration and remove this temporary flight grant. Airborne targets fall unless another source supports them.">End spell</button></div>`;

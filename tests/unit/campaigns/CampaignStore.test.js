@@ -8,6 +8,28 @@ const packs = [
   { id: 'supplement-2014', ruleset: '2014', version: '1', core: false },
 ];
 
+test('dice modes survive settings, reopen and backups without changing character or scene revisions', async () => {
+  const indexedDB = testIndexedDB();
+  const store = new CampaignStore({ indexedDB, packs });
+  const campaign = await store.create({ name: 'Dice policy', ruleset: '2014' });
+  expect(campaign.diceMode).toBeUndefined();
+  for (const diceMode of ['on', 'off', 'choice']) {
+    const updated = await store.update(campaign.id, { diceMode });
+    expect(updated).toMatchObject({ diceMode, charactersRevision: 0, sceneRevision: 0 });
+    const restored = await store.importBackup(await store.exportBackup(campaign.id));
+    expect(restored).toMatchObject({ diceMode, charactersRevision: 0, sceneRevision: 0 });
+  }
+  for (const diceMode of [true, null, '', 'manual'])
+    await expect(store.update(campaign.id, { diceMode })).rejects.toThrow('dice mode');
+  const backup = JSON.parse(await store.exportBackup(campaign.id));
+  backup.campaign.diceMode = 'manual';
+  expect(() => store.parseBackup(JSON.stringify(backup))).toThrow('dice mode');
+  store.close();
+  const reopened = new CampaignStore({ indexedDB, packs });
+  expect((await reopened.get(campaign.id)).diceMode).toBe('choice');
+  reopened.close();
+});
+
 test('a configured complete-file ceiling measures UTF-8 bytes without changing the legacy parser', async () => {
   globalThis.TextEncoder ??= TextEncoder;
   const store = new CampaignStore({ indexedDB: testIndexedDB(), packs });

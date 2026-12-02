@@ -2,6 +2,7 @@ import { edition } from '../rules/editions.js';
 import { CHARACTER_BACKUP_LIMIT } from '../config/characters/CharacterImages.js';
 import IndexedDBCampaignStorage from './IndexedDBCampaignStorage.js';
 import { campaignBackupByteLength } from './CampaignBackupBytes.js';
+import { DICE_MODES } from '../config/DicePreferences.js';
 
 const ROOM_VISIT_LIMIT = 10000;
 
@@ -82,7 +83,7 @@ export default class CampaignStore {
     if (Object.hasOwn(updates, 'ruleset') || Object.hasOwn(updates, 'coreVersion')) {
       throw new Error('A campaign ruleset is fixed at creation');
     }
-    if (Object.keys(updates).some((key) => !['name', 'packIds'].includes(key)))
+    if (Object.keys(updates).some((key) => !['name', 'packIds', 'diceMode'].includes(key)))
       throw new Error('Unsupported campaign changes');
     return this._transaction('readwrite', async (transaction) => {
       const record = await transaction.getCampaign(id);
@@ -95,6 +96,11 @@ export default class CampaignStore {
       if (updates.packIds !== undefined) {
         record.sourcePacks = this._sources(record.ruleset, updates.packIds, record.sourcePacks);
         record.charactersRevision++;
+      }
+      if (Object.hasOwn(updates, 'diceMode')) {
+        if (!DICE_MODES.includes(updates.diceMode))
+          throw new Error('Choose a valid campaign dice mode');
+        record.diceMode = updates.diceMode;
       }
       this._validate(record);
       await transaction.writeCampaign(record);
@@ -312,6 +318,8 @@ export default class CampaignStore {
     if (!record || record.version !== 1 || typeof record.id !== 'string' || !record.id)
       throw new Error('The saved campaign has an invalid format');
     this._name(record.name);
+    if (record.diceMode !== undefined && !DICE_MODES.includes(record.diceMode))
+      throw new Error('The saved campaign has an invalid dice mode');
     const profile = edition(record.ruleset);
     if (
       record.coreVersion !== profile.srd ||

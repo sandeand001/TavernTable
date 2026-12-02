@@ -129,6 +129,19 @@ export function restoreCombat(data, tokens, library) {
       entries.set(entry.sequence, entry);
       saved.push(entry);
     }
+    for (const entry of saved) {
+      if (entry.parentPart === undefined) continue;
+      const parent = entries.get(entry.parentSequence);
+      if (
+        entry.type !== 'roll' ||
+        !identifier(entry.parentSequence) ||
+        !integer(entry.parentPart, 0, 29) ||
+        parent?.type !== 'use' ||
+        parent.characterId !== group.characterId ||
+        parent.followups[entry.parentPart]?.expression !== entry.expression
+      )
+        fail();
+    }
     histories.set(group.characterId, saved);
   }
   const states = new Map();

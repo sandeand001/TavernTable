@@ -1,4 +1,4 @@
-import { targetingProfile } from '../../../rules/targeting/profiles.js';
+import { targetingProfile, validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { sizeChangeLabel } from '../../../rules/targeting/size.js';
 
 const signed = (value) => `${value >= 0 ? '+' : ''}${value}`;
@@ -41,7 +41,7 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
       : null,
     followups: [],
   }));
-  for (const attack of stats.attacks) {
+  for (const attack of stats.attacks.filter((entry) => !entry.npc)) {
     actions.push({
       id: `attack:${attack.itemId}`,
       label: attack.name,
@@ -126,6 +126,49 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
       note: 'Confirm a legal opportunity-attack trigger. Extra Attack does not apply.',
     }))
   );
+  for (const definition of stats.npcCombat?.actions || []) {
+    const { npcMultiattackText, ...action } = definition;
+    if (action.npcSkill)
+      action.roll = {
+        expression: `1d20${signed(stats.skills[action.npcSkill])}`,
+        label: action.label,
+        check: true,
+      };
+    if (npcMultiattackText) {
+      action.npcMultiattack = true;
+      const variant = choices[action.id]?.variant ?? action.activationOptions[0]?.id;
+      const option = action.activationOptions.find((entry) => entry.id === variant);
+      if (variant !== undefined && !option)
+        throw new Error('Choose a declared Multiattack sequence');
+      if (option) {
+        action.activationVariant = variant;
+        action.followups = option.followups;
+      } else {
+        action.note +=
+          ' This sequence needs manual interpretation; the retained statblock is authoritative.';
+      }
+    }
+    actions.push(action);
+    if (
+      action.npcAttack &&
+      action.cost === 'attack' &&
+      action.npcTargeting?.modes?.some((mode) => mode.id === 'melee')
+    ) {
+      const melee = action.npcTargeting.modes.filter((mode) => mode.id === 'melee');
+      actions.push({
+        ...action,
+        id: `opportunity:${action.id}`,
+        label: `Opportunity attack: ${action.label}`,
+        cost: 'reaction',
+        npcTargeting: {
+          ...action.npcTargeting,
+          modes: melee,
+          rangeFeet: Math.max(...melee.map((mode) => mode.long)),
+        },
+        note: `Confirm a legal opportunity-attack trigger. ${action.note}`,
+      });
+    }
+  }
   for (const definition of rules.classActions) {
     if (definition.classId !== character.classId || character.level < definition.level) continue;
     const resourceCost = definition.variableCost ? (choices[definition.id]?.amount ?? 1) : 1;
@@ -160,31 +203,36 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
   }
   for (const owned of character.spells) {
     const entry = library.catalog.get(owned.entryId);
+    const npcSpell = stats.npcCombat?.casting?.spells.find((spell) => spell.entryId === entry.id);
+    const innate = npcSpell && !npcSpell.usesSlot;
     const id = `spell:${owned.id}`;
     const slots =
-      entry.level === 0
-        ? [0]
+      entry.level === 0 || innate
+        ? [entry.level]
         : stats.spellSlots
             .filter((slot) => slot.level >= entry.level && slot.max > 0)
             .map((slot) => slot.level);
     const slotLevel =
       choices[id]?.slotLevel ??
-      (entry.level === 0
-        ? 0
+      (entry.level === 0 || innate
+        ? entry.level
         : (stats.spellSlots.find((slot) => slot.level >= entry.level && slot.remaining > 0)
             ?.level ?? entry.level));
     const spell = library.spell(character, owned.id, slotLevel, stats);
     const time = entry.castingTime.toLowerCase();
-    const cost = /^(?:1\s+)?bonus action\b/.test(time)
-      ? 'bonus'
-      : /^(?:1\s+)?reaction\b/.test(time)
-        ? 'reaction'
-        : /^(?:1\s+)?action\b/.test(time)
-          ? 'action'
-          : 'long';
+    const cost =
+      npcSpell?.activationCost ??
+      (/^(?:1\s+)?bonus action\b/.test(time)
+        ? 'bonus'
+        : /^(?:1\s+)?reaction\b/.test(time)
+          ? 'reaction'
+          : /^(?:1\s+)?action\b/.test(time)
+            ? 'action'
+            : 'long');
     const spellReady =
       !!stats.castingAbility &&
       (entry.level === 0 ||
+        innate ||
         ((!stats.preparesSpells || owned.prepared) &&
           (stats.spellSlots[slotLevel - 1]?.remaining ?? 0) > 0));
     actions.push({
@@ -192,16 +240,28 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
       label: entry.name,
       cost,
       kind: 'spell',
+      combatOnly: spell.damage.length > 0,
       spellId: owned.id,
       spellEntryId: entry.id,
       spellConcentration: entry.concentration,
       spellLevel: entry.level,
-      usesSlot: entry.level > 0,
+      usesSlot: entry.level > 0 && !innate,
       slotLevel,
       targetingVariant: choices[id]?.variant ?? null,
       slotLevels: slots,
       spellReady,
-      note: `${entry.castingTime}; ${entry.range}; ${entry.duration}. ${(entry.automationNotes || []).join(' ')}`,
+      ...(npcSpell?.resourceId ? { resourceId: npcSpell.resourceId, resourceCost: 1 } : {}),
+      ...(npcSpell?.selfOnly ? { npcSelfOnly: true } : {}),
+      ...(npcSpell?.qualifier && !npcSpell.selfOnly
+        ? {
+            npcTargeting: {
+              version: 1,
+              kind: 'manual',
+              reason: `Statblock variant: ${npcSpell.qualifier}. Confirm targets and effects from the retained NPC block.`,
+            },
+          }
+        : {}),
+      note: `${npcSpell?.qualifier ? `Statblock restriction: ${npcSpell.qualifier}. ` : ''}${npcSpell?.activationCost ? `Statblock activation: ${npcSpell.activationCost}. Spell reference time: ` : ''}${entry.castingTime}; ${entry.range}; ${entry.duration}. ${(entry.automationNotes || []).join(' ')}`,
       roll:
         spell.attackBonus === null
           ? null
@@ -241,7 +301,29 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
   }
   const overrides = actionState.targetingOverrides || {};
   return actions.map((action) => {
-    const targeting = targetingProfile(library, character, action, overrides);
+    const caster =
+      action.kind === 'spell' &&
+      stats.spellcastingLevel !== undefined &&
+      stats.spellcastingLevel !== character.level
+        ? { ...character, level: stats.spellcastingLevel }
+        : character;
+    let targeting = targetingProfile(library, caster, action, overrides);
+    if (action.npcSelfOnly && targeting) {
+      targeting =
+        targeting.kind === 'tokens'
+          ? validateTargetingProfile({
+              ...targeting,
+              maxTargets: 1,
+              minTargets: 1,
+              requireCasterTarget: true,
+              excludeSelf: false,
+            })
+          : {
+              version: 1,
+              kind: 'manual',
+              reason: 'This NPC spell is self only; confirm its source variant manually.',
+            };
+    }
     return {
       ...action,
       targeting,
@@ -255,7 +337,7 @@ export function characterActionOptions(library, token, choices = {}, snapshot = 
         ? {
             note: `${action.note} ${
               targeting?.flightGrant
-                ? `Fly automatically grants ${targeting.flightGrant.flySpeed}-foot flying speed${targeting.flightGrant.hover ? ' and Hover' : ''} to confirmed willing targets. Take flight is a separate movement choice.`
+                ? `Flight ${targeting.flightGrant.flySpeed} ft; Hover; willing targets.`
                 : targeting?.sizeChange
                   ? `Automatically resizes selected creature sprites: ${sizeChangeLabel(targeting.sizeChange)}. Resolve saves, statistics and grid footprint manually.`
                   : 'Resolve damage, saves and mechanical effects manually.'

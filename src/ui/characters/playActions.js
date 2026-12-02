@@ -5,7 +5,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 export async function rollForSheet(
   context,
   request,
-  { recordHistory = true, parentSequence } = {}
+  { recordHistory = true, parentSequence, parentPart } = {}
 ) {
   const advantage =
     request.check && (context.rollMode === 'advantage' || request.advantage === true);
@@ -47,6 +47,7 @@ export async function rollForSheet(
       rollText: result.text,
       ...(result.summary !== undefined ? { rollResult: result.summary } : {}),
       ...(parentSequence ? { parentSequence } : {}),
+      ...(parentPart !== undefined ? { parentPart } : {}),
     });
   }
   if (!context.disposed && context.token === token && context.characterId === characterId) {
@@ -65,15 +66,14 @@ export async function performPlayAction(context, actionId, choice = {}) {
       context.rollStatus.textContent = 'Waiting for the host to resolve this action...';
       const result = await context.services.playerGameplay.useAction(token, actionId, choice);
       if (result.cancelled) {
-        context.rollStatus.textContent =
-          result.reason || 'Targeting cancelled. No action or resources were spent.';
+        context.rollStatus.textContent = result.reason || 'Cancelled; no costs spent.';
         return null;
       }
       if (!context.disposed && context.token === token && context.characterId === characterId) {
         context.rollStatus.textContent =
           result.outcome === 'duplicate'
-            ? 'This action was already accepted. Current host data was refreshed.'
-            : result.receipt.roll?.text || 'The host accepted this action and its resource costs.';
+            ? 'Already applied.'
+            : result.receipt.roll?.text || 'Action saved.';
         context._run(() => {}, 'Host action and resources updated.', false);
       }
       return result.receipt;
@@ -86,8 +86,7 @@ export async function performPlayAction(context, actionId, choice = {}) {
   const session = context.services.combat;
   const world = context.gameManager.campaignWorld;
   if (session.isActorBusy(token) || session.actionRequests.has(token))
-    context.rollStatus.textContent =
-      'Action queued; rules and resources will be checked when ready.';
+    context.rollStatus.textContent = 'Action queued...';
   try {
     return await session.runWhenReady(token, () => {
       if (
@@ -136,7 +135,7 @@ async function executePlayAction(context, actionId, choice) {
       selection = await context.services.targeting.choose(token, ticket);
       if (selection.cancelled) {
         if (session.isActionPending(ticket)) session.cancelAction(ticket);
-        context.rollStatus.textContent = 'Targeting cancelled; no action or resources were spent.';
+        context.rollStatus.textContent = 'Cancelled; no costs spent.';
         return null;
       }
       if (
@@ -203,7 +202,7 @@ async function executePlayAction(context, actionId, choice) {
       if (session.isActionPending(ticket)) session.cancelAction(ticket);
       context.services.targeting?.finish();
       recordUncommitted();
-      context.rollStatus.textContent = 'Use cancelled; no action or resources were spent.';
+      context.rollStatus.textContent = 'Cancelled; no costs spent.';
       return null;
     }
     if (
@@ -252,7 +251,7 @@ async function executePlayAction(context, actionId, choice) {
     context.services.targeting?.finish();
     context.rollStatus.textContent =
       rolled?.text ||
-      `${character.name}: used ${used.label}${selection?.targets.length ? ` on ${selection.targets.map((target) => target.name).join(', ')}` : ''}. Resolve damage, saves and other effects manually.`;
+      `${used.label}${selection?.targets.length ? `: ${selection.targets.map((target) => target.name).join(', ')}` : ''}`;
     context.rollStatus.textContent += visualWarning;
     context._run(() => {}, 'Use and resource costs saved.');
     return used;
@@ -294,23 +293,43 @@ async function executePlayAction(context, actionId, choice) {
 }
 
 export async function rollRecentAction(context, sequence, part) {
+  let pending = null;
   try {
-    const entry = context.services.combat.historyEntry(context.token, sequence);
-    const request = entry?.followups[Number(part)];
-    if (!request) throw new Error('The recent damage/healing roll is no longer available');
+    const session = context.services.combat;
+    const entry = session.historyEntry(context.token, sequence);
+    const index = Number(part);
+    const request = entry?.followups[index];
+    if (!Number.isInteger(index) || index < 0 || !request)
+      throw new Error('The recent follow-up roll is no longer available');
+    if (
+      session
+        .history(context.token)
+        .some((roll) => roll.parentSequence === sequence && roll.parentPart === index)
+    )
+      throw new Error('This follow-up roll is already completed');
     const character = context.services.library.get(context.characterId);
+    context.historyPanel.setPending(character.id, sequence, index, true);
+    pending = { characterId: character.id, index };
     return await rollForSheet(
       context,
       {
         ...request,
-        check: false,
+        check: request.check === true || request.attack === true,
         label: `${character.name}: ${request.label}`,
       },
-      { parentSequence: sequence }
+      { parentSequence: sequence, parentPart: index }
     );
   } catch (error) {
     context.rollStatus.textContent = `Roll failed: ${error.message}`;
     context._failure(error, 'recentRoll');
     return null;
+  } finally {
+    if (pending) {
+      try {
+        context.historyPanel.setPending(pending.characterId, sequence, pending.index, false);
+      } catch (error) {
+        context._failure(error, 'historyRefresh');
+      }
+    }
   }
 }

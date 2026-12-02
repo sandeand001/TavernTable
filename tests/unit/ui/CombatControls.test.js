@@ -82,13 +82,11 @@ test('a wizard sees a bonus-action section below Action even when no bonus actio
     (section) => section.dataset.playSection
   );
   expect(sections.indexOf('bonus')).toBe(sections.indexOf('action') + 1);
-  expect(combatView().querySelector('[data-play-section="bonus"]').textContent).toContain(
-    'No available bonus-action options'
-  );
+  expect(combatView().querySelector('[data-play-section="bonus"]').textContent).toContain('None.');
   expect(button('Bonus actions remaining').textContent).toBe('1');
 });
 
-test('combat choices separate attacks, spells and other actions within their original action costs', async () => {
+test('only Actions has subcategories while Bonus actions and Reactions are flat lists', async () => {
   await openCombat();
   const dagger = library.add(token.characterSheetId, 'item:dagger', { equip: true });
   const bolt = addSpell('spell:fire-bolt'),
@@ -113,10 +111,16 @@ test('combat choices separate attacks, spells and other actions within their ori
     expect(contains('action', 'spells', id)).not.toBeNull();
   expect(contains('action', 'actions', 'dash')).not.toBeNull();
   expect(contains('action', 'actions', 'hide')).not.toBeNull();
-  expect(contains('bonus', 'spells', `spell:${misty}`)).not.toBeNull();
-  expect(contains('reaction', 'spells', `spell:${shield}`)).not.toBeNull();
-  expect(contains('reaction', 'attacks', `opportunity:${dagger}`)).not.toBeNull();
-  expect(contains('reaction', 'actions', 'reaction:manual')).not.toBeNull();
+  const bonus = combatView().querySelector('[data-play-section="bonus"]');
+  const reactions = combatView().querySelector('[data-play-section="reaction"]');
+  expect(bonus.querySelector('[data-play-category]')).toBeNull();
+  expect(reactions.querySelector('[data-play-category]')).toBeNull();
+  expect(bonus.querySelector('summary h4').textContent).toBe('Bonus actions');
+  expect(reactions.querySelector('summary h4').textContent).toBe('Reactions');
+  expect(bonus.querySelector(`[data-play-card="spell:${misty}"]`)).not.toBeNull();
+  expect(reactions.querySelector(`[data-play-card="spell:${shield}"]`)).not.toBeNull();
+  expect(reactions.querySelector(`[data-play-card="opportunity:${dagger}"]`)).not.toBeNull();
+  expect(combatView().querySelector('[data-play-card="reaction:manual"]')).toBeNull();
   expect(gm.characterServices.combat.status(token)).toMatchObject({
     actions: 1,
     bonusActions: 1,
@@ -124,6 +128,13 @@ test('combat choices separate attacks, spells and other actions within their ori
   });
   expect(library.get(token.characterSheetId).slotsUsed.every((used) => used === 0)).toBe(true);
   expect(combatView().querySelectorAll(`[data-play-card="spell:${bolt}"]`)).toHaveLength(1);
+  const layout = library.layouts.page(token.characterSheetId, 'combat');
+  library.layouts.savePage(token.characterSheetId, 'combat', {
+    ...layout,
+    favorites: ['reaction:manual'],
+  });
+  button('Customize play layout').click();
+  expect(combatView().querySelector('[data-play-card="reaction:manual"]')).toBeNull();
   sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
   expect(
     sheets.root.querySelector('[aria-label="Non-combat play"] [data-play-category]')
@@ -152,9 +163,7 @@ test('a rogue’s real bonus actions remain available and spending one does not 
   await Promise.resolve();
   const session = gm.characterServices.combat;
   expect(session.status(token)).toMatchObject({ actions: 1, bonusActions: 0 });
-  expect(combatView().querySelector('[data-play-section="bonus"]').textContent).toContain(
-    'Bonus action spent'
-  );
+  expect(combatView().querySelector('[data-play-section="bonus"]').textContent).toContain('Spent.');
 });
 
 test('only an unreviewed spell gets a compact targeting gear; weapon and reviewed-spell cards have no setup buttons', async () => {
@@ -190,7 +199,8 @@ test('Fly cards describe automatic flight rather than instructing users to apply
   const fly = addSpell('spell:fly');
   await sheets.open(token);
   const cast = combatView().querySelector(`[data-action-id="spell:${fly}"]`);
-  expect(cast.getAttribute('title')).toContain('automatically grants');
+  expect(cast.getAttribute('title')).toContain('Flight 60 ft');
+  expect(cast.getAttribute('title')).toContain('Hover');
   expect(cast.getAttribute('title')).not.toContain('mechanical effects manually');
 });
 
@@ -242,18 +252,19 @@ test('creature targeting tags live only in Core, not the shared play header', as
   }
 });
 
-test('Style and Roll use persistent pressed buttons across play pages without spending action or movement', async () => {
+test('Style uses a persistent dropdown and Roll uses pressed buttons without spending action or movement', async () => {
   await openCombat();
   expect(sheets.root.querySelector('select[aria-label="Movement type"]')).toBeNull();
   expect(sheets.root.querySelector('select[aria-label="Character roll mode"]')).toBeNull();
-  button('Drunk movement style').click();
+  button('Movement style').value = 'drunk';
+  button('Movement style').dispatchEvent(new Event('change', { bubbles: true }));
   button('Advantage rolls').click();
   expect(getTokenMovementSettings(token).type).toBe('drunk');
   expect(sheets.characterContent.rollMode).toBe('advantage');
-  expect(button('Drunk movement style').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Movement style').value).toBe('drunk');
   expect(button('Advantage rolls').getAttribute('aria-pressed')).toBe('true');
   sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
-  expect(button('Drunk movement style').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Movement style').value).toBe('drunk');
   expect(button('Advantage rolls').getAttribute('aria-pressed')).toBe('true');
   const session = gm.characterServices.combat;
   expect(session.status(token)).toMatchObject({

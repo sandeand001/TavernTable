@@ -19,7 +19,12 @@ import {
   applyCriticalRollTint,
 } from './DiceModelManager.js';
 import { ensurePlayerDie } from './PlayerDiceModelManager.js';
-import { getPlayerDiceDefinition, readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
+import {
+  getPlayerDiceDefinition,
+  readPlayerDiceColor,
+  PLAYER_DICE_MODEL_PATH,
+} from '../../config/PlayerDiceCatalog.js';
+import { diceGeometryKey } from './DiceGeometryKey.js';
 import { scheduleRollAnimation } from './DiceAnimationScheduler.js';
 import './FaceCalibrationUI.js';
 
@@ -180,6 +185,11 @@ export async function playD20RollOnGrid(options = {}) {
     _clearActiveDie();
     const three = await ensureThreeNamespace();
     const blueprint = await ensureBlueprint();
+    const geometryKey = options.capture ? await diceGeometryKey('assets/Items/d20-gold.glb') : null;
+    const physics = (payload) =>
+      payload?.physics
+        ? [{ version: 1, type: 'physical-d20', geometryKey, ...payload.physics }]
+        : [];
     clone = cloneDice(blueprint);
     const metrics = getBoardMetrics(manager);
     const tileSize = metrics.tileSize || 1;
@@ -227,6 +237,7 @@ export async function playD20RollOnGrid(options = {}) {
         success: true,
         value: faceValue,
         faceInfo: payload?.faceInfo || null,
+        ...(options.capture ? { physics: physics(payload) } : {}),
       });
     };
     animationOptions.onCancel = () => {
@@ -234,10 +245,15 @@ export async function playD20RollOnGrid(options = {}) {
       settled = true;
       settleResolver({ success: false, value: null, reason: 'cancelled' });
     };
-    animationOptions.onCocked = () => {
+    animationOptions.onCocked = (payload) => {
       if (settled) return;
       settled = true;
-      settleResolver({ success: false, value: null, reason: 'cocked' });
+      settleResolver({
+        success: false,
+        value: null,
+        reason: 'cocked',
+        ...(options.capture ? { physics: physics(payload) } : {}),
+      });
     };
     animationOptions.onError = (error) => {
       if (settled) return;
@@ -306,6 +322,20 @@ export async function playPlayerDieRollOnGrid(options = {}) {
     _clearActiveDie();
     const three = await ensureThreeNamespace();
     mesh = await ensurePlayerDie(sides, color);
+    const geometryKey = options.capture ? await diceGeometryKey(PLAYER_DICE_MODEL_PATH) : null;
+    const physics = (payload) =>
+      payload?.physics
+        ? [
+            {
+              version: 1,
+              type: 'physical-die',
+              sides,
+              color,
+              geometryKey,
+              ...payload.physics,
+            },
+          ]
+        : [];
     const metrics = getBoardMetrics(manager);
     const tileSize = metrics.tileSize || 1;
     const rollGroup = new three.Group();
@@ -361,17 +391,27 @@ export async function playPlayerDieRollOnGrid(options = {}) {
             );
           }
         }
-        settleResolver({ success: true, value: faceValue, faceInfo: payload?.faceInfo || null });
+        settleResolver({
+          success: true,
+          value: faceValue,
+          faceInfo: payload?.faceInfo || null,
+          ...(options.capture ? { physics: physics(payload) } : {}),
+        });
       };
       animationOptions.onCancel = () => {
         if (settled) return;
         settled = true;
         settleResolver({ success: false, value: null, reason: 'cancelled' });
       };
-      animationOptions.onCocked = () => {
+      animationOptions.onCocked = (payload) => {
         if (settled) return;
         settled = true;
-        settleResolver({ success: false, value: null, reason: 'cocked' });
+        settleResolver({
+          success: false,
+          value: null,
+          reason: 'cocked',
+          ...(options.capture ? { physics: physics(payload) } : {}),
+        });
       };
       animationOptions.onError = (error) => {
         if (settled) return;
@@ -395,13 +435,21 @@ export async function playPlayerDieRollOnGrid(options = {}) {
     if (failed) {
       if (failed.reason !== 'cocked' && diceState.activeDieState?.mesh === rollGroup)
         _clearActiveDie();
-      return failed;
+      const traces = results.flatMap((entry) => entry.physics || []);
+      const cockedIndex = traces.findIndex((die) => die.cocked);
+      return {
+        ...failed,
+        ...(options.capture
+          ? { physics: cockedIndex < 0 ? traces : traces.slice(0, cockedIndex + 1) }
+          : {}),
+      };
     }
     const result = {
       success: true,
       values: results.map((entry) => entry.value),
       value: results.length === 1 ? results[0].value : null,
       faceInfo: results.length === 1 ? results[0].faceInfo : null,
+      ...(options.capture ? { physics: results.flatMap((entry) => entry.physics || []) } : {}),
     };
     if (!result.success && diceState.activeDieState?.mesh === rollGroup) {
       _clearActiveDie();

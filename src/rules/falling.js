@@ -44,14 +44,7 @@ export function canRemainAirborne(character, { ruleset = '2014' } = {}) {
   if (!Number.isFinite(traits.flySpeed) || traits.flySpeed < 0) {
     throw new Error('Flying speed must be a finite, non-negative number of feet');
   }
-  return (
-    traits.flySpeed > 0 &&
-    (traits.hover ||
-      (ruleset === '2014' && traits.magicalSupport === true) ||
-      (!movementImpaired(character, { ruleset }) &&
-        !(character.conditions || []).includes('prone') &&
-        !(ruleset === '2024' && cannotTakeActions(character))))
-  );
+  return traits.flySpeed > 0;
 }
 
 export function fallProtection(character, { ignoreFlight = false, ruleset = '2014' } = {}) {

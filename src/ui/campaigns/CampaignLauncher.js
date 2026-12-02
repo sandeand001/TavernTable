@@ -24,6 +24,13 @@ import CloudCacheControls from '../sessions/CloudCacheControls.js';
 import CloudParticipantCache, {
   CloudParticipantCacheError,
 } from '../../campaigns/CloudParticipantCache.js';
+import DiceSettings from '../dice/DiceSettings.js';
+import {
+  readDice3DPreference,
+  resolveDice3D,
+  dicePreferenceParticipant,
+} from '../../config/DicePreferences.js';
+import { setDiceDomPorts } from '../../systems/dice/dice.js';
 
 export default class CampaignLauncher {
   constructor({
@@ -659,6 +666,31 @@ export function mountCampaignControls(gameManager, services) {
   const store = services.workspace.store;
   const role = store.identity?.role;
   const cloud = store.storageInfo?.kind === 'cloud';
+  const participantId = store.uid || dicePreferenceParticipant(store.identity);
+  services.diceSettings = new DiceSettings({
+    participantId,
+    campaign: services.campaign,
+    onMode:
+      role === undefined || role === 'dm'
+        ? async (diceMode) => {
+            const snapshot = cloud ? await store.getSettings(services.campaign.id) : undefined;
+            const campaign = await store.update(services.campaign.id, { diceMode }, snapshot);
+            services.campaign = campaign;
+            services.library.campaign = campaign;
+            gameManager.campaign = campaign;
+            return campaign;
+          }
+        : null,
+  });
+  settingsPanel.append(services.diceSettings.root);
+  setDiceDomPorts({
+    getDice3D: () => resolveDice3D(services.campaign, readDice3DPreference(participantId)),
+    getMapId: () => gameManager.campaignMapId || 'map-main',
+    shouldPublish: () =>
+      store.storageInfo?.kind === 'host' ||
+      store.wantsSharedPresentations?.(services.campaign.id) === true,
+    onRoll: (roll) => services.autosave.publishDiceRoll(roll),
+  });
   if (role === undefined || role === 'dm') {
     const maps = new CampaignMapControls({
       gameManager,

@@ -15,6 +15,7 @@ import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.
 import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
 
 const samePresentedPlacement = (left, right) =>
   samePlacement(left, right) &&
@@ -61,6 +62,7 @@ export default class PlayerGameApplication {
     this.gameManager = gameManager;
     this.connection = connection;
     this.state = initialState;
+    const diceParticipantId = connection.access?.uid || dicePreferenceParticipant(identity);
     this.selectionVersion = 0;
     this.observerId = initialState.observerTokenId;
     this.mapId = initialState.publicScene?.presentation.mapId;
@@ -83,6 +85,7 @@ export default class PlayerGameApplication {
     this.dice = new AuthoritativeDiceReplay({ gameManager });
     this.commands = new PlayerCommandAdapter({
       connection,
+      getDice3D: () => readDice3DPreference(diceParticipantId),
       getCachedAssets: () => this.runtime.assets,
       getState: () => {
         if (this.destroyed || this.accessEnded)
@@ -113,6 +116,7 @@ export default class PlayerGameApplication {
     });
     this.controls = new PlayerControls({
       identity,
+      diceParticipantId,
       library: this.sheets.library,
       gameManager: this.gameManager,
       onSheet: (id) => void this.showSheet(id).catch((error) => this.fail(error)),
@@ -417,7 +421,12 @@ export default class PlayerGameApplication {
     }
     if (this.observerId !== null && !this.traversalPopup)
       this.traversalPopup = new CampaignTraversalPopup({ gameManager: this.gameManager }).attach();
-    if (result.sharedMovements?.length || result.sharedVisuals?.length || presentation.movement) {
+    if (
+      result.sharedMovements?.length ||
+      result.sharedVisuals?.length ||
+      result.sharedDice?.length ||
+      presentation.movement
+    ) {
       this.presentationRevision = state.sceneRevision;
       const presenting = (async () => {
         const movements = [...(result.sharedMovements || [])];
@@ -439,6 +448,11 @@ export default class PlayerGameApplication {
             this.gameManager.placedTokens.find((token) => token.id === entry.tokenId),
             entry
           );
+        }
+        for (const entry of result.sharedDice || []) {
+          if (this.destroyed || this.accessEnded || version !== this.selectionVersion) break;
+          if (entry.commandId === this.commands.lastRequest?.command.commandId) continue;
+          await this._presentRolls(entry.rolls, entry.commandId);
         }
       })();
       const finalized = presenting.finally(() => {
@@ -600,9 +614,10 @@ export default class PlayerGameApplication {
     this.presentationRevision = receipt.applied.sceneRevision;
     let presentation;
     try {
-      presentation = await this.dice.play(receipt.receipt.roll, {
-        commandId: command.commandId,
-      });
+      presentation = await this._presentRolls(
+        receipt.receipt.rolls?.length ? receipt.receipt.rolls : [receipt.receipt.roll],
+        command.commandId
+      );
     } finally {
       if (this.presentationRevision === receipt.applied.sceneRevision)
         this.presentationRevision = undefined;
@@ -614,10 +629,23 @@ export default class PlayerGameApplication {
       this.observerId === command.observerTokenId &&
       this.state.sceneRevision >= receipt.applied.sceneRevision
     ) {
-      const roll = receipt.receipt.roll;
-      if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
+      if (this.controls.diceResult)
+        this.controls.diceResult.textContent = receipt.receipt.roll.text;
     }
     return presentation;
+  }
+
+  async _presentRolls(rolls, commandId) {
+    let result = { completed: false };
+    for (const [index, roll] of rolls.entries()) {
+      result = await this.dice.play(roll, {
+        commandId: index ? `${commandId}:${index}` : commandId,
+      });
+      if (!result.completed) continue;
+      if (this.destroyed || this.accessEnded) return { completed: false };
+      if (this.controls.diceResult) this.controls.diceResult.textContent = roll.text;
+    }
+    return result;
   }
 
   async receiveAccepted(acknowledgement, { animate, command }) {

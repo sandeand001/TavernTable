@@ -124,6 +124,7 @@ const participantCampaign = (campaign) => ({
   charactersRevision: campaign.charactersRevision,
   sceneRevision: campaign.sceneRevision,
   sceneSavedAt: campaign.sceneSavedAt,
+  ...(campaign.diceMode === undefined ? {} : { diceMode: campaign.diceMode }),
 });
 function sceneActivityState(text) {
   if (text === null) return null;
@@ -4868,16 +4869,22 @@ class CloudCampaignStore {
       value.charactersRevision !== head.campaign.charactersRevision ||
       !Array.isArray(value.entries) ||
       value.entries.length > 256 ||
-      new Set(value.entries.map((entry) => entry?.commandId)).size !== value.entries.length
+      new Set(value.entries.map((entry) => `${entry?.kind}:${entry?.commandId}`)).size !==
+        value.entries.length
     )
       throw invalid();
     const {
       validatePlayerMotion,
       validateBudget,
       validatePlayerVisual,
+      validatePlayerDicePresentation,
     } = require('../../src/campaigns/PlayerPublicProtocol.js');
     const { PLAYER_COMMAND_KINDS } = require('../../src/campaigns/PlayerCommandProtocol.js');
     for (const entry of value.entries) {
+      if (entry?.kind === 'dice') {
+        validatePlayerDicePresentation(entry);
+        continue;
+      }
       if (entry?.kind === 'emote') {
         try {
           validatePlayerVisual(entry);
@@ -5699,7 +5706,7 @@ class CloudCampaignStore {
       !command.changes ||
       typeof command.changes !== 'object' ||
       Array.isArray(command.changes) ||
-      Object.keys(command.changes).some((key) => !['name', 'packIds'].includes(key))
+      Object.keys(command.changes).some((key) => !['name', 'packIds', 'diceMode'].includes(key))
     )
       throw new CloudError(
         400,
@@ -6091,7 +6098,6 @@ class CloudCampaignStore {
       playerDoorState,
     } = require('../../src/campaigns/ServerGameplay.js');
     try {
-      if (['roll', 'action.use'].includes(command.kind)) await this.worldDice.load();
       let applied;
       if (command.kind === 'door.state') {
         const changed = playerDoorState(scene, library, characterIds, {
@@ -6113,7 +6119,7 @@ class CloudCampaignStore {
       } else
         applied = await executePlayerCommand(scene, library, command, {
           ownedIds: characterIds,
-          dice: this.worldDice,
+          dice: this.worldDice.forCommand(state.campaign, command),
           undo,
           placementGrant,
           world,
@@ -6533,35 +6539,19 @@ class CloudCampaignStore {
         captured.head.generation + 1,
         receipt
       );
-      let entry = null;
-      if (receipt.motion)
-        entry = {
-          commandId: command.commandId,
-          tokenId: receipt.tokenId,
-          kind: receipt.kind,
-          motion: receipt.motion,
-          ...(receipt.costFeet === undefined ? {} : { costFeet: receipt.costFeet }),
-          ...(receipt.budget === undefined ? {} : { budget: receipt.budget }),
-        };
-      else if (receipt.kind === 'emote' || receipt.visual) {
-        const scene = JSON.parse(next.scene);
-        const {
-          receiptVisualPresentation,
-        } = require('../../src/scene/token-adapter/SavedPlacements.js');
-        entry = receiptVisualPresentation(command.commandId, receipt, scene);
-      }
-      const presented =
-        entry === null
-          ? null
-          : {
-              version: 1,
-              campaignId: id,
-              generation: result.applied.generation,
-              sessionId,
-              sceneRevision: next.sceneRevision,
-              charactersRevision: next.revision,
-              entries: [entry],
-            };
+      const { receiptPresentations } = require('../../src/scene/token-adapter/SavedPlacements.js');
+      const entries = receiptPresentations(command.commandId, receipt, JSON.parse(next.scene));
+      const presented = !entries.length
+        ? null
+        : {
+            version: 1,
+            campaignId: id,
+            generation: result.applied.generation,
+            sessionId,
+            sceneRevision: next.sceneRevision,
+            charactersRevision: next.revision,
+            entries,
+          };
       const freeMoves = appendFreeRoamMove(captured.head, state, next, command, presented);
       if (stale && !freeMoves)
         throw new CloudError(

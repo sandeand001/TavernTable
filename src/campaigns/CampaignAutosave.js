@@ -140,6 +140,7 @@ export default class CampaignAutosave {
     this.firstDirtyAt = null;
     this.changeKinds = new Set();
     this.livePresentations = [];
+    this.dicePresentations = new Map();
     this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
@@ -253,6 +254,24 @@ export default class CampaignAutosave {
     this.firstDirtyAt ??= performance.now();
     this._publish();
     this._schedule();
+  }
+
+  publishDiceRoll(roll) {
+    if (this.closed) return;
+    const commandId = crypto.randomUUID();
+    const shared = JSON.parse(JSON.stringify(roll));
+    shared.label = 'DM roll';
+    shared.text = roll.rerollRequired
+      ? 'DM roll: physical die cocked; reroll required.'
+      : `DM roll: ${roll.expression} [${roll.values.join(', ')}] = ${roll.total}`;
+    if (shared.summary) shared.summary.label = shared.label;
+    this.dicePresentations.set(commandId, {
+      commandId,
+      tokenId: null,
+      kind: 'dice',
+      rolls: [shared],
+    });
+    this.changed('dice roll');
   }
 
   publishLivePresentation(presentation) {
@@ -550,7 +569,9 @@ export default class CampaignAutosave {
       this.library.store?.wantsSharedPresentations?.(this.library.campaign.id) === true;
     const sharedAction =
       shared &&
-      (this.changeKinds.has('movement checkpoint') || this.changeKinds.has('visual action'));
+      (this.changeKinds.has('movement checkpoint') ||
+        this.changeKinds.has('visual action') ||
+        this.changeKinds.has('dice roll'));
     const movingSharedCheckpoint =
       moving && sharedAction && this.changeKinds.has('movement checkpoint');
     const delay = movingSharedCheckpoint
@@ -586,7 +607,10 @@ export default class CampaignAutosave {
     const presentations =
       this.library.store.storageInfo?.kind === 'host' ||
       this.library.store.wantsSharedPresentations?.(this.library.campaign.id) === true
-        ? this.gameManager.token3DAdapter.getSharedPresentations(scene)
+        ? [
+            ...this.gameManager.token3DAdapter.getSharedPresentations(scene),
+            ...this.dicePresentations.values(),
+          ]
         : [];
     return {
       generation,
@@ -609,6 +633,8 @@ export default class CampaignAutosave {
       );
     this.gameManager.campaignWorld?.acceptCheckpoint(captured.scene);
     this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations);
+    for (const entry of captured.presentations || [])
+      if (entry.kind === 'dice') this.dicePresentations.delete(entry.commandId);
     this.gameManager.token3DAdapter.clearSharedActorPatches?.();
     this.acknowledged = Math.max(this.acknowledged, captured.generation);
     this.firstDirtyAt = this.generation > this.acknowledged ? captured.capturedAt : null;

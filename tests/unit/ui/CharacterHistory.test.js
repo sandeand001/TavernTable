@@ -2,6 +2,7 @@ import CharacterSheetWindow from '../../../src/ui/components/CharacterSheetWindo
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { CompendiumCatalog } from '../../../src/entities/characters/CompendiumCatalog.js';
 import snapshot from '../../../assets/data/srd2014.json';
+import npcPack from '../../../assets/data/resources/srd-2014-5.1-seed.2.json';
 import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 
 let sheets;
@@ -10,7 +11,11 @@ let library;
 
 beforeEach(() => {
   localStorage.clear();
-  const catalog = new CompendiumCatalog({ ...snapshot, ruleset: '2014' });
+  const catalog = new CompendiumCatalog({
+    ...snapshot,
+    ruleset: '2014',
+    entries: [...snapshot.entries, ...npcPack.entries.filter((entry) => entry.kind === 'monster')],
+  });
   library = new CharacterLibrary({
     ruleset: '2014',
     storage: globalThis.localStorage,
@@ -60,6 +65,119 @@ test('sheet rolls keep their character history and breakdown without a global di
   }
 });
 
+test('completed Multiattack follow-ups replace only their own buttons and retain attack roll mode without extra costs', async () => {
+  const dice = await import('../../../src/systems/dice/dice.js');
+  let finish;
+  const rolling = jest.spyOn(dice, 'rollDiceExpression').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  const source = npcPack.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Veteran'
+  );
+  token.characterSheetId = library.create('Veteran', { characterKind: 'npc' });
+  library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  await sheets.open(token);
+  sheets.root.querySelector('[aria-label="Advantage rolls"]').click();
+  const session = sheets.gameManager.characterServices.combat;
+  session.startTurn(token);
+  const multiattack = session.availableActions(token).find((action) => action.npcMultiattack);
+  const used = session.useAction(token, multiattack.id);
+  const row = () => history().querySelector(`[data-history-entry="${used.sequence}"]`);
+  const followup = (part) => row().querySelector(`button[data-part="${part}"]`);
+  followup(0).click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(followup(0).disabled).toBe(true);
+  followup(0).click();
+  expect(rolling).toHaveBeenCalledTimes(1);
+  finish({
+    cancelled: false,
+    text: 'Veteran: Longsword attack = 23',
+    total: 23,
+    summary: { label: 'Longsword attack', total: 23, breakdown: '2d20 [18, 12] keep 18 + 5 = 23' },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(rolling.mock.calls[0][0].mode).toBe('advantage');
+  expect(followup(0)).toBeNull();
+  expect(row().querySelector('.sheet-history-followups .roll-total').textContent).toBe('23');
+  expect(followup(1)).not.toBeNull();
+  expect(row().querySelectorAll('[data-sheet-action="recent-roll"]')).toHaveLength(
+    used.followups.length - 1
+  );
+  expect(labels()).toEqual(['Multiattack']);
+  expect(session.history(token)).toHaveLength(2);
+  expect(session.status(token)).toMatchObject({ actions: 0, bonusActions: 1, reactions: 1 });
+  session.undoLastUse(token);
+  expect(followup(0)).toBeNull();
+  expect(row().querySelector('.roll-total').textContent).toBe('23');
+  expect(session.status(token).actions).toBe(1);
+});
+
+test('failed and cancelled history follow-ups keep their roll buttons available for retry', async () => {
+  jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
+  const dice = await import('../../../src/systems/dice/dice.js');
+  const rolling = jest
+    .spyOn(dice, 'rollDiceExpression')
+    .mockRejectedValueOnce(new Error('Dice unavailable'))
+    .mockResolvedValueOnce({ cancelled: true, text: 'Cancelled' })
+    .mockResolvedValueOnce({
+      cancelled: false,
+      text: 'Longsword damage = 6',
+      total: 6,
+      summary: { label: 'Longsword damage', total: 6, breakdown: '1d8+2 = 6' },
+    });
+  await sheets.open(token);
+  const sword = library.add(token.characterSheetId, 'item:longsword');
+  library.equip(token.characterSheetId, sword, true);
+  const session = sheets.gameManager.characterServices.combat;
+  const used = session.useAction(token, `attack:${sword}`);
+  const followup = () =>
+    history().querySelector(`[data-sequence="${used.sequence}"][data-part="0"]`);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    followup().click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(followup()).not.toBeNull();
+    expect(followup().disabled).toBe(false);
+    expect(session.history(token)).toHaveLength(1);
+  }
+  followup().click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(followup()).toBeNull();
+  expect(rolling).toHaveBeenCalledTimes(3);
+  expect(labels()).toHaveLength(1);
+  expect(history().querySelector('.roll-total').textContent).toBe('6');
+});
+
+test('a later-turn follow-up stays visible in This turn and folds into its original use in All', async () => {
+  const dice = await import('../../../src/systems/dice/dice.js');
+  jest.spyOn(dice, 'rollDiceExpression').mockResolvedValue({
+    cancelled: false,
+    text: 'Longsword damage = 6',
+    total: 6,
+    summary: { label: 'Longsword damage', total: 6, breakdown: '1d8 = 6' },
+  });
+  await sheets.open(token);
+  const sword = library.add(token.characterSheetId, 'item:longsword');
+  library.equip(token.characterSheetId, sword, true);
+  const session = sheets.gameManager.characterServices.combat;
+  session.startTurn(token);
+  const used = session.useAction(token, `attack:${sword}`);
+  session.endTurn();
+  session.startTurn(token);
+  history().querySelector(`[data-sequence="${used.sequence}"][data-part="0"]`).click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(labels()).toEqual(['Longsword']);
+  history().querySelector('[data-history-filter="turn"]').click();
+  expect(labels()).toEqual(['Longsword damage (Slashing): 6']);
+  history().querySelector('[data-history-filter="all"]').click();
+  expect(labels()).toEqual(['Longsword']);
+  expect(history().querySelector('[data-history-result="0"]').textContent).toContain('Turn 2');
+  expect(session.history(token)).toHaveLength(2);
+  expect(session.status(token).actions).toBe(1);
+});
+
 test('a separate history rail stays outside customizable sections and switches between All and This turn', async () => {
   await sheets.open(token);
   expect(history()).not.toBeNull();
@@ -106,8 +224,10 @@ test('attacks, free checks and follow-up damage all enter history without duplic
   expect(labels()[0]).toContain('Stealth');
   history().querySelector('[data-sheet-action="recent-roll"]').click();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(labels()).toHaveLength(3);
-  expect(labels()[0]).toContain('Longsword damage');
+  expect(labels()).toHaveLength(2);
+  expect(history().querySelector('[data-history-result="0"]').textContent).toContain(
+    'Longsword damage'
+  );
   expect(sheets.gameManager.characterServices.combat.status(token)).toMatchObject({
     actions: 0,
     bonusActions: 1,
@@ -129,8 +249,10 @@ test('older follow-up rolls stay usable in All history after newer uses and End 
   const before = library.get(token.characterSheetId);
   history().querySelector(`[data-sequence="${use.sequence}"][data-part="0"]`).click();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(labels()).toHaveLength(14);
-  expect(labels()[0]).toContain('Longsword damage');
+  expect(labels()).toHaveLength(13);
+  expect(history().querySelector('[data-history-result="0"]').textContent).toContain(
+    'Longsword damage'
+  );
   expect(library.get(token.characterSheetId)).toEqual(before);
 });
 
@@ -211,7 +333,7 @@ test('new history refreshes beside a focused Core draft without discarding the f
   expect(name.textContent).toBe('Uncommitted draft');
   expect(document.activeElement).toBe(name);
   history().querySelector('[data-history-filter="turn"]').click();
-  expect(history().textContent).toContain('No combat turn is active');
+  expect(history().textContent).toContain('No active turn');
 });
 
 test('a completed attack whose use became stale is logged as a roll, not a paid use or another character result', async () => {
@@ -319,8 +441,11 @@ test('sheet history shows attack and damage totals on one line with details only
   expect(history().textContent).not.toContain('Hero:');
   history().querySelector('[data-sheet-action="recent-roll"][data-part="0"]').click();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(labels()[0]).toBe('Longsword damage (Slashing): 10');
-  expect(history().querySelector('.roll-total').title).toContain('1d8+3');
+  expect(labels()[0]).toBe('Longsword attack: 23');
+  expect(history().querySelector('[data-history-result="0"]').textContent).toContain(
+    'Longsword damage (Slashing): 10'
+  );
+  expect(history().querySelector('[data-history-result="0"] .roll-total').title).toContain('1d8+3');
   expect(sheets.gameManager.characterServices.combat.status(token).actions).toBe(0);
 });
 

@@ -3,6 +3,7 @@ import CampaignCharacters from '../../../src/campaigns/CampaignCharacters.js';
 import { testIndexedDB } from '../../helpers/indexedDB.js';
 import CombatSession from '../../../src/entities/characters/CombatSession.js';
 import snapshot from '../../../assets/data/srd2014.json';
+import npcPack from '../../../assets/data/resources/srd-2014-5.1-seed.2.json';
 
 const packs = [
   { id: 'srd-2014', ruleset: '2014', version: '5.1', core: true },
@@ -15,6 +16,59 @@ const catalog = {
   classes: [],
   enabledEntryIds: [],
 };
+
+test('NPC statblock imports and spent resource pools require acknowledged writes and survive reopening', async () => {
+  const store = new CampaignStore({ indexedDB: testIndexedDB(), packs });
+  const source = npcPack.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Adult Red Dragon'
+  );
+  const npcCatalog = { ...catalog, entries: [source], enabledEntryIds: [source.id] };
+  try {
+    const campaign = await store.create({ name: 'NPC import durability', ruleset: '2014' });
+    const library = await CampaignCharacters.open({
+      store,
+      campaignId: campaign.id,
+      catalog: npcCatalog,
+    });
+    const id = await library.create('Saved dragon', { characterKind: 'npc' });
+    const before = library.get(id);
+    const failing = jest
+      .spyOn(store, 'commitCharacters')
+      .mockRejectedValueOnce(new Error('NPC save unavailable'));
+    try {
+      await expect(library.add(id, source.id, { replaceNpc: true })).rejects.toThrow(
+        'NPC save unavailable'
+      );
+      expect(library.get(id)).toEqual(before);
+      expect(library.rest.status(id).resources).toEqual([]);
+    } finally {
+      failing.mockRestore();
+    }
+    const saving = library.add(id, source.id, { replaceNpc: true });
+    expect(library.get(id).npcStatBlock).toBeUndefined();
+    await saving;
+    const token = { id: 'durable-npc', characterSheetId: id };
+    const combat = new CombatSession({ library });
+    const breath = combat.availableActions(token).find((entry) => entry.label === 'Fire Breath');
+    await combat.useAction(token, breath.id);
+    const reopened = await CampaignCharacters.open({
+      store,
+      campaignId: campaign.id,
+      catalog: npcCatalog,
+    });
+    expect(reopened.stats(id).attacks.some((entry) => entry.name === 'Bite')).toBe(true);
+    expect(
+      reopened.rest.status(id).resources.find((entry) => entry.id === breath.resourceId).remaining
+    ).toBe(0);
+    const imported = await reopened.import(reopened.export(id));
+    expect(
+      reopened.rest.status(imported).resources.find((entry) => entry.id === breath.resourceId)
+        .remaining
+    ).toBe(0);
+  } finally {
+    store.close();
+  }
+});
 
 test('authorized display images update sheets without entering canonical edits or portable backups', async () => {
   const store = new CampaignStore({ indexedDB: testIndexedDB(), packs });

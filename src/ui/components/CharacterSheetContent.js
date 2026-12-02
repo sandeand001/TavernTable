@@ -23,6 +23,7 @@ import {
   linkTokenCharacter,
   setTokenMovementSettings,
   getTokenConditions,
+  getTokenFallTraits,
 } from '../../entities/creatures/TokenMovement.js';
 import { reconcileContent } from '../characters/reconcileContent.js';
 import HealthBar from '../characters/HealthBar.js';
@@ -47,6 +48,15 @@ import { CHARACTER_BACKUP_LIMIT } from '../../config/characters/CharacterImages.
 import CharacterImagesEditor from '../characters/CharacterImagesEditor.js';
 import { queueCampaignOperation } from '../../campaigns/SceneWorld.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
+import SheetDisclosures, { sheetDisclosure } from '../characters/SheetDisclosures.js';
+
+const MOVEMENT_LABELS = {
+  walk: 'Walking',
+  fly: 'Flying',
+  swim: 'Swimming',
+  climb: 'Climbing',
+  burrow: 'Burrowing',
+};
 
 export default class CharacterSheetContent {
   constructor({ gameManager, services = null, onOpenCompendium = null }) {
@@ -58,7 +68,6 @@ export default class CharacterSheetContent {
     this.rollMode = 'normal';
     this.slotLevels = new Map();
     this.playChoices = {};
-    this.playOpened = {};
     this.dmMovementDraft = null;
     this.dmEconomyDraft = {};
     this._libraryOptions = new Map();
@@ -90,8 +99,6 @@ export default class CharacterSheetContent {
       </div>
       <section class="sheet-card" data-sheet-backup hidden aria-label="Character backup export">
         <h4></h4>
-        <p>A JSON download is requested. If your host does not offer a file download,
-          copy the selected JSON into a .json file. Export again to include later edits.</p>
         <label class="sheet-field">Portable backup
           <textarea aria-label="Character JSON backup" rows="6" readonly spellcheck="false"></textarea>
         </label>
@@ -124,6 +131,7 @@ export default class CharacterSheetContent {
     });
     this.restControls = new RestControls({
       canRest: () => this.services?.sheetContext !== 'library' && !this.services?.combat?.active,
+      canEditNpcMaximum: () => this.services?.sessionRole !== 'player',
       roll: (request) => rollForSheet(this, request),
       onChanged: (id, message) => {
         if (id === this.token?.characterSheetId && !this.disposed) {
@@ -157,6 +165,7 @@ export default class CharacterSheetContent {
       .querySelector('.sheet-library-toolbar')
       .insertAdjacentElement('afterend', this.imageEditor.root);
     this.root.append(this.historyPanel.root);
+    this.disclosures = new SheetDisclosures(this.root);
     this.root.addEventListener('change', (event) => this._change(event));
     this.root.addEventListener('focusin', (event) => this._startIdentityEdit(event.target));
     this.root.addEventListener('focusout', (event) => {
@@ -169,20 +178,16 @@ export default class CharacterSheetContent {
         const id = event.target.dataset.playAmount;
         this.playChoices[id] = { ...this.playChoices[id], amount: event.target.value };
       }
+      if (event.target.dataset.playVariant) {
+        const id = event.target.dataset.playVariant;
+        this.playChoices[id] = { ...this.playChoices[id], variant: event.target.value };
+      }
       if (event.target.hasAttribute('data-play-dm-movement'))
         this.dmMovementDraft = event.target.value;
       if (event.target.dataset.playDmEconomy) {
         this.dmEconomyDraft[event.target.dataset.playDmEconomy] = event.target.value;
       }
     });
-    this.root.addEventListener(
-      'toggle',
-      (event) => {
-        if (event.target.dataset.playDetails)
-          this.playOpened[event.target.dataset.playDetails] = event.target.open;
-      },
-      true
-    );
     this.root.addEventListener('click', (event) => this._click(event));
     this.root.addEventListener('dragover', (event) => {
       if (Array.from(event.dataTransfer?.types || []).includes(COMPENDIUM_DRAG_TYPE)) {
@@ -307,6 +312,7 @@ export default class CharacterSheetContent {
   }
 
   destroy() {
+    this.disclosures.destroy();
     this.services?.targeting?.cancelFor(this.token);
     this._identityEdit = null;
     this.disposed = true;
@@ -350,6 +356,7 @@ export default class CharacterSheetContent {
   }
 
   render() {
+    this.disclosures.capture();
     const { library } = this.services;
     const id = this.characterId;
     const previousName = this.token.name;
@@ -364,7 +371,6 @@ export default class CharacterSheetContent {
     const readRestStatus = this._restStatusReader(library, character, derived);
     const renderSnapshot = { character, stats, actions: derived.actions, readRestStatus };
     const movement = getTokenMovementSettings(this.token, character);
-    const playerBudget = this.services.playerGameplay?.movementBudget(this.token);
     const previous = this.movementView;
     this.movementView = { token: this.token, id, ...movement };
     if (
@@ -396,6 +402,21 @@ export default class CharacterSheetContent {
         ${this._stat('Passive perception', stats.passivePerception, 'Passive perception')}
       </div>
       <p class="sheet-ac-source">${escape(stats.armorName)}${stats.shieldName ? ` + ${escape(stats.shieldName)}` : ''}${stats.equipmentACBonus ? ` + ${stats.equipmentACBonus} equipment` : ''}${character.acBonus ? ` + ${character.acBonus} adjustment` : ''}</p>
+      ${
+        Object.keys(stats.movementSpeeds).length
+          ? `<div class="sheet-summary" role="group" aria-label="Movement speeds">
+        ${Object.entries(stats.movementSpeeds)
+          .map(([mode, speed]) =>
+            this._stat(
+              `${MOVEMENT_LABELS[mode]} speed`,
+              `${speed} ft`,
+              `${MOVEMENT_LABELS[mode]}${['swim', 'climb', 'burrow'].includes(mode) ? ' (reference)' : ''}`
+            )
+          )
+          .join('')}
+      </div>`
+          : ''
+      }
       <div data-sheet-key="health" data-sheet-island="health"></div>
       ${this._fallingControls(character)}
       <div class="sheet-movement-controls" role="group" aria-label="Movement controls">
@@ -408,15 +429,17 @@ export default class CharacterSheetContent {
             )
             .join('')}</div>
         </div>
-        <div class="sheet-movement-pace" role="group" aria-label="Movement style">
+        <label class="sheet-movement-pace">
           <span>Style</span>
-          <div>${['default', 'drunk']
+          <select aria-label="Movement style" data-sheet-action="movement-style">
+          ${['default', 'drunk']
             .map(
-              (style) => `<button type="button" data-sheet-action="movement-style"
-            data-style="${style}" aria-label="${title(style)} movement style" aria-pressed="${movement.type === style}">${title(style)}</button>`
+              (style) =>
+                `<option value="${style}" ${movement.type === style ? 'selected' : ''}>${title(style)}</option>`
             )
-            .join('')}</div>
-        </div>
+            .join('')}
+          </select>
+        </label>
         <div class="sheet-movement-pace" role="group" aria-label="Character roll mode">
           <span>Roll</span>
           <div>${['normal', 'advantage', 'disadvantage']
@@ -428,13 +451,6 @@ export default class CharacterSheetContent {
             .join('')}</div>
         </div>
       </div>
-      <p class="sheet-reference">${
-        playerBudget
-          ? `Host-authoritative movement: ${playerBudget.remainingFeet} ft remaining; ${playerBudget.spentFeet} ft spent.`
-          : this.services.combat.active
-            ? 'Combat: the range uses remaining turn movement.'
-            : 'Free play: speed sets the grid range for each move.'
-      } Walk/Run is not the Dash action.</p>
       <nav class="sheet-section-nav" aria-label="Character sections">
         ${[
           ['combat', 'Combat'],
@@ -461,29 +477,27 @@ export default class CharacterSheetContent {
               snapshot: renderSnapshot,
               mode: this.section,
               choices: this.playChoices,
-              opened: this.playOpened,
+              opened: this.disclosures.values,
               dmDraft: this.dmMovementDraft,
               dmEconomyDraft: this.dmEconomyDraft,
               editingLayout: this.layoutControls.editing,
             })
           : ''
       }
-      <section class="sheet-section" ${this.section !== 'core' ? 'hidden' : ''}>
+      <section class="sheet-section" data-sheet-key="section:core" ${this.section !== 'core' ? 'hidden' : ''}>
         ${derived.core}
         <div data-sheet-key="custom-editor" data-sheet-island="custom-editor"></div>
       </section>
-      <section class="sheet-section" ${this.section !== 'equipment' ? 'hidden' : ''}>
+      <section class="sheet-section" data-sheet-key="section:equipment" ${this.section !== 'equipment' ? 'hidden' : ''}>
         ${derived.equipment}
       </section>
-      <section class="sheet-section" ${this.section !== 'spells' ? 'hidden' : ''}>
+      <section class="sheet-section" data-sheet-key="section:spells" ${this.section !== 'spells' ? 'hidden' : ''}>
         ${derived.spells}
       </section>
-      <section class="sheet-section" ${this.section !== 'notes' ? 'hidden' : ''}>
+      <section class="sheet-section" data-sheet-key="section:notes" ${this.section !== 'notes' ? 'hidden' : ''}>
         ${derived.notes}
       </section>
-      <p class="sheet-rules-coverage">${library.ruleset} rules. Class/subclass features, conditional spell effects,
-        damage, saves, mechanical spell effects and guided level-ups are not fully automated. Reviewed targeting uses this campaign's edition. Combat costs are tracked only after Start Turn. Level edits recalculate
-        proficiency and slots; apply HP/features manually. Manual adjustments remain available.</p>`;
+`;
     const draft = this._identityEdit?.characterId === id ? this._identityEdit.element : null;
     reconcileContent(this.main, markup, draft);
     const healthHost = this.main.querySelector('[data-sheet-island="health"]');
@@ -500,6 +514,7 @@ export default class CharacterSheetContent {
       readRestStatus,
     });
     this._updateHistory(character);
+    this.disclosures.sync();
     this._syncSavingControls();
   }
 
@@ -509,9 +524,7 @@ export default class CharacterSheetContent {
       token: this.token,
       character,
       editing: this.layoutControls.editing,
-      unavailable: this.services.playerGameplay
-        ? 'The host has not enabled shared action history for this player yet.'
-        : null,
+      unavailable: this.services.playerGameplay ? 'History unavailable for this player.' : null,
     });
     this.root.classList.add('sheet-with-history');
   }
@@ -534,8 +547,6 @@ export default class CharacterSheetContent {
           ? `<button type="button" data-sheet-action="stand-up" aria-label="Stand up"
           title="${escape(standing.reason || (Number.isFinite(standingCost) ? `Spend ${standingCost} feet; no action, bonus action or reaction` : standing.code || 'Host standing eligibility is required'))}"
           ${standing.allowed ? '' : 'disabled'}>Stand Up${Number.isFinite(standingCost) ? ` (${standingCost} ft)` : ''}</button>
-          <small>Costs half maximum Speed, not half remaining movement. No action cost.
-          Movement while prone is crawling and costs twice the distance. Attacks have disadvantage.</small>
           ${standing.reason ? `<small>${escape(standing.reason)}</small>` : ''}`
           : ''
       }
@@ -547,8 +558,7 @@ export default class CharacterSheetContent {
       }
       ${
         freeAllowance !== null
-          ? `<small aria-label="Free-play movement allowance">Next move allowance: ${freeAllowance}/${standing.maxSpeed} ft.
-        Standing uses this allowance; a completed move refreshes it.</small>`
+          ? `<small aria-label="Free-play movement allowance">Next move: ${freeAllowance}/${standing.maxSpeed} ft</small>`
           : ''
       }
     </section>`;
@@ -614,11 +624,16 @@ export default class CharacterSheetContent {
 
   _characterDerivedSections(library, id, character) {
     const actions = library.actions.snapshot(character);
+    const movementTraits = getTokenFallTraits(
+      this.token,
+      this.services.combat?.movementCharacter(this.token, character) ?? character
+    );
     const source = {
       id,
       tokenId: this.token.id,
       character,
       actions,
+      movementTraits,
       allegiance: this.token.allegiance || 'neutral',
       creatureType: this.token.creatureType || 'humanoid',
       creatureSize: this.token.creatureSize || 'medium',
@@ -633,7 +648,8 @@ export default class CharacterSheetContent {
       return this._derivedSheet.sections;
     }
     const stats = library.stats(character);
-    const snapshot = { character, stats, actions };
+    if (movementTraits.flySpeed > 0) stats.movementSpeeds.fly = movementTraits.flySpeed;
+    const snapshot = { character, stats, actions, movementTraits };
     const sections = {
       stats,
       actions,
@@ -643,11 +659,20 @@ export default class CharacterSheetContent {
       spells: this._spells(character, stats, snapshot),
       notes: `${
         character.artworkImage
-          ? `<figure class="sheet-character-art"><img src="${escape(character.artworkImage)}" alt="${escape(character.name)} character artwork" loading="lazy"></figure>`
+          ? sheetDisclosure(
+              'artwork',
+              'Artwork',
+              `<figure class="sheet-character-art"><img src="${escape(character.artworkImage)}" alt="${escape(character.name)} character artwork" loading="lazy"></figure>`
+            )
           : ''
       }
+        ${sheetDisclosure(
+          'biography',
+          'Bio and notes',
+          `
         ${field('Experience', 'experience', character.experience, 'number', 'min="0" max="1000000000" step="1"')}
-        <label class="sheet-field">Bio and notes<textarea aria-label="Bio and notes" data-character-field="notes" rows="10">${escape(character.notes)}</textarea></label>`,
+        <label class="sheet-field">Bio and notes<textarea aria-label="Bio and notes" data-character-field="notes" rows="10">${escape(character.notes)}</textarea></label>`
+        )}`,
     };
     this._derivedSheet = {
       library,
@@ -767,6 +792,22 @@ export default class CharacterSheetContent {
       }, 'Loaded saved character.');
     } else if (element === this.fileInput) {
       void this._importFile();
+    } else if (element.matches('[data-sheet-action="movement-style"]')) {
+      if (this.services.playerGameplay && this.services.sheetContext !== 'library') {
+        this._run(
+          () =>
+            this.services.playerGameplay.setMovementSettings(this.token, { type: element.value }),
+          'Movement style saved.',
+          false
+        );
+      } else {
+        this._run(() => {
+          if (getTokenMovementSettings(this.token, this._renderCharacter).type === element.value)
+            return;
+          setTokenMovementSettings(this.token, { type: element.value });
+          this.gameManager.sceneAutosave?.changed('movement style');
+        }, 'Movement style saved.');
+      }
     } else if (element.dataset.targetingTag) {
       this._run(async () => {
         if (this.services.sheetContext === 'library')
@@ -885,7 +926,7 @@ export default class CharacterSheetContent {
       return;
     }
     const button = event.target.closest('[data-sheet-action]');
-    if (!button) return;
+    if (!button || button.tagName === 'SELECT') return;
     const action = button.dataset.sheetAction;
     if (
       action === 'use-undo' &&
@@ -914,16 +955,13 @@ export default class CharacterSheetContent {
     if (
       this.services.playerGameplay &&
       this.services.sheetContext !== 'library' &&
-      ['movement-mode', 'movement-style'].includes(action)
+      action === 'movement-mode'
     ) {
       this._run(
         () =>
-          this.services.playerGameplay.setMovementSettings(
-            this.token,
-            action === 'movement-mode'
-              ? { mode: button.dataset.mode }
-              : { type: button.dataset.style }
-          ),
+          this.services.playerGameplay.setMovementSettings(this.token, {
+            mode: button.dataset.mode,
+          }),
         'Host movement settings updated.',
         false
       );
@@ -973,7 +1011,7 @@ export default class CharacterSheetContent {
         'movement-adjust',
         'economy-adjust',
         'configure-targeting',
-        ...(this.services.playerGameplay ? ['movement-mode', 'movement-style'] : []),
+        ...(this.services.playerGameplay ? ['movement-mode'] : []),
       ].includes(action)
     ) {
       this._failure(
@@ -1027,6 +1065,8 @@ export default class CharacterSheetContent {
       const choice = {};
       const amount = card?.querySelector('[data-play-amount]');
       if (amount) choice.amount = amount.valueAsNumber;
+      const variant = card?.querySelector('[data-play-variant]');
+      if (variant) choice.variant = variant.value;
       void performPlayAction(this, button.dataset.actionId, choice);
       return;
     }
@@ -1092,17 +1132,6 @@ export default class CharacterSheetContent {
         setTokenMovementSettings(this.token, { mode: button.dataset.mode });
         this.gameManager.sceneAutosave?.changed('movement pace');
       }, 'Movement pace updated.');
-      return;
-    }
-    if (action === 'movement-style') {
-      this._run(() => {
-        if (
-          getTokenMovementSettings(this.token, this._renderCharacter).type === button.dataset.style
-        )
-          return;
-        setTokenMovementSettings(this.token, { type: button.dataset.style });
-        this.gameManager.sceneAutosave?.changed('movement style');
-      }, 'Movement style updated.');
       return;
     }
     if (action === 'roll-mode') {

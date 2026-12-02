@@ -57,13 +57,13 @@ describe.each(['2014', '2024'])('%s falling rules', (edition) => {
     expect(() => rules.resolveFall({ distanceFeet: 20, rawDamage: 5, reduction: -1 })).toThrow();
   });
 
-  test('flight needs a usable fly speed, unless the creature can hover', () => {
+  test('every active flying speed grants hover protection, while no flight grants none', () => {
     const flyer = character({ fallTraits: { flySpeed: 30 } });
     expect(rules.fallProtection(flyer).avoidDamage).toBe(true);
     for (const condition of ['prone', 'grappled', 'restrained']) {
-      expect(rules.fallProtection({ ...flyer, conditions: [condition] }).avoidDamage).toBe(false);
+      expect(rules.fallProtection({ ...flyer, conditions: [condition] }).avoidDamage).toBe(true);
     }
-    expect(rules.fallProtection({ ...flyer, hp: { current: 0 } }).avoidDamage).toBe(false);
+    expect(rules.fallProtection({ ...flyer, hp: { current: 0 } }).avoidDamage).toBe(true);
     expect(
       rules.fallProtection({
         ...flyer,
@@ -77,12 +77,12 @@ describe.each(['2014', '2024'])('%s falling rules', (edition) => {
     );
   });
 
-  test('movement-only recovery and incapacitated flight follow the selected edition', () => {
+  test('movement-only recovery follows the edition while active flight always protects against falling', () => {
     expect(rules.movementImpaired(character({ conditions: ['incapacitated'] }))).toBe(false);
     expect(rules.movementImpaired(character({ conditions: ['stunned'] }))).toBe(edition === '2014');
     expect(rules.cannotTakeActions(character({ conditions: ['stunned'] }))).toBe(true);
     const flyer = character({ fallTraits: { flySpeed: 30 }, conditions: ['incapacitated'] });
-    expect(rules.fallProtection(flyer).avoidDamage).toBe(edition === '2014');
+    expect(rules.fallProtection(flyer).avoidDamage).toBe(true);
     expect(
       rules.fallProtection(character({ fallTraits: { flySpeed: 30 } }), { ignoreFlight: true })
         .avoidDamage

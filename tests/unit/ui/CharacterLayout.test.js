@@ -69,6 +69,159 @@ const drop = (handle, target) => {
   dragEvent(handle, 'dragend', data);
 };
 
+test('upper controls stay fixed while lower content retains independent disclosures', async () => {
+  await sheets.open(token);
+  for (const id of [
+    'identity',
+    'statistics',
+    'speeds',
+    'health',
+    'recovery',
+    'falling',
+    'movement-controls',
+    'resources',
+  ])
+    expect(sheets.root.querySelector(`details[data-sheet-disclosure="${id}"]`)).toBeNull();
+  expect(sheets.root.querySelector('details[data-sheet-disclosure="history"]')).not.toBeNull();
+  for (const [page, ids] of [
+    [
+      'core',
+      [
+        'core-class',
+        'core-abilities',
+        'core-movement',
+        'core-targeting-tags',
+        'core-conditions',
+        'core-targeting-profiles',
+        'core-saves',
+        'core-adjustments',
+        'core-skills',
+      ],
+    ],
+    ['equipment', ['inventory', 'equipped-attacks']],
+    ['spells', ['spellcasting', 'spell-slots', 'spellbook']],
+    ['notes', ['biography']],
+  ]) {
+    sheets.root.querySelector(`[data-sheet-section="${page}"]`).click();
+    for (const id of ids)
+      expect(sheets.root.querySelector(`details[data-sheet-disclosure="${id}"]`)).not.toBeNull();
+  }
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  expect(button('Start turn').closest('details')).toBeNull();
+  expect(sheets.root.querySelector('[data-sheet-disclosure="play:combat:turn"]')).toBeNull();
+  button('Start turn').click();
+  customize();
+  for (const id of [
+    'favorites',
+    'action',
+    'bonus',
+    'reaction',
+    'free',
+    'saves',
+    'skills',
+    'abilities',
+  ])
+    expect(
+      sheets.root.querySelector(`details[data-sheet-disclosure="play:combat:${id}"]`)
+    ).not.toBeNull();
+});
+
+test('obsolete upper collapse preferences cannot hide controls or split movement and roll groups', async () => {
+  const gameManager = sheets.gameManager;
+  const services = gameManager.characterServices;
+  sheets.destroy();
+  localStorage.setItem(
+    'taverntable.character-sheet.sections.v1',
+    JSON.stringify({
+      identity: false,
+      statistics: false,
+      speeds: false,
+      health: false,
+      recovery: false,
+      resources: false,
+      falling: false,
+      'movement-controls': false,
+      'play:combat:turn': false,
+      'play:noncombat:turn': false,
+      'core-abilities': false,
+    })
+  );
+  sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
+  await sheets.open(token);
+  const movement = button('Movement controls');
+  for (const label of ['Walk movement', 'Movement style', 'Normal rolls']) {
+    expect(movement.contains(button(label))).toBe(true);
+    expect(button(label).closest('details')).toBeNull();
+  }
+  for (const label of [
+    'Level',
+    'Damage hit points',
+    'Short rest',
+    'Long rest',
+    'Hit Dice remaining',
+  ])
+    expect(button(label).closest('details')).toBeNull();
+  sheets.root.querySelector('[data-rest-action="resources"]').click();
+  expect(sheets.root.querySelector('.sheet-rest-resource-list').closest('details')).toBeNull();
+  expect(sheets.root.querySelector('[data-sheet-disclosure="core-abilities"]').open).toBe(false);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  expect(button('Start turn').closest('details')).toBeNull();
+  button('Start turn').click();
+  expect(button('Movement remaining').closest('details')).toBeNull();
+  expect(services.combat.status(token)).toMatchObject({
+    actions: 1,
+    bonusActions: 1,
+    reactions: 1,
+    movement: { spent: 0, remaining: 30 },
+  });
+});
+
+test('collapsed sections retain their state through turn updates, page switches and a reopened sheet', async () => {
+  await sheets.open(token);
+  const before = library.get(token.characterSheetId);
+  const strength = button('Strength score');
+  const abilities = sheets.root.querySelector('details[data-sheet-disclosure="core-abilities"]');
+  abilities.open = false;
+  abilities.dispatchEvent(new Event('toggle'));
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  button('Start turn').click();
+  sheets.root.querySelector('[data-sheet-section="core"]').click();
+  expect(sheets.root.querySelector('details[data-sheet-disclosure="core-abilities"]').open).toBe(
+    false
+  );
+  expect(button('Strength score')).toBe(strength);
+  expect(library.get(token.characterSheetId)).toEqual(before);
+  const gameManager = sheets.gameManager;
+  const services = gameManager.characterServices;
+  sheets.destroy();
+  sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
+  await sheets.open(token);
+  expect(sheets.root.querySelector('details[data-sheet-disclosure="core-abilities"]').open).toBe(
+    false
+  );
+  expect(services.combat.status(token).actions).toBe(1);
+});
+
+test('collapsing history preserves later roll results and its current filter', async () => {
+  await sheets.open(token);
+  const session = sheets.gameManager.characterServices.combat;
+  session.startTurn(token);
+  const history = sheets.root.querySelector('details[data-sheet-disclosure="history"]');
+  history.open = false;
+  history.dispatchEvent(new Event('toggle'));
+  session.recordRoll(session.captureRoll(token), {
+    label: 'Wisdom save',
+    expression: '1d20',
+    rollText: 'Wisdom = 12',
+    rollResult: { label: 'Wisdom save', total: 12, breakdown: '1d20 [12] = 12' },
+  });
+  expect(sheets.root.querySelector('details[data-sheet-disclosure="history"]').open).toBe(false);
+  expect(session.history(token)).toHaveLength(1);
+  history.open = true;
+  history.dispatchEvent(new Event('toggle'));
+  expect(history.querySelector('.roll-total').textContent).toBe('12');
+});
+
 test('favoriting moves a card without duplicates, never spends while editing, and still hides spent uses', async () => {
   await sheets.open(token);
   sheets.root.querySelector('[data-sheet-section="combat"]').click();
@@ -104,8 +257,8 @@ test('sections and cards reorder with keyboard controls while Non-combat keeps i
   sheets.root.querySelector('[data-sheet-section="combat"]').click();
   button('Start turn').click();
   customize();
-  expect(button('Move Bonus action section earlier')).not.toBeNull();
-  button('Move Bonus action section earlier').click();
+  expect(button('Move Bonus actions section earlier')).not.toBeNull();
+  button('Move Bonus actions section earlier').click();
   button('Move Dodge earlier').click();
   button('Move Dodge earlier').click();
   expect(document.activeElement.closest('[data-play-card]')?.dataset.playCard).toBe('dodge');
@@ -161,7 +314,7 @@ test('drag handles move sections and cards, including pinning and unpinning, wit
       .cardOrder.action.filter((id) => ['dodge', 'dash'].includes(id))
   ).toEqual(['dodge', 'dash']);
   drop(
-    button('Drag Bonus action section'),
+    button('Drag Bonus actions section'),
     sheets.root.querySelector('[data-play-section="action"]')
   );
   const order = library.layouts.page(token.characterSheetId, 'combat').sectionOrder;
@@ -230,6 +383,39 @@ test('dropping a card into a different combat category reports the invalid desti
   expect(
     sheets.root.querySelector('[data-play-category="actions"] [data-play-card="dash"]')
   ).not.toBeNull();
+});
+
+test('flat bonus and reaction lists reorder mixed choice types without spending their budgets', async () => {
+  await sheets.open(token);
+  const id = token.characterSheetId;
+  library.edit(id, { classId: 'wizard', level: 5 });
+  const misty = library.add(id, 'spell:misty-step');
+  const shield = library.add(id, 'spell:shield');
+  library.prepare(id, misty, true);
+  library.prepare(id, shield, true);
+  const signal = library.actions.upsert(id, { name: 'Quick signal', cost: 'bonus' });
+  const parry = library.actions.upsert(id, { name: 'Parry', cost: 'reaction' });
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  button('Start turn').click();
+  customize();
+  button('Move Quick signal earlier').click();
+  const cards = (section) =>
+    [...sheets.root.querySelectorAll(`[data-play-section="${section}"] [data-play-card]`)].map(
+      (card) => card.dataset.playCard
+    );
+  expect(cards('bonus').slice(0, 2)).toEqual([`custom:${signal}`, `spell:${misty}`]);
+  drop(button('Drag Parry'), sheets.root.querySelector(`[data-play-card="spell:${shield}"]`));
+  expect(cards('reaction').indexOf(`custom:${parry}`)).toBeLessThan(
+    cards('reaction').indexOf(`spell:${shield}`)
+  );
+  expect(sheets.root.querySelector('[data-play-card="reaction:manual"]')).toBeNull();
+  expect(sheets.gameManager.characterServices.combat.status(token)).toMatchObject({
+    actions: 1,
+    bonusActions: 1,
+    reactions: 1,
+  });
+  expect(library.get(id).slotsUsed.every((used) => used === 0)).toBe(true);
 });
 
 test('reset confirms before clearing only the current page and never changes character resources', async () => {

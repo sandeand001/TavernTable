@@ -35,7 +35,6 @@ export default class HealthBar {
           <span>Damage amount</span>
           <input type="number" min="0" max="1000000" step="1" aria-label="Damage amount">
         </label>
-        <p class="sheet-health-help"></p>
         <div class="sheet-health-buttons">
           <button type="submit" aria-label="Apply HP change">Apply</button>
           <button type="button" data-health-cancel>Cancel</button>
@@ -49,7 +48,6 @@ export default class HealthBar {
     this.editValues = this.root.querySelector('.sheet-health-edit-values');
     this.amountGroup = this.root.querySelector('.sheet-health-amount');
     this.amount = this.amountGroup.querySelector('input');
-    this.help = this.root.querySelector('.sheet-health-help');
     this.root.addEventListener('click', (event) => {
       const mode = event.target.closest('[data-health-mode]')?.dataset.healthMode;
       if (mode) this._open(mode);
@@ -106,17 +104,16 @@ export default class HealthBar {
       for (const key of ['current', 'max', 'temp']) {
         this.editValues.querySelector(`[data-health-value="${key}"]`).value = String(this.hp[key]);
       }
-      this.help.textContent = 'Direct correction. Current HP cannot exceed maximum HP.';
       this.editValues.querySelector('input').focus();
     } else {
       const label = mode === 'damage' ? 'Damage amount' : 'Healing amount';
       this.amountGroup.querySelector('span').textContent = label;
       this.amount.setAttribute('aria-label', label);
       this.amount.value = '';
-      this.help.textContent =
+      this.amount.title =
         mode === 'damage'
-          ? 'Enter final damage after resistance or other adjustments. Temporary HP is used first.'
-          : 'Healing cannot exceed maximum HP and does not change temporary HP.';
+          ? 'After resistances; temporary HP first'
+          : 'Up to maximum HP; temporary HP unchanged';
       this.amount.focus();
     }
   }

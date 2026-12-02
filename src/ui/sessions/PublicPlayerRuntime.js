@@ -198,6 +198,13 @@ export default class PublicPlayerRuntime {
         !assetsChanged &&
         entry.sceneRevision > this.revision
     );
+    const sharedDice = snapshot.updates.filter(
+      (entry) =>
+        entry.kind === 'dice' &&
+        this.revision >= 0 &&
+        continuingView &&
+        entry.sceneRevision > this.revision
+    );
     for (const actor of snapshot.actors) {
       if (!current()) return superseded;
       const presented =
@@ -305,6 +312,7 @@ export default class PublicPlayerRuntime {
       applied: true,
       ...(sharedMovements.length ? { sharedMovements } : {}),
       ...(sharedVisuals.length ? { sharedVisuals } : {}),
+      ...(sharedDice.length ? { sharedDice } : {}),
     };
   }
 

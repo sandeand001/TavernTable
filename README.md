@@ -122,8 +122,37 @@ Restart the local host after changing server code or bundled resource manifests.
   Numbering, character data and placement save atomically; invalid or
   rejected copies do not leave extra sheets behind. A standalone character
   import starts a new copy family; complete campaign backups preserve numbering.
-- NPC compendium entries can populate supported stats after DM confirmation.
-  Complete statblocks are retained; traits and actions remain manual.
+- NPC compendium entries populate supported stats, printed attacks/damage,
+  action/bonus/reaction options, Multiattack sequences, use pools and declared
+  spells after DM confirmation. Imported combat choices are visible in free play;
+  start a turn to track action costs. Limited uses and spell slots are always tracked.
+  Unavailable NPC choices stay visible but disabled, with targeting/availability
+  explanations instead of disappearing when no legal target is nearby.
+  Passive traits such as Amphibious appear as references in Non-combat.
+  Attack, damaging spell/NPC, Multiattack, legendary and recharge options stay in Combat.
+  Printed natural/statblock attacks are not Equipment; that tab uses owned items.
+  The sheet shows only positive walking, flying, swimming, climbing and burrowing
+  speeds. **Core > Movement** exposes all five editable base speeds, including
+  zero-valued fields. Setting a mode to zero removes it from the overview.
+  Swim/climb/burrow rates are
+  references for manual adjudication, not new terrain traversal modes.
+  Multiattack spends one action; choose its
+  supported sequence and resolve the listed attack/damage rolls from history.
+  Recharge checks are explicit d6 actions, not automatic rolls. Recharge uses
+  also recover on a short/long rest; NPC uses per day recover on a long rest.
+  Legendary actions share a pool that refreshes on the creature's own turn;
+  confirm trigger/lair exceptions and adjust its maximum as the DM when needed.
+  Legendary Resistance is grouped alongside those options but retains its own
+  daily/rest counter; using it does not spend the legendary-action pool.
+  Reapplying resets NPC uses and spent slots without duplicating spell cards;
+  replacing a block removes only spells that the previous block granted.
+  Equipment and custom abilities remain independent. Reapply older saved blocks
+  once to populate their declared spellbook; derived attacks and counters do not
+  require a save-time migration.
+  Complete source statblocks are retained. Hits, saves, damage application,
+  conditional effects and unparsed spell lists/sequences remain explicitly manual.
+  Self-only spell restrictions are retained; other qualified spell variants
+  explicitly require manual adjudication instead of silently gaining broader effects.
   Resource seed revision 3 retains structured NPC data and readable class
   progressions instead of exposing table columns as standalone features.
   Existing pinned catalogs receive the same reference-only display cleanup
@@ -194,6 +223,12 @@ Restart the local host after changing server code or bundled resource manifests.
   d6, d8, d10, d12 or d20 uses rigid-body physics and reads its actual resting
   face. The separate **DM Gold d20** button retains the original large gold die
   for special DM rolls. Percentile d100 remains digital for now.
+- **Settings > Dice** contains **3D dice for my rolls**. Turning it off uses
+  digital results for that participant's rolls; it does not hide other
+  participants' physical dice. The DM's **Campaign dice** selector offers
+  **Player choice**, **Force 3D on for everyone**, and **Force 3D off for everyone**.
+  Overrides preserve personal choices. Mode is captured when a roll starts;
+  changing it does not replace an in-flight or unreadable physical result.
 - **Roll Dice** and the right-side **Menu** each collapse with their header button.
   Only small tabs remain; click them to reopen. Collapse both for a full-width map.
   These choices are remembered in this browser, and opening a Compendium entry
@@ -238,12 +273,15 @@ old marker viewer, fake NPC records or client-local gameplay.
   DM and player moves publish their actual map-local waypoints for authorized
   receiving clients to animate. Foreign movement never includes private budgets.
   Busy-only animation notifications do not create another canonical save.
-- The host simulates player-selected d4/d6/d8/d10/d12/d20 rolls and records the
+- When 3D is enabled, the host simulates player-selected d4/d6/d8/d10/d12/d20 rolls and records the
   actual trajectories and face results. The player client replays the selected
   color while verifying the host geometry key. The existing gold model remains
   the DM-only special d20 and is not the player-command die. No client face,
   forced orientation or substitute result is submitted. Cocked results require
-  an explicit new user roll.
+  an explicit new user roll. When 3D is disabled, the host generates the digital
+  result; players still submit only an intent and their personal preference.
+  Actual approved physical rolls reach authorized peers and the DM, even viewers
+  whose own-roll preference is off. DM-origin physical rolls are shared too.
 - The DM starts/advances turns; players may end only their advertised active
   turn. Existing trusted self HP, speed and resource edits remain available
   through assigned-record commits. These allowances are not anti-cheat.
@@ -1704,10 +1742,13 @@ Equipment/spell **Details** buttons on the sheet open the same sidebar entry.
   slot and track concentration. Casting values, supported upcast/cantrip damage
   and class spell-slot progression are calculated. Concentration can be ended
   explicitly; **Long rest** restores HP/slots and clears concentration.
-- Roll buttons use the shared dice system and record character-sheet history. Single
+- Roll buttons use the shared dice system and record character-sheet history.
+  With 3D enabled, single
   d4/d6/d8/d10/d12/d20 rolls use the selected player color when the 3D renderer
   is available. Authorized player commands can carry multiple physical dice in
   the same roll. Rolling damage does not cast a spell or spend another slot.
+  Personal choice and the DM campaign override select physical or digital
+  resolution without changing modifiers, costs, retries or Undo.
 - **Reference** labels mean inventory/rules text only, not automated effects.
   Reviewed targeting profiles automate selection and projectile attack rolls,
   not hits, damage, saves or effect application. Unreviewed spells explicitly
@@ -1729,10 +1770,16 @@ header and read-only check/save buttons instead of editable ability boxes.
   no automatic initiative order. **End Combat / Free Play** removes turn
   enforcement without restoring persistent spell slots or limited uses.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
-  Combat choices are grouped into **Attacks**, **Spells** and **Other actions**
-  inside each action-cost section. Spell attacks stay under Spells; weapon attacks,
+  **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
+  and **Other actions**. Spell attacks stay under Spells; weapon attacks,
   unarmed strikes, Grapple and Shove appear under Attacks. Empty categories are hidden.
-  The **Bonus action** section remains visible even if this character has no
+  Choice cards use responsive columns within each section/category, returning to
+  one column when narrow. **Bonus actions** and **Reactions**
+  are flat lists without nested categories; the generic **Use a reaction** choice
+  is omitted. Favorites has its own row, with NPC legendary actions and recharge
+  checks above Actions. At the section level, only saving throw, skill and ability
+  check panels sit side by side, with a single-column list inside each panel.
+  The **Bonus actions** section remains visible even if this character has no
   available bonus-action abilities, and explains when its budget is spent.
   It follows Action in the default layout; saved custom section ordering is retained.
   **Attacks left** includes the attacks available if you spend your remaining
@@ -1741,7 +1788,8 @@ header and read-only check/save buttons instead of editable ability boxes.
   are used, and drops when an action is spent on something else. Additional
   actions such as Action Surge contribute additional possible attacks; bonus
   attacks and reactions are separate. The action is not spent until you attack.
-  Spent choices disappear. Supported base-class **Extra Attack** leaves the
+  Spent ordinary choices disappear; NPC abilities stay visible but disabled.
+  Supported base-class **Extra Attack** leaves the
   remaining attacks available without reopening other action choices; **Finish
   attack action** explicitly forfeits those attacks.
 - Consecutive grid moves share one allowance, using the actual navigation and
@@ -1784,8 +1832,8 @@ header and read-only check/save buttons instead of editable ability boxes.
   save button only rolls: unconsciousness, stabilization and special exceptions
   remain manual. End combat before taking rests or resetting daily uses.
 
-Pace, Style and Roll use pressed buttons rather than drop-downs. Style changes
-Default/Drunk animation; Roll selects manual Normal/Advantage/Disadvantage and
+Pace and Roll use pressed buttons. Style is a dropdown for saved Default/Drunk
+animation settings; Roll selects manual Normal/Advantage/Disadvantage and
 still combines with automatic targeting modifiers. Neither spends movement or
 an action. Creature allegiance, biological type and size are editable only on Core.
 Search/Study cards are omitted from the Combat action menu because their checks
@@ -1840,8 +1888,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   willingness; a willing enemy can be selected with the Any filter. A level 3 cast
   targets one creature, with one additional target per higher slot level.
   Confirmation automatically grants **60-foot flying speed**, without taking off
-  or overwriting base flight. The 2024 spell grants **Hover**; the 2014 spell
-  instead keeps its targets aloft by magic, including while Prone or unable to move.
+  or overwriting base flight. Active flight always grants **Hover** protection in
+  both editions, including while Prone or unable to move; movement restrictions
+  themselves still apply.
   Use **Take flight** on the recipient's radial menu to begin flying.
 - **Preview an area:** move the pointer over the board and left-click to lock it.
   Caster-origin cones/lines begin along the creature's actual facing. Point-origin
@@ -1979,14 +2028,15 @@ On **Combat** or **Non-combat**, choose **Customize layout**:
 
 - Drag a section's handle to move it before another section. Drag card handles
   to reorder cards within their section. **Earlier / Later** buttons provide
-  the same controls with the keyboard. In Combat, cards reorder within their
-  automatic category; Favorites retains its freely arranged order.
+  the same controls with the keyboard. Action cards reorder within their
+  category; Bonus actions, Reactions and Favorites allow free ordering within
+  their respective lists.
 - Choose **Favorite**, or drag a card into **Favorites**, to move it there
   without a duplicate in its original section. **Unfavorite** returns it to its
   normal section; dragging it back can also choose its position.
-- Play buttons are disabled while customizing. Unavailable options are shown
-  only for arrangement; after **Done customizing**, spent choices still disappear
-  and every favorite uses its original action/resource cost.
+- Play buttons are disabled while customizing. After **Done customizing**, ordinary
+  spent choices disappear; NPC abilities remain visible but disabled. Every
+  favorite retains its original action/resource cost.
 - Arrangements save automatically per saved character, separately for Combat and
   Non-combat. They survive reloads and travel in character backups. Switching
   characters/pages exits customization without resetting a turn.
@@ -1998,6 +2048,18 @@ Checks/saves and carried
 reference items can also be arranged or favorited; item buttons remain Details,
 not automatic item-use effects.
 
+The upper overview, health/recovery, condition, movement/roll controls and turn
+tracking stay visible without disclosures. Pace, Style and Roll share a compact
+horizontal row, wrapping only when space is narrow.
+Lower content sections and categories, Core configuration, inventory, spells,
+artwork/notes and history remain collapsible. Closing a section does not reset
+its controls, draft, history or costs.
+The browser remembers open/closed preferences across updates and reopening; these
+personal UI preferences are not character/campaign backup data. Collapsing history
+returns its column to the main sheet.
+Saving throws, skill checks and ability checks occupy three adjacent columns where
+space permits, with one check per row within each column; narrower sheets wrap them.
+
 ### Uses and roll history
 
 **Recent uses & follow-up rolls** is a vertical panel on the right of the character
@@ -2005,8 +2067,9 @@ window. It stays visible while the main sheet scrolls and has its own scrollbar.
 In narrow windows it stacks above the sheet instead of squeezing the controls.
 Character names are omitted from this per-character panel.
 Results are compact, such as **Longsword attack: 23**. Hover over the
-dotted-underlined total for the actual dice, modifiers, kept advantage/disadvantage
-die and physical/digital source. Totals can also receive keyboard focus and expose
+dotted-underlined total for the actual dice, modifiers and kept advantage/disadvantage
+die. Physical/digital source labels are omitted from the tooltip while the stored
+roll keeps its original provenance. Totals can also receive keyboard focus and expose
 the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 
 - **All rolls** shows the selected saved character's recorded uses and
@@ -2016,9 +2079,14 @@ the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 - **This turn** shows entries from the current manual combat turn, including
   off-turn reactions. It does not mean the character's last own turn. Without
   an active combat turn it displays an explicit empty-state message.
-- Follow-up buttons remain available on older uses without charging another
-  action or resource. New follow-up results are logged when rolled, not backdated
-  to the original use. Applying damage/healing effects remains manual.
+- Unrolled follow-up buttons remain available on older uses without charging
+  another action/resource. A completed attack/damage roll replaces its own button
+  inside that use; other unrolled buttons remain. Pending rolls cannot be submitted
+  twice, and failed/cancelled rolls can be retried.
+  Actual roll records keep their starting turn, rather than being backdated:
+  **All** groups them with the use; **This turn** shows later-turn rolls even when
+  their original use is outside the filter. Attack follow-ups respect the selected
+  advantage/disadvantage mode; damage remains a normal roll. Applying effects is manual.
 - A roll finishing after a turn/profile change stays with its original
   character and starting turn. Committed uses are logged once; successful rolls
   from cancelled/uncommitted uses are labeled as rolls, not paid uses.
@@ -2121,6 +2189,9 @@ and a **Default / Drunk** style dropdown; **Combat** has a compact, read-only
 
 - **Core > Character speed (feet)** is the ground-distance setting for a linked
   character and its token/grid range. Flying uses **Core > Flying speed (feet)**.
+  **Core > Movement** also includes swimming, climbing and burrowing speeds.
+  All five fields stay available for editing; only positive speeds appear in the
+  main overview. Additional speeds persist in character copies and backups.
   New saved characters default to **30 feet** on the ground and no flying speed.
   Loading a saved character applies its speed; tokens sharing that record share
   speed, while retaining their individual pace/style. There is no second editable
@@ -2197,8 +2268,13 @@ of base and granted speeds. It persists with concentration, recipients and durat
 in campaign saves/backups, but never becomes a character-only exported trait or
 grants every token sharing a character record flight. Other spell/item flight
 effects still require manual application and cleanup; preparing/owning them does
-not activate them. **Can hover** is a
-rules protection, independent of the stationary hover animation.
+not activate them. Every **active flying speed** grants hover protection. Core's
+read-only **Can hover** checkbox reflects that capability, including temporary
+Fly only while its grant is active. The movement summary shows the effective
+flying speed while the editable field remains the base/manual value.
+Walking and flying subtract all distance already spent from the selected mode's
+allowance: with walking 40/flying 80, walk 40 then fly 40 is allowed, but fly 40
+then walk 40 and fly 80 then walk 40 are not.
 
 Flight uses lazy, retargeted **Floating.fbx** and **Flying.fbx** locomotion
 clips in `assets/animated-sprites/`, with a quarter-second blend between hover
@@ -2354,11 +2430,12 @@ and the landing plays more gently. These are visual timings, not extra movement
 or a change to the feature's rules. If damage remains after reduction, the
 creature still lands Prone. Declining does not spend the reaction.
 
-**Other protections:** Core has Flying speed, Can hover, Feather Fall active,
-other flat fall-damage reduction and Prone immunity. Available flight can avert
-a ledge fall; hovering or magical support differs from merely owning a fly
-speed. Incapacitated flight and Stunned movement use the selected 2014/2024
-rules. A flight **Drop** deliberately relinquishes flight protection but still
+**Other protections:** Core has base Flying speed, automatic Can hover,
+Feather Fall active, other flat fall-damage reduction and Prone immunity.
+Any active flying speed provides hover protection, including while Prone or
+incapacitated. Merely owning or preparing a flight spell provides none.
+Stunned movement retains the selected edition's rules.
+A flight **Drop** deliberately relinquishes flight protection but still
 honors Feather Fall and Slow Fall. Feather Fall is an already-applied effect,
 slows descent to 60 feet per game round, prevents fall damage, and ends on landing;
 its checkbox does not cast or spend a spell slot. Other conditional defenses,
@@ -2417,15 +2494,15 @@ its population and appearance.
 
 | Biome             | Generated asset appearance                                                | Profile opacity |
 | ----------------- | ------------------------------------------------------------------------- | --------------- |
-| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%        |
-| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%        |
-| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%        |
-| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%        |
-| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%        |
-| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%        |
-| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%        |
-| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%        |
-| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%        |
+| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%          |
+| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%          |
+| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%          |
+| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%          |
+| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%          |
+| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%          |
+| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%          |
+| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%          |
+| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%          |
 
 Lower opacity means more see-through. Variation is stable for the same biome,
 seed, model, and position, so locking the seed also preserves the appearance

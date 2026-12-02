@@ -3,6 +3,10 @@ import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
 export function combatVisualForUse(action, character, catalog) {
   let commandId;
   if (action.kind === 'spell' || action.isSpell) commandId = 'action-cast-quick';
+  else if (action.npcAttack && action.roll?.attack)
+    commandId = action.npcTargeting?.modes?.some((mode) => mode.id === 'melee')
+      ? 'action-sword-strike'
+      : 'action-ranged-attack';
   else if (action.kind === 'weapon' && action.roll?.attack) {
     if (!action.itemId) commandId = 'action-punch';
     else {

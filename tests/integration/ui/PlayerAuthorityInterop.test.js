@@ -66,6 +66,49 @@ test('the shared player entry requests the actual versioned authority projection
   }
 }, 30000);
 
+test('assigned NPC statblock actions spend the host resource pool and cannot enlarge their DM-defined maximums', async () => {
+  const table = await createPlayerAuthorityTable({
+    characterUpdates: { characterKind: 'npc', classId: '' },
+    npcEntryId: 'reference:srd-2024:monster:srd-2024_adult-red-dragon',
+  });
+  try {
+    const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    const action = state.gameplay.ownedTokens[0].availableActions.find((entry) =>
+      entry.label.startsWith('Legendary Resistance')
+    );
+    expect(action).toBeDefined();
+    const result = await new PlayerCommandAdapter({
+      connection: table.connection,
+      getState: () => state,
+    }).send('action.use', 'token-1', { actionId: action.id, choice: {} });
+    expect(validatePlayerCommandResult(result)).toBe(result);
+    const rest = JSON.parse(
+      result.state.records.find(
+        (row) => row.key === `taverntable.character-rest.v1.${table.characterId}`
+      ).value
+    );
+    expect(rest.resources[action.resourceId]).toBe(1);
+    const records = structuredClone(result.state.records);
+    const key = `taverntable.character-actions.v1.${table.characterId}`;
+    const row = records.find((entry) => entry.key === key);
+    const configuration = row
+      ? JSON.parse(row.value)
+      : { version: 1, characterId: table.characterId, entries: [], attackCountOverride: null };
+    configuration.npcMaximums = { [action.resourceId]: 9999 };
+    if (row) row.value = JSON.stringify(configuration);
+    else records.push({ key, value: JSON.stringify(configuration) });
+    await expect(
+      table.connection.call('playerCommit', [
+        table.campaign.id,
+        { ruleset: '2024', revision: result.state.revision, records },
+      ])
+    ).rejects.toThrow('NPC resource maximums require DM control');
+    expect(JSON.stringify(result.state)).not.toContain('PRIVATE AUTHORITY FIXTURE NOTES');
+  } finally {
+    await table.close();
+  }
+}, 30000);
+
 test('nine overlapping player commands commit independent intents without waiting for other animations', async () => {
   const table = await createPlayerAuthorityTable({ activeTurn: false, playerCount: 9 });
   try {

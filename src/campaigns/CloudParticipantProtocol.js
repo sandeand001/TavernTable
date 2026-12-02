@@ -271,7 +271,7 @@ function validatePresentations(previous, next, entries, cachedAssets) {
   if (
     !Array.isArray(entries) ||
     entries.length > 256 ||
-    new Set(entries.map((entry) => entry?.commandId)).size !== entries.length ||
+    new Set(entries.map((entry) => `${entry?.kind}:${entry?.commandId}`)).size !== entries.length ||
     entries.some(
       (entry) =>
         !object(entry) ||

@@ -1,6 +1,8 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { hasCharacterAppearanceProvider } from '../../config/CharacterCatalog.js';
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
+import DiceSettings from '../dice/DiceSettings.js';
+import { dicePreferenceParticipant } from '../../config/DicePreferences.js';
 import { escapeHtml as escape } from '../characters/escapeHtml.js';
 import { reconcileContent } from '../characters/reconcileContent.js';
 import { interiorConnectionLabel } from '../campaigns/InteriorConnectionLabels.js';
@@ -31,6 +33,7 @@ function setOptions(select, rows, value) {
 export default class PlayerControls {
   constructor({
     identity,
+    diceParticipantId = dicePreferenceParticipant(identity),
     library,
     gameManager = null,
     onObserver = () => {},
@@ -95,6 +98,10 @@ export default class PlayerControls {
         <button type="button" data-player-retry hidden>Retry uncertain command</button>
       </div>`;
     settings.prepend(this.root);
+    this.diceSettings = new DiceSettings({
+      participantId: diceParticipantId,
+    });
+    this.root.after(this.diceSettings.root);
     this.observer = this.root.querySelector('[aria-label="Active character"]');
     this.area = this.root.querySelector('[aria-label="Location area"]');
     this.status = this.root.querySelector('[aria-label="Player session status"]');
@@ -203,7 +210,7 @@ export default class PlayerControls {
       event.stopImmediatePropagation();
       try {
         if (!this.onDice) throw new Error('Host dice controls are not available');
-        if (this.diceResult) this.diceResult.textContent = 'Waiting for the host physical roll...';
+        if (this.diceResult) this.diceResult.textContent = 'Waiting for the host roll...';
         await this.onDice(
           Number(event.currentTarget.dataset.sides),
           Number(document.querySelector('[data-dice-count]')?.value)
@@ -219,6 +226,7 @@ export default class PlayerControls {
 
   update(state, { placementGrantId = null } = {}) {
     this.state = state;
+    this.diceSettings.update(state.campaign);
     this.activeGrantId = placementGrantId;
     this.root.querySelector('[data-player-campaign]').textContent = state.campaign.name;
     this.root.querySelector('[aria-label="Current location"]').textContent =
@@ -456,9 +464,7 @@ export default class PlayerControls {
             : capability.reason || capability.code.replaceAll('-', ' ');
     for (const { button } of this.diceButtons) {
       button.disabled = this.commandPending || !allowed;
-      button.title = allowed
-        ? 'The host rolls the physical dice; this client displays that same roll.'
-        : reason;
+      button.title = allowed ? 'The host resolves the roll.' : reason;
       button.setAttribute('aria-disabled', String(button.disabled));
     }
     this.diceNotice.textContent = allowed ? '' : reason;
@@ -478,6 +484,7 @@ export default class PlayerControls {
       button.title = title;
     }
     this.diceNotice.remove();
+    this.diceSettings.destroy();
     if (this.diceColorChange)
       this.diceColorSelect.removeEventListener('change', this.diceColorChange);
     for (const [element, hidden, inert] of this.hidden) {

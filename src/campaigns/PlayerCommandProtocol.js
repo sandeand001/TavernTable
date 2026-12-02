@@ -64,6 +64,7 @@ export function validatePlayerCommand(command) {
       'kind',
       'payload',
       'view',
+      'dice3D',
     ]) ||
     command.version !== PLAYER_COMMAND_VERSION ||
     typeof command.commandId !== 'string' ||
@@ -75,7 +76,8 @@ export function validatePlayerCommand(command) {
     (command.kind === 'place'
       ? command.tokenId !== null || command.observerTokenId !== null
       : !identifier(command.tokenId) || !identifier(command.observerTokenId)) ||
-    !PLAYER_COMMAND_KINDS.includes(command.kind)
+    !PLAYER_COMMAND_KINDS.includes(command.kind) ||
+    (command.dice3D !== undefined && typeof command.dice3D !== 'boolean')
   )
     invalid();
   if (

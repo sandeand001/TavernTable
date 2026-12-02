@@ -37,6 +37,30 @@ afterEach(() => {
   delete document.body.dataset.sessionRole;
 });
 
+test('a participant keeps a personal dice preference across sessions and a temporary campaign override', () => {
+  controls = new PlayerControls({
+    identity: { role: 'player', id: 'old-session', playerId: 'dice-participant' },
+    library,
+  });
+  controls.update(state);
+  const checkbox = controls.diceSettings.preference;
+  checkbox.checked = false;
+  checkbox.dispatchEvent(new Event('change'));
+  state.campaign.diceMode = 'on';
+  controls.update(state);
+  expect(checkbox.checked).toBe(false);
+  expect(controls.diceSettings.status.textContent).toBe('Campaign: 3D on');
+  controls.destroy();
+  controls = new PlayerControls({
+    identity: { role: 'player', id: 'new-session', playerId: 'dice-participant' },
+    library,
+  });
+  state.campaign.diceMode = 'choice';
+  controls.update(state);
+  expect(controls.diceSettings.preference.checked).toBe(false);
+  expect(controls.diceSettings.status.textContent).toBe('');
+});
+
 test('players see only assigned PC and NPC cards, with no creation or next-sprite controls', () => {
   controls = new PlayerControls({
     identity: { role: 'player' },

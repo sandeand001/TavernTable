@@ -3,7 +3,7 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { startLocalHost } = require('../../tools/local-host.js');
 
-const root = path.resolve(__dirname, '..', '..');
+const projectRoot = path.resolve(__dirname, '..', '..');
 let host;
 
 function within(directory, filename) {
@@ -16,8 +16,10 @@ async function start() {
     options: {
       port: { type: 'string', default: '0' },
       'data-dir': { type: 'string' },
+      'site-root': { type: 'string' },
     },
   });
+  const root = path.resolve(values['site-root'] || projectRoot);
   if (!values['data-dir']) throw new Error('An explicit fresh test data directory is required');
   const dataDirectory = path.resolve(values['data-dir']);
   try {
@@ -31,7 +33,7 @@ async function start() {
     ['three', '0.170.0'],
     ['cannon-es', '0.20.0'],
   ]) {
-    const directory = await fs.realpath(path.join(root, 'node_modules', name));
+    const directory = await fs.realpath(path.join(projectRoot, 'node_modules', name));
     const manifest = JSON.parse(await fs.readFile(path.join(directory, 'package.json'), 'utf8'));
     if (manifest.version !== version)
       throw new Error(`The installed ${name} must match the app's pinned version ${version}`);
@@ -129,7 +131,7 @@ async function start() {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Length': Buffer.byteLength(html),
       'Cache-Control': 'no-store',
-      'Set-Cookie': cookie,
+      ...(url.searchParams.get('player') === '1' ? {} : { 'Set-Cookie': cookie }),
       'X-Content-Type-Options': 'nosniff',
     });
     response.end(request.method === 'HEAD' ? undefined : html);

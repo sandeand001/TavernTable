@@ -185,7 +185,11 @@ export default class CompendiumSidebar {
           if (this.services.sessionRole === 'player' || library.store?.identity?.role === 'player')
             throw new Error('Only the DM can apply NPC statblocks');
           if (target.characterKind !== 'npc') throw new Error('Choose an NPC destination');
-          if (!window.confirm(`Replace ${target.name}'s stats and HP with ${entry.name}?`)) {
+          if (
+            !window.confirm(
+              `Replace ${target.name}'s NPC stats and HP with ${entry.name}, populate supported combat options and spells, and reset its NPC uses and spent spell slots? Existing equipment and custom abilities are kept.`
+            )
+          ) {
             this.status.textContent = 'Statblock unchanged.';
             return false;
           }

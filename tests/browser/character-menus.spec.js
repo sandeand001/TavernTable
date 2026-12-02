@@ -237,6 +237,549 @@ async function inspectAppearanceContrast(page) {
   });
 }
 
+async function applyNpcBlock(page, characterId, name) {
+  await page.getByRole('tab', { name: /Compendium/ }).click();
+  await page.getByLabel('Compendium destination').selectOption(characterId);
+  await page.getByLabel('Search compendium').fill(name);
+  const entry = page.locator('.sheet-compendium-entry').filter({
+    has: page.locator('summary').filter({ hasText: new RegExp(`^${name}$`) }),
+  });
+  await entry.locator(':scope > summary').click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await entry.getByRole('button', { name: `Apply to NPC ${name}`, exact: true }).click();
+  await page.waitForFunction(
+    ({ id, name }) =>
+      window.gameManager.characterServices.library.get(id).npcStatBlock?.name === name,
+    { id: characterId, name }
+  );
+}
+
+async function openNpcSheet(page, characterId) {
+  await page.getByRole('tab', { name: 'Characters', exact: true }).click();
+  const card = page.locator(`[data-roster-character="${characterId}"]`);
+  if (!(await card.getByRole('button', { name: 'Open sheet', exact: true }).isVisible()))
+    await card.locator(':scope > summary').click();
+  await card.getByRole('button', { name: 'Open sheet', exact: true }).click();
+  const sheet = page.locator('.character-sheet-window');
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+test('NPC compendium statblocks populate playable attacks and explicit Multiattack choices', async ({
+  page,
+}) => {
+  await openCampaign(page, 'NPC Multiattack acceptance');
+  const card = await createCharacter(page, 'Imported veteran', 'npc');
+  const id = await card.getAttribute('data-roster-character');
+  await dragCard(page, card, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    id
+  );
+  await applyNpcBlock(page, id, 'Veteran');
+  const sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="equipment"]').click();
+  await expect(
+    sheet.getByRole('button', { name: 'Attack with Longsword', exact: true })
+  ).toHaveCount(0);
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  await expect(sheet.getByRole('button', { name: 'Use Longsword', exact: true })).toBeVisible();
+  await sheet.getByRole('button', { name: 'Start turn', exact: true }).click();
+  await sheet.getByLabel('Sequence for Multiattack').selectOption('conditional');
+  await sheet.getByRole('button', { name: 'Use Multiattack', exact: true }).click();
+  await expect(sheet.getByLabel('Actions remaining', { exact: true })).toHaveText('0');
+  expect(
+    await page.evaluate(() => {
+      const gm = window.gameManager;
+      const actor = gm.placedTokens[0];
+      return gm.characterServices.combat.history(actor)[0].followups.filter((roll) => roll.attack)
+        .length;
+    })
+  ).toBe(3);
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article')
+    .filter({ hasText: 'NPC Multiattack acceptance' })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  const reopened = await openNpcSheet(page, id);
+  await reopened.locator('[data-sheet-section="combat"]').click();
+  await expect(reopened.getByLabel('Actions remaining', { exact: true })).toHaveText('0');
+});
+
+test('NPC compendium spell slots and resource controls survive replacement and reopening', async ({
+  page,
+}) => {
+  await openCampaign(page, 'NPC casting and resources acceptance');
+  const card = await createCharacter(page, 'Imported caster', 'npc');
+  const id = await card.getAttribute('data-roster-character');
+  await dragCard(page, card, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    id
+  );
+  await applyNpcBlock(page, id, 'Mage');
+  let sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  const fixedIds = [
+    'identity',
+    'statistics',
+    'speeds',
+    'health',
+    'recovery',
+    'resources',
+    'falling',
+    'movement-controls',
+    'play:combat:turn',
+  ];
+  for (const fixedId of fixedIds)
+    await expect(sheet.locator(`[data-sheet-disclosure="${fixedId}"]`)).toHaveCount(0);
+  await expect(sheet.getByRole('button', { name: 'Short rest', exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Start turn', exact: true })).toBeVisible();
+  const movement = sheet.getByRole('group', { name: 'Movement controls', exact: true });
+  const upperGroups = await movement
+    .locator(':scope > .sheet-movement-pace')
+    .evaluateAll((groups) =>
+      groups.map((group) => {
+        const { x, right, bottom } = group.getBoundingClientRect();
+        return { x, right, bottom };
+      })
+    );
+  expect(upperGroups).toHaveLength(3);
+  for (let index = 1; index < upperGroups.length; index++) {
+    expect(upperGroups[index].x).toBeGreaterThanOrEqual(upperGroups[index - 1].right);
+    expect(Math.abs(upperGroups[0].bottom - upperGroups[index].bottom)).toBeLessThan(2);
+  }
+  const categories = await sheet
+    .locator('[data-play-section="action"] [data-play-category]')
+    .evaluateAll((groups) =>
+      groups.map((group) => {
+        const { x, y, width, height } = group.getBoundingClientRect();
+        return { x, y, width, height };
+      })
+    );
+  expect(categories).toHaveLength(3);
+  for (let index = 1; index < categories.length; index++) {
+    expect(Math.abs(categories[0].x - categories[index].x)).toBeLessThan(2);
+    expect(categories[index].y).toBeGreaterThanOrEqual(
+      categories[index - 1].y + categories[index - 1].height
+    );
+  }
+  const sections = await sheet.locator('.sheet-play-action-group').evaluateAll((groups) =>
+    groups.map((group) => {
+      const { x, y, width, bottom } = group.getBoundingClientRect();
+      return { x, y, width, bottom };
+    })
+  );
+  expect(sections.length).toBeGreaterThan(1);
+  for (let index = 1; index < sections.length; index++) {
+    expect(Math.abs(sections[0].x - sections[index].x)).toBeLessThan(2);
+    expect(Math.abs(sections[0].width - sections[index].width)).toBeLessThan(2);
+    expect(sections[index].y).toBeGreaterThanOrEqual(sections[index - 1].bottom);
+  }
+  const lists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
+    grids.map((grid) =>
+      [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
+        const { x, y, right } = card.getBoundingClientRect();
+        return { x, y, right };
+      })
+    )
+  );
+  const multiCardLists = lists.filter((list) => list.length > 1);
+  expect(multiCardLists.length).toBeGreaterThan(0);
+  expect(
+    await sheet.locator('[data-play-section="reaction"] [data-play-card]').count()
+  ).toBeGreaterThan(1);
+  for (const list of multiCardLists) {
+    expect(Math.abs(list[0].y - list[1].y)).toBeLessThan(2);
+    expect(list[1].x).toBeGreaterThanOrEqual(list[0].right);
+  }
+  await expect(sheet.locator('[data-play-card="reaction:manual"]')).toHaveCount(0);
+  for (const id of ['bonus', 'reaction'])
+    await expect(sheet.locator(`[data-play-section="${id}"] [data-play-category]`)).toHaveCount(0);
+  for (const id of ['saves', 'skills', 'abilities']) {
+    const disclosure = sheet.locator(`[data-play-section="${id}"] > details`);
+    if (!(await disclosure.evaluate((node) => node.open)))
+      await disclosure.locator(':scope > summary').click();
+  }
+  const checks = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
+    sections.map((section) => {
+      const { x, y, width } = section.getBoundingClientRect();
+      const rows = [...section.querySelectorAll('[data-play-card]')].map((row) => {
+        const { x, y } = row.getBoundingClientRect();
+        return { x, y };
+      });
+      return { x, y, width, rows };
+    })
+  );
+  expect(checks).toHaveLength(3);
+  for (let index = 1; index < checks.length; index++) {
+    expect(Math.abs(checks[0].y - checks[index].y)).toBeLessThan(2);
+    expect(checks[index].x).toBeGreaterThanOrEqual(checks[index - 1].x + checks[index - 1].width);
+  }
+  for (const panel of checks) {
+    expect(panel.rows.length).toBeGreaterThan(1);
+    for (let index = 1; index < panel.rows.length; index++) {
+      expect(Math.abs(panel.rows[0].x - panel.rows[index].x)).toBeLessThan(2);
+      expect(panel.rows[index].y).toBeGreaterThan(panel.rows[index - 1].y);
+    }
+  }
+  const play = sheet.locator('.sheet-play-view');
+  await play.evaluate((node) => {
+    node.style.width = '280px';
+  });
+  try {
+    const narrow = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
+      sections.map((section) => {
+        const { x, y } = section.getBoundingClientRect();
+        return { x, y };
+      })
+    );
+    for (let index = 1; index < narrow.length; index++) {
+      expect(Math.abs(narrow[0].x - narrow[index].x)).toBeLessThan(2);
+      expect(narrow[index].y).toBeGreaterThan(narrow[index - 1].y);
+    }
+    const narrowLists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
+      grids.map((grid) =>
+        [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
+          const { x, y, bottom } = card.getBoundingClientRect();
+          return { x, y, bottom };
+        })
+      )
+    );
+    for (const list of narrowLists)
+      for (let index = 1; index < list.length; index++) {
+        expect(Math.abs(list[0].x - list[index].x)).toBeLessThan(2);
+        expect(list[index].y).toBeGreaterThanOrEqual(list[index - 1].bottom);
+      }
+  } finally {
+    await play.evaluate((node) => node.style.removeProperty('width'));
+  }
+  await sheet.locator('[data-sheet-section="core"]').click();
+  const abilities = sheet.locator('[data-sheet-disclosure="core-abilities"]');
+  await abilities.locator(':scope > summary').click();
+  await expect(sheet.getByLabel('Strength score', { exact: true })).not.toBeVisible();
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  await sheet.locator('[data-sheet-section="core"]').click();
+  await expect(sheet.getByLabel('Strength score', { exact: true })).not.toBeVisible();
+  await sheet.locator('[data-sheet-section="spells"]').click();
+  await expect(sheet.getByLabel('Used level 3 spell slots', { exact: true })).toBeVisible();
+  await expect(sheet.getByLabel('Used level 3 spell slots', { exact: true })).toHaveAttribute(
+    'max',
+    '3'
+  );
+  await expect(sheet.getByLabel('Spell save DC', { exact: true })).toHaveText('14');
+  await applyNpcBlock(page, id, 'Adult Red Dragon');
+  sheet = await openNpcSheet(page, id);
+  await sheet.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(sheet.getByLabel('Remaining Fire Breath', { exact: true })).toHaveValue('1');
+  const maximum = sheet.getByLabel('Maximum Legendary actions', { exact: true });
+  await maximum.fill('4');
+  await maximum.press('Tab');
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.characterServices.library.rest
+        .status(id)
+        .resources.some((entry) => entry.name === 'Legendary actions' && entry.maximum === 4),
+    id
+  );
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article')
+    .filter({ hasText: 'NPC casting and resources acceptance' })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="core"]').click();
+  await expect(sheet.getByLabel('Strength score', { exact: true })).not.toBeVisible();
+  await sheet.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(sheet.getByLabel('Maximum Legendary actions', { exact: true })).toHaveValue('4');
+  await expect(sheet.getByLabel('Remaining Fire Breath', { exact: true })).toHaveValue('1');
+});
+
+test('Core movement speeds stay editable and omit zero modes after campaign reopening', async ({
+  page,
+}) => {
+  await openCampaign(page, 'Core movement speed acceptance');
+  const card = await createCharacter(page, 'Movement explorer', 'npc');
+  const id = await card.getAttribute('data-roster-character');
+  await dragCard(page, card, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    id
+  );
+  await applyNpcBlock(page, id, 'Giant Shark');
+  let sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="core"]').click();
+  for (const [label, value] of [
+    ['Character', '0'],
+    ['Flying', '0'],
+    ['Swimming', '50'],
+    ['Climbing', '0'],
+    ['Burrowing', '0'],
+  ]) {
+    const input = sheet.getByLabel(`${label} speed (feet)`, { exact: true });
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue(value);
+  }
+  await expect(sheet.getByLabel('Swimming speed', { exact: true })).toHaveText('50 ft');
+  for (const [label, key, value] of [
+    ['Character', 'speed', 25],
+    ['Swimming', 'swimSpeed', 0],
+    ['Climbing', 'climbSpeed', 20],
+    ['Burrowing', 'burrowSpeed', 15],
+  ]) {
+    const input = sheet.getByLabel(`${label} speed (feet)`, { exact: true });
+    await input.fill(String(value));
+    await input.press('Tab');
+    await page.waitForFunction(
+      ({ id, key, value }) => {
+        const library = window.gameManager.characterServices.library;
+        return !library.isSaving && library.get(id)[key] === value;
+      },
+      { id, key, value }
+    );
+  }
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article')
+    .filter({ hasText: 'Core movement speed acceptance' })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="core"]').click();
+  for (const [label, value] of [
+    ['Character', '25'],
+    ['Flying', '0'],
+    ['Swimming', '0'],
+    ['Climbing', '20'],
+    ['Burrowing', '15'],
+  ])
+    await expect(sheet.getByLabel(`${label} speed (feet)`, { exact: true })).toHaveValue(value);
+  for (const [label, value] of [
+    ['Walking', '25 ft'],
+    ['Climbing', '20 ft'],
+    ['Burrowing', '15 ft'],
+  ])
+    await expect(sheet.getByLabel(`${label} speed`, { exact: true })).toHaveText(value);
+  for (const label of ['Flying', 'Swimming'])
+    await expect(sheet.getByLabel(`${label} speed`, { exact: true })).toHaveCount(0);
+});
+
+test('Adult Black Dragon replaces an existing NPC with visible combat, passive traits and applicable speeds', async ({
+  page,
+}) => {
+  test.setTimeout(120000);
+  await openCampaign(page, 'Black dragon statblock acceptance');
+  const card = await createCharacter(page, 'Neutral Trader', 'npc');
+  const id = await card.getAttribute('data-roster-character');
+  await dragCard(page, card, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    id
+  );
+  await applyNpcBlock(page, id, 'Commoner');
+  await applyNpcBlock(page, id, 'Adult Black Dragon');
+  let sheet = await openNpcSheet(page, id);
+  await expect(sheet.getByLabel('Walking speed', { exact: true })).toHaveText('40 ft');
+  await expect(sheet.getByLabel('Flying speed', { exact: true })).toHaveText('80 ft');
+  await expect(sheet.getByLabel('Swimming speed', { exact: true })).toHaveText('40 ft');
+  await expect(sheet.getByLabel('Burrowing speed', { exact: true })).toHaveCount(0);
+  await expect(sheet.getByLabel('Climbing speed', { exact: true })).toHaveCount(0);
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  for (const name of ['Bite', 'Claw', 'Tail', 'Acid Breath', 'Multiattack'])
+    await expect(sheet.getByRole('button', { name: `Use ${name}`, exact: true })).toBeVisible();
+  await expect(sheet.getByRole('button', { name: 'Use Bite', exact: true })).toBeDisabled();
+  await expect(sheet.getByRole('button', { name: 'Use Bite', exact: true })).toHaveAttribute(
+    'title',
+    /Not enough viable targets/
+  );
+  await sheet.getByRole('button', { name: 'Close character sheets', exact: true }).click();
+  const target = await createCharacter(page, 'Training target');
+  const targetId = await target.getAttribute('data-roster-character');
+  await dragCard(page, target, await floorPoint(page, 13, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    targetId
+  );
+  sheet = await openNpcSheet(page, id);
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  await expect(sheet.getByRole('button', { name: 'Use Bite', exact: true })).toBeEnabled();
+  const categories = await sheet
+    .locator('[data-play-section="action"] [data-play-category]')
+    .evaluateAll((groups) =>
+      groups.map((group) => {
+        const { x, y, width, height } = group.getBoundingClientRect();
+        return { x, y, width, height };
+      })
+    );
+  expect(categories).toHaveLength(2);
+  expect(Math.abs(categories[0].x - categories[1].x)).toBeLessThan(2);
+  expect(categories[1].y).toBeGreaterThanOrEqual(categories[0].y + categories[0].height);
+  const attacks = await sheet
+    .locator('[data-play-category="attacks"] [data-play-card]')
+    .evaluateAll((cards) =>
+      cards.map((card) => {
+        const { x, y, right } = card.getBoundingClientRect();
+        return { x, y, right };
+      })
+    );
+  expect(attacks.length).toBeGreaterThan(1);
+  expect(Math.abs(attacks[0].y - attacks[1].y)).toBeLessThan(2);
+  expect(attacks[1].x).toBeGreaterThanOrEqual(attacks[0].right);
+  const sectionOrder = await sheet
+    .locator('[data-play-section]')
+    .evaluateAll((sections) => sections.map((section) => section.dataset.playSection));
+  expect(sectionOrder.indexOf('legendary')).toBeLessThan(sectionOrder.indexOf('action'));
+  expect(sectionOrder.indexOf('recharge')).toBeLessThan(sectionOrder.indexOf('action'));
+  await expect(
+    sheet.locator('[data-play-section="legendary"]').getByRole('button', {
+      name: 'Use Legendary Resistance (3/Day)',
+      exact: true,
+    })
+  ).toBeVisible();
+  await sheet.getByRole('button', { name: 'Customize play layout', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Favorite Dash', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Customize play layout', exact: true }).click();
+  const favorites = await sheet.locator('[data-play-section="favorites"]').boundingBox();
+  const actions = await sheet.locator('[data-play-section="action"]').boundingBox();
+  expect(favorites.y + favorites.height).toBeLessThanOrEqual(actions.y);
+  expect(Math.abs(favorites.width - actions.width)).toBeLessThan(2);
+  await sheet.getByRole('combobox', { name: 'Movement style', exact: true }).selectOption('drunk');
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.find((token) => token.characterSheetId === id)
+        .movementSettings.type === 'drunk',
+    id
+  );
+  await sheet.locator('[data-sheet-section="core"]').click();
+  await expect(sheet.getByRole('checkbox', { name: 'Can hover', exact: true })).toBeChecked();
+  await expect(sheet.getByRole('checkbox', { name: 'Can hover', exact: true })).toBeDisabled();
+  const protections = await sheet
+    .getByRole('checkbox', { name: /^(Can hover|Feather Fall active|Immune to Prone)$/ })
+    .evaluateAll((inputs) =>
+      inputs.map((input) => {
+        const { x, y, height, bottom } = input.getBoundingClientRect();
+        const label = input.closest('label').getBoundingClientRect();
+        return { x, y, bottom, center: y + height / 2, labelCenter: label.y + label.height / 2 };
+      })
+    );
+  expect(protections).toHaveLength(3);
+  for (const protection of protections)
+    expect(Math.abs(protection.center - protection.labelCenter)).toBeLessThan(2);
+  for (let index = 1; index < protections.length; index++) {
+    expect(Math.abs(protections[0].x - protections[index].x)).toBeLessThan(2);
+    expect(protections[index].y).toBeGreaterThanOrEqual(protections[index - 1].bottom);
+  }
+  await sheet.locator('[data-sheet-section="equipment"]').click();
+  for (const name of ['Bite', 'Claw', 'Tail'])
+    await expect(
+      sheet.getByRole('button', { name: `Attack with ${name}`, exact: true })
+    ).toHaveCount(0);
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  await sheet.getByRole('button', { name: 'Start turn', exact: true }).click();
+  await sheet.getByRole('button', { name: 'Use Multiattack', exact: true }).click();
+  await expect(sheet.getByLabel('Actions remaining', { exact: true })).toHaveText('0');
+  const history = sheet.locator('[data-history-entry]').first();
+  const attackRoll = history.locator('button[data-part="0"]');
+  const damageRoll = history.locator('button[data-part="1"]');
+  const unrolled = await history.locator('[data-sheet-action="recent-roll"]').count();
+  await attackRoll.click();
+  await expect(attackRoll).toHaveCount(0, { timeout: 45000 });
+  await expect(history.locator('[data-history-result="0"] .roll-total')).toBeVisible();
+  await expect(history.locator('[data-history-result="0"] .roll-total')).not.toHaveAttribute(
+    'title',
+    /physical|digital/i
+  );
+  await expect(damageRoll).toBeVisible();
+  await damageRoll.click();
+  await expect(damageRoll).toHaveCount(0, { timeout: 45000 });
+  await expect(history.locator('[data-history-result="1"] .roll-total')).toBeVisible();
+  await expect(history.locator('[data-sheet-action="recent-roll"]')).toHaveCount(unrolled - 2);
+  await expect(sheet.locator('[data-history-entry]')).toHaveCount(1);
+  await expect(sheet.getByLabel('Actions remaining', { exact: true })).toHaveText('0');
+  const rail = sheet.locator('.sheet-history-rail');
+  await rail.evaluate((node) => {
+    node.style.height = '160px';
+  });
+  try {
+    const scroll = await rail.locator('.sheet-history-list').evaluate((node) => ({
+      available: node.clientHeight,
+      content: node.scrollHeight,
+    }));
+    expect(scroll.available).toBeGreaterThan(0);
+    expect(scroll.content).toBeGreaterThan(scroll.available);
+  } finally {
+    await rail.evaluate((node) => node.style.removeProperty('height'));
+  }
+  const primaryBefore = await sheet.locator('.sheet-editor-primary').boundingBox();
+  const disclosure = sheet.locator('[data-sheet-disclosure="history"]');
+  await disclosure.locator(':scope > summary').click();
+  await expect(history.locator('[data-history-result="0"] .roll-total')).not.toBeVisible();
+  const primaryAfter = await sheet.locator('.sheet-editor-primary').boundingBox();
+  expect(primaryAfter.width).toBeGreaterThan(primaryBefore.width + 100);
+  await disclosure.locator(':scope > summary').click();
+  await expect(history.locator('[data-history-result="0"] .roll-total')).toBeVisible();
+  await sheet.locator('[data-sheet-section="noncombat"]').click();
+  await expect(sheet.locator('[data-play-label="Amphibious"]')).toContainText(
+    'breathe air and water'
+  );
+  for (const name of ['Bite', 'Claw', 'Tail', 'Multiattack', 'Acid Breath', 'Wing Attack'])
+    await expect(sheet.getByRole('button', { name: `Use ${name}`, exact: true })).toHaveCount(0);
+  await sheet.getByRole('button', { name: 'Resources', exact: true }).click();
+  await expect(sheet.getByLabel('Remaining Acid Breath', { exact: true })).toHaveValue('1');
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('dialog', { name: 'Choose your campaign' })
+    .locator('article')
+    .filter({ hasText: 'Black dragon statblock acceptance' })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  sheet = await openNpcSheet(page, id);
+  await expect(sheet.getByLabel('Flying speed', { exact: true })).toHaveText('80 ft');
+  await expect(sheet.getByLabel('Swimming speed', { exact: true })).toHaveText('40 ft');
+  await expect(sheet.locator('[data-history-result="0"] .roll-total')).toBeVisible();
+  await expect(sheet.locator('[data-history-result="1"] .roll-total')).toBeVisible();
+  await sheet.locator('[data-sheet-section="combat"]').click();
+  await sheet.getByRole('button', { name: 'End Combat / Free Play', exact: true }).click();
+  await applyNpcBlock(page, id, 'Goblin');
+  sheet = await openNpcSheet(page, id);
+  await expect(sheet.getByLabel('Flying speed', { exact: true })).toHaveCount(0);
+  await expect(sheet.getByLabel('Swimming speed', { exact: true })).toHaveCount(0);
+  await sheet.locator('[data-sheet-section="core"]').click();
+  for (const label of ['Flying', 'Swimming', 'Climbing', 'Burrowing']) {
+    const input = sheet.getByLabel(`${label} speed (feet)`, { exact: true });
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue('0');
+  }
+});
+
 test('DM cards create, drag, transfer and reopen the same character, with simplified authoring menus', async ({
   page,
 }) => {

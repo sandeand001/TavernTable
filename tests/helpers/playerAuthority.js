@@ -130,6 +130,7 @@ export async function createPlayerAuthorityTable({
   activeTurn = true,
   placed = true,
   characterUpdates = {},
+  npcEntryId = null,
   spells = [],
   visibleNPC = false,
   liveUpdates = false,
@@ -218,6 +219,7 @@ export async function createPlayerAuthorityTable({
         characterIds.push(await opened.library.create(`Assigned scout ${index + 1}`));
       if (Object.keys(characterUpdates).length)
         await opened.library.edit(characterId, characterUpdates);
+      if (npcEntryId) await opened.library.add(characterId, npcEntryId, { replaceNpc: true });
       for (const entryId of spells) {
         const spellId = await opened.library.add(characterId, entryId);
         await opened.library.prepare(characterId, spellId, true);

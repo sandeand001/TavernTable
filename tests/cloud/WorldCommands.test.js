@@ -4847,6 +4847,244 @@ test(
 );
 
 test(
+  'dice preferences and campaign overrides govern only the issuer while authorized members and the owner receive real dice',
+  { timeout: 90000 },
+  async (t) => {
+    const f = await fixture(t);
+    let seed = 27;
+    f.store.worldDice = new PhysicalDice({
+      root: path.resolve(__dirname, '..', '..'),
+      random: () => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return seed / 4294967296;
+      },
+    });
+    const viewer = await f.account();
+    const invitation = await f.owner.client.createInvitation(f.campaign.id, {
+      name: 'Dice viewer',
+    });
+    await viewer.client.redeemInvitation(invitation);
+    const joined = await viewer.client.getParticipantAccess(f.campaign.id);
+    await f.owner.client.assignCharacter(f.campaign.id, {
+      seatId: joined.access.seatId,
+      characterId: f.npc,
+      assigned: true,
+      accessGeneration: joined.access.accessGeneration,
+    });
+    const viewerAccess = (await viewer.client.getParticipantAccess(f.campaign.id)).access;
+    const ownerEvents = await f.openOwner();
+    await ownerEvents.next();
+    const viewerEvents = f.track(
+      await viewer.client.openEvents(
+        f.campaign.id,
+        {
+          sessionId: f.live.sessionId,
+          observerTokenId: 'token-2',
+          mapId: 'map-main',
+          assetKey: null,
+        },
+        viewerAccess
+      )
+    );
+    await viewerEvents.next();
+    const diceEvent = async (events, commandId) => {
+      for (let index = 0; index < 12; index++) {
+        const event = (await events.next()).value;
+        const entry = event.delta?.presentations?.find(
+          (entry) => entry.kind === 'dice' && entry.commandId === commandId
+        );
+        if (entry) return entry;
+      }
+      assert.fail('The authorized viewer did not receive the dice');
+    };
+    const roll = async (
+      dice3D,
+      expression = 'd20+3',
+      identity = f.member,
+      access = f.grant.access
+    ) => {
+      const tokenId = identity === viewer ? 'token-2' : 'token-1';
+      const checkpoint = await identity.client.readParticipantSnapshot(
+        f.campaign.id,
+        {
+          sessionId: f.live.sessionId,
+          observerTokenId: tokenId,
+          mapId: 'map-main',
+          assetKey: null,
+        },
+        access
+      );
+      const request = playerMove(f, checkpoint);
+      Object.assign(request.command, {
+        tokenId,
+        observerTokenId: tokenId,
+        dice3D,
+        kind: 'roll',
+        payload: { expression, label: 'Dice preference check', mode: 'normal', diceColor: 'ocean' },
+      });
+      const result = await identity.client.commitWorldCommand(f.campaign.id, request, access);
+      const ownerDice = await diceEvent(ownerEvents, request.command.commandId);
+      const visibleDice = await diceEvent(viewerEvents, request.command.commandId);
+      assert.deepEqual(ownerDice.rolls, [result.presentation.roll]);
+      assert.deepEqual(visibleDice.rolls, ownerDice.rolls);
+      return { result, request };
+    };
+    const digital = await roll(false);
+    assert.equal(digital.result.presentation.roll.physical, false);
+    assert.deepEqual(digital.result.presentation.roll.physics, []);
+    const setMode = async (diceMode) => {
+      const before = await f.owner.client.readCharacters(f.campaign.id);
+      const settings = await f.owner.client.getSettings(f.campaign.id);
+      const changed = await f.owner.client.update(f.campaign.id, { diceMode }, settings);
+      assert.equal(changed.charactersRevision, before.revision);
+      assert.equal(changed.sceneRevision, before.sceneRevision);
+      const checkpoint = await f.member.client.readParticipantSnapshot(
+        f.campaign.id,
+        {
+          sessionId: f.live.sessionId,
+          observerTokenId: 'token-1',
+          mapId: 'map-main',
+          assetKey: null,
+        },
+        f.grant.access
+      );
+      assert.equal(checkpoint.state.campaign.diceMode, diceMode);
+    };
+    await setMode('on');
+    const physical = await roll(false, 'd6');
+    assert.equal(physical.result.presentation.roll.physical, true);
+    assert.ok(physical.result.presentation.roll.physics[0].frames.length > 20);
+    const saved = await f.owner.client.readCharacters(f.campaign.id);
+    const repeated = await f.member.client.commitWorldCommand(
+      f.campaign.id,
+      digital.request,
+      f.grant.access
+    );
+    assert.equal(repeated.outcome, 'duplicate');
+    assert.equal(repeated.presentation, null);
+    assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), saved);
+    await setMode('off');
+    f.store.worldDice.load = f.store.worldDice.loadPlayer = () => {
+      throw new Error('A forced digital roll must not load a die');
+    };
+    const forcedDigital = await roll(true, '2d20+3', viewer, viewerAccess);
+    assert.equal(forcedDigital.result.presentation.roll.physical, false);
+    assert.equal(forcedDigital.result.presentation.roll.dice3D, false);
+    const forged = structuredClone(forcedDigital.request);
+    forged.command.commandId = randomUUID();
+    forged.command.payload.values = [20, 20];
+    assert.equal((await publishPlayer(f, forged, viewer, viewerAccess)).status, 400);
+    await assert.rejects(f.member.client.getSettings(f.campaign.id), { status: 404 });
+    await setMode('choice');
+    assert.equal((await roll(false)).result.presentation.roll.physical, false);
+    const current = await f.owner.client.readCharacters(f.campaign.id);
+    const dmCommandId = randomUUID();
+    const dmDice = structuredClone(physical.result.presentation.roll);
+    dmDice.label = 'DM roll';
+    const published = await publishOwner(f, {
+      commandId: randomUUID(),
+      sessionId: f.live.sessionId,
+      presentations: [{ commandId: dmCommandId, tokenId: null, kind: 'dice', rolls: [dmDice] }],
+      change: {
+        ruleset: current.campaign.ruleset,
+        revision: current.sceneRevision,
+        charactersRevision: current.revision,
+        scene: current.scene,
+      },
+    });
+    assert.equal(published.status, 200);
+    assert.deepEqual((await diceEvent(viewerEvents, dmCommandId)).rolls, [dmDice]);
+    assert.deepEqual((await diceEvent(ownerEvents, dmCommandId)).rolls, [dmDice]);
+    assert.equal(
+      (await f.owner.client.readCharacters(f.campaign.id)).scene.includes('"physics"'),
+      false
+    );
+  }
+);
+
+test(
+  'digital action dice retain disadvantage, exact use and Undo costs and same-ID recovery',
+  { timeout: 60000 },
+  async (t) => {
+    const f = await fixture(t, { ruleset: '2024' });
+    await f.library.edit(f.hero, { conditions: ['prone'] });
+    const combat = structuredClone(f.scene);
+    const target = combat.creatures.find((actor) => actor.id === 'token-2');
+    target.gridX = 2;
+    target.pose.world.x = 2.5;
+    const native = gameplayRuntime(combat, f.library);
+    await native.combat.startTurn(native.actors.find((actor) => actor.id === 'token-1'));
+    combat.combat = native.combat.snapshot();
+    await f.owner.client.commitScene(f.campaign.id, {
+      ruleset: '2024',
+      revision: 1,
+      charactersRevision: f.library.revision,
+      scene: encodeScene(combat, f.validation),
+    });
+    f.store.worldDice = new PhysicalDice({
+      root: path.resolve(__dirname, '..', '..'),
+      random: () => 0.5,
+    });
+    f.store.worldDice.load = f.store.worldDice.loadPlayer = () => {
+      throw new Error('Digital action dice must not load a model');
+    };
+    const current = await f.member.client.readParticipantSnapshot(
+      f.campaign.id,
+      {
+        sessionId: f.live.sessionId,
+        observerTokenId: 'token-1',
+        mapId: 'map-main',
+        assetKey: null,
+      },
+      f.grant.access
+    );
+    const request = playerMove(f, current);
+    Object.assign(request.command, {
+      kind: 'action.use',
+      dice3D: false,
+      payload: {
+        actionId: 'attack:unarmed',
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    });
+    const result = await f.member.client.commitWorldCommand(f.campaign.id, request, f.grant.access);
+    assert.equal(result.presentation.roll.mode, 'disadvantage');
+    assert.equal(result.presentation.roll.physical, false);
+    assert.deepEqual(result.presentation.roll.values, [11, 11]);
+    assert.deepEqual(result.presentation.roll.physics, []);
+    const after = await f.owner.client.readCharacters(f.campaign.id);
+    const spent = playerGameplayState(JSON.parse(after.scene), f.library, [f.hero]).ownedTokens[0];
+    assert.equal(spent.economy.actions, 0);
+    assert.equal(spent.economy.attacksRemaining, 0);
+    assert.equal(
+      (await f.member.client.commitWorldCommand(f.campaign.id, request, f.grant.access)).outcome,
+      'duplicate'
+    );
+    assert.deepEqual(await f.owner.client.readCharacters(f.campaign.id), after);
+    await f.member.client.commitWorldCommand(
+      f.campaign.id,
+      {
+        sessionId: f.live.sessionId,
+        command: {
+          ...request.command,
+          commandId: randomUUID(),
+          sceneRevision: after.sceneRevision,
+          charactersRevision: after.revision,
+          kind: 'action.undo',
+          payload: {},
+        },
+      },
+      f.grant.access
+    );
+    const undone = await f.owner.client.readCharacters(f.campaign.id);
+    const restored = playerGameplayState(JSON.parse(undone.scene), f.library, [f.hero])
+      .ownedTokens[0];
+    assert.equal(restored.economy.actions, 1);
+    assert.equal(restored.economy.attacksRemaining, 0);
+  }
+);
+
+test(
   'native player dice are authoritative and transient, and same-ID recovery never returns or persists old physical frames',
   { timeout: 60000 },
   async (t) => {

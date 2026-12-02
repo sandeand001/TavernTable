@@ -7,116 +7,18 @@ import {
   ensureAuthoritativePlayerDiceBlueprint,
   clonePlayerDie,
 } from './PlayerDiceModelManager.js';
-import { FACE_INDEX_TO_NUMBER, resolveUpFacingFace, resolvePlayerDiceFace } from './DiceState.js';
-import { getPlayerDiceColor, getPlayerDiceDefinition } from '../../config/PlayerDiceCatalog.js';
+import { resolveUpFacingFace, resolvePlayerDiceFace } from './DiceState.js';
+import { getPlayerDiceDefinition } from '../../config/PlayerDiceCatalog.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-
-const object = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const point = (value, fields) =>
-  object(value) && fields.every((field) => Number.isFinite(value[field]));
-const invalid = () => {
-  throw new Error('The host supplied an invalid physical dice replay');
-};
-
-export function validateAuthoritativeRoll(roll) {
-  if (
-    !object(roll) ||
-    typeof roll.mapId !== 'string' ||
-    !roll.mapId ||
-    typeof roll.expression !== 'string' ||
-    typeof roll.label !== 'string' ||
-    typeof roll.text !== 'string' ||
-    !['normal', 'advantage', 'disadvantage'].includes(roll.mode)
-  )
-    invalid();
-  const expression = roll.expression.toLowerCase().replace(/\s+/g, '');
-  const physics = roll.physics || [];
-  const playerPhysical =
-    Array.isArray(physics) && physics.some((die) => die?.type === 'physical-die');
-  const physicalPattern = playerPhysical
-    ? /(?:^|[+-])(\d*)d(?:4|6|8|10|12|20)(?=[+-]|$)/g
-    : /(?:^|[+-])(\d*)d20(?=[+-]|$)/g;
-  let physicalCount = [...expression.matchAll(physicalPattern)].reduce(
-    (count, match) => count + Number(match[1] || 1),
-    0
-  );
-  if (roll.mode !== 'normal') physicalCount *= 2;
-  if (
-    !Array.isArray(physics) ||
-    physics.length > 100 ||
-    (physicalCount > 0 && (roll.physical !== true || !physics.length)) ||
-    (roll.rerollRequired ? physics.length > physicalCount : physics.length !== physicalCount)
-  )
-    invalid();
-  if (roll.rerollRequired) {
-    if (
-      roll.cancelled !== true ||
-      Object.hasOwn(roll, 'total') ||
-      Object.hasOwn(roll, 'summary') ||
-      !physics.at(-1)?.cocked
-    )
-      invalid();
-  } else if (!Number.isFinite(roll.total) || !Array.isArray(roll.values)) invalid();
-  for (const die of physics) {
-    const playerDie = die?.type === 'physical-die';
-    let definition = null;
-    if (playerDie) {
-      try {
-        definition = getPlayerDiceDefinition(die.sides);
-      } catch {
-        invalid();
-      }
-    }
-    if (
-      !object(die) ||
-      die.version !== 1 ||
-      (!playerDie && die.type !== 'physical-d20') ||
-      !/^[a-f0-9]{64}$/.test(die.geometryKey) ||
-      !(Number.isFinite(die.scale) && die.scale > 0) ||
-      typeof die.cocked !== 'boolean' ||
-      !Array.isArray(die.frames) ||
-      die.frames.length < 2 ||
-      die.frames.length > 15000 ||
-      (die.cocked
-        ? die.value !== null || die.faceIndex !== null
-        : playerDie
-          ? !Number.isInteger(die.value) ||
-            definition.faceValues[die.faceIndex] !== die.value ||
-            !getPlayerDiceColor(die.color)
-          : !Number.isInteger(die.value) || FACE_INDEX_TO_NUMBER[die.faceIndex] !== die.value)
-    )
-      invalid();
-    let previousTime = -1;
-    for (const frame of die.frames) {
-      if (
-        !object(frame) ||
-        !Number.isFinite(frame.timeSeconds) ||
-        frame.timeSeconds < 0 ||
-        frame.timeSeconds <= previousTime ||
-        !point(frame.position, ['x', 'y', 'z']) ||
-        !point(frame.quaternion, ['x', 'y', 'z', 'w']) ||
-        Math.abs(
-          Math.hypot(
-            frame.quaternion.x,
-            frame.quaternion.y,
-            frame.quaternion.z,
-            frame.quaternion.w
-          ) - 1
-        ) > 0.0001
-      )
-        invalid();
-      previousTime = frame.timeSeconds;
-    }
-    if (die.frames[0].timeSeconds !== 0) invalid();
-  }
-  return roll;
-}
+import { validateAuthoritativeRoll } from './AuthoritativeRollProtocol.js';
+export { validateAuthoritativeRoll } from './AuthoritativeRollProtocol.js';
 
 export default class AuthoritativeDiceReplay {
   constructor({ gameManager }) {
     this.gameManager = gameManager;
     this.generation = 0;
     this.seen = new Set();
+    this.queue = null;
   }
 
   preload(geometryKey, type = 'physical-d20') {
@@ -127,12 +29,32 @@ export default class AuthoritativeDiceReplay {
 
   async play(input, { commandId }) {
     validateAuthoritativeRoll(input);
+    const roll = JSON.parse(JSON.stringify(input));
+    const generation = this.generation;
+    const play = () =>
+      generation === this.generation
+        ? this._play(roll, { commandId })
+        : { completed: false, reason: 'presentation-replaced' };
+    const pending = this.queue ? this.queue.then(play, play) : Promise.resolve(play());
+    this.queue = pending;
+    void pending
+      .finally(() => {
+        if (this.queue === pending) this.queue = null;
+      })
+      .catch(() => {});
+    return pending;
+  }
+
+  async _play(roll, { commandId }) {
     if (this.seen.has(commandId)) return { completed: false, reason: 'duplicate' };
     if (this.destroyed) throw new Error('The physical dice presentation is closed');
-    this.cancel();
+    if (!roll.physics?.length) {
+      this.seen.add(commandId);
+      if (this.seen.size > 512) this.seen.delete(this.seen.values().next().value);
+      return { completed: true };
+    }
+    this._clearActive();
     const generation = this.generation;
-    const roll = JSON.parse(JSON.stringify(input));
-    if (!roll.physics?.length) return { completed: true };
     const gm = this.gameManager;
     const world = gm.campaignWorld;
     const sourceMap = world.getMap(roll.mapId);
@@ -167,6 +89,14 @@ export default class AuthoritativeDiceReplay {
       mesh.scale.setScalar(descriptor.scale * scale);
       group.add(mesh);
       dice.push({ mesh, descriptor, index: 0 });
+    }
+    if (this.destroyed || generation !== this.generation) {
+      group.traverse((node) => {
+        if (!node.isMesh) return;
+        for (const material of Array.isArray(node.material) ? node.material : [node.material])
+          material?.dispose();
+      });
+      return { completed: false, reason: 'presentation-replaced' };
     }
     this.group = group;
     gm.threeSceneManager.scene.add(group);
@@ -264,6 +194,10 @@ export default class AuthoritativeDiceReplay {
 
   cancel() {
     this.generation++;
+    this._clearActive();
+  }
+
+  _clearActive() {
     this._finish(null, 'presentation-replaced');
     if (!this.group) return;
     this.group.removeFromParent();

@@ -10,6 +10,7 @@ import {
   validatePlayerMotion,
   validateBudget,
   validatePlayerVisual,
+  validatePlayerDicePresentation,
 } from './PlayerPublicProtocol.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { sceneActorPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
@@ -218,7 +219,7 @@ function validatePresentations(previous, next, entries) {
   if (
     !Array.isArray(entries) ||
     entries.length > 256 ||
-    new Set(entries.map((entry) => entry?.commandId)).size !== entries.length
+    new Set(entries.map((entry) => `${entry?.kind}:${entry?.commandId}`)).size !== entries.length
   )
     invalid();
   const scene = next.state.scene === null ? null : parse(next.state.scene);
@@ -228,6 +229,17 @@ function validatePresentations(previous, next, entries) {
     )
   );
   for (const entry of entries) {
+    if (entry?.kind === 'dice') {
+      validatePlayerDicePresentation(entry, maps);
+      if (
+        (entry.tokenId !== null && !scene?.creatures.some((actor) => actor.id === entry.tokenId)) ||
+        entry.sceneRevision !== next.state.sceneRevision ||
+        entry.sceneRevision <= previous.state.sceneRevision ||
+        entry.charactersRevision !== next.state.revision
+      )
+        invalid();
+      continue;
+    }
     if (entry?.kind === 'emote') {
       validatePlayerVisual(entry, maps);
       const actor = scene?.creatures.find((actor) => actor.id === entry.tokenId);

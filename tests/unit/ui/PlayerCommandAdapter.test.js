@@ -73,6 +73,26 @@ function fixture() {
   return { adapter, sent, state, response };
 }
 
+test('a same-ID retry keeps the original participant dice preference after settings change', async () => {
+  const { adapter, response } = fixture();
+  let enabled = false;
+  adapter.getDice3D = () => enabled;
+  const sent = [];
+  adapter.connection.call = async (_operation, [, command]) => {
+    sent.push(JSON.parse(JSON.stringify(command)));
+    if (sent.length === 1) throw new TypeError('Lost acknowledgement');
+    return { ...response, outcome: 'duplicate' };
+  };
+  await expect(adapter.move('real-scout', { mapId: 'ground', gridX: 2, gridY: 3 })).rejects.toThrow(
+    'Lost acknowledgement'
+  );
+  enabled = true;
+  await adapter.retry();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).toEqual(sent[0]);
+  expect(sent[1].dice3D).toBe(false);
+});
+
 test('a move submits only the active owned token intent and acknowledged revisions, never a client pose or paid cost', async () => {
   const { adapter, sent, state, response } = fixture();
   await adapter.move('real-scout', { mapId: 'ground', gridX: 2, gridY: 3 });

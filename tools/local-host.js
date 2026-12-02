@@ -19,7 +19,7 @@ const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
 const { SceneryModels } = require('./scenery-models.js');
 const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
-const { receiptVisualPresentation } = require('../src/scene/token-adapter/SavedPlacements.js');
+const { receiptPresentations } = require('../src/scene/token-adapter/SavedPlacements.js');
 
 const operations = new Map([
   ['create', 1],
@@ -445,25 +445,11 @@ async function startLocalHost({
               afterCommit: async (committed) => {
                 if (committed.duplicate) return;
                 const receipt = committed.response.receipt;
-                const visual = receiptVisualPresentation(
+                const presentations = receiptPresentations(
                   committed.response.commandId,
                   receipt,
                   committed.snapshot
                 );
-                const presentations = receipt.motion
-                  ? [
-                      {
-                        commandId: committed.response.commandId,
-                        tokenId: receipt.tokenId,
-                        kind: receipt.kind,
-                        costFeet: receipt.costFeet,
-                        budget: receipt.budget,
-                        motion: receipt.motion,
-                      },
-                    ]
-                  : visual
-                    ? [visual]
-                    : [];
                 const shared = players.rememberPresentations(
                   identity.campaignId,
                   presentations,
@@ -486,12 +472,14 @@ async function startLocalHost({
                     {
                       version: 1,
                       sequence: committed.response.applied.sceneRevision,
-                      presentations: presentations.map(({ commandId, tokenId, kind, motion }) => ({
-                        commandId,
-                        tokenId,
-                        kind,
-                        motion,
-                      })),
+                      presentations: presentations
+                        .filter((entry) => entry.motion)
+                        .map(({ commandId, tokenId, kind, motion }) => ({
+                          commandId,
+                          tokenId,
+                          kind,
+                          motion,
+                        })),
                     },
                     { includeDM: false }
                   );
