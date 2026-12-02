@@ -424,6 +424,9 @@ Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
 Trusted unit, integration, cloud and browser CI jobs provision the same private
 artwork key file, so licensed real-model checks run rather than silently skipping.
+The profile requires both encrypted Actions secrets, `TAVERNTABLE_HEARTHFOLD_KEY`
+and `TAVERNTABLE_QUATERNIUS_CHARACTER_KEY`; a partial profile fails during setup
+rather than enabling character tests without their decryption key.
 Local runs without licensed artwork access still report those checks as skipped.
 Browser CI distributes the official Playwright catalog round-robin with
 `npm run test:browser:shard -- --shard=1/8`. Every selected case is verified

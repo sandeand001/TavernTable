@@ -73,6 +73,7 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+          QUATERNIUS_CHARACTER_KEY: ${{ secrets.TAVERNTABLE_QUATERNIUS_CHARACTER_KEY }}
         run: node tools/ci-protected-assets.js prepare
       - run: mkdir -p test-results
       - run: ${{ matrix.command }}
@@ -106,6 +107,7 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         env:
           HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+          QUATERNIUS_CHARACTER_KEY: ${{ secrets.TAVERNTABLE_QUATERNIUS_CHARACTER_KEY }}
         run: node tools/ci-protected-assets.js prepare
       - run: npm run test:cloud
       - name: Remove private artwork keyring
@@ -132,6 +134,7 @@ jobs:
       - name: Prepare private artwork access
         env:
           HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+          QUATERNIUS_CHARACTER_KEY: ${{ secrets.TAVERNTABLE_QUATERNIUS_CHARACTER_KEY }}
         run: node tools/ci-protected-assets.js prepare
       - run: npm run test:browser:shard -- --shard=${{ matrix.shard }}/8
       - name: Remove private artwork keyring

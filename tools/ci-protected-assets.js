@@ -13,6 +13,8 @@ async function configureProtectedTestAssets(command, environment = process.env) 
   }
   if (!environment.HEARTHFOLD_KEY)
     throw new Error('Configure the private TAVERNTABLE_HEARTHFOLD_KEY Actions secret');
+  if (!environment.QUATERNIUS_CHARACTER_KEY)
+    throw new Error('Configure the private TAVERNTABLE_QUATERNIUS_CHARACTER_KEY Actions secret');
   if (typeof environment.GITHUB_ENV !== 'string' || !path.isAbsolute(environment.GITHUB_ENV))
     throw new Error('Protected test assets require the explicit Actions environment file');
   const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
@@ -24,7 +26,10 @@ async function configureProtectedTestAssets(command, environment = process.env) 
       filename,
       JSON.stringify({
         version: 1,
-        keys: { [HEARTHFOLD_KEY_ID]: environment.HEARTHFOLD_KEY },
+        keys: {
+          [HEARTHFOLD_KEY_ID]: environment.HEARTHFOLD_KEY,
+          'quaternius-character-v1': environment.QUATERNIUS_CHARACTER_KEY,
+        },
       }),
       { mode: 0o600, flag: 'wx' }
     );

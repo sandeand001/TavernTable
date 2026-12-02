@@ -13282,13 +13282,16 @@ test('planned Hearthfold Dungeon rooms render, preserve shafts and reopen', asyn
     expect(floorInteraction.ringY).toBeGreaterThan(floorInteraction.floorTop);
     expect(floorInteraction.grid).toEqual({ gx: 3, gy: 3 });
     await player.screenshot({ path: testInfo.outputPath('planned-dungeon-player.png') });
+    await playerContext.close();
+    playerContext = null;
     await page.bringToFront();
     await page.reload();
+    // The scene-ready wait below owns model loading, not the click's navigation barrier.
     await page
       .getByRole('dialog', { name: 'Choose your campaign' })
       .locator('article', { hasText: 'Hearthfold planned Dungeon' })
       .getByRole('button', { name: 'Open', exact: true })
-      .click();
+      .click({ noWaitAfter: true });
     await page.waitForFunction(
       () =>
         window.gameManager?.sceneAutosave?.ready &&

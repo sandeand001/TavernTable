@@ -15,6 +15,7 @@ beforeEach(async () => {
     RUNNER_TEMP: directory,
     GITHUB_ENV: path.join(directory, 'github.env'),
     HEARTHFOLD_KEY: randomBytes(32).toString('base64'),
+    QUATERNIUS_CHARACTER_KEY: randomBytes(32).toString('base64'),
   };
 });
 
@@ -26,9 +27,11 @@ test('trusted CI exposes only a validated private key-file path and cleans up th
   const filename = await configureProtectedTestAssets('prepare', environment);
   const document = JSON.parse(await fs.readFile(filename, 'utf8'));
   expect(document.keys[HEARTHFOLD_KEY_ID]).toBe(environment.HEARTHFOLD_KEY);
+  expect(document.keys['quaternius-character-v1']).toBe(environment.QUATERNIUS_CHARACTER_KEY);
   const exported = await fs.readFile(environment.GITHUB_ENV, 'utf8');
   expect(exported).toBe(`TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE=${filename}\n`);
   expect(exported).not.toContain(environment.HEARTHFOLD_KEY);
+  expect(exported).not.toContain(environment.QUATERNIUS_CHARACTER_KEY);
   await configureProtectedTestAssets('cleanup', environment);
   await expect(fs.access(filename)).rejects.toMatchObject({ code: 'ENOENT' });
 });
@@ -41,6 +44,14 @@ test.each(['', 'invalid-key'])(
     expect(await fs.readdir(directory)).toEqual([]);
   }
 );
+
+test('a Hearthfold-only CI keyring fails before protected character tests are enabled', async () => {
+  delete environment.QUATERNIUS_CHARACTER_KEY;
+  await expect(configureProtectedTestAssets('prepare', environment)).rejects.toThrow(
+    'TAVERNTABLE_QUATERNIUS_CHARACTER_KEY'
+  );
+  expect(await fs.readdir(directory)).toEqual([]);
+});
 
 test('a pre-existing runner key file is neither overwritten nor removed after preparation fails', async () => {
   const filename = path.join(directory, 'taverntable-asset-keyring.json');
