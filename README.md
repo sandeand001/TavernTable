@@ -422,6 +422,15 @@ Ordinary Jest tests do not need emulators; `tests/cloud` runs separately with
 Node's native test runner so native SDK upload/stream behavior is preserved.
 Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
+Trusted cloud and browser CI jobs provision the same private artwork key file,
+so the thirteen real-model geometry checks run rather than silently skipping.
+Local runs without licensed artwork access still report those checks as skipped.
+Browser CI distributes the official Playwright catalog round-robin with
+`npm run test:browser:shard -- --shard=1/8`. Every selected case is verified
+against Playwright's supported test-list filter before execution; all eight
+partitions cover the complete catalog exactly once. This spreads adjacent
+artwork-heavy cases without increasing the existing test/job time limits.
+Append `--list` to inspect a partition without starting its fixtures.
 See the [archived setup and compatibility evidence](./.attic/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
 
 The source-patched Storage emulator enforces GCS upload `ifGenerationMatch`,

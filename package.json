@@ -41,6 +41,7 @@
     "tooling:rebuild-firebase-tools": "node tools/vendor-package.js firebase-tools",
     "test:cloud": "node tools/cloud/run-emulator-tests.js",
     "test:browser": "playwright test",
+    "test:browser:shard": "node tools/run-browser-shard.js",
     "dev:cloud": "node tools/cloud/run-emulator-tests.js --serve",
     "build:cloud:frontend": "node tools/cloud/build-frontend.js"
   },

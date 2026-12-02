@@ -94,7 +94,15 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: npm ci
+      - name: Prepare private artwork access
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+        run: node tools/ci-protected-assets.js prepare
       - run: npm run test:cloud
+      - name: Remove private artwork keyring
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: node tools/ci-protected-assets.js cleanup
 
   browser-smoke:
     name: Browser smoke (${{ matrix.shard }}/8)
@@ -116,33 +124,11 @@ jobs:
       - name: Prepare private artwork access
         env:
           HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
-        run: |
-          node <<'NODE'
-          const fs = require('node:fs/promises');
-          const path = require('node:path');
-          const { loadProtectedAssetKeys } = require('./tools/cloud/protected-assets.js');
-          const { HEARTHFOLD_KEY_ID } = require('./src/config/assets/HearthfoldAssets.js');
-          (async () => {
-            if (!process.env.HEARTHFOLD_KEY)
-              throw new Error('Configure the private TAVERNTABLE_HEARTHFOLD_KEY Actions secret before running artwork-backed browser tests.');
-            const filename = path.join(process.env.RUNNER_TEMP, 'taverntable-asset-keyring.json');
-            await fs.writeFile(
-              filename,
-              JSON.stringify({ version: 1, keys: { [HEARTHFOLD_KEY_ID]: process.env.HEARTHFOLD_KEY } }),
-              { mode: 0o600, flag: 'wx' }
-            );
-            await loadProtectedAssetKeys(process.cwd(), filename);
-            await fs.appendFile(process.env.GITHUB_ENV, `TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE=${filename}\n`);
-          })().catch(error => {
-            console.error(error.message);
-            process.exitCode = 1;
-          });
-          NODE
-      - run: npm run test:browser -- --fully-parallel --workers=1 --shard=${{ matrix.shard }}/8 --trace=off
+        run: node tools/ci-protected-assets.js prepare
+      - run: npm run test:browser:shard -- --shard=${{ matrix.shard }}/8
       - name: Remove private artwork keyring
         if: ${{ always() }}
-        run: |
-          node -e "require('node:fs').rmSync(require('node:path').join(process.env.RUNNER_TEMP, 'taverntable-asset-keyring.json'), { force: true })"
+        run: node tools/ci-protected-assets.js cleanup
       - if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@v6
         with:

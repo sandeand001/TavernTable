@@ -9445,51 +9445,62 @@ test('source-backed village architecture preserves the approved forms and real n
         ],
       },
     ];
+    const invitation = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      return gm.characterServices.library.store.sessionCall('createInvite', [
+        gm.campaign.id,
+        { name: 'Source architecture navigation player' },
+      ]);
+    });
+    const visitors = [];
     for (const visit of visits) {
-      const visitor = await page.evaluate(async (audit) => {
-        const gm = window.gameManager;
-        const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
-        await changeCampaignView(gm, { mapId: audit.mapId });
-        const start =
-          audit.route?.[0] ??
-          audit.reachable.find((first) =>
-            audit.reachable.some((next) => next.x === first.x + 1 && next.z === first.z)
-          );
-        if (!start) throw new Error(`Missing actual player route: ${audit.name}`);
-        const destination = audit.route?.at(-1) ?? { x: start.x + 1, z: start.z };
-        const library = gm.characterServices.library;
-        const characterId = await library.create(`${audit.name} navigation visitor`);
-        await library.flush();
-        const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
-        const { token } = await placeSavedCharacter(gm, characterId, start.x, start.z, {
-          appearance: 'mannequin',
-        });
-        await token.__threeMeshPromise;
-        await gm.sceneAutosave.flush();
-        const invitation = await library.store.sessionCall('createInvite', [
-          gm.campaign.id,
-          { name: `${audit.name} navigation player` },
-        ]);
-        await library.store.sessionCall('assignCharacter', [
-          gm.campaign.id,
-          invitation.id,
-          characterId,
-          true,
-        ]);
-        return {
-          tokenId: token.id,
-          invite: invitation.invite,
-          mapId: audit.mapId,
-          gridX: destination.x,
-          gridY: destination.z,
-        };
-      }, visit);
-      playerContext = await createBrowserContext(browser);
-      const player = await playerContext.newPage();
-      await openPlayerPage(
-        player,
-        `${url}/player.html#invite=${encodeURIComponent(visitor.invite)}`
+      const visitor = await page.evaluate(
+        async ({ audit, invitationId }) => {
+          const gm = window.gameManager;
+          const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+          await changeCampaignView(gm, { mapId: audit.mapId });
+          const start =
+            audit.route?.[0] ??
+            audit.reachable.find((first) =>
+              audit.reachable.some((next) => next.x === first.x + 1 && next.z === first.z)
+            );
+          if (!start) throw new Error(`Missing actual player route: ${audit.name}`);
+          const destination = audit.route?.at(-1) ?? { x: start.x + 1, z: start.z };
+          const library = gm.characterServices.library;
+          const characterId = await library.create(`${audit.name} navigation visitor`);
+          await library.flush();
+          const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+          const { token } = await placeSavedCharacter(gm, characterId, start.x, start.z, {
+            appearance: 'mannequin',
+          });
+          await token.__threeMeshPromise;
+          await gm.sceneAutosave.flush();
+          await library.store.sessionCall('assignCharacter', [
+            gm.campaign.id,
+            invitationId,
+            characterId,
+            true,
+          ]);
+          return {
+            tokenId: token.id,
+            mapId: audit.mapId,
+            gridX: destination.x,
+            gridY: destination.z,
+          };
+        },
+        { audit: visit, invitationId: invitation.id }
       );
+      visitors.push({ ...visitor, name: visit.name });
+    }
+    playerContext = await createBrowserContext(browser);
+    const player = await playerContext.newPage();
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(invitation.invite)}`
+    );
+    await player.getByRole('tab', { name: /Settings/ }).click();
+    for (const visitor of visitors) {
+      await player.getByLabel('Active character', { exact: true }).selectOption(visitor.tokenId);
       await player.waitForFunction(
         ({ tokenId, mapId }) => {
           const gm = window.gameManager;
@@ -9502,7 +9513,7 @@ test('source-backed village architecture preserves the approved forms and real n
         visitor,
         { timeout: 60000 }
       );
-      if (visit.name === 'Rotunda steps') {
+      if (visitor.name === 'Rotunda steps') {
         const presentation = await player.evaluate(async () => {
           const gm = window.gameManager;
           await gm.placeableMeshPool.whenSettled();
@@ -9543,8 +9554,6 @@ test('source-backed village architecture preserves the approved forms and real n
         { timeout: 60000 }
       );
       await expectNoSceneErrors(player);
-      await playerContext.close();
-      playerContext = null;
     }
   } finally {
     await playerContext?.close();
