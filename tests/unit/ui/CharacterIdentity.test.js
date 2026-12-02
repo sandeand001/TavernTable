@@ -73,12 +73,10 @@ test.each(['core', 'combat', 'noncombat', 'equipment', 'spells', 'notes'])(
     expect(control('Roll Initiative').dataset.rollKind).toBe('initiative');
     const classSection = control('Character class').closest('.sheet-section');
     expect(classSection.hidden).toBe(section !== 'core');
-    expect(classSection.textContent).toMatch(/temporary/i);
-    expect(classSection.textContent).toMatch(/character builder/i);
   }
 );
 
-test('the temporary Core selector updates the display and existing class calculations', () => {
+test('the Core class selector updates the display and existing class calculations', () => {
   change('Character class', 'wizard');
   expect(control('Character information').querySelector('[aria-label="Class"]').textContent).toBe(
     'Wizard'
