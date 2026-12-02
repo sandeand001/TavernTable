@@ -1581,8 +1581,8 @@ Character sheets share one non-modal window:
   Selecting creatures does not reopen a closed window; use Character Sheet again.
 - The `x` on a tab closes just that sheet. Deleting a creature also removes its tab.
 - Each tab includes the selected campaign's character sheet and a health bar. **Core** holds
-  editable speed and concise labelled controls without inline help; **Combat**
-  shows remaining movement with a progress bar.
+  editable speed and concise labelled controls without inline help, with stacked
+  fall-protection checkboxes; **Combat** shows remaining movement with a progress bar.
   Pace/style controls stay available across sections. The **Compendium** has its own sidebar tab.
   Character records persist locally; the board, token links and window layout
   do not yet persist across page reloads.
