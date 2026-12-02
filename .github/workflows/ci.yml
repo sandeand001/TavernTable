@@ -69,8 +69,16 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci
+      - name: Prepare private artwork access
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          HEARTHFOLD_KEY: ${{ secrets.TAVERNTABLE_HEARTHFOLD_KEY }}
+        run: node tools/ci-protected-assets.js prepare
       - run: mkdir -p test-results
       - run: ${{ matrix.command }}
+      - name: Remove private artwork keyring
+        if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        run: node tools/ci-protected-assets.js cleanup
       - if: ${{ always() }}
         uses: actions/upload-artifact@v6
         with:
