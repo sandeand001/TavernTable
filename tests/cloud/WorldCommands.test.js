@@ -15,6 +15,7 @@ const { ImmutableCloudObjects } = require('../../tools/cloud/immutable-objects.j
 const { PrivateCampaignAssets } = require('../../tools/cloud/campaign-assets.js');
 const { HostResources } = require('../../tools/host-resources.js');
 const { PhysicalDice } = require('../../tools/physical-dice.js');
+const { validatePlayerDicePresentation } = require('../../src/campaigns/PlayerPublicProtocol.js');
 const { default: CloudAccount } = require('../../src/campaigns/CloudAccount.js');
 const {
   default: CloudAccountConnection,
@@ -873,7 +874,28 @@ test(
       for (const member of members) {
         for (const event of member.network.events) {
           assertPublic(member, event.payload);
-          assert.equal(JSON.stringify(event.payload).includes('"physics"'), false);
+          let canonical = event.payload;
+          if (event.payload.kind === 'delta' && event.payload.delta.presentations) {
+            const presentations = event.payload.delta.presentations.map((entry) => {
+              if (entry.kind !== 'dice') return entry;
+              validatePlayerDicePresentation(entry);
+              const rolls = entry.rolls.map((roll) => {
+                const summary = { ...roll };
+                delete summary.physics;
+                return summary;
+              });
+              return { ...entry, rolls };
+            });
+            canonical = {
+              ...event.payload,
+              delta: { ...event.payload.delta, presentations },
+            };
+          }
+          assert.equal(
+            JSON.stringify(canonical).includes('"physics"'),
+            false,
+            'Physics frames belong only to validated transient roll presentations'
+          );
         }
         for (const response of member.network.responses) assertPublic(member, response.payload);
       }
