@@ -11,15 +11,18 @@ Open this project directory in VS Code: the directory containing this file and
 
 Requirements:
 
-- Node.js 24.4 with npm 11.4.2 (the local host uses built-in SQLite).
+- Node.js 24.15 or newer in the Node 24 line, with npm 11.4.2 or newer in the
+  npm 11 line (the local host uses built-in SQLite).
 - A modern browser with WebGL 2.
 - Internet access for the pinned Three.js modules and the large d20's cannon-es
   physics module loaded from jsDelivr.
 
-Verified development environment: Windows, Node.js 24.4.1 and npm 11.4.2.
+Verified development environment: Windows, Node.js 24.15.0 and npm 11.4.2.
 The project-local `.nvmrc`, `packageManager`, and `engines` fields define those
 runtime expectations.
-Node 24.4 currently prints an experimental-feature notice for its SQLite module.
+Node 24 may print an experimental-feature notice for its SQLite module.
+The [native archive toolchain](./tools/vendor/README.md) uses the patched tar
+implementation and a source-migrated build tool; security audits remain enforced.
 
 Run these commands from the project directory:
 
@@ -2512,7 +2515,11 @@ version alone does not update those actions.
 Its **CI result** job fails if any required quality, installation, test, emulator
 or browser job fails, is cancelled or is skipped. Read that revision's result
 before merging; a green run on an older commit does not validate later work.
-Repository branch rules separately determine whether GitHub enforces that check.
+Main branch protection requires a pull request, an up-to-date branch and the
+**CI result** check from GitHub Actions before merging, including for
+administrators. No reviewer approval is required. Force pushes and deletion of
+main are blocked. These repository-wide safeguards apply to every session;
+individual sessions do not need to enable CI.
 Real-asset integration files run across two isolated hosted shards, serially
 within each shard. Their combined selection covers the complete integration
 suite, and both are required by the aggregate result.

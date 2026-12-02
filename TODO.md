@@ -3056,11 +3056,11 @@ tracked below; this is not a claim of production readiness.
       application failure. Only that exact severity/category/context/message is
       allowed; every unexpected warning and error remains a failure. The cottage
       uses the same diagnostic helper rather than a separate raw warning check.
-- [ ] **Enforce the CI result through repository branch rules (owner policy approval)** -
-      Main currently has no required-check rule. The integration publisher waits
-      for full CI manually; adding a permanent administrator-inclusive required
-      check is a separate repository-settings decision, not implied by the
-      workflow job alone.
+- [x] **Enforce the CI result through repository branch rules (owner policy approved)** -
+      Main requires pull requests, an up-to-date branch and the **CI result**
+      check from the GitHub Actions app, including for administrators. No reviewer
+      approval is required. Force pushes and deletion are blocked. This applies
+      repository-wide without per-session setup.
 - [x] **Incremental type safety for shared contracts** - Started with `checkJs`
       and JSDoc or targeted TypeScript modules at persistence, protocol and
       command seams. Type scene, command, receipt and snapshot contracts first;

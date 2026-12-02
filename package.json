@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "packageManager": "npm@11.4.2",
   "engines": {
-    "node": ">=24.4 <25",
+    "node": ">=24.15 <25",
     "npm": ">=11.4 <12"
   },
   "description": "An isometric grid-based tabletop game interface",
@@ -37,6 +37,7 @@
     "start": "npm run serve",
     "serve:open": "start \"\" http://localhost:3000 && npm run serve",
     "prepare": "node tools/install-git-hooks.js",
+    "tooling:rebuild-node-gyp": "node tools/vendor-node-gyp.js",
     "test:cloud": "node tools/cloud/run-emulator-tests.js",
     "test:browser": "playwright test",
     "dev:cloud": "node tools/cloud/run-emulator-tests.js --serve",
@@ -60,9 +61,11 @@
     "jest-environment-jsdom": "^30.0.5",
     "jsdom": "^26.1.0",
     "lint-staged": "^15.5.2",
+    "node-gyp": "file:tools/vendor/node-gyp-13.1.0-taverntable.1.tgz",
     "prettier": "^3.6.2",
     "stylelint": "^16.2.1",
     "stylelint-config-standard": "^36.0.0",
+    "tar": "8.0.2",
     "typescript": "7.0.2"
   },
   "lint-staged": {
@@ -103,6 +106,8 @@
   "overrides": {
     "@firebase/app": "0.16.2",
     "@firebase/app-compat": "0.5.18",
-    "@grpc/grpc-js": "1.14.7"
+    "@grpc/grpc-js": "1.14.7",
+    "node-gyp": "$node-gyp",
+    "tar": "$tar"
   }
 }
