@@ -12406,6 +12406,19 @@ test('the native merchant, barn and chapel are playable for host and player', as
       manager.renderer.render(manager.scene, manager.camera);
     });
     await page.screenshot({ path: testInfo.outputPath('landmarks-overview.png') });
+    const invitation = await page.evaluate(async (cases) => {
+      const gm = window.gameManager;
+      const store = gm.characterServices.library.store;
+      const invite = await store.sessionCall('createInvite', [
+        gm.campaign.id,
+        { name: 'Landmark player' },
+      ]);
+      for (const { characterId } of cases)
+        await store.sessionCall('assignCharacter', [gm.campaign.id, invite.id, characterId, true]);
+      return invite;
+    }, showcase.cases);
+    playerContext = await createBrowserContext(browser);
+    const player = await playerContext.newPage();
     const expected = [
       {
         name: 'merchant',
@@ -12508,28 +12521,15 @@ test('the native merchant, barn and chapel are playable for host and player', as
             ],
           ])
         ).toEqual([true]);
-      const invitation = await page.evaluate(
-        async ({ characterId, index }) => {
-          const gm = window.gameManager,
-            store = gm.characterServices.library.store;
-          await gm.sceneAutosave.flush();
-          const invite = await store.sessionCall('createInvite', [
-            gm.campaign.id,
-            { name: `Landmark player ${index + 1}` },
-          ]);
-          await store.sessionCall('assignCharacter', [
-            gm.campaign.id,
-            invite.id,
-            characterId,
-            true,
-          ]);
-          return invite.invite;
-        },
-        { characterId: current.characterId, index }
-      );
-      playerContext = await createBrowserContext(browser);
-      const player = await playerContext.newPage();
-      await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+      await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+      if (index === 0) {
+        await openPlayerPage(
+          player,
+          `${url}/player.html#invite=${encodeURIComponent(invitation.invite)}`
+        );
+        await player.getByRole('tab', { name: /Settings/ }).click();
+      }
+      await player.getByLabel('Active character', { exact: true }).selectOption(current.tokenId);
       await player.waitForFunction(
         ({ floorId, wall, furniture }) => {
           const gm = window.gameManager;
@@ -12568,12 +12568,10 @@ test('the native merchant, barn and chapel are playable for host and player', as
         await viewBuildingInteriorFromAbove(player);
         await player.screenshot({ path: testInfo.outputPath('chapel-player.png') });
       }
-      await playerContext.close();
-      playerContext = null;
     }
 
     const visitor = await page.evaluate(
-      async ({ floorId, stairsId }) => {
+      async ({ floorId, stairsId, invitationId }) => {
         const gm = window.gameManager;
         const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
         await changeCampaignView(gm, { mapId: floorId });
@@ -12593,26 +12591,21 @@ test('the native merchant, barn and chapel are playable for host and player', as
         await token.__threeMeshPromise;
         await gm.token3DAdapter.setSelectedToken(token);
         await gm.sceneAutosave.flush();
-        const invite = await library.store.sessionCall('createInvite', [
-          gm.campaign.id,
-          { name: 'Merchant stair player' },
-        ]);
         await library.store.sessionCall('assignCharacter', [
           gm.campaign.id,
-          invite.id,
+          invitationId,
           characterId,
           true,
         ]);
-        return { tokenId: token.id, invitation: invite.invite };
+        return { tokenId: token.id };
       },
-      { floorId: showcase.cases[0].floorId, stairsId: showcase.stairsId }
+      {
+        floorId: showcase.cases[0].floorId,
+        stairsId: showcase.stairsId,
+        invitationId: invitation.id,
+      }
     );
-    playerContext = await createBrowserContext(browser);
-    const player = await playerContext.newPage();
-    await openPlayerPage(
-      player,
-      `${url}/player.html#invite=${encodeURIComponent(visitor.invitation)}`
-    );
+    await player.getByLabel('Active character', { exact: true }).selectOption(visitor.tokenId);
     await player.waitForFunction(
       (floorId) => window.gameManager?.campaignMapId === floorId,
       showcase.cases[0].floorId,
