@@ -709,6 +709,29 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-camps-siege-travel',
+    group: 'biome-structures',
+    name: 'Hearthfold Camps, Siege and Travel',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-camps-siege-travel-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 241,
+    distinctAssets: 80,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-camps-siege-travel'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town'],
+        role: 'private-pilot-native-defences',
+        consumer: 'src/terrain/generation/HearthfoldVillageSupport.js',
+        detail: 'Authored palisade lookout, gate, walls, campaign furniture and road equipment',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-market',
     group: 'biome-structures',
     name: 'Hearthfold Market',

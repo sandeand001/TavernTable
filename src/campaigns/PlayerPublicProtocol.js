@@ -155,6 +155,7 @@ export function validatePlayerAssets(assets) {
         'renderStyle',
         'exteriorCavern',
         'exteriorWallModelKey',
+        'nativeBuildingVolumeIds',
       ])
     )
       invalid();
@@ -234,6 +235,20 @@ export function validatePlayerAssets(assets) {
     )
       invalid('The public exterior wall presentation is invalid');
     validateMapBoard(map.grid, map.terrain, geometry ? 2 : 1, map.base);
+    if (map.terrain.nativeBuildingVolumeIds !== undefined) {
+      const ids = map.terrain.nativeBuildingVolumeIds;
+      if (
+        !Array.isArray(ids) ||
+        ids.length > 2000 ||
+        new Set(ids).size !== ids.length ||
+        ids.some(
+          (value) =>
+            !id(value) ||
+            !geometry?.volumes.some((volume) => volume.id === value && volume.operation === 'add')
+        )
+      )
+        invalid('The native building presentation does not match its physical volumes');
+    }
     if (
       map.grid.exteriorWalls === true &&
       (map.quarterTurns !== 0 || !PLANNED_INTERIOR_BIOMES.includes(map.terrain.biome))

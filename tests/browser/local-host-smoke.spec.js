@@ -9027,6 +9027,532 @@ test('expanded compact interiors support real-model traversal and player movemen
   }
 });
 
+test('source-backed village architecture preserves the approved forms and real navigation', async ({
+  page,
+  browser,
+}, testInfo) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  setBrowserTestTimeout(360000);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-source-architecture-'));
+  let protectedHost;
+  let playerContext;
+  try {
+    const host = launchHearthfoldHost(directory);
+    protectedHost = host.childProcess;
+    const url = await host.ready;
+    await page.goto(url);
+    const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
+    await login
+      .getByLabel('Host access key')
+      .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
+    await login.getByRole('button', { name: 'Sign in as host' }).click();
+    const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
+    const campaignName = 'Hearthfold Source Architecture Navigation Review';
+    await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
+    await picker.getByLabel('Campaign ruleset').selectOption('2014');
+    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    const fixture = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      const { generateHearthfoldVillageSupportReview } =
+        await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await generateHearthfoldVillageSupportReview(gm);
+      await gm.placeableMeshPool.whenSettled();
+      await gm.token3DAdapter.syncMapProjections();
+      const saved = gm.campaignWorld.save();
+      const owner = saved.maps.find(({ id }) => id === gm.campaignMapId);
+      return {
+        ownerId: owner.id,
+        buildings: owner.terrain.geometry.structures.map(({ id, name }) => ({ id, name })),
+        rooms: saved.interiorLayouts.map(({ areas }) => areas[0]),
+        decks: saved.maps.filter((map) => map.building).map(({ id, name }) => ({ id, name })),
+        maps: saved.maps.length,
+        windows: saved.logicalPassages.filter(({ version }) => version === 6).length,
+      };
+    });
+    expect(fixture.buildings).toHaveLength(7);
+    expect(fixture.maps).toBe(6);
+    expect(fixture.windows).toBe(7);
+    await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
+    await page.screenshot({ path: testInfo.outputPath('source-architecture-overview.png') });
+    const renderAudit = [];
+    for (const building of fixture.buildings) {
+      const render = await page.evaluate(async ({ id }) => {
+        const gm = window.gameManager;
+        const manager = gm.threeSceneManager;
+        manager.scene.updateMatrixWorld(true);
+        const box = new manager.three.Box3();
+        manager.scene.traverse((node) => {
+          if (node.name.startsWith(`ConstructionAsset:${id}:`)) box.expandByObject(node, true);
+        });
+        if (box.isEmpty()) throw new Error(`Missing native source geometry: ${id}`);
+        const size = box.getSize(new manager.three.Vector3());
+        const target = box.getCenter(new manager.three.Vector3());
+        const span = Math.max(size.x, size.y, size.z) * 1.6;
+        const distance = span / (2 * Math.tan((manager.camera.fov * Math.PI) / 360));
+        manager.camera.position
+          .copy(target)
+          .add(new manager.three.Vector3(1.2, 0.9, 1.5).normalize().multiplyScalar(distance));
+        manager.camera.lookAt(target);
+        manager.camera.zoom = 1;
+        manager.camera.updateProjectionMatrix();
+        manager.camera.updateMatrixWorld(true);
+        manager.renderer.render(manager.scene, manager.camera);
+        const ray = new manager.three.Raycaster(
+          new manager.three.Vector3(target.x, box.max.y + 2, target.z),
+          new manager.three.Vector3(0, -1, 0)
+        );
+        const hits = [];
+        manager.scene.traverse((node) => {
+          if (!node.isMesh || !node.visible) return;
+          for (let parent = node.parent; parent; parent = parent.parent)
+            if (!parent.visible) return;
+          manager.three.Mesh.prototype.raycast.call(node, ray, hits);
+        });
+        const wallJoins = [];
+        if (id === 'hearthfold-source-shrine') {
+          const { buildingLocalToFeet } = await import('/src/terrain/BuildingModel.js');
+          const { getHearthfoldVillageSupport } =
+            await import('/src/config/assets/HearthfoldVillageAssets.js');
+          const map = gm.campaignWorld.getMap(gm.campaignMapId);
+          const spec = map.terrain.geometry.structures.find((entry) => entry.id === id);
+          const profile = getHearthfoldVillageSupport(spec);
+          const point = (x, y, z) => {
+            const position = buildingLocalToFeet(spec, {
+              x: ((x - profile.origin.x) * 10) / 3,
+              y: ((y - profile.floorMetres) * 10) / 3,
+              z: ((z - profile.origin.z) * 10) / 3,
+            });
+            return new manager.three.Vector3(position.x, position.y, position.z).multiplyScalar(
+              map.grid.tileWorldSize / 5
+            );
+          };
+          const walls = [];
+          manager.scene.traverse((node) => {
+            if (node.isMesh && node.name.startsWith(`ConstructionAsset:${id}:`)) walls.push(node);
+          });
+          const joinPoints = [
+            { y: 5.5, z: -3.5 },
+            { y: 5.5, z: 3.5 },
+            { y: 7.5, z: -2 },
+            { y: 7.5, z: 2 },
+            { y: 9, z: -0.8 },
+            { y: 9, z: 0.8 },
+            { y: 10, z: 0 },
+          ];
+          for (const sign of [-1, 1])
+            for (const y of [0.8, 1.6, 2.6, 4, 4.5])
+              for (const z of [2.95, 3.02, 3.08, 3.15, 3.35]) joinPoints.push({ y, z: sign * z });
+          for (const { y, z } of joinPoints) {
+            const start = point(8, y, z);
+            const end = point(1.4, y, z);
+            const joinRay = new manager.three.Raycaster(
+              start,
+              end.clone().sub(start).normalize(),
+              0,
+              start.distanceTo(end)
+            );
+            const intersections = [];
+            for (const wall of walls)
+              manager.three.Mesh.prototype.raycast.call(wall, joinRay, intersections);
+            wallJoins.push({ z, y, covered: intersections.length > 0 });
+          }
+        }
+        return {
+          id,
+          wallJoins,
+          hits: hits
+            .sort((a, b) => a.distance - b.distance)
+            .slice(0, 12)
+            .map((hit) => ({
+              name: hit.object.name,
+              parent: hit.object.parent?.name,
+              grandparent: hit.object.parent?.parent?.name,
+              y: hit.point.y,
+            })),
+          replacements:
+            gm.terrainRebuilder._constructionAssetRequest?.assets?.userData.replacements,
+        };
+      }, building);
+      renderAudit.push(render);
+      if (['hearthfold-source-watch', 'hearthfold-source-lookout'].includes(building.id))
+        expect(render.hits[0].name).toContain(`ConstructionAsset:${building.id}:`);
+      if (building.id === 'hearthfold-source-shrine')
+        expect(render.wallJoins.filter(({ covered }) => !covered)).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath(`${building.id}-exterior.png`) });
+    }
+    await fs.writeFile(
+      testInfo.outputPath('source-render-audit.json'),
+      JSON.stringify(renderAudit, null, 2)
+    );
+    const audits = [];
+    for (const target of [...fixture.rooms.map(({ mapId }) => ({ id: mapId })), ...fixture.decks]) {
+      await page.evaluate(async ({ id }) => {
+        const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+        await changeCampaignView(window.gameManager, { mapId: id });
+        await window.gameManager.placeableMeshPool.whenSettled();
+        await window.gameManager.token3DAdapter.syncMapProjections();
+      }, target);
+      const audit = await page.evaluate(async () => {
+        const gm = window.gameManager;
+        const world = gm.campaignWorld;
+        const map = world.getMap(gm.campaignMapId);
+        const unit = map.grid.tileWorldSize / 5;
+        const { logicalPassageEndpoint } =
+          await import('/src/campaigns/CampaignLogicalPassageTravel.js');
+        const { navigationGeometry } =
+          await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        const { buildSurfaceRange, getSurfaceRoute } =
+          await import('/src/terrain/SurfaceNavigation.js');
+        const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
+        const { ConnectionUnavailableError } =
+          await import('/src/campaigns/CampaignConnectionGeometry.js');
+        const door = world.getLogicalPassages(map.id).find(({ version }) => version === 5);
+        const ladder = world.getConnections(map.id).find(({ kind }) => kind === 'ladder');
+        const entrance = door || ladder;
+        if (!entrance) throw new Error(`Missing usable entrance: ${map.name}`);
+        const end = entrance.ends.find(({ mapId }) => mapId === map.id);
+        const position = door
+          ? logicalPassageEndpoint(map, end).world
+          : Object.fromEntries(
+              Object.entries(end.positionFeet).map(([axis, value]) => [axis, value * unit])
+            );
+        const options = { creatureSize: 'medium' };
+        const exit = door
+          ? world.planLogicalPassage(door.id, map.id, position, options)
+          : world.planConnection(ladder.id, map.id, position, options);
+        const returned = door
+          ? world.planLogicalPassage(door.id, exit.targetMapId, exit.targetWorld, options)
+          : world.planConnection(ladder.id, exit.targetMapId, exit.targetWorld, options);
+        if (returned.targetMapId !== map.id)
+          throw new Error(`Entrance is not bidirectional: ${map.name}`);
+        const start = {
+          gridX: Math.floor(position.x / map.grid.tileWorldSize),
+          gridY: Math.floor(position.z / map.grid.tileWorldSize),
+          heightFeet: 0,
+        };
+        const covers = map.terrain.coverBounds || [];
+        const occupied = (x, z) =>
+          covers.some((cover) =>
+            boundsIntersectSolid(
+              {
+                min: {
+                  x: (x + 0.02) * map.grid.tileWorldSize,
+                  y: 0.01 * unit,
+                  z: (z + 0.02) * map.grid.tileWorldSize,
+                },
+                max: {
+                  x: (x + 0.98) * map.grid.tileWorldSize,
+                  y: 5 * unit,
+                  z: (z + 0.98) * map.grid.tileWorldSize,
+                },
+              },
+              cover,
+              0
+            )
+          );
+        const range = buildSurfaceRange({
+          geometry: navigationGeometry(gm),
+          start,
+          speedFeet: 250,
+          isOccupied: occupied,
+        });
+        const reachable = [];
+        for (let z = 0; z < map.grid.rows; z++)
+          for (let x = 0; x < map.grid.cols; x++)
+            if (getSurfaceRoute(range, x, z, { heightFeet: 0 })) reachable.push({ x, z });
+        const windows = world.getLogicalPassages(map.id).filter(({ version }) => version === 6);
+        const floorLayers = [];
+        const floorCourses = new Map();
+        if (map.name === 'Storehouse Interior') {
+          const { getHearthfoldAsset } = await import('/src/config/assets/HearthfoldAssets.js');
+          const three = gm.threeSceneManager.three;
+          gm.threeSceneManager.scene.updateMatrixWorld(true);
+          const groups = [...gm.placeableMeshPool._groups].filter(([key]) =>
+            key.startsWith('hearthfold-cargo-plank-')
+          );
+          for (const [key, { instancedMesh: mesh }] of groups) {
+            mesh.geometry.computeBoundingBox();
+            const bounds = mesh.geometry.boundingBox;
+            for (const index of gm.placeableMeshPool._metadata.get(key).keys()) {
+              const transform = new three.Matrix4();
+              mesh.getMatrixAt(index, transform);
+              transform.premultiply(mesh.matrixWorld);
+              const point = new three.Vector3(
+                bounds.min.x + (bounds.max.x - bounds.min.x) * 0.47,
+                0,
+                (bounds.min.z + bounds.max.z) / 2
+              ).applyMatrix4(transform);
+              if (point.z < 20 * unit) {
+                const course = Math.round(point.z / ((5 / 6) * unit) - 0.5);
+                const variants = floorCourses.get(course) || new Set();
+                variants.add(getHearthfoldAsset(key).meshOffsetZ);
+                floorCourses.set(course, variants);
+              }
+              const ray = new three.Raycaster(
+                point.clone().add(new three.Vector3(0, 0.5, 0)),
+                new three.Vector3(0, -1, 0),
+                0,
+                1
+              );
+              const hits = [];
+              for (const [, group] of groups)
+                three.InstancedMesh.prototype.raycast.call(group.instancedMesh, ray, hits);
+              floorLayers.push({ key, index, count: hits.length });
+            }
+          }
+        }
+        const windowTrips = windows.map((passage) => {
+          const entry = logicalPassageEndpoint(
+            map,
+            passage.ends.find(({ mapId }) => mapId === map.id)
+          );
+          const failures = [];
+          for (const cell of reachable) {
+            if (Math.max(Math.abs(cell.x - entry.gridX), Math.abs(cell.z - entry.gridY)) > 1)
+              continue;
+            try {
+              const settings = { creatureSize: passage.window.maxCreatureSize || 'medium' };
+              const out = world.planLogicalPassage(
+                passage.id,
+                map.id,
+                {
+                  x: (cell.x + 0.5) * map.grid.tileWorldSize,
+                  y: 0,
+                  z: (cell.z + 0.5) * map.grid.tileWorldSize,
+                },
+                settings
+              );
+              const back = world.planLogicalPassage(passage.id, out.targetMapId, out.targetWorld, {
+                ...settings,
+                ...(out.targetPose.kind === 'ledge' ? { openingHold: passage.id } : {}),
+              });
+              if (back.targetMapId !== map.id)
+                throw new Error('Window round trip changed its target');
+              return { id: passage.id, pose: out.targetPose.kind };
+            } catch (error) {
+              if (!(error instanceof ConnectionUnavailableError)) throw error;
+              failures.push(error.message);
+            }
+          }
+          return { id: passage.id, failure: [...new Set(failures)] };
+        });
+        return {
+          mapId: map.id,
+          name: map.name,
+          floorLayers,
+          floorCourseVariants: [...floorCourses.values()].map((variants) => variants.size),
+          reachable,
+          windowTrips,
+          entranceClear: !occupied(start.gridX, start.gridY),
+          furniture: map.terrain.placeables.filter(({ type }) => type === 'structure').length,
+          noGhostDeck:
+            !map.building ||
+            world
+              .getMapGeometry(map.id)
+              .findSupport(0.1, 0.1, { belowFeet: 0.01, clearanceFeet: 5 }) === null,
+        };
+      });
+      audits.push(audit);
+      await page.screenshot({
+        path: testInfo.outputPath(`${audit.name.replaceAll(' ', '-')}.png`),
+      });
+      if (audit.windowTrips.length) {
+        await expectMountedInteriorWindows(page, 'hearthfold-chapel-interior-window', 7);
+        await expectVisibleInteriorWindowsHaveWalls(page, 'hearthfold-chapel-interior-window');
+      }
+    }
+    await fs.writeFile(
+      testInfo.outputPath('source-architecture-navigation.json'),
+      JSON.stringify(audits, null, 2)
+    );
+    for (const audit of audits) {
+      expect(audit.entranceClear, audit.name).toBe(true);
+      expect(audit.reachable.length, audit.name).toBeGreaterThanOrEqual(2);
+      expect(
+        audit.windowTrips.filter(({ failure }) => failure),
+        audit.name
+      ).toEqual([]);
+      expect(audit.noGhostDeck, audit.name).toBe(true);
+      if (audit.name === 'Storehouse Interior') {
+        expect(audit.floorLayers.length).toBeGreaterThan(100);
+        expect(audit.floorLayers.filter(({ count }) => count !== 1)).toEqual([]);
+        expect(audit.floorCourseVariants).toHaveLength(24);
+        expect(audit.floorCourseVariants.every((count) => count >= 2)).toBe(true);
+        for (const x of [0, 11]) expect(audit.reachable).toContainEqual({ x, z: 2 });
+      }
+    }
+    await expectNoSceneErrors(page);
+    await page.evaluate(async (id) => {
+      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+      await changeCampaignView(window.gameManager, { mapId: id });
+      await window.gameManager.sceneAutosave.flush();
+    }, fixture.ownerId);
+    await page.reload();
+    await page
+      .getByRole('dialog', { name: 'Choose your campaign' })
+      .locator('article', { hasText: campaignName })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(
+      (id) => window.gameManager?.sceneAutosave?.ready && window.gameManager.campaignMapId === id,
+      fixture.ownerId,
+      { timeout: 60000 }
+    );
+    expect(await page.evaluate(() => window.gameManager.campaignWorld.save().maps.length)).toBe(6);
+    const CampaignStore = require(path.join(root, 'src', 'campaigns', 'CampaignStore.js')).default;
+    const { SqliteCampaignStorage } = require(path.join(root, 'tools', 'campaign-storage.js'));
+    const store = new CampaignStore({
+      packs: [],
+      storage: new SqliteCampaignStorage(path.join(directory, 'campaigns.sqlite')),
+    });
+    try {
+      const campaign = (await store.list()).find(({ name }) => name === campaignName);
+      await fs.writeFile(
+        testInfo.outputPath('hearthfold-source-architecture-review.json'),
+        await store.exportBackup(campaign.id)
+      );
+    } finally {
+      store.close();
+    }
+    const visits = [
+      ...audits,
+      {
+        name: 'Rotunda steps',
+        mapId: fixture.ownerId,
+        route: [
+          { x: 34, z: 11 },
+          { x: 34, z: 9 },
+        ],
+      },
+      {
+        name: 'Checkpoint lane',
+        mapId: fixture.ownerId,
+        route: [
+          { x: 22, z: 35 },
+          { x: 22, z: 38 },
+        ],
+      },
+      {
+        name: 'Wayside approach',
+        mapId: fixture.ownerId,
+        route: [
+          { x: 6, z: 25 },
+          { x: 9, z: 25 },
+        ],
+      },
+    ];
+    for (const visit of visits) {
+      const visitor = await page.evaluate(async (audit) => {
+        const gm = window.gameManager;
+        const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+        await changeCampaignView(gm, { mapId: audit.mapId });
+        const start =
+          audit.route?.[0] ??
+          audit.reachable.find((first) =>
+            audit.reachable.some((next) => next.x === first.x + 1 && next.z === first.z)
+          );
+        if (!start) throw new Error(`Missing actual player route: ${audit.name}`);
+        const destination = audit.route?.at(-1) ?? { x: start.x + 1, z: start.z };
+        const library = gm.characterServices.library;
+        const characterId = await library.create(`${audit.name} navigation visitor`);
+        await library.flush();
+        const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+        const { token } = await placeSavedCharacter(gm, characterId, start.x, start.z, {
+          appearance: 'mannequin',
+        });
+        await token.__threeMeshPromise;
+        await gm.sceneAutosave.flush();
+        const invitation = await library.store.sessionCall('createInvite', [
+          gm.campaign.id,
+          { name: `${audit.name} navigation player` },
+        ]);
+        await library.store.sessionCall('assignCharacter', [
+          gm.campaign.id,
+          invitation.id,
+          characterId,
+          true,
+        ]);
+        return {
+          tokenId: token.id,
+          invite: invitation.invite,
+          mapId: audit.mapId,
+          gridX: destination.x,
+          gridY: destination.z,
+        };
+      }, visit);
+      playerContext = await createBrowserContext(browser);
+      const player = await playerContext.newPage();
+      await openPlayerPage(
+        player,
+        `${url}/player.html#invite=${encodeURIComponent(visitor.invite)}`
+      );
+      await player.waitForFunction(
+        ({ tokenId, mapId }) => {
+          const gm = window.gameManager;
+          return (
+            gm?.campaignMapId === mapId &&
+            gm.playerInput &&
+            gm.placedTokens.some((token) => token.id === tokenId && token.__threeMesh)
+          );
+        },
+        visitor,
+        { timeout: 60000 }
+      );
+      if (visit.name === 'Rotunda steps') {
+        const presentation = await player.evaluate(async () => {
+          const gm = window.gameManager;
+          await gm.placeableMeshPool.whenSettled();
+          await gm.token3DAdapter.syncMapProjections();
+          const manager = gm.threeSceneManager;
+          manager.scene.updateMatrixWorld(true);
+          const unit = gm.spatial.tileWorldSize / 5;
+          const ray = new manager.three.Raycaster(
+            new manager.three.Vector3(172.5 * unit, 50 * unit, 47.5 * unit),
+            new manager.three.Vector3(0, -1, 0)
+          );
+          const terrain = manager.scene.getObjectByName('TerrainMesh');
+          return {
+            volumeIds: gm.campaignWorld.getMap(gm.campaignMapId).terrain.nativeBuildingVolumeIds,
+            visibleProxy: ray.intersectObject(terrain, false).filter(({ point }) => point.y > 0.01)
+              .length,
+            pickablePlatform: ray
+              .intersectObject(terrain, true)
+              .some(({ point }) => Math.abs(point.y / unit - 2.2) < 0.01),
+          };
+        });
+        expect(presentation.volumeIds.length).toBeGreaterThan(0);
+        expect(presentation.visibleProxy).toBe(0);
+        expect(presentation.pickablePlatform).toBe(true);
+      }
+      await player.evaluate(async ({ tokenId, gridX, gridY }) => {
+        const gm = window.gameManager;
+        const token = gm.placedTokens.find(({ id }) => id === tokenId);
+        const receipt = await gm.playerInput.requestMove(token, { gridX, gridY });
+        await receipt?.presentation;
+      }, visitor);
+      await player.waitForFunction(
+        ({ tokenId, gridX, gridY }) =>
+          window.gameManager.placedTokens.some(
+            (token) => token.id === tokenId && token.gridX === gridX && token.gridY === gridY
+          ),
+        visitor,
+        { timeout: 60000 }
+      );
+      await expectNoSceneErrors(player);
+      await playerContext.close();
+      playerContext = null;
+    }
+  } finally {
+    await playerContext?.close();
+    await stopFixtureHost(protectedHost);
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('Hearthfold farm buildings have real-model access, stocked rooms and a durable creature-free review', async ({
   page,
   browser,

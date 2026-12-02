@@ -21,6 +21,12 @@ import {
   HEARTHFOLD_STABLE_VERSION,
   HEARTHFOLD_GRANARY_VERSION,
 } from '../config/assets/HearthfoldAssets.js';
+import {
+  HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
+  getHearthfoldVillageSupport,
+  hearthfoldVillageNativeLevels,
+} from '../config/assets/HearthfoldVillageAssets.js';
+import { hearthfoldVillageSupportVolumes } from './HearthfoldVillageModel.js';
 
 const HEARTHFOLD_LEVEL_ENTRANCE_KITS = [
   HEARTHFOLD_COTTAGE_VERSION,
@@ -41,6 +47,7 @@ const HEARTHFOLD_LEVEL_ENTRANCE_KITS = [
   HEARTHFOLD_FARMHOUSE_VERSION,
   HEARTHFOLD_STABLE_VERSION,
   HEARTHFOLD_GRANARY_VERSION,
+  ...HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
 ];
 
 export const ROOF_TYPES = ['flat', 'gable', 'hipped', 'conical', 'domed', 'none', 'battlement'];
@@ -539,7 +546,12 @@ export function normalizeBuilding(input, spec) {
           spec.kind === 'cellar' ? -spec.heightFeet : 0,
           spec.kind === 'cellar' ? -10 : spec.heightFeet - 10
         ) ||
-        level.elevationFeet % 5 !== 0 ||
+        (level.elevationFeet % 5 !== 0 &&
+          !hearthfoldVillageNativeLevels(spec).some(
+            (native) =>
+              native.id === level.id &&
+              Math.abs(native.elevationFeet - level.elevationFeet) < EPSILON
+          )) ||
         level.elevationFeet - previous < 10 ||
         !Array.isArray(level.openings) ||
         level.openings.length > 32
@@ -636,8 +648,12 @@ export function normalizeBuilding(input, spec) {
           HEARTHFOLD_MERCHANT_VERSION,
           HEARTHFOLD_FARMHOUSE_VERSION,
           HEARTHFOLD_GRANARY_VERSION,
+          ...HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
         ].includes(spec.appearance?.kit) ||
-        building.interiorMode !== 'separate')) ||
+        (building.interiorMode !== 'separate' &&
+          !(
+            building.interiorMode === 'open' && getHearthfoldVillageSupport(spec)?.mode === 'open'
+          )))) ||
     (building.entranceStyle !== undefined &&
       (spec.kind !== 'building' ||
         !HEARTHFOLD_LEVEL_ENTRANCE_KITS.includes(spec.appearance?.kit) ||
@@ -1407,6 +1423,7 @@ export function buildingVolumes(
   spec,
   { porchBottomFeet = spec.baseFeet - 0.5, porchTopFeet = spec.baseFeet } = {}
 ) {
+  if (getHearthfoldVillageSupport(spec)) return hearthfoldVillageSupportVolumes(spec, box);
   if (spec.kind === 'cellar') return cellarVolumes(spec);
   if (spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION) return hearthfoldSmithyVolumes(spec);
   if (spec.appearance?.kit === HEARTHFOLD_CHAPEL_VERSION)

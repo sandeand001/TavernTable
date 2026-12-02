@@ -1,5 +1,6 @@
 import { isHearthfoldBuilding } from '../terrain/generation/HearthfoldCottage.js';
 import { buildingLevels } from '../terrain/BuildingModel.js';
+import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 
 export function hearthfoldBuildingInteriorSpec(world, map, { includeExterior = true } = {}) {
   if (!map?.building) return null;
@@ -17,6 +18,9 @@ export function hearthfoldBuildingInteriorSpec(world, map, { includeExterior = t
     angleRadians: 0,
     nativeInterior: true,
     nativeFloor: map.building.floor,
+    ...(getHearthfoldVillageSupport(building)?.deckMetres
+      ? { nativeVolumePrefix: `${map.id}:auto:village:` }
+      : {}),
     ...(map.building.floor > 0 && includeExterior ? { nativeContext: true } : {}),
   };
 }

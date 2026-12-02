@@ -15,9 +15,9 @@ import ModelAssetCache from '../../../src/core/ModelAssetCache.js';
 
 test('all downloaded terrain source packs are represented in the source catalog', () => {
   const downloaded = ASSET_SOURCE_CATALOG.filter(({ id }) => id !== 'assetquest-forest');
-  expect(downloaded).toHaveLength(22);
+  expect(downloaded).toHaveLength(23);
   expect(new Set(ASSET_SOURCE_CATALOG.map(({ id }) => id)).size).toBe(ASSET_SOURCE_CATALOG.length);
-  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(6246);
+  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(6487);
   expect(
     downloaded.every(
       (pack) =>

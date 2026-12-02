@@ -132,6 +132,7 @@ import {
   applyHearthfoldTailorClothPalettes,
 } from '../../../src/terrain/generation/HearthfoldCottage.js';
 import { prepareBiomePlacements } from '../../../src/scene/terrain/PrepareBiomePlacements.js';
+import { prepareHearthfoldVillageSupportLayout } from '../../../src/campaigns/HearthfoldVillageSupportReview.js';
 import * as three from 'three';
 
 function fixture(roof = 'gable', kind = 'building') {
@@ -157,6 +158,93 @@ function fixture(roof = 'gable', kind = 'building') {
   scene.creatures = [];
   return { engine, scene, context };
 }
+
+test('the approved source architecture review has separate working interiors and physical native deck ladders', () => {
+  const { scene, context } = fixture();
+  const engine = new TerrainEngine(40, 46);
+  scene.grid = { cols: 40, rows: 46, tileWorldSize: 1 };
+  scene.terrain.heights = engine.save().heights;
+  scene.terrain.geometry = engine.geometry.save();
+  const before = JSON.parse(JSON.stringify(scene));
+  const review = prepareHearthfoldVillageSupportLayout(scene, context);
+  expect(scene).toEqual(before);
+  const owner = review.maps.find(({ id }) => id === review.view.mapId);
+  expect(owner.terrain.geometry.structures).toHaveLength(7);
+  expect(review.maps).toHaveLength(6);
+  expect(review.logicalPassages.filter(({ version }) => version === 5)).toHaveLength(3);
+  const windows = review.logicalPassages.filter(({ version }) => version === 6);
+  expect(windows).toHaveLength(7);
+  expect(Math.max(...windows.map(({ window }) => window.sillFeet))).toBeCloseTo(19.4);
+  const ladders = review.connections.filter(({ kind }) => kind === 'ladder');
+  expect(ladders).toHaveLength(2);
+  expect(review.connections.some(({ kind }) => kind === 'stairs')).toBe(false);
+  const world = CampaignWorld.fromScene(review, context);
+  const invalidNativeAssets = JSON.parse(JSON.stringify(playerRenderAssets(world, owner.id)));
+  invalidNativeAssets.maps
+    .find(({ id }) => id === owner.id)
+    .terrain.nativeBuildingVolumeIds.push('missing-native-collision-volume');
+  expect(() => validatePlayerAssets(invalidNativeAssets)).toThrow(/native building presentation/i);
+  const outsideGeometry = world.getMapGeometry(owner.id);
+  expect(
+    outsideGeometry.findSupport(172.5, 52.5, {
+      belowFeet: 1.5,
+      clearanceFeet: 5,
+    }).heightFeet
+  ).toBeCloseTo((0.214 * 10) / 3);
+  expect(
+    getSurfaceRoute(
+      buildSurfaceRange({
+        geometry: outsideGeometry,
+        start: { gridX: 34, gridY: 11, heightFeet: 0 },
+        speedFeet: 30,
+      }),
+      34,
+      9,
+      { heightFeet: 2.2 }
+    )
+  ).toBeTruthy();
+  const shrine = review.maps.find((map) => map.name === 'Apsidal Neighborhood Shrine Interior');
+  expect(
+    world.getMapGeometry(shrine.id).findSupport(34, 2, { belowFeet: 0.01, clearanceFeet: 5 })
+  ).toBeNull();
+  expect(
+    world.getMapGeometry(shrine.id).findSupport(12.5, 20, { belowFeet: 0.01, clearanceFeet: 25 })
+      .heightFeet
+  ).toBe(0);
+  for (const ladder of ladders) {
+    const end = ladder.ends[0];
+    const unit = owner.grid.tileWorldSize / 5;
+    const travel = world.planConnection(
+      ladder.id,
+      end.mapId,
+      Object.fromEntries(
+        Object.entries(end.positionFeet).map(([axis, value]) => [axis, value * unit])
+      )
+    );
+    expect(travel.targetMapId).toBe(ladder.ends[1].mapId);
+    expect(travel.costFeet).toBeGreaterThan(20);
+    const upperMap = world.getMap(ladder.ends[1].mapId);
+    const roof = owner.terrain.geometry.volumes.find(
+      (volume) => volume.structureId === upperMap.building.structureId && volume.layerId === 'roof'
+    );
+    const roofPoint = mapFeetToCampaign(owner, {
+      x: (roof.bounds.min.x + roof.bounds.max.x) / 2,
+      y: roof.bounds.min.y + 0.5,
+      z: (roof.bounds.min.z + roof.bounds.max.z) / 2,
+    });
+    expect(
+      world.getObstacles({ mapId: upperMap.id }).some((solid) => pointInsideSolid(roofPoint, solid))
+    ).toBe(true);
+    expect(() =>
+      validatePlayerAssets(
+        playerRenderAssets(world, ladder.ends[1].mapId, {
+          visibleMapIds: new Set([owner.id, ladder.ends[1].mapId]),
+        })
+      )
+    ).not.toThrow();
+  }
+  expect(decodeScene(encodeScene(review, context), context)).toEqual(review);
+});
 
 test('a thirty-foot building owns three physically aligned connected floor grids at zero, ten and twenty feet', () => {
   const { scene, context } = fixture();

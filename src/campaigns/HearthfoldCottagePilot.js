@@ -24,7 +24,12 @@ import {
   HEARTHFOLD_SMITHY_VERSION,
   HEARTHFOLD_VILLAGE_SHOP_KIT,
 } from '../config/assets/HearthfoldAssets.js';
+import {
+  HEARTHFOLD_VILLAGE_SUPPORT,
+  getHearthfoldVillageSupport,
+} from '../config/assets/HearthfoldVillageAssets.js';
 import { boundsOverlap } from '../terrain/ConvexGeometry.js';
+import { mappedWindowView } from './CampaignLogicalPassages.js';
 import {
   getConstructionAppearance,
   getConstructionPalette,
@@ -71,7 +76,7 @@ import {
   releaseConstructionAssets,
 } from '../scene/terrain/ConstructionAssets.js';
 
-function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, subject }) {
+export function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, subject }) {
   const scene = CampaignWorld.fromScene(input, context).save();
   const id = ownerMapId ?? scene.view.mapId;
   const owner = scene.maps.find((map) => map.id === id);
@@ -1495,7 +1500,7 @@ export function prepareHearthfoldLandmarkShowcaseLayout(input, context, options 
   return assemblePilot(scene, owner, id, context, structures, 'Hearthfold village landmarks');
 }
 
-function nativePilotModelCache(gameManager, owner) {
+export function nativePilotModelCache(gameManager, owner) {
   const cache = gameManager?.modelAssetCache;
   if (
     !cache?.getModel ||
@@ -1513,17 +1518,22 @@ function nativePilotModelCache(gameManager, owner) {
   };
 }
 
-function mountHearthfoldInteriorWindows(map, placements) {
+function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) {
   const panes = placements.filter(({ modelKey }) => HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey));
   if (!panes.length) return false;
   let changed = false;
-  const walls = (map.terrain.geometry?.volumes ?? [])
-    .filter(({ operation }) => operation === 'add')
-    .map(({ bounds }) => bounds);
+  const walls = world
+    ? world
+        .getMapGeometry(map.id)
+        .getSolidCells()
+        .map(({ bounds }) => bounds)
+    : (map.terrain.geometry?.volumes ?? [])
+        .filter(({ operation }) => operation === 'add')
+        .map(({ bounds }) => bounds);
   if (map.grid.exteriorWalls === true) {
-    const { cells, paddingFeet } = createInteriorExteriorWalls(map, [], {
-      assetPack: 'hearthfold',
-    });
+    const { cells, paddingFeet } =
+      world?.getExteriorInteriorWalls(map.id) ??
+      createInteriorExteriorWalls(map, [], { assetPack: 'hearthfold' });
     walls.push(
       ...cells.map(({ bounds }) => ({
         min: { x: bounds.min.x - paddingFeet, y: bounds.min.y, z: bounds.min.z - paddingFeet },
@@ -1548,23 +1558,46 @@ function mountHearthfoldInteriorWindows(map, placements) {
     const inward = horizontal ? Math.cos(pane.angleRadians) : Math.sin(pane.angleRadians);
     if (!Number.isFinite(inward) || Math.abs(Math.abs(inward) - 1) > 1e-6)
       throw new Error('A Hearthfold interior window requires a wall-aligned rotation');
-    let wallFace = null;
-    for (const bounds of walls) {
-      if (
-        bounds.max.y <= point.y + 1 ||
-        bounds.min.y > point.y + 1 ||
-        bounds.max[normal] - bounds.min[normal] > 2 ||
-        alongFeet < bounds.min[along] - 1e-6 ||
-        alongFeet > bounds.max[along] + 1e-6
-      )
-        continue;
-      const face = inward > 0 ? bounds.max[normal] : bounds.min[normal];
-      if (
-        Math.abs(face - point[normal]) < 2 &&
-        (wallFace === null || inward * (face - wallFace) > 0)
-      )
-        wallFace = face;
+    let samples = [alongFeet];
+    if (world) {
+      const side = horizontal ? (inward > 0 ? 'north' : 'south') : inward > 0 ? 'west' : 'east';
+      const passage = world
+        .getLogicalPassages(map.id)
+        .find(
+          (passage) =>
+            passage.version === 6 &&
+            passage.ends.some(
+              (end) =>
+                end.mapId === map.id &&
+                end.side === side &&
+                Math.floor(end.offsetFeet / 5) === Math.floor(alongFeet / 5)
+            )
+        );
+      if (!passage) throw new Error('A shaped Hearthfold window requires its mapped opening');
+      const width = mappedWindowView(world, passage, map.id).widthFeet;
+      samples = [alongFeet - width / 2 - 0.25, alongFeet + width / 2 + 0.25];
     }
+    let wallFace = null;
+    let common = null;
+    for (const sample of samples) {
+      const faces = walls
+        .filter(
+          (bounds) =>
+            bounds.max.y > point.y + 1 &&
+            bounds.min.y <= point.y + 1 &&
+            bounds.max[normal] - bounds.min[normal] <= 2 &&
+            sample >= bounds.min[along] - 1e-6 &&
+            sample <= bounds.max[along] + 1e-6
+        )
+        .map((bounds) => (inward > 0 ? bounds.max[normal] : bounds.min[normal]))
+        .filter((face) => Math.abs(face - point[normal]) < 2);
+      common =
+        common === null
+          ? faces
+          : common.filter((face) => faces.some((other) => Math.abs(face - other) < 1e-6));
+    }
+    for (const face of common ?? [])
+      if (wallFace === null || inward * (face - wallFace) > 0) wallFace = face;
     if (wallFace === null)
       throw new Error('A Hearthfold interior window requires a physical room wall');
     const value = wallFace + Math.sign(inward) * 0.025;
@@ -1605,8 +1638,14 @@ function mountHearthfoldInteriorWindows(map, placements) {
   return changed;
 }
 
-async function stagePilotFurniture(gameManager, modelAssetCache, map, placements) {
-  mountHearthfoldInteriorWindows(map, placements);
+export async function stagePilotFurniture(
+  gameManager,
+  modelAssetCache,
+  map,
+  placements,
+  options = {}
+) {
+  mountHearthfoldInteriorWindows(map, placements, options);
   const scenery = await prepareBiomePlacements(
     gameManager,
     {
@@ -1627,14 +1666,16 @@ async function stagePilotFurniture(gameManager, modelAssetCache, map, placements
   };
 }
 
-function addHearthfoldWindows(
+export function addHearthfoldWindows(
   scene,
   owner,
   inside,
   floor = 0,
   spec = owner.terrain.geometry.structures[0]
 ) {
-  const chapel = spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION;
+  const chapel =
+    spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION ||
+    getHearthfoldVillageSupport(spec) === HEARTHFOLD_VILLAGE_SUPPORT.shrine;
   const elevation = buildingLevelElevation(spec, floor);
   const sides = {
     north: { x: 0, z: -1, angle: 0, opposite: 'south' },
@@ -1703,7 +1744,13 @@ function addHearthfoldWindows(
         return { id, layerId: 'ground', operation: 'subtract', bounds: { min, max } };
       };
       owner.terrain.geometry.volumes.push(
-        volume(apertureId, part.sillFeet, part.sillFeet + part.heightFeet, 0.1, -thickness - 0.5),
+        volume(
+          apertureId,
+          part.sillFeet,
+          part.sillFeet + part.heightFeet,
+          part.exteriorRevealFeet ?? 0.1,
+          -thickness - 0.5
+        ),
         volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1)
       );
       scene.logicalPassages.push({

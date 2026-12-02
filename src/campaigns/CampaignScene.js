@@ -392,8 +392,10 @@ export function validateScene(scene, { ruleset, library }) {
         for (const spec of owner.terrain.geometry?.structures || []) {
           if (!spec.building) continue;
           if (owner.building) failure('nested building assembly');
-          if (spec.building.interiorMode === 'separate') continue;
-          for (const { id: floor } of buildingLevels(spec))
+          const levels = ['separate', 'open'].includes(spec.building.interiorMode)
+            ? hearthfoldVillageNativeLevels(spec)
+            : buildingLevels(spec);
+          for (const { id: floor } of levels)
             if (!byId.has(buildingFloorId(owner.id, spec.id, floor)))
               failure('missing building storey');
         }
@@ -415,7 +417,10 @@ export function validateScene(scene, { ruleset, library }) {
           owner.building ||
           links.length !== 1 ||
           scene.maps.some(
-            (map) => map.building?.ownerMapId === owner.id && map.building.structureId === spec.id
+            (map) =>
+              map.building?.ownerMapId === owner.id &&
+              map.building.structureId === spec.id &&
+              !hearthfoldVillageNativeLevels(spec).some(({ id }) => id === map.building.floor)
           )
         )
           failure('separate building doorway');
@@ -772,3 +777,4 @@ export function decodeScene(text, context) {
 }
 import { mapLocationId, validateCampaignLocations } from './CampaignLocations.js';
 import { mappedWindowConnection, validateLogicalPassages } from './CampaignLogicalPassages.js';
+import { hearthfoldVillageNativeLevels } from '../config/assets/HearthfoldVillageAssets.js';

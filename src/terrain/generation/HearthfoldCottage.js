@@ -24,7 +24,6 @@ import {
   HEARTHFOLD_INN_FACADE_WINDOWS,
   HEARTHFOLD_INN_VERSION,
   HEARTHFOLD_INTERIOR_WINDOW,
-  HEARTHFOLD_INTERIOR_WINDOWS,
   HEARTHFOLD_LOG_HOME_KIT as LOG,
   HEARTHFOLD_LOG_HOME_VERSION,
   HEARTHFOLD_MERCHANT_KIT as MERCHANT,
@@ -52,6 +51,14 @@ import {
   buildingStairs,
   isHearthfoldJettyBuilding,
 } from '../BuildingModel.js';
+import { hearthfoldAuthoredPlacement as authoredPlacement } from './HearthfoldPlacements.js';
+import { getHearthfoldVillageSupport } from '../../config/assets/HearthfoldVillageAssets.js';
+import {
+  hearthfoldVillageModules,
+  hearthfoldVillageYardFurniture,
+  hearthfoldVillageWindowFacades,
+  validateHearthfoldVillageSupport,
+} from './HearthfoldVillageSupport.js';
 
 const FEET_PER_METRE = 10 / 3;
 export const HEARTHFOLD_BUILDING_FLOOR_RISE_FEET = 1.5;
@@ -437,11 +444,13 @@ export function isHearthfoldCottage(spec) {
 }
 
 export function isHearthfoldBuilding(spec) {
-  return Object.hasOwn(PROFILES, spec?.appearance?.kit);
+  return Object.hasOwn(PROFILES, spec?.appearance?.kit) || !!getHearthfoldVillageSupport(spec);
 }
 
 export function hearthfoldBuildingFloorRiseFeet(spec) {
   if (!isHearthfoldBuilding(spec)) throw new Error('Choose a Hearthfold building');
+  if (getHearthfoldVillageSupport(spec))
+    return feet(getHearthfoldVillageSupport(spec).floorMetres ?? 0);
   return spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION
     ? HEARTHFOLD_CHAPEL_FLOOR_RISE_FEET
     : HEARTHFOLD_BUILDING_FLOOR_RISE_FEET;
@@ -457,6 +466,7 @@ export function isHearthfoldOpenBuildingEntry(spec) {
 }
 
 export function validateHearthfoldBuilding(spec) {
+  if (getHearthfoldVillageSupport(spec)) return validateHearthfoldVillageSupport(spec);
   const profile = PROFILES[spec?.appearance?.kit];
   if (!profile) return;
   const building = spec.building;
@@ -656,6 +666,10 @@ export function hearthfoldBuildingModules(
   spec,
   { interior = false, floor = spec.nativeFloor ?? 0 } = {}
 ) {
+  if (getHearthfoldVillageSupport(spec)) {
+    validateHearthfoldVillageSupport(spec);
+    return hearthfoldVillageModules(spec, { interior, floor });
+  }
   if (!isHearthfoldBuilding(spec)) throw new Error('Choose a Hearthfold building');
   validateHearthfoldBuilding(spec);
   const version = spec.appearance.kit;
@@ -870,53 +884,6 @@ export function hearthfoldBuildingModules(
 export function hearthfoldCottageModules(spec, options) {
   if (!isHearthfoldCottage(spec)) throw new Error('Choose a Hearthfold cottage');
   return hearthfoldBuildingModules(spec, options);
-}
-
-function authoredPlacement(map, modelKey, point, angleRadians, type) {
-  const cellAt = (value, count) => {
-    if (
-      !Number.isInteger(count) ||
-      count < 1 ||
-      !Number.isFinite(value) ||
-      value < -EPSILON ||
-      value > count * 5 + EPSILON
-    )
-      throw new Error('A cottage model must fit on its map');
-    const position = Math.max(0, Math.min(count * 5, value)) / 5;
-    const index = Math.min(count - 1, Math.floor(position));
-    return { index, offset: position - index - 0.5 };
-  };
-  const x = cellAt(point.x, map.grid.cols);
-  const z = cellAt(point.z, map.grid.rows);
-  if (HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey)) {
-    // Match the playable opening's cell centre, not its scaled facade coordinate.
-    if (Math.abs(Math.sin(angleRadians)) < 0.5) x.offset = 0;
-    else z.offset = 0;
-  }
-  const gridX = x.index;
-  const gridY = z.index;
-  const height = map.terrain.heights[gridY]?.[gridX];
-  if (
-    !Number.isFinite(height) ||
-    !Number.isFinite(map.grid.tileWorldSize) ||
-    map.grid.tileWorldSize <= 0 ||
-    !Number.isFinite(map.terrain.worldElevationUnit)
-  )
-    throw new Error('A cottage model must fit on its map');
-  const scale = (map.grid.tileWorldSize * 4) / 3;
-  return {
-    type,
-    modelKey,
-    placeableId: modelKey,
-    renderProfile: 'model',
-    gridX,
-    gridY,
-    gridOffsetX: x.offset,
-    gridOffsetY: z.offset,
-    angleRadians,
-    heightOffset: (point.y * map.grid.tileWorldSize) / 5 - height * map.terrain.worldElevationUnit,
-    persistedScale: { x: scale, y: scale, z: scale },
-  };
 }
 
 export function applyHearthfoldShelfFinishes(placements, map, version, floor = 0) {
@@ -1206,6 +1173,7 @@ function addProjectedInteriorWindows(placements, map, spec, width, depth, floor 
 }
 
 export function hearthfoldBuildingWindowModules(spec, floor = 0) {
+  if (getHearthfoldVillageSupport(spec)) return hearthfoldVillageWindowFacades(spec, floor);
   const profile = PROFILES[spec?.appearance?.kit];
   if (!profile || !Number.isInteger(floor) || floor < 0 || floor >= (profile.storeys ?? 1))
     throw new Error('Choose a supported Hearthfold building floor');
@@ -1221,6 +1189,7 @@ export function hearthfoldBuildingWindowModules(spec, floor = 0) {
 }
 
 export function hearthfoldBuildingWindowFacades(spec, floor = 0) {
+  if (getHearthfoldVillageSupport(spec)) return hearthfoldVillageWindowFacades(spec, floor);
   if (Math.abs(spec.angleRadians) > EPSILON)
     throw new Error('The Hearthfold windows require an aligned exterior');
   const chapel = spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION;
@@ -2163,6 +2132,7 @@ export function hearthfoldCottagePlacements(spec, map, options) {
 }
 
 export function hearthfoldBuildingYardFurniture(spec, map) {
+  if (getHearthfoldVillageSupport(spec)) return hearthfoldVillageYardFurniture(spec, map);
   if (!isHearthfoldBuilding(spec)) throw new Error('Choose a Hearthfold building');
   const yards =
     {
@@ -2423,6 +2393,7 @@ export function hearthfoldCottageFurniture(map) {
 }
 
 export function hearthfoldBuildingFurniture(spec, map, options) {
+  if (getHearthfoldVillageSupport(spec)) return [];
   if (!isHearthfoldBuilding(spec)) throw new Error('Choose a Hearthfold building');
   return furnitureFor(spec.appearance.kit, map, options);
 }

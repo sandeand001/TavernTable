@@ -50,6 +50,8 @@ import {
   buildConstructionAssets,
   clipConstructionReplacementFace,
   hearthfoldChapelFloorReady,
+  hearthfoldVillageDeckReady,
+  publicNativeBuildingModelsReady,
   hearthfoldInnGuestWallsReady,
   hearthfoldSmithyReady,
   hearthfoldTownhouseStairReady,
@@ -242,7 +244,7 @@ export class TerrainRebuilder {
     const buildingInterior =
       !!activeMap?.building ||
       !!activeMap?.floorContext ||
-      Number.isFinite(geometry?.terrainThicknessFeet);
+      (Number.isFinite(geometry?.terrainThicknessFeet) && activeMap?.grid.plannedInterior !== true);
     const dungeonBoundary =
       (gm.terrainEngine?.biomeKey === 'dungeon' ||
         (activeMap?.grid.plannedInterior === true &&
@@ -321,11 +323,18 @@ export class TerrainRebuilder {
       gm.placeableMeshPool
     );
     const stairOpenings = interiorStairwellOpenings(gm);
+    const nativeVillageReady = hearthfoldVillageDeckReady(activeMap, assets, gm.placeableMeshPool);
+    const publicNativeVolumes =
+      activeMap?.terrain.nativeBuildingVolumeIds?.length &&
+      publicNativeBuildingModelsReady(activeMap, gm.placeableMeshPool)
+        ? new Set(activeMap?.terrain.nativeBuildingVolumeIds ?? [])
+        : new Set();
     const caveClimbVertices = [];
     const nativeStairVertices = [];
     const smithyFixtureVertices = [];
     const innGuestWallVertices = [];
     const chapelFloorVertices = [];
+    const villagePickingVertices = [];
     const preservePicking = (points, output) => {
       const vertices = points.map((point) =>
         Array.isArray(point) ? point : [point.x, point.y, point.z]
@@ -340,10 +349,20 @@ export class TerrainRebuilder {
       nativeSmithyReady ||
       nativeInnWallsReady ||
       nativeChapelFloorReady ||
+      nativeVillageReady ||
+      publicNativeVolumes.size ||
       stairOpenings.length ||
       footprint ||
       tileCoverage.size
         ? (source, points) => {
+            if (publicNativeVolumes.has(source?.id)) {
+              preservePicking(points, villagePickingVertices);
+              return [];
+            }
+            if (nativeVillageReady && source?.id?.startsWith(`${activeMap.id}:auto:village:`)) {
+              preservePicking(points, villagePickingVertices);
+              return [];
+            }
             if (
               nativeChapelFloorReady &&
               source?.id === 'terrain' &&
@@ -378,6 +397,15 @@ export class TerrainRebuilder {
                   replacements: visualReplacements,
                 })
               : [points];
+            if (
+              polygons.length === 0 &&
+              visualReplacements.some(
+                (entry) =>
+                  entry.structureId === source?.structureId &&
+                  getHearthfoldVillageSupport(entry.spec)
+              )
+            )
+              preservePicking(points, villagePickingVertices);
             return polygons
               .flatMap((polygon) => clipInteriorStairwellFace(source, polygon, stairOpenings))
               .flatMap((polygon) => clipPlannedInteriorFace(activeMap, footprint, source, polygon))
@@ -696,6 +724,7 @@ export class TerrainRebuilder {
       ['HearthfoldSmithyFixtureSurfaces', smithyFixtureVertices],
       ['HearthfoldInnGuestWallSurfaces', innGuestWallVertices],
       ['HearthfoldChapelFloorSurfaces', chapelFloorVertices],
+      ['HearthfoldNativeBuildingSurfaces', villagePickingVertices],
     ]) {
       const previous = mesh.getObjectByName?.(name);
       if (previous) {
@@ -757,7 +786,13 @@ export class TerrainRebuilder {
     if (previousAssets !== assets) {
       releaseConstructionAssets(previousAssets);
       if (assets) mesh.add(assets);
-      if (nativeInterior && gm.token3DAdapter?.syncMapProjections)
+      if (
+        (nativeInterior ||
+          assets?.userData.replacements.some(
+            (entry) => entry.fullExterior && getHearthfoldVillageSupport(entry.spec)?.deckMetres
+          )) &&
+        gm.token3DAdapter?.syncMapProjections
+      )
         gm.token3DAdapter.syncMapProjections().catch((error) =>
           GameErrors.gameState(error, {
             component: 'TerrainRebuilder',
@@ -896,3 +931,4 @@ export class TerrainRebuilder {
     return null;
   }
 }
+import { getHearthfoldVillageSupport } from '../../config/assets/HearthfoldVillageAssets.js';

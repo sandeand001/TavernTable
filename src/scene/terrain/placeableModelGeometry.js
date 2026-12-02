@@ -38,7 +38,9 @@ function connectedComponents(geometry) {
       components.set(id, {
         triangles: [],
         minX: Infinity,
+        minY: Infinity,
         maxX: -Infinity,
+        maxY: -Infinity,
         minZ: Infinity,
         maxZ: -Infinity,
       });
@@ -47,9 +49,12 @@ function connectedComponents(geometry) {
     for (let corner = 0; corner < 3; corner++) {
       const vertex = vertexIndex(triangle * 3 + corner);
       const x = positions.getX(vertex);
+      const y = positions.getY(vertex);
       const z = positions.getZ(vertex);
       component.minX = Math.min(component.minX, x);
       component.maxX = Math.max(component.maxX, x);
+      component.minY = Math.min(component.minY, y);
+      component.maxY = Math.max(component.maxY, y);
       component.minZ = Math.min(component.minZ, z);
       component.maxZ = Math.max(component.maxZ, z);
     }
@@ -92,6 +97,36 @@ function retainBoundedComponents(geometry, bounds) {
       component.maxZ <= maxZ
   );
   if (!retained.length) throw new Error('A modular model has no components inside its bounds');
+  return retainComponents(geometry, retained, vertexIndex);
+}
+
+function excludeBoundedComponents(geometry, exclusions) {
+  if (
+    !Array.isArray(exclusions) ||
+    !exclusions.length ||
+    exclusions.some((bounds) =>
+      ['X', 'Y', 'Z'].some(
+        (axis) =>
+          !Number.isFinite(bounds?.[`min${axis}`]) ||
+          !Number.isFinite(bounds?.[`max${axis}`]) ||
+          bounds[`min${axis}`] >= bounds[`max${axis}`]
+      )
+    )
+  )
+    throw new Error('A modular model has invalid component exclusions');
+  const { components, vertexIndex } = connectedComponents(geometry);
+  const retained = components.filter(
+    (component) =>
+      !exclusions.some((bounds) =>
+        ['X', 'Y', 'Z'].every(
+          (axis) =>
+            component[`min${axis}`] >= bounds[`min${axis}`] &&
+            component[`max${axis}`] <= bounds[`max${axis}`]
+        )
+      )
+  );
+  if (!retained.length || retained.length === components.length)
+    throw new Error('A modular component exclusion must remove only its intended source parts');
   return retainComponents(geometry, retained, vertexIndex);
 }
 
@@ -213,6 +248,21 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
     const direction = side === 'above' ? -1 : 1;
     planes.push({ normal: { x: 0, y: direction, z: 0 }, distance: direction * height });
   }
+  if (asset?.meshClipPlanes !== undefined) {
+    if (
+      !Array.isArray(asset.meshClipPlanes) ||
+      !asset.meshClipPlanes.length ||
+      asset.meshClipPlanes.some(
+        ({ normal, distance }) =>
+          !normal ||
+          !['x', 'y', 'z'].every((axis) => Number.isFinite(normal[axis])) ||
+          Math.hypot(normal.x, normal.y, normal.z) < 1e-8 ||
+          !Number.isFinite(distance)
+      )
+    )
+      throw new Error('A modular model has invalid source clipping planes');
+    planes.push(...asset.meshClipPlanes);
+  }
   const parts = [];
   try {
     root.traverse((child) => {
@@ -246,6 +296,13 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
           if (Array.isArray(child.material))
             throw new Error('A bounded modular model must use one material per mesh');
           const retained = retainBoundedComponents(geometry, asset.meshComponentBounds);
+          geometry.dispose();
+          geometry = retained;
+        }
+        if (asset?.meshComponentExclusions) {
+          if (Array.isArray(child.material))
+            throw new Error('Component exclusions require one material per mesh');
+          const retained = excludeBoundedComponents(geometry, asset.meshComponentExclusions);
           geometry.dispose();
           geometry = retained;
         }

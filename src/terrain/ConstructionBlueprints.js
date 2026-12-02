@@ -13,6 +13,7 @@ import {
   isHearthfoldBuilding,
   validateHearthfoldBuilding,
 } from './generation/HearthfoldCottage.js';
+import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 
 export const STRUCTURE_TYPES = Object.freeze([
   { kind: 'wall', label: 'Wall', heightFeet: 10, diameterFeet: 30, lengthFeet: 30, widthFeet: 2 },
@@ -446,7 +447,9 @@ export function structureVolumes(input) {
     } else if (volume.shape) {
       volume.shape.center = point(volume.shape.center);
       volume.shape.yawRadians = spec.angleRadians;
-      volume.shape.segments = 16;
+      volume.shape.segments = getHearthfoldVillageSupport(spec)
+        ? (volume.shape.segments ?? 16)
+        : 16;
       if (volume.shape.kind === 'ellipsoid') volume.shape.rings = 8;
     } else if (Math.abs(sine) > 1e-8) {
       volume.shape = { kind: 'prism', points: corners.map(({ x, z }) => ({ x, z })) };

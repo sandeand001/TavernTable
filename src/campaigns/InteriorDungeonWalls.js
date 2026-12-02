@@ -363,6 +363,7 @@ export function createShapedInteriorAreaWalls(
     feetPerLevel = 1.5,
     recipeVersion = SHAPED_CAVERN_RECIPE_VERSION,
     requireComplete = true,
+    wallHeightFeet = WALL_HEIGHT_FEET,
   }
 ) {
   validateInteriorLayout(plan, { requireComplete });
@@ -371,7 +372,10 @@ export function createShapedInteriorAreaWalls(
   if (
     !area?.shape ||
     (!cavern && !PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(biomeKey)) ||
-    !Number.isFinite(floorFeet)
+    !Number.isFinite(floorFeet) ||
+    !Number.isFinite(wallHeightFeet) ||
+    wallHeightFeet < 5 ||
+    wallHeightFeet > 100
   )
     throw new Error('Choose a valid shaped interior room and biome');
   const width = area.widthFeet;
@@ -385,7 +389,10 @@ export function createShapedInteriorAreaWalls(
   geometry.addSolid({
     id: `${area.id}:shape:wall`,
     layerId: 'ground',
-    bounds: { min: { x: 0, y: floorFeet, z: 0 }, max: { x: width, y: floorFeet + 10, z: depth } },
+    bounds: {
+      min: { x: 0, y: floorFeet, z: 0 },
+      max: { x: width, y: floorFeet + wallHeightFeet, z: depth },
+    },
     materialRole: cavern ? 'rock' : 'masonry',
     materialColor: cavern ? cavernRockColor(biomeKey) : appearance.wallColor,
     materialStyle: cavern ? 'rock' : appearance.wallMaterial,
@@ -400,7 +407,7 @@ export function createShapedInteriorAreaWalls(
       const z = part.zFeet + part.depthFeet / 2;
       bounds = {
         min: { x: x - radius, y: floorFeet, z: z - radius },
-        max: { x: x + radius, y: floorFeet + WALL_HEIGHT_FEET, z: z + radius },
+        max: { x: x + radius, y: floorFeet + wallHeightFeet, z: z + radius },
       };
       shape = { kind: 'cylinder', axis: 'y', segments: 32 };
     } else {
@@ -412,7 +419,7 @@ export function createShapedInteriorAreaWalls(
         },
         max: {
           x: Math.min(width - WALL_THICKNESS_FEET, part.xFeet + part.widthFeet),
-          y: floorFeet + WALL_HEIGHT_FEET,
+          y: floorFeet + wallHeightFeet,
           z: Math.min(depth - WALL_THICKNESS_FEET, part.zFeet + part.depthFeet),
         },
       };

@@ -1,0 +1,202 @@
+import {
+  createStructure,
+  structureVolumes,
+} from '../../../../src/terrain/ConstructionBlueprints.js';
+import { normalizeVolumeShape, volumeCell } from '../../../../src/terrain/TerrainVolumeShape.js';
+import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
+import { buildingLocalToFeet, buildingLevels } from '../../../../src/terrain/BuildingModel.js';
+import {
+  HEARTHFOLD_VILLAGE_SUPPORT,
+  getHearthfoldVillageSupport,
+} from '../../../../src/config/assets/HearthfoldVillageAssets.js';
+import { getHearthfoldAsset } from '../../../../src/config/assets/HearthfoldAssets.js';
+import {
+  createHearthfoldVillageSupport,
+  hearthfoldStorehouseFloor,
+} from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
+import { hearthfoldBuildingModules } from '../../../../src/terrain/generation/HearthfoldCottage.js';
+
+const make = (kind) =>
+  createStructure(createHearthfoldVillageSupport(kind, { id: kind, xFeet: 80, zFeet: 80 }));
+const atSourcePoint = (spec, [x, y, z]) => {
+  const { origin } = getHearthfoldVillageSupport(spec);
+  return buildingLocalToFeet(spec, {
+    x: ((x - origin.x) * 10) / 3,
+    y: ((y - (getHearthfoldVillageSupport(spec).floorMetres ?? 0)) * 10) / 3,
+    z: ((z - origin.z) * 10) / 3,
+  });
+};
+const solidAt = (spec, point) => {
+  const position = atSourcePoint(spec, point);
+  let solid = false;
+  for (const volume of structureVolumes(spec)) {
+    const shape = normalizeVolumeShape(volume.shape, volume.bounds);
+    const cell = volumeCell({ ...volume, ...(shape ? { shape } : {}) });
+    if (pointInsideSolid(position, { ...cell.bounds, planes: cell.planes }))
+      solid = volume.operation === 'add';
+  }
+  return solid;
+};
+
+function storehouseFloorFixture(seed = 71) {
+  return {
+    map: {
+      grid: { cols: 12, rows: 9, tileWorldSize: 1 },
+      terrain: {
+        seed,
+        worldElevationUnit: 0.3,
+        heights: Array.from({ length: 9 }, () => Array(12).fill(0)),
+      },
+    },
+    area: {
+      widthFeet: 60,
+      depthFeet: 45,
+      shape: {
+        parts: [
+          { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 20 },
+          { kind: 'rectangle', xFeet: 20, zFeet: 20, widthFeet: 20, depthFeet: 25 },
+        ],
+      },
+    },
+  };
+}
+
+function plankFootprints(map, placements) {
+  return placements.map((placement) => {
+    const asset = getHearthfoldAsset(placement.modelKey);
+    const width =
+      (asset.meshClipPlanes.find(({ normal }) => normal.x === 1).distance *
+        placement.persistedScale.x *
+        5) /
+      map.grid.tileWorldSize;
+    const depth = (placement.persistedScale.z * 5) / map.grid.tileWorldSize / 8;
+    const x = (placement.gridX + 0.5 + placement.gridOffsetX) * 5;
+    const z = (placement.gridY + 0.5 + placement.gridOffsetY) * 5;
+    const reversed = Math.cos(placement.angleRadians) < 0;
+    return {
+      x: x - (reversed ? width : 0),
+      z: z - (reversed ? 0 : depth),
+      width,
+      depth,
+    };
+  });
+}
+
+test('storehouse plank courses cover the T-shaped room without overlap or square panels', () => {
+  const { map, area } = storehouseFloorFixture();
+  const placements = hearthfoldStorehouseFloor(map, area);
+  const rectangles = plankFootprints(map, placements);
+  expect(rectangles.reduce((sum, { width, depth }) => sum + width * depth, 0)).toBeCloseTo(1700, 8);
+  for (const [index, rectangle] of rectangles.entries()) {
+    expect(
+      area.shape.parts.some(
+        (part) =>
+          rectangle.x >= part.xFeet - 1e-6 &&
+          rectangle.z >= part.zFeet - 1e-6 &&
+          rectangle.x + rectangle.width <= part.xFeet + part.widthFeet + 1e-6 &&
+          rectangle.z + rectangle.depth <= part.zFeet + part.depthFeet + 1e-6
+      )
+    ).toBe(true);
+    expect(rectangle.width).toBeGreaterThan(rectangle.depth);
+    for (const other of rectangles.slice(index + 1)) {
+      const overlapX =
+        Math.min(rectangle.x + rectangle.width, other.x + other.width) -
+        Math.max(rectangle.x, other.x);
+      const overlapZ =
+        Math.min(rectangle.z + rectangle.depth, other.z + other.depth) -
+        Math.max(rectangle.z, other.z);
+      expect(overlapX > 1e-6 && overlapZ > 1e-6).toBe(false);
+    }
+    const scale = placements[index].persistedScale;
+    expect(scale.x).toBe(scale.y);
+    expect(scale.x).toBe(scale.z);
+  }
+});
+
+test('storehouse plank ends are staggered without a short repeating course pattern', () => {
+  const { map, area } = storehouseFloorFixture();
+  const placements = hearthfoldStorehouseFloor(map, area);
+  expect(hearthfoldStorehouseFloor(map, area)).toEqual(placements);
+  expect(hearthfoldStorehouseFloor(storehouseFloorFixture(72).map, area)).not.toEqual(placements);
+  const courses = new Map();
+  const boardVariants = new Map();
+  for (const [index, rectangle] of plankFootprints(map, placements).entries()) {
+    if (rectangle.z >= 20 - 1e-6) continue;
+    const key = rectangle.z.toFixed(6);
+    const ends = courses.get(key) || [];
+    ends.push(rectangle.x + rectangle.width);
+    courses.set(key, ends);
+    const variants = boardVariants.get(key) || new Set();
+    variants.add(getHearthfoldAsset(placements[index].modelKey).meshOffsetZ);
+    boardVariants.set(key, variants);
+  }
+  expect([...boardVariants.values()].every((variants) => variants.size >= 2)).toBe(true);
+  const phases = [...courses.values()].map(
+    (ends) => Math.round((Math.min(...ends) % (20 / 3)) / (5 / 3)) % 4
+  );
+  expect(new Set(phases).size).toBeGreaterThanOrEqual(3);
+  for (let index = 1; index < phases.length; index++)
+    expect(phases[index]).not.toBe(phases[index - 1]);
+  for (let period = 2; period <= 8; period++)
+    expect(phases.some((phase, index) => index >= period && phase !== phases[index - period])).toBe(
+      true
+    );
+});
+
+test('the receiving storehouse has a real T-shaped wall perimeter and a clear loading aperture', () => {
+  const spec = make('storehouse');
+  expect(solidAt(spec, [4, 1, 6])).toBe(false);
+  expect(solidAt(spec, [-4, 1, 6])).toBe(false);
+  expect(solidAt(spec, [2, 1, 5])).toBe(true);
+  expect(solidAt(spec, [4, 1, -2])).toBe(true);
+  expect(solidAt(spec, [0.1, 1, 8])).toBe(false);
+  expect(solidAt(spec, [1.7, 1, 8])).toBe(true);
+});
+
+test('the shrine shoulders meet the rounded apse without closing its central opening', () => {
+  const spec = make('shrine');
+  for (const z of [-3.08, 3.08])
+    for (const y of [0.8, 2.6, 4.5]) expect(solidAt(spec, [2, y, z])).toBe(true);
+  expect(solidAt(spec, [2, 1, 0])).toBe(false);
+});
+
+test('the rotunda remains open between its authored columns instead of becoming a rectangular room', () => {
+  const spec = make('covered');
+  expect(solidAt(spec, [2.1, 1.5, 0])).toBe(true);
+  expect(solidAt(spec, [1.82, 1.5, 1.05])).toBe(false);
+  expect(solidAt(spec, [0, 0.6, 0])).toBe(true);
+  expect(solidAt(spec, [0, 1.5, 1.5])).toBe(false);
+});
+
+test('the native observation levels use the source deck elevations without adding house stairs', () => {
+  for (const kind of ['watch', 'lookout']) {
+    const spec = make(kind);
+    const upper = buildingLevels(spec).find(({ id }) => id === 1);
+    const modules = hearthfoldBuildingModules(spec, { interior: true, floor: 1 });
+    expect(spec.building.stairs).toBe(false);
+    expect(
+      solidAt(
+        spec,
+        kind === 'watch'
+          ? [0.5, upper.elevationFeet * 0.3 - 0.01, 0]
+          : [1, upper.elevationFeet * 0.3 - 0.01, -0.9]
+      )
+    ).toBe(true);
+    expect(modules).toHaveLength(1);
+    expect(modules[0].positionFeet.y + upper.elevationFeet + spec.baseFeet).toBeCloseTo(0, 8);
+    expect(getHearthfoldAsset(modules[0].modelKey).meshClipY.side).toBe('below');
+  }
+});
+
+test('approved source-backed recipes reject resizing and resolve every architectural model', () => {
+  for (const kind of Object.keys(HEARTHFOLD_VILLAGE_SUPPORT)) {
+    const spec = make(kind);
+    expect(() => createStructure({ ...spec, widthFeet: spec.widthFeet + 5 })).toThrow(
+      /source footprint/i
+    );
+    const modules = hearthfoldBuildingModules(spec);
+    expect(modules.length).toBeGreaterThan(0);
+    for (const part of modules)
+      expect(getHearthfoldAsset(part.modelKey)?.kind).toBe('construction-piece');
+  }
+});

@@ -17,6 +17,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 import { getBiomeSceneryAsset } from '../../../../src/config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_CARGO_PLANKS } from '../../../../src/config/assets/HearthfoldVillageAssets.js';
 import {
   HEARTHFOLD_CAVE_GRID_LINE_OFFSET,
   HEARTHFOLD_GENERATION_BIOMES,
@@ -76,6 +77,54 @@ function preparationFixture() {
 
 describe('Instanced model transforms', () => {
   const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
+
+  test('native tower preparation removes the measured door leaf and roof without modifying the source', () => {
+    const door = new BoxGeometry(0.2, 0.7, 0.1).translate(0.4, 0.4, 0.58);
+    const frame = new BoxGeometry(0.2, 0.7, 0.1).translate(1, 0.4, 0.8);
+    const roof = new BoxGeometry(0.2, 0.2, 0.1).translate(0.4, 4, 0.58);
+    const geometry = mergeGeometries([door, frame, roof]);
+    const before = Array.from(geometry.getAttribute('position').array);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const prepared = createPlaceableModelGeometry(three, root, 'hearthfold-watchtower-roofless');
+    try {
+      prepared.geometry.computeBoundingBox();
+      expect(prepared.geometry.boundingBox.min.x).toBeCloseTo(0.9);
+      expect(prepared.geometry.boundingBox.max.x).toBeCloseTo(1.1);
+      expect(prepared.geometry.boundingBox.max.y).toBeCloseTo(0.75);
+      expect(Array.from(geometry.getAttribute('position').array)).toEqual(before);
+      expect(prepared.geometry.getAttribute('uv').count).toBe(
+        prepared.geometry.getAttribute('position').count
+      );
+    } finally {
+      prepared.geometry.dispose();
+      for (const part of [geometry, door, frame, roof]) part.dispose();
+      material.dispose();
+    }
+  });
+
+  test('a cargo valley clips source roof triangles at their joint rather than stretching the model', () => {
+    const geometry = new BoxGeometry(2, 0.1, 2).translate(0, 0.5, 0);
+    const before = Array.from(geometry.getAttribute('position').array);
+    const material = new MeshStandardMaterial();
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const prepared = createPlaceableModelGeometry(three, root, 'hearthfold-cargo-valley-main-west');
+    try {
+      const positions = prepared.geometry.getAttribute('position');
+      expect(positions.count).toBeGreaterThan(0);
+      for (let index = 0; index < positions.count; index++)
+        expect(positions.getX(index) + positions.getZ(index)).toBeLessThanOrEqual(1e-6);
+      expect(Array.from(geometry.getAttribute('position').array)).toEqual(before);
+      expect(prepared.geometry.getAttribute('normal').count).toBe(positions.count);
+      expect(prepared.geometry.getAttribute('uv').count).toBe(positions.count);
+    } finally {
+      prepared.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  });
 
   test.each([
     ['hearthfold-tavern-interior-window', -0.0725],
@@ -353,6 +402,75 @@ describe('Instanced model transforms', () => {
       material.dispose();
     }
   });
+
+  test('the cargo floor flattens only its planks, not lower joists or raised nail heads', () => {
+    const boards = new BoxGeometry(1, 0.02, 1).translate(0.5, -0.006, -0.5);
+    const joist = new BoxGeometry(0.15, 0.02, 1).translate(0.75, -0.028, -0.5);
+    const nail = new BoxGeometry(0.01, 0.0065, 0.01).translate(0.33, 0.00525, -0.03);
+    const geometry = mergeGeometries([boards, joist, nail]);
+    const material = new MeshStandardMaterial({ side: three.DoubleSide });
+    const root = new Mesh(geometry, material);
+    root.updateMatrixWorld(true);
+    const tile = createPlaceableModelGeometry(three, root, 'hearthfold-cargo-interior-floor');
+    const floor = new Mesh(tile.geometry, material);
+    floor.updateMatrixWorld(true);
+    try {
+      for (const [x, z] of [
+        [0.13, -0.37],
+        [0.73, -0.37],
+        [0.93, -0.37],
+        [0.33, -0.03],
+      ]) {
+        const ray = new three.Raycaster(new Vector3(x, 1, z), new Vector3(0, -1, 0));
+        expect(ray.intersectObject(floor)).toHaveLength(1);
+      }
+      expect(tile.geometry.getAttribute('uv')).toBeDefined();
+    } finally {
+      tile.geometry.dispose();
+      for (const part of [geometry, boards, joist, nail]) part.dispose();
+      material.dispose();
+    }
+  });
+
+  test.each([
+    [0, 4],
+    [3, 2],
+    [7, 1],
+  ])(
+    'cargo plank strip %s/%s keeps its true cropped footprint and one surface',
+    (row, quarters) => {
+      const boards = new BoxGeometry(1, 0.02, 1).translate(0.5, -0.006, -0.5);
+      const joist = new BoxGeometry(0.15, 0.02, 1).translate(0.75, -0.028, -0.5);
+      const nail = new BoxGeometry(0.01, 0.0065, 0.01).translate(0.33, 0.00525, -0.03);
+      const geometry = mergeGeometries([boards, joist, nail]);
+      const material = new MeshStandardMaterial({ side: three.DoubleSide });
+      const root = new Mesh(geometry, material);
+      root.updateMatrixWorld(true);
+      const tile = createPlaceableModelGeometry(
+        three,
+        root,
+        HEARTHFOLD_CARGO_PLANKS[row][quarters - 1]
+      );
+      const mesh = new Mesh(tile.geometry, material);
+      mesh.updateMatrixWorld(true);
+      try {
+        tile.geometry.computeBoundingBox();
+        const bounds = tile.geometry.boundingBox;
+        expect(bounds.min.toArray()).toEqual([0, 0, -0.125]);
+        expect(bounds.max.toArray()).toEqual([quarters / 4, 0, 0]);
+        const ray = new three.Raycaster(
+          new Vector3((quarters / 4) * 0.47, 1, -0.0625),
+          new Vector3(0, -1, 0)
+        );
+        expect(ray.intersectObject(mesh).length).toBe(1);
+        expect(tile.geometry.getAttribute('uv')).toBeDefined();
+      } finally {
+        tile.geometry.dispose();
+        for (const part of [geometry, boards, joist, nail]) part.dispose();
+        material.dispose();
+      }
+    }
+  );
 
   protectedTest.each(['forestTemperate', 'forestConifer', 'cavern'])(
     'real Hearthfold %s scenery is prepared without placeholder models',

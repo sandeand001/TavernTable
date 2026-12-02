@@ -787,10 +787,15 @@ props, not just the four initial shelf finishes.
       - [ ] Barn with hay and equipment (in progress: HF-BIOMES).
       - [x] Stable with animal stalls (visually accepted).
       - [x] Granary (visually accepted).
-      - [ ] Storehouse.
-      - [ ] Shrine.
+      - [x] Storehouse (visually accepted: 2–4 workers,
+            substantial mixed stock, delivery aisle, packing and tally desk).
+      - [x] Shrine (visually accepted: covered columned
+            rotunda for about six, apsidal neighborhood shrine for 8–12, and
+            an uncovered ribboned cairn/wayside altar).
       - [ ] Chapel (in progress: HF-BIOMES).
-      - [ ] Watch post.
+      - [x] Watch post (visually accepted: native Village tower
+            for 2–4 guards, roofed Camps lookout for two, and a palisade
+            gate/checkpoint with a single-level staff shelter).
       - [ ] Windmill with machinery and surroundings.
       - [ ] Watermill with machinery and surroundings.
     - **City residential**
@@ -849,6 +854,27 @@ props, not just the four initial shelf finishes.
           farmhouse interior, practical yard grouping, revised stable hay and
           watering, and granary's varied corner/wall stock are accepted.
           Preserve these arrangements during later work.
+    - [x] **Village-support source-native batch (visually accepted)** - The user
+          accepted all seven replacement designs on December 1 after navigation
+          review and the wall/floor corrections. The rejected recycled-shell
+          implementation and its exclusive helpers/tests were removed; its
+          backup remains rejected reference material only. Earlier accepted
+          buildings, farm layouts, CI enforcement and concurrent work are
+          preserved. The purpose/capacity briefs and source-design standards are in
+          [building standards](docs/BUILDING-STANDARDS.md#11-village-support-source-designs).
+          The accepted designs are the T-plan **Storehouse**, columned rotunda,
+          apsidal neighborhood shrine, ribboned wayside cairn, native Village
+          watchtower, Camps palisade lookout and gate/side-shelter checkpoint.
+          **Hearthfold Source Architecture Navigation Review** keeps them in a
+          separate six-map campaign: three furnished enclosed interiors, two
+          native-height observation decks and the outdoor structures.
+          Real-model host/player checks cover navigation, seven shrine windows,
+          external ladders, rotunda steps, the checkpoint lane, picking and
+          save/reopen. The complete nave/apse wall envelope and single-layer
+          floors are checked too. Storehouse flooring uses varied native boards
+          within staggered courses, not repeated square panels or colour bands;
+          stock, circulation and the optional wire grid are preserved.
+          Automatic settlement generation and clutter controls remain disabled.
     - [x] **Farm realistic-use corrections** -
           The first visual review rejected the granary's regular stock rows,
           per-stall stone troughs, a wall-facing hearth and unrealistic bed/

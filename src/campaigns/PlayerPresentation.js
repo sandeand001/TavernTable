@@ -9,6 +9,7 @@ import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './Interio
 import { mappedWindowView, portalPassageEntries } from './CampaignLogicalPassages.js';
 import { createShapedInteriorAreaWalls, publicCavernLayout } from './InteriorDungeonWalls.js';
 import { hearthfoldBuildingInteriorSpec } from './HearthfoldBuildingView.js';
+import { isHearthfoldVillageRenderedVolume } from '../terrain/HearthfoldVillageModel.js';
 import {
   hearthfoldBuildingPlacements,
   isHearthfoldBuilding,
@@ -260,6 +261,16 @@ export function playerRenderAssets(
         terrain.placeables.push(
           ...hearthfoldBuildingPlacements(building, map, { interior: !!nativeInterior })
         );
+      const nativeBuildingVolumeIds = physical.volumes
+        .filter(
+          (volume) =>
+            volume.operation === 'add' &&
+            (nativeBuildings.some((spec) => isHearthfoldVillageRenderedVolume(spec, volume.id)) ||
+              (nativeInterior?.nativeVolumePrefix &&
+                volume.id.startsWith(nativeInterior.nativeVolumePrefix)))
+        )
+        .map(({ id }) => id);
+      if (nativeBuildingVolumeIds.length) terrain.nativeBuildingVolumeIds = nativeBuildingVolumeIds;
       const result = {
         ...fields(map, ['id', 'name', 'originFeet', 'quarterTurns', 'base', 'grid']),
         locationId,

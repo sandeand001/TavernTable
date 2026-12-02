@@ -56,6 +56,7 @@ import {
   prepareHearthfoldTownhouseShowcase,
   prepareHearthfoldCottagePilot,
 } from './HearthfoldCottagePilot.js';
+import { prepareHearthfoldVillageSupportReview } from './HearthfoldVillageSupportReview.js';
 
 function generationSignature(gm) {
   return JSON.stringify({
@@ -153,6 +154,14 @@ async function generateHearthfoldPilot(gm, prepare, subject) {
 
 export async function generateHearthfoldCottagePilot(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldCottagePilot, 'cottage pilot');
+}
+
+export async function generateHearthfoldVillageSupportReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldVillageSupportReview,
+    'source-backed village architecture review'
+  );
 }
 
 export async function generateHearthfoldBuildingShowcase(gm) {
