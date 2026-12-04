@@ -2993,8 +2993,11 @@ tracked below; this is not a claim of production readiness.
       establish a navigation fix for its recorded whole-test timeout.
       Track unavailable full
       artwork coverage and intermittent native Windows/Node exits explicitly.
-      Final local QA approval, push and merge remain outstanding. PC-wide
-      QA-process changes remain owned by the separate handoff.
+      The committed application candidate `41bfb20` passed all 11 selected local
+      gates and 5,902 tests without skips. The owner retired the experimental
+      blocking verifier for TavernTable; normal project hooks and required
+      GitHub CI remain. Push, current-head CI confirmation and merge remain
+      outstanding.
 - [x] **Self-host pinned browser engines and verify offline startup** - Local
       hosting serves the pinned browser engines/addons without exposing
       dependency internals. Actual Chrome startup succeeds with external engine

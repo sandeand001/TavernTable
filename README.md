@@ -2629,10 +2629,17 @@ Exercise useful rendering, travel, saving and rejection coverage through current
 workflows instead. Format, protocol and migration checks remain relevant only
 where current loaders and endpoints still handle those inputs.
 
-Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
-the real-asset regressions remain required coverage, not optional replacements.
+Use `npm run test:unit` for quick local feedback. Before pushing, run the focused
+quality and behavioral checks needed for the changed code and its integration;
+do not replay every CI job locally. Before merging, require the current CI result,
+including its configured real-asset regressions.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
+
+The [repository Husky pre-commit hook](./.husky/pre-commit) checks architecture
+layering and staged sources. The experimental PC-wide blocking verifier is
+retired for TavernTable; do not re-enable it without owner approval. This does
+not remove project checks, required GitHub CI or branch protections.
 
 GitHub CI runs on pull requests, pushes to `main`, and explicit workflow dispatch.
 Other branch pushes do not start a duplicate full pipeline. Local edits and
