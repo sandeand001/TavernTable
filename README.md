@@ -172,8 +172,8 @@ Restart the local host after changing server code or bundled resource manifests.
 - The main menu opens on **Characters**, with **Compendium**, **Map creation**
   and **Settings** completing the four-tab layout. Dice history lives in each
   character sheet; the old shared Dice Log tab is retired. The separate
-  **Roll Dice** controls remain available, and existing shared-roll archives
-  are retained in campaign saves.
+  **Roll Dice** controls remain available. Campaigns preserve character-owned
+  history, not the retired global roll archive.
 - Menu buttons and text entries share consistent typography, padding, borders
   and corners. Selected, disabled and destructive controls retain distinct
   states; radial geometry and native toggles keep their functional shapes.
@@ -199,10 +199,9 @@ Restart the local host after changing server code or bundled resource manifests.
   explicit background, surface, text, accent, title, secondary, tertiary and
   border roles, including paired foreground colors. All pickers preview live;
   custom colors are not automatically corrected for contrast. Choosing a preset
-  turns Custom off without discarding its choices. Previously stored custom
-  colors and mode survive the appearance-schema upgrade without an account write.
-  Version-one/two settings keep their existing material opacity until explicitly
-  adjusted; saved manual opacity follows the account, including an exact 0%.
+  turns Custom off without discarding its choices. Current appearance settings
+  use schema version 3; early development schemas are no longer migrated.
+  Saved manual opacity follows the account, including an exact 0%.
   Preset readability checks cover navigation, settings, the compendium, all six
   sheet views and gradient/translucent surfaces against black and white map
   extremes. Rendered-pixel tests verify that real sidebar and sheet content
@@ -323,15 +322,15 @@ Browser/editor restarts do not remove acknowledged host saves. A missing,
 unwritable or disconnected host reports an error instead of silently switching
 campaigns back to IndexedDB. After a host restart, reload the page to reconnect.
 
-Existing browser-only campaigns are not erased or automatically overwritten:
-the picker offers **Copy to host** for each one visible in that browser profile.
-This validates a complete backup and creates a separate host campaign. Campaign
-**Export** remains the portable, independent backup mechanism. Stop the host
+Campaign authority is durable host or explicit cloud storage; browser-primary
+campaigns and the old browser-to-host migration are retired. Browser-local
+catalog and artwork caches remain supported. Campaign **Export** remains the
+portable, independent backup mechanism. Stop the host
 before copying its data directory for a consistent whole-database backup; retain
 the directory's SQLite companion files if they are present.
 
-The host uses the same edition/source validation, atomic character-and-scene
-transactions and stale-write checks as browser storage. Two tabs cannot silently
+The host enforces edition/source validation, atomic character-and-scene
+transactions and stale-write checks. Two tabs cannot silently
 overwrite newer campaign revisions; reopen a stale campaign before continuing.
 The host bounds each JSON request to 64 MiB in addition to the existing scene,
 character and backup limits; oversized requests fail explicitly.
@@ -422,7 +421,12 @@ Ordinary Jest tests do not need emulators; `tests/cloud` runs separately with
 Node's native test runner so native SDK upload/stream behavior is preserved.
 Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
-Trusted unit, integration, cloud and browser CI jobs provision the same private
+The loopback local/cloud-development hosts serve pinned Three/Cannon browser
+modules from the installed dependencies through a restricted public module route;
+engine startup does not depend on third-party CDN availability. Raw
+`node_modules`, package metadata and non-module files remain private. The source
+HTML's pinned CDN declarations remain available to standalone/static packaging.
+Trusted unit, Node, integration, cloud and browser CI jobs provision the same private
 artwork key file, so licensed real-model checks run rather than silently skipping.
 The profile requires both encrypted Actions secrets, `TAVERNTABLE_HEARTHFOLD_KEY`
 and `TAVERNTABLE_QUATERNIUS_CHARACTER_KEY`; a partial profile fails during setup
@@ -656,8 +660,8 @@ editing, rules, animation control or persistence work off the CPU.
 
 Wait for campaign autosave to report **Saved** before restarting a browser or
 host. Host-backed campaigns are shared across browsers using the same host data
-directory. Legacy browser-only campaigns remain profile-specific until explicitly
-copied to host storage.
+directory. Browser-local catalogs and private participant caches are not an
+alternative campaign authority.
 
 ## Camera views
 
@@ -944,7 +948,7 @@ Connected-map campaigns show a compact **Locations, areas & focus** tab for the 
 
 Each map remembers its camera framing, including across campaign reopening.
 Browsing or focusing preserves creature identities, positions, character resources,
-movement spent, the active turn and shared roll history. Opening a character sheet
+movement spent, the active turn and character roll history. Opening a character sheet
 or activating its tab explicitly focuses the creature's actual map and position,
 not its mirrored model. This also applies to keyboard tabs and pop-out sheets.
 All local creature-selection routes focus that creature's actual map and position,
@@ -1263,10 +1267,9 @@ silently substituted. You can still add, move, resize or remove manual windows
 on any wall.
 
 The optional versioned window-layout recipe is saved with the building.
-Version 2 saves its composition seed; version-1 spacing recipes and existing
-saved buildings without a recipe keep their old automatic windows, including
-on resize; loading never removes manual features or silently changes a facade.
-New construction or explicit regeneration uses the new recipes.
+Version 2 saves its composition seed, and version 3 adds symmetric fortress
+compositions. Version-1 spacing recipes are retired. Current buildings without
+a recipe use the default automatic layout; manual features remain editable.
 Generated variable windows use the normal feature controls: resize one to save a
 manual override, or remove it without respawning its automatic counterpart.
 
@@ -1452,9 +1455,8 @@ doorways, portals and floor connectors stay accessible. In
 **Locations, areas & focus -> Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
 creatures or modified room contents are refused.
-For older shaped caverns, **Update cavern relief** in the overview upgrades
-unchanged, unoccupied rooms with the restored terrain and regenerates their
-scenery. Rooms with creatures or authored content are protected.
+Saved natural caverns use recipe 7 and planned caverns use recipe 14.
+Earlier development recipes and their one-off upgrade control are retired.
 
 Floor connectors use paid travel; controls show up or down from their actual
 landings. Access indicators and a minimizable legend appear only for the DM in
@@ -1467,8 +1469,8 @@ they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and
 preserve movement costs. Players are not shown a ground height when the
-supporting floor is hidden. Existing layouts retain their original fixtures;
-new straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
+supporting floor is hidden. Current layouts use connector fixtures version 4;
+straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
 and upper-floor openings. Straight and spiral stairs have physical supports,
 and their upper openings show a depth-compressed, render-only relief of the
 staircase so the treads remain visible without widening the hole. It does not
@@ -1675,7 +1677,7 @@ separate resource databases, not a filter over a mixed catalog.
   still lose changes that have not yet been acknowledged; storage failures remain
   visible rather than reporting a successful save.
   Active combat resumes its turn, remaining movement/actions/attacks and completed
-  sheet/shared roll history. Unfinished dice requests are not replayed or charged.
+  character roll history. Unfinished dice requests are not replayed or charged.
   Undo receipts, open sheet tabs, window positions and transient visual animations
   remain session-local.
 - **Campaigns** above the board saves before returning to the picker. Each campaign
@@ -2563,12 +2565,17 @@ Hard-refresh and regenerate to apply these changes to a new map.
 
 `npm run test:cloud` is the separate real-SDK emulator integration gate described
 above. It requires Java 21+; it does not deploy or test against production.
+`npm run test:node` runs service-independent packaging, host startup, projection
+and protected-model checks with Node's native runner, without Firebase emulators.
 
 | Command                                | Purpose                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
 | `npm test`                             | Run the full Jest suite, including real-asset integration tests                 |
 | `npm run test:unit`                    | Run fast unit and mocked-boundary tests without the real-model suites           |
 | `npm run test:integration`             | Run integration tests that load actual FBX, OBJ, and GLB model assets           |
+| `npm run test:node`                    | Run service-independent native Node integration checks                          |
+| `npm run test:cloud`                   | Run the automatic real-SDK emulator integration suite                           |
+| `npm run test:browser`                 | Run automatic current-user-flow Chrome/WebGL checks                             |
 | `npm run test:stable -- --watch=false` | Run the full Jest suite serially with open-handle detection                     |
 | `npm run test:watch`                   | Run tests in watch mode                                                         |
 | `npm run test:coverage`                | Generate a new coverage report                                                  |
@@ -2589,8 +2596,31 @@ package manifest for this app; lint configuration remains under
 - [tests/helpers](./tests/helpers/): shared fixtures used by either group.
 - [tests/cloud](./tests/cloud/): explicit demo-only native SDK integration checks,
   run with `npm run test:cloud`, not the ordinary Jest command.
+- [tests/node](./tests/node/): service-independent native Node integration checks,
+  run with `npm run test:node`; neither Jest nor the emulator runner collects them.
 - [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
   with `npm run test:browser`, not Jest.
+- [tools/manual](./tools/manual/): explicitly invoked diagnostics, design
+  checklists and source inventories, outside all automatic discovery roots.
+
+### Deliberately manual checks
+
+| Command                             | Purpose                                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `npm run manual:live-play`          | Local nine-player-plus-DM live-play/latency exercises              |
+| `npm run manual:live-play:cloud`    | The ten-managed-SDK-client cloud live-play exercise                |
+| `npm run manual:design:unit`        | Fixed building/pilot design approval checklists                    |
+| `npm run manual:design:browser`     | Browser building approvals and the broad scenery screenshot survey |
+| `npm run manual:assets`             | Downloaded-pack and source-CSV ingestion inventory                 |
+| `npm run manual:recovery`           | Broad multi-worker/process-loss qualification                      |
+| `npm run manual:capacity`           | The exact maximum-size complete-file transfer exercise             |
+| `npm run manual:projection-profile` | Explicit projection CPU qualification                              |
+
+These are not CI, hook, scheduled, default-test or automatic-verifier requirements.
+Do not split or rename the ten-participant drill into replacement automatic tests.
+Run a design checklist while that design is being built, then retire superseded
+stages after actual signoff. Keep concise current geometry/rendering/gameplay
+regressions; screenshots without comparisons do not constitute visual approval.
 
 Tests follow current application behavior. Retiring a workflow also retires its
 acceptance scenarios and exclusive fixtures; do not keep an old visual workflow
@@ -2604,7 +2634,9 @@ the real-asset regressions remain required coverage, not optional replacements.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
 
-GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+GitHub CI runs on pull requests, pushes to `main`, and explicit workflow dispatch.
+Other branch pushes do not start a duplicate full pipeline. Local edits and
+unpushed commits never start GitHub CI.
 CI uses the project Node version in [.nvmrc](.nvmrc). The first-party checkout,
 setup and artifact actions separately use Node 24 runtimes; updating the project
 version alone does not update those actions.
@@ -2633,9 +2665,9 @@ capture the authenticated asset-key response. Do not override that protection wi
 Ordinary browser actions have a 30-second deadline so missing controls fail
 promptly; longer generation/render waits must declare their own bounded budgets.
 Player startup waits for the real application and its opening dialog to finish,
-not just the first model to appear. The Hearthfold scenery matrix is partitioned
-by current biome family, with each heavier Underground variant independently
-sharded; the same 48 current variants remain covered. CI uses the existing
+not just the first model to appear. The broad per-family Hearthfold scenery
+survey is an explicit manual design tool, not permanent automated visual approval.
+Current functional rendering and error checks remain automatic. CI uses the existing
 half-device-pixel-ratio software-rendering profile consistently for host and
 player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
 fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
@@ -2662,9 +2694,12 @@ smoke checks. Consolidate overlapping cases around the public behavior they
 protect; keep meaningful table-driven inputs and remove obsolete coverage
 alongside its unused production code.
 
-Coverage check (October 30, 2026): the existing 60% global branch threshold is
-unmet both at the starting commit (56.82%) and after this cleanup (56.83%).
-All test cases pass; the threshold and full-suite coverage selection are unchanged.
+Coverage is an on-demand diagnostic. The configured 60% global thresholds apply
+when coverage is requested through `test:coverage` or the coverage-enabled Jest
+`test:ci` script. GitHub CI's selected unit/integration commands do not request
+coverage; that package script is not the complete GitHub CI workflow. Do not
+interpret a test-only PASS as a coverage PASS or chase a percentage by adding
+low-value tests. Historical snapshots below do not verify a newer candidate.
 
 ### Verification snapshot: November 19, 2026
 
@@ -2684,10 +2719,13 @@ All test cases pass; the threshold and full-suite coverage selection are unchang
 - The [archived handoff](./.attic/HANDOFF.md) contains historical maintenance
   context. Current setup and active work live here and in [TODO.md](./TODO.md).
 
-The humanoid contracts replay actual FBXs on every registered appearance:
-grounding, shared locomotion, live gait changes, movement budgets, double-cost
-climbs, frozen wall poses, two-hand ledge grips, gravity-driven falls, every
-manual action, asynchronous failures and removal/loading races. Browser checks
+With the required private-art profile configured, per-appearance contracts
+replay actual FBXs for grounding, locomotion, frozen wall poses, two-hand grips,
+body bounds and manual actions. Shared gameplay rules, asynchronous failures
+and removal/loading races use representative rigs or controlled animation
+fixtures. Root-only directional checks use normalization classes; posed-body
+and wall-contact checks retain the full per-rig products. A run without the
+private profile is not complete artwork coverage. Browser checks
 also decoded the imported 2048-pixel textures and exercised body picking and the
 eight-action menu. The earlier `webgl_unavailable` result was caused by an
 overly strict application startup check, not missing browser support. The

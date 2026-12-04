@@ -1,19 +1,24 @@
 /** @jest-environment node */
 import { parseBrowserTestList, selectBrowserShard } from '../../../tools/run-browser-shard.js';
 
-test('all cases run exactly once while contiguous heavyweight artwork cases spread across every shard', () => {
-  const catalog = Array.from({ length: 136 }, (_, index) => {
-    const name = index >= 60 && index < 90 ? 'Hearthfold artwork' : 'ordinary workflow';
-    return `host.spec.js:${index + 1}:1 \u203a ${name} ${index}`;
-  });
-  const shards = Array.from({ length: 8 }, (_, index) => selectBrowserShard(catalog, index + 1, 8));
-  expect(shards.flat().sort()).toEqual([...catalog].sort());
-  const artworkCounts = shards.map(
-    (shard) => shard.filter((entry) => entry.includes('Hearthfold artwork')).length
-  );
-  expect(Math.min(...artworkCounts)).toBe(3);
-  expect(Math.max(...artworkCounts)).toBe(4);
-});
+test.each([136, 137])(
+  'all %i cases run exactly once while contiguous heavyweight artwork cases spread across every shard',
+  (total) => {
+    const catalog = Array.from({ length: total }, (_, index) => {
+      const name = index >= 60 && index < 90 ? 'Hearthfold artwork' : 'ordinary workflow';
+      return `host.spec.js:${index + 1}:1 \u203a ${name} ${index}`;
+    });
+    const shards = Array.from({ length: 8 }, (_, index) =>
+      selectBrowserShard(catalog, index + 1, 8)
+    );
+    expect(shards.flat().sort()).toEqual([...catalog].sort());
+    const artworkCounts = shards.map(
+      (shard) => shard.filter((entry) => entry.includes('Hearthfold artwork')).length
+    );
+    expect(Math.min(...artworkCounts)).toBe(3);
+    expect(Math.max(...artworkCounts)).toBe(4);
+  }
+);
 
 test('the official catalog preserves complete parameterized test identities', () => {
   const first = 'host.spec.js:10:1 \u203a rooms \u203a first';

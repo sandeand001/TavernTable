@@ -1,6 +1,5 @@
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 import { restoreCombat } from '../entities/characters/combat/persistence.js';
-import { copyRollSummary } from '../systems/dice/rollSummary.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
@@ -215,22 +214,14 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     const visibility = terrain.sceneryVisibility;
     if (
       !record(visibility) ||
-      Object.keys(visibility).some(
-        (key) =>
-          !(
-            visibility.version === 2 ? ['version', 'models', 'sightOwners'] : ['version', 'models']
-          ).includes(key)
-      ) ||
-      ![1, 2].includes(visibility.version) ||
+      Object.keys(visibility).some((key) => !['version', 'models', 'sightOwners'].includes(key)) ||
+      visibility.version !== 2 ||
       !Array.isArray(visibility.models) ||
       visibility.models.length > 50000 ||
-      (visibility.version === 2 &&
-        (!Array.isArray(visibility.sightOwners) ||
-          visibility.sightOwners.length !== (terrain.sightBounds?.length ?? 0) ||
-          new Set(visibility.sightOwners).size !== visibility.sightOwners.length ||
-          visibility.sightOwners.some(
-            (index) => !integer(index, 0, terrain.placeables.length - 1)
-          )))
+      !Array.isArray(visibility.sightOwners) ||
+      visibility.sightOwners.length !== (terrain.sightBounds?.length ?? 0) ||
+      new Set(visibility.sightOwners).size !== visibility.sightOwners.length ||
+      visibility.sightOwners.some((index) => !integer(index, 0, terrain.placeables.length - 1))
     )
       failure('scenery visibility');
     const modelKeys = new Set();
@@ -460,16 +451,16 @@ export function validateScene(scene, { ruleset, library }) {
   }
   const shaftHoles = new Map();
   for (const layout of scene.interiorLayouts || []) {
-    if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+    if (!layout.connectorFixtureVersion === 4) continue;
     const areaMaps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
     for (const connection of layout.plan.connections) {
       const flight =
-        layout.connectorFixtureVersion >= 4 &&
+        layout.connectorFixtureVersion === 4 &&
         ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind);
       if (
         !['ladder', 'rope'].includes(connection.kind) &&
         !flight &&
-        !(layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door')
+        !(layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door')
       )
         continue;
       for (const end of connection.ends) {
@@ -717,22 +708,6 @@ export function validateScene(scene, { ruleset, library }) {
     scene.creatures.find((creature) => creature.id === selection).mapId !== scene.view.mapId
   )
     failure('focused creature map');
-  if (!Array.isArray(scene.rollLog) || scene.rollLog.length > 50) failure('shared roll log');
-  for (const entry of scene.rollLog) {
-    if (
-      !record(entry) ||
-      typeof entry.message !== 'string' ||
-      entry.message.length > 10000 ||
-      typeof entry.type !== 'string' ||
-      entry.type.length > 100 ||
-      typeof entry.timestamp !== 'string' ||
-      entry.timestamp.length > 100 ||
-      !Number.isFinite(entry.id)
-    )
-      failure('shared roll log');
-    if (entry.rollResult !== null && entry.rollResult !== undefined)
-      copyRollSummary(entry.rollResult);
-  }
   restoreCombat(scene.combat, placeholders, library);
   for (const effect of scene.combat.effects || [])
     if (

@@ -17,6 +17,7 @@ import {
 } from '../../../../../src/rules/targeting/assessment.js';
 import classic from '../../../../../assets/data/resources/srd-2014-5.1-seed.1.json';
 import revised from '../../../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
+import { installControlledFlightAnimations } from '../../../../helpers/controlledFlightAnimations.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(),
@@ -85,39 +86,7 @@ function fixture({
     getCharacter: (entry) => getTokenCharacter(gm, entry, gm.characterServices),
     onChanged: jest.fn(),
   });
-  const keys = [
-    'idle',
-    'walk',
-    'run',
-    'hover',
-    'fly',
-    'fall',
-    'fallLoop',
-    'proneLanding',
-    'prone',
-    'standUp',
-  ];
-  const data = {
-    actions: Object.fromEntries(
-      keys.map((key) => [
-        key,
-        {
-          time: 0,
-          paused: false,
-          getClip: () => ({ duration: 0.8, tracks: [] }),
-          isScheduled: () => false,
-        },
-      ])
-    ),
-    clips: Object.fromEntries(keys.map((key) => [key, 0.8])),
-    profile: { walkSpeed: 2, runSpeed: 4 },
-    landingContactTimes: { fall: 0.15, proneLanding: 0 },
-    current: 'idle',
-  };
-  adapter._tokenAnimationData.set(token, data);
-  adapter._setAnimation = jest.fn((entry, key) => {
-    data.current = key === 'idle' && getTokenConditions(entry).includes('prone') ? 'prone' : key;
-  });
+  const data = installControlledFlightAnimations(adapter, token);
   combat.startTurn(token);
   return { token, gm, library, combat, adapter, data };
 }

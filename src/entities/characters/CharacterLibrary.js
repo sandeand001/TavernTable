@@ -122,24 +122,18 @@ export class CharacterLibrary {
     const data = JSON.parse(text);
     if (
       data?.format !== 'taverntable-character' ||
-      ![1, 2, 3, 4].includes(data.version) ||
+      data.version !== 4 ||
       !data.character ||
-      (data.version >= 2 && !data.rest) ||
-      (data.version >= 3 && !data.actions) ||
-      (data.version >= 4 && !data.layout)
+      !data.rest ||
+      !data.actions ||
+      !data.layout
     ) {
       throw new Error('Unsupported character backup format');
     }
     const character = { ...data.character, id: globalThis.crypto.randomUUID() };
     validateNpcCopyGroup(character);
     delete character.duplicateGroup;
-    this.rest.restore(
-      character,
-      data.version >= 2 ? data.rest : null,
-      data.character.id,
-      data.version >= 3 ? data.actions : null,
-      data.version >= 4 ? data.layout : null
-    );
+    this.rest.restore(character, data.rest, data.character.id, data.actions, data.layout);
     return character.id;
   }
 

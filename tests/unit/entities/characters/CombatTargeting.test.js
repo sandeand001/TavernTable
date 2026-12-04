@@ -253,14 +253,15 @@ test('non-unit directions and unsupported saved area fields cannot enter persist
   ).toThrow();
 });
 
-test('old combat snapshots without areas remain valid and malformed effects do not partially restore', () => {
+test('current empty effects restore and malformed effects cannot partially replace combat state', () => {
   session.startTurn(caster);
-  const legacy = session.snapshot();
-  delete legacy.effects;
+  const snapshot = session.snapshot();
+  expect(snapshot.effects).toEqual([]);
   const restored = new CombatSession({ library });
-  restored.restore(legacy, [caster, other]);
+  restored.restore(snapshot, [caster, other]);
   expect(restored.effects).toEqual([]);
-  const invalid = { ...legacy, effects: [{ version: 1, id: 'broken' }] };
+  const before = restored.snapshot();
+  const invalid = { ...snapshot, effects: [{ version: 1, id: 'broken' }] };
   expect(() => restored.restore(invalid, [caster, other])).toThrow();
-  expect(restored.status(caster).actions).toBe(1);
+  expect(restored.snapshot()).toEqual(before);
 });

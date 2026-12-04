@@ -19,18 +19,15 @@ import {
 import { logicalPassageEndpoint } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
-import { boundsIntersectSolid, pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
-import { FootprintIndex } from '../../../src/terrain/FootprintIndex.js';
+import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
+
 import { navigationGeometry } from '../../../src/scene/token-adapter/movement/SurfaceMotion.js';
 import { interiorStairLayout } from '../../../src/campaigns/InteriorStairGeometry.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { buildExteriorCavernWallGeometry } from '../../../src/scene/terrain/ExteriorCavernWallView.js';
 import { interiorFootprint } from '../../../src/scene/terrain/InteriorFootprint.js';
 import { getMapTerrainAppearance } from '../../../src/scene/terrain/TerrainMaterialFactory.js';
-import {
-  BoundaryWallCutaway,
-  dungeonBoundaryWalls,
-} from '../../../src/scene/terrain/BoundaryWallCutaway.js';
+
 import { buildPlayerTerrainView } from '../../../src/scene/terrain/PlayerTerrainView.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
 import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
@@ -103,25 +100,6 @@ function fixture() {
     ],
   };
   return { scene, context, plan };
-}
-
-function useLegacyShapedCaverns(prepared, plan, recipeVersion = 13) {
-  for (const { areaId, mapId } of prepared.areas) {
-    const area = plan.areas.find(({ id }) => id === areaId);
-    const map = prepared.scene.maps.find(({ id }) => id === mapId);
-    if (!area.shape || !CAVERN_BIOME_KEYS.includes(map.terrain.biome)) continue;
-    const terrain = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: map.terrain.biome,
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: 4,
-      recipeVersion,
-    });
-    Object.assign(map.terrain, terrain);
-    delete map.grid.interiorMask;
-    delete map.grid.exteriorWalls;
-  }
-  return prepared;
 }
 
 function expectRoomViewFootprint(world, assets, floor, inside, outside) {
@@ -615,7 +593,7 @@ test('a ring-shaped room keeps its center empty in DM and player terrain views',
   const cavern = createInteriorAreaTerrain(plan, 'ring', {
     biomeKey: 'cavern',
     seed: 42,
-    recipeVersion: 13,
+    recipeVersion: 14,
   });
   for (let z = 0; z < cavern.heights.length; z++)
     for (let x = 0; x < cavern.heights[z].length; x++)
@@ -721,518 +699,6 @@ test.each(['rectangle', 'circle'])(
     expect(() => world.planLogicalPassage(passage.id, 'map-main', entry)).not.toThrow();
   }
 );
-
-test.each([
-  {
-    name: 'joined',
-    parts: [
-      { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
-      { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
-    ],
-  },
-  {
-    name: 'circular',
-    size: 55,
-    parts: [{ kind: 'circle', xFeet: 0, zFeet: 0, widthFeet: 55, depthFeet: 55 }],
-  },
-  {
-    name: 'ring',
-    parts: [
-      { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 5 },
-      { kind: 'rectangle', xFeet: 55, zFeet: 5, widthFeet: 5, depthFeet: 50 },
-      { kind: 'rectangle', xFeet: 0, zFeet: 55, widthFeet: 60, depthFeet: 5 },
-      { kind: 'rectangle', xFeet: 0, zFeet: 5, widthFeet: 5, depthFeet: 50 },
-    ],
-  },
-])(
-  'legacy $name cavern floors support their grid without protruding rock cells',
-  ({ parts, size = 60 }) => {
-    const area = {
-      id: 'room',
-      floorId: 'ground',
-      xFeet: 0,
-      zFeet: 0,
-      widthFeet: size,
-      depthFeet: size,
-      shape: { parts },
-    };
-    const plan = {
-      version: 1,
-      floors: [{ id: 'ground', elevationFeet: 0 }],
-      areas: [area],
-      connections: [
-        { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 25 }] },
-      ],
-    };
-    const terrain = createInteriorAreaTerrain(plan, area.id, {
-      biomeKey: 'cavern',
-      seed: 42,
-      recipeVersion: 13,
-    });
-    const geometry = new TerrainGeometry({
-      widthFeet: area.widthFeet,
-      depthFeet: area.depthFeet,
-      getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
-    });
-    geometry.load(terrain.geometry);
-    const mismatches = [];
-    const ridges = [];
-    for (let z = 0; z < terrain.heights.length; z++)
-      for (let x = 0; x < terrain.heights[z].length; x++) {
-        if (!interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5)) continue;
-        const height = terrain.heights[z][x];
-        if (height > -5) {
-          ridges.push([x, z]);
-          continue;
-        }
-        const expected = height * 1.5;
-        if (
-          geometry
-            .getSolidSpansAt((x + 0.5) * 5, (z + 0.5) * 5)
-            .some((span) => span.id === `${area.id}:shape:wall` && span.top > expected + 5)
-        )
-          continue;
-        const support = geometry.findSupport((x + 0.5) * 5, (z + 0.5) * 5, {
-          belowFeet: expected + 1e-6,
-          clearanceFeet: 5,
-        });
-        if (!support || Math.abs(support.heightFeet - expected) > 1e-6)
-          mismatches.push({ x, z, expected, actual: support?.heightFeet });
-      }
-    expect(mismatches.slice(0, 3)).toEqual([]);
-    expect(ridges).toEqual([]);
-  }
-);
-
-test('exterior cavern walls are physical outside the drawn floor and leave passage tunnels clear', () => {
-  const { scene, context } = fixture();
-  const plan = {
-    version: 1,
-    floors: [{ id: 'ground', elevationFeet: 0 }],
-    areas: [
-      {
-        id: 'room',
-        floorId: 'ground',
-        xFeet: 0,
-        zFeet: 0,
-        widthFeet: 30,
-        depthFeet: 30,
-        shape: {
-          parts: [
-            { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 15 },
-            { kind: 'rectangle', xFeet: 0, zFeet: 15, widthFeet: 15, depthFeet: 15 },
-          ],
-        },
-      },
-    ],
-    connections: [
-      { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
-    ],
-  };
-  const prepared = prepareDungeonInteriorScene(scene, context, plan, {
-    mapId: 'map-main',
-    biomeKey: 'cavern',
-    seed: 42,
-  });
-  useLegacyShapedCaverns(prepared, plan);
-  const world = CampaignWorld.fromScene(prepared.scene, context);
-  const map = world.getMap('map-main');
-  expect([map.grid.cols, map.grid.rows]).toEqual([6, 6]);
-  const floor = map.terrain.heights[0][0] * 1.5;
-  const obstacles = world.getObstacles({ mapId: 'map-main' });
-  const sight = (x) =>
-    physicalSegmentSight({ x, y: floor + 5, z: -4 }, { x, y: floor + 5, z: -1 }, obstacles);
-  expect(sight(7.5)).toBe(false);
-  expect(sight(12.5)).toBe(true);
-  const movementBlocked = (x, solids) => {
-    const body = {
-      min: { x: x - 0.5, y: floor + 0.1, z: -4 },
-      max: { x: x + 0.5, y: floor + 4.9, z: -1 },
-    };
-    return solids.some((solid) => boundsIntersectSolid(body, solid, 1e-6));
-  };
-  expect(movementBlocked(7.5, obstacles)).toBe(true);
-  expect(movementBlocked(12.5, obstacles)).toBe(false);
-  const walls = buildExteriorCavernWallGeometry({
-    world,
-    map,
-    three,
-    includeLintelAttribute: true,
-  });
-  walls.computeBoundingBox();
-  expect(walls.boundingBox.min.x).toBeCloseTo(-1);
-  expect(walls.boundingBox.min.z).toBeCloseTo(-1);
-  expect(walls.boundingBox.max.x).toBeCloseTo(7);
-  expect(walls.boundingBox.max.z).toBeCloseTo(7);
-  expect(Array.from(walls.getAttribute('dungeonLintel').array)).toContain(1);
-  walls.dispose();
-  const boundary = dungeonBoundaryWalls({
-    geometry: world.getMapGeometry('map-main'),
-    cols: map.grid.cols,
-    rows: map.grid.rows,
-    tileWorldSize: map.grid.tileWorldSize,
-    plannedInterior: true,
-    exteriorCavern: world.getExteriorCavernWalls('map-main'),
-  });
-  expect(boundary.cells[0]).toBe(1);
-  const cutaway = new BoundaryWallCutaway({
-    cols: map.grid.cols,
-    rows: map.grid.rows,
-    getHeight: (x, z) => map.terrain.heights[z][x],
-    tileWorldSize: map.grid.tileWorldSize,
-    elevationUnit: map.terrain.worldElevationUnit,
-    three,
-    boundary,
-  });
-  const cutawayWalls = buildExteriorCavernWallGeometry({
-    world,
-    map,
-    three,
-    includeLintelAttribute: true,
-    getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
-  });
-  const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
-  const mesh = new three.Mesh(cutawayWalls, material);
-  const camera = new three.PerspectiveCamera(35, 1, 0.1, 100);
-  camera.position.set(3, 25, 3);
-  camera.lookAt(3, -2.4, 3.001);
-  camera.updateProjectionMatrix();
-  camera.updateMatrixWorld(true);
-  cutaway.attach(mesh);
-  const overhead = (x) =>
-    new three.Raycaster(
-      new three.Vector3(x, 25, -0.5),
-      new three.Vector3(0, -1, 0)
-    ).intersectObject(mesh).length;
-  expect(overhead(2.5)).toBeGreaterThan(0);
-  cutaway.update(camera);
-  expect(overhead(2.5)).toBe(0);
-  expect(overhead(1.5)).toBeGreaterThan(0);
-  cutawayWalls.dispose();
-  material.dispose();
-  const assets = playerRenderAssets(world, 'map-main');
-  expect(() => validatePlayerAssets(assets)).not.toThrow();
-  const playerWorld = new PublicPlayerLocation(assets);
-  const publicWalls = buildExteriorCavernWallGeometry({
-    world: playerWorld,
-    map: playerWorld.getMap('map-main'),
-    three,
-  });
-  expect(publicWalls).not.toBeNull();
-  publicWalls.computeBoundingBox();
-  expect(publicWalls.boundingBox.min.x).toBeCloseTo(-1);
-  publicWalls.dispose();
-  const publicObstacles = playerWorld.getObstacles({ mapId: 'map-main' });
-  const publicSight = (x) =>
-    physicalSegmentSight({ x, y: floor + 5, z: -4 }, { x, y: floor + 5, z: -1 }, publicObstacles);
-  expect(publicSight(7.5)).toBe(false);
-  expect(publicSight(12.5)).toBe(true);
-  expect(movementBlocked(7.5, publicObstacles)).toBe(true);
-  expect(movementBlocked(12.5, publicObstacles)).toBe(false);
-});
-
-test.each(['rectangle', 'circle'])(
-  'a shaped %s cavern has continuous, irregular physical rock faces outside its floor',
-  (kind) => {
-    const { scene, context } = fixture();
-    const area = {
-      id: 'room',
-      floorId: 'ground',
-      xFeet: 0,
-      zFeet: 0,
-      widthFeet: 60,
-      depthFeet: 60,
-      shape: { parts: [{ kind, xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 60 }] },
-    };
-    const plan = {
-      version: 1,
-      floors: [{ id: 'ground', elevationFeet: 0 }],
-      areas: [area],
-      connections: [
-        {
-          id: 'exit',
-          kind: 'outside',
-          ends: [
-            {
-              areaId: 'room',
-              side: 'south',
-              offsetFeet: 25,
-              ...(kind === 'circle' ? { wallFeet: 30 + Math.sqrt(30 ** 2 - 2.5 ** 2) } : {}),
-            },
-          ],
-        },
-      ],
-    };
-    const prepared = prepareDungeonInteriorScene(scene, context, plan, {
-      mapId: 'map-main',
-      biomeKey: 'cavern',
-      seed: 42,
-    });
-    useLegacyShapedCaverns(prepared, plan);
-    const world = CampaignWorld.fromScene(prepared.scene, context);
-    const assets = playerRenderAssets(world, 'map-main');
-    expect(() => validatePlayerAssets(assets)).not.toThrow();
-    const viewers = [world, new PublicPlayerLocation(assets)];
-    const floor = -12;
-    const samples =
-      kind === 'circle'
-        ? [0, Math.PI / 4, (3 * Math.PI) / 4, Math.PI, (7 * Math.PI) / 4].map((angle) => ({
-            x: 30 + 30 * Math.cos(angle),
-            z: 30 + 30 * Math.sin(angle),
-            nx: Math.cos(angle),
-            nz: Math.sin(angle),
-          }))
-        : [5, 15, 25, 35, 45, 55].map((x) => ({ x, z: 0, nx: 0, nz: -1 }));
-    for (const viewer of viewers) {
-      const obstacles = viewer.getObstacles({ mapId: 'map-main' });
-      const index = new FootprintIndex(obstacles);
-      const boundary = (sample, height) => {
-        for (let distance = -1.5; distance <= 4.5; distance += 0.05) {
-          const point = {
-            x: sample.x + sample.nx * distance,
-            y: floor + height,
-            z: sample.z + sample.nz * distance,
-          };
-          if (index.atPoint(point.x, point.z).some((solid) => pointInsideSolid(point, solid)))
-            return distance;
-        }
-        throw new Error('The cavern boundary is missing physical rock');
-      };
-      const depths = samples.map((sample) => boundary(sample, 6));
-      const continuity =
-        kind === 'circle'
-          ? Array.from({ length: 96 }, (_, index) => {
-              const angle = (index * Math.PI * 2) / 96;
-              return {
-                x: 30 + 30 * Math.cos(angle),
-                z: 30 + 30 * Math.sin(angle),
-                nx: Math.cos(angle),
-                nz: Math.sin(angle),
-              };
-            })
-          : samples;
-      for (const sample of continuity) {
-        expect(Math.abs(boundary(sample, 9.9) - boundary(sample, 10.1))).toBeLessThan(0.3);
-        if (!(kind === 'circle' && sample.z > 59 && sample.x >= 25 && sample.x <= 30))
-          expect(boundary(sample, 3)).toBeGreaterThanOrEqual(-0.1);
-      }
-      expect(Math.min(...depths)).toBeGreaterThanOrEqual(0);
-      expect(Math.max(...depths) - Math.min(...depths)).toBeGreaterThan(1);
-    }
-  }
-);
-
-test('version-12 shaped caverns retain their original walls in host and player views', () => {
-  const { scene, context } = fixture();
-  const plan = {
-    version: 1,
-    floors: [{ id: 'ground', elevationFeet: 0 }],
-    areas: [
-      {
-        id: 'room',
-        floorId: 'ground',
-        xFeet: 0,
-        zFeet: 0,
-        widthFeet: 30,
-        depthFeet: 30,
-        shape: { parts: [{ kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 30 }] },
-      },
-    ],
-    connections: [
-      { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
-    ],
-  };
-  const prepared = prepareDungeonInteriorScene(scene, context, plan, {
-    mapId: 'map-main',
-    biomeKey: 'cavern',
-    seed: 42,
-  });
-  Object.assign(
-    prepared.scene.maps.find(({ id }) => id === 'map-main').terrain,
-    createInteriorAreaTerrain(plan, 'room', { biomeKey: 'cavern', seed: 42, recipeVersion: 12 })
-  );
-  delete prepared.scene.maps.find(({ id }) => id === 'map-main').grid.interiorMask;
-  delete prepared.scene.maps.find(({ id }) => id === 'map-main').grid.exteriorWalls;
-  const world = CampaignWorld.fromScene(prepared.scene, context);
-  const assets = playerRenderAssets(world, 'map-main');
-  expect(() => validatePlayerAssets(assets)).not.toThrow();
-  const playerWorld = new PublicPlayerLocation(assets);
-  for (const viewer of [world, playerWorld]) {
-    const shell = viewer.getExteriorCavernWalls('map-main');
-    expect(shell.version).toBe(12);
-    expect(shell.geometry.save().volumes.some(({ id }) => id.includes(':shape:natural:'))).toBe(
-      false
-    );
-    expect(
-      shell.geometry.getSolidSpansAt(2.5, 12.5).some((span) => span.materialRole === 'rock')
-    ).toBe(true);
-  }
-});
-
-test('a shared exterior wall still blocks sight outside its doorway', () => {
-  const { scene, context } = fixture();
-  const plan = {
-    version: 1,
-    floors: [{ id: 'ground', elevationFeet: 0 }],
-    areas: [
-      {
-        id: 'first',
-        floorId: 'ground',
-        xFeet: 0,
-        zFeet: 0,
-        widthFeet: 30,
-        depthFeet: 30,
-        shape: {
-          parts: [{ kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 30, depthFeet: 30 }],
-        },
-      },
-      { id: 'second', floorId: 'ground', xFeet: 30, zFeet: 0, widthFeet: 10, depthFeet: 30 },
-    ],
-    connections: [
-      {
-        id: 'door',
-        kind: 'door',
-        ends: [
-          { areaId: 'first', side: 'east', offsetFeet: 10 },
-          { areaId: 'second', side: 'west', offsetFeet: 10 },
-        ],
-      },
-    ],
-  };
-  const prepared = prepareDungeonInteriorScene(scene, context, plan, {
-    mapId: 'map-main',
-    biomeKey: 'cavern',
-    seed: 42,
-  });
-  useLegacyShapedCaverns(prepared, plan);
-  const world = CampaignWorld.fromScene(prepared.scene, context);
-  const floor = world.getMap('map-main').terrain.heights[0][0] * 1.5;
-  const obstacles = world.getObstacles({ mapId: 'map-main' });
-  expect(
-    physicalSegmentSight(
-      { x: 28, y: floor + 5, z: 2.5 },
-      { x: 32, y: floor + 5, z: 2.5 },
-      obstacles
-    )
-  ).toBe(false);
-  const assets = playerRenderAssets(world, 'map-main');
-  const hiddenMapId = prepared.areas.find(({ areaId }) => areaId === 'second').mapId;
-  expect(JSON.stringify(assets)).not.toContain(hiddenMapId);
-  expect(JSON.stringify(assets.maps[0].terrain.exteriorCavern)).not.toMatch(/neighbor|second/);
-  expect(() => validatePlayerAssets(assets)).not.toThrow();
-  const invalid = JSON.parse(JSON.stringify(assets));
-  invalid.maps[0].terrain.exteriorCavern.neighbor = { mapId: hiddenMapId };
-  expect(() => validatePlayerAssets(invalid)).toThrow('public exterior cavern is invalid');
-  const alternate = JSON.parse(JSON.stringify(plan));
-  alternate.areas[1].xFeet = 45;
-  const relocated = prepareDungeonInteriorScene(scene, context, alternate, {
-    mapId: 'map-main',
-    biomeKey: 'cavern',
-    seed: 42,
-  });
-  useLegacyShapedCaverns(relocated, alternate);
-  const otherWorld = CampaignWorld.fromScene(relocated.scene, context);
-  const naturalCuts = (viewer) =>
-    viewer
-      .getMapGeometry('map-main')
-      .save()
-      .volumes.filter(({ id }) => id.includes(':shape:natural:'));
-  expect(naturalCuts(world)).not.toEqual(naturalCuts(otherWorld));
-  expect(assets.maps[0].terrain.geometry).toEqual(
-    playerRenderAssets(otherWorld, 'map-main').maps[0].terrain.geometry
-  );
-});
-
-test.each([
-  [0, 1.5],
-  [1, 1.5],
-  [17, 1.5],
-  [42, 1.5],
-  [61, 1.5],
-  [3172674558, 1.5],
-  [42, 3],
-])('a shaped cavern has usable natural relief with seed %s and scale %s', (seed, feetPerLevel) => {
-  const area = {
-    id: 'cavern',
-    floorId: 'ground',
-    xFeet: 0,
-    zFeet: 0,
-    widthFeet: 60,
-    depthFeet: 60,
-    shape: {
-      parts: [
-        { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
-        { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
-      ],
-    },
-  };
-  const plan = {
-    version: 1,
-    floors: [{ id: 'ground', elevationFeet: 0 }],
-    areas: [area],
-    connections: [
-      { id: 'exit', kind: 'outside', ends: [{ areaId: 'cavern', side: 'north', offsetFeet: 10 }] },
-    ],
-  };
-  const terrain = createInteriorAreaTerrain(plan, area.id, {
-    biomeKey: 'cavern',
-    seed,
-    feetPerLevel,
-    recipeVersion: 13,
-  });
-  const inside = terrain.heights.flatMap((row, z) =>
-    row.filter((_, x) => interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5))
-  );
-  expect(new Set(inside.filter((height) => height <= -5)).size).toBeGreaterThan(1);
-  expect(inside.every((height) => height <= -5)).toBe(true);
-  expect(terrain.cavern.version).toBe(13);
-  for (let z = 0; z < terrain.heights.length; z++)
-    for (let x = 0; x < terrain.heights[z].length; x++) {
-      if (!interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5)) continue;
-      const height = terrain.heights[z][x];
-      if (height > -5) continue;
-      for (const [dx, dz] of [
-        [1, 0],
-        [0, 1],
-        [1, 1],
-        [1, -1],
-      ]) {
-        const neighbor = terrain.heights[z + dz]?.[x + dx];
-        if (
-          neighbor === undefined ||
-          neighbor > -5 ||
-          !interiorAreaContains(area, (x + dx + 0.5) * 5, (z + dz + 0.5) * 5)
-        )
-          continue;
-        expect(Math.abs(height - neighbor) * feetPerLevel).toBeLessThanOrEqual(1.5 + 1e-7);
-      }
-    }
-  const geometry = new TerrainGeometry({
-    widthFeet: area.widthFeet,
-    depthFeet: area.depthFeet,
-    getTerrainHeightFeet: (x, z) =>
-      terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * feetPerLevel,
-  });
-  geometry.load(terrain.geometry);
-  for (let z = 0; z < terrain.heights.length; z++)
-    for (let x = 0; x < terrain.heights[z].length; x++) {
-      if (!interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5)) continue;
-      const expected = terrain.heights[z][x] * feetPerLevel;
-      const support = geometry.findSupport((x + 0.5) * 5, (z + 0.5) * 5, {
-        belowFeet: expected + 1e-6,
-        clearanceFeet: 5,
-      });
-      expect(support?.heightFeet).toBeCloseTo(expected);
-    }
-  const range = buildSurfaceRange({
-    geometry,
-    start: { gridX: 6, gridY: 3, heightFeet: terrain.heights[3][6] * feetPerLevel },
-    speedFeet: 500,
-  });
-  expect(
-    getSurfaceRoute(range, 2, 0, { heightFeet: terrain.heights[0][2] * feetPerLevel })
-  ).not.toBeNull();
-});
 
 test('planned dungeon walls use the original modular kit without blocking drawn doorways', () => {
   const { scene, context, plan } = fixture();
@@ -3690,7 +3156,7 @@ test.each(
       },
     ],
   };
-  const options = { biomeKey, seed: 1, connectorFixtureVersion: 2 };
+  const options = { biomeKey, seed: 1, connectorFixtureVersion: 4 };
   const lower = createInteriorAreaTerrain(plan, 'a', options);
   const upper = createInteriorAreaTerrain(plan, 'b', options);
   const opening = upper.geometry.volumes.find((volume) => volume.throughTerrain);
@@ -3771,7 +3237,7 @@ test('a shaft fixture and opening align when rooms have different diagram offset
       },
     ],
   };
-  const options = { biomeKey: 'dungeon', seed: 1, connectorFixtureVersion: 2 };
+  const options = { biomeKey: 'dungeon', seed: 1, connectorFixtureVersion: 4 };
   const lower = createInteriorAreaTerrain(plan, 'a', options);
   const upper = createInteriorAreaTerrain(plan, 'b', options);
   const opening = upper.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
@@ -3815,18 +3281,6 @@ test.each(['dungeon', 'cavern'])(
       seed: 1,
       biomeKey,
     });
-    const layout = prepared.scene.interiorLayouts[0];
-    layout.connectorFixtureVersion = 2;
-    for (const { areaId, mapId } of layout.areas) {
-      const map = prepared.scene.maps.find(({ id }) => id === mapId);
-      const generated = createInteriorAreaTerrain(plan, areaId, {
-        biomeKey,
-        seed: map.terrain.seed,
-        feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-        connectorFixtureVersion: 2,
-      });
-      map.terrain.geometry = generated.geometry;
-    }
     const lower = prepared.scene.maps.find(({ id }) => id === prepared.areas[0].mapId);
     lower.originFeet.x += 50;
     lower.originFeet.z += 30;
@@ -3948,17 +3402,6 @@ test.each(
     mapId: 'map-main',
     seed: 1,
   });
-  const layout = prepared.scene.interiorLayouts[0];
-  layout.connectorFixtureVersion = 2;
-  for (const { areaId, mapId } of layout.areas) {
-    const map = prepared.scene.maps.find(({ id }) => id === mapId);
-    map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: 'dungeon',
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: 2,
-    }).geometry;
-  }
   const world = CampaignWorld.fromScene(prepared.scene, context);
   const passageId = prepared.connections[0].passageId;
   for (const { mapId } of prepared.areas)
@@ -3999,15 +3442,8 @@ test('a fall follows aligned shafts across multiple independent floors, not unre
     seed: 1,
   });
   const layout = prepared.scene.interiorLayouts[0];
-  layout.connectorFixtureVersion = 2;
-  for (const [index, { areaId, mapId }] of layout.areas.entries()) {
+  for (const [index, { mapId }] of layout.areas.entries()) {
     const map = prepared.scene.maps.find(({ id }) => id === mapId);
-    map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: 'dungeon',
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: 2,
-    }).geometry;
     map.originFeet.x += index * 40;
     map.originFeet.z += index * 20;
   }
@@ -4061,17 +3497,6 @@ test('flight checkpoints fit inside physical shafts but still reject clipped or 
     mapId: 'map-main',
     seed: 1,
   });
-  const layout = prepared.scene.interiorLayouts[0];
-  layout.connectorFixtureVersion = 2;
-  for (const { areaId, mapId } of layout.areas) {
-    const map = prepared.scene.maps.find(({ id }) => id === mapId);
-    map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: 'dungeon',
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: 2,
-    }).geometry;
-  }
   const upperId = prepared.areas[1].mapId;
   const upper = prepared.scene.maps.find(({ id }) => id === upperId);
   const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
@@ -4091,9 +3516,6 @@ test('flight checkpoints fit inside physical shafts but still reject clipped or 
   const clipped = JSON.parse(JSON.stringify(prepared.scene));
   clipped.creatures[0].pose.world.x = (hole.bounds.min.x + 0.1) / 5;
   expect(() => encodeScene(clipped, context)).toThrow(/flight clearance/i);
-  const legacy = JSON.parse(JSON.stringify(prepared.scene));
-  legacy.interiorLayouts[0].connectorFixtureVersion = 1;
-  expect(() => encodeScene(legacy, context)).toThrow(/flight clearance/i);
   const geometry = new TerrainGeometry({
     widthFeet: 5,
     depthFeet: 15,

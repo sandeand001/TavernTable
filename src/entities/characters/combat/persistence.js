@@ -156,7 +156,7 @@ export function restoreCombat(data, tokens, library) {
       budget.restrictedActions > budget.actions ||
       FLAGS.some((key) => typeof budget[key] !== 'boolean') ||
       !finite(budget.movementBonus, -10000, 10000) ||
-      (budget.dashes !== undefined && !integer(budget.dashes, 0, 20)) ||
+      !integer(budget.dashes, 0, 20) ||
       !finite(row.movementSpent, 0, 1000000) ||
       !record(budget.customTurnUses) ||
       Object.entries(budget.customTurnUses).some(
@@ -190,7 +190,6 @@ export function restoreCombat(data, tokens, library) {
       fail();
     states.set(token, {
       ...clone(budget),
-      dashes: budget.dashes ?? 0,
       movementSpent: row.movementSpent,
       recent: row.recent.map((id) => entries.get(id)),
       undo: [],

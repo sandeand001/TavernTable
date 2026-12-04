@@ -15,17 +15,9 @@ import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
 import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
 import { interiorStairLayout } from './InteriorStairGeometry.js';
-import { interiorAreaFootprintPlanes } from './InteriorAreaShape.js';
+
 import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
-import {
-  createExteriorCavernAreaWalls,
-  EXTERIOR_CAVERN_WALL_PADDING_FEET,
-} from './InteriorDungeonWalls.js';
-import {
-  CAVERN_FLOOR_LEVEL,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
-  SHAPED_CAVERN_NATURAL_WALL_VERSION,
-} from '../terrain/generation/CavernInteriors.js';
+
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
 import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
@@ -143,7 +135,6 @@ export default class CampaignWorld {
       creatures: saved.creatures.map((creature) => ({ ...creature, mapId: 'map-main' })),
       tokenCounters: saved.tokenCounters,
       combat: saved.combat,
-      rollLog: saved.rollLog,
       view: {
         mapId: 'map-main',
         focusTokenId: saved.selection,
@@ -322,7 +313,7 @@ export default class CampaignWorld {
 
   getExteriorInteriorWalls(mapId) {
     const map = this._map(mapId);
-    if (map.grid.exteriorWalls !== true) return this.getExteriorCavernWalls(mapId);
+    if (map.grid.exteriorWalls !== true) return null;
     if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
     const openings = this.getLogicalPassages(mapId).flatMap((passage) =>
       (passage.ends || [])
@@ -346,48 +337,6 @@ export default class CampaignWorld {
     return walls;
   }
 
-  getExteriorCavernWalls(mapId) {
-    const map = this._map(mapId);
-    if (
-      !(map.terrain.cavern?.version >= SHAPED_CAVERN_EXTERIOR_VERSION) ||
-      map.terrain.cavern.version > SHAPED_CAVERN_NATURAL_WALL_VERSION
-    )
-      return null;
-    if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
-    const layout = this._scene.interiorLayouts?.find((entry) =>
-      entry.areas.some((area) => area.mapId === mapId)
-    );
-    const areaId = layout?.areas.find((entry) => entry.mapId === mapId)?.areaId;
-    const area = layout?.plan.areas.find((entry) => entry.id === areaId);
-    if (!area?.shape) return null;
-    const paddingFeet = EXTERIOR_CAVERN_WALL_PADDING_FEET;
-    const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
-    const floorFeet = CAVERN_FLOOR_LEVEL * feetPerLevel;
-    const geometry = new TerrainGeometry({
-      widthFeet: area.widthFeet + paddingFeet * 2,
-      depthFeet: area.depthFeet + paddingFeet * 2,
-      getTerrainHeightFeet: () => floorFeet - 100,
-    });
-    geometry.load(
-      createExteriorCavernAreaWalls(layout.plan, areaId, {
-        biomeKey: map.terrain.biome,
-        seed: map.terrain.seed,
-        floorFeet,
-        feetPerLevel,
-        recipeVersion: map.terrain.cavern.version,
-      })
-    );
-    const value = {
-      geometry,
-      paddingFeet,
-      areaId,
-      shape: copy(area.shape),
-      version: map.terrain.cavern.version,
-      footprintPlanes: interiorAreaFootprintPlanes(area),
-    };
-    this._exteriorCavernWalls.set(mapId, value);
-    return value;
-  }
   get hasFloorMaps() {
     return this._scene.maps.some((map) => map.base === 'floor');
   }
@@ -440,7 +389,7 @@ export default class CampaignWorld {
   getPlannedShaftOpening(passageId, mapId, { geometry = null } = {}) {
     this._map(mapId);
     for (const layout of this._scene.interiorLayouts || []) {
-      if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+      if (!layout.connectorFixtureVersion === 4) continue;
       const mapping = layout.connections.find((entry) => entry.passageId === passageId);
       const area = layout.areas.find((entry) => entry.mapId === mapId);
       if (!mapping || !area) continue;
@@ -448,9 +397,9 @@ export default class CampaignWorld {
       if (!connection?.ends.some((end) => end.areaId === area.areaId)) return null;
       const shaft =
         ['ladder', 'rope'].includes(connection.kind) ||
-        (layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door');
+        (layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door');
       const stairs =
-        layout.connectorFixtureVersion >= 4 &&
+        layout.connectorFixtureVersion === 4 &&
         ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind);
       if (!shaft && !stairs) return null;
       const opening = (geometry ?? this._geometry(mapId)).getVolume(
@@ -514,7 +463,7 @@ export default class CampaignWorld {
       this._hatchIndexScene = this._scene;
       this._hasPhysicalHatches = (this._scene.interiorLayouts || []).some(
         (layout) =>
-          layout.connectorFixtureVersion >= 3 &&
+          layout.connectorFixtureVersion === 4 &&
           layout.plan.connections.some((connection) => connection.kind === 'trap-door')
       );
     }
@@ -570,7 +519,7 @@ export default class CampaignWorld {
       !physicalHatch &&
       (this._scene.interiorLayouts || []).some(
         (layout) =>
-          layout.connectorFixtureVersion >= 3 &&
+          layout.connectorFixtureVersion === 4 &&
           layout.connections.some(({ passageId }) => passageId === id)
       )
     )
@@ -851,12 +800,12 @@ export default class CampaignWorld {
     const local = campaignToMapFeet(source, point);
     const radius = 0.5;
     for (const layout of this._scene.interiorLayouts || []) {
-      if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+      if (!layout.connectorFixtureVersion === 4) continue;
       const sourceArea = layout.areas.find((entry) => entry.mapId === mapId)?.areaId;
       if (!sourceArea) continue;
       for (const connection of layout.plan.connections) {
         const flight =
-          layout.connectorFixtureVersion >= 4 &&
+          layout.connectorFixtureVersion === 4 &&
           ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind)
             ? interiorStairLayout(layout.plan, connection)
             : null;
@@ -864,7 +813,7 @@ export default class CampaignWorld {
           !['ladder', 'rope'].includes(connection.kind) &&
           !flight &&
           !(
-            layout.connectorFixtureVersion >= 3 &&
+            layout.connectorFixtureVersion === 4 &&
             connection.kind === 'trap-door' &&
             hatches.some(
               (hatch) =>

@@ -106,15 +106,6 @@ test.each(['player', 'unknown'])('%s does not receive floating Maps & focus cont
   expect(document.querySelector('[aria-label="Viewed area"]')).toBeNull();
 });
 
-test('explicit browser-only campaigns retain their local DM map controls', () => {
-  delete services.workspace.store.identity;
-  mountCampaignControls(gm, services);
-  expect(CampaignMapControls).toHaveBeenCalledWith({
-    gameManager: gm,
-  });
-  expect(document.querySelector('.campaign-tools')).not.toBeNull();
-});
-
 test('Settings save status and Retry save continue following autosave updates', () => {
   const controls = mountCampaignControls(gm, services);
   const retry = button(controls, 'Retry save');

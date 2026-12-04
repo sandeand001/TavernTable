@@ -32,10 +32,7 @@ export async function changeCampaignDoor(gm, id, change) {
     notify(gm);
     await gm.sceneAutosave?.flush({ waitForScene: false });
     await library.flush?.();
-    const before = await captureCampaignScene(gm, library, {
-      completedActionsOnly: true,
-      rollLog: gm.sceneAutosave?.getRollLog() || [],
-    });
+    const before = await captureCampaignScene(gm, library, { completedActionsOnly: true });
     const context = { ruleset: library.ruleset, library };
     const world = CampaignWorld.fromScene(before, context);
     const logical = world.getLogicalPassages().some((passage) => passage.id === id);

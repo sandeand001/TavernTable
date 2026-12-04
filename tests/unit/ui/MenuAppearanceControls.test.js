@@ -229,28 +229,6 @@ test('all custom color inputs preview on input, with explicit border/text roles 
   expect(controls.status.textContent).toBe('Saved');
 });
 
-test('loading a legacy receipt opens Custom with original colors without saving it automatically', async () => {
-  const legacy = {
-    version: 1,
-    style: 'forge',
-    palette: 'custom',
-    mode: 'dark',
-    custom: {
-      light: { background: '#ffffff', surface: '#eeeeee', text: '#111111', accent: '#a43e20' },
-      dark: { background: '#0d0d0d', surface: '#0f0f10', text: '#f4f8ff', accent: '#183f18' },
-    },
-  };
-  connection.getAppearance.mockResolvedValueOnce({ version: 1, revision: 1, appearance: legacy });
-  controls = new MenuAppearanceControls({ connection });
-  await controls.load();
-  expect(controls.customSection.open).toBe(true);
-  expect(document.documentElement.style.getPropertyValue('--appearance-border')).toBe('#183f18');
-  expect(controls.form.elements.namedItem('dark-accent').value).toBe('#183f18');
-  expect(controls.saveButton.disabled).toBe(true);
-  expect(controls.receipt.revision).toBe(1);
-  expect(connection.saveAppearance).not.toHaveBeenCalled();
-});
-
 test('unconfirmed saves require reload, and disposal prevents late account settings from applying', async () => {
   controls = new MenuAppearanceControls({ connection });
   await controls.load();

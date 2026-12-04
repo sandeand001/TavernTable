@@ -174,7 +174,6 @@ export default class CloudCampaignClientStore {
       assignments: true,
       memberships: true,
       placementGrants: true,
-      browserImport: false,
       sharedSessions: true,
       roomVisits: true,
       nativeMotion: true,

@@ -27,17 +27,25 @@ Agents must update an item's status before starting work and whenever they stop:
 
 Never leave paused, handed-off or finished work marked **In progress**. Preserve
 other agents' active claims unless a handoff has been agreed.
+When implementation is finished but an explicit design/default decision remains,
+check the implementation task and track that remaining acceptance separately.
+Do not imply that completed implementation is still active, or that unreviewed
+artwork has been accepted.
 
-Backlog status (reconciled 2026-11-29):
+Backlog status (reconciled 2026-12-03):
 
 - **Active backlog items** include remaining implementation, explicit user
-  acceptance, deferred later work and the five remaining cloud release gates.
+  acceptance, deferred later work and the four remaining cloud deployment/cutover gates.
 - Completed core workflows are checked. Items labeled **awaiting user/visual
   review** remain unchecked until accepted. Explicitly **superseded** or
   **consolidated** entries are closed as historical work, not as claims that
   their abandoned implementation received final validation.
-- **5 cloud release gates** are tracked below as Cloud M5-06 and M5-08 through
-  M5-11. The archived checklist is evidence only.
+- **4 cloud deployment/cutover gates** remain as Cloud M5-08 through M5-11.
+  M5-06 is an explicit manual live-play exercise, not a recurring release,
+  CI or automatic-QA gate. The archived checklist is evidence only.
+- Completed NPC/sheet/dice integration, furnishing implementation and the
+  purpose-driven test cleanup are checked below. Final visual/default choices,
+  unpublished cleanup and genuine validation gaps remain separately visible.
 - The codebase audit's C-items are not a second backlog. Resolved findings stay
   in the audit; remaining implementation work is represented here.
 - New requests enter this file first. Historical evidence and correction notes
@@ -60,7 +68,7 @@ Backlog status (reconciled 2026-11-29):
       100-edit session history and explicit load/resize/generation resets.
       Clear Grid removes heights, physical geometry, placeables and linked
       generated building/cavern areas atomically, then permits a smaller grid.
-- [ ] **Grid sizing, safe biome replacement and transactional generation** - Offer grid
+- [x] **Grid sizing, safe biome replacement and transactional generation (core workflow)** - Offer grid
       width and height in every biome-generation review, including already
       generated maps. Honor the chosen size rather than silently expanding it;
       if a recipe cannot fit, ask the DM to adjust the size or options.
@@ -90,8 +98,10 @@ Backlog status (reconciled 2026-11-29):
       Isolated host tests cover resizing, same-size clearing, character-sheet
       retention, player observer recovery and save/reopen. Connected building
       floors can resize around their existing physical footprint; incompatible
-      links, undersized floors or overlapping cavern areas are rejected. Complete
-      broader biome/seed and failure coverage before marking this item done.
+      links, undersized floors or overlapping cavern areas are rejected.
+      The implemented size/replace/add/cancel/rollback workflow is complete;
+      broader visual generation acceptance and role-aware asset planning remain
+      in their dedicated tasks, not as unfinished resizing implementation.
       Planning does not require a renderer or mutate live terrain. Biome choices
       remain drafts until generation or explicit palette-only application;
       canceled reviews preserve the map and changed maps invalidate confirmation.
@@ -338,6 +348,8 @@ Backlog status (reconciled 2026-11-29):
       authoring. Existing parametric footprint/diameter/storey resizing, windows,
       balconies, roof styles and any-angle straight walls are implemented.
       Tall rooms, floor removal/cutouts and independent cellars are implemented.
+      Editing/removing the exterior of an opt-in enlarged Hearthfold interior
+      also remains an authoring follow-up, not unfinished pilot furnishing.
       Cut/carving remains undecided and is not required for the first builder.
 
 ---
@@ -372,7 +384,7 @@ New buildings and intentional revisions follow the approved
 Its color rules permit and encourage suitable variation in merchandise and
 props, not just the four initial shelf finishes.
 
-- [ ] **Hearthfold-native generation rebuild (in progress: HF-BIOMES)** - Replace
+- [ ] **Hearthfold-native generation rebuild (remaining rollout; paused)** - Replace
       the old asset-driven generation approach with new composition designed
       around the Hearthfold kits, not new cladding on old layouts. Owner:
       [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
@@ -380,7 +392,9 @@ props, not just the four initial shelf finishes.
       construction and interior integration, rendering and focused tests.
       Keep saved maps and shared gameplay systems intact; movement and tactical
       views are owned by separate work. Do not silently fall back to the old
-      generator for new Hearthfold construction.
+      generator for new Hearthfold construction. The building pilots below are
+      implemented; automatic Village/City/Castle composition and the remaining
+      visual rollout are still open. This is not an active archived-session claim.
   - [x] **Furnished cottage pilot** - Build one
         authentic Hearthfold cottage with an aligned, enterable and furnished
         interior. Match actual kit proportions, openings and gameplay geometry;
@@ -402,9 +416,8 @@ props, not just the four initial shelf finishes.
         opening's outside face. The matching kit door remains pending; its visual
         must follow physical door state and player visibility, not remain closed
         when opened. The user approved the refined cottage.
-        Test note: two pre-existing `TerrainRebuilderColor.test.js` cases use
-        fixtures without the spatial data required by the current cavern-wall
-        renderer; those unrelated failures remain open.
+        Test follow-up complete: the cavern renderer fixtures now use current
+        terrain metadata; the full 280-suite unit selection passes.
   - [x] **Two additional native buildings** - Create
         a compact log home and a village shop with genuinely distinct silhouettes,
         furnishings and enterable interiors. Show both together for user review,
@@ -429,9 +442,9 @@ props, not just the four initial shelf finishes.
         **Hearthfold Townhouse Showcase** was reviewed and approved. Nearby buildings can
         still appear as simplified legacy shells while viewing an interior;
         native exterior context for neighboring structures remains to be done.
-        Test note: the unrelated rotated planned-interior spell fixture currently
-        fails public wall validation because it combines `exteriorWalls` with
-        quarter-turned maps; no movement or gameplay code was changed here.
+        Test follow-up complete: the rotated spell fixture uses supported
+        map-local walls/openings and passes; see the completed rotated-origin
+        spell regression below.
   - [x] **Native village blacksmith pilot** - Create a
         distinct, enterable workshop using the Hearthfold smithy and construction
         kits, with an authentic forge, anvil and working space. Preserve existing
@@ -469,7 +482,7 @@ props, not just the four initial shelf finishes.
         Workstations are static models. Host/player entry, stair travel,
         physical roof and doorway checks, and save/reopen pass. **Hearthfold
         Village Workshop Showcase** was reviewed and approved.
-  - [ ] **Healer, inn and tavern pilots (in progress: HF-BIOMES)** -
+  - [x] **Healer, inn and tavern pilot implementation** -
         Build three distinct kit-native buildings with connected playable
         interiors, including guest rooms and a tavern common room. The inn
         should have a physically supported overhanging upper storey and the
@@ -481,10 +494,11 @@ props, not just the four initial shelf finishes.
         Progress: three distinct pilots are assembled and validated for
         host/player use, including real-model stairs, roof, jetty, furnished
         routes, fallback and save/reopen. **Hearthfold Village Venue Showcase**
-        preserves these pilots. The user clarified that the L-shaped tavern
-        has not been reviewed and flagged the inn's size. Guest-room entrances
-        are currently open passages rather than closable doors.
-  - [ ] **Playable-scale building interiors (in progress: HF-BIOMES)** -
+        preserves these pilots. The subsequent enlarged inn and L-shaped tavern
+        resolve the original size/layout follow-ups; the inn has four working
+        guest-room doors. Later seating, stock and lounge implementation is
+        complete below. Final whole-room furnishing acceptance is separate.
+  - [x] **Playable-scale building interior implementation** -
         Keep the existing exterior models as representations while making
         interiors large enough to explore and play in, according to each
         building's purpose. Start with one inn: a tavern-like ground floor and
@@ -503,11 +517,12 @@ props, not just the four initial shelf finishes.
         selection to its foot, and correct the desk and padded chairs. Focused
         tests and real-model host/player travel pass; the user said the separate
         **Hearthfold Inn Follow-up Test** looks good. A proportional overview
-        now prepares separate interiors for all enclosed buildings; user review
-        remains outstanding. Editing or removing the linked exterior is not yet
-        supported. Preserve existing saved buildings.
+        now prepares separate interiors for all 14 enclosed starter buildings;
+        the smithy, carpenter and barn retain native/open floors. Final
+        furnishing acceptance is tracked below. Linked-exterior authoring
+        remains in Native building authoring extensions. Preserve existing saves.
         Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
-  - [ ] **Existing interior review (in progress: HF-BIOMES)** -
+  - [ ] **Existing interior review (implementation complete; final visual signoff pending)** -
         Review built pilots for playable scale, furnishings and traversal before
         adding more building types. Start with the unreviewed L-shaped tavern,
         then the revised chapel. Preserve existing campaigns and pause for user
@@ -586,7 +601,7 @@ props, not just the four initial shelf finishes.
         Latest review (2026-11-29): interior windows are reported misplaced
         across the buildings, with chapel panes facing incorrectly and
         protruding from the walls. The furnished rooms still look too sparse.
-        The correction plan is approved and in progress. Keep the accepted room
+        The correction plan was approved and its implementation is complete. Keep the accepted room
         sizes and preserve existing campaigns. Start with chapel, merchant and
         herbalist models for review before rolling the furnishing baseline
         across all 17 buildings. Traversal checks alone do not constitute
@@ -627,7 +642,8 @@ props, not just the four initial shelf finishes.
         in VS Code for user inspection; visual approval of the rollout remains
         outstanding.
         Adjustable-clutter control is still deferred.
-        Correction owner: [resumed cleanup session](agent-host-session://ahp-session/23758719-6531-4d20-9720-db5cf74e7473).
+        Remaining work is the explicit final visual signoff below, not another
+        active furnishing rollout.
     - [x] **Correct interior windows (implemented)** - Author windows against
           actual interior walls, with correct model facing, alignment and depth,
           especially the chapel pieces. Retain the exterior's general wall/floor
@@ -643,35 +659,37 @@ props, not just the four initial shelf finishes.
     - [x] **Fill herbalist work areas (approved)** - Repeat hanging drying
           racks across usable wall sections and around preparation areas, with
           abundant herbs, jars, plants and purpose-specific supplies.
-    - [ ] **Full-length left-wall tavern booths (awaiting visual review)** - Place repeated booths against
+    - [x] **Full-length left-wall tavern booth implementation** - Place repeated booths against
           the full usable left wall from the entrance, with facing benches,
           back-to-back dividers and tables. Fill the other seating areas
           appropriately and retain a stocked bar.
-    - [ ] **Increase inn seating and add an upstairs shared lounge (awaiting visual review)** - Add fully
+    - [x] **Increase inn seating and add an upstairs shared lounge** - Add fully
           seated tables downstairs and furnish the bar more completely. Fit a
           small shared sitting area upstairs while retaining all four guest
           rooms and safe stair access; present any required structural change
           before applying it.
-    - [ ] **Stock the tailor (awaiting visual review)** - Add substantial fabric, yarn, baskets, stocked
+    - [x] **Stock the tailor** - Add substantial fabric, yarn, baskets, stocked
           shelves and cutting-table supplies rather than isolated bundles.
-    - [ ] **Clutter both weaver floors (awaiting visual review)** - Make this the deliberately crowded
+    - [x] **Clutter both weaver floors** - Make this the deliberately crowded
           house, with yarn, fabric, work supplies, storage and domestic
           possessions on both floors, while preserving usable work and access.
-    - [ ] **Complete the remaining purpose-specific furnishing pass (awaiting visual review)** - Stock
+    - [x] **Complete the remaining purpose-specific furnishing implementation** - Stock
           bakery flour, preparation equipment and bread displays; fill village
           shop shelves and grouped wares; cluster cooper, carpenter, smithy and
           barn materials around their work areas. Preserve the healer's six-bed
           treatment layout and strengthen medicine, bedding and treatment
           supplies. Keep homes and townhouse interiors modest but lived-in;
           preserve the chapel's approved pews, candles, aisle and altar.
-    - [ ] **Real-model visual and gameplay acceptance** - Reserve five-foot
+    - [ ] **Final visual acceptance of furnished interiors and palettes** - Reserve five-foot
           circulation before filling storage, work, sales and seating zones.
           Verify furniture facing, wall placement and supported surface clutter,
           then inspect whole-room and closer views of every floor. Recheck
           DM/player windows, routes and save/reopen. Prepare a separate revised
-          review campaign; do not mark the correction complete before visual
-          approval.
-    - [ ] **Restrained standing-shelf finishes (implemented; awaiting visual review)** -
+          review campaign. Technical checks, whole-room inspection, saved
+          reviews and backups are complete. Remaining: the user's final visual
+          signoff on the full furnishing rollout and its shelf/fabric colors.
+          Completed implementation above is not a claim that this signoff occurred.
+    - [x] **Restrained standing-shelf finish implementation** -
           Replace the repeated green paint with saved natural-wood, original
           green, dusty-blue and muted-burgundy finishes. Recolor painted timber
           only; preserve the merchandise, unpainted wood, texture detail and
@@ -688,8 +706,9 @@ props, not just the four initial shelf finishes.
           close/reopen persistence are verified. The original furnished review
           remains unchanged; the palette review has its own portable backup.
           Validation: 171 unit checks and two isolated browser checks pass;
-          scoped lint, layering and type contracts pass.
-    - [ ] **Tailor cloth-bolt variety (implemented; awaiting visual review)** - Give fabric
+          scoped lint, layering and type contracts pass. Final color acceptance
+          is consolidated in the visual-signoff item above.
+    - [x] **Tailor cloth-bolt variety implementation** - Give fabric
           stock purpose-appropriate, saved color combinations rather than the
           same repeated source colors. Recolor the cloth selectively; preserve
           its supporting crate, texture detail, geometry and existing placements.
@@ -701,8 +720,9 @@ props, not just the four initial shelf finishes.
           Tailor Fabric Review** preserves the palette review and all original
           buildings, with its own portable backup and exact close/reopen
           verification. Validation: 172 unit checks and two targeted browser
-          checks pass; scoped lint, layering and type contracts pass.
-  - [ ] **Usable Hearthfold building windows (in progress: resumed cleanup)** -
+          checks pass; scoped lint, layering and type contracts pass. Final
+          color acceptance is consolidated in the visual-signoff item above.
+  - [ ] **Usable Hearthfold building windows (opt-in implementation complete; wider integration pending)** -
         Make every visible window an
         entrance and exit, including open workshops, shopfronts, chapel glass,
         and upper floors. Match clearance to creature size: normal windows fit
@@ -733,7 +753,7 @@ props, not just the four initial shelf finishes.
   - [ ] **Massively expanded interior exceptions** - Add one or more buildings
         that intentionally depart from the normal proportional interior scale
         and expand massively inside.
-  - [ ] **Multi-storey and cellar variants (in progress: HF-BIOMES)** -
+  - [ ] **Multi-storey and cellar variants (paused; hatch pilot pending)** -
         Include varied numbers of above-ground floors and optional playable
         cellars rather than giving every building the same layout. Inspect the
         Hearthfold `HF_Mod_Found_CellarHatch_2m_01` source candidate and use
@@ -743,7 +763,7 @@ props, not just the four initial shelf finishes.
         protected assets, door state, host/player traversal and existing saved
         maps safe; do not roll out before review.
         Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
-  - [ ] **Merchant residence, barn and chapel pilots (in progress: HF-BIOMES)** -
+  - [x] **Merchant residence, barn and chapel pilot implementation** -
         Build three distinct kit-native buildings with connected playable
         interiors. The merchant's shop should have an overhanging upper
         residence; the barn and chapel should use their own agricultural and
@@ -759,8 +779,9 @@ props, not just the four initial shelf finishes.
         The user flagged the chapel's corner protrusions and green details.
         The corner post now omits the separate oversized, mossy buttress
         components; host/player rendering and fallback are tested, and the
-        revised appearance awaits user review. The barn has an open passage
-        rather than closable doors.
+        revised appearance was followed by the approved chapel/window correction
+        batch above. The barn retains its native open passage; closable barn
+        doors would be a separate feature, not unfinished pilot construction.
   - [ ] **Village and city building backlog** - Generate appropriate buildings
         by settlement size and purpose; no settlement needs every entry. Each
         type needs genuine structural and interior variation, not just a reskin.
@@ -782,9 +803,9 @@ props, not just the four initial shelf finishes.
       - [x] Herbalist cottage with supplies.
       - [x] Healer's cottage.
     - **Village support**
-      - [ ] Inn with guest rooms (size review in progress: HF-BIOMES).
-      - [ ] Tavern with common room (L-shape review pending: HF-BIOMES).
-      - [ ] Barn with hay and equipment (in progress: HF-BIOMES).
+      - [x] Inn with guest rooms (enlarged pilot and four working doors implemented).
+      - [x] Tavern with common room (60-by-45-foot L-shaped pilot implemented).
+      - [x] Barn with hay and equipment (native/open pilot implemented).
       - [x] Stable with animal stalls (visually accepted).
       - [x] Granary (visually accepted).
       - [x] Storehouse (visually accepted: 2–4 workers,
@@ -792,7 +813,7 @@ props, not just the four initial shelf finishes.
       - [x] Shrine (visually accepted: covered columned
             rotunda for about six, apsidal neighborhood shrine for 8–12, and
             an uncovered ribboned cairn/wayside altar).
-      - [ ] Chapel (in progress: HF-BIOMES).
+      - [x] Chapel (enlarged pilot, furnishings and window-surround corrections implemented).
       - [x] Watch post (visually accepted: native Village tower
             for 2–4 guards, roofed Camps lookout for two, and a palisade
             gate/checkpoint with a single-level staff shelter).
@@ -803,7 +824,7 @@ props, not just the four initial shelf finishes.
       - [x] Multi-storey townhouse.
       - [ ] Tenement with independent rooms.
       - [ ] Apartment building with independent rooms.
-      - [ ] Shop with a residence above (in progress: HF-BIOMES).
+      - [x] Shop with a residence above (merchant pilot implemented; city-generation variation is separate).
       - [ ] Larger merchant residence.
     - **City commerce and trades**
       - [ ] Market hall.
@@ -886,8 +907,8 @@ props, not just the four initial shelf finishes.
           the standards and actual-model regression checks; host/player
           rendering, movement, all window round trips and exact save/reopen
           pass. Saved a separate corrected review and portable backup without
-          altering any of the four existing campaigns. Visual acceptance
-          remains pending above.
+          altering any of the four existing campaigns. The final stock/yard
+          review was subsequently accepted, as recorded above.
     - [x] **Farm stock and yard revision** -
           The second review still found regimented sack directions, unused
           back corners, barrels away from walls, an implausibly duplicated
@@ -905,12 +926,13 @@ props, not just the four initial shelf finishes.
           views. Separate review and portable backup pass exact database
           close/reopen; all five earlier campaigns are unchanged. Latest
           granary, stable hay and farmhouse yard were subsequently accepted.
-  - [ ] **Kit metadata and composition (in progress: HF-BIOMES)** - Catalog required Village, Modular
+  - [ ] **Kit metadata and composition (partial; broader rollout paused)** - Catalog required Village, Modular
         Building, Market, Castle and Furniture assets, pivots, dimensions,
         openings, collisions, compatible pieces and animation states. Secure the
         models for the private pilot and calibrate the different kit grids.
-        Cottage-specific modular and furnishing models are registered and
-        encrypted; animated door integration and broader kit families remain.
+        Approved starter, farm and source-native support-building assets are
+        registered, encrypted and calibrated. Broader kit-family metadata,
+        animation integration and automatic generation coverage remain.
   - [ ] **Village** - Generate varied cottages, landmarks, paths, yards and
         contextual props as a coherent settlement from the new building system.
   - [ ] **City** - Generate urban streets, blocks, shops, markets and varied
@@ -937,7 +959,7 @@ props, not just the four initial shelf finishes.
         performance. Retire obsolete generators and archive old assets only when
         saved maps and remaining runtime dependencies are safely supported.
 
-- [ ] **Hearthfold biome rollout (in progress: HF-BIOMES)** - Audit the 15 packs, protect their licensed
+- [ ] **Hearthfold biome rollout (partial; visual/generation rollout paused)** - Audit the 15 packs, protect their licensed
       source files, and replace scenery, palettes and structures family by family.
       Resolve missing climate and exotic assets in the same visual style. Verify
       host/player rendering, support, collision, sight, performance, and every
@@ -948,7 +970,8 @@ props, not just the four initial shelf finishes.
       Progress: all 48 selectable variants have private scenery previews using
       selected protected models, but the user rejected the constructed previews
       as reskins rather than a genuine Hearthfold-native rebuild. The broader
-      rollout is paused while the cottage pilot is reviewed. Intact and ruined building walls, gabled roofs,
+      rollout remains paused for the unfinished native generation and visual
+      acceptance work, not the already approved cottage pilot. Intact and ruined building walls, gabled roofs,
       eligible fortress walls, planned constructed-room walls and torches, and
       Dungeon floors and walls have Hearthfold previews. Planned-room walls render
       for both host and player. Constructed variants remain partial: other roof
@@ -1003,7 +1026,9 @@ props, not just the four initial shelf finishes.
       proof that those assets are integrated.
 - [x] **Retire six biome variants from new generation** - Remove Salt Flats,
       Pack Ice, Geyser Basin, Coral Reef, Petrified Forest and Bamboo Thicket
-      from generation choices while preserving existing maps and their appearance.
+      from generation choices. The subsequent approved test-purpose cleanup also
+      retired their old palette/readback preservation; disposable development
+      saves using those removed variants are no longer a compatibility obligation.
 - [ ] **Resolve biome asset gaps (paused: HF-BIOMES)** - The remaining nine
       variants without signature Hearthfold assets need individual visual review.
       Selectable variants have previews; Glacier and Obsidian Plain use recolored
@@ -1550,9 +1575,11 @@ props, not just the four initial shelf finishes.
       routes and landings, and wants existing generated rooms updated as well.
       Progress: new shaped caverns use seeded physical floor variation and
       rock-textured walls, reserving walkable routes and connector landings.
-      A guarded overview action upgrades unchanged, unoccupied older rooms;
-      recent generated scenery is preserved when it can be supported safely,
-      and legacy terrain remains reproducible.
+      The earlier guarded upgrade was a development-only step; it and the
+      historical planned recipes were subsequently retired in the purpose-driven
+      cleanup. Current natural/planned cavern recipes are 7/14. The following
+      paragraphs retain the review history, not a promise to restore retired
+      upgrade tools.
       The current test campaign was backed up and its eligible rooms upgraded
       without changing the layout or other room. User feedback: the new walls
       protrude inward as isolated blocks and the grid appears to float above
@@ -1604,7 +1631,7 @@ props, not just the four initial shelf finishes.
       Progress: circle masks match the reference grid; exterior physical walls
       now apply to planned rooms in every supported interior biome. Awaiting
       user review.
-- [ ] **Restore the test portal** - Include a usable portal in the disposable
+- [x] **Restore the test portal** - Include a usable portal in the disposable
       test layout and verify portal rendering and traversal after generation.
       Progress: bidirectional portal rendering and traversal pass browser
       checks, and the fresh test layout includes a visible portal.
@@ -1967,8 +1994,8 @@ do not equate passing physical tests with satisfying the artistic requirement.
       now pass; the 2026-11-29 audit passed that full 246-case suite. The previously
       reported descending-shaft `flight.drop` availability case in
       [ParticipantProjection.test.js](./tests/cloud/ParticipantProjection.test.js)
-      was not revalidated by this audit and remains a location/access validation
-      follow-up, not an assumed fix.
+      was subsequently revalidated by the complete 24-case native projection
+      run, including the descending-shaft availability/privacy assertions.
 - [ ] **S5b - DM location management and individual creature transfers** - After
       S5a, add a usable workflow to create, name, open and revisit locations,
       then send a selected creature to a chosen destination/arrival area.
@@ -2057,12 +2084,12 @@ do not equate passing physical tests with satisfying the artistic requirement.
       revalidate reach/ownership/access on the host, reject conflicting
       interactions, and refresh affected routes and visibility without resetting
       character resources, movement or turns.
-      Implemented for connected building doors: closed/unlocked defaults,
+      Implemented for connected building doors and current planned hatches: closed/unlocked defaults,
       open/close and DM-only locks, fitted opaque leaves in physical obstruction,
       host-validated five-foot reach and revisions, persistent per-player room
       visits, and hidden closed-room floors/walls/stairs. Native curved surfaces,
       strict room boundaries and single floor-surface ownership remove doorway
-      texture/cap artifacts. Gates, hatches, glass/shutters and unlock/pick/force
+      texture/cap artifacts. Gates, material-aware glass/shutters and unlock/pick/force
       adjudication remain pending.
 - [ ] **Reusable hidden doors and passages** - Explore hidden entrances usable
       across areas, including a chapel trap door concealed by a sliding altar.
@@ -2212,9 +2239,9 @@ and the Hearthfold cave cases in
 - [x] **Retire the main-menu Dice Log** - Removed its tab, panel, renderer,
       listeners and global-log writes. Characters is the initial tab in the
       four-tab menu. Per-character histories, roll breakdowns and standalone
-      Roll Dice controls remain; autosave retains older shared-roll archives
-      without depending on the sidebar.
-- [ ] **User-selectable layout themes and colors (needs visual review)** -
+      Roll Dice controls remain. The obsolete global shared-roll archive was
+      subsequently retired during the purpose-driven cleanup.
+- [x] **User-selectable layout theme and color implementation** -
       Rebuilt from the supplied visual references: Monochrome, CRT Terminal,
       Aero, Windows 10, Windows 11, Pastel Desktop and Retro Desktop, plus
       Botanical Journal and Art Deco. Removed the superseded style renderer.
@@ -2235,8 +2262,8 @@ and the Hearthfold cave cases in
       Pickers preview live, without custom contrast substitutions. Preset
       selection disables Custom without discarding it; Start from preset is
       the explicit reset/copy action. No descriptive prose in the submenu.
-      Version-one/two preferences migrate on read, preserving custom colors,
-      light/dark mode and account revision without writing. Cloud choices remain
+      Current preferences use appearance schema 3; obsolete version-one/two
+      migration was retired during test cleanup. Cloud choices remain
       UID-scoped; local choices remain host/invitation-scoped across browsers
       and restarts. Save/Revert/Reload and conflict handling are unchanged.
       Popouts mirror all live feature attributes and color variables.
@@ -2254,8 +2281,13 @@ and the Hearthfold cave cases in
       including black/white backdrop, alpha and gradient extremes. Native option rows
       have separate normal/selected/disabled and opened-popup checks.
       Account/UI and real host/cloud tests cover mixed custom features,
-      unrestricted colors and persistence. Final visual/default acceptance
-      remains open; Monochrome is provisional for new accounts only.
+      unrestricted colors and persistence. The complete 21-case Chrome menu
+      suite passes, including live styling, painted transparency, readable
+      content and cross-browser account persistence.
+- [ ] **Final theme/default visual acceptance** - Confirm the final presentation
+      and new-account default for the implemented nine presets and Custom.
+      Monochrome remains provisional for new accounts only; this design choice
+      does not mean the appearance implementation is unfinished.
 - [x] **Compact compendium and two-stage copy warnings** - Show
       each selected destination name once. Keep class-table columns out of
       standalone feature search and retain readable progression under classes,
@@ -2361,7 +2393,7 @@ and the Hearthfold cave cases in
 
 ## Character Sheets
 
-- [ ] **Integrate completed NPC, sheet and dice changes** - **In progress.**
+- [x] **Integrate completed NPC, sheet and dice changes** - **Complete.**
       User approved all completed work from this chat for integration with the
       menu/Core-prose and CI repair release when possible, not just checkboxes.
       Coordinate against the publication owner's stable tested baseline.
@@ -2370,26 +2402,30 @@ and the Hearthfold cave cases in
       unrelated/private audit history. Future swim/burrow traversal stays queued.
       Local bundle verified: 615 cases across 35 suites, all 11 character-menu
       and multiplayer-dice Chrome workflows, scoped JS/CSS lint, formatting,
-      contract types and layering pass. Final combined validation must follow
-      reconciliation against the publisher's stable menu/CI baseline.
-- [ ] **Core protection checkbox alignment** - **Needs review.**
+      contract types and layering pass. Integration was completed in `1573296`
+      and is included in the published PR #30 head `92a44d6`. The subsequent
+      current-profile validation covers all 326 automatic Jest suites and the
+      complete 21-case Chrome menu file. PR approval/merge and the unpublished
+      test-cleanup candidate are separate delivery work below.
+- [x] **Core protection checkbox alignment** - **Complete.**
       Stack Can hover, Feather Fall active and Immune to Prone in one aligned
       column. Preserve automatic read-only hover and existing checkbox behavior.
       Reused existing sheet-check-row markup without CSS or behavior changes.
       Verified 35 UI cases and the native Chrome checkbox edge/center/row geometry
-      regression; lint and contract types pass. Release owner notified; no
-      publication or shared-worktree changes.
-- [ ] **Core movement speeds** - **Needs review.**
+      regression; lint and contract types pass. Included in the combined
+      integration; the current Chrome layout contract verifies checkbox
+      left edges, label centers and stacked rows.
+- [x] **Core movement speeds** - **Complete.**
       Make walking, flying, swimming, climbing and burrowing speeds editable
       together in Core > Movement, including zero-valued fields. Show only
-      positive speeds in the main overview. Preserve NPC source speeds for old
-      records, explicit zero overrides, replacements, copies and backups.
+      positive speeds in the main overview. Preserve current NPC source speeds,
+      explicit zero overrides, replacements, copies and current backups.
       Swim/climb/burrow remain reference rates; new traversal behavior is separate.
       Verified: 108 focused domain/UI cases and two Chrome workflows pass,
       including campaign reopening and replacement. Lint, contract types,
       layering and formatting pass. The backed-up review campaign is preserved
       on the updated server, with all five Core fields verified in live Chrome.
-- [ ] **Character-sheet fixed upper controls** - **Needs review.**
+- [x] **Character-sheet fixed upper controls** - **Complete.**
       Restore the overview, health/recovery, condition, movement/roll controls
       and turn tracking to the compact non-collapsible layout. Keep Pace, Style
       and Roll together horizontally. Only lower content sections remain
@@ -2398,7 +2434,7 @@ and the Hearthfold cave cases in
       Validated with 174 UI tests and two Chrome workflows, including horizontal
       movement controls, retained lower collapse preferences and recovery/turn
       behavior. The existing review session serves the updated controls.
-- [ ] **Character-sheet action grouping refinement** - **Needs review.**
+- [x] **Character-sheet action grouping refinement** - **Complete.**
       Stack general sections and Action subcategory headings vertically. Allow
       choice cards within each section/subcategory to use responsive columns,
       returning to one column when narrow. Show reactions in one
@@ -2411,8 +2447,8 @@ and the Hearthfold cave cases in
       stacked sections/category headings, columns within attack/spell/reaction
       lists, narrow single-column wrapping and unchanged check panels.
       JS/CSS lint passes. The existing review session serves the updated layout.
-- [ ] **Character-sheet review: disclosures, checks and dice preferences** -
-      **Needs review.** Group Legendary Resistance with legendary options while
+- [x] **Character-sheet disclosures, checks and dice preferences** -
+      **Complete.** Group Legendary Resistance with legendary options while
       preserving its independent daily uses and costs. Omit physical/digital
       provenance from roll tooltips without removing the actual roll details.
       Place saving throws, skills and ability checks in three responsive columns,
@@ -2428,9 +2464,9 @@ and the Hearthfold cave cases in
       workflows pass. Browser checks cover responsive single-column check
       lists, restored disclosures, independent history scrolling, two-player/DM
       visibility, both force modes, preserved preferences and actual trajectories.
-      Lint/format, contract types and layering pass. A fresh isolated review
-      campaign is ready; no publication performed.
-- [ ] **Character-sheet review: compact content and play workflow** - **Needs review.**
+      Lint/format, contract types and layering pass. Included in the combined
+      NPC/sheet/dice integration; not an outstanding private-branch handoff.
+- [x] **Character-sheet compact content and play workflow** - **Complete.**
       Remove nonessential explanatory prose throughout the sheet, retaining
       necessary rules, user notes, errors and warnings. Replace each completed
       history follow-up button with its roll result; keep unrolled/pending/failed
@@ -2451,7 +2487,8 @@ and the Hearthfold cave cases in
       measured adjacent categories,
       full-row Favorites and completed roll results after reopening. Lint,
       formatting, contract types and layering pass. An isolated review campaign
-      is ready with a dragon, a mage and a PC target; no publication performed.
+      is ready with a dragon, a mage and a PC target. The finished work,
+      including the final stacked layout, is included in the combined integration.
 - [ ] **Native burrowing/swimming traversal and visibility** - **Queued. Not this
       session.** Burrowing creatures travel beneath
       the grid and are visible only to their owning user. Add corresponding
@@ -2493,7 +2530,7 @@ and the Hearthfold cave cases in
       item/spell data, drag/drop and Add alternatives, inventory/equip/attune,
       derived checks/AC/attacks, prepared casting, slot/concentration/rest tracking
       and shared dice rolls. Reference-only effects are labeled explicitly.
-- [ ] **Populate NPC combat from compendium statblocks** - **Needs review.**
+- [x] **Populate NPC combat from compendium statblocks** - **Complete.**
       Verified Adult Black Dragon applied to an existing Neutral Trader through
       the actual compendium UI. Printed attacks/damage, action categories,
       Multiattack sequences, legendary/use/recharge pools and supported spells
@@ -2516,8 +2553,9 @@ and the Hearthfold cave cases in
       Verified: 205 affected Jest cases in seven suites and all nine real-Chrome
       character-menu workflows pass, including unavailable/valid targets,
       replacement, resource limits and reopening. Targeted lint/format, contract
-      types and layering pass. A separate corrected NPC review campaign is ready;
-      no shared workspace changes or publication were performed.
+      types and layering pass. The corrected NPC work is integrated in the
+      combined PR #30 candidate; the complete current Chrome menu suite also
+      verifies Multiattack, spell slots, resource replacement and reopening.
 - [x] **Minimal campaign system and immutable edition** - Startup Create/Open
       picker, campaign-owned characters, explicit 2014/2024 rule implementations,
       source settings and acknowledged board saves before returning to the picker.
@@ -2677,16 +2715,18 @@ and the Hearthfold cave cases in
 - [ ] **Unintended biome transparency** — Fix trees and other biome assets appearing transparent in biomes where they should remain opaque.
       Several exotic biomes currently have explicitly documented translucent
       appearances; confirm the intended exceptions before changing them.
-- [ ] **Water visuals** — Add visual water rendering for water-type biome tiles
+- [x] **Core water-surface rendering** — Add visual water rendering for water-type biome tiles
       (rivers, lakes, swamps). Could include animated surface, transparency/depth
       effects, shoreline blending, and reflections.
-      Progress: rivers/lakes, coasts, oceans, legacy reefs, wetlands, swamps, marshes and
+      Implemented: rivers/lakes, coasts, oceans, wetlands, swamps, marshes and
       oases now render a translucent biome-coloured surface over below-zero
       terrain. It follows terrain edits and view opacity without changing physical
       movement, sight or picking; host/player and reopening are covered. Connected
       exterior water is projected through the same viewer sight mask, including
-      rotated interiors. Animated waves, reflections and user visual acceptance
-      remain open.
+      rotated interiors. All 19 current water-surface cases pass.
+- [ ] **Water visual acceptance and optional effects** - Review the implemented
+      water appearance. Animated waves, reflections and additional shoreline
+      effects remain optional follow-ups, not unfinished core surface rendering.
 - [x] **Player-selectable physical dice set** - Uses ghosted's
       [RPG Dice Set](https://sketchfab.com/3d-models/rpg-dice-set-2498c370c56842f89fa3d7096c72ed56)
       as the player set, retaining CC BY 4 attribution and all seven
@@ -2746,9 +2786,12 @@ tracked below; this is not a claim of production readiness.
       Retain records, assignments and appearances across reload, reconnect and
       JSON backups. Current saves are disposable tests; no legacy-token
       conversion is requested.
-- [x] **Explicit migration from browser-only storage** - Offer non-destructive
-      Copy to host and validated campaign import/export. Never overwrite browser
-      originals or claim that switching storage recovers lost in-memory data.
+- [x] **Retire browser-primary campaign authority and its migration workflow** -
+      The earlier Copy to host migration milestone was implemented, then
+      explicitly retired with disposable development data during purpose-driven
+      cleanup. Host/cloud are the supported authorities; current JSON
+      import/export remains. Browser resource/artwork caches are not campaign
+      authority.
 
 ### Implemented local session milestone
 
@@ -2796,7 +2839,7 @@ tracked below; this is not a claim of production readiness.
       expose the canonical private campaign snapshot as a shortcut.
       The initial publication policy has been replaced by S5a/S5c location access,
       not expanded into more per-area publication controls.
-- [ ] **Role-aware top-down tactical view (in progress)** - Let the DM see all characters and
+- [x] **Core role-aware top-down tactical view** - Let the DM see all characters and
       creatures across the map, including interiors and stacked floors, with
       at-a-glance structure names and floor/level labels. Players see their own
       assigned character and only other characters/creatures within that
@@ -2806,16 +2849,18 @@ tracked below; this is not a claim of production readiness.
       hiding tokens already sent to the client. Verify DM/player views, overlapping
       floors and clear/blocked sight lines.
       DM overview markers/location labels and authoritative active-character
-      physical sight filtering are being integrated with the multiplayer viewer.
+      physical sight filtering are implemented in the multiplayer viewer.
       The player Active character selector now sends the real authorized observer
       token ID, preserves it while browsing maps/opening sheets, and clears stale
       markers/responses when the selected viewpoint changes or is revoked.
       Keep DM markers within the viewed map and directly above/below its physical
       footprint, not unrelated campaign locations. Provide a Focus link beside
       each marker to open its actual map and center its creature.
-      Capture opaque tree/rock sight bounds; older maps need a DM reopen/save
-      before publishing their physical sight. The location-wide connected layout
-      is tracked separately above and may share this view's controls.
+      Opaque tree/rock sight bounds are captured; missing current physical sight
+      data fails explicitly rather than granting clear sight. The complete
+      local/cloud projection and player-gameplay suites cover the observer and
+      privacy boundaries. Remaining location-overview presentation/acceptance
+      and extended vision effects are tracked separately.
 - [ ] **Extended vision and exploration effects** - Add fog of war and explored
       terrain memory, lighting/darkness and vision distances, darkvision,
       invisibility/see-invisibility, Blinded and special senses after physical
@@ -2896,10 +2941,12 @@ tracked below; this is not a claim of production readiness.
       audit before adding particle-heavy VFX.
       Eager humanoid clips now load in bounded parallel batches; lazy action clips
       remain on demand and failed loads remain retryable.
-- [ ] **Cloud M5-06 - Ten-client full-session acceptance** - Run the
-      representative hosted full-session rehearsal for overlapping valid moves,
-      conflict rejection, facing/motion continuity, reconnects and animation
-      smoothness. Require the owner’s final foreground visual acceptance.
+- [x] **Cloud M5-06 - Reclassify the ten-client exercise as manual-only** -
+      Retired this standing release/automatic-test obligation at the user's
+      explicit request. The limited live-play rehearsal remains available only
+      through an explicitly started manual command, outside CI, hooks,
+      schedules, default discovery and automatic QA. This is completion of the
+      reclassification, not a claim that a new ten-client session was run or accepted.
 - [ ] **Cloud M5-08 - Production deployment approval** - Obtain an explicit
       owner decision to deploy the approved cloud release. Engineering evidence
       alone does not authorize production. Review any protected-model licenses,
@@ -2919,6 +2966,40 @@ tracked below; this is not a claim of production readiness.
 ---
 
 ## Developer Tooling and Delivery
+
+- [x] **Purpose-driven test review and cleanup implementation** - Completed
+      the approved 60-finding review: remove obsolete tests with their exclusive
+      implementations, strengthen actual behavioral oracles, factor repeated
+      rig/browser journeys and preserve current geometry/gameplay protections.
+      Design approvals, source-pack forensics, broad recovery/capacity/CPU
+      qualifications and live-play drills are explicit manual tools rather than
+      default automation. Service-independent checks use the native Node tier.
+      Automatic CI configuration targets pull requests and `main` pushes, with
+      manual dispatch elsewhere. No performance benchmark was requested or run.
+      Final current-profile local evidence: all 326 disjoint automatic Jest
+      suites cover 5,776 passing cases and six existing licensed-art skips;
+      the complete emulator tier passes 253 cases; native Node passes 55 with
+      13 existing real-art skips; 21 Chrome menu cases and the hosted
+      create/render/edit/save/reopen smoke pass. Formatting, JS/CSS/layering
+      checks and contract types pass. This is local implementation evidence,
+      not published CI success or complete licensed-art certification.
+- [ ] **Publish the pending cleanup and finish PR #30 delivery** - In progress;
+      keep this separate from completed implementation. Review and publish the exact
+      candidate only after the agreed local QA process permits it, then require
+      the configured CI result before merging. The offline-engine startup and
+      original preset workflow pass (2/2); two bounded real-host, same-map
+      observer/movement probes also pass with public models. These do not
+      revalidate the complete original private-art architecture journey or
+      establish a navigation fix for its recorded whole-test timeout.
+      Track unavailable full
+      artwork coverage and intermittent native Windows/Node exits explicitly.
+      Final local QA approval, push and merge remain outstanding. PC-wide
+      QA-process changes remain owned by the separate handoff.
+- [x] **Self-host pinned browser engines and verify offline startup** - Local
+      hosting serves the pinned browser engines/addons without exposing
+      dependency internals. Actual Chrome startup succeeds with external engine
+      CDNs blocked; the complete 21-case menu suite and hosted current-map
+      create/edit/save/reopen smoke pass. A Vite bundle remains a separate choice.
 
 - [x] **Codebase-wide obsolete-code audit (reviewed findings integrated; OBSOLETE-AUDIT)** - Reviewed application, tooling and
       tests for unused or superseded implementations and commented-out code.
@@ -2947,8 +3028,9 @@ tracked below; this is not a claim of production readiness.
       menu, centering and Hearthfold work. Original audit commits:
       `3d1e3db`, `c4afd4b`, `10e18ac`, `43dbf4c`, `6b2321e`, `516c3ab`,
       `e404409`, `a9c64f9`, `374d350`, `65c3c74`, `d66fb73`, `9901a01`.
-      The private baseline itself was not merged. Paused, unfinished NPC
-      statblock work remains outside this release.
+      The private baseline itself was not merged. NPC work was excluded from
+      that original release, then completed and integrated separately in
+      `1573296` for PR #30; it is no longer an unfinished audit handoff.
   - [x] **Audit A0 - Record findings and coordinate ownership** - The findings
         below are recorded. The active menu/camera and resumed Hearthfold-building
         sessions have been notified; their work and live Git index stay untouched.
@@ -3058,9 +3140,11 @@ tracked below; this is not a claim of production readiness.
       private keys, raw source packs and campaign data. CI had last run on
       the November 23 pushed commit while newer work remained local. Added
       a final **CI result** job that rejects failed/cancelled/skipped prerequisite
-      jobs and explicitly reports keyless hosted coverage limits. Current
-      checks and merge status are tracked in [integration PR #29](https://github.com/sandeand001/TavernTable/pull/29);
-      only its exact revision's full CI can authorize the merge.
+      jobs and explicitly reports keyless hosted coverage limits.
+      [Integration PR #29](https://github.com/sandeand001/TavernTable/pull/29)
+      subsequently merged; current combined-release delivery is tracked in
+      [PR #30](https://github.com/sandeand001/TavernTable/pull/30) and the open
+      publication task above, not as unfinished PR #29 integration.
       The first combined full-suite run also reproduced three integration gaps:
       Jest discovered Playwright-only specs; non-Hearthfold rebuilding read
       unused spatial context; and a cavern color fixture mixed feet with terrain
@@ -3173,7 +3257,8 @@ tracked below; this is not a claim of production readiness.
       assets before the CI workload partition, and 588 focused retained unit
       checks pass. The same browser coverage now registers as 120 independently
       scheduled cases instead of 116. Full exact-head CI
-      remains required before merging PR #29.
+      was required for PR #29, which subsequently merged into `7f4b9fe`.
+      Current pending release/CI work belongs to PR #30, as tracked above.
       A software-WebGL cross-check also exposed an old hardware-only assumption:
       scene checks treated the supported renderer-fallback warning as an
       application failure. Only that exact severity/category/context/message is
@@ -3194,9 +3279,11 @@ tracked below; this is not a claim of production readiness.
       and production delivery tool while retaining vanilla JavaScript and the
       Three.js/cannon-es runtime. Bundle pinned dependencies instead of loading
       them from jsDelivr, provide local development refresh, hash production
-      assets and wire the output into local and cloud hosting. Deferred: first
-      prove self-hosted dependencies against the existing release verifier and
-      rollback package. Vite is not expected to fix gameplay-frame latency.
+      assets and wire the output into local and cloud hosting. Deferred:
+      self-hosted pinned dependencies and offline startup are already proved
+      above; Vite bundling, development refresh and any delivery migration still
+      need their own decision and validation. Vite is not expected to fix
+      gameplay-frame latency.
 - [x] **Explicit runtime and tooling versions** - Declared the supported Node and
       npm versions in package metadata and a local version file. Keep tooling
       upgrades such as ESLint or Babel separate, compatibility-checked changes

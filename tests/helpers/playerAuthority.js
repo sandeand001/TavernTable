@@ -1,11 +1,12 @@
+import { createTestWorkspace } from './campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { webcrypto } from 'node:crypto';
+import { createHash, webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../src/campaigns/CampaignWorkspace.js';
+
 import CombatSession from '../../src/entities/characters/CombatSession.js';
 import SessionConnection from '../../src/campaigns/SessionConnection.js';
 import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.js';
@@ -123,7 +124,11 @@ function participant(url, cookie, csrf, liveUpdates = false) {
           close() {}
         },
   });
-  return { connection, calls };
+  return {
+    connection,
+    calls,
+    audienceKey: createHash('sha256').update(cookie).digest('hex'),
+  };
 }
 
 export async function createPlayerAuthorityTable({
@@ -135,11 +140,13 @@ export async function createPlayerAuthorityTable({
   visibleNPC = false,
   liveUpdates = false,
   playerCount = 1,
+  recordDeliveryOrder = false,
 } = {}) {
   if (!Number.isInteger(playerCount) || playerCount < 1 || playerCount > 10)
     throw new Error('Player authority fixtures support between one and ten players');
   const dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-client-interop-'));
   let child;
+  const deliveries = [];
   const close = async () => {
     if (child && child.exitCode === null && child.signalCode === null) {
       const exited = new Promise((resolve) => child.once('exit', resolve));
@@ -152,14 +159,24 @@ export async function createPlayerAuthorityTable({
     child = spawn(
       process.execPath,
       [
+        ...(recordDeliveryOrder
+          ? ['--require', path.join(__dirname, '..', 'fixtures', 'delivery-order.js')]
+          : []),
         path.join(authorityRoot, 'tools', 'local-host.js'),
         '--port',
         '0',
         '--data-dir',
         dataDirectory,
       ],
-      { cwd: authorityRoot, stdio: ['ignore', 'pipe', 'pipe'] }
+      {
+        cwd: authorityRoot,
+        stdio: recordDeliveryOrder ? ['ignore', 'pipe', 'pipe', 'ipc'] : ['ignore', 'pipe', 'pipe'],
+      }
     );
+    if (recordDeliveryOrder)
+      child.on('message', (message) => {
+        if (message?.type === 'fixture-delivery-order') deliveries.push(message);
+      });
     let stderr = '';
     child.stderr.on('data', (chunk) => {
       stderr = (stderr + chunk).slice(-4000);
@@ -198,8 +215,7 @@ export async function createPlayerAuthorityTable({
     dm.connection.identity = { ...dm.identity, csrf: identity.body.token };
     const previousDecoder = globalThis.TextDecoder;
     globalThis.TextDecoder ??= TextDecoder;
-    const workspace = await CampaignWorkspace.load({
-      storage: 'browser',
+    const workspace = await createTestWorkspace({
       fetch: fetchBundledResource,
       indexedDB: testIndexedDB(),
       crypto: webcrypto,
@@ -327,6 +343,7 @@ export async function createPlayerAuthorityTable({
       campaign,
       players,
       catalog,
+      deliveries,
       close,
     };
   } catch (error) {

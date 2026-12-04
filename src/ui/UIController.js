@@ -23,7 +23,6 @@ import { MANUAL_ACTIONS } from '../config/HumanoidActionCatalog.js';
 import { persistPlayerDiceColor, readPlayerDiceColor } from '../config/PlayerDiceCatalog.js';
 
 import {
-  getFacingButton,
   getTerrainToolButtons,
   getTerrainWallControls,
   getTerrainHistoryControls,
@@ -456,13 +455,6 @@ function attachDynamicUIHandlers() {
     }
 
     ensureTokenDropTargets();
-
-    // Facing button
-    const facingBtn = getFacingButton();
-    if (facingBtn && !facingBtn.dataset.boundFacingHandler) {
-      facingBtn.addEventListener('click', () => window.gameManager.toggleFacing());
-      facingBtn.dataset.boundFacingHandler = 'true';
-    }
 
     // Terrain tool buttons
     const { raiseBtn, lowerBtn, wallBtn } = getTerrainToolButtons();

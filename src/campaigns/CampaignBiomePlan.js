@@ -255,10 +255,7 @@ export async function planCampaignBiomeReplacement(
     );
   const biomeKey = options.biomeKey ?? engine.biomeKey;
   if (!getBiomeGenerationVariant(biomeKey)) throw new Error('Choose a supported biome variant');
-  const captureOptions = {
-    completedActionsOnly: true,
-    rollLog: gm.sceneAutosave?.getRollLog() || [],
-  };
+  const captureOptions = { completedActionsOnly: true };
   const before = await captureCampaignScene(gm, library, captureOptions);
   if (typeof replaceInterior !== 'boolean')
     throw new Error('Choose whether to replace the entire existing interior');

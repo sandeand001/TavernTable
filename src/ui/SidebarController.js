@@ -573,7 +573,6 @@ class SidebarController {
               await library.flush?.();
               const expectedScene = await captureCampaignScene(gm, library, {
                 completedActionsOnly: true,
-                rollLog: gm.sceneAutosave?.getRollLog() || [],
               });
               if (!mapUnchanged())
                 throw new Error('The active map changed while preparing the interior');
@@ -630,7 +629,6 @@ class SidebarController {
                 await library.flush?.();
                 expectedScene = await captureCampaignScene(gm, library, {
                   completedActionsOnly: true,
-                  rollLog: gm.sceneAutosave?.getRollLog() || [],
                 });
               }
               if (

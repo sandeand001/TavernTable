@@ -5,7 +5,6 @@ const WATER_BIOMES = new Set([
   'beach',
   'riverLake',
   'ocean',
-  'coralReef',
   'swamp',
   'wetlands',
   'floodplain',

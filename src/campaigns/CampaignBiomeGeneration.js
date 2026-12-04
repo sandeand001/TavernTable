@@ -46,13 +46,10 @@ import {
   prepareHearthfoldVenueShowcase,
   prepareHearthfoldLandmarkShowcase,
   prepareHearthfoldPlayableChapel,
-  prepareHearthfoldPlayableChapelUpdate,
   prepareHearthfoldCompactInteriorShowcase,
   prepareHearthfoldPlayableInn,
-  prepareHearthfoldPlayableInnUpdate,
   prepareHearthfoldPlayableShop,
   prepareHearthfoldPlayableTavern,
-  prepareHearthfoldPlayableTavernUpdate,
   prepareHearthfoldTownhouseShowcase,
   prepareHearthfoldCottagePilot,
 } from './HearthfoldCottagePilot.js';
@@ -129,10 +126,7 @@ async function generateHearthfoldPilot(gm, prepare, subject) {
   await library.flush?.();
   const engine = gm.terrainEngine;
   assertBiomeGenerationReady(gm, engine);
-  const captureOptions = {
-    completedActionsOnly: true,
-    rollLog: gm.sceneAutosave?.getRollLog() || [],
-  };
+  const captureOptions = { completedActionsOnly: true };
   const before = await captureCampaignScene(gm, library, captureOptions);
   const scene = await prepare(before, { ruleset: library.ruleset, library }, gm);
   const current = await captureCampaignScene(gm, library, captureOptions);
@@ -214,14 +208,6 @@ export async function generateHearthfoldPlayableChapel(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldPlayableChapel, 'playable chapel pilot');
 }
 
-export async function updateHearthfoldPlayableChapel(gm) {
-  return generateHearthfoldPilot(
-    gm,
-    prepareHearthfoldPlayableChapelUpdate,
-    'chapel seating update'
-  );
-}
-
 export async function generateHearthfoldPlayableShop(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldPlayableShop, 'playable shop pilot');
 }
@@ -238,20 +224,8 @@ export async function generateHearthfoldPlayableInn(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldPlayableInn, 'playable inn pilot');
 }
 
-export async function updateHearthfoldPlayableInn(gm) {
-  return generateHearthfoldPilot(gm, prepareHearthfoldPlayableInnUpdate, 'inn interior update');
-}
-
 export async function generateHearthfoldPlayableTavern(gm) {
   return generateHearthfoldPilot(gm, prepareHearthfoldPlayableTavern, 'playable tavern pilot');
-}
-
-export async function updateHearthfoldPlayableTavern(gm) {
-  return generateHearthfoldPilot(
-    gm,
-    prepareHearthfoldPlayableTavernUpdate,
-    'tavern interior update'
-  );
 }
 
 async function commitCampaignBiome(gm, options, size, destination = {}) {
@@ -262,10 +236,7 @@ async function commitCampaignBiome(gm, options, size, destination = {}) {
   await library.flush?.();
   const engine = gm.terrainEngine;
   const prepared = await planCampaignBiomeReplacement(gm, options, size, destination);
-  const captureOptions = {
-    completedActionsOnly: true,
-    rollLog: gm.sceneAutosave?.getRollLog() || [],
-  };
+  const captureOptions = { completedActionsOnly: true };
   const current = await captureCampaignScene(gm, library, captureOptions);
   assertBiomeGenerationReady(gm, engine);
   if (gm.terrainEngine !== engine || !sameJsonValue(prepared.before, current))
@@ -393,10 +364,7 @@ async function commitInteriorPlan(gm, plan, prepare, options = {}) {
   await library.flush?.();
   const engine = gm.terrainEngine;
   assertBiomeGenerationReady(gm, engine);
-  const captureOptions = {
-    completedActionsOnly: true,
-    rollLog: gm.sceneAutosave?.getRollLog() || [],
-  };
+  const captureOptions = { completedActionsOnly: true };
   const before = await captureCampaignScene(gm, library, captureOptions);
   if (expectedScene !== undefined && !sameJsonValue(before, expectedScene))
     throw new Error('The active map changed while confirming the interior');
@@ -679,12 +647,7 @@ export async function addCampaignDungeonInterior(
   );
 }
 
-export async function editCampaignDungeonInterior(
-  gm,
-  layoutId,
-  plan,
-  { expectedPlan, upgradeShapedCaverns = false } = {}
-) {
+export async function editCampaignDungeonInterior(gm, layoutId, plan, { expectedPlan } = {}) {
   if (expectedPlan !== undefined) validateInteriorLayout(expectedPlan);
   const expected =
     expectedPlan === undefined ? undefined : JSON.parse(JSON.stringify(expectedPlan));
@@ -697,9 +660,7 @@ export async function editCampaignDungeonInterior(
         throw new Error('Open a room in the saved interior before editing its layout');
       if (expected && !sameJsonValue(layout.plan, expected))
         throw new Error('The interior layout changed while it was being edited');
-      const edited = prepareDungeonInteriorEdit(scene, context, layoutId, requested, {
-        upgradeShapedCaverns,
-      });
+      const edited = prepareDungeonInteriorEdit(scene, context, layoutId, requested);
       await stageInteriorScenery(
         gm,
         edited,

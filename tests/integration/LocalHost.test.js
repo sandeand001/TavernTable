@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { createTestWorkspace } from '../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -6,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes, webcrypto } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import http from 'node:http';
-import CampaignWorkspace from '../../src/campaigns/CampaignWorkspace.js';
+
 import { testIndexedDB } from '../helpers/indexedDB.js';
 import { sceneState } from '../helpers/sceneState.js';
 import { TerrainGeometry } from '../../src/terrain/TerrainGeometry.js';
@@ -404,6 +405,36 @@ test('concurrent clients cannot overwrite newer character or scene revisions', a
   expect(JSON.parse(saved.scene).chosen).toBe(saved.records[0].value);
 }, 30000);
 
+test('the local host serves pinned browser engines and addon imports without exposing dependency internals', async () => {
+  const server = await start();
+  const html = await (await fetch(server.url)).text();
+  expect(html).not.toContain('https://cdn.jsdelivr.net/npm/three@');
+  expect(html).not.toContain('https://cdn.jsdelivr.net/npm/cannon-es@');
+  const map = JSON.parse(/<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1]).imports;
+  for (const specifier of ['three', 'cannon-es', 'three/examples/jsm/loaders/GLTFLoader.js']) {
+    const response = await fetch(new URL(map[specifier], server.url));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain('text/javascript');
+    expect((await response.text()).length).toBeGreaterThan(100);
+  }
+  const utility = new URL(
+    '../utils/BufferGeometryUtils.js',
+    new URL(map['three/examples/jsm/loaders/GLTFLoader.js'], server.url)
+  );
+  expect((await fetch(utility)).status).toBe(200);
+  const head = await fetch(new URL(map.three, server.url), { method: 'HEAD' });
+  expect(head.status).toBe(200);
+  expect(Number(head.headers.get('content-length'))).toBeGreaterThan(100);
+  for (const pathname of [
+    '/node_modules/three/package.json',
+    '/vendor/npm/three@0.170.0/package.json',
+    '/vendor/npm/three@0.171.0/build/three.module.js',
+    '/vendor/npm/cannon-es@0.20.0/package.json',
+    '/vendor/npm/three@0.170.0/examples/jsm/%2E%2E%2Fpackage.json',
+  ])
+    expect((await fetch(new URL(pathname, server.url))).status).toBe(404);
+});
+
 test('the local host rejects foreign origins, missing tokens and non-public static files', async () => {
   const host = await start();
   expect((await host.request('list', [], { Origin: 'https://unrelated.invalid' })).status).toBe(
@@ -486,8 +517,7 @@ test.each([
 
 test('doors hide room geometry, enforce nearby player access and DM locks, and persist individual room visits', async () => {
   let host = await start();
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -555,7 +585,6 @@ test('doors hide room geometry, enforce nearby player access and DM locks, and p
       ],
       tokenCounters: { nextId: 2, types: base.tokenCounters.types.map(([type]) => [type, 2]) },
       combat: base.combat,
-      rollLog: [],
       view: { mapId: 'outside', focusTokenId: null, camera: base.camera },
       connections: [
         {
@@ -717,8 +746,7 @@ test('doors hide room geometry, enforce nearby player access and DM locks, and p
 test('player access follows assigned characters across isolated locations without per-area publication', async () => {
   let host = await start();
   expect((await fetch(host.url + '/api/host')).status).toBe(401);
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -767,7 +795,6 @@ test('player access follows assigned characters across isolated locations withou
       creatures: legacy.creatures.map((token) => ({ ...token, mapId: 'visible' })),
       tokenCounters: legacy.tokenCounters,
       combat: legacy.combat,
-      rollLog: [],
       view: { mapId: 'visible', focusTokenId: null, camera: legacy.camera },
     };
     scene.maps.push({

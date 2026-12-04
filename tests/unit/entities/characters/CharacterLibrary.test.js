@@ -276,7 +276,7 @@ test.each(['2014', '2024'])(
   }
 );
 
-test('legacy NPC movement speeds remain editable and explicit zero survives a backup', () => {
+test('NPC movement speeds remain editable and explicit zero survives a current backup', () => {
   const source = JSON.parse(JSON.stringify(npcEntry));
   Object.assign(source.statBlock.fields, { swim: 30, climb: 20, burrow: 10 });
   const library = new CharacterLibrary({
@@ -284,12 +284,8 @@ test('legacy NPC movement speeds remain editable and explicit zero survives a ba
     catalog: [...catalog, source],
     storage: localStorage,
   });
-  const id = library.create('Legacy explorer', { characterKind: 'npc' });
+  const id = library.create('Explorer', { characterKind: 'npc' });
   library.add(id, source.id, { replaceNpc: true });
-  expect(library.get(id)).toMatchObject({ swimSpeed: 30, climbSpeed: 20, burrowSpeed: 10 });
-  const legacy = library.get(id);
-  for (const key of ['swimSpeed', 'climbSpeed', 'burrowSpeed']) delete legacy[key];
-  localStorage.setItem(`taverntable.character.v1.${id}`, JSON.stringify(legacy));
   expect(library.get(id)).toMatchObject({ swimSpeed: 30, climbSpeed: 20, burrowSpeed: 10 });
   library.edit(id, { swimSpeed: 0, climbSpeed: 0, burrowSpeed: 0 });
   const imported = library.import(library.export(id));

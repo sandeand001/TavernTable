@@ -1,3 +1,4 @@
+import { createTestWorkspace } from '../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -5,7 +6,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { webcrypto, randomUUID } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../src/campaigns/CampaignWorkspace.js';
+
 import CombatSession from '../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.js';
 import { testIndexedDB } from '../helpers/indexedDB.js';
@@ -22,7 +23,6 @@ import {
 import { prepareDungeonInteriorScene } from '../../src/campaigns/InteriorDungeonAssembly.js';
 import { prepareDungeonInteriorEdit } from '../../src/campaigns/InteriorDungeonEditing.js';
 import { createShapedInteriorAreaWalls } from '../../src/campaigns/InteriorDungeonWalls.js';
-import { createInteriorAreaTerrain } from '../../src/campaigns/InteriorAreaTerrain.js';
 import { interiorStairLayout } from '../../src/campaigns/InteriorStairGeometry.js';
 import {
   buildingJoinConnections,
@@ -211,8 +211,7 @@ async function table(
     sceneTransform,
   } = {}
 ) {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -483,11 +482,9 @@ test('a player cannot spoof the reverse direction of a one-way portal', async ()
   expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({ gridX: 3, gridY: 3 });
 }, 30000);
 
-test.each(
-  ['ladder', 'rope'].flatMap((kind) => [1, 2, 3].map((fixtureVersion) => [kind, fixtureVersion]))
-)(
-  'a generated multi-floor Dungeon preserves private rooms during %s travel with fixture version %s after reopening',
-  async (kind, fixtureVersion) => {
+test.each(['ladder', 'rope'])(
+  'a current multi-floor Dungeon preserves private rooms during %s travel after reopening',
+  async (kind) => {
     let shaftId;
     let upperId;
     const { campaignId, player, invite } = await table('2024', {
@@ -548,19 +545,6 @@ test.each(
           mapId: 'map-main',
           seed: 42,
         });
-        const layout = prepared.scene.interiorLayouts[0];
-        if (layout.connectorFixtureVersion !== fixtureVersion) {
-          layout.connectorFixtureVersion = fixtureVersion;
-          for (const { areaId, mapId } of layout.areas) {
-            const map = prepared.scene.maps.find(({ id }) => id === mapId);
-            map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-              biomeKey: 'dungeon',
-              seed: map.terrain.seed,
-              feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-              connectorFixtureVersion: fixtureVersion,
-            }).geometry;
-          }
-        }
         if (kind === 'rope') {
           const edited = JSON.parse(JSON.stringify(plan));
           edited.connections[0].kind = 'rope';
@@ -620,12 +604,11 @@ test.each(
         .find(({ id }) => id === 'map-main')
         .terrain.geometry.volumes.some(({ id }) => id.includes(`:shaft:${kind}:`))
     ).toBe(true);
-    if (fixtureVersion >= 2)
-      expect(
-        savedScene.maps
-          .find(({ id }) => id === upperId)
-          .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
-      ).toBe(true);
+    expect(
+      savedScene.maps
+        .find(({ id }) => id === upperId)
+        .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
+    ).toBe(true);
     await stopFixtureHost();
     await startFixtureHost();
     const joined = await request(

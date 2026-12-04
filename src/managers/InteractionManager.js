@@ -9,7 +9,6 @@
 import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 import { CoordinateUtils } from '../utils/coordinates/CoordinateUtils.js';
-import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
 import {
   FEET_PER_GRID_SQUARE,
   KEYBOARD_TOKEN_CONTROLS_ENABLED,
@@ -20,10 +19,6 @@ import {
 } from '../campaigns/InteriorStairGeometry.js';
 import { TokenFacingGesture } from './interaction-manager/internals/facing.js';
 import { queueCampaignOperation } from '../campaigns/SceneWorld.js';
-import {
-  isPointInCellDiamond as _isPointInCellDiamond,
-  pickTopmostGridCellAt as _pickTopmost,
-} from './interaction-manager/internals/picking.js';
 import {
   startGridDragging as _startDrag,
   updateGridDragPosition as _updateDrag,
@@ -787,22 +782,6 @@ export class InteractionManager {
     return _shouldIgnoreKey(target);
   }
 
-  /**
-   * Pick the topmost grid cell under local pointer, considering elevation and depth order.
-   * Returns { gridX, gridY } or null.
-   */
-  pickTopmostGridCellAt(localX, localY) {
-    return _pickTopmost(this, localX, localY);
-  }
-
-  /**
-   * Hit test an isometric diamond at grid cell (gx, gy) against a local point (lx, ly)
-   * Accounts for elevation offset so the test matches the visually shifted tile.
-   */
-  _isPointInCellDiamond(gx, gy, lx, ly) {
-    return _isPointInCellDiamond(this, gx, gy, lx, ly);
-  }
-
   // ── Target Resolution ─────────────────────────────────────────────
   async _resolvePointerTarget(event) {
     return _resolveTarget(this, event);
@@ -847,37 +826,22 @@ export class InteractionManager {
         gm.is3DModeActive();
       const clientX = event?.clientX ?? event?.x ?? null;
       const clientY = event?.clientY ?? event?.y ?? null;
-      if (canUse3D) {
-        if (clientX == null || clientY == null)
-          throw new Error('3D picking requires pointer coordinates');
-        const targetElement = gm.threeSceneManager?.canvas || event?.target || null;
-        const ground = gm.pickingService.pickGroundSync(clientX, clientY, targetElement);
-        if (ground?.grid) {
-          const gx = Math.round(ground.grid.gx);
-          const gy = Math.round(ground.grid.gy);
-          if (Number.isFinite(gx) && Number.isFinite(gy)) {
-            const candidate = { gridX: gx, gridY: gy };
-            if (this.isValidGridPosition(candidate)) {
-              return candidate;
-            }
+      if (!canUse3D) throw new Error('3D picking is unavailable');
+      if (clientX == null || clientY == null)
+        throw new Error('3D picking requires pointer coordinates');
+      const targetElement = gm.threeSceneManager?.canvas || event?.target || null;
+      const ground = gm.pickingService.pickGroundSync(clientX, clientY, targetElement);
+      if (ground?.grid) {
+        const gx = Math.round(ground.grid.gx);
+        const gy = Math.round(ground.grid.gy);
+        if (Number.isFinite(gx) && Number.isFinite(gy)) {
+          const candidate = { gridX: gx, gridY: gy };
+          if (this.isValidGridPosition(candidate)) {
+            return candidate;
           }
         }
-        return null;
       }
-
-      const mouseCoords = this.getMousePosition(event);
-      const localCoords = this.convertToLocalCoordinates(mouseCoords);
-
-      // Enhanced picking: prefer visually topmost tile at pointer, honoring elevation
-      const picked = this.pickTopmostGridCellAt(localCoords.localX, localCoords.localY);
-      if (!picked) {
-        return null;
-      }
-
-      if (!this.isValidGridPosition(picked)) {
-        return null;
-      }
-      return picked;
+      return null;
     } catch (error) {
       new ErrorHandler().handle(error, ERROR_SEVERITY.MEDIUM, ERROR_CATEGORY.INPUT, {
         context: 'getGridCoordinatesFromClick',
@@ -886,82 +850,6 @@ export class InteractionManager {
       });
       return null;
     }
-  }
-
-  /**
-   * Get mouse position relative to canvas
-   * @param {MouseEvent} event - Mouse event
-   * @returns {Object} Mouse coordinates
-   */
-  getMousePosition(event) {
-    const rect = this.gameManager.getEventCanvas().getBoundingClientRect();
-    return {
-      mouseX: event.clientX - rect.left,
-      mouseY: event.clientY - rect.top,
-    };
-  }
-
-  /**
-   * Convert to local grid coordinates
-   * @returns {Object} Local coordinates
-   */
-  convertToLocalCoordinates() {
-    // gridContainer no longer exists in 3D mode; this 2D path is only reached
-    // when the 3D pickGroundSync path in getGridCoordinatesFromClick already failed.
-    // Return a sentinel that will produce an invalid grid position and be filtered out.
-    return { localX: 0, localY: 0 };
-  }
-
-  /**
-   * Convert to grid coordinates
-   * @param {Object} localCoords - Local coordinates
-   * @returns {Object} Grid coordinates
-   */
-  convertToGridCoordinates({ localX, localY }) {
-    // If in top-down view mode, apply orthographic inversion (center-aligned)
-    if (this.gameManager.getViewMode && this.gameManager.getViewMode() === 'topdown') {
-      const gx = Math.round(localX / this.gameManager.tileWidth - 0.5);
-      const gy = Math.round(localY / this.gameManager.tileHeight - 0.5);
-      return { gridX: gx, gridY: gy };
-    }
-
-    // Isometric path: Convert to continuous (fractional) grid coordinates first. This avoids
-    // premature rounding which can flip tiles when the pointer is near diamond boundaries.
-    let gridCoords = CoordinateUtils.isometricToGrid(
-      localX,
-      localY,
-      this.gameManager.tileWidth,
-      this.gameManager.tileHeight
-    );
-
-    // If a fractional result was provided, prefer it for nearby-candidate tests.
-    const gridXf = typeof gridCoords.gridXf === 'number' ? gridCoords.gridXf : gridCoords.gridX;
-    const gridYf = typeof gridCoords.gridYf === 'number' ? gridCoords.gridYf : gridCoords.gridY;
-
-    // Elevation-aware refinement: if the candidate cell has elevation, adjust
-    // the localY before converting so the fractional coords align with visual.
-    try {
-      const candidateX = Math.round(gridXf);
-      const candidateY = Math.round(gridYf);
-      const height = this.gameManager?.getTerrainHeight?.(candidateX, candidateY);
-      if (Number.isFinite(height) && height !== 0) {
-        const elevOffset = TerrainHeightUtils.calculateElevationOffset(height);
-        if (elevOffset !== 0) {
-          const refined = CoordinateUtils.isometricToGrid(
-            localX,
-            localY - elevOffset, // remove visual shift to recover baseline before inversion
-            this.gameManager.tileWidth,
-            this.gameManager.tileHeight
-          );
-          // prefer fractional refined values when available
-          gridCoords = refined;
-        }
-      }
-    } catch (_) {
-      /* graceful fallback if terrain not initialized */
-    }
-
-    return gridCoords;
   }
 
   /**

@@ -5,6 +5,23 @@ describe('TerrainInputHandlers getGridCoordinatesFromEvent (3D picking)', () => 
     jest.resetAllMocks();
   });
 
+  test('unavailable 3D picking cannot delegate to an old camera-less interaction fallback', () => {
+    const fallback = jest.fn(() => ({ gridX: 1, gridY: 2 }));
+    const input = {
+      gameManager: {
+        is3DModeActive: () => false,
+        interactionManager: { getGridCoordinatesFromClick: fallback },
+      },
+    };
+    expect(() =>
+      TerrainInputHandlers.prototype.getGridCoordinatesFromEvent.call(input, {
+        clientX: 10,
+        clientY: 20,
+      })
+    ).toThrow('3D terrain picking is unavailable');
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   test('uses pickGroundSync when 3D mode is active and pick succeeds', () => {
     const pickGroundSync = jest.fn().mockReturnValue({
       world: { x: 1, y: 0, z: 2 },
@@ -48,23 +65,6 @@ describe('TerrainInputHandlers getGridCoordinatesFromEvent (3D picking)', () => 
     expect(pickGroundSync).toHaveBeenCalledWith(10, 20, null);
     expect(fallback).not.toHaveBeenCalled();
     expect(result).toBeNull();
-  });
-
-  test('uses the interaction fallback when no 3D picking service is available', () => {
-    const fallback = jest.fn(() => ({ gridX: 7, gridY: 3 }));
-    const event = { clientX: 10, clientY: 20 };
-    const input = {
-      gameManager: {
-        is3DModeActive: () => true,
-        interactionManager: { getGridCoordinatesFromClick: fallback },
-      },
-      engine: { isValidGridPosition: () => true },
-    };
-    expect(TerrainInputHandlers.prototype.getGridCoordinatesFromEvent.call(input, event)).toEqual({
-      gridX: 7,
-      gridY: 3,
-    });
-    expect(fallback).toHaveBeenCalledWith(event);
   });
 
   test('does not clamp an invalid 3D brush target to a boundary cell', () => {

@@ -67,10 +67,7 @@ export async function placeSavedCharacter(
         throw new Error('Protected character model loading is unavailable');
       await gm.token3DAdapter.prepareTokenAppearance(type);
     }
-    const scene = await captureCampaignScene(gm, library, {
-      completedActionsOnly: true,
-      rollLog: gm.sceneAutosave?.getRollLog() || [],
-    });
+    const scene = await captureCampaignScene(gm, library, { completedActionsOnly: true });
     const context = { ruleset: library.ruleset, library };
     const world = CampaignWorld.fromScene(scene, context);
     const mapId = scene.version === 3 ? gm.campaignMapId || scene.view.mapId : 'map-main';

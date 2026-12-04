@@ -25,15 +25,12 @@ const PALETTES = [
   [/^dungeon$/i, { masonry: 0x777a76, roof: 0x4d5152, rock: 0x626664 }],
   [/cliffsideCastle/i, { masonry: 0xb8b09a, roof: 0x526576, rock: 0x767e80 }],
   [/mountainCastle/i, { masonry: 0xa8acaa, roof: 0x4a5e6d, rock: 0x626e76 }],
+  [/desert|sandDunes|oasis|savanna/i, { masonry: 0xc9ac7d, roof: 0xa87851, rock: 0xb99768 }],
   [
-    /desert|sandDunes|oasis|savanna|saltFlats/i,
-    { masonry: 0xc9ac7d, roof: 0xa87851, rock: 0xb99768 },
-  ],
-  [
-    /forest|grove|orchard|bamboo|mangrove|swamp|wetland/i,
+    /forest|grove|orchard|mangrove|swamp|wetland/i,
     { masonry: 0x87927c, roof: 0x685d4b, rock: 0x737e6e },
   ],
-  [/tundra|glacier|frozen|packIce|alpine/i, { masonry: 0xc0ccd0, roof: 0xd9e4e6, rock: 0x899aa4 }],
+  [/tundra|glacier|frozen|alpine/i, { masonry: 0xc0ccd0, roof: 0xd9e4e6, rock: 0x899aa4 }],
   [/volcanic|obsidian|lava|ash/i, { masonry: 0x67636a, roof: 0x584b4d, rock: 0x4c494d }],
   [
     /ruinedTown|ruinedUrban|ruinedCastle|graveyard|wasteland/i,

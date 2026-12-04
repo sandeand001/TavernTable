@@ -454,16 +454,6 @@ test('walking, flying and Dash share spent movement while each speed keeps its o
   expect(restored.status(token).movement).toMatchObject({ total: 120, spent: 10, remaining: 110 });
 });
 
-test('legacy saved numeric movement bonuses remain valid without a Dash count', () => {
-  session.startTurn(token);
-  const saved = session.snapshot();
-  delete saved.states[0].budget.dashes;
-  saved.states[0].budget.movementBonus = 30;
-  const restored = new CombatSession({ library });
-  restored.restore(saved, [token]);
-  expect(restored.status(token).movement.total).toBe(60);
-});
-
 test('Extra Attack commits the action to attacks without spending bonus actions or reactions', () => {
   library.edit(token.characterSheetId, { classId: 'barbarian', level: 5 });
   const sword = library.add(token.characterSheetId, 'item:longsword');

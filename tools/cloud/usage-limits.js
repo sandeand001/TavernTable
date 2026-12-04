@@ -14,7 +14,6 @@ const REQUEST_LIMIT = 300;
 const REQUEST_WINDOW_MS = 60 * 1000;
 const TRANSPORT_REQUEST_CAPACITY = 8;
 const STREAM_LIMIT = 4;
-const INVENTORY_LEASE_MS = 5 * 60 * 1000;
 const OBJECT_PUBLICATION_WINDOW_MS = 15 * 60 * 1000;
 const SOFT_DELETE_BYTE_HOLD_MS = 7 * 24 * 60 * 60 * 1000;
 const objectBusy = () =>
@@ -28,15 +27,6 @@ const objectBusy = () =>
   );
 const invalidUsage = () =>
   new CloudError(503, 'invalid-account-usage', 'Account usage could not be verified');
-const inventoryBusy = () =>
-  Object.assign(
-    new CloudError(
-      503,
-      'usage-initializing',
-      'Existing private storage is being accounted for; retain the pending command and retry'
-    ),
-    { retryAfter: 5 }
-  );
 const objectKey = (path, generation = null) =>
   createHash('sha256')
     .update(generation === null ? path : `${path}\n${generation}`)
@@ -116,10 +106,7 @@ class CloudUsageLimits {
       record.ownedCampaigns < 0 ||
       !validBytes(record.storageBytes) ||
       typeof record.storageInitialized !== 'boolean' ||
-      !(record.storageBucket === null || typeof record.storageBucket === 'string') ||
-      (record.storageInitialization !== undefined &&
-        (!isCloudUUID(record.storageInitialization?.token) ||
-          !validBytes(record.storageInitialization.expiresAt)))
+      !(record.storageBucket === null || typeof record.storageBucket === 'string')
     )
       throw invalidUsage();
     return record;
@@ -493,13 +480,13 @@ class CloudUsageLimits {
       await this.access.assertEligibility(uid, transaction);
       const snapshot = await transaction.get(reference);
       if (snapshot.exists) return this._record(snapshot, uid);
-      if (!reservations.empty || !claims.empty) throw invalidUsage();
+      if (!campaigns.empty || !reservations.empty || !claims.empty) throw invalidUsage();
       const record = {
         version: 1,
         uid,
-        ownedCampaigns: campaigns.size,
+        ownedCampaigns: 0,
         storageBytes: 0,
-        storageInitialized: campaigns.empty,
+        storageInitialized: true,
         storageBucket: null,
       };
       transaction.create(reference, record);
@@ -747,100 +734,11 @@ class CloudUsageLimits {
         'Private storage accounting is not configured'
       );
     const existing = await this._ensureAccount(uid);
-    if (existing.storageBucket !== null && existing.storageBucket !== bucket.name)
+    if (
+      !existing.storageInitialized ||
+      (existing.storageBucket !== null && existing.storageBucket !== bucket.name)
+    )
       throw invalidUsage();
-    if (existing.storageInitialized) return;
-    if (typeof bucket.getFiles !== 'function')
-      throw new CloudError(
-        503,
-        'usage-unavailable',
-        'Existing private storage cannot be inventoried'
-      );
-    const campaigns = await this._ownedCampaigns(uid);
-    const reference = this._reference(uid);
-    const claim = await this._transaction(async (transaction) => {
-      await this.access.assertEligibility(uid, transaction);
-      const record = this._record(await transaction.get(reference), uid);
-      if (
-        record?.storageBucket !== null &&
-        record?.storageBucket !== undefined &&
-        record.storageBucket !== bucket.name
-      )
-        throw invalidUsage();
-      if (record?.storageInitialized) return null;
-      const now = this.now();
-      if (record?.storageInitialization?.expiresAt > now) throw inventoryBusy();
-      const token = randomUUID();
-      transaction.set(reference, {
-        ...record,
-        storageBucket: bucket.name,
-        storageInitialization: { token, expiresAt: now + INVENTORY_LEASE_MS },
-      });
-      return { token, campaigns: campaigns.docs.map((snapshot) => snapshot.id) };
-    });
-    if (claim === null) return;
-    for (const campaignId of claim.campaigns) {
-      for (const selection of [{ versions: true }, { softDeleted: true }]) {
-        let query = {
-          prefix: `campaigns/${campaignId}/`,
-          maxResults: 200,
-          autoPaginate: false,
-          ...selection,
-        };
-        while (query) {
-          let files;
-          let next;
-          try {
-            [files, next] = await bucket.getFiles(query);
-          } catch (error) {
-            if (storageUnavailable(error))
-              throw new CloudError(
-                503,
-                'usage-unavailable',
-                'Existing storage could not be accounted for; retain the pending command and retry online'
-              );
-            throw error;
-          }
-          for (const file of files) {
-            const metadata = file.metadata;
-            const bytes = Number(metadata?.size);
-            if (
-              typeof metadata?.name !== 'string' ||
-              !metadata.name.startsWith(`campaigns/${campaignId}/`) ||
-              metadata.bucket !== bucket.name ||
-              !/^[1-9][0-9]*$/.test(metadata.generation) ||
-              !validBytes(bytes)
-            )
-              throw invalidUsage();
-            await this._reserveObject(
-              uid,
-              campaignId,
-              {
-                path: metadata.name,
-                bytes,
-                generation:
-                  metadata.softDeleteTime || metadata.timeDeleted ? metadata.generation : null,
-              },
-              bucket.name,
-              claim.token
-            );
-          }
-          query = next ? { ...query, ...next } : null;
-        }
-      }
-    }
-    await this._transaction(async (transaction) => {
-      await this.access.assertEligibility(uid, transaction);
-      const record = this._record(await transaction.get(reference), uid);
-      if (record.storageInitialization?.token !== claim.token) throw inventoryBusy();
-      const ready = { ...record };
-      delete ready.storageInitialization;
-      transaction.set(reference, { ...ready, storageInitialized: true });
-    });
-  }
-
-  async _reserveObject(uid, campaignId, candidate, bucketName, inventoryToken = null) {
-    return this._reserveObjects(uid, campaignId, [candidate], bucketName, inventoryToken);
   }
 
   async _reserveObjects(
@@ -848,7 +746,6 @@ class CloudUsageLimits {
     campaignId,
     candidates,
     bucketName,
-    inventoryToken = null,
     importId = null,
     authorize = null
   ) {
@@ -909,12 +806,7 @@ class CloudUsageLimits {
       const record = this._record(await transaction.get(reference), uid);
       if (record.storageBucket !== null && record.storageBucket !== bucketName)
         throw invalidUsage();
-      if (
-        inventoryToken === null
-          ? !record.storageInitialized
-          : record.storageInitialization?.token !== inventoryToken
-      )
-        throw inventoryBusy();
+      if (!record.storageInitialized) throw invalidUsage();
       const previous = [];
       for (let offset = 0; offset < reservations.length; offset += 200)
         previous.push(...(await transaction.getAll(...reservations.slice(offset, offset + 200))));
@@ -942,13 +834,13 @@ class CloudUsageLimits {
           'storage-reservation-too-large',
           'Stage large imports in bounded batches before publishing their canonical checkpoint'
         );
-      if (!added.length && inventoryToken === null) return;
+      if (!added.length) return;
       const storageBytes = added.reduce(
         (total, index) => total + candidates[index].bytes,
         record.storageBytes
       );
       if (!validBytes(storageBytes)) throw invalidUsage();
-      if (inventoryToken === null && storageBytes > STORAGE_BYTE_LIMIT)
+      if (storageBytes > STORAGE_BYTE_LIMIT)
         throw new CloudError(
           409,
           'storage-limit-reached',
@@ -965,14 +857,6 @@ class CloudUsageLimits {
         ...record,
         storageBytes,
         storageBucket: bucketName,
-        ...(inventoryToken === null
-          ? {}
-          : {
-              storageInitialization: {
-                token: inventoryToken,
-                expiresAt: this.now() + INVENTORY_LEASE_MS,
-              },
-            }),
       });
     });
   }
@@ -1047,7 +931,7 @@ class CloudUsageLimits {
       });
     }
     const selected = [...unique.values()];
-    await this._reserveObjects(uid, campaignId, selected, bucket.name, null, importId, authorize);
+    await this._reserveObjects(uid, campaignId, selected, bucket.name, importId, authorize);
     for (let offset = 0; offset < selected.length; offset += 200) {
       await this._transaction(async (transaction) => {
         if (authorize !== null) await authorize(transaction);

@@ -820,7 +820,3 @@ export const ASSET_SOURCE_CATALOG = Object.freeze(
 export function getSourcePack(id) {
   return ASSET_SOURCE_CATALOG.find((pack) => pack.id === id) || null;
 }
-
-export function getRepresentativeSourcePack(assetId) {
-  return ASSET_SOURCE_CATALOG.find((pack) => pack.runtimeAssets.includes(assetId)) || null;
-}

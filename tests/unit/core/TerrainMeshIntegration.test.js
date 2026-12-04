@@ -15,11 +15,7 @@ test('committed engine heights reach the real terrain mesh without a GPU or lega
     clearTerrainBrushPreview: jest.fn(),
   };
   gm.is3DModeActive = () => true;
-  const builder = new TerrainMeshBuilder({
-    tileWorldSize: 1,
-    elevationUnit: 0.5,
-    hardEdges: true,
-  });
+  const builder = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit: 0.5 });
   gm.terrainRebuilder = new TerrainRebuilder({ gameManager: gm, builder });
   gm.terrainCoordinator.attachScene();
   try {

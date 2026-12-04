@@ -3,7 +3,7 @@ name: CI
 on:
   push:
     branches:
-      - '**'
+      - main
   pull_request:
   workflow_dispatch:
 
@@ -61,6 +61,9 @@ jobs:
           - name: Unit
             command: npm run test:unit -- --runInBand --ci --json --outputFile=test-results/unit.json
             artifact: unit
+          - name: Node integration
+            command: node --test --test-concurrency=1 --test-reporter=spec --test-reporter=junit --test-reporter-destination=stdout --test-reporter-destination=test-results/node.xml "tests/node/*.test.js"
+            artifact: node
           - name: Integration 1/2
             command: npm run test:integration -- --runInBand --shard=1/2 --ci --json --outputFile=test-results/integration.json
             artifact: integration-1
@@ -90,7 +93,9 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}-test-results
-          path: test-results/*.json
+          path: |
+            test-results/*.json
+            test-results/*.xml
           if-no-files-found: warn
           retention-days: 14
 

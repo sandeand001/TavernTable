@@ -31,24 +31,6 @@ test('new large buildings have at most two deliberately spaced automatic windows
   expect(spec.building.windowLayout).toMatchObject({ version: 2, style: 'residential' });
 });
 
-test('saved profiles without a sparse layout retain their old automatic windows through reopening and resizing', () => {
-  const spec = house({ version: 2 });
-  const original = buildingWindows(spec);
-  expect(original).toHaveLength(48);
-  expect(spec.building.windowLayout).toBeUndefined();
-  const engine = new TerrainEngine(50, 50);
-  engine.placeStructure(spec);
-  const saved = engine.save(),
-    reopened = new TerrainEngine(1, 1);
-  reopened.load(saved);
-  expect(reopened.save()).toEqual(saved);
-  reopened.resizeStructure('house', { heightFeet: 40 });
-  expect(reopened.geometry.getStructures()[0].building.windowLayout).toBeUndefined();
-  expect(
-    buildingWindows(reopened.geometry.getStructures()[0]).filter((window) => window.floor < 3)
-  ).toEqual(original);
-});
-
 test('sparse defensive automatic windows do not prohibit manually authored windows on another wall', () => {
   const engine = new TerrainEngine(30, 30);
   const manual = {
@@ -68,7 +50,7 @@ test('sparse defensive automatic windows do not prohibit manually authored windo
     diameterFeet: 30,
     heightFeet: 20,
     building: {
-      windowLayout: { version: 1, style: 'fortress', sides: ['south'] },
+      windowLayout: { version: 2, style: 'fortress', sides: ['south'], seed: 0 },
       windows: [manual],
     },
   });

@@ -681,7 +681,9 @@ async function startLocalHost({
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
       });
-      response.end(request.method === 'HEAD' ? undefined : await fs.readFile(file.filename));
+      response.end(
+        request.method === 'HEAD' ? undefined : (file.body ?? (await fs.readFile(file.filename)))
+      );
     } catch (error) {
       const status =
         error.status ||

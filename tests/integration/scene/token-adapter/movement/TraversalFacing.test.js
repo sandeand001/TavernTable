@@ -1,5 +1,6 @@
 import * as three from 'three';
 import { setTokenMovementSettings } from '../../../../../src/entities/creatures/TokenMovement.js';
+import { TOKEN_3D_MODELS } from '../../../../../src/config/token-adapter/MannequinConfig.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
@@ -17,6 +18,28 @@ const directions = [
 ];
 const cases = testedHumanoidTypes.flatMap((type) =>
   directions.map((direction) => ({ type, ...direction }))
+);
+const normalizationClasses = new Map();
+for (const type of testedHumanoidTypes) {
+  const model = TOKEN_3D_MODELS[type];
+  if (!model) throw new Error(`Missing registered humanoid model: ${type}`);
+  const basis = JSON.stringify([
+    model.format,
+    model.rig,
+    model.normalization,
+    model.retargetAnimations,
+    model.baseRotation,
+    model.motionRootName,
+    model.tileSpan,
+    model.margin,
+    model.verticalOffset,
+  ]);
+  if (!normalizationClasses.has(basis)) normalizationClasses.set(basis, type);
+}
+const representatives = new Set([...normalizationClasses.values(), 'quaternius-puglin']);
+// Root yaw is shared by normalization class; bone/contact cases retain the full product below.
+const rootFacingCases = cases.filter(
+  ({ type, side }) => side === 'east' || representatives.has(type)
 );
 let restoreFiles;
 let fixtures;
@@ -66,7 +89,7 @@ const surface = (dx, dz, y) => ({
 });
 
 test.each(
-  cases.flatMap((item) =>
+  rootFacingCases.flatMap((item) =>
     [
       { descending: false, mode: 'walk', travel: 'ascending', sign: 1, kind: 'climb-low' },
       { descending: true, mode: 'walk', travel: 'descending', sign: 1, kind: 'lower-low' },
@@ -103,7 +126,7 @@ test.each(
   30000
 );
 
-test.each(cases)(
+test.each(rootFacingCases)(
   '$type forward vault faces $side throughout its authored motion',
   async (item) => {
     const f = await fixture(item, 1);
@@ -153,7 +176,7 @@ test('a new destination during a vault waits for its landing before changing dir
   expect(original.spent).toBeCloseTo(14.02, 6);
 }, 30000);
 
-test.each(cases)(
+test.each(rootFacingCases)(
   '$type turns toward its $side climb after a perpendicular ground approach',
   async (item) => {
     const f = await fixture(item, 1);

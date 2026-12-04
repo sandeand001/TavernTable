@@ -22,7 +22,7 @@
 import { TERRAIN_CONFIG } from '../../config/terrain/TerrainConstants.js';
 import {
   BLOOD_MARSH_MIN_PLANT_LEVEL,
-  RETIRED_BIOME_FAMILIES,
+  RETIRED_BIOME_KEYS,
   SETTLEMENT_BIOME_KEYS,
 } from '../../config/biome/BiomeConstants.js';
 import { getSettlementProfile } from '../../config/biome/SettlementProfiles.js';
@@ -289,7 +289,7 @@ export function isAllDefaultHeight(heightArray, defaultHeight = TERRAIN_CONFIG.D
 }
 
 export function generateBiomeElevationField(biomeKey, rows, cols, options = {}) {
-  if (Object.hasOwn(RETIRED_BIOME_FAMILIES, biomeKey))
+  if (RETIRED_BIOME_KEYS.includes(biomeKey))
     throw new Error('Choose a supported biome for terrain generation');
   if (options.saltFlatReliefVersion !== undefined)
     throw new TypeError('Salt Flats relief settings are unavailable for new biome generation');

@@ -45,36 +45,4 @@ describe('BiomePalettes.getBiomeColorHex', () => {
     }
     expect(sample('desert', 1, 42, 17)).toBe(sample('desertHot', 1, 42, 17));
   });
-
-  test('retired biomes retain the same saved-map colors as when they were selectable', () => {
-    const keys = [
-      'saltFlats',
-      'packIce',
-      'geyserBasin',
-      'coralReef',
-      'petrifiedForest',
-      'bambooThicket',
-    ];
-    const baseline = {};
-    try {
-      jest.isolateModules(() => {
-        jest.doMock('../../../../src/config/biome/BiomeConstants.js', () => {
-          const actual = jest.requireActual('../../../../src/config/biome/BiomeConstants.js');
-          return {
-            ...actual,
-            ALL_BIOMES: [...actual.ALL_BIOMES, ...keys.map((key) => ({ key }))],
-          };
-        });
-        const {
-          getBiomeColorHex: original,
-        } = require('../../../../src/config/biome/BiomePalettes.js');
-        for (const key of keys)
-          baseline[key] = [-4, 0, 4].map((height) => sample(key, height, 10, 20, original));
-      });
-    } finally {
-      jest.dontMock('../../../../src/config/biome/BiomeConstants.js');
-    }
-    for (const key of keys)
-      expect([-4, 0, 4].map((height) => sample(key, height))).toEqual(baseline[key]);
-  });
 });

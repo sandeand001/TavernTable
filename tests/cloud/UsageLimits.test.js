@@ -1244,7 +1244,7 @@ test(
 );
 
 test(
-  'storage inventory charges noncurrent and soft-deleted generations separately from current bytes',
+  'a missing ledger fails closed before inventory or an uncharged upload can begin',
   { timeout: 30000 },
   async (t) => {
     const { runtime, identity, principal, store } = await usageContext(t);
@@ -1252,110 +1252,39 @@ test(
       commandId: randomUUID(),
       options: { name: 'Retained storage accounting', ruleset: '2014' },
     });
-    const bytes = createCanvas(2, 2).toBuffer('image/png');
-    const original = await store.assets.stage(campaign.id, 'image/png', bytes);
-    const path = `campaigns/${campaign.id}/assets/${original.sha256}.bin`;
-    const [metadata] = await runtime.bucket.file(path).getMetadata();
     const usage = runtime.firestore.collection('accountUsage').doc(pilotAccountKey(identity.uid));
+    const head = runtime.firestore.collection('campaigns').doc(campaign.id);
+    const before = (await head.get()).data();
     await usage.delete();
-    const listFiles = runtime.bucket.getFiles.bind(runtime.bucket);
-    runtime.bucket.getFiles = async (options) => {
-      const [files, next, response] = await listFiles(options);
-      if (!options.pageToken)
-        files.push({
-          metadata: {
-            ...metadata,
-            generation: String(BigInt(metadata.generation) + (options.softDeleted ? 2n : 1n)),
-            ...(options.softDeleted
-              ? { softDeleteTime: new Date().toISOString() }
-              : { timeDeleted: new Date().toISOString() }),
-          },
+    const inventory = t.mock.method(runtime.bucket, 'getFiles', () => {
+      throw new Error('Unsupported inventory must not run');
+    });
+    let uploads = 0;
+    const file = runtime.bucket.file.bind(runtime.bucket);
+    t.mock.method(runtime.bucket, 'file', (...args) => {
+      const target = file(...args);
+      for (const method of ['save', 'createWriteStream'])
+        t.mock.method(target, method, () => {
+          uploads++;
+          throw new Error('An uncharged upload must not begin');
         });
-      return [files, next, response];
-    };
-    t.after(() => {
-      runtime.bucket.getFiles = listFiles;
+      return target;
     });
     const canvas = createCanvas(2, 2);
     canvas.getContext('2d').fillRect(0, 0, 2, 2);
     const image = canvas.toBuffer('image/png');
-    await store.uploadAsset(principal, campaign.id, {
-      commandId: randomUUID(),
-      mimeType: 'image/png',
-      data: image.toString('base64'),
-    });
-    assert.equal((await usage.get()).data().storageBytes, 3 * bytes.length + image.length);
-    assert.deepEqual(await store.assets.read(campaign.id, original), bytes);
-  }
-);
-
-test(
-  'pre-quota storage is inventoried with pagination and resumes after an interrupted scan without losing or double-charging bytes',
-  { timeout: 30000 },
-  async (t) => {
-    const { runtime, identity, principal, createStore } = await usageContext(t);
-    let time = Date.now();
-    const store = createStore(() => time);
-    const campaign = await store.create(principal, {
-      commandId: randomUUID(),
-      options: { name: 'Existing storage inventory', ruleset: '2014' },
-    });
-    const scene = JSON.stringify(sceneState({ ruleset: '2014' }));
-    const sceneRef = await store.objects.stage(campaign.id, 'scene', scene);
-    await runtime.firestore
-      .collection('campaigns')
-      .doc(campaign.id)
-      .update({
-        generation: 2,
-        sceneRef,
-        'campaign.sceneRevision': 1,
-        'campaign.sceneSavedAt': new Date(time).toISOString(),
-      });
-    const oldImage = createCanvas(2, 2).toBuffer('image/png');
-    await store.assets.stage(campaign.id, 'image/png', oldImage);
-    const canvas = createCanvas(2, 2);
-    canvas.getContext('2d').fillRect(0, 0, 2, 2);
-    const newImage = canvas.toBuffer('image/png');
-    const usage = runtime.firestore.collection('accountUsage').doc(pilotAccountKey(identity.uid));
-    await usage.delete();
-    const listFiles = runtime.bucket.getFiles.bind(runtime.bucket);
-    let pages = 0;
-    runtime.bucket.getFiles = async (options) => {
-      if (++pages === 2)
-        throw Object.assign(new Error('Synthetic interrupted inventory'), { code: 'ECONNRESET' });
-      return listFiles({ ...options, maxResults: 1 });
-    };
-    t.after(() => {
-      runtime.bucket.getFiles = listFiles;
-    });
-    const command = {
-      commandId: randomUUID(),
-      mimeType: 'image/png',
-      data: newImage.toString('base64'),
-    };
-    await assert.rejects(store.uploadAsset(principal, campaign.id, command), {
-      code: 'usage-unavailable',
-    });
-    const interrupted = (await usage.get()).data();
-    assert.equal(interrupted.storageInitialized, false);
-    assert.ok(interrupted.storageBytes > 0);
-    assert.equal((await store.readScene(principal, campaign.id)).scene, scene);
-    await assert.rejects(createStore(() => time).uploadAsset(principal, campaign.id, command), {
-      code: 'usage-initializing',
-    });
-    time += 5 * 60 * 1000 + 1;
-    runtime.bucket.getFiles = (options) => listFiles({ ...options, maxResults: 1 });
-    const saved = await createStore(() => time).uploadAsset(principal, campaign.id, command);
-    const ready = (await usage.get()).data();
-    assert.equal(ready.storageInitialized, true);
-    assert.equal(ready.ownedCampaigns, 1);
-    assert.equal(ready.storageBytes, sceneRef.bytes + oldImage.length + newImage.length);
-    assert.deepEqual(
-      await createStore(() => time).uploadAsset(principal, campaign.id, command),
-      saved
+    await assert.rejects(
+      store.uploadAsset(principal, campaign.id, {
+        commandId: randomUUID(),
+        mimeType: 'image/png',
+        data: image.toString('base64'),
+      }),
+      { code: 'invalid-account-usage' }
     );
-    assert.equal((await usage.get()).data().storageBytes, ready.storageBytes);
-    assert.equal((await store.readScene(principal, campaign.id)).scene, scene);
+    assert.equal(inventory.mock.calls.length, 0);
+    assert.equal(uploads, 0);
+    assert.equal((await usage.get()).exists, false);
+    assert.deepEqual((await head.get()).data(), before);
   }
 );
 

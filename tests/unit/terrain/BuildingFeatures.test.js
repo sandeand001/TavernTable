@@ -1,7 +1,7 @@
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { buildingForHeight, buildingWindows } from '../../../src/terrain/BuildingModel.js';
 
-function fixture(roof = 'domed', kind = 'building', version = undefined) {
+function fixture(roof = 'domed', kind = 'building') {
   const engine = new TerrainEngine(25, 25);
   engine.placeStructure({
     id: 'house',
@@ -12,7 +12,7 @@ function fixture(roof = 'domed', kind = 'building', version = undefined) {
     widthFeet: 30,
     diameterFeet: 30,
     heightFeet: 40,
-    building: { roof, ...(version === undefined ? {} : { version }) },
+    building: { roof },
   });
   return engine;
 }
@@ -24,10 +24,26 @@ test.each(['domed', 'conical'])(
     expect(engine.geometry.findSupport(77, 72.75, { belowFeet: 50 }).heightFeet).toBeGreaterThan(
       40
     );
+
     expect(engine.geometry.findSupport(60, 60, { belowFeet: 50 }).heightFeet).toBeCloseTo(45);
     expect(engine.geometry.getStructures()[0].building.version).toBe(2);
   }
 );
+
+test('unsupported roof and seedless window profiles cannot replace a current building', () => {
+  const engine = fixture();
+  const before = engine.save();
+  const building = engine.geometry.getStructures()[0].building;
+  for (const changes of [
+    { version: 1 },
+    { windowLayout: { version: 1, style: 'residential', sides: ['north'] } },
+  ]) {
+    expect(() =>
+      engine.resizeStructure('house', { building: { ...building, ...changes } })
+    ).toThrow(/building|window/i);
+    expect(engine.save()).toEqual(before);
+  }
+});
 
 test.each(['domed', 'conical'])(
   'round %s roofs retain a round base and do not fill the square bounding-box corners',
@@ -35,18 +51,6 @@ test.each(['domed', 'conical'])(
     const engine = fixture(roof, 'turret');
     expect(engine.geometry.findSupport(72.75, 72.75, { belowFeet: 50 }).heightFeet).toBe(0);
     expect(engine.geometry.findSupport(60, 60, { belowFeet: 50 }).heightFeet).toBeCloseTo(45);
-  }
-);
-
-test.each(['domed', 'conical'])(
-  'saved version-one %s roofs keep their original silhouette until an explicit edit upgrades it',
-  (roof) => {
-    const engine = fixture(roof, 'building', 1);
-    const saved = engine.save(),
-      restored = new TerrainEngine(25, 25);
-    restored.load(saved);
-    expect(restored.save()).toEqual(saved);
-    expect(restored.geometry.findSupport(77, 72.75, { belowFeet: 50 }).heightFeet).toBe(40);
   }
 );
 

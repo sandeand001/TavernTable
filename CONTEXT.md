@@ -75,7 +75,7 @@
   character/resource/fall transactions still include their safe scene and cost.
   Finite-floor maps retain an explicit geometry snapshot even with no volume
   edits, so cellar access survives capture, focus changes and reopening.
-  Completed rolls and turn
+  Completed per-character rolls and turn
   budgets resume; unfinished rolls/routes are not replayed. Undo receipts and open
   sheet windows remain session-local. A creature's linked character and sheet tab
   share its name.
@@ -88,9 +88,11 @@
   sessions require same-origin cookie identity and a session-specific CSRF
   credential for writes. Players receive assigned sheets, authorized location
   views and host-validated gameplay/nearby-door commands, never arbitrary scene writes.
-  Reload and sign in again after a host restart. Browser-only storage remains
-  explicit for tests and migration, with non-destructive Copy to host and JSON
-  backup import/export. Agent-created browser tabs may have in-memory storage;
+  Reload and sign in again after a host restart. Runtime authority is host or
+  explicit cloud storage, never browser-only campaigns or automatic IndexedDB
+  fallback. Tests inject lightweight stores through the workspace constructor;
+  browser catalogs, artwork and private participant caches remain separate.
+  JSON backup import/export remains supported. Agent-created browser tabs may have in-memory storage;
   flushing such a profile does not make it survive an editor restart.
 - **Hosted account (development sign-in/linking verified; hosting pending)**: Google and
   Firebase-managed email/password are supported sign-in choices. Password
@@ -151,8 +153,9 @@
   a private, immutable, standalone complete JSON file, not just canonical
   snapshot references or an import envelope. Owner-only history retains twenty
   points ordered by captured canonical generation/time, not upload completion.
-  First-use accounting precedes any new intent claim; existing legacy bytes are
-  inventoried before allocating a complete file. A UID-bound claim, captured
+  Current quota-ledger validation precedes any new intent claim. Empty new
+  accounts initialize directly; owned data without a valid ledger fails closed
+  rather than reconstructing pre-quota storage. A UID-bound claim, captured
   source job and durable receipt keep manual retries on their original point.
   Due/error/pending work survives process loss and runs in bounded owner or
   currently authorized assigned-sheet requests after natural wake, never a
@@ -249,7 +252,7 @@
   a delayed reply cannot reuse an already retired generation's reservation.
   Charges remain for at least seven days and until bounded current/
   noncurrent/soft-deleted inventory proves that exact generation absent.
-  Incomplete inventory, ambiguous reservations and legacy retained accounting
+  Incomplete inventory, ambiguous reservations and retained accounting
   without retirement evidence never receive speculative refunds. Intent and
   receipt tombstones survive source-part cleanup. Maintenance errors are logged
   and retained separately from successful canonical receipts.
@@ -1244,7 +1247,7 @@ allowances and visual actions are not silently converted into turn enforcement.
 
 Campaign settings, characters and scene checkpoints use acknowledged,
 revision-checked host transactions. The same campaign rules support an explicit
-IndexedDB adapter for legacy migration and tests. Session-local Undo receipts and
+IndexedDB adapter for storage fixtures and tests. Session-local Undo receipts and
 unfinished visuals are not substituted for committed scene/combat history.
 
 ## Connected-grid map-building direction (foundation implemented)
@@ -1616,11 +1619,12 @@ and doorway. Flat/gabled/hipped/conical/domed/open roofs use the same physical
 geometry as support, collision and sight. Convex polyhedra represent pitched roofs.
 Turret apertures use the four cardinal wall directions. Stair voids and landing
 clearance constrain automatic openings and balcony doors.
-Optional `building.windowLayout` version 1 records residential/civic/fortress
-spacing and allowed local wall sides. Version 2 adds a saved composition seed
+Optional `building.windowLayout` version 2 records residential/civic/fortress
+spacing, allowed local wall sides and a saved composition seed,
 and deterministic dimensions, sill heights, staggered arrangements, blank rows
-and tall hall features. New construction/generation opts into version 2; old
-version-1 recipes and saved profiles without the field keep their previous grid.
+and tall hall features. Version 3 supports symmetric fortress compositions.
+Version-1 spacing recipes are retired; current profiles without the field use
+the default automatic layout.
 Sparse layouts cap automatic windows at two per facade/floor, and generated
 castle turret sides are chosen by their physical inward normals. Manual window
 definitions override the automatic pattern and remain editable on any wall.

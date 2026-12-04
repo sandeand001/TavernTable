@@ -271,11 +271,12 @@ describe('Actual terrain-face wall picking', () => {
   test('production heightfield walls resolve the high side even when triangle winding faces inward', () => {
     const mesh = scene.getObjectByName('TerrainMesh');
     mesh.geometry.dispose();
-    mesh.geometry = new TerrainMeshBuilder({
-      tileWorldSize: 1,
-      elevationUnit: 1,
-      forceAdvanced: true,
-    }).build({ cols: 2, rows: 1, getHeight: gm.getTerrainHeight, three });
+    mesh.geometry = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit: 1 }).build({
+      cols: 2,
+      rows: 1,
+      getHeight: gm.getTerrainHeight,
+      three,
+    });
     mesh.position.set(0, 0, 0);
     mesh.material.side = three.DoubleSide;
     scene.updateMatrixWorld(true);

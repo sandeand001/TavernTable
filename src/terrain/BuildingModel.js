@@ -71,8 +71,6 @@ export function structureDisplayName(spec) {
     dome: 'Dome',
     cave: 'Cave',
     tunnel: 'Tunnel',
-    stalagmite: 'Stalagmite',
-    stalactite: 'Stalactite',
   }[spec.kind];
   if (!label || typeof spec.id !== 'string')
     throw new Error('A structure identifier requires a valid definition');
@@ -205,12 +203,12 @@ export function buildingForHeight(building, heightFeet) {
       .filter((window) => (kept ? kept.has(window.floor) : window.floor < floors))
       .map((window) => ({
         ...window,
-        heightFeet:
-          building.version >= 2
-            ? Math.min(window.heightFeet, heightFeet - elevation(window) - window.sillFeet - 1)
-            : window.heightFeet,
+        heightFeet: Math.min(
+          window.heightFeet,
+          heightFeet - elevation(window) - window.sillFeet - 1
+        ),
       }))
-      .filter((window) => window.heightFeet >= (building.version >= 2 ? 0.5 : 5)),
+      .filter((window) => window.heightFeet >= 0.5),
     balconies: building.balconies.filter((balcony) =>
       kept ? kept.has(balcony.floor) : balcony.floor < floors
     ),
@@ -226,19 +224,17 @@ export function buildingDimensions(spec) {
 export function buildingFeatureLimits(spec, kind, feature) {
   const { length, width } = buildingDimensions(spec);
   const span = ['north', 'south'].includes(feature?.side) ? length : width;
-  const modern = spec.building.version >= 2;
-  const margin = modern && kind === 'window' && spec.kind === 'turret' ? 3 : 1;
+  const margin = kind === 'window' && spec.kind === 'turret' ? 3 : 1;
   return {
     span,
     margin,
-    minWidthFeet: modern && kind === 'window' ? 0.5 : 2.5,
+    minWidthFeet: kind === 'window' ? 0.5 : 2.5,
     maxWidthFeet: span - margin * 2,
-    minHeightFeet: modern ? 0.5 : 5,
-    maxHeightFeet: modern
-      ? spec.heightFeet - buildingLevelElevation(spec, feature.floor) - feature.sillFeet - 1
-      : Math.min(8, 9 - feature.sillFeet),
-    minSillFeet: modern ? 0.5 : 1,
-    maxSillFeet: modern ? Math.max(8.5, buildingLevelHeight(spec, feature.floor) - 1.5) : 4,
+    minHeightFeet: 0.5,
+    maxHeightFeet:
+      spec.heightFeet - buildingLevelElevation(spec, feature.floor) - feature.sillFeet - 1,
+    minSillFeet: 0.5,
+    maxSillFeet: Math.max(8.5, buildingLevelHeight(spec, feature.floor) - 1.5),
     minDepthFeet: 2.5,
     maxDepthFeet: 30,
   };
@@ -390,16 +386,18 @@ export function createWindowLayout(
     !Array.isArray(sides) ||
     sides.some((side) => !BUILDING_SIDES.includes(side)) ||
     new Set(sides).size !== sides.length ||
-    (seed !== undefined && (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)) ||
+    !Number.isInteger(seed) ||
+    seed < 0 ||
+    seed > 0xffffffff ||
     !['varied', 'symmetric'].includes(rhythm) ||
-    (rhythm === 'symmetric' && (seed === undefined || style !== 'fortress'))
+    (rhythm === 'symmetric' && style !== 'fortress')
   )
     throw new Error('Choose a valid automatic window style and unique wall sides');
   return {
-    version: rhythm === 'symmetric' ? 3 : seed === undefined ? 1 : 2,
+    version: rhythm === 'symmetric' ? 3 : 2,
     style,
     sides: [...sides],
-    ...(seed !== undefined ? { seed } : {}),
+    seed,
     ...(rhythm === 'symmetric' ? { rhythm } : {}),
   };
 }
@@ -464,18 +462,18 @@ export function normalizeBuilding(input, spec) {
       !layout ||
       typeof layout !== 'object' ||
       Array.isArray(layout) ||
-      ![1, 2, 3].includes(layout.version) ||
+      ![2, 3].includes(layout.version) ||
       Object.keys(layout).some(
         (key) =>
           ![
             'version',
             'style',
             'sides',
-            ...(layout.version >= 2 ? ['seed'] : []),
+            'seed',
             ...(layout.version === 3 ? ['rhythm'] : []),
           ].includes(key)
       ) ||
-      (layout.version >= 2 && layout.seed === undefined) ||
+      layout.seed === undefined ||
       (layout.version === 3 && layout.rhythm !== 'symmetric') ||
       !Array.isArray(layout.sides)
     )
@@ -483,7 +481,7 @@ export function normalizeBuilding(input, spec) {
     building.windowLayout = createWindowLayout(
       layout.style,
       layout.sides,
-      layout.version >= 2 ? layout.seed : undefined,
+      layout.seed,
       layout.version === 3 ? layout.rhythm : 'varied'
     );
   }
@@ -618,7 +616,7 @@ export function normalizeBuilding(input, spec) {
   const floors = building.levels?.length ?? buildingStoreys(spec);
   const { length, width } = buildingDimensions(spec);
   if (
-    ![1, 2, 3].includes(building.version) ||
+    ![2, 3].includes(building.version) ||
     !Number.isInteger(floors) ||
     floors < 1 ||
     floors > 10 ||
@@ -739,7 +737,7 @@ export function normalizeBuilding(input, spec) {
         (kind === 'balcony' && !finite(feature.depthFeet, limits.minDepthFeet, limits.maxDepthFeet))
       )
         throw new Error(`The building has an invalid ${kind} position or size`);
-      if (building.version >= 2 && spec.kind === 'turret' && Math.abs(feature.u - 0.5) > EPSILON)
+      if (spec.kind === 'turret' && Math.abs(feature.u - 0.5) > EPSILON)
         throw new Error('Round bases use centred windows and balconies on each cardinal wall');
       ids.add(feature.id);
       if (
@@ -892,33 +890,19 @@ export function buildingWindows(spec) {
   const { length, width } = buildingDimensions(spec);
   const windows = new Map();
   const layout = spec.building.windowLayout;
-  if (spec.building.autoWindows && layout?.version >= 2)
+  if (spec.building.autoWindows && layout)
     for (const window of composedWindows(spec, layout)) windows.set(window.id, window);
   else if (spec.building.autoWindows)
     for (const { id: floor } of buildingLevels(spec, { includeDeck: false }))
       for (const side of BUILDING_SIDES) {
-        if (layout && !layout.sides.includes(side)) continue;
         const span = ['north', 'south'].includes(side) ? length : width;
-        const count =
-          spec.kind === 'turret'
-            ? 1
-            : layout
-              ? Math.min(2, Math.max(1, Math.floor(span / WINDOW_SPACING[layout.style])))
-              : Math.min(4, Math.max(1, Math.floor(span / 10)));
+        const count = spec.kind === 'turret' ? 1 : Math.min(4, Math.max(1, Math.floor(span / 10)));
         for (let slot = 0; slot < count; slot++) {
           const window = {
             id: `f${floor}-${side}-${slot}`,
             floor,
             side,
-            u:
-              layout &&
-              !floor &&
-              side === 'south' &&
-              count === 1 &&
-              span >= 25 &&
-              spec.kind !== 'turret'
-                ? 0.25
-                : (slot + 0.5) / count,
+            u: (slot + 0.5) / count,
             widthFeet: 5,
             heightFeet: 5,
             sillFeet: 2,
@@ -951,15 +935,13 @@ export function buildingWindows(spec) {
   for (const id of spec.building.removedWindows) windows.delete(id);
   return [...windows.values()].filter(
     (window) =>
-      (spec.building.version >= 2 && manualIds.has(window.id)) ||
+      manualIds.has(window.id) ||
       !spec.building.balconies.some(
         (balcony) =>
-          (spec.building.version >= 2
-            ? buildingLevelElevation(spec, window.floor) + window.sillFeet <
-                buildingLevelElevation(spec, balcony.floor) + 8 &&
-              buildingLevelElevation(spec, window.floor) + window.sillFeet + window.heightFeet >
-                buildingLevelElevation(spec, balcony.floor)
-            : balcony.floor === window.floor) &&
+          buildingLevelElevation(spec, window.floor) + window.sillFeet <
+            buildingLevelElevation(spec, balcony.floor) + 8 &&
+          buildingLevelElevation(spec, window.floor) + window.sillFeet + window.heightFeet >
+            buildingLevelElevation(spec, balcony.floor) &&
           balcony.side === window.side &&
           Math.abs(window.u - balcony.u) *
             (['north', 'south'].includes(window.side) ? length : width) <
@@ -1502,7 +1484,7 @@ export function buildingVolumes(
     const elevation = buildingLevelElevation(spec, floor);
     const point = buildingWallPoint(spec, side, u, 0, elevation);
     let thickness = spec.kind === 'turret' ? 3 : 1.5;
-    if (spec.kind === 'turret' && spec.building.version >= 2) {
+    if (spec.kind === 'turret') {
       const radius = length / 2,
         inner = radius - 2;
       const edge = Math.abs(point[along]) + apertureWidth / 2;
@@ -1742,11 +1724,7 @@ export function buildingVolumes(
           [0, 3, 4],
           [1, 5, 2],
         ]);
-      } else if (
-        roof === 'hipped' &&
-        spec.building.version >= 2 &&
-        Math.abs(length - width) > EPSILON
-      ) {
+      } else if (roof === 'hipped' && Math.abs(length - width) > EPSILON) {
         const longX = length > width,
           ridge = Math.abs(length - width) / 2;
         points.push(
@@ -1771,10 +1749,7 @@ export function buildingVolumes(
                 [1, 4, 5, 2],
               ]
         );
-      } else if (
-        roof === 'hipped' ||
-        (roof === 'conical' && spec.kind === 'building' && spec.building.version >= 2)
-      ) {
+      } else if (roof === 'hipped' || (roof === 'conical' && spec.kind === 'building')) {
         points.push({ x: 0, y: top + rise, z: 0 });
         roofVolume.shape = polyhedron(points, [
           [0, 1, 2, 3],
@@ -1794,7 +1769,7 @@ export function buildingVolumes(
           Array.from({ length: 16 }, (_, i) => i),
           ...vertices.slice(0, 16).map((_, i) => [i, 16, (i + 1) % 16]),
         ]);
-      } else if (spec.kind === 'building' && spec.building.version >= 2) {
+      } else if (spec.kind === 'building') {
         const vertices = [...points],
           faces = [[0, 1, 2, 3]],
           rings = 6;

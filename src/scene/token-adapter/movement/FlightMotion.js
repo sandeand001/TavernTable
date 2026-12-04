@@ -873,7 +873,6 @@ async function commitShaftFlightLanding(state, job, support) {
     await library.saveScene(async (engine) => {
       const scene = await captureCampaignScene(gm, engine, {
         placements: new Map([[token.id, landing]]),
-        rollLog: gm.sceneAutosave?.getRollLog() || gm.campaignWorld.save().rollLog,
       });
       return { scene, value: encodeScene(scene, { ruleset: engine.ruleset, library: engine }) };
     });

@@ -265,7 +265,6 @@ test('a failed save after the window animation rolls back the view, pose and mov
   gm.sceneAutosave = {
     ready: true,
     changed: jest.fn(),
-    getRollLog: () => [],
     dispose: () => {},
     flush: jest
       .fn()

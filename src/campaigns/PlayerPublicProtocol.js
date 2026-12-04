@@ -10,7 +10,6 @@ import { getTokenCommand } from '../config/TokenCommandConfig.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
 import {
   CAVERN_SIDES,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
   SHAPED_CAVERN_RECIPE_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
@@ -262,10 +261,7 @@ export function validatePlayerAssets(assets) {
       (!only(exterior, ['areaId', 'shape', 'version']) ||
         !id(exterior.areaId) ||
         !exterior.shape ||
-        (exterior.version !== undefined &&
-          ![SHAPED_CAVERN_EXTERIOR_VERSION, SHAPED_CAVERN_RECIPE_VERSION].includes(
-            exterior.version
-          )) ||
+        exterior.version !== SHAPED_CAVERN_RECIPE_VERSION ||
         map.grid.plannedInterior !== true ||
         map.quarterTurns !== 0 ||
         map.terrain.renderStyle !== 'cavern' ||

@@ -12,7 +12,7 @@ import { createCampaignBoard } from '../../helpers/campaignBoard.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import * as biomePlacements from '../../../src/scene/terrain/PrepareBiomePlacements.js';
 import { removeMapCreatures } from '../../../src/campaigns/CampaignBiomePlan.js';
-import { createInteriorAreaTerrain } from '../../../src/campaigns/InteriorAreaTerrain.js';
+
 import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExteriorWalls.js';
 
 const plan = {
@@ -94,112 +94,6 @@ test('commits a planned Dungeon and persists its room mapping in the saved scene
     dispose(gm);
   }
 });
-
-test.each([10, 11, 12])(
-  'upgrading a version-%s shaped cavern persists atomically and rolls back a failed save',
-  async (version) => {
-    const { gm, library } = await fixture();
-    let saved;
-    library.saveScene = jest.fn(async (capture) => {
-      saved = await capture(library);
-      return { captured: saved };
-    });
-    const shaped = {
-      version: 1,
-      floors: [{ id: 'floor', elevationFeet: 0 }],
-      areas: [
-        {
-          id: 'room',
-          floorId: 'floor',
-          xFeet: 0,
-          zFeet: 0,
-          widthFeet: 60,
-          depthFeet: 60,
-          shape: {
-            parts: [
-              { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
-              { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
-            ],
-          },
-        },
-      ],
-      connections: [
-        {
-          id: 'outside',
-          kind: 'outside',
-          ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }],
-        },
-      ],
-    };
-    try {
-      await replaceCampaignDungeonInterior(gm, shaped, {
-        seed: 42,
-        biomeKey: 'cavern',
-        densityMultiplier: 0,
-      });
-      const legacy = gm.campaignWorld.save();
-      const map = legacy.maps.find(({ id }) => id === 'map-main');
-      const layout = legacy.interiorLayouts[0];
-      Object.assign(
-        map.terrain,
-        createInteriorAreaTerrain(shaped, 'room', {
-          biomeKey: 'cavern',
-          seed: map.terrain.seed,
-          recipeVersion: version,
-          feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-          connectorFixtureVersion: layout.connectorFixtureVersion,
-        })
-      );
-      delete map.grid.interiorMask;
-      delete map.grid.exteriorWalls;
-      await restoreCampaignScene(gm, legacy, library, gm.characterServices.combat);
-      const before = await captureCampaignScene(gm, library);
-      library.sceneRevision = 1;
-      library.savedScene = 'previous-scene';
-      library.campaign = { id: 'test-campaign' };
-      library.store = {
-        readScene: jest.fn(async () => ({ revision: 1, scene: 'previous-scene' })),
-      };
-      const prepare = jest
-        .spyOn(biomePlacements, 'prepareBiomePlacements')
-        .mockRejectedValueOnce(new Error('Scenery generation failed'));
-      const savesBefore = library.saveScene.mock.calls.length;
-      try {
-        await expect(
-          editCampaignDungeonInterior(gm, layout.id, shaped, {
-            expectedPlan: shaped,
-            upgradeShapedCaverns: true,
-          })
-        ).rejects.toThrow('Scenery generation failed');
-        expect(library.saveScene).toHaveBeenCalledTimes(savesBefore);
-        expect(await captureCampaignScene(gm, library)).toEqual(before);
-      } finally {
-        prepare.mockRestore();
-      }
-      library.saveScene.mockRejectedValueOnce(
-        Object.assign(new Error('Upgrade save failed'), { status: 400 })
-      );
-      await expect(
-        editCampaignDungeonInterior(gm, layout.id, shaped, {
-          expectedPlan: shaped,
-          upgradeShapedCaverns: true,
-        })
-      ).rejects.toThrow('Upgrade save failed');
-      expect(await captureCampaignScene(gm, library)).toEqual(before);
-      await expect(
-        editCampaignDungeonInterior(gm, layout.id, shaped, {
-          expectedPlan: shaped,
-          upgradeShapedCaverns: true,
-        })
-      ).resolves.toBe(true);
-      expect(saved.scene.maps.find(({ id }) => id === 'map-main').terrain.cavern.version).toBe(14);
-      expect(gm.campaignWorld.getMap('map-main').terrain.cavern.version).toBe(14);
-      expect(saved.scene.interiorLayouts[0].plan).toEqual(shaped);
-    } finally {
-      dispose(gm);
-    }
-  }
-);
 
 test('a separately added interior can portal back to the previously active map', async () => {
   const { gm, library } = await fixture();

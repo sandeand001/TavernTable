@@ -35,7 +35,6 @@ function sameMovementWorld(left, right) {
         combat: null,
         camera: null,
         selection: null,
-        rollLog: null,
         tokenCounters: null,
       }) ===
         JSON.stringify({
@@ -44,7 +43,6 @@ function sameMovementWorld(left, right) {
           combat: null,
           camera: null,
           selection: null,
-          rollLog: null,
           tokenCounters: null,
         });
 }
@@ -126,8 +124,6 @@ export default class CampaignAutosave {
     this.gameManager = gameManager;
     this.library = library;
     this.combat = combat;
-    // Keep saved shared-roll archives independent of the retired sidebar display.
-    this.rollLog = [];
     this.generation = 0;
     this.acknowledged = 0;
     this.ready = false;
@@ -144,15 +140,6 @@ export default class CampaignAutosave {
     this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
-  }
-
-  getRollLog() {
-    return copyJson(this.rollLog);
-  }
-
-  restoreRollLog(entries) {
-    if (!Array.isArray(entries)) throw new Error('The saved shared-roll archive is invalid.');
-    this.rollLog = copyJson(entries);
   }
 
   get dirty() {
@@ -202,7 +189,6 @@ export default class CampaignAutosave {
     try {
       if (scene) {
         await restoreCampaignScene(this.gameManager, scene, this.library, this.combat);
-        this.restoreRollLog(scene.rollLog);
       }
       this.library.bindScene({
         capture: (engine, context) => this._capture(engine, context),
@@ -519,7 +505,6 @@ export default class CampaignAutosave {
       await reconcileCampaignScene(gm, scene, this.library, this.combat, {
         preserveMovingActors,
       });
-      this.restoreRollLog(scene.rollLog);
       gm.campaign = this.library.campaign;
       if (gm.campaignContext) gm.campaignContext.campaign = this.library.campaign;
       if (discardLocal) {
@@ -601,7 +586,6 @@ export default class CampaignAutosave {
     const scene = await captureCampaignScene(this.gameManager, engine, {
       ...context,
       combat: context.combat || this.combat,
-      rollLog: this.getRollLog(),
     });
     if (this.sharedConflict) throw this.sharedConflict;
     const presentations =

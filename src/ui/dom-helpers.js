@@ -12,11 +12,6 @@ export function getCreatureButtons() {
   return document.querySelectorAll(CREATURE_BUTTONS_SELECTOR);
 }
 
-/** Returns the facing toggle button element if present. */
-export function getFacingButton() {
-  return document.getElementById('facing-right');
-}
-
 // ── Terrain Controls ──────────────────────────────────
 /** Returns terrain tool buttons. */
 export function getTerrainToolButtons() {

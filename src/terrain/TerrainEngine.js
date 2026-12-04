@@ -1,6 +1,6 @@
 import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { TERRAIN_CONFIG } from '../config/terrain/TerrainConstants.js';
-import { DUNGEON_ROOM_COUNT } from '../config/biome/BiomeConstants.js';
+import { DUNGEON_ROOM_COUNT, RETIRED_BIOME_KEYS } from '../config/biome/BiomeConstants.js';
 import { TerrainDataStore } from './TerrainDataStore.js';
 import { TerrainBrushController } from './brush/TerrainBrushController.js';
 import { computeBrushFootprint, normalizeBrushSize } from './brush/BrushCommon.js';
@@ -15,7 +15,6 @@ import {
   createStructure,
   structureVolumes,
   replaceStructureGeometry,
-  structureHeightChanges,
   STRUCTURE_TYPES,
 } from './ConstructionBlueprints.js';
 import { generateBiomeStructures } from './generation/BiomeStructures.js';
@@ -68,6 +67,8 @@ function validateBiome(biomeKey) {
   if (biomeKey !== null && (typeof biomeKey !== 'string' || !biomeKey.trim())) {
     throw new TypeError('The biome must be a non-empty key or null');
   }
+  if (RETIRED_BIOME_KEYS.includes(biomeKey))
+    throw new RangeError('This biome is no longer supported');
 }
 
 function validateScale(scale) {
@@ -84,7 +85,6 @@ function validateDensity(density) {
 
 const GENERATION_RECIPE_FIELDS = [
   'relief',
-  'saltFlatReliefVersion',
   'roughness',
   'waterBias',
   'densityMultiplier',
@@ -121,8 +121,6 @@ function validateGenerationRecipe(recipe) {
   if (
     (values.relief !== undefined &&
       (!Number.isFinite(values.relief) || values.relief < 0.1 || values.relief > 5)) ||
-    (values.saltFlatReliefVersion !== undefined &&
-      (recipe.biomeKey !== 'saltFlats' || values.saltFlatReliefVersion !== 1)) ||
     (values.roughness !== undefined &&
       (!Number.isFinite(values.roughness) || values.roughness < 0.1 || values.roughness > 5)) ||
     (values.waterBias !== undefined &&
@@ -197,7 +195,6 @@ export class TerrainEngine {
     this._structureSnapPreviews = new WeakMap();
     this._listeners = Object.fromEntries(
       [
-        'tileChanged',
         'heightChanged',
         'brushMoved',
         'brushCommitted',
@@ -265,7 +262,6 @@ export class TerrainEngine {
     this._visibleLayers = null;
     this._clearHistory();
     this._emit('resized', { cols, rows });
-    this._emitAllTiles();
     this._changed('resize');
     return true;
   }
@@ -281,11 +277,8 @@ export class TerrainEngine {
         }
       }
     }
-    if (!changes.length) {
-      this._emitAllTiles();
-      return false;
-    }
-    return this._commitChanges(changes, 'Reset terrain', { allTiles: true });
+    if (!changes.length) return false;
+    return this._commitChanges(changes, 'Reset terrain');
   }
 
   clearMap() {
@@ -301,10 +294,7 @@ export class TerrainEngine {
     const afterGeometry = { version: 1, volumes: [] };
     const geometryChanged = JSON.stringify(beforeGeometry) !== JSON.stringify(afterGeometry);
     const recipeChanged = this._cavern !== null || this._generationRecipe !== null;
-    if (!changes.length && !geometryChanged && !recipeChanged) {
-      this._emitAllTiles();
-      return false;
-    }
+    if (!changes.length && !geometryChanged && !recipeChanged) return false;
     let geometry;
     let receipt;
     if (geometryChanged || recipeChanged) {
@@ -345,7 +335,6 @@ export class TerrainEngine {
     });
     if (this._undo.length > TERRAIN_CONFIG.HISTORY_LIMIT) this._undo.shift();
     this._redo = [];
-    this._emitAllTiles();
     this._changed(geometry ? 'geometry' : 'terrain');
     return true;
   }
@@ -796,7 +785,6 @@ export class TerrainEngine {
         this._emit('scaleChanged', { elevationScale: hint });
       }
       this._emit('biomeChanged', { biomeKey, biomeSeed: seed });
-      this._emitAllTiles();
       this._emit('biomeGenerated', { biomeKey, biomeSeed: seed, placements: plan.placements });
       this._generationRecipe = plan.generationRecipe;
       this._changed('generation');
@@ -846,12 +834,10 @@ export class TerrainEngine {
     this._elevationScale = scale;
     TerrainHeightUtils.setElevationUnit(scale);
     this._emit('scaleChanged', { elevationScale: scale });
-    this._emitAllTiles();
     this._changed('scale');
   }
 
   refreshAppearance() {
-    this._emitAllTiles();
     this._changed('appearance');
   }
 
@@ -1142,8 +1128,6 @@ export class TerrainEngine {
     )
       return false;
     const adjusted = { ...existing, ...changes, source: 'manual' };
-    if (changes.heightFeet !== undefined)
-      Object.assign(adjusted, structureHeightChanges(existing, changes.heightFeet));
     if (adjusted.building && changes.heightFeet !== undefined)
       adjusted.building = buildingForHeight(adjusted.building, changes.heightFeet);
     const spec = createStructure(adjusted, { legacy: !adjusted.building });
@@ -1213,8 +1197,6 @@ export class TerrainEngine {
       state.generationRecipe === undefined
         ? null
         : validateGenerationRecipe(state.generationRecipe);
-    if (cavern?.version === 1 && !state.geometry)
-      throw new Error('A saved cavern interior requires its physical geometry');
     if (
       state.structureGenerationEnabled !== undefined &&
       typeof state.structureGenerationEnabled !== 'boolean'
@@ -1253,7 +1235,6 @@ export class TerrainEngine {
     this._emit('biomeChanged', { biomeKey, biomeSeed });
     TerrainHeightUtils.setElevationUnit(elevationScale);
     this._emit('scaleChanged', { elevationScale, source: 'load' });
-    this._emitAllTiles();
     this._changed('load');
   }
 
@@ -1271,9 +1252,6 @@ export class TerrainEngine {
     };
   }
 
-  onTileChanged(callback) {
-    return this._subscribe('tileChanged', callback);
-  }
   onHeightChanged(callback) {
     return this._subscribe('heightChanged', callback);
   }
@@ -1431,7 +1409,7 @@ export class TerrainEngine {
     }
   }
 
-  _commitChanges(changes, label, { history = true, allTiles = false, kind = 'edit' } = {}) {
+  _commitChanges(changes, label, { history = true, kind = 'edit' } = {}) {
     if (!changes.length) return false;
     this._dataStore.setMany(
       changes.map(({ x, y, after }) => ({ x, y, height: after })),
@@ -1443,11 +1421,8 @@ export class TerrainEngine {
       if (this._undo.length > TERRAIN_CONFIG.HISTORY_LIMIT) this._undo.shift();
       this._redo = [];
     }
-    for (const { x, y, after } of changes) {
+    for (const { x, y, after } of changes)
       this._emit('heightChanged', { gridX: x, gridY: y, height: after });
-      if (!allTiles) this._emitTile(x, y);
-    }
-    if (allTiles) this._emitAllTiles();
     this._changed(kind, changes);
     this._refreshPreview();
     return true;
@@ -1533,31 +1508,6 @@ export class TerrainEngine {
           error,
         });
       }
-    }
-  }
-
-  _emitTile(x, y) {
-    this._emit('tileChanged', {
-      gridX: x,
-      gridY: y,
-      tileData: {
-        height: this.getHeightAt(x, y),
-        biomeKey: this.biomeKey,
-        elevationScale: this.elevationScale,
-        richShading: this._richShadingEnabled,
-        neighborHeights: {
-          north: this.getHeightAt(x, y - 1),
-          south: this.getHeightAt(x, y + 1),
-          east: this.getHeightAt(x + 1, y),
-          west: this.getHeightAt(x - 1, y),
-        },
-      },
-    });
-  }
-
-  _emitAllTiles() {
-    for (let y = 0; y < this.rows; y++) {
-      for (let x = 0; x < this.cols; x++) this._emitTile(x, y);
     }
   }
 }
