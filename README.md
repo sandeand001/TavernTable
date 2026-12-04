@@ -640,9 +640,25 @@ surface remains available.
 
 **Settings > Graphics driver** shows the active adapter and whether it is GPU,
 software fallback, or unverified because the browser hides adapter information.
-The debug frame overlay also reports the rendering mode. These are runtime
-diagnostics, not saved campaign settings. Context loss marks graphics unavailable
-while the browser attempts recovery; restoration rechecks the actual adapter.
+
+**Settings > Show Performance Monitor** instantly shows or hides the readout.
+It is hidden by default, and visibility is remembered in this browser rather than
+saved with the campaign. Hiding it does not reset or stop the measurements.
+
+The top-right map overlay refreshes twice per second with live FPS, recent
+average/peak frame intervals, CPU render/update times, draw calls, triangles,
+allocated geometry/texture counts, and instanced scenery counts. Renderer totals
+include building meshes, not just instanced scenery. The slow-frame count
+(intervals over 50 ms) and worst interval persist for the current viewer session,
+so a building-loading hitch remains visible after FPS recovers; time spent in a
+hidden tab is excluded. Last terrain-rebuild and scenery-sync times reuse the
+existing subsystem measurements, and `--` means a measurement is unavailable.
+CPU render time measures JavaScript submission, not GPU execution; resource
+counts are not memory sizes. Compare these readings while viewing the affected
+buildings to distinguish frame hitches, scene complexity and rebuild/sync costs.
+These are runtime diagnostics, not saved campaign settings. Context loss marks
+graphics unavailable while the browser attempts recovery; restoration rechecks
+the actual adapter.
 
 Enable graphics acceleration in Chrome and prefer the dedicated GPU in Windows
 Graphics settings when needed. The application's high-performance preference
