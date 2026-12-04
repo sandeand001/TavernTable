@@ -1,4 +1,4 @@
-import CharacterRest from './CharacterRest.js';
+import CharacterRest, { REST_STORAGE_PREFIX } from './CharacterRest.js';
 import CharacterActions from './CharacterActions.js';
 import CharacterPlayLayout from './CharacterPlayLayout.js';
 import { rulesFor } from '../../rules/rulesets.js';
@@ -11,6 +11,8 @@ import {
 import { validateCharacterImage } from './characterImages.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { copyNpc, nextNpcCopyName, validateNpcCopyGroup } from './NpcCopies.js';
+import { npcCombat } from './NpcCombat.js';
+import { commitStorageChanges } from './storageChanges.js';
 import {
   applyNpcStatBlock,
   npcAbilityModifier,
@@ -120,24 +122,18 @@ export class CharacterLibrary {
     const data = JSON.parse(text);
     if (
       data?.format !== 'taverntable-character' ||
-      ![1, 2, 3, 4].includes(data.version) ||
+      data.version !== 4 ||
       !data.character ||
-      (data.version >= 2 && !data.rest) ||
-      (data.version >= 3 && !data.actions) ||
-      (data.version >= 4 && !data.layout)
+      !data.rest ||
+      !data.actions ||
+      !data.layout
     ) {
       throw new Error('Unsupported character backup format');
     }
     const character = { ...data.character, id: globalThis.crypto.randomUUID() };
     validateNpcCopyGroup(character);
     delete character.duplicateGroup;
-    this.rest.restore(
-      character,
-      data.version >= 2 ? data.rest : null,
-      data.character.id,
-      data.version >= 3 ? data.actions : null,
-      data.version >= 4 ? data.layout : null
-    );
+    this.rest.restore(character, data.rest, data.character.id, data.actions, data.layout);
     return character.id;
   }
 
@@ -195,6 +191,9 @@ export class CharacterLibrary {
       abilities: Object.fromEntries(ABILITIES.map((ability) => [ability, 10])),
       hp: { max: 10, current: 10, temp: 0 },
       speed: 30,
+      swimSpeed: 0,
+      climbSpeed: 0,
+      burrowSpeed: 0,
       conditions: [],
       fallTraits: { ...FALL_TRAITS_DEFAULTS },
       initiativeBonus: 0,
@@ -243,6 +242,9 @@ export class CharacterLibrary {
       'abilities',
       'hp',
       'speed',
+      'swimSpeed',
+      'climbSpeed',
+      'burrowSpeed',
       'conditions',
       'fallTraits',
       'initiativeBonus',
@@ -342,6 +344,31 @@ export class CharacterLibrary {
         throw new Error('Statblocks can only be applied to NPCs');
       if (!replaceNpc) throw new Error('Confirm replacing NPC stats and HP');
       applyNpcStatBlock(character, entry, this.ruleset);
+      const combat = npcCombat(
+        character,
+        new Map([...this.catalog].filter(([key]) => this.enabledEntryIds.has(key)))
+      );
+      const declaredSpells = new Set((combat.casting?.spells || []).map((spell) => spell.entryId));
+      character.spells = character.spells.filter(
+        (spell) => !spell.npcGranted || declaredSpells.has(spell.entryId)
+      );
+      if (
+        character.concentration &&
+        !character.spells.some((spell) => spell.id === character.concentration)
+      )
+        character.concentration = '';
+      for (const spell of combat.casting?.spells || []) {
+        const owned = character.spells.find((entry) => entry.entryId === spell.entryId);
+        if (owned) owned.prepared = true;
+        else
+          character.spells.push({
+            id: globalThis.crypto.randomUUID(),
+            entryId: spell.entryId,
+            prepared: true,
+            npcGranted: true,
+          });
+      }
+      character.slotsUsed.fill(0);
       const fields = entry.statBlock.fields;
       const proficiency = npcProficiencyBonus(fields);
       character.saveOverrides = Object.fromEntries(
@@ -364,7 +391,15 @@ export class CharacterLibrary {
               ),
         ])
       );
-      this._save(character);
+      this._validate(character);
+      const rest = this.rest.snapshot(id);
+      rest.resources = Object.fromEntries(
+        Object.entries(rest.resources).filter(([key]) => !key.startsWith('npc:'))
+      );
+      commitStorageChanges(this.storage, [
+        [`${STORAGE_PREFIX}${id}`, JSON.stringify(character)],
+        [`${REST_STORAGE_PREFIX}${id}`, JSON.stringify(rest)],
+      ]);
       return entry.id;
     }
     if (entry.kind === 'spell') {
@@ -425,6 +460,7 @@ export class CharacterLibrary {
       throw new RangeError('Choose a valid spell slot level');
     }
     const stats = derivedStats || this.stats(character);
+    const casterLevel = stats.spellcastingLevel ?? character.level;
     const atLevel = (table, target) => {
       if (!table) return null;
       const keys = Object.keys(table)
@@ -444,13 +480,13 @@ export class CharacterLibrary {
     const manualRolls =
       (entry.manualRollFromSlotLevel !== undefined && level >= entry.manualRollFromSlotLevel) ||
       (entry.manualRollFromCharacterLevel !== undefined &&
-        character.level >= entry.manualRollFromCharacterLevel);
+        casterLevel >= entry.manualRollFromCharacterLevel);
     const damage = manualRolls
       ? []
       : entry.damage.map((part) => ({
           notation: notation(
             atLevel(part.damage_at_slot_level, level) ||
-              atLevel(part.damage_at_character_level, character.level)
+              atLevel(part.damage_at_character_level, casterLevel)
           ),
           type: part.damage_type?.name || 'Damage',
         }));
@@ -469,6 +505,20 @@ export class CharacterLibrary {
 
   cast(id, spellId, slotLevel) {
     const character = this.get(id);
+    const owned = character.spells.find((entry) => entry.id === spellId);
+    const npcSpell = npcCombat(character, this.catalog).casting?.spells.find(
+      (entry) => entry.entryId === owned?.entryId
+    );
+    if (npcSpell?.resourceId) {
+      const casting = this.spell(character, spellId, slotLevel);
+      this.actions.consume(id, {
+        spellId,
+        slotLevel,
+        resourceId: npcSpell.resourceId,
+        resourceCost: 1,
+      });
+      return casting;
+    }
     const casting = this._applyCast(character, spellId, slotLevel);
     this._save(character);
     return casting;
@@ -477,8 +527,13 @@ export class CharacterLibrary {
   _applyCast(character, spellId, slotLevel) {
     const stats = this.stats(character);
     const casting = this.spell(character, spellId, slotLevel, stats);
+    const npcSpell = npcCombat(character, this.catalog).casting?.spells.find(
+      (entry) => entry.entryId === casting.entry.id
+    );
     if (!stats.castingAbility) throw new Error('Choose a spellcasting ability before casting');
-    if (casting.entry.level > 0) {
+    if (npcSpell && !npcSpell.usesSlot && casting.slotLevel !== casting.entry.level)
+      throw new Error('This innate spell cannot use an undeclared casting level');
+    if (casting.entry.level > 0 && (!npcSpell || npcSpell.usesSlot)) {
       if (this._preparesSpells(character) && !casting.prepared) {
         throw new Error('Prepare this spell before casting it');
       }
@@ -651,9 +706,10 @@ export class CharacterLibrary {
           : abilityModifiers[ability] + (character.skills[skill] || 0) * proficiencyBonus,
       ])
     );
+    const npcData = npcCombat(character, this.catalog);
     const castingAbility =
       character.castingAbility === 'auto'
-        ? classData?.castingAbility || ''
+        ? npcData.casting?.ability || classData?.castingAbility || ''
         : character.castingAbility;
     const attacks = character.equipment
       .filter((item) => item.equipped && this.catalog.get(item.entryId).weapon)
@@ -689,6 +745,7 @@ export class CharacterLibrary {
           properties: weapon.properties,
         };
       });
+    attacks.push(...npcData.attacks);
     return {
       abilityScores,
       abilityModifiers,
@@ -699,8 +756,23 @@ export class CharacterLibrary {
       skills,
       passivePerception: 10 + skills.perception,
       castingAbility,
-      spellAttack: castingAbility ? abilityModifiers[castingAbility] + proficiencyBonus : null,
-      spellSaveDC: castingAbility ? 8 + abilityModifiers[castingAbility] + proficiencyBonus : null,
+      spellAttack: castingAbility
+        ? (npcData.casting?.attackBonus ?? abilityModifiers[castingAbility] + proficiencyBonus)
+        : null,
+      spellSaveDC: castingAbility
+        ? (npcData.casting?.saveDC ?? 8 + abilityModifiers[castingAbility] + proficiencyBonus)
+        : null,
+      spellcastingLevel: npcData.casting?.level ?? character.level,
+      npcCombat: npcData,
+      movementSpeeds: Object.fromEntries(
+        Object.entries({
+          walk: character.speed,
+          fly: character.fallTraits?.flySpeed ?? 0,
+          swim: character.swimSpeed,
+          climb: character.climbSpeed,
+          burrow: character.burrowSpeed,
+        }).filter(([, speed]) => speed > 0)
+      ),
       spellSlots: this._slots(character),
       preparesSpells: this._preparesSpells(character),
       attacks,
@@ -732,7 +804,12 @@ export class CharacterLibrary {
 
   _slots(character) {
     const classData = this.classes.get(character.classId);
-    const base = classData ? classData.slots[character.level] : Array(9).fill(0);
+    const casting = npcCombat(character, this.catalog).casting;
+    const base = casting?.slots.some((value) => value > 0)
+      ? casting.slots
+      : classData
+        ? classData.slots[character.level]
+        : Array(9).fill(0);
     if (!Array.isArray(base) || base.length !== 9)
       throw new Error('The class spell-slot data is incomplete');
     return base.map((value, index) => {
@@ -769,6 +846,9 @@ export class CharacterLibrary {
       'abilities',
       'hp',
       'speed',
+      'swimSpeed',
+      'climbSpeed',
+      'burrowSpeed',
       'conditions',
       'fallTraits',
       'lastFall',
@@ -842,6 +922,16 @@ export class CharacterLibrary {
     integer(character.level, 1, 20, 'Level');
     integer(character.experience, 0, 1000000000, 'Experience');
     integer(character.speed, 0, 1000, 'Speed');
+    for (const [mode, label] of [
+      ['swim', 'Swimming'],
+      ['climb', 'Climbing'],
+      ['burrow', 'Burrowing'],
+    ]) {
+      const key = `${mode}Speed`;
+      if (character[key] === undefined)
+        character[key] = character.npcStatBlock?.statBlock.fields[mode] ?? 0;
+      integer(character[key], 0, 1000, `${label} speed`);
+    }
     integer(character.initiativeBonus, -30, 30, 'Initiative adjustment');
     integer(character.acBonus, -30, 30, 'AC adjustment');
     if (typeof character.inspiration !== 'boolean') throw new Error('Invalid inspiration state');
@@ -926,7 +1016,8 @@ export class CharacterLibrary {
         typeof spell.id !== 'string' ||
         ids.has(spell.id) ||
         this.catalog.get(spell.entryId)?.kind !== 'spell' ||
-        typeof spell.prepared !== 'boolean'
+        typeof spell.prepared !== 'boolean' ||
+        (spell.npcGranted !== undefined && typeof spell.npcGranted !== 'boolean')
       ) {
         throw new Error('Invalid or unknown spell in character data');
       }

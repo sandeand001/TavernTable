@@ -19,6 +19,15 @@ test(
     assert.equal(runtime.firebase.projectId, 'demo-taverntable');
     assert.equal(runtime.firebase.apiKey, 'demo-api-key');
     assert.equal(runtime.apiOrigin, new URL(host.url).origin);
+    const imports = JSON.parse(
+      /<script type="importmap">([\s\S]*?)<\/script>/.exec(html)[1]
+    ).imports;
+    for (const specifier of ['three', 'cannon-es']) {
+      assert.ok(imports[specifier].startsWith('/vendor/npm/'));
+      const module = await fetch(new URL(imports[specifier], host.url));
+      assert.equal(module.status, 200);
+      assert.match(module.headers.get('content-type'), /text\/javascript/);
+    }
     assert.equal((await fetch(new URL('src/campaigns/CloudAccount.js', host.url))).status, 200);
     assert.equal(
       (await fetch(new URL('assets/data/resources/manifest.json', host.url))).status,
@@ -30,6 +39,8 @@ test(
     for (const resource of [
       'tools/local-host.js',
       'node_modules/firebase-admin/package.json',
+      'vendor/npm/three@0.170.0/package.json',
+      'vendor/npm/three@0.171.0/build/three.module.js',
       'tests/cloud/BrowserAccount.test.js',
       'package.json',
       '.git/config',

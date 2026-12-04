@@ -1465,6 +1465,33 @@ test('settings retries retain the captured generation, source choice and expecte
   expect(setup.store.saveState.phase).toBe('saved');
 });
 
+test('a cloud dice override validates and saves with its captured generation, without a character revision', async () => {
+  const setup = fixture();
+  const current = { version: 1, generation: 1, campaign };
+  const updated = { version: 1, generation: 2, campaign: { ...campaign, diceMode: 'off' } };
+  setup.fetch.mockImplementation(async (_url, options) => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ version: 1, result: options.method === 'GET' ? current : updated }),
+  }));
+  const snapshot = await setup.store.getSettings(campaignId);
+  expect(await setup.store.update(campaignId, { diceMode: 'off' }, snapshot)).toEqual(
+    updated.campaign
+  );
+  const post = setup.fetch.mock.calls.find(([, options]) => options.method === 'POST');
+  expect(JSON.parse(post[1].body)).toEqual({
+    commandId,
+    generation: 1,
+    changes: { diceMode: 'off' },
+  });
+  await expect(
+    setup.store.update(campaignId, { diceMode: 'manual' }, snapshot)
+  ).rejects.toMatchObject({
+    code: 'invalid-campaign-settings',
+  });
+  setup.store.close();
+});
+
 test('a mismatched settings receipt cannot acknowledge another name, revision, generation or source version', async () => {
   const current = { version: 1, generation: 1, campaign };
   const correct = {

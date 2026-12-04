@@ -11,6 +11,7 @@
     <link rel="stylesheet" href="src/ui/styles.css" />
     <link rel="stylesheet" href="src/ui/characters/roster.css" />
     <link rel="stylesheet" href="src/ui/sessions/player.css" />
+    <link rel="stylesheet" href="src/ui/controls/menu-appearance.css" />
     <script id="taverntable-runtime" type="application/json">
       { "version": 1, "mode": "local" }
     </script>
@@ -131,19 +132,11 @@
         aria-label="Game menu tabs"
       >
         <button
+          id="creatures-tab"
           class="tab-button active"
-          data-tab="dice-log"
-          role="tab"
-          aria-selected="true"
-          aria-controls="dice-log-panel"
-        >
-          🎲 Dice Log
-        </button>
-        <button
-          class="tab-button"
           data-tab="creatures"
           role="tab"
-          aria-selected="false"
+          aria-selected="true"
           aria-controls="creatures-panel"
         >
           Characters
@@ -182,22 +175,6 @@
 
       <!-- Tab Content Panels -->
       <div id="sidebar-content" class="collapsible-panel-content">
-        <!-- Dice Log Panel -->
-        <div
-          id="dice-log-panel"
-          class="tab-panel active"
-          role="tabpanel"
-          aria-labelledby="dice-log-tab"
-        >
-          <div class="panel-header">🎲 Dice Roll History</div>
-          <div id="dice-log-content">
-            <div class="dice-log-entry">Welcome! Roll some dice to see history here.</div>
-          </div>
-          <div class="panel-footer">
-            <button class="clear-button">Clear History</button>
-          </div>
-        </div>
-
         <div
           id="compendium-panel"
           class="tab-panel"
@@ -206,7 +183,12 @@
         ></div>
 
         <!-- Creatures Panel -->
-        <div id="creatures-panel" class="tab-panel" role="tabpanel" aria-labelledby="creatures-tab">
+        <div
+          id="creatures-panel"
+          class="tab-panel active"
+          role="tabpanel"
+          aria-labelledby="creatures-tab"
+        >
           <div class="panel-header">Characters</div>
 
           <section
@@ -214,18 +196,6 @@
             class="section"
             aria-label="Campaign characters"
           ></section>
-
-          <!-- Token Removal -->
-          <div class="section">
-            <div class="section-title">Placement Mode</div>
-            <button
-              id="token-remove"
-              class="action-button facing-button"
-              aria-label="Enable remove mode to delete tokens"
-            >
-              🚫 Remove
-            </button>
-          </div>
         </div>
 
         <!-- Map Creation Panel -->

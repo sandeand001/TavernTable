@@ -75,11 +75,11 @@
   character/resource/fall transactions still include their safe scene and cost.
   Finite-floor maps retain an explicit geometry snapshot even with no volume
   edits, so cellar access survives capture, focus changes and reopening.
-  Completed rolls and turn
+  Completed per-character rolls and turn
   budgets resume; unfinished rolls/routes are not replayed. Undo receipts and open
   sheet windows remain session-local. A creature's linked character and sheet tab
   share its name.
-- **Local campaign host**: a loopback-only Node 24.4+ process serving the app and
+- **Local campaign host**: a loopback-only Node 24.15+ process serving the app and
   persisting campaigns in SQLite outside browser profiles and the served project.
   A successful save receipt follows a committed disk transaction with full
   synchronous durability. Chrome and VS Code share the host's data directory;
@@ -88,9 +88,11 @@
   sessions require same-origin cookie identity and a session-specific CSRF
   credential for writes. Players receive assigned sheets, authorized location
   views and host-validated gameplay/nearby-door commands, never arbitrary scene writes.
-  Reload and sign in again after a host restart. Browser-only storage remains
-  explicit for tests and migration, with non-destructive Copy to host and JSON
-  backup import/export. Agent-created browser tabs may have in-memory storage;
+  Reload and sign in again after a host restart. Runtime authority is host or
+  explicit cloud storage, never browser-only campaigns or automatic IndexedDB
+  fallback. Tests inject lightweight stores through the workspace constructor;
+  browser catalogs, artwork and private participant caches remain separate.
+  JSON backup import/export remains supported. Agent-created browser tabs may have in-memory storage;
   flushing such a profile does not make it survive an editor restart.
 - **Hosted account (development sign-in/linking verified; hosting pending)**: Google and
   Firebase-managed email/password are supported sign-in choices. Password
@@ -151,8 +153,9 @@
   a private, immutable, standalone complete JSON file, not just canonical
   snapshot references or an import envelope. Owner-only history retains twenty
   points ordered by captured canonical generation/time, not upload completion.
-  First-use accounting precedes any new intent claim; existing legacy bytes are
-  inventoried before allocating a complete file. A UID-bound claim, captured
+  Current quota-ledger validation precedes any new intent claim. Empty new
+  accounts initialize directly; owned data without a valid ledger fails closed
+  rather than reconstructing pre-quota storage. A UID-bound claim, captured
   source job and durable receipt keep manual retries on their original point.
   Due/error/pending work survives process loss and runs in bounded owner or
   currently authorized assigned-sheet requests after natural wake, never a
@@ -249,7 +252,7 @@
   a delayed reply cannot reuse an already retired generation's reservation.
   Charges remain for at least seven days and until bounded current/
   noncurrent/soft-deleted inventory proves that exact generation absent.
-  Incomplete inventory, ambiguous reservations and legacy retained accounting
+  Incomplete inventory, ambiguous reservations and retained accounting
   without retirement evidence never receive speculative refunds. Intent and
   receipt tombstones survive source-part cleanup. Maintenance errors are logged
   and retained separately from successful canonical receipts.
@@ -650,8 +653,9 @@
 - **Private immutable cloud object (development storage/publication implemented)**:
   server-scoped content-addressed JSON, exact UTF-8 bytes/SHA-256 and GCS generation.
   Existing content is verified, never silently overwritten or repaired.
-  The pinned Firebase emulator omits GCS create-only enforcement; a separately
-  approved, cleaned-up real canary proved 412 rejection. Normal tests remain
+  The source-patched Firebase emulator enforces upload generation conditions;
+  deterministic SDK races require one immutable generation. A separately
+  approved, cleaned-up real canary proved real-service 412 rejection. Normal tests remain
   demo-only, and production-only fault branches have explicit external-service
   fixtures. Upload completion alone is not a committed campaign save.
 - **Durable cloud command receipt (canonical/access/import development implemented)**: a UID/context-bound
@@ -976,11 +980,15 @@
   zero-movement-cost fall and ignores flight's own damage protection, not Feather
   Fall or other protections. It does not erase the ability or cancel concentration.
   Base/manual flight stays in Flying speed; reviewed Fly supplies a separate
-  scene-owned grant to selected token IDs. Use the higher active speed and combine
-  Hover/support without modifying base traits or granting every character clone flight.
+  scene-owned grant to selected token IDs. Use the higher active speed without
+  modifying base traits or granting every character clone flight. Project flight
+  policy grants hover protection to every active flying speed, including temporary
+  grants only while active. Prone/incapacitated flyers remain suspended, but their
+  voluntary movement restrictions still apply. Merely owning/preparing Fly grants nothing.
   Other spell/item flight remains manual. Loss of support or a lower speed interrupts
   a route at its stable checkpoint, refunds its unfinished tail, and falls if unsupported.
-  A hovering animation is visual; the Can hover rules trait remains independent.
+  Can hover is a read-only indication of the active flight capability; an animation
+  alone never grants flight or protection.
   Safe airborne waypoints and their costs remain in memory during the move.
   Routine saves include the last safe airborne waypoint and its costs at the
   ten-second deadline during long flights, and save again after completion.
@@ -1001,8 +1009,8 @@
   Monk Slow Fall, flat manual reduction and Prone immunity. Prompt for an available
   Monk reaction before descent; its damage reduction is 5 times Monk level.
   Slower descent/softer landing are cosmetic. A deliberate flight Drop uses
-  `ignoreFlight` without disabling Feather Fall or Slow Fall. The selected
-  edition owns incapacitated flight and Stunned movement differences.
+  `ignoreFlight` without disabling Feather Fall or Slow Fall. Active flight
+  protection is shared by both editions; Stunned movement remains edition-specific.
 - **Combat use**: a declared attack, spell or feature that reserves its cost,
   selects targets, resolves any roll, revalidates the actor/board, then commits
   persistent and turn costs. Cancelled/stale/failed uses spend nothing; each completed
@@ -1022,8 +1030,9 @@
 - **Fly effect**: willing Touch targets, including self, explicitly confirmed by
   the caster; Friendly does not imply willing. One target at level 3, plus one
   per higher slot. Grants flying speed 60 for 100 later caster turns (10 minutes),
-  tied to the caster's owned spell concentration ID. 2024 grants Hover; 2014 magic
-  holds its targets aloft even when Prone or unable to move. Casting grants the
+  tied to the caster's owned spell concentration ID. Every active grant provides
+  hover protection in both editions. Retained source flags remain compatible with
+  existing effects/backups, not separate switches for effective protection. Casting grants the
   capability, not takeoff. Replacement, concentration ending, expiry, End spell
   and Undo remove the source; preserve natural flight and other active grants.
   Casts and concentration-changing expiry/end operations stage the scene ledger
@@ -1088,6 +1097,16 @@
   a separate companion record. Customize mode disables play uses while arranging.
   Favorites move cards rather than duplicating them; their real costs and
   availability never change. Layout reset is page-scoped, not a resource reset.
+  General sections and Action categories stack vertically; choice cards within
+  each section/category use responsive columns, returning to one column when narrow.
+  Bonus actions and Reactions are flat lists, with no generic manual-reaction card.
+  Category drag restrictions
+  apply only where an Action category exists; flat lists retain mixed-choice
+  ordering. Favorites occupies a full row. Only the saving/skill/ability check
+  panels themselves sit side by side, each retaining a single-column check list.
+  Legendary actions and recharge checks precede Actions by default, including
+  legacy orders that do not yet contain those sections. Explicit user reordering
+  and existing card/favorite identities remain intact.
 - **Health adjustment**: a manual current/max HP bar operation. Damage consumes
   temporary HP before current HP; healing caps at maximum. Temporary HP is separate
   from maximum HP. This is not automatic attack/spell effect resolution.
@@ -1110,6 +1129,40 @@
 - **Compendium destination**: the selected creature or explicitly chosen saved
   character in the standalone sidebar. Browsing does not need an open sheet;
   dragging onto a sheet uses that sheet, while Add confirms its chosen destination.
+- **NPC combat profile**: supported attacks, action categories, Multiattack
+  choices and use pools derived from the NPC's retained statblock, not invented
+  equipment or an assigned player class. Multiattack spends one full action and
+  records the chosen sequence's manual attack/damage rolls in history; it does
+  not grant interchangeable extra actions. Printed bonuses/ranges remain source
+  data. Named edition-compatible spells populate the ordinary spellbook with
+  declared casting ability, caster level, slots or innate-use costs. The NPC
+  Spellcasting action's explicit activation cost takes precedence over the spell's
+  reference time. Self-only spell profiles require the caster as the sole target.
+  Other qualified variants, unresolved lists and complex effects stay visibly manual.
+  Passive statblock traits remain non-activating references in Non-combat, including
+  during combat. Imported combat options remain visible in free play without
+  inventing a turn budget; limited resources and spell slots are still enforced.
+  Unavailable NPC combat choices remain visible but disabled; native targeting
+  failures explain their existing denial rather than hiding the imported attack.
+  Attack, damaging spell/NPC, Multiattack, legendary and recharge options do not appear
+  in Non-combat. Printed NPC attacks never become Equipment entries.
+  Movement summaries include only positive walking/flying/swimming/climbing/
+  burrowing speeds, including effective temporary flight. Core > Movement exposes
+  all five base speed fields, including zeros. Swim/climb/burrow speeds are saved
+  character values; legacy NPC records inherit missing values from their retained
+  statblock, while explicit zero overrides remain zero. These rates are references
+  for manual adjudication rather than new traversal modes.
+- **NPC use pool**: character-local usage in the existing rest companion, with
+  optional DM maximum corrections in the action companion. Per-day monster uses
+  recover on a long rest. Recharge permits one explicit d6 attempt during a
+  subsequent own turn, never an immediate reroll after spending the ability;
+  short/long rests restore it too. Legendary uses share a pool refreshed only at
+  the start of that NPC's turn. Legendary Resistance shares the legendary UI group,
+  not that pool: its own declared day/rest counter and free activation remain
+  independent. Applying a replacement resets NPC usage and slots
+  atomically with the character; manually added equipment/abilities/spells survive.
+  Only statblock-granted spells are retired when replacing a block. Copies and
+  portable backups retain independent remaining uses and maximum corrections.
 - **Owned equipment**: an inventory instance with quantity, equipped and attuned
   states. Ownership alone grants no equipped bonuses. Supported active effects
   derive effective values without overwriting base ability scores.
@@ -1120,11 +1173,43 @@
 - **Sheet roll**: a shared-dice request using the current derived modifier.
   Generic checks/saves and follow-up damage/healing do not cast, apply effects
   or spend another action. Declared Attack/Cast buttons use the combat ledger.
+- **Dice preference**: an issuer's own 3D/digital choice, not a viewer filter.
+  Personal browser preferences are keyed by stable participant identity, not a
+  short-lived login session. Optional campaign `diceMode` defaults to `choice`;
+  DM `on`/`off` overrides are authoritative and preserve those personal choices.
+  Each accepted command captures its choice; same-ID recovery returns its
+  original result even after settings change. Digital results remain
+  host-generated, and an unreadable physical roll never silently changes mode.
+  Genuine approved trajectories are shared with authorized peers and the DM;
+  replay is deduplicated and never suppressed by the viewer's own preference.
+  DM rolls publish their actual captured trajectories separately from canonical
+  scene data. Hidden actors/maps and private geometry remain scoped.
 - **Character history**: session-memory uses and sheet rolls keyed by saved
   character, separate from token turn budgets and persistent backups. The fixed
   right-hand rail filters All versus the current manual turn. Rolls retain the
   character/turn captured when requested; ending combat/resting does not erase
-  them. Old follow-ups remain usable, and Undo never removes actual dice results.
+  them. Unrolled follow-ups remain usable. A completed child roll records its
+  original parent sequence and follow-up index; its result replaces that button
+  inside the use, without duplicating a top-level row. Pending buttons are disabled;
+  failed/cancelled rolls remain retryable. All preserves grouped results; This turn
+  shows a later-turn child independently when its parent is outside the filter.
+  Scene snapshots retain and validate those links. Undo never removes actual dice results.
+  Shared/history tooltips omit physical/digital provenance footers without
+  modifying the underlying summaries; values, modifiers and advantage remain.
+- **Compact sheet**: labels, counters, actual rules/user notes, validation errors
+  and essential warnings remain; redundant tutorials and coverage disclaimers do
+  not. Movement Style is a saved per-token dropdown. Pace and roll mode retain
+  their existing pressed controls and permissions.
+- **Sheet disclosure**: native details/summary regions for lower content, not the
+  fixed overview, health/recovery, condition, movement/roll controls or turn
+  tracking. Ignore legacy collapsed preferences for those restored fixed areas.
+  Keep Pace, Style and Roll together horizontally, with narrow-width wrapping.
+  Reconciliation preserves existing open state and live controls;
+  personal browser preferences restore new nodes without writing character or
+  campaign data. Check panels form three responsive columns, each with a
+  single-column list. History remains independently scrollable when open and
+  releases its layout column when closed. The title/navigation and explicit
+  dialog close controls remain accessible.
 - **Character definition**: a reusable humanoid appearance and rig, not a separate
   movement implementation. The prototype characters share the current one-square
   footprint and movement rules.
@@ -1162,7 +1247,7 @@ allowances and visual actions are not silently converted into turn enforcement.
 
 Campaign settings, characters and scene checkpoints use acknowledged,
 revision-checked host transactions. The same campaign rules support an explicit
-IndexedDB adapter for legacy migration and tests. Session-local Undo receipts and
+IndexedDB adapter for storage fixtures and tests. Session-local Undo receipts and
 unfinished visuals are not substituted for committed scene/combat history.
 
 ## Connected-grid map-building direction (foundation implemented)
@@ -1534,11 +1619,12 @@ and doorway. Flat/gabled/hipped/conical/domed/open roofs use the same physical
 geometry as support, collision and sight. Convex polyhedra represent pitched roofs.
 Turret apertures use the four cardinal wall directions. Stair voids and landing
 clearance constrain automatic openings and balcony doors.
-Optional `building.windowLayout` version 1 records residential/civic/fortress
-spacing and allowed local wall sides. Version 2 adds a saved composition seed
+Optional `building.windowLayout` version 2 records residential/civic/fortress
+spacing, allowed local wall sides and a saved composition seed,
 and deterministic dimensions, sill heights, staggered arrangements, blank rows
-and tall hall features. New construction/generation opts into version 2; old
-version-1 recipes and saved profiles without the field keep their previous grid.
+and tall hall features. Version 3 supports symmetric fortress compositions.
+Version-1 spacing recipes are retired; current profiles without the field use
+the default automatic layout.
 Sparse layouts cap automatic windows at two per facade/floor, and generated
 castle turret sides are chosen by their physical inward normals. Manual window
 definitions override the automatic pattern and remain editable on any wall.

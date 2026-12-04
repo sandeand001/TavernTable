@@ -19,7 +19,7 @@ const { recoverRoomVisitsAfterCommit } = require('./room-visit-recovery.js');
 const { loadProtectedAssetKeys } = require('./cloud/protected-assets.js');
 const { SceneryModels } = require('./scenery-models.js');
 const { isProtectedAssetId } = require('../src/core/ProtectedAsset.js');
-const { receiptVisualPresentation } = require('../src/scene/token-adapter/SavedPlacements.js');
+const { receiptPresentations } = require('../src/scene/token-adapter/SavedPlacements.js');
 
 const operations = new Map([
   ['create', 1],
@@ -306,6 +306,21 @@ async function startLocalHost({
           return;
         }
         const identity = authority.profile(session);
+        if (url.pathname === '/api/session/appearance') {
+          if (request.method === 'GET') {
+            jsonResponse(response, 200, authority.getAppearance(session));
+            return;
+          }
+          if (request.method !== 'POST')
+            throw failure(405, 'Use GET or POST for account appearance');
+          if (request.headers['x-taverntable-host'] !== identity.csrf)
+            throw failure(403, 'Invalid session request');
+          if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')
+            throw failure(415, 'Appearance requests require application/json');
+          const input = await requestBody(request, 4096);
+          jsonResponse(response, 200, authority.saveAppearance(session, input));
+          return;
+        }
         if (url.pathname === '/api/protected-asset-key') {
           if (request.method !== 'POST') throw failure(405, 'Use POST for protected model access');
           if (!localKeyAccess)
@@ -430,25 +445,11 @@ async function startLocalHost({
               afterCommit: async (committed) => {
                 if (committed.duplicate) return;
                 const receipt = committed.response.receipt;
-                const visual = receiptVisualPresentation(
+                const presentations = receiptPresentations(
                   committed.response.commandId,
                   receipt,
                   committed.snapshot
                 );
-                const presentations = receipt.motion
-                  ? [
-                      {
-                        commandId: committed.response.commandId,
-                        tokenId: receipt.tokenId,
-                        kind: receipt.kind,
-                        costFeet: receipt.costFeet,
-                        budget: receipt.budget,
-                        motion: receipt.motion,
-                      },
-                    ]
-                  : visual
-                    ? [visual]
-                    : [];
                 const shared = players.rememberPresentations(
                   identity.campaignId,
                   presentations,
@@ -471,12 +472,14 @@ async function startLocalHost({
                     {
                       version: 1,
                       sequence: committed.response.applied.sceneRevision,
-                      presentations: presentations.map(({ commandId, tokenId, kind, motion }) => ({
-                        commandId,
-                        tokenId,
-                        kind,
-                        motion,
-                      })),
+                      presentations: presentations
+                        .filter((entry) => entry.motion)
+                        .map(({ commandId, tokenId, kind, motion }) => ({
+                          commandId,
+                          tokenId,
+                          kind,
+                          motion,
+                        })),
                     },
                     { includeDM: false }
                   );
@@ -678,7 +681,9 @@ async function startLocalHost({
         'Cache-Control': 'no-cache',
         'X-Content-Type-Options': 'nosniff',
       });
-      response.end(request.method === 'HEAD' ? undefined : await fs.readFile(file.filename));
+      response.end(
+        request.method === 'HEAD' ? undefined : (file.body ?? (await fs.readFile(file.filename)))
+      );
     } catch (error) {
       const status =
         error.status ||

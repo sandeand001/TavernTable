@@ -1,6 +1,10 @@
 let activeConfirmation = null;
 
-export function showConfirmation(markup, cancelValue, { attribute, titleId, descriptionId }) {
+export function showConfirmation(
+  markup,
+  cancelValue,
+  { attribute, titleId, descriptionId = null }
+) {
   activeConfirmation?.cancel();
   const previousFocus = document.activeElement;
   const root = document.createElement('div');
@@ -9,7 +13,7 @@ export function showConfirmation(markup, cancelValue, { attribute, titleId, desc
   root.setAttribute('role', 'dialog');
   root.setAttribute('aria-modal', 'true');
   root.setAttribute('aria-labelledby', titleId);
-  root.setAttribute('aria-describedby', descriptionId);
+  if (descriptionId) root.setAttribute('aria-describedby', descriptionId);
   root.innerHTML = markup;
   document.body.appendChild(root);
   let resolve;

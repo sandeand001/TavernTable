@@ -1,4 +1,4 @@
-import { ALL_BIOMES, BIOME_GROUPS, RETIRED_BIOME_FAMILIES } from '../biome/BiomeConstants.js';
+import { ALL_BIOMES, BIOME_GROUPS } from '../biome/BiomeConstants.js';
 import { getBiomeGenerationFamily } from '../biome/BiomeGenerationFamilies.js';
 import { BIOME_FLORA_PROFILES, unavailableWeightedAssets } from '../terrain/FloraProfiles.js';
 import { getAssetDefinition, inferAssetCategory, LEGACY_ASSET_CATALOG } from './AssetCatalog.js';
@@ -45,7 +45,7 @@ const FAMILY_RULES = {
   exotic: { allowed: ALL_CATEGORIES },
 };
 
-// Existing maps retain their asset suitability while these variants are hidden.
+// Known palette variants remain classifiable while hidden from generation.
 const HIDDEN_BIOME_FAMILIES = {
   frozenLake: 'frozen',
   mangrove: 'wetland',
@@ -60,11 +60,7 @@ export function getBiomeAssetPolicy(biomeKey) {
   const hiddenFamily = Object.hasOwn(HIDDEN_BIOME_FAMILIES, biomeKey)
     ? HIDDEN_BIOME_FAMILIES[biomeKey]
     : null;
-  const familyKey = biome
-    ? (family?.key ?? hiddenFamily)
-    : Object.hasOwn(RETIRED_BIOME_FAMILIES, biomeKey)
-      ? RETIRED_BIOME_FAMILIES[biomeKey]
-      : null;
+  const familyKey = biome ? (family?.key ?? hiddenFamily) : null;
   if (!familyKey) throw new Error('Choose a valid biome for asset suitability');
   const allowed = new Set(FAMILY_RULES[familyKey].allowed);
   if (biomeKey === 'eldritchRift') {

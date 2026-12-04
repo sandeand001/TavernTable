@@ -54,6 +54,9 @@ test('NPC copies receive independent numbered sheets with the current character 
     hp: { current: 4, temp: 3 },
     conditions: ['prone'],
     slotsUsed: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+    swimSpeed: 20,
+    climbSpeed: 10,
+    burrowSpeed: 5,
   });
   const spell = library.add(source, 'spell:mage-hand');
   library.layouts.savePage(source, 'combat', {
@@ -77,6 +80,9 @@ test('NPC copies receive independent numbered sheets with the current character 
     hp: { current: 4, temp: 3 },
     conditions: ['prone'],
     slotsUsed: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+    swimSpeed: 20,
+    climbSpeed: 10,
+    burrowSpeed: 5,
   });
   expect(
     library.rest.status(copied).resources.find((entry) => entry.id === 'arcane-recovery').remaining
@@ -247,6 +253,109 @@ test('NPC statblocks require an NPC and explicit replacement approval without ch
   expect(() => library.add(pc, npcEntry.id, { replaceNpc: true })).toThrow(/NPC/);
   expect(() => library.add(npc, npcEntry.id)).toThrow(/confirm/i);
   expect(library.get(npc)).toEqual(before);
+});
+
+test.each(['2014', '2024'])(
+  '%s manual movement speeds persist through reopening and backups while zero modes disappear',
+  (ruleset) => {
+    const options = { ruleset, catalog, storage: localStorage };
+    const library = new CharacterLibrary(options);
+    const id = library.create('Explorer');
+    library.edit(id, { swimSpeed: 30, climbSpeed: 20, burrowSpeed: 10 });
+    const reopened = new CharacterLibrary(options);
+    const imported = reopened.import(reopened.export(id));
+    for (const characterId of [id, imported])
+      expect(reopened.stats(characterId).movementSpeeds).toEqual({
+        walk: 30,
+        swim: 30,
+        climb: 20,
+        burrow: 10,
+      });
+    reopened.edit(id, { swimSpeed: 0, climbSpeed: 0, burrowSpeed: 0 });
+    expect(reopened.stats(id).movementSpeeds).toEqual({ walk: 30 });
+  }
+);
+
+test('NPC movement speeds remain editable and explicit zero survives a current backup', () => {
+  const source = JSON.parse(JSON.stringify(npcEntry));
+  Object.assign(source.statBlock.fields, { swim: 30, climb: 20, burrow: 10 });
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: [...catalog, source],
+    storage: localStorage,
+  });
+  const id = library.create('Explorer', { characterKind: 'npc' });
+  library.add(id, source.id, { replaceNpc: true });
+  expect(library.get(id)).toMatchObject({ swimSpeed: 30, climbSpeed: 20, burrowSpeed: 10 });
+  library.edit(id, { swimSpeed: 0, climbSpeed: 0, burrowSpeed: 0 });
+  const imported = library.import(library.export(id));
+  expect(library.get(imported)).toMatchObject({ swimSpeed: 0, climbSpeed: 0, burrowSpeed: 0 });
+  expect(library.stats(imported).movementSpeeds).toEqual({ walk: 25, fly: 10 });
+  expect(library.get(imported).npcStatBlock).toEqual(source);
+});
+
+test.each([
+  ['swimSpeed', -1],
+  ['climbSpeed', 1.5],
+  ['burrowSpeed', 1001],
+  ['swimSpeed', null],
+])('invalid manual %s speed %s leaves the saved character unchanged', (key, value) => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog, storage: localStorage });
+  const id = library.create('Unchanged explorer');
+  const before = library.get(id);
+  expect(() => library.edit(id, { [key]: value })).toThrow(/whole number/);
+  expect(library.get(id)).toEqual(before);
+});
+
+test.each(['swim', 'climb', 'burrow'])(
+  'NPC statblocks reject an invalid %s speed atomically',
+  (mode) => {
+    const source = JSON.parse(JSON.stringify(npcEntry));
+    source.statBlock.fields[mode] = -1;
+    const library = new CharacterLibrary({
+      ruleset: '2014',
+      catalog: [...catalog, source],
+      storage: localStorage,
+    });
+    const id = library.create('Unchanged NPC', { characterKind: 'npc' });
+    const before = library.get(id);
+    expect(() => library.add(id, source.id, { replaceNpc: true })).toThrow(/NPC speed/);
+    expect(library.get(id)).toEqual(before);
+  }
+);
+
+test('a failed NPC import restores both the previous character and its companion records', () => {
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: [...catalog, npcEntry],
+    storage: localStorage,
+  });
+  const id = library.create('Unchanged NPC', { characterKind: 'npc' });
+  const rows = () =>
+    Object.fromEntries(
+      Array.from({ length: localStorage.length }, (_, index) => {
+        const key = localStorage.key(index);
+        return [key, localStorage.getItem(key)];
+      })
+    );
+  const before = rows();
+  const setItem = Storage.prototype.setItem;
+  let failed = false;
+  const writes = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(function (key, value) {
+    if (!failed && key === `taverntable.character-rest.v1.${id}`) {
+      failed = true;
+      throw new Error('NPC resource write failed');
+    }
+    return setItem.call(this, key, value);
+  });
+  try {
+    expect(() => library.add(id, npcEntry.id, { replaceNpc: true })).toThrow(
+      /previous data was restored/
+    );
+    expect(rows()).toEqual(before);
+  } finally {
+    writes.mockRestore();
+  }
 });
 
 test('the chosen sprite weapon follows equipped inventory and survives reopening', () => {

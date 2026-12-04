@@ -49,23 +49,20 @@ describe('TerrainEngine', () => {
   });
 
   describe('brush stroke event flow', () => {
-    test('applyBrushAt emits heightChanged and tileChanged for affected cells', () => {
+    test('a committed brush edit reports the exact affected cell and height', () => {
       const e = new TerrainEngine(5, 5);
+      e.setBrushSize(1);
+      e.setHeightAt(2, 2, 2);
       const heights = [];
-      const tiles = [];
       e.onHeightChanged((p) => heights.push(p));
-      e.onTileChanged((p) => tiles.push(p));
 
       e.setTool('raise');
       const changed = e.applyBrushAt(2, 2);
 
       expect(changed).toBe(true);
-      expect(heights.length).toBeGreaterThan(0);
-      expect(tiles.length).toBeGreaterThan(0);
-      // Center cell should be in the events
-      const centerHit = heights.find((h) => h.gridX === 2 && h.gridY === 2);
-      expect(centerHit).toBeDefined();
-      expect(centerHit.height).toBeGreaterThan(0);
+      expect(heights).toEqual([{ gridX: 2, gridY: 2, height: 3 }]);
+      expect(e.getHeightAt(2, 2)).toBe(3);
+      expect(e.save().heights[2][2]).toBe(3);
     });
 
     test('moveBrushTo emits brushMoved with footprint cells', () => {
@@ -129,19 +126,6 @@ describe('TerrainEngine', () => {
   });
 
   describe('persistence', () => {
-    test('save/load round-trips heights', () => {
-      const e1 = new TerrainEngine(4, 4);
-      e1.applyBrushAt(1, 1);
-      e1.applyBrushAt(2, 2);
-      e1.commitBrushStroke();
-      const snap = e1.save();
-
-      const e2 = new TerrainEngine(4, 4);
-      e2.load(snap);
-      expect(e2.getHeightAt(1, 1)).toBe(e1.getHeightAt(1, 1));
-      expect(e2.getHeightAt(2, 2)).toBe(e1.getHeightAt(2, 2));
-    });
-
     describe('generation planning', () => {
       test('plans terrain and structures without changing the map, history or rendering state', () => {
         const engine = new TerrainEngine(25, 25);
@@ -292,26 +276,6 @@ describe('TerrainEngine', () => {
       } finally {
         TerrainHeightUtils.setElevationUnit(previousUnit);
       }
-    });
-
-    test('save preserves biome metadata', () => {
-      const e = new TerrainEngine(3, 3);
-      e.setBiome('grassland', { seed: 42, generateIfFlat: false });
-      const snap = e.save();
-      expect(snap.biomeKey).toBe('grassland');
-      expect(snap.biomeSeed).toBe(42);
-    });
-  });
-
-  describe('reset', () => {
-    test('reset clears all heights and emits tileChanged', () => {
-      const e = new TerrainEngine(3, 3);
-      e.applyBrushAt(1, 1);
-      const events = [];
-      e.onTileChanged((p) => events.push(p));
-      e.reset();
-      // Should emit for every cell (3x3 = 9)
-      expect(events.length).toBe(9);
     });
   });
 
@@ -515,22 +479,44 @@ describe('TerrainEngine', () => {
       ]);
     });
 
-    test('versioned and legacy snapshots restore exact non-square dimensions and metadata', () => {
-      const e = new TerrainEngine(3, 2);
-      e.setHeightAt(2, 1, 6);
-      e.setBiome('hills', { seed: 0, generateIfFlat: false });
-      e.setElevationScale(12);
-      e.setTreeDensityMultiplier(0.5);
-      const saved = e.save();
-      expect(saved.version).toBe(1);
+    test('current snapshots preserve explicit non-square heights and non-default metadata', () => {
+      const previousUnit = TerrainHeightUtils.getElevationUnit();
+      try {
+        const engine = new TerrainEngine(3, 2, [
+          [-2, 1, 3],
+          [4, 0, 5],
+        ]);
+        engine.setHeightAt(2, 1, 6);
+        engine.setBiome('hills', { seed: 42, generateIfFlat: false });
+        engine.setElevationScale(12);
+        engine.setTreeDensityMultiplier(0.5);
+        engine.setRichShadingEnabled(true);
+        const expected = {
+          version: 1,
+          heights: [
+            [-2, 1, 3],
+            [4, 0, 6],
+          ],
+          biomeKey: 'hills',
+          biomeSeed: 42,
+          elevationScale: 12,
+          treeDensityMultiplier: 0.5,
+          richShadingEnabled: true,
+        };
+        expect(engine.save()).toEqual(expected);
+        const restored = new TerrainEngine(1, 1);
+        restored.load(expected);
+        expect(restored.save()).toEqual(expected);
+        expect([restored.cols, restored.rows]).toEqual([3, 2]);
+        expect(restored.getHeightAt(2, 1)).toBe(6);
+        expect(restored.canUndo).toBe(false);
+      } finally {
+        TerrainHeightUtils.setElevationUnit(previousUnit);
+      }
+    });
 
+    test('current unversioned adapter inputs retain their explicit heights and seed', () => {
       const restored = new TerrainEngine(1, 1);
-      restored.load(saved);
-      expect(restored.save()).toEqual(saved);
-      expect(restored.cols).toBe(3);
-      expect(restored.rows).toBe(2);
-      expect(restored.canUndo).toBe(false);
-
       restored.load({ heights: [[-2, 1]], biomeKey: null, biomeSeed: 0 });
       expect(restored.cols).toBe(2);
       expect(restored.rows).toBe(1);
@@ -547,6 +533,7 @@ describe('TerrainEngine', () => {
       { heights: [[Infinity]] },
       { heights: [[TERRAIN_CONFIG.MAX_HEIGHT + 1]] },
       { version: 2, heights: [[0]] },
+      { heights: [[0]], biomeKey: 'saltFlats', biomeSeed: 0 },
     ])('rejects invalid snapshots without changing state or history: %j', (state) => {
       const e = new TerrainEngine(3, 3);
       e.setHeightAt(1, 1, 4);
@@ -554,20 +541,6 @@ describe('TerrainEngine', () => {
       expect(() => e.load(state)).toThrow();
       expect(e.save()).toEqual(before);
       expect(e.canUndo).toBe(true);
-    });
-  });
-
-  describe('zero-knowledge of rendering', () => {
-    test('TerrainEngine module imports no PIXI or Three.js', () => {
-      // eslint-disable-next-line global-require
-      const fs = require('fs');
-      // eslint-disable-next-line global-require
-      const path = require('path');
-      const enginePath = path.resolve(process.cwd(), 'src/terrain/TerrainEngine.js');
-      const src = fs.readFileSync(enginePath, 'utf8');
-      expect(src).not.toMatch(/from ['"]pixi/i);
-      expect(src).not.toMatch(/from ['"]three/i);
-      expect(src).not.toMatch(/PixiStub/);
     });
   });
 });

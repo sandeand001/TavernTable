@@ -151,9 +151,7 @@ export function physicalSightObstacles(world, mapId = null) {
     const map = world.getMapSnapshot(id);
     if (map.terrain.sightBounds === undefined && map.terrain.placeables.some(isSightPlaceable))
       throw Object.assign(
-        new Error(
-          'The DM must reopen and save maps with trees or rocks before publishing physical sight'
-        ),
+        new Error('Trees and rocks require captured physical sight bounds before publishing'),
         { status: 409 }
       );
     for (const bounds of map.terrain.sightBounds || [])

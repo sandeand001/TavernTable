@@ -19,6 +19,16 @@ Building types must differ in layout, silhouette and function, not merely paint.
 Every floor needs a purpose. Shared and private areas must remain distinct where
 the use requires them.
 
+**Asset-first design gate:** inspect the relevant full Hearthfold source packs,
+not just the models already registered in the application. Record the actual
+candidate assets and inspect their authored shapes. Present source-backed
+silhouettes and layouts for user approval before implementing a new batch.
+Reusing suitable modular pieces and shared helpers is appropriate; renaming an
+accepted cottage/barn shell, removing some walls or changing its furnishings is
+not a genuinely new building. Approval of a capacity brief is not approval of
+an unseen architectural design. Automated playability checks cannot replace
+that visual approval.
+
 ## 2. Purpose-led, proportional interiors
 
 - Enclosed buildings receive enough expansion to become playable while retaining
@@ -212,3 +222,54 @@ Do not claim the following are complete merely because a review building works:
 - Further cellar/storey variants and massively expanded interior exceptions.
 
 These remain separately tracked in [TODO.md](../TODO.md).
+
+## 11. Village-support source designs
+
+The first seven-design batch was rejected for recycling existing building
+shells and has been retired. On December 1, the user approved the replacement
+source-backed exterior/layout concepts, then accepted all seven playable
+structures after navigation review, wall-join repairs and the storehouse
+planking corrections. Preserve these accepted designs during later work.
+
+| Design | Purpose and capacity | Typical setting |
+| --- | --- | --- |
+| Storehouse | New T-plan warehouse with a delivery/loading area and bulk-storage wings; mixed stock, packing and tally provision for 2–4 workers | Working village or small town |
+| Covered shrine | Authored Temple rotunda: circular, six-column, all-sided covered worship for about six, with an unobstructed approach | Village, estate or busy road |
+| Neighborhood shrine | Side-entry short nave and rounded sanctuary for 8–12; four short pews, a small ritual table, candles and text/offerings storage | Town neighborhood or larger village |
+| Wayside altar | Authored ribboned cairn, offering bowl, outdoor bench and uncovered gathering apron | Road, hamlet, farm boundary or remote path |
+| Watch post | Authored Village stone-and-timber tower for 2–4 guards; records, supplies and one rest berth below; native external ladder to the covered watch deck | Village perimeter or small town |
+| Raised lookout | Authored Camps palisade lookout for two; roofed open-sided deck, guarded access and native external rear ladder | Rural outpost, road or settlement edge |
+| Checkpoint | Native palisade gate/walls with a separate unstocked canopy, records desk, guard kit and a clear inspection/road lane | Road entrance, market boundary or town gate approach |
+
+These are new asset-backed compositions or whole authored structures, not
+renamed cottage/barn profiles. The circular covered shrine, ribboned cairn,
+roofed lookout and authored ladder access are approved changes to the earlier
+generic descriptions. The six-map navigation review remains separate from
+accepted campaigns. Its three enclosed interiors are purpose-led; both native
+observation decks retain their authored exterior elevations and access.
+
+Retain the general enclosed/open interior standards above. Open structures show
+their actual contents from outside. Preserve the measured plinth/threshold
+heights and grid-aligned approach to the rotunda steps. The small sanctuary uses
+the Temple offering table as its ritual focus rather than forcing the larger
+chapel altar across the rear-window route. Window representations need physical
+surrounds and clear approaches, including the high rose and curved-apse windows.
+Collision/support geometry remains authoritative but must not render as a
+second roof, wall, floor or floating rail over the authored models.
+
+The nave/apse join needs both overlapping shoulder walls and a complete upper
+gable behind the half-cone roof. Check the actual rendered envelope, not just
+its solid collision proxy. Storehouse interior flooring retains only upper plank
+surfaces before flattening; lower joists and raised nail heads must not become
+coplanar layers that flicker through the walking surface.
+
+Use the plain name **Storehouse**: this is a warehouse with a loading area, not
+a separate "receiving court" building type. Its floor uses source-sized plank
+courses with varied boards and staggered end joints, not one repeated square
+panel per movement cell. Vary boards within each course too, so staggering does
+not merely replace square panels with repeated colour bands. Clip edge pieces
+without stretching the source; keep the optional wire grid independent of the
+flooring treatment.
+
+Settlement roles are design guidance only. The review batch does not enable
+automatic settlement generation or introduce population-selection rules.

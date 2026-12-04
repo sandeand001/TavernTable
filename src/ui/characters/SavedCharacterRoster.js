@@ -9,10 +9,12 @@ import { SavedCharacterSheets } from '../sessions/PlayerCharacterSheets.js';
 import { CHARACTER_BACKUP_LIMIT } from '../../config/characters/CharacterImages.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { reconcileContent } from './reconcileContent.js';
+import { showConfirmation } from '../components/ConfirmationDialog.js';
 import {
   SAVED_CHARACTER_DRAG_MIME,
   renderCharacterGroups,
   renderCharacterCard,
+  rememberCharacterGroups,
 } from './CharacterRosterContent.js';
 
 export { SAVED_CHARACTER_DRAG_MIME };
@@ -28,6 +30,8 @@ export default class SavedCharacterRoster {
     this.onSelectionChanged = onSelectionChanged;
     this.players = [];
     this.placementAreas = new Map();
+    this.groupState = new Map();
+    this.creationDialog = null;
     this.pending = false;
     this.disposed = false;
     this.root = document.createElement('div');
@@ -38,9 +42,14 @@ export default class SavedCharacterRoster {
       <button type="button" data-cancel-character-placement hidden>Cancel placement</button>
       <output role="status" aria-live="polite" aria-label="Saved character roster status"></output>
       <div data-saved-character-list></div>
-      <section class="character-create-section">
-        <div class="section-title">Create Character</div>
-        <form aria-label="Create character">
+      <div class="saved-character-authoring">
+        <button type="button" class="primary-button" data-create-character>Create Character</button>
+        <button type="button" data-import-character>Import JSON</button>
+      </div>
+      <input type="file" accept=".json,application/json" aria-label="Import saved character JSON" hidden>`;
+    this.createForm = document.createElement('form');
+    this.createForm.setAttribute('aria-label', 'Create character');
+    this.createForm.innerHTML = `
           <label>Name<input name="name" aria-label="New saved character name" maxlength="160" required autocomplete="off"></label>
           <label>Creature type<input name="tokenAppearance" type="search" aria-label="Creature type" list="character-token-options" value="Mannequin" required autocomplete="off"></label>
           <datalist id="character-token-options"></datalist>
@@ -52,19 +61,18 @@ export default class SavedCharacterRoster {
           </select></label>
           <fieldset data-create-assignments><legend>Assign players</legend><div data-create-player-list></div></fieldset>
           <label>Player placement area<select name="placementMap" aria-label="New character placement area"></select></label>
-          <button type="submit">Create character</button>
-        </form>
-        <button type="button" data-import-character>Import JSON</button>
-        <input type="file" accept=".json,application/json" aria-label="Import saved character JSON" hidden>
-      </section>`;
+          <output role="status" aria-live="polite" aria-label="Character creation status"></output>
+          <button type="submit">Create</button>`;
     this.status = this.root.querySelector('output');
     this.list = this.root.querySelector('[data-saved-character-list]');
     this.search = this.root.querySelector('[type="search"]');
     this.importFile = this.root.querySelector('[type="file"]');
-    this.createForm = this.root.querySelector('form');
+    this.createStatus = this.createForm.querySelector('output');
     this.search.addEventListener('input', () => this._refresh());
     this.createForm.addEventListener('submit', (event) => {
       event.preventDefault();
+      this.createStatus.textContent = 'Creating...';
+      this.status.textContent = 'Creating character...';
       void this._perform(async () => {
         const field = this.createForm.elements.namedItem('name');
         const choice = this.createForm.elements.namedItem('tokenAppearance').value.trim();
@@ -80,6 +88,7 @@ export default class SavedCharacterRoster {
           disposition: this.createForm.elements.namedItem('disposition').value,
         });
         field.value = '';
+        this._revealCharacter(id);
         notifyCharacterChanged(this.gm, id);
         try {
           for (const control of this.createForm.querySelectorAll('[data-create-player]:checked'))
@@ -95,12 +104,27 @@ export default class SavedCharacterRoster {
             cause: error,
           });
         }
-        this.status.textContent = 'Character created. Drag its card onto the map.';
+        this.status.textContent = 'Character created.';
+      }).then((created) => {
+        if (created) this.creationDialog?.finish(true);
       });
+    });
+    this.createForm.addEventListener('change', (event) => {
+      if (event.target.name === 'characterKind')
+        this.createForm.querySelector('[data-npc-disposition]').hidden =
+          event.target.value !== 'npc';
     });
     this.root.addEventListener('click', (event) => {
       const button = event.target.closest('button');
       if (!button) return;
+      if (button.hasAttribute('data-create-character')) {
+        try {
+          this._openCreation();
+        } catch (error) {
+          this._failure(error);
+        }
+        return;
+      }
       if (button.hasAttribute('data-import-character')) {
         this.importFile.click();
         return;
@@ -127,13 +151,22 @@ export default class SavedCharacterRoster {
           await this.gm.token3DAdapter.setSelectedToken(null);
           this.status.textContent = `Click a supported floor to place ${this.library.get(id).name}.`;
         });
+      } else if (button.dataset.rosterAction === 'remove') {
+        void this._perform(async () => {
+          if (!this.gm.inputCoordinator?.removeToken)
+            throw new Error('Character removal is not ready');
+          await this.gm.sceneAutosave?.flush({ waitForScene: false });
+          const token = this.gm.placedTokens.find((entry) => entry.characterSheetId === id);
+          if (!token) throw new Error('This character is not placed on a map');
+          this.gm.inputCoordinator.removeToken(token);
+          await this.gm.sceneAutosave?.flush({ waitForScene: false });
+          this.status.textContent = 'Removed from map.';
+        });
       }
     });
     this.root.addEventListener('change', (event) => {
       const control = event.target;
-      if (control.name === 'characterKind')
-        this.root.querySelector('[data-npc-disposition]').hidden = control.value !== 'npc';
-      else if (control.dataset.rosterDisposition)
+      if (control.dataset.rosterDisposition)
         void this._perform(async () => {
           await this.library.edit(control.dataset.rosterDisposition, {
             disposition: control.value,
@@ -184,6 +217,7 @@ export default class SavedCharacterRoster {
         if (file.size > CHARACTER_BACKUP_LIMIT)
           throw new Error('Choose a character JSON backup smaller than 4 MB');
         const id = await this.library.import(await file.text());
+        this._revealCharacter(id);
         notifyCharacterChanged(this.gm, id);
         await this.open(id);
         this.status.textContent = 'Character imported as a separate saved record.';
@@ -208,7 +242,12 @@ export default class SavedCharacterRoster {
       this._refresh();
     };
     this._keyDown = (event) => {
-      if (event.key !== 'Escape' || !this.gm.tokenManager.selectedSavedCharacterId) return;
+      if (
+        this.creationDialog ||
+        event.key !== 'Escape' ||
+        !this.gm.tokenManager.selectedSavedCharacterId
+      )
+        return;
       event.preventDefault();
       if (this.gm.inputCoordinator?.savedCharacterPending || this.gm.campaignViewBusy) {
         this.status.textContent = 'Placement is already in progress; wait for its save receipt.';
@@ -237,6 +276,46 @@ export default class SavedCharacterRoster {
       .then(() => this._refresh())
       .catch((error) => this._failure(error));
     return this;
+  }
+
+  _openCreation() {
+    if (this.disposed) throw new Error('The saved character roster is closed');
+    if (this.pending) throw new Error('Finish the current character operation first');
+    if (this.creationDialog?.root.isConnected) {
+      this.createForm.elements.namedItem('name').focus();
+      return;
+    }
+    this.createStatus.textContent = '';
+    const modal = showConfirmation(
+      `<section class="campaign-shell character-create-dialog">
+        <header><h2 id="character-create-title">Create Character</h2>
+          <button type="button" data-cancel>Close</button></header>
+        <div data-character-create-form></div>
+      </section>`,
+      false,
+      { attribute: 'data-character-create-dialog', titleId: 'character-create-title' }
+    );
+    this.creationDialog = modal;
+    modal.root.querySelector('[data-character-create-form]').append(this.createForm);
+    void modal.pending.then(() => {
+      if (this.creationDialog !== modal) return;
+      this.createForm.remove();
+      this.creationDialog = null;
+    });
+    this._refresh();
+    this.createForm.elements.namedItem('name').focus();
+  }
+
+  _revealCharacter(id) {
+    this.search.value = '';
+    const record = this.library.get(id);
+    const groups =
+      record.characterKind === 'npc' ? ['npc', `npc-${record.disposition ?? 'neutral'}`] : ['pc'];
+    for (const group of groups) {
+      this.groupState.set(group, true);
+      const current = this.list.querySelector(`[data-character-group="${group}"]`);
+      if (current) current.open = true;
+    }
   }
 
   async open(id) {
@@ -413,6 +492,7 @@ export default class SavedCharacterRoster {
     ]);
     if (signature !== this.signature) {
       this.signature = signature;
+      rememberCharacterGroups(this.list, this.groupState);
       const expanded = new Set(
         [...this.list.querySelectorAll('.saved-character-card[open]')].map(
           (card) => card.dataset.rosterCharacter
@@ -424,20 +504,23 @@ export default class SavedCharacterRoster {
         )
       );
       const focused = this.list.contains(document.activeElement) ? document.activeElement : null;
-      const markup = renderCharacterGroups(rows, (character) => {
-        const ready =
-          !!character.appearance &&
-          hasCharacterAppearanceProvider(character.appearance, this.gm.modelAssetCache);
-        return renderCharacterCard(character, {
-          attributes: `data-roster-character="${escape(character.id)}" data-sheet-key="roster-character:${escape(character.id)}" data-placement-ready="${ready}"`,
-          expanded: expanded.has(character.id),
-          draggable: ready,
-          content: `${character.placed ? `<small>${escape(character.location)}</small>` : ''}
+      const markup = renderCharacterGroups(
+        rows,
+        (character) => {
+          const ready =
+            !!character.appearance &&
+            hasCharacterAppearanceProvider(character.appearance, this.gm.modelAssetCache);
+          return renderCharacterCard(character, {
+            attributes: `data-roster-character="${escape(character.id)}" data-sheet-key="roster-character:${escape(character.id)}" data-placement-ready="${ready}"`,
+            expanded: expanded.has(character.id),
+            draggable: ready,
+            content: `${character.placed ? `<small>${escape(character.location)}</small>` : ''}
           <div class="saved-character-actions">
             <button type="button" data-roster-action="open">Open sheet</button>
             <button type="button" data-roster-action="${character.placed ? 'focus' : 'place'}"
               ${ready ? '' : 'data-static-disabled disabled title="Token appearance unavailable"'}
               aria-pressed="${selected === character.id}">${character.placed ? 'Focus' : 'Place'}</button>
+            ${character.placed ? '<button type="button" data-roster-action="remove">Remove from map</button>' : ''}
             <details data-character-assign ${assigning.has(character.id) ? 'open' : ''}><summary>Assign</summary>${this._assignmentControls(character.id)}
               <label>Placement area<select data-roster-placement-area="${escape(character.id)}">${this._areaOptions(this.placementAreas.get(character.id))}</select></label>
               ${
@@ -449,8 +532,10 @@ export default class SavedCharacterRoster {
               }
             </details>
           </div>`,
-        });
-      });
+          });
+        },
+        this.groupState
+      );
       reconcileContent(this.list, markup, focused);
     }
     const choices = CHARACTER_DEFINITIONS.filter((entry) =>
@@ -460,7 +545,10 @@ export default class SavedCharacterRoster {
     const datalist = this.createForm.querySelector('datalist');
     if (datalist.dataset.choices !== choiceSignature) {
       datalist.innerHTML = choices
-        .map((entry) => `<option value="${escape(entry.label)}">${escape(entry.id)}</option>`)
+        .map(
+          (entry) =>
+            `<option value="${escape(entry.label)}" label="${escape(entry.label)}"></option>`
+        )
         .join('');
       datalist.dataset.choices = choiceSignature;
     }
@@ -496,7 +584,10 @@ export default class SavedCharacterRoster {
       this.gm.inputCoordinator?.savedCharacterPending ||
       this.gm.sceneAutosave?.ready === false;
     this.root.setAttribute('aria-busy', String(!!busy));
-    for (const control of this.root.querySelectorAll('button,select,input'))
+    for (const control of [
+      ...this.root.querySelectorAll('button,select,input'),
+      ...this.createForm.querySelectorAll('button,select,input'),
+    ])
       control.disabled = !!busy || control.hasAttribute('data-static-disabled');
     for (const card of this.list.querySelectorAll('[data-roster-character]'))
       card.draggable = !busy && card.dataset.placementReady === 'true';
@@ -527,12 +618,15 @@ export default class SavedCharacterRoster {
 
   _failure(error) {
     this.status.textContent = error.message;
+    if (this.creationDialog) this.createStatus.textContent = error.message;
     GameErrors.input(error, { component: 'SavedCharacterRoster', operation: 'character' });
   }
 
   destroy() {
     if (this.disposed) return;
     this.disposed = true;
+    this.creationDialog?.finish(false);
+    this.createForm.remove();
     this.unsubscribe?.();
     for (const type of [
       'characterChanged',

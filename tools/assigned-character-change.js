@@ -49,6 +49,13 @@ function prepareAssignedCharacterChange({ state, library: previousLibrary, chara
     const id = campaignRecordCharacterId(row.key);
     const before = previousLibrary.get(id);
     const after = library.get(id);
+    if (
+      !isDeepStrictEqual(
+        previousLibrary.actions.snapshot(id).npcMaximums || {},
+        library.actions.snapshot(id).npcMaximums || {}
+      )
+    )
+      throw reject('NPC resource maximums require DM control');
     for (const field of [
       'characterKind',
       'tokenAppearance',

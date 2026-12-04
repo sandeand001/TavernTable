@@ -687,20 +687,6 @@ test('saved connected views retain each map camera after reopening', async () =>
   }
 });
 
-test('changing views retains completed shared dice history', async () => {
-  const { gm } = await focusFixture();
-  const saved = gm.campaignWorld.save();
-  saved.rollLog = [{ message: 'D20: 17', type: 'roll', timestamp: '16:00', id: 1 }];
-  gm.campaignWorld.acceptCheckpoint(saved);
-  try {
-    await changeCampaignView(gm, { mapId: 'inside' });
-    expect(gm.campaignWorld.save().rollLog).toEqual(saved.rollLog);
-  } finally {
-    for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
-    gm.token3DAdapter.disposeMovementRange();
-  }
-});
-
 test('focused-creature subscribers observe a complete map checkpoint, not an in-progress transition', async () => {
   const { gm, library } = await focusFixture();
   const snapshots = [];

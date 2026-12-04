@@ -1,0 +1,103 @@
+diff --git a/lib/emulator/storage/apis/gcloud.js b/lib/emulator/storage/apis/gcloud.js
+index e8d092b..3726352 100644
+--- a/lib/emulator/storage/apis/gcloud.js
++++ b/lib/emulator/storage/apis/gcloud.js
+@@ -190,6 +190,9 @@ function createCloudEndpoints(emulator) {
+             if (err instanceof errors_1.ForbiddenError) {
+                 return res.sendStatus(403);
+             }
++            if (err instanceof errors_1.PreconditionFailedError) {
++                return res.status(412).json({ error: { code: 412, message: err.message } });
++            }
+             throw err;
+         }
+         return res.json(new metadata_1.CloudStorageObjectMetadata(metadata));
+@@ -229,6 +232,12 @@ function createCloudEndpoints(emulator) {
+         });
+     }));
+     gcloudStorageAPI.post("/upload/storage/v1/b/:bucketId/o", postUploadMiddleware, (0, express_2.asyncHandler)(async (req, res) => {
++        const condition = req.query.ifGenerationMatch;
++        if (condition !== undefined &&
++            (typeof condition !== "string" || !/^\d+$/.test(condition))) {
++            return res.status(400).json({ error: { code: 400, message: "Invalid ifGenerationMatch." } });
++        }
++        const ifGenerationMatch = condition === undefined ? undefined : BigInt(condition).toString();
+         const uploadType = req.query.uploadType || req.header("X-Goog-Upload-Protocol");
+         if (uploadType === "resumable") {
+             const name = getIncomingFileNameFromRequest(req.query, req.body);
+@@ -243,6 +252,7 @@ function createCloudEndpoints(emulator) {
+                 metadata: { contentType, ...req.body },
+                 authorization: req.header("authorization"),
+             });
++            upload.ifGenerationMatch = ifGenerationMatch;
+             const uploadUrl = registry_1.EmulatorRegistry.url(types_1.Emulators.STORAGE, req);
+             uploadUrl.pathname = `/upload/storage/v1/b/${req.params.bucketId}/o`;
+             uploadUrl.searchParams.set("name", name);
+@@ -251,6 +261,7 @@ function createCloudEndpoints(emulator) {
+             return res.header("location", uploadUrl.toString()).sendStatus(200);
+         }
+         async function finalizeOneShotUpload(upload) {
++            upload.ifGenerationMatch = ifGenerationMatch;
+             let metadata;
+             try {
+                 metadata = await adminStorageLayer.uploadObject(upload);
+@@ -259,6 +270,9 @@ function createCloudEndpoints(emulator) {
+                 if (err instanceof errors_1.ForbiddenError) {
+                     return res.sendStatus(403);
+                 }
++                if (err instanceof errors_1.PreconditionFailedError) {
++                    return res.status(412).json({ error: { code: 412, message: err.message } });
++                }
+                 throw err;
+             }
+             return res.status(200).json(new metadata_1.CloudStorageObjectMetadata(metadata));
+diff --git a/lib/emulator/storage/errors.js b/lib/emulator/storage/errors.js
+index 180261f..41fa79a 100644
+--- a/lib/emulator/storage/errors.js
++++ b/lib/emulator/storage/errors.js
+@@ -1,9 +1,12 @@
+ "use strict";
+ Object.defineProperty(exports, "__esModule", { value: true });
+-exports.ForbiddenError = exports.NotFoundError = void 0;
++exports.PreconditionFailedError = exports.ForbiddenError = exports.NotFoundError = void 0;
+ class NotFoundError extends Error {
+ }
+ exports.NotFoundError = NotFoundError;
+ class ForbiddenError extends Error {
+ }
+ exports.ForbiddenError = ForbiddenError;
++class PreconditionFailedError extends Error {
++}
++exports.PreconditionFailedError = PreconditionFailedError;
+diff --git a/lib/emulator/storage/files.js b/lib/emulator/storage/files.js
+index 356c4d2..13a4105 100644
+--- a/lib/emulator/storage/files.js
++++ b/lib/emulator/storage/files.js
+@@ -159,6 +159,15 @@ class StorageLayer {
+             this._persistence.deleteFile(upload.path);
+             throw new errors_1.ForbiddenError();
+         }
++        // Recheck after authorization; the remaining write path is synchronous.
++        const currentGeneration = this.getMetadata(upload.bucketId, upload.objectId)?.generation;
++        if (upload.ifGenerationMatch !== undefined &&
++            (upload.ifGenerationMatch === "0"
++                ? currentGeneration !== undefined
++                : String(currentGeneration) !== upload.ifGenerationMatch)) {
++            this._persistence.deleteFile(upload.path);
++            throw new errors_1.PreconditionFailedError("The object generation does not match the upload precondition.");
++        }
+         this._persistence.deleteFile(filePath, true);
+         this._persistence.renameFile(upload.path, filePath);
+         this._files.set(filePath, new StoredFile(metadata));
+diff --git a/package.json b/package.json
+index 8d0c391..d65a700 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "firebase-tools",
+-  "version": "15.37.0",
++  "version": "15.37.0-taverntable.1",
+   "description": "Command-Line Interface for Firebase",
+   "main": "./lib/index.js",
+   "mcpName": "io.github.firebase/firebase-mcp",

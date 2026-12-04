@@ -3,7 +3,6 @@ import { shouldIgnoreKeyTarget } from './keyboard.js';
 
 function beginSpacePan(c) {
   c._facingGesture?.cancel();
-  c.gameManager.cancelTokenDrag?.();
   c.gameManager.terrainEngine?.cancelBrushStroke?.();
   c._pendingRadialContext = null;
   if (c.isRotating3D) c.stop3DRotation();

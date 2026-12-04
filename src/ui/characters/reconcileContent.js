@@ -5,6 +5,7 @@ export function reconcileContent(root, markup, preserveInput = null) {
   const key = (node) =>
     node.nodeType === 1
       ? node.getAttribute('data-sheet-key') ||
+        node.getAttribute('data-sheet-disclosure') ||
         node.getAttribute('data-character-field') ||
         node.getAttribute('aria-label') ||
         (node.tagName === 'OPTION' ? node.value : '')
@@ -27,10 +28,14 @@ export function reconcileContent(root, markup, preserveInput = null) {
         }
       }
       if (node.nodeType === 1) {
+        const preserveDisclosure =
+          node.tagName === 'DETAILS' && next.hasAttribute('data-sheet-disclosure');
         for (const attribute of Array.from(node.attributes)) {
+          if (preserveDisclosure && attribute.name === 'open') continue;
           if (!next.hasAttribute(attribute.name)) node.removeAttribute(attribute.name);
         }
         for (const attribute of Array.from(next.attributes)) {
+          if (preserveDisclosure && attribute.name === 'open') continue;
           if (node.getAttribute(attribute.name) !== attribute.value) {
             node.setAttribute(attribute.name, attribute.value);
           }

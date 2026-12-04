@@ -63,26 +63,38 @@ export function renderIdentitySection(context, character) {
 
 export function renderCoreSection(context, character, stats, snapshot = null) {
   const traits = { ...FALL_TRAITS_DEFAULTS, ...character.fallTraits };
+  const activeFlight = (snapshot?.movementTraits ?? traits).flySpeed > 0;
+  const movementFields = [
+    ['Character', 'speed', character.speed],
+    ['Flying', 'fallTraits.flySpeed', traits.flySpeed],
+    ['Swimming', 'swimSpeed', character.swimSpeed],
+    ['Climbing', 'climbSpeed', character.climbSpeed],
+    ['Burrowing', 'burrowSpeed', character.burrowSpeed],
+  ]
+    .map(([label, path, value]) =>
+      field(`${label} speed (feet)`, path, value, 'number', 'min="0" max="1000" step="1"')
+    )
+    .join('');
   return `
       ${
         character.npcStatBlock
-          ? `<section class="sheet-card"><details>
+          ? `<section class="sheet-card"><details data-sheet-disclosure="core-statblock">
         <summary>${escape(character.npcStatBlock.name)} statblock</summary>
-        <small>Traits and actions are manual.</small>
+        ${(stats.npcCombat?.casting?.warnings || []).map((warning) => `<p role="status">${escape(warning)}</p>`).join('')}
         ${character.npcStatBlock.description.map((text) => `<p>${escape(text)}</p>`).join('')}
       </details></section>`
           : ''
       }
       <section class="sheet-card sheet-class-selection" aria-label="Class selection">
-        <h4>Class selection (temporary)</h4>
+        <details data-sheet-disclosure="core-class" open><summary><h4>Class</h4></summary>
         <label class="sheet-field">Class (single-class)<select aria-label="Character class" data-character-field="classId">
           <option value="" ${selected(character.classId === '')}>Custom / no class</option>
           ${context.services.catalog.classes.map((entry) => `<option value="${escape(entry.id)}" ${selected(entry.id === character.classId)}>${escape(entry.name)}</option>`).join('')}
         </select></label>
-        <p class="sheet-reference">Temporary manual selection. A future character builder (charactermancer) will determine class.</p>
-      </section>
+        </details></section>
       <div class="sheet-core-grid">
-        <section class="sheet-card"><h4>Ability scores</h4>
+        <section class="sheet-card"><details data-sheet-disclosure="core-abilities" open>
+          <summary><h4>Ability scores</h4></summary>
           ${ABILITIES.map(
             (ability) => `<div class="sheet-ability">
             ${field(`${title(ability)} score`, `abilities.${ability}`, character.abilities[ability], 'number', 'min="1" max="30" step="1"')}
@@ -90,11 +102,12 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
             ${stats.abilityScores[ability] !== character.abilities[ability] ? `<small>Effective ${stats.abilityScores[ability]} from equipment</small>` : ''}
           </div>`
           ).join('')}
-        </section>
-        <section class="sheet-card"><h4>Movement</h4>
-          ${field('Character speed (feet)', 'speed', character.speed, 'number', 'min="0" max="1000" step="1"')}
-          <p class="sheet-reference">Base speed for this character. Combat shows remaining turn movement.</p>
-          <h4>Creature targeting tags</h4>
+        </details></section>
+        <section class="sheet-card"><details data-sheet-disclosure="core-movement" open>
+          <summary><h4>Movement</h4></summary>
+          ${movementFields}
+          </details><details data-sheet-disclosure="core-targeting-tags" open>
+          <summary><h4>Creature targeting tags</h4></summary>
           <div class="sheet-target-tags" data-sheet-key="targeting-tags" role="group" aria-label="Targeting tags">
             <label>Allegiance<select aria-label="Creature allegiance" data-targeting-tag="allegiance">
               ${TARGET_ALLEGIANCES.map((tag) => `<option value="${tag}" ${selected((context.token.allegiance || 'neutral') === tag)}>${title(tag)}</option>`).join('')}
@@ -106,7 +119,8 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
               ${TARGET_CREATURE_SIZES.map((size) => `<option value="${size}" ${selected((context.token.creatureSize || 'medium') === size)}>${title(size)}</option>`).join('')}
             </select></label>
           </div>
-          <h4>Conditions and falling</h4>
+          </details><details data-sheet-disclosure="core-conditions" open>
+          <summary><h4>Conditions and falling</h4></summary>
           <div class="sheet-movement-conditions">
             ${MOVEMENT_CONDITIONS.map(
               (condition) => `<label><input type="checkbox"
@@ -114,10 +128,9 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
               ${checked((character.conditions || []).includes(condition))}> ${title(condition)}</label>`
             ).join('')}
           </div>
-          ${field('Flying speed (feet)', 'fallTraits.flySpeed', traits.flySpeed, 'number', 'min="0" max="1000" step="1"')}
           ${field('Other fall damage reduction', 'fallTraits.fallDamageReduction', traits.fallDamageReduction, 'number', 'min="0" max="1000" step="1"')}
+          ${activeFlight ? '<div class="sheet-check-row"><label><input type="checkbox" aria-label="Can hover" checked disabled> Can hover</label></div>' : ''}
           ${[
-            ['hover', 'Can hover'],
             ['featherFall', 'Feather Fall active'],
             ['proneImmune', 'Immune to Prone'],
           ]
@@ -125,20 +138,12 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
               ([
                 key,
                 label,
-              ]) => `<label><input type="checkbox" data-character-field="fallTraits.${key}"
-            aria-label="${label}" ${checked(traits[key])}> ${label}</label>`
+              ]) => `<div class="sheet-check-row"><label><input type="checkbox" data-character-field="fallTraits.${key}"
+            aria-label="${label}" ${checked(traits[key])}> ${label}</label></div>`
             )
             .join('')}
-          <p class="sheet-reference">Flying speed grants Take flight on the creature radial menu. Take flight rises 5 feet; Raise and Lower spend their chosen distance.
-            Drop relinquishes flight for a zero-movement-cost fall, with normal damage and Prone rules.
-            This speed setting is base/manual flight. Casting Fly automatically grants separate, temporary flight to selected willing creatures, including self, without changing this field.
-            Other spell and item flight still requires manual application; owning an item does not activate its effect.
-            Available flight otherwise prevents ledge-fall damage. Hover, or magical support such as 2014 Fly, keeps a creature aloft while Prone or unable to move.
-            Can hover is a rules protection, not the stationary flying animation.
-            Feather Fall is an already-applied effect and ends on landing; this toggle does not cast or spend a spell slot.
-            Monk Slow Fall (level 4+) prompts for a reaction at the start of a damaging fall.
-            Other protections and condition changes are manual.</p>
-          <h4>Targeting configuration</h4>
+          </details><details data-sheet-disclosure="core-targeting-profiles" open>
+          <summary><h4>Targeting configuration</h4></summary>
           <label class="sheet-field">Action<select aria-label="Action targeting configuration">
             ${characterActionOptions(context.services.library, context.token, {}, snapshot)
               .filter(
@@ -152,20 +157,22 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
               .join('')}
           </select></label>
           <button type="button" data-sheet-action="configure-targeting">Edit targeting profile</button>
-          <p class="sheet-reference">Reviewed targeting follows this campaign's edition. Configure unsupported abilities here; overrides are static and can be reset.</p>
-          <h4>Saving throws</h4>
+          </details><details data-sheet-disclosure="core-saves" open>
+          <summary><h4>Saving throws</h4></summary>
           ${ABILITIES.map(
             (ability) => `<div class="sheet-check-row">
             <label><input type="checkbox" aria-label="${title(ability)} save proficiency" data-character-field="saveOverrides.${ability}" ${checked(stats.saveProficiencies[ability])}>${title(ability)}</label>
             <button type="button" data-sheet-action="roll" data-roll-kind="save" data-key="${ability}" aria-label="Roll ${title(ability)} save">${signed(stats.saves[ability])}</button>
           </div>`
           ).join('')}
-          <h4>Adjustments</h4>
+          </details><details data-sheet-disclosure="core-adjustments" open>
+          <summary><h4>Adjustments</h4></summary>
           ${field('AC adjustment', 'acBonus', character.acBonus, 'number', 'min="-30" max="30" step="1"')}
           ${field('Initiative adjustment', 'initiativeBonus', character.initiativeBonus, 'number', 'min="-30" max="30" step="1"')}
           <label><input type="checkbox" data-character-field="inspiration" ${checked(character.inspiration)}> Inspiration</label>
-        </section>
-        <section class="sheet-card"><h4>Skills</h4>
+        </details></section>
+        <section class="sheet-card"><details data-sheet-disclosure="core-skills" open>
+          <summary><h4>Skills</h4></summary>
           ${SKILLS.map(
             ({ id, name }) => `<div class="sheet-check-row">
             <label>${name}<select aria-label="${name} proficiency" data-character-field="skills.${id}" data-number>
@@ -183,7 +190,7 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
             <button type="button" data-sheet-action="roll" data-roll-kind="skill" data-key="${id}" aria-label="Roll ${name}">${signed(stats.skills[id])}</button>
           </div>`
           ).join('')}
-        </section>
+        </details></section>
       </div>`;
 }
 
@@ -193,12 +200,12 @@ export function renderEquipmentSection(context, character, stats) {
     (item) => item.equipped && library.catalog.get(item.entryId)?.weapon
   );
   return `
+      <details data-sheet-disclosure="inventory" open><summary><h4>Inventory</h4></summary>
       <div class="sheet-drop-zone" data-drop-kind="inventory" role="region" aria-label="Equipment drop area">
-        <h4>Inventory</h4><p>Drop items here to carry them. Equip to apply supported benefits.</p>
-        <div class="sheet-drop-equip" data-drop-kind="equip">Drop here to add and equip in one step</div>
+        <div class="sheet-drop-equip" data-drop-kind="equip">Drop to equip</div>
       </div>
-      <p>${stats.carriedWeight.toFixed(2)} lb listed weight${stats.unknownWeightItems ? `; ${stats.unknownWeightItems} entries have no listed weight` : ''}.
-        Attuned: ${character.equipment.filter((item) => item.attuned).length}/3.</p>
+      <p>${stats.carriedWeight.toFixed(2)} lb${stats.unknownWeightItems ? ` | Unknown weight: ${stats.unknownWeightItems}` : ''} |
+        Attuned: ${character.equipment.filter((item) => item.attuned).length}/3</p>
       ${
         equippedWeapons.length
           ? `<label class="sheet-field">Weapon shown on sprite
@@ -211,8 +218,7 @@ export function renderEquipmentSection(context, character, stats) {
                   )
                   .join('')}
               </select>
-            </label>
-            <p class="sheet-reference">This is visual only; all equipped attacks remain available. Sword, axe and pick appearances are available; other weapon models are not yet included.</p>`
+            </label>`
           : ''
       }
       <div class="sheet-inventory">
@@ -221,7 +227,7 @@ export function renderEquipmentSection(context, character, stats) {
             .map((item) => {
               const entry = library.catalog.get(item.entryId);
               return `<article class="sheet-inventory-row" data-sheet-key="item:${item.id}">
-            <div><strong>${escape(entry.name)}</strong><small>${escape(entry.automation === 'reference' ? 'Reference only - no automatic stat effects' : entry.requiresAttunement ? 'Requires attunement for automatic effects' : 'Supported equipped calculations')}</small></div>
+            <div><strong>${escape(entry.name)}</strong><small>${escape(entry.automation === 'reference' ? 'Reference only' : entry.requiresAttunement ? 'Attunement required' : '')}</small></div>
             <label>Qty <input type="number" min="1" max="9999" step="1" aria-label="Quantity of ${escape(entry.name)}" data-item-action="quantity" data-item-id="${item.id}" value="${item.quantity}"></label>
             <label><input type="checkbox" aria-label="Equip ${escape(entry.name)}" data-item-action="equip" data-item-id="${item.id}" ${checked(item.equipped)}> Equip</label>
             ${entry.requiresAttunement ? `<label><input type="checkbox" aria-label="Attune ${escape(entry.name)}" data-item-action="attune" data-item-id="${item.id}" ${checked(item.attuned)}> Attune</label>` : ''}
@@ -238,25 +244,27 @@ export function renderEquipmentSection(context, character, stats) {
             <button type="button" data-sheet-action="remove" data-instance-id="${item.id}" aria-label="Remove ${escape(entry.name)}">Remove</button>
           </article>`;
             })
-            .join('') ||
-          '<p>No equipment. Search the compendium or drag an item onto the sheet.</p>'
+            .join('') || '<p>No equipment.</p>'
         }
       </div>
-      <section class="sheet-card"><h4>Equipped attacks</h4>
+      </details>
+      <section class="sheet-card"><details data-sheet-disclosure="equipped-attacks" open>
+      <summary><h4>Equipped attacks</h4></summary>
         ${
           stats.attacks
+            .filter((attack) => !attack.npc)
             .map(
               (attack) => `<div class="sheet-attack-row">
           <strong>${escape(attack.name)}</strong>
-          <span>${title(attack.ability)}${attack.proficient ? ' + proficiency' : ' (not proficient)'}</span>
+          <span>${attack.npc ? 'Printed statblock values' : `${title(attack.ability)}${attack.proficient ? ' + proficiency' : ' (not proficient)'}`}</span>
           <button type="button" data-sheet-action="roll" data-roll-kind="attack" data-key="${attack.itemId}" aria-label="Attack with ${escape(attack.name)}">Attack ${signed(attack.attackBonus)}</button>
           <button type="button" data-sheet-action="roll" data-roll-kind="damage" data-key="${attack.itemId}">${escape(attack.damage)} ${escape(attack.damageType)}</button>
           ${attack.versatileDamage ? `<button type="button" data-sheet-action="roll" data-roll-kind="versatile" data-key="${attack.itemId}">Two-handed ${escape(attack.versatileDamage)}</button>` : ''}
         </div>`
             )
-            .join('') || '<p>Equip a weapon to create an attack entry.</p>'
+            .join('') || '<p>No equipped weapons.</p>'
         }
-      </section>`;
+      </details></section>`;
 }
 
 export function renderSpellsSection(context, character, stats, snapshot = null) {
@@ -272,11 +280,10 @@ export function renderSpellsSection(context, character, stats, snapshot = null) 
       )
     : 0;
   return `
-      <div class="sheet-drop-zone" data-drop-kind="spells" role="region" aria-label="Spellbook drop area">
-        <h4>Spellbook</h4><p>Drop spells here. Adding or preparing does not spend slots.</p>
-      </div>
+      <details data-sheet-disclosure="spellcasting" open>
+      <summary><h4>Spellcasting</h4></summary>
       <label class="sheet-field">Spellcasting ability<select aria-label="Spellcasting ability" data-character-field="castingAbility">
-        <option value="auto" ${selected(character.castingAbility === 'auto')}>From class</option>
+        <option value="auto" ${selected(character.castingAbility === 'auto')}>${character.npcStatBlock ? 'From statblock / class' : 'From class'}</option>
         <option value="" ${selected(character.castingAbility === '')}>None</option>
         ${ABILITIES.map((ability) => `<option value="${ability}" ${selected(character.castingAbility === ability)}>${title(ability)}</option>`).join('')}
       </select></label>
@@ -284,7 +291,8 @@ export function renderSpellsSection(context, character, stats, snapshot = null) 
         ${context._stat('Spell attack bonus', stats.spellAttack == null ? '-' : signed(stats.spellAttack), 'Spell attack')}
         ${context._stat('Spell save DC', stats.spellSaveDC ?? '-', 'Save DC')}
       </div>
-      ${stats.preparesSpells ? `<p>Prepared ${prepared} / ${maximum} suggested by class/ability (limit not enforced).</p>` : ''}
+      ${stats.preparesSpells ? `<p>Prepared: ${prepared} | Suggested: ${maximum}</p>` : ''}
+      <details data-sheet-disclosure="spell-slots" open><summary><h4>Spell slots</h4></summary>
       <div class="sheet-slots">${
         stats.spellSlots
           .filter((slot) => slot.max > 0)
@@ -294,23 +302,29 @@ export function renderSpellsSection(context, character, stats, snapshot = null) 
           <input type="number" min="0" max="${slot.max}" step="1" aria-label="Used level ${slot.level} spell slots" data-used-slot="${slot.level}" value="${slot.used}"> used
         </label>`
           )
-          .join('') ||
-        '<p>No class spell slots at this level. Choose a casting class/level to use slots.</p>'
-      }</div>
+          .join('') || '<p>No spell slots.</p>'
+      }</div></details>
       ${
         character.concentration
           ? `<p class="sheet-concentration">Concentrating on ${escape(library.catalog.get(character.spells.find((spell) => spell.id === character.concentration).entryId).name)}
         <button type="button" data-sheet-action="end-concentration">End concentration</button></p>`
           : ''
       }
+      </details>
+      <details data-sheet-disclosure="spellbook" open><summary><h4>Spellbook</h4></summary>
+      <div class="sheet-drop-zone" data-drop-kind="spells" role="region" aria-label="Spellbook drop area">Drop spells</div>
       <div class="sheet-spell-list">
         ${
           character.spells
             .map((owned) => {
               const entry = library.catalog.get(owned.entryId);
+              const npcSpell = stats.npcCombat?.casting?.spells.find(
+                (spell) => spell.entryId === entry.id
+              );
+              const innate = npcSpell && !npcSpell.usesSlot;
               const available =
-                entry.level === 0
-                  ? [0]
+                entry.level === 0 || innate
+                  ? [entry.level]
                   : stats.spellSlots
                       .filter((slot) => slot.level >= entry.level && slot.max > 0)
                       .map((slot) => slot.level);
@@ -327,23 +341,33 @@ export function renderSpellsSection(context, character, stats, snapshot = null) 
               const canCast =
                 !!stats.castingAbility &&
                 (entry.level === 0 ||
+                  innate ||
                   ((!stats.preparesSpells || owned.prepared) &&
-                    available.some((slotLevel) => stats.spellSlots[slotLevel - 1]?.remaining > 0)));
+                    available.some(
+                      (slotLevel) => stats.spellSlots[slotLevel - 1]?.remaining > 0
+                    ))) &&
+                (!npcSpell?.resourceId ||
+                  library.rest
+                    .status(character, { stats, actions: snapshot?.actions })
+                    .resources.some(
+                      (resource) => resource.id === npcSpell.resourceId && resource.remaining > 0
+                    ));
               return `<article class="sheet-spell-row" data-sheet-key="spell:${owned.id}">
-            <h5>${escape(entry.name)} <small>${entry.level ? `Level ${entry.level}` : 'Cantrip'} / ${escape(entry.school)}</small></h5>
+            <details data-sheet-disclosure="spell:${escape(owned.id)}" open><summary>
+            <h5>${escape(entry.name)} <small>${entry.level ? `Level ${entry.level}` : 'Cantrip'} / ${escape(entry.school)}</small></h5></summary>
             <p>${escape(entry.castingTime)} / ${escape(entry.range)} / ${escape(entry.duration)}${entry.concentration ? ' / concentration' : ''}</p>
+            ${npcSpell?.qualifier ? `<small>Statblock restriction: ${escape(npcSpell.qualifier)}</small>` : ''}
             ${entry.level > 0 && stats.preparesSpells ? `<label><input type="checkbox" data-spell-id="${owned.id}" data-spell-action="prepare" aria-label="Prepare ${escape(entry.name)}" ${checked(owned.prepared)}> Prepared</label>` : ''}
-            <button type="button" data-sheet-action="cast" data-instance-id="${owned.id}" ${canCast ? '' : 'disabled'} title="${canCast ? 'Confirm targeting, use the tracked casting cost, spend the slot and track concentration; apply mechanical effects manually' : 'Check casting ability, preparation, slots and viable targets'}">Cast${entry.level ? ' / use slot' : ''}</button>
+            <button type="button" data-sheet-action="cast" data-instance-id="${owned.id}" ${canCast ? '' : 'disabled'} title="${canCast ? 'Confirm targeting, pay the declared slot or use-pool cost and track concentration; apply mechanical effects manually' : 'Check casting ability, preparation, slots, use pools and viable targets'}">Cast${entry.level && !innate ? ' / use slot' : innate ? ' / no spell slot' : ''}</button>
             ${spell.attackBonus != null ? `<button type="button" data-sheet-action="roll" data-roll-kind="spell-attack" data-key="${owned.id}" title="Roll only: does not cast, spend a slot or use another action. Use Cast first.">Roll-only attack ${signed(spell.attackBonus)}</button>` : ''}
             ${spell.saveDC != null ? `<span>${title(spell.saveAbility)} save DC ${spell.saveDC}</span>` : ''}
             ${spell.damage.map((part, index) => (part.notation ? `<button type="button" data-sheet-action="roll" data-roll-kind="spell-damage" data-key="${owned.id}" data-part="${index}">${escape(part.notation)} ${escape(part.type)}</button>` : '')).join('')}
             ${spell.healing ? `<button type="button" data-sheet-action="roll" data-roll-kind="healing" data-key="${owned.id}">Heal ${escape(spell.healing)}</button>` : ''}
             <button type="button" data-sheet-action="details" data-entry-id="${escape(entry.id)}">Details</button>
             <button type="button" data-sheet-action="remove" data-instance-id="${owned.id}" aria-label="Remove ${escape(entry.name)}">Remove</button>
-            <small class="sheet-reference">Reviewed targeting, projectile attacks and area visuals are guided. Other targeting, damage, saves and mechanical effects remain manual.</small>
-          </article>`;
+          </details></article>`;
             })
-            .join('') || '<p>No spells yet. Search the compendium and add one.</p>'
+            .join('') || '<p>No spells.</p>'
         }
-      </div>`;
+      </div></details>`;
 }

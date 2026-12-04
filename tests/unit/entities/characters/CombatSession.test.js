@@ -1,6 +1,8 @@
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import CombatSession from '../../../../src/entities/characters/CombatSession.js';
 import snapshot from '../../../../assets/data/srd2014.json';
+import npcPack from '../../../../assets/data/resources/srd-2014-5.1-seed.2.json';
+import revisedNpcPack from '../../../../assets/data/resources/srd-2024-5.2.1-seed.2.json';
 
 let library;
 let session;
@@ -16,6 +18,284 @@ beforeEach(() => {
   });
   token = { id: 'hero', characterSheetId: library.create('Nora') };
   session = new CombatSession({ library });
+});
+
+function npcCombat(name) {
+  const entry = npcPack.entries.find(
+    (candidate) => candidate.kind === 'monster' && candidate.name === name
+  );
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    storage: localStorage,
+    catalog: [
+      ...snapshot.entries,
+      ...npcPack.entries.filter((candidate) => candidate.kind === 'monster'),
+    ],
+    classes: snapshot.classes,
+  });
+  const id = library.create(`Saved ${name}`, { characterKind: 'npc' });
+  library.add(id, entry.id, { replaceNpc: true });
+  const token = { id: 'npc-statblock-token', characterSheetId: id };
+  const session = new CombatSession({ library });
+  session.startTurn(token);
+  return { library, token, session };
+}
+
+test('applying a Goblin statblock exposes its printed attacks and damage without equipping invented items', () => {
+  const { library, token, session } = npcCombat('Goblin');
+  expect(session.availableActions(token)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        label: 'Scimitar',
+        roll: expect.objectContaining({ expression: '1d20+4', attack: true }),
+        followups: expect.arrayContaining([expect.objectContaining({ expression: '1d6+2' })]),
+      }),
+      expect.objectContaining({
+        label: 'Shortbow',
+        roll: expect.objectContaining({ expression: '1d20+4', attack: true }),
+      }),
+    ])
+  );
+  expect(library.get(token.characterSheetId).equipment).toEqual([]);
+});
+
+test('applying a Veteran statblock exposes Multiattack rather than granting extra full actions', () => {
+  const { token, session } = npcCombat('Veteran');
+  expect(session.availableActions(token)).toEqual(
+    expect.arrayContaining([expect.objectContaining({ label: 'Multiattack', cost: 'action' })])
+  );
+  expect(session.status(token).actions).toBe(1);
+});
+
+test('a conditional Veteran Multiattack records exactly its chosen sequence and spends one action', () => {
+  const { token, session } = npcCombat('Veteran');
+  const action = session.availableActions(token).find((entry) => entry.label === 'Multiattack');
+  expect(
+    action.activationOptions.map((option) => option.followups.filter((roll) => roll.attack).length)
+  ).toEqual([2, 3]);
+  const used = session.useAction(token, action.id, { variant: 'conditional' });
+  expect(used.followups.filter((roll) => roll.attack)).toHaveLength(3);
+  expect(session.status(token)).toMatchObject({ actions: 0, attacksRemaining: 0 });
+  expect(session.availableActions(token).some((entry) => entry.label === 'Longsword')).toBe(false);
+  session.undoLastUse(token);
+  expect(session.status(token).actions).toBe(1);
+});
+
+test('a breath use cannot recharge until a later own turn, and each explicit check has one attempt', () => {
+  const { library, token, session } = npcCombat('Adult Red Dragon');
+  const id = token.characterSheetId;
+  const breath = session.availableActions(token).find((entry) => entry.label === 'Fire Breath');
+  session.useAction(token, breath.id);
+  expect(session.availableActions(token).some((entry) => entry.npcRecharge)).toBe(false);
+  session.endTurn();
+  session.startTurn(token);
+  const recharge = session.availableActions(token).find((entry) => entry.npcRecharge);
+  const failed = session.prepareAction(token, recharge.id);
+  session.commitAction(failed, 'Recharge: 2', {
+    label: 'Recharge',
+    total: 2,
+    breakdown: '1d6 [2] = 2',
+  });
+  expect(
+    library.rest.status(id).resources.find((entry) => entry.id === breath.resourceId).remaining
+  ).toBe(0);
+  expect(session.availableActions(token).some((entry) => entry.npcRecharge)).toBe(false);
+  session.endTurn();
+  session.startTurn(token);
+  const ready = session.prepareAction(token, recharge.id);
+  session.commitAction(ready, 'Recharge: 5', {
+    label: 'Recharge',
+    total: 5,
+    breakdown: '1d6 [5] = 5',
+  });
+  expect(
+    library.rest.status(id).resources.find((entry) => entry.id === breath.resourceId).remaining
+  ).toBe(1);
+  expect(session.status(token).actions).toBe(1);
+  session.undoLastUse(token);
+  expect(
+    library.rest.status(id).resources.find((entry) => entry.id === breath.resourceId).remaining
+  ).toBe(0);
+});
+
+test('legendary costs share a pool, stay spent on other turns and refresh only on the NPC own turn', () => {
+  const { library, token, session } = npcCombat('Adult Red Dragon');
+  const pool = () =>
+    library.rest
+      .status(token.characterSheetId)
+      .resources.find((entry) => entry.name === 'Legendary actions');
+  expect(session.availableActions(token).some((entry) => entry.offTurnOnly)).toBe(false);
+  session.endTurn();
+  const other = { id: 'other-actor', characterSheetId: library.create('Other actor') };
+  session.startTurn(other);
+  const tail = session.availableActions(token).find((entry) => entry.label === 'Tail Attack');
+  const wing = session.availableActions(token).find((entry) => entry.label === 'Wing Attack');
+  session.useAction(token, tail.id);
+  session.useAction(token, wing.id);
+  expect(pool().remaining).toBe(0);
+  expect(session.availableActions(token).some((entry) => entry.offTurnOnly)).toBe(false);
+  session.endTurn();
+  session.startTurn(other);
+  expect(pool().remaining).toBe(0);
+  session.endTurn();
+  session.startTurn(token);
+  expect(pool().remaining).toBe(3);
+});
+
+test('NPC daily abilities recover on a long rest and recharge abilities also recover on a short rest', () => {
+  const { library, token, session } = npcCombat('Adult Red Dragon');
+  const breath = session.availableActions(token).find((entry) => entry.label === 'Fire Breath');
+  const resistance = session
+    .availableActions(token)
+    .find((entry) => entry.label.startsWith('Legendary Resistance'));
+  session.useAction(token, breath.id);
+  session.useAction(token, resistance.id);
+  session.endTurn();
+  session.endCombat();
+  library.rest.shortRest(token.characterSheetId);
+  let resources = library.rest.status(token.characterSheetId).resources;
+  expect(resources.find((entry) => entry.id === breath.resourceId).remaining).toBe(1);
+  expect(resources.find((entry) => entry.id === resistance.resourceId).remaining).toBe(2);
+  library.longRest(token.characterSheetId);
+  resources = library.rest.status(token.characterSheetId).resources;
+  expect(resources.find((entry) => entry.id === resistance.resourceId).remaining).toBe(3);
+});
+
+test('applying a dragon statblock exposes its limited-use combat resources', () => {
+  const { library, token } = npcCombat('Adult Red Dragon');
+  expect(library.rest.status(token.characterSheetId).resources).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: expect.stringMatching(/Fire Breath/),
+        maximum: 1,
+        remaining: 1,
+      }),
+    ])
+  );
+});
+
+test.each([
+  ['2014', npcPack, [4, 3, 3, 3, 1], 3],
+  ['2024', revisedNpcPack, [], 2],
+])(
+  'the %s Mage populates declared spells, casting stats and the right pool without inventing a class',
+  (ruleset, pack, slots, uses) => {
+    const library = new CharacterLibrary({
+      ruleset,
+      catalog: pack.entries,
+      classes: pack.classes,
+      storage: localStorage,
+    });
+    const id = library.create('Imported mage', { characterKind: 'npc' });
+    const source = pack.entries.find((entry) => entry.kind === 'monster' && entry.name === 'Mage');
+    library.add(id, source.id, { replaceNpc: true });
+    const character = library.get(id);
+    expect(character.classId).toBe('');
+    expect(library.stats(id)).toMatchObject({ castingAbility: 'intelligence', spellSaveDC: 14 });
+    expect(
+      library
+        .stats(id)
+        .spellSlots.filter((slot) => slot.max > 0)
+        .map((slot) => slot.max)
+    ).toEqual(slots);
+    const fireball = character.spells.find(
+      (spell) => library.catalog.get(spell.entryId).name === 'Fireball'
+    );
+    expect(fireball).toBeDefined();
+    const token = { id: 'mage-token', characterSheetId: id };
+    const combat = new CombatSession({ library });
+    for (let index = 0; index < uses; index++) {
+      combat.startTurn(token);
+      const action = combat.availableActions(token).find((entry) => entry.label === 'Fireball');
+      expect(action.usesSlot).toBe(ruleset === '2014');
+      combat.useAction(token, action.id);
+      combat.endTurn();
+    }
+    combat.startTurn(token);
+    const remaining = combat.availableActions(token).find((entry) => entry.label === 'Fireball');
+    expect(ruleset === '2014' ? remaining?.slotLevel > 3 : remaining === undefined).toBe(true);
+    expect(library.get(id).slotsUsed[2]).toBe(ruleset === '2014' ? 3 : 0);
+    const copy = library.copyNpc(id);
+    expect(library.rest.status(copy).resources).toEqual(library.rest.status(id).resources);
+    const imported = library.import(library.export(copy));
+    expect(library.get(imported).spells).toEqual(library.get(id).spells);
+    expect(library.rest.status(imported).resources).toEqual(library.rest.status(id).resources);
+    if (ruleset === '2014') {
+      const bolt = character.spells.find(
+        (spell) => library.catalog.get(spell.entryId).name === 'Fire Bolt'
+      );
+      expect(library.spell(id, bolt.id).damage[0].notation).toBe('2d10');
+    }
+  }
+);
+
+test('reapplying an NPC block is idempotent and replacing it removes only statblock-granted spells', () => {
+  const { library, token } = npcCombat('Mage');
+  const source = npcPack.entries.find((entry) => entry.kind === 'monster' && entry.name === 'Mage');
+  const before = library.get(token.characterSheetId).spells;
+  library.add(token.characterSheetId, source.id, { replaceNpc: true });
+  expect(library.get(token.characterSheetId).spells).toEqual(before);
+  const manual = library.add(token.characterSheetId, 'spell:cure-wounds');
+  const goblin = npcPack.entries.find(
+    (entry) => entry.kind === 'monster' && entry.name === 'Goblin'
+  );
+  library.add(token.characterSheetId, goblin.id, { replaceNpc: true });
+  expect(library.get(token.characterSheetId).spells.map((spell) => spell.id)).toEqual([manual]);
+});
+
+test('NPC cantrip targeting uses its declared caster level rather than the placeholder character level', () => {
+  const source = JSON.parse(
+    JSON.stringify(
+      npcPack.entries.find((entry) => entry.kind === 'monster' && entry.name === 'Mage')
+    )
+  );
+  source.statBlock.children.find((entry) => entry.fields.name === 'Spellcasting').fields.desc =
+    'The mage is a 9th-level spellcaster. Its spellcasting ability is Intelligence (spell save DC 14, +6 to hit with spell attacks).\nCantrips (at will): eldritch blast';
+  const library = new CharacterLibrary({
+    ruleset: '2014',
+    catalog: [...snapshot.entries, source],
+    storage: localStorage,
+  });
+  const id = library.create('NPC caster', { characterKind: 'npc' });
+  library.add(id, source.id, { replaceNpc: true });
+  const combat = new CombatSession({ library });
+  const action = combat
+    .availableActions({ id: 'npc-caster', characterSheetId: id })
+    .find((entry) => entry.label === 'Eldritch Blast');
+  expect(action.targeting.maxTargets).toBe(2);
+  expect(library.get(id).level).toBe(1);
+});
+
+test('a spell listed under an NPC Spellcasting action keeps the statblock activation cost', () => {
+  const source = JSON.parse(
+    JSON.stringify(
+      revisedNpcPack.entries.find((entry) => entry.kind === 'monster' && entry.name === 'Mage')
+    )
+  );
+  source.statBlock.children.find((entry) => entry.fields.name === 'Spellcasting').fields.desc =
+    'The mage casts a spell using Intelligence as the spellcasting ability (spell save DC 14).\nAt Will: Misty Step';
+  const library = new CharacterLibrary({
+    ruleset: '2024',
+    catalog: [...revisedNpcPack.entries.filter((entry) => entry.kind === 'spell'), source],
+    storage: localStorage,
+  });
+  const id = library.create('NPC spell action', { characterKind: 'npc' });
+  library.add(id, source.id, { replaceNpc: true });
+  const action = new CombatSession({ library })
+    .availableActions({ id: 'npc-spell-action', characterSheetId: id })
+    .find((entry) => entry.kind === 'spell' && entry.label === 'Misty Step');
+  expect(action.cost).toBe('action');
+  expect(action.usesSlot).toBe(false);
+});
+
+test('a statblock self-only spell cannot inherit the unrestricted spell target allocation', () => {
+  const { token, session } = npcCombat('Planetar');
+  const action = session.availableActions(token).find((entry) => entry.label === 'Invisibility');
+  expect(action.targeting).toMatchObject({
+    kind: 'tokens',
+    maxTargets: 1,
+    requireCasterTarget: true,
+  });
 });
 
 test('a saved combat session restores committed turn budgets and completed rolls without replaying pending work', () => {
@@ -121,6 +401,36 @@ test('manual combat shares one movement allowance across clicks and never resets
   expect(session.active).toBe(false);
 });
 
+test.each([
+  ['ground', 40, 'fly', 40, true, 80],
+  ['fly', 40, 'ground', 40, false, 40],
+  ['fly', 80, 'ground', 40, false, 80],
+  ['fly', 20, 'ground', 20, true, 40],
+])(
+  '%s %i then %s %i respects the shared 40-walk/80-fly turn budget',
+  (firstMode, firstDistance, nextMode, nextDistance, allowed, spent) => {
+    library.edit(token.characterSheetId, { speed: 40, fallTraits: { flySpeed: 80 } });
+    session.startTurn(token);
+    const first = session.beginMovement(token, firstDistance, firstMode);
+    session.finishMovement(first, firstDistance);
+    if (allowed) {
+      const next = session.beginMovement(token, nextDistance, nextMode);
+      session.finishMovement(next, nextDistance);
+    } else {
+      expect(() => session.beginMovement(token, nextDistance, nextMode)).toThrow(
+        'Not enough movement'
+      );
+    }
+    expect(session.status(token, 'fly').movement).toMatchObject({
+      total: 80,
+      spent,
+      remaining: 80 - spent,
+    });
+    expect(session.status(token, 'ground').movement.remaining).toBe(Math.max(0, 40 - spent));
+    expect(session.status(token)).toMatchObject({ actions: 1, bonusActions: 1, reactions: 1 });
+  }
+);
+
 test('walking, flying and Dash share spent movement while each speed keeps its own allowance', () => {
   library.edit(token.characterSheetId, { fallTraits: { flySpeed: 60 } });
   session.startTurn(token);
@@ -142,16 +452,6 @@ test('walking, flying and Dash share spent movement while each speed keeps its o
   restored.restore(session.snapshot(), [token]);
   token.flightActive = true;
   expect(restored.status(token).movement).toMatchObject({ total: 120, spent: 10, remaining: 110 });
-});
-
-test('legacy saved numeric movement bonuses remain valid without a Dash count', () => {
-  session.startTurn(token);
-  const saved = session.snapshot();
-  delete saved.states[0].budget.dashes;
-  saved.states[0].budget.movementBonus = 30;
-  const restored = new CombatSession({ library });
-  restored.restore(saved, [token]);
-  expect(restored.status(token).movement.total).toBe(60);
 });
 
 test('Extra Attack commits the action to attacks without spending bonus actions or reactions', () => {

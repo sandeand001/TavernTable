@@ -241,7 +241,13 @@ class PhysicalDice {
     };
   }
 
-  async roll(request, context) {
+  forCommand(campaign, command) {
+    const { resolveDice3D } = require('../src/config/DicePreferences.js');
+    const physical = resolveDice3D(campaign, command.dice3D);
+    return { roll: (request, context) => this.roll(request, context, { physical }) };
+  }
+
+  async roll(request, context, { physical } = {}) {
     const [{ rollDiceExpression }, { PLAYER_DICE_DEFAULT_COLOR }] = await Promise.all([
       import(pathToFileURL(path.join(this.root, 'src', 'systems', 'dice', 'dice.js')).href),
       import(pathToFileURL(path.join(this.root, 'src', 'config', 'PlayerDiceCatalog.js')).href),
@@ -251,6 +257,7 @@ class PhysicalDice {
     try {
       const result = await rollDiceExpression(request, {
         random: this.random,
+        physical,
         physicalAllD20: !playerColor,
         physicalAllDice: !!playerColor,
         physicalRoll: async ({ sides }) => {
@@ -262,7 +269,7 @@ class PhysicalDice {
           return rolled.cocked ? { reason: 'cocked' } : { success: true, value: rolled.value };
         },
       });
-      return { ...result, physics };
+      return { ...result, ...(physical === undefined ? {} : { dice3D: physical }), physics };
     } catch (error) {
       if (!physics.at(-1)?.cocked) throw error;
       return {
@@ -270,6 +277,7 @@ class PhysicalDice {
         label: request.label,
         mode: request.mode,
         physical: true,
+        ...(physical === undefined ? {} : { dice3D: physical }),
         rerollRequired: true,
         cancelled: true,
         physics,

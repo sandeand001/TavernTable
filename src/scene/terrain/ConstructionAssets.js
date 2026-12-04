@@ -27,6 +27,8 @@ import {
   HEARTHFOLD_VILLAGE_SHOP_KIT,
 } from '../../config/assets/HearthfoldAssets.js';
 import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
+import { isHearthfoldVillageRenderedVolume } from '../../terrain/HearthfoldVillageModel.js';
+import { HEARTHFOLD_VILLAGE_KIT } from '../../config/assets/HearthfoldVillageAssets.js';
 import { interiorAreaBoundary, interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
 import { structureRuinCuts } from '../../terrain/ConstructionBlueprints.js';
 import {
@@ -63,7 +65,18 @@ export function publicNativeBuildingModelsReady(map, pool) {
   const smithy = [HEARTHFOLD_SMITHY_KIT.base, HEARTHFOLD_SMITHY_KIT.quench].every((key) =>
     expected.some(({ modelKey }) => modelKey === key)
   );
-  if (!home && !smithy) return false;
+  const nativeVillage = expected.some(({ modelKey }) =>
+    [
+      HEARTHFOLD_VILLAGE_KIT.cargoDoor,
+      HEARTHFOLD_VILLAGE_KIT.rotundaBase,
+      HEARTHFOLD_VILLAGE_KIT.apseWall,
+      HEARTHFOLD_VILLAGE_KIT.cairn,
+      HEARTHFOLD_VILLAGE_KIT.watchRoofless,
+      HEARTHFOLD_VILLAGE_KIT.lookoutRoofless,
+      HEARTHFOLD_VILLAGE_KIT.gateFrame,
+    ].includes(modelKey)
+  );
+  if (!home && !smithy && !nativeVillage) return false;
   const counts = (entries) =>
     entries.reduce((result, { modelKey }) => {
       result.set(modelKey, (result.get(modelKey) || 0) + 1);
@@ -154,6 +167,24 @@ export function hearthfoldChapelFloorReady(map, assets, pool) {
   return !!(
     map?.floorContext &&
     map.terrain.placeables.some(({ modelKey: key }) => key === modelKey) &&
+    publicNativeBuildingModelsReady(map, pool)
+  );
+}
+
+export function hearthfoldVillageDeckReady(map, assets, pool) {
+  const keys = [HEARTHFOLD_VILLAGE_KIT.watchRoofless, HEARTHFOLD_VILLAGE_KIT.lookoutRoofless];
+  if (map?.building)
+    return !!(
+      assets?.userData.replacements?.some(
+        (entry) => entry.nativeInterior && entry.structureId === map.building.structureId
+      ) &&
+      keys.some((key) =>
+        assets.getObjectByName(`ConstructionAsset:${map.building.structureId}:${key}`)
+      )
+    );
+  return !!(
+    map?.floorContext &&
+    map.terrain.placeables.some(({ modelKey }) => keys.includes(modelKey)) &&
     publicNativeBuildingModelsReady(map, pool)
   );
 }
@@ -365,10 +396,21 @@ export function plannedDungeonShapeWallSpecs(map, geometry) {
 }
 
 export function clipConstructionReplacementFace({ source, points, replacements } = {}) {
+  if (
+    typeof source?.id === 'string' &&
+    replacements?.some(
+      (entry) =>
+        entry.nativeInterior &&
+        entry.nativeVolumePrefix &&
+        source.id.startsWith(entry.nativeVolumePrefix)
+    )
+  )
+    return [];
   if (!source?.structureId) return [points];
   const replacement = replacements?.find((entry) => entry.structureId === source.structureId);
   if (!replacement?.fullExterior) return [points];
   const spec = replacement.spec;
+  if (isHearthfoldVillageRenderedVolume(spec, source.id)) return [];
   if (
     (isHearthfoldJettyBuilding(spec) ||
       [HEARTHFOLD_TAVERN_VERSION, HEARTHFOLD_CHAPEL_VERSION].includes(spec.appearance?.kit)) &&
@@ -1119,7 +1161,12 @@ export async function buildConstructionAssets({
       )
         throw new Error(`Hearthfold building model "${part.modelKey}" has invalid source bounds`);
       let model;
-      if (asset.meshClipY || asset.meshComponentBounds) {
+      if (
+        asset.meshClipY ||
+        asset.meshClipPlanes ||
+        asset.meshComponentBounds ||
+        asset.meshComponentExclusions
+      ) {
         source.updateMatrixWorld(true);
         const prepared = createPlaceableModelGeometry(three, source, part.modelKey);
         model = new three.Mesh(prepared.geometry, prepared.material);
@@ -1141,6 +1188,7 @@ export async function buildConstructionAssets({
           ? {
               structureId: spec.id,
               nativeInterior: true,
+              ...(spec.nativeVolumePrefix ? { nativeVolumePrefix: spec.nativeVolumePrefix } : {}),
               ...(spec.nativeContext === true ? { nativeContext: true } : {}),
             }
           : {

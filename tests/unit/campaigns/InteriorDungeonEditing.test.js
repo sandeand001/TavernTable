@@ -3,7 +3,6 @@ import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDung
 import { prepareDungeonInteriorEdit } from '../../../src/campaigns/InteriorDungeonEditing.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { sceneState } from '../../helpers/sceneState.js';
-import { createInteriorAreaTerrain } from '../../../src/campaigns/InteriorAreaTerrain.js';
 
 function fixture() {
   const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
@@ -79,99 +78,6 @@ test('changing a room shape regenerates its walls only when the room is safely e
   );
   expect(occupied).toEqual(original);
 });
-
-test.each([8, 9, 10, 11, 12, 13])(
-  'upgrading a version-%s shaped cavern preserves its layout and safeguards',
-  (version) => {
-    const f = fixture();
-    const original = sceneState();
-    original.creatures = [];
-    original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-    const source = CampaignWorld.fromScene(original, f.context).save();
-    const plan = {
-      version: 1,
-      floors: [{ id: 'floor', elevationFeet: 0 }],
-      areas: [
-        {
-          id: 'shaped',
-          floorId: 'floor',
-          xFeet: 0,
-          zFeet: 0,
-          widthFeet: 60,
-          depthFeet: 60,
-          shape: {
-            parts: [
-              { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
-              { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
-            ],
-          },
-        },
-        { id: 'other', floorId: 'floor', xFeet: 75, zFeet: 0, widthFeet: 20, depthFeet: 20 },
-      ],
-      connections: [
-        {
-          id: 'passage',
-          kind: 'passage',
-          ends: [
-            { areaId: 'shaped', side: 'east', offsetFeet: 5 },
-            { areaId: 'other', side: 'west', offsetFeet: 5 },
-          ],
-        },
-      ],
-    };
-    const prepared = prepareDungeonInteriorScene(source, f.context, plan, {
-      mapId: 'map-main',
-      biomeKey: 'cavern',
-      seed: 42,
-    });
-    const layout = prepared.scene.interiorLayouts[0];
-    const shaped = prepared.scene.maps.find(({ id }) => id === 'map-main');
-    const legacy = createInteriorAreaTerrain(plan, 'shaped', {
-      biomeKey: 'cavern',
-      seed: shaped.terrain.seed,
-      recipeVersion: version,
-      feetPerLevel: (shaped.terrain.worldElevationUnit * 5) / shaped.grid.tileWorldSize,
-      connectorFixtureVersion: layout.connectorFixtureVersion,
-    });
-    Object.assign(shaped.terrain, legacy);
-    delete shaped.grid.interiorMask;
-    delete shaped.grid.exteriorWalls;
-    const before = JSON.parse(JSON.stringify(prepared.scene));
-    const unchanged = prepareDungeonInteriorEdit(before, f.context, layout.id, plan);
-    expect(unchanged.maps[0].terrain.cavern.version).toBe(version);
-    const upgraded = prepareDungeonInteriorEdit(before, f.context, layout.id, plan, {
-      upgradeShapedCaverns: true,
-    });
-    expect(upgraded.maps[0].terrain.cavern.version).toBe(14);
-    expect(new Set(upgraded.maps[0].terrain.heights.flat()).size).toBeGreaterThan(1);
-    expect(upgraded.maps[1]).toEqual(before.maps[1]);
-    expect(upgraded.logicalPassages).toEqual(before.logicalPassages);
-    expect(upgraded.interiorLayouts[0].plan).toEqual(plan);
-    expect(before).toEqual(prepared.scene);
-    expect(() => CampaignWorld.fromScene(upgraded, f.context)).not.toThrow();
-
-    const authored = JSON.parse(JSON.stringify(before));
-    authored.maps[0].terrain.heights[2][2] += 1;
-    expect(() =>
-      prepareDungeonInteriorEdit(authored, f.context, layout.id, plan, {
-        upgradeShapedCaverns: true,
-      })
-    ).toThrow(/authored content/i);
-    const occupied = JSON.parse(JSON.stringify(before));
-    occupied.creatures.push({
-      ...sceneState().creatures[0],
-      mapId: 'map-main',
-      gridX: 0,
-      gridY: 0,
-      pose: { kind: 'ground', world: { x: 0.5, y: -2.4, z: 0.5 } },
-    });
-    expect(() =>
-      prepareDungeonInteriorEdit(occupied, f.context, layout.id, plan, {
-        upgradeShapedCaverns: true,
-      })
-    ).toThrow(/creature/i);
-  }
-);
 
 test('adding, moving, changing direction and removing a portal preserves other passages', () => {
   const f = fixture();
@@ -339,34 +245,6 @@ test('new rooms inherit their floor biome without regenerating explicitly overri
   expect(CampaignWorld.fromScene(edited, f.context).getLogicalPassages(newMapId)).toHaveLength(1);
 });
 
-test('editing a legacy mixed-biome layout preserves unaffected rooms', () => {
-  const f = fixture();
-  const legacy = JSON.parse(JSON.stringify(f.scene));
-  delete legacy.interiorLayouts[0].defaultBiome;
-  const cave = legacy.maps.find(({ id }) => id === f.areas[1].mapId);
-  const generated = createInteriorAreaTerrain(f.plan, 'b', {
-    biomeKey: 'cavern',
-    seed: cave.terrain.seed,
-    feetPerLevel: (cave.terrain.worldElevationUnit * 5) / cave.grid.tileWorldSize,
-    connectorFixtureVersion: legacy.interiorLayouts[0].connectorFixtureVersion,
-  });
-  cave.terrain.biome = 'cavern';
-  cave.terrain.heights = generated.heights;
-  cave.terrain.geometry = generated.geometry;
-  cave.terrain.cavern = generated.cavern;
-  const before = JSON.parse(JSON.stringify(legacy));
-  const next = JSON.parse(JSON.stringify(f.plan));
-  next.areas[0].biomeKey = 'town';
-  const edited = prepareDungeonInteriorEdit(legacy, f.context, f.layoutId, next);
-  expect(edited.maps.find(({ id }) => id === cave.id)).toEqual(cave);
-  expect(edited.interiorLayouts[0].plan.areas.find(({ id }) => id === 'b').biomeKey).toBe('cavern');
-  expect(legacy).toEqual(before);
-  next.areas[1].biomeKey = null;
-  const reset = prepareDungeonInteriorEdit(legacy, f.context, f.layoutId, next);
-  expect(reset.maps.find(({ id }) => id === cave.id).terrain.biome).toBe('dungeon');
-  expect(reset.interiorLayouts[0].plan.areas.find(({ id }) => id === 'b').biomeKey).toBeNull();
-});
-
 test('adding a differently themed floor retains unrelated rooms and supports floor travel', () => {
   const f = fixture();
   const next = JSON.parse(JSON.stringify(f.plan));
@@ -481,44 +359,6 @@ test('resizing a viewed cavern recenters its camera on the regenerated floor', (
     next
   );
   expect(edited.view.camera.target).toEqual({ x: 0.5, y: -2.4, z: 1 });
-});
-
-test('editing a saved version-eight planned cavern retains its original recipe', () => {
-  const f = fixture();
-  const original = sceneState();
-  original.creatures = [];
-  original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-  const empty = CampaignWorld.fromScene(original, f.context).save();
-  const plan = JSON.parse(JSON.stringify(f.plan));
-  plan.connections[0].kind = 'passage';
-  const generated = prepareDungeonInteriorScene(empty, f.context, plan, {
-    mapId: 'map-main',
-    seed: 1,
-    biomeKey: 'cavern',
-  });
-  for (const { areaId, mapId } of generated.areas) {
-    const map = generated.scene.maps.find(({ id }) => id === mapId);
-    const old = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: 'cavern',
-      seed: map.terrain.seed,
-      recipeVersion: 8,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-    });
-    map.terrain.heights = old.heights;
-    map.terrain.cavern = old.cavern;
-    delete map.terrain.geometry;
-  }
-  const next = JSON.parse(JSON.stringify(plan));
-  next.areas[1].widthFeet = 15;
-  const edited = prepareDungeonInteriorEdit(
-    generated.scene,
-    f.context,
-    generated.scene.interiorLayouts[0].id,
-    next
-  );
-  const room = edited.maps.find(({ id }) => id === generated.areas[1].mapId);
-  expect(room.terrain.cavern.version).toBe(8);
-  expect(room.terrain.geometry.volumes).toEqual([]);
 });
 
 test('regenerates untouched cavern scenery for an edit but refuses modified scenery', () => {
@@ -865,128 +705,9 @@ test('changing a stairway direction rebuilds its geometry without changing passa
   ).toBe(generated.areas[1].mapId);
 });
 
-test('editing a version-three symbolic stair keeps its legacy recipe', () => {
-  const f = fixture();
-  const original = sceneState();
-  original.creatures = [];
-  original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-  const empty = CampaignWorld.fromScene(original, f.context).save();
-  const plan = {
-    version: 1,
-    floors: [
-      { id: 'lower', elevationFeet: 0 },
-      { id: 'upper', elevationFeet: 10 },
-    ],
-    areas: ['lower', 'upper'].map((floorId) => ({
-      id: floorId,
-      floorId,
-      xFeet: 0,
-      zFeet: 0,
-      widthFeet: 5,
-      depthFeet: 5,
-    })),
-    connections: [
-      {
-        id: 'flight',
-        kind: 'ladder',
-        ends: ['lower', 'upper'].map((areaId) => ({ areaId, xFeet: 0, zFeet: 0 })),
-      },
-    ],
-  };
-  const prepared = prepareDungeonInteriorScene(empty, f.context, plan, {
-    mapId: 'map-main',
-    seed: 1,
-  });
-  const layout = prepared.scene.interiorLayouts[0];
-  layout.connectorFixtureVersion = 3;
-  layout.plan.connections[0].kind = 'stairs';
-  prepared.scene.logicalPassages[0].kind = 'stairs';
-  for (const { areaId, mapId } of layout.areas) {
-    const map = prepared.scene.maps.find(({ id }) => id === mapId);
-    map.terrain.geometry = createInteriorAreaTerrain(layout.plan, areaId, {
-      biomeKey: 'dungeon',
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: 3,
-    }).geometry;
-  }
-  const next = JSON.parse(JSON.stringify(layout.plan));
-  next.areas[1].widthFeet = 10;
-  const edited = prepareDungeonInteriorEdit(prepared.scene, f.context, layout.id, next);
-  expect(edited.interiorLayouts[0].connectorFixtureVersion).toBe(3);
-  expect(edited.interiorLayouts[0].plan).toEqual(next);
-  expect(
-    edited.maps.every((map) =>
-      map.terrain.geometry.volumes.every(({ id }) => !id.includes(':stairs:'))
-    )
-  ).toBe(true);
-  const world = CampaignWorld.fromScene(edited, f.context);
-  expect(
-    world.planLogicalPassage(prepared.connections[0].passageId, 'map-main', {
-      x: 0.5,
-      y: 0,
-      z: 0.5,
-    }).targetMapId
-  ).toBe(prepared.areas[1].mapId);
-});
-
-test.each([1, 2])('editing a version-%s shaft keeps its legacy trap-door recipe', (version) => {
-  const f = fixture();
-  const plan = JSON.parse(JSON.stringify(f.plan));
-  plan.floors.push({ id: 'upper', elevationFeet: 10 });
-  plan.areas.push({
-    id: 'upper-room',
-    floorId: 'upper',
-    xFeet: 0,
-    zFeet: 0,
-    widthFeet: 5,
-    depthFeet: 10,
-  });
-  plan.connections.push({
-    id: 'shaft',
-    kind: 'ladder',
-    ends: ['a', 'upper-room'].map((areaId) => ({ areaId, xFeet: 0, zFeet: 0 })),
-  });
-  const original = sceneState();
-  original.creatures = [];
-  original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-  const generated = prepareDungeonInteriorScene(
-    CampaignWorld.fromScene(original, f.context).save(),
-    f.context,
-    plan,
-    { mapId: 'map-main', seed: 1 }
-  );
-  const layout = generated.scene.interiorLayouts[0];
-  layout.connectorFixtureVersion = version;
-  for (const { areaId, mapId } of layout.areas) {
-    const map = generated.scene.maps.find(({ id }) => id === mapId);
-    map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-      biomeKey: 'dungeon',
-      seed: map.terrain.seed,
-      feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-      connectorFixtureVersion: version,
-    }).geometry;
-  }
-  plan.connections.find(({ id }) => id === 'shaft').kind = 'trap-door';
-  const edited = prepareDungeonInteriorEdit(generated.scene, f.context, layout.id, plan);
-  const upperId = generated.areas.find(({ areaId }) => areaId === 'upper-room').mapId;
-  expect(edited.interiorLayouts[0].connectorFixtureVersion).toBe(version);
-  expect(
-    edited.maps
-      .find(({ id }) => id === upperId)
-      .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
-  ).toBe(false);
-  const world = CampaignWorld.fromScene(edited, f.context);
-  expect(world.getInteriorHatches()).toEqual([]);
-  const passageId = generated.connections.find(
-    ({ connectionId }) => connectionId === 'shaft'
-  ).passageId;
-  expect(world.setDoorState(passageId, { open: true }).open).toBe(true);
-});
-
-test.each(['ladder', 'rope'].flatMap((kind) => [2, 3].map((version) => [kind, version])))(
-  'resizing one room keeps the %s fixture aligned on both floors (version %s)',
-  (kind, version) => {
+test.each(['ladder', 'rope'])(
+  'resizing one room keeps the current %s fixture aligned on both floors',
+  (kind) => {
     const f = fixture();
     const original = sceneState();
     original.creatures = [];
@@ -1016,7 +737,6 @@ test.each(['ladder', 'rope'].flatMap((kind) => [2, 3].map((version) => [kind, ve
       { mapId: 'map-main', seed: 1 }
     );
     const layout = generated.scene.interiorLayouts[0];
-    layout.connectorFixtureVersion = version;
     const upperId = generated.areas[1].mapId;
     const previous = generated.scene.maps
       .find(({ id }) => id === upperId)
@@ -1109,55 +829,6 @@ test('resizing the lower room safely moves the connected upper hatch', () => {
   expect(() => prepareDungeonInteriorEdit(occupied, f.context, layoutId, next)).toThrow(
     /creature|occupied/i
   );
-});
-
-test('legacy unaligned shafts remain editable while newly aligned layouts stay aligned', () => {
-  const f = fixture();
-  const original = sceneState();
-  original.creatures = [];
-  original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-  const empty = CampaignWorld.fromScene(original, f.context).save();
-  const plan = JSON.parse(JSON.stringify(f.plan));
-  plan.floors.push({ id: 'upper', elevationFeet: 10 });
-  plan.areas.push({
-    id: 'upper-room',
-    floorId: 'upper',
-    xFeet: 0,
-    zFeet: 0,
-    widthFeet: 5,
-    depthFeet: 5,
-  });
-  plan.connections.push({
-    id: 'ladder',
-    kind: 'ladder',
-    ends: [
-      { areaId: 'a', xFeet: 0, zFeet: 0 },
-      { areaId: 'upper-room', xFeet: 0, zFeet: 0 },
-    ],
-  });
-  const generated = prepareDungeonInteriorScene(empty, f.context, plan, {
-    mapId: 'map-main',
-    seed: 1,
-  });
-  const layoutId = generated.scene.interiorLayouts[0].id;
-  const shifted = JSON.parse(JSON.stringify(plan));
-  shifted.areas.find(({ id }) => id === 'upper-room').xFeet = 20;
-  expect(() => prepareDungeonInteriorEdit(generated.scene, f.context, layoutId, shifted)).toThrow(
-    /align/i
-  );
-  const legacy = JSON.parse(JSON.stringify(generated.scene));
-  delete legacy.interiorLayouts[0].shaftAlignmentVersion;
-  delete legacy.interiorLayouts[0].connectorFixtureVersion;
-  const legacyMap = legacy.maps.find(({ id }) => id === 'map-main');
-  legacyMap.terrain.geometry.volumes = legacyMap.terrain.geometry.volumes.filter(
-    ({ id }) => !id.includes(':shaft:')
-  );
-  legacy.interiorLayouts[0].plan = shifted;
-  const next = JSON.parse(JSON.stringify(shifted));
-  next.areas.find(({ id }) => id === 'b').zFeet = 5;
-  const edited = prepareDungeonInteriorEdit(legacy, f.context, layoutId, next);
-  expect(edited.interiorLayouts[0].plan).toEqual(next);
-  expect(edited.maps).toEqual(legacy.maps);
 });
 
 test('adds and removes empty floors without disturbing retained rooms', () => {

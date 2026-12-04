@@ -2,6 +2,7 @@ import SessionConnection, {
   createLocalProtectedAssetKeyProvider,
   getLocalProtectedAssetKey,
 } from '../../../src/campaigns/SessionConnection.js';
+import { defaultMenuAppearance } from '../../../src/config/MenuAppearance.js';
 
 class EventSourceFixture {
   constructor(url) {
@@ -10,6 +11,7 @@ class EventSourceFixture {
     this.close = jest.fn();
     EventSourceFixture.latest = this;
   }
+
   addEventListener(type, callback) {
     this.listeners.set(type, callback);
   }
@@ -17,6 +19,29 @@ class EventSourceFixture {
     this.listeners.get(type)?.({ data });
   }
 }
+
+test('account appearance uses the signed-in endpoint and validates its saved receipt', async () => {
+  const appearance = { ...defaultMenuAppearance(), preset: 'botanical', mode: 'light' };
+  const fetch = jest.fn(async (_url, options) => ({
+    ok: true,
+    json: async () => ({ version: 1, revision: options?.method === 'POST' ? 1 : 0, appearance }),
+  }));
+  const connection = new SessionConnection({
+    identity: { csrf: 'synthetic-csrf' },
+    fetch,
+    baseURL: 'http://localhost:3000/',
+  });
+  await expect(connection.getAppearance()).resolves.toMatchObject({ revision: 0, appearance });
+  await expect(connection.saveAppearance({ revision: 0, appearance })).resolves.toMatchObject({
+    revision: 1,
+    appearance,
+  });
+  expect(fetch.mock.calls[1][0]).toBe('http://localhost:3000/api/session/appearance');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ revision: 0, appearance });
+  expect(fetch.mock.calls[1][1].headers['X-TavernTable-Host']).toBe('synthetic-csrf');
+  fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ appearance }) });
+  await expect(connection.getAppearance()).rejects.toThrow(/invalid appearance/i);
+});
 
 test('session commands preserve native fetch compatibility and require a server receipt', async () => {
   const fetch = jest.fn(async function () {

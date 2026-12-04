@@ -6,30 +6,43 @@ import {
   BoundaryWallCutaway,
   dungeonBoundaryWalls,
 } from '../../../../src/scene/terrain/BoundaryWallCutaway.js';
-import { createPlannedCavernInterior } from '../../../../src/terrain/generation/CavernInteriors.js';
+import { createDungeonAreaWalls } from '../../../../src/campaigns/InteriorDungeonWalls.js';
 
 const cols = 9;
 const rows = 9;
 const floor = -8;
 const elevationUnit = 0.3;
 
-test('a narrow planned cavern cuts away its rock boundary without closing the entrance', () => {
-  const generated = createPlannedCavernInterior({
-    biomeKey: 'cavern',
-    seed: 42,
-    cols: 3,
-    rows: 4,
-    openings: [{ side: 'west', offsetFeet: 5 }],
-    landings: [],
-    recipeVersion: 9,
-    feetPerLevel: 1.5,
-  });
+test('a current narrow planned room cuts away its boundary without closing the entrance', () => {
+  const plan = {
+    version: 1,
+    floors: [{ id: 'ground', elevationFeet: 0 }],
+    areas: [
+      {
+        id: 'room',
+        floorId: 'ground',
+        xFeet: 0,
+        zFeet: 0,
+        widthFeet: 15,
+        depthFeet: 20,
+        shape: { parts: [{ kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 15, depthFeet: 20 }] },
+      },
+    ],
+    connections: [
+      {
+        id: 'entrance',
+        kind: 'outside',
+        ends: [{ areaId: 'room', side: 'west', offsetFeet: 5 }],
+      },
+    ],
+  };
+  const generated = createDungeonAreaWalls(plan, 'room', { seed: 42 });
   const reference = new TerrainGeometry({
     widthFeet: 15,
     depthFeet: 20,
-    getTerrainHeightFeet: () => -12,
+    getTerrainHeightFeet: () => 0,
   });
-  reference.load(generated.geometry);
+  reference.load(generated);
   const boundary = dungeonBoundaryWalls({
     geometry: reference,
     cols: 3,
@@ -40,7 +53,7 @@ test('a narrow planned cavern cuts away its rock boundary without closing the en
   const cutaway = new BoundaryWallCutaway({
     cols: 3,
     rows: 4,
-    getHeight: () => -8,
+    getHeight: () => 0,
     tileWorldSize: 1,
     elevationUnit,
     three,
@@ -65,11 +78,11 @@ test('a narrow planned cavern cuts away its rock boundary without closing the en
       mesh
     )[0].point.y;
   try {
-    expect(overhead(1.5)).toBeCloseTo(-0.4);
+    expect(overhead(1.5)).toBeCloseTo(2);
     cutaway.update(camera);
-    expect(overhead(1.5)).toBeCloseTo(-2.4);
-    expect(overhead(2.5)).toBeCloseTo(-0.4);
-    expect(reference.save()).toEqual(generated.geometry);
+    expect(overhead(1.5)).toBeCloseTo(0);
+    expect(overhead(2.5)).toBeCloseTo(2);
+    expect(reference.save()).toEqual(generated);
   } finally {
     geometry.dispose();
     material.dispose();
@@ -140,11 +153,7 @@ function fixture({
       getBoundaryWallCell: (x, z, span) => cutaway.boundaryCell(x, z, span),
     });
   } else {
-    geometry = new TerrainMeshBuilder({
-      tileWorldSize: 1,
-      elevationUnit,
-      forceAdvanced: true,
-    }).build({
+    geometry = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit }).build({
       cols,
       rows,
       getHeight,

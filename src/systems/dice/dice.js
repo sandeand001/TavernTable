@@ -9,12 +9,9 @@
  * Features:
  * - Animated rolling effect with random number display
  * - Color-coded results (green for max, red for min, white for normal)
- * - Automatic logging integration with sidebar dice log
  * - Support for multiple dice of the same type
  * - Prevention of concurrent rolls during animation
  * - Comprehensive error handling and input validation
- *
- * Integration: Automatically integrates with sidebarController when available
  *
  * @module DiceSystem
  * @author TavernTable
@@ -78,13 +75,25 @@ function _disableRollControls() {
   });
 }
 
-function _maybePlay3DDice({ sides, diceCount, goldD20 = false } = {}) {
+function _maybePlay3DDice({ sides, diceCount, goldD20 = false, capture = false } = {}) {
   if (goldD20) {
     return sides === 20 && diceCount === 1
-      ? playD20RollOnGrid({ dismissOnClick: true })
+      ? playD20RollOnGrid({ dismissOnClick: true, capture })
       : Promise.resolve(null);
   }
-  return playPlayerDieRollOnGrid({ sides, diceCount, dismissOnClick: true });
+  return playPlayerDieRollOnGrid({ sides, diceCount, dismissOnClick: true, capture });
+}
+
+function _localRollContext() {
+  return {
+    physical: _diceDomPorts.getDice3D?.(),
+    mapId: _diceDomPorts.getMapId?.(),
+    publish: _diceDomPorts.shouldPublish?.() === false ? null : _diceDomPorts.onRoll,
+  };
+}
+
+function _publishLocalRoll(context, roll) {
+  if (context.publish && context.mapId) context.publish({ ...roll, mapId: context.mapId });
 }
 
 // ── Roll Logic & Animation ─────────────────────────────────────
@@ -175,13 +184,16 @@ export function rollDice(sides, options = {}) {
 
     isRolling = true;
 
-    const physicalRollPromise = PLAYER_DICE_SIDES.includes(sides)
-      ? _maybePlay3DDice({
-          sides,
-          diceCount,
-          goldD20: options.goldD20 === true,
-        })
-      : null;
+    const rollContext = _localRollContext();
+    const physicalRollPromise =
+      rollContext.physical !== false && PLAYER_DICE_SIDES.includes(sides)
+        ? _maybePlay3DDice({
+            sides,
+            diceCount,
+            goldD20: options.goldD20 === true,
+            capture: !!rollContext.publish,
+          })
+        : null;
 
     // Soft-disable dice buttons to avoid rapid re-clicks during animation
     _disableRollControls();
@@ -225,10 +237,12 @@ export function rollDice(sides, options = {}) {
         let total = 0;
         let physical = false;
         let digitalReason = '';
+        let physics = [];
 
         try {
           if (physicalRollPromise) {
             const physicalRoll = await physicalRollPromise;
+            physics = physicalRoll?.physics || [];
             if (physicalRoll?.reason === 'cancelled') {
               resultEl.textContent = 'Roll cancelled.';
               _releaseRollControls();
@@ -236,6 +250,17 @@ export function rollDice(sides, options = {}) {
             }
             if (physicalRoll?.reason === 'cocked') {
               resultEl.textContent = `d${sides} is cocked. Roll again.`;
+              _publishLocalRoll(rollContext, {
+                expression: `${diceCount}d${sides}`,
+                label: `d${sides}`,
+                mode: 'normal',
+                physical: true,
+                dice3D: true,
+                physics,
+                rerollRequired: true,
+                cancelled: true,
+                text: resultEl.textContent,
+              });
               _releaseRollControls();
               return;
             }
@@ -257,6 +282,7 @@ export function rollDice(sides, options = {}) {
               physicalRoll?.reason === 'no-manager' ||
               physicalRoll?.reason === 'no-window'
             ) {
+              digitalReason = ' (digital; 3D unavailable)';
               logger.log(
                 LOG_LEVEL.INFO,
                 '3D die unavailable; using the 2D roll',
@@ -265,7 +291,6 @@ export function rollDice(sides, options = {}) {
               );
               for (let index = 0; index < diceCount; index += 1)
                 results.push(Math.floor(Math.random() * sides) + 1);
-              digitalReason = physicalRoll.reason;
             } else {
               throw physicalRoll?.error || new Error(`Unable to read the settled d${sides} face`);
             }
@@ -276,6 +301,32 @@ export function rollDice(sides, options = {}) {
           }
 
           total = results.reduce((sum, val) => sum + val, 0);
+          const expression = `${diceCount}d${sides}`;
+          const label = diceCount === 1 ? `d${sides}` : expression;
+          const summary = {
+            label,
+            total,
+            breakdown: buildRollBreakdown({
+              expression,
+              terms: [{ count: diceCount, sides, sign: 1, values: results }],
+              mode: 'normal',
+              total,
+              physical,
+              digitalReason,
+            }),
+          };
+          _publishLocalRoll(rollContext, {
+            expression,
+            label,
+            mode: 'normal',
+            physical,
+            dice3D: physical,
+            physics,
+            values: results,
+            total,
+            text: `${label}: [${results.join(', ')}] = ${total}`,
+            summary,
+          });
 
           logger.log(LOG_LEVEL.INFO, 'Dice roll completed', LOG_CATEGORY.USER, {
             diceType: `d${sides}`,
@@ -322,27 +373,6 @@ export function rollDice(sides, options = {}) {
           resultEl.style.color = resultColor;
           resultEl.style.textShadow = `0 0 5px ${resultColor}`;
 
-          // Log to sidebar dice log
-          if (window.sidebarController) {
-            const logMessage =
-              diceCount === 1
-                ? `Rolled d${sides}: ${results[0]}`
-                : `Rolled ${diceCount}d${sides}: [${results.join(', ')}] = ${total}`;
-            const expression = `${diceCount}d${sides}`;
-            window.sidebarController.addDiceLogEntry(logMessage, 'roll', {
-              label: diceCount === 1 ? `d${sides}` : expression,
-              total,
-              breakdown: buildRollBreakdown({
-                expression,
-                terms: [{ count: diceCount, sides, sign: 1, values: results }],
-                mode: 'normal',
-                total,
-                physical,
-                digitalReason,
-              }),
-            });
-          }
-
           const t = setTimeout(() => {
             resultEl.style.color = DICE_CONFIG.COLORS.NORMAL_ROLL;
             resultEl.style.textShadow = 'none';
@@ -357,7 +387,6 @@ export function rollDice(sides, options = {}) {
             total: total || 0,
             diceType: `d${sides}`,
             diceCount: diceCount,
-            sidebarAvailable: !!window.sidebarController,
           });
           if (!results.length) resultEl.textContent = `Unable to roll d${sides}. Please try again.`;
           _releaseRollControls();
@@ -394,8 +423,18 @@ export async function rollDiceExpression(
     physicalRoll = _maybePlay3DDice,
     physicalAllD20 = false,
     physicalAllDice = false,
+    physical: requestedPhysical,
   } = {}
 ) {
+  const rollContext = _localRollContext();
+  const usePhysical = requestedPhysical ?? rollContext.physical;
+  const capture = physicalRoll === _maybePlay3DDice && !!rollContext.publish;
+  const physics = [];
+  const rollPhysical = async (request) => {
+    const rolled = await physicalRoll({ ...request, capture });
+    physics.push(...(rolled?.physics || []));
+    return rolled;
+  };
   if (
     typeof expression !== 'string' ||
     expression.length > 160 ||
@@ -453,12 +492,19 @@ export async function rollDiceExpression(
   try {
     for (const term of diceTerms) {
       if (
-        (physicalAllDice && PLAYER_DICE_SIDES.includes(term.sides)) ||
-        (physicalAllD20 && term.sides === 20)
+        usePhysical !== false &&
+        ((physicalAllDice && PLAYER_DICE_SIDES.includes(term.sides)) ||
+          (usePhysical === true && PLAYER_DICE_SIDES.includes(term.sides)) ||
+          (physicalAllD20 && term.sides === 20))
       ) {
         const count = d20Check && mode !== 'normal' ? 2 : term.count;
         for (let index = 0; index < count; index++) {
-          const rolled = await physicalRoll({ sides: term.sides, diceCount: 1 });
+          const rolled = await rollPhysical({ sides: term.sides, diceCount: 1 });
+          if (rolled?.reason === 'cancelled') {
+            const text = `${label}: roll cancelled.`;
+            if (resultElement) resultElement.textContent = text;
+            return { cancelled: true, text };
+          }
           if (
             !rolled?.success ||
             !Number.isInteger(rolled.value) ||
@@ -479,14 +525,14 @@ export async function rollDiceExpression(
         continue;
       }
       const singlePhysicalRoll =
+        usePhysical !== false &&
         mode === 'normal' &&
         PLAYER_DICE_SIDES.includes(term.sides) &&
-        mode === 'normal' &&
         diceTerms.length === 1 &&
         diceTerms[0] === term &&
         term.count === 1;
       if (singlePhysicalRoll) {
-        const rolled = await physicalRoll({ sides: term.sides, diceCount: 1 });
+        const rolled = await rollPhysical({ sides: term.sides, diceCount: 1 });
         if (rolled?.reason === 'cancelled') {
           const text = `${label}: roll cancelled.`;
           if (resultElement) resultElement.textContent = text;
@@ -551,10 +597,33 @@ export async function rollDiceExpression(
       }),
     };
     if (resultElement) resultElement.textContent = text;
-    if (typeof window !== 'undefined')
-      window.sidebarController?.addDiceLogEntry(text, 'roll', summary);
-    return { expression: notation, label, mode, values, total, physical, text, summary };
+    const result = {
+      expression: notation,
+      label,
+      mode,
+      values,
+      total,
+      physical,
+      text,
+      summary,
+      ...(usePhysical === undefined ? {} : { dice3D: usePhysical }),
+      ...(capture ? { physics } : {}),
+    };
+    if (capture) _publishLocalRoll(rollContext, result);
+    return result;
   } catch (error) {
+    if (capture && physics.at(-1)?.cocked)
+      _publishLocalRoll(rollContext, {
+        expression: notation,
+        label,
+        mode,
+        physical: true,
+        dice3D: true,
+        physics,
+        rerollRequired: true,
+        cancelled: true,
+        text: `${label}: the physical die is cocked; reroll required.`,
+      });
     if (resultElement) resultElement.textContent = `Unable to roll: ${error.message}`;
     throw error;
   } finally {

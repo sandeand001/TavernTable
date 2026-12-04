@@ -113,7 +113,10 @@ export default class MapProjectionTerrain {
     this.sources.clear();
     for (const mesh of this.wallMeshes.values()) mesh.geometry.dispose();
     this.wallMeshes.clear();
-    for (const mesh of this.floorMeshes.values()) mesh.geometry.dispose();
+    for (const mesh of this.floorMeshes.values()) {
+      mesh.geometry.dispose();
+      mesh.userData.nativeRenderGeometry?.dispose();
+    }
     this.floorMeshes.clear();
     for (const mesh of this.doorMeshes.values()) mesh.geometry.dispose();
     this.doorMeshes.clear();
@@ -402,7 +405,12 @@ export default class MapProjectionTerrain {
   }
 
   _updatePhysicalFloors() {
-    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}`;
+    const assets = this.gm.threeSceneManager.scene.getObjectByName('ConstructionAssets');
+    const active = this.world.getMapSnapshot(this.gm.campaignMapId);
+    const publicNativeReady =
+      !!active.terrain.nativeBuildingVolumeIds?.length &&
+      publicNativeBuildingModelsReady(active, this.gm.placeableMeshPool);
+    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${assets?.uuid ?? ''}:${publicNativeReady}`;
     if (signature === this.floorSignature) return;
     const maps = this.world
       .listLocationMaps(this.gm.campaignMapId)
@@ -413,6 +421,23 @@ export default class MapProjectionTerrain {
           map.base === 'floor' &&
           (!this.gm.playerVisibleMapIds || this.gm.playerVisibleMapIds.has(map.id))
       );
+    const nativeMaps = new Set(
+      maps
+        .filter((map) => {
+          if (
+            !map.terrain.geometry?.volumes.some(({ id }) =>
+              id.startsWith(`${map.id}:auto:village:`)
+            )
+          )
+            return false;
+          if (map.building?.ownerMapId === active.id)
+            return assets?.userData.replacements?.some(
+              (entry) => entry.fullExterior && entry.structureId === map.building.structureId
+            );
+          return map.floorContext?.ownerMapId === active.id && publicNativeReady;
+        })
+        .map(({ id }) => id)
+    );
     const references = maps.map((map) => this.world.getMapGeometry(map.id));
     if (
       signature === this.floorSignature &&
@@ -422,6 +447,7 @@ export default class MapProjectionTerrain {
       return;
     for (const mesh of this.floorMeshes.values()) {
       mesh.geometry.dispose();
+      mesh.userData.nativeRenderGeometry?.dispose();
       mesh.removeFromParent();
     }
     this.floorMeshes.clear();
@@ -429,7 +455,7 @@ export default class MapProjectionTerrain {
     this.floorBatch?.removeFromParent();
     this.floorBatch = null;
     if (!Number.isFinite(this.gm.terrainEngine.geometry.terrainThicknessFeet))
-      for (let index = 0; index < maps.length; index++)
+      for (let index = 0; index < maps.length; index++) {
         this._addInteriorMesh(
           maps[index],
           references[index],
@@ -437,6 +463,16 @@ export default class MapProjectionTerrain {
           this.floors,
           this.floorMeshes
         );
+        const map = maps[index];
+        const mesh = this.floorMeshes.get(map.id);
+        if (mesh && nativeMaps.has(map.id))
+          mesh.userData.nativeRenderGeometry = this._interiorGeometry(
+            map,
+            references[index],
+            (source, points) => (source?.id?.startsWith(`${map.id}:auto:village:`) ? [] : [points]),
+            true
+          );
+      }
     this._batchPhysicalFloors();
     this.floors.visible = this.floorMeshes.size > 0;
     this.floorSignature = signature;
@@ -446,17 +482,18 @@ export default class MapProjectionTerrain {
   _batchPhysicalFloors() {
     if (!this.floorMeshes.size) return;
     const sources = [...this.floorMeshes.values()];
+    const rendering = (mesh) => mesh.userData.nativeRenderGeometry ?? mesh.geometry;
     const count = sources.reduce(
-      (total, mesh) => total + mesh.geometry.getAttribute('position').count,
+      (total, mesh) => total + rendering(mesh).getAttribute('position').count,
       0
     );
     const geometry = new this.three.BufferGeometry();
     for (const key of ['position', 'normal', 'color', 'constructionMaterial']) {
-      const itemSize = sources[0].geometry.getAttribute(key).itemSize;
+      const itemSize = rendering(sources[0]).getAttribute(key).itemSize;
       const values = new Float32Array(count * itemSize);
       let offset = 0;
       for (const mesh of sources) {
-        const attribute = mesh.geometry.getAttribute(key);
+        const attribute = rendering(mesh).getAttribute(key);
         values.set(attribute.array, offset);
         offset += attribute.array.length;
       }
@@ -596,6 +633,20 @@ export default class MapProjectionTerrain {
     registry = this.wallMeshes,
     clipFace = null
   ) {
+    const geometry = this._interiorGeometry(map, query, clipFace, group === this.floors);
+    if (geometry.getAttribute('position').count === 0) {
+      geometry.dispose();
+      return;
+    }
+    const mesh = new this.three.Mesh(geometry, this.material);
+    mesh.name = `${group.name}:${key}`;
+    mesh.userData.campaignMapId = map.id;
+    if (key !== map.id) mesh.renderOrder = -1;
+    group.add(mesh);
+    registry.set(key, mesh);
+  }
+
+  _interiorGeometry(map, query, clipFace = null, physicalFloor = false) {
     let geometry = new TerrainVolumeMeshBuilder().build({
       geometry: query,
       three: this.three,
@@ -603,7 +654,7 @@ export default class MapProjectionTerrain {
       ...(clipFace ? { clipFace } : {}),
       ...getMapTerrainAppearance(this.world, map),
     });
-    if (group === this.floors) {
+    if (physicalFloor) {
       const solids = this.gm.terrainEngine.geometry
         .getSolidCells()
         .map((cell) => this.world.toCampaignSolid(this.gm.campaignMapId, cell));
@@ -618,10 +669,6 @@ export default class MapProjectionTerrain {
       geometry.dispose();
       geometry = clipped;
     }
-    if (geometry.getAttribute('position').count === 0) {
-      geometry.dispose();
-      return;
-    }
     if (hasConstructionMaterials(geometry))
       configureConstructionMaterial(
         this.material,
@@ -629,12 +676,7 @@ export default class MapProjectionTerrain {
           this.world.getMap(this.gm.campaignMapId).grid.tileWorldSize) / 5
       );
     geometry.applyMatrix4(this._transform(map, this.gm.campaignMapId));
-    const mesh = new this.three.Mesh(geometry, this.material);
-    mesh.name = `${group.name}:${key}`;
-    mesh.userData.campaignMapId = map.id;
-    if (key !== map.id) mesh.renderOrder = -1;
-    group.add(mesh);
-    registry.set(key, mesh);
+    return geometry;
   }
 
   _transform(map, targetMapId = null) {
@@ -703,6 +745,7 @@ export default class MapProjectionTerrain {
         ? {
             clipFace: (source, points) =>
               source?.id === context.shellId ||
+              isHearthfoldNativeExtraVolume(source?.id, context.shellId.slice(0, -6)) ||
               (context.smithy &&
                 isHearthfoldSmithyRenderedVolume(source?.id, context.shellId.slice(0, -6)))
                 ? []

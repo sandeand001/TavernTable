@@ -9,8 +9,10 @@ import {
   validateLivePlayerPresentation,
   validatePlayerMotion,
   validatePlayerVisual,
+  validatePlayerDicePresentation,
 } from '../../campaigns/PlayerPublicProtocol.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import AuthoritativeDiceReplay from '../../systems/dice/AuthoritativeDiceReplay.js';
 
 export function attachHostSessionUpdates({
   gameManager,
@@ -34,6 +36,7 @@ export function attachHostSessionUpdates({
   let timer = null;
   let lastKind = null;
   let presentations = [];
+  const diceReplay = new AuthoritativeDiceReplay({ gameManager });
   const presented = new Set();
   let initialCheckpointReady = services.autosave.ready;
   const presentationKey = (entry) =>
@@ -127,13 +130,16 @@ export function attachHostSessionUpdates({
     );
     const movements = [];
     const visuals = [];
+    const dice = [];
     const eligible = [];
     for (const entry of presentations) {
       if (
         !entry ||
         typeof entry.commandId !== 'string' ||
         !/^[a-zA-Z0-9_-]{8,100}$/.test(entry.commandId) ||
-        typeof entry.tokenId !== 'string' ||
+        (entry.kind === 'dice'
+          ? entry.tokenId !== null && typeof entry.tokenId !== 'string'
+          : typeof entry.tokenId !== 'string') ||
         !Number.isSafeInteger(entry.sceneRevision) ||
         !Number.isSafeInteger(entry.charactersRevision) ||
         entry.sceneRevision < 0 ||
@@ -147,6 +153,13 @@ export function attachHostSessionUpdates({
         entry.charactersRevision > state.revision
       )
         continue;
+      if (entry.kind === 'dice') {
+        validatePlayerDicePresentation(entry, maps);
+        if (entry.tokenId !== null && !scene?.creatures.some(({ id }) => id === entry.tokenId))
+          throw new Error('The shared dice have no committed creature');
+        dice.push(entry);
+        continue;
+      }
       if (entry.kind === 'emote') {
         validatePlayerVisual(entry, maps);
         const actor = scene?.creatures.find((actor) => actor.id === entry.tokenId);
@@ -193,7 +206,8 @@ export function attachHostSessionUpdates({
       state.sceneRevision !== library.sceneRevision &&
       !['playerCommit', 'playerCommand', 'doorState'].includes(lastKind) &&
       !movements.length &&
-      !visuals.length
+      !visuals.length &&
+      !dice.length
     )
       throw new Error('The board changed in another host window. Reopen it before further edits.');
     if (
@@ -207,6 +221,10 @@ export function attachHostSessionUpdates({
       services.campaign = library.campaign;
       for (const character of library.list()) notifyCharacterChanged(gameManager, character.id);
     }
+    services.campaign = state.campaign;
+    library.campaign = state.campaign;
+    gameManager.campaign = state.campaign;
+    services.diceSettings?.update(state.campaign);
     for (const actor of scene?.creatures || []) {
       const token = gameManager.placedTokens.find(({ id }) => id === actor.id);
       if (!token) continue;
@@ -227,6 +245,16 @@ export function attachHostSessionUpdates({
         gameManager.placedTokens.find((token) => token.id === entry.tokenId),
         entry
       );
+    }
+    for (const entry of dice) {
+      if (closed) return;
+      for (const [index, roll] of entry.rolls.entries()) {
+        if (!gameManager.campaignWorld?.sharesLocation(roll.mapId, gameManager.campaignMapId))
+          continue;
+        await diceReplay.play(roll, {
+          commandId: index ? `${entry.commandId}:${index}` : entry.commandId,
+        });
+      }
     }
     output.textContent = 'Shared scene and character data are up to date.';
   };
@@ -419,6 +447,7 @@ export function attachHostSessionUpdates({
   });
   const dispose = () => {
     closed = true;
+    diceReplay.destroy();
     clearTimeout(timer);
     unsubscribe();
     unsubscribeSave();

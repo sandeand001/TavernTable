@@ -1,6 +1,12 @@
 const { createHash } = require('node:crypto');
 
 const { CloudError, metadataUnavailable } = require('./cloud-error.js');
+const {
+  defaultMenuAppearance,
+  MenuAppearanceError,
+  validateMenuAppearanceChange,
+  validateMenuAppearanceReceipt,
+} = require('../../src/config/MenuAppearance.js');
 const accessError = (status, code, message) => new CloudError(status, code, message);
 const invalidIdentityCodes = new Set([
   'auth/argument-error',
@@ -102,6 +108,68 @@ class CloudAccountAccess {
         'This account is not enabled for the private pilot'
       );
     return record !== null || this.eligibilityMode === 'public';
+  }
+
+  _appearance(snapshot, uid) {
+    if (!snapshot.exists) return { version: 1, revision: 0, appearance: defaultMenuAppearance() };
+    const record = snapshot.data();
+    if (
+      !record ||
+      Object.keys(record).sort().join(',') !== 'appearance,revision,uid,version' ||
+      record.uid !== uid
+    )
+      throw accessError(503, 'invalid-appearance-state', 'Stored account appearance is invalid.');
+    try {
+      return validateMenuAppearanceReceipt({
+        version: record.version,
+        revision: record.revision,
+        appearance: record.appearance,
+      });
+    } catch (error) {
+      if (!(error instanceof MenuAppearanceError)) throw error;
+      throw accessError(503, 'invalid-appearance-state', 'Stored account appearance is invalid.');
+    }
+  }
+
+  async getAppearance(principal) {
+    const key = pilotAccountKey(principal.uid);
+    try {
+      const snapshot = await this.firestore.collection('accountAppearance').doc(key).get();
+      return this._appearance(snapshot, principal.uid);
+    } catch (error) {
+      if (!metadataUnavailable(error)) throw error;
+      throw accessError(503, 'appearance-unavailable', 'Account appearance could not be loaded.');
+    }
+  }
+
+  async saveAppearance(principal, input) {
+    const key = pilotAccountKey(principal.uid);
+    let change;
+    try {
+      change = validateMenuAppearanceChange(input);
+    } catch (error) {
+      if (!(error instanceof MenuAppearanceError)) throw error;
+      throw accessError(400, 'invalid-appearance-settings', error.message);
+    }
+    try {
+      return await this.firestore.runTransaction(async (transaction) => {
+        await this.assertEligibility(principal.uid, transaction);
+        const reference = this.firestore.collection('accountAppearance').doc(key);
+        const current = this._appearance(await transaction.get(reference), principal.uid);
+        if (current.revision !== change.revision)
+          throw accessError(
+            409,
+            'appearance-conflict',
+            'Appearance changed in another window. Reload before saving.'
+          );
+        const saved = { version: 1, revision: current.revision + 1, appearance: change.appearance };
+        transaction.set(reference, { uid: principal.uid, ...saved });
+        return saved;
+      });
+    } catch (error) {
+      if (!metadataUnavailable(error)) throw error;
+      throw accessError(503, 'appearance-unavailable', 'Account appearance could not be saved.');
+    }
   }
 
   async _eligibility(uid, transaction = null) {

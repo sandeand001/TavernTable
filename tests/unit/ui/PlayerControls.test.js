@@ -37,6 +37,30 @@ afterEach(() => {
   delete document.body.dataset.sessionRole;
 });
 
+test('a participant keeps a personal dice preference across sessions and a temporary campaign override', () => {
+  controls = new PlayerControls({
+    identity: { role: 'player', id: 'old-session', playerId: 'dice-participant' },
+    library,
+  });
+  controls.update(state);
+  const checkbox = controls.diceSettings.preference;
+  checkbox.checked = false;
+  checkbox.dispatchEvent(new Event('change'));
+  state.campaign.diceMode = 'on';
+  controls.update(state);
+  expect(checkbox.checked).toBe(false);
+  expect(controls.diceSettings.status.textContent).toBe('Campaign: 3D on');
+  controls.destroy();
+  controls = new PlayerControls({
+    identity: { role: 'player', id: 'new-session', playerId: 'dice-participant' },
+    library,
+  });
+  state.campaign.diceMode = 'choice';
+  controls.update(state);
+  expect(controls.diceSettings.preference.checked).toBe(false);
+  expect(controls.diceSettings.status.textContent).toBe('');
+});
+
 test('players see only assigned PC and NPC cards, with no creation or next-sprite controls', () => {
   controls = new PlayerControls({
     identity: { role: 'player' },
@@ -79,6 +103,22 @@ test('player card selection expands only its permitted controls and survives liv
   expect(card.open).toBe(true);
   card.querySelector('[data-assigned-character]').click();
   expect(onSheet).toHaveBeenCalledWith(hero);
+});
+
+test('player PC, NPC and disposition disclosures keep their state during host updates', () => {
+  controls = new PlayerControls({
+    identity: { role: 'player' },
+    library,
+    gameManager: { campaignMapId: 'main' },
+  });
+  controls.update(state);
+  for (const id of ['pc', 'npc', 'npc-friendly'])
+    document.querySelector(`[data-character-group="${id}"]`).open = false;
+  library.edit(hero, { name: 'Updated Scout' });
+  controls.update(state);
+  for (const id of ['pc', 'npc', 'npc-friendly'])
+    expect(document.querySelector(`[data-character-group="${id}"]`).open).toBe(false);
+  expect(document.querySelector(`[data-player-character="${hidden}"]`)).toBeNull();
 });
 
 test('an assigned unplaced card drags its saved appearance, but placed characters cannot be dragged', () => {
@@ -174,8 +214,6 @@ test('DM controls remain hidden under the real application CSS', () => {
   document.head.append(styles);
   controls = new PlayerControls({ identity: { role: 'player' }, library });
   expect(getComputedStyle(document.querySelector('[data-tab="biomes"]')).display).toBe('none');
-  expect(
-    getComputedStyle(document.getElementById('token-remove').closest('.section')).display
-  ).toBe('none');
+  expect(document.getElementById('token-remove')).toBeNull();
   styles.remove();
 });

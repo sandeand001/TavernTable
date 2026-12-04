@@ -1,6 +1,6 @@
 Hearthfold Nature & Environment, Mines, Caves & Ruins, Harbor & Coast,
 Temple, Shrine & Graveyard, Dungeon, Modular Building, Furniture & Interiors,
-Village, Crafting Stations and Market
+Village, Crafting Stations, Market and Camps, Siege & Travel
 Creator: Bluefrost Lowpoly
 Sources:
 https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack
@@ -13,6 +13,7 @@ https://bluefrost-lowpoly.itch.io/hearthfold-furniture-interiors-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-village-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-crafting-stations-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-market-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-camps-siege-travel-pack
 
 The included Hearthfold Asset License permits use in games and apps and
 modification. It prohibits redistributing the assets as standalone files,

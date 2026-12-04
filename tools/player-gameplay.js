@@ -49,7 +49,6 @@ class PlayerGameplay {
       pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PlayerCommandProtocol.js')).href
     );
     validatePlayerCommand(command);
-    if (['roll', 'action.use'].includes(command.kind)) await this.dice.load();
     const profile = this.players.authority.profile(session);
     if (campaignId !== profile.campaignId) throw denied();
     const [
@@ -190,7 +189,7 @@ class PlayerGameplay {
             ? this.players.authority.placementGrant(session, effectiveCommand.payload.grantId)
             : null;
         const result = await executePlayerCommand(scene, currentLibrary, effectiveCommand, {
-          dice: this.dice,
+          dice: this.dice.forCommand(current.campaign, effectiveCommand),
           ownedIds: currentProfile.characterIds,
           placementGrant,
           undo,

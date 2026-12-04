@@ -6,6 +6,33 @@ import { loadD20Model } from '../helpers/d20-model.js';
 import { resolveUpFacingFace } from '../../src/systems/dice/DiceState.js';
 import { rollDiceExpression } from '../../src/systems/dice/dice.js';
 
+test('authoritative digital rolls bypass both asset loaders and a campaign override wins over the submitted preference', async () => {
+  const root = path.resolve(__dirname, '..', '..');
+  const program = `
+    const {PhysicalDice}=require(process.argv[1]);
+    const dice=new PhysicalDice({root:process.argv[2],random:()=>0.5});
+    dice.load=dice.loadPlayer=()=>{throw new Error('Digital rolls must not load models');};
+    const request={expression:'d20+3',label:'Digital authority',mode:'advantage',diceColor:'ocean'};
+    Promise.all([
+      dice.forCommand({}, {dice3D:false}).roll(request, {}),
+      dice.forCommand({diceMode:'off'}, {dice3D:true}).roll(request, {})
+    ]).then(result=>process.stdout.write(JSON.stringify(result))).catch(error=>{console.error(error);process.exitCode=1;});
+  `;
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ['-e', program, path.join(root, 'tools', 'physical-dice.js'), root],
+    { cwd: root, timeout: 20000, maxBuffer: 2000000 }
+  );
+  for (const roll of JSON.parse(stdout))
+    expect(roll).toMatchObject({
+      dice3D: false,
+      physical: false,
+      physics: [],
+      values: [11, 11],
+      total: 14,
+    });
+});
+
 test('the trusted d20 returns its actual settled asset face and real physical trajectory', async () => {
   const root = path.resolve(__dirname, '..', '..');
   const program = `

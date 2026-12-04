@@ -42,7 +42,7 @@ export function validateNpcStatBlock(entry, ruleset) {
   ])
     if (!Number.isInteger(fields[key]) || fields[key] < min || fields[key] > max)
       throw new Error(`Invalid NPC stat: ${key}`);
-  for (const key of ['walk', 'fly'])
+  for (const key of ['walk', 'fly', 'swim', 'climb', 'burrow'])
     if (
       fields[key] != null &&
       (!Number.isInteger(fields[key]) || fields[key] < 0 || fields[key] > 1000)
@@ -71,6 +71,9 @@ export function applyNpcStatBlock(character, entry, ruleset) {
   );
   character.hp = { max: fields.hit_points, current: fields.hit_points, temp: 0 };
   character.speed = fields.walk ?? 0;
+  character.swimSpeed = fields.swim ?? 0;
+  character.climbSpeed = fields.climb ?? 0;
+  character.burrowSpeed = fields.burrow ?? 0;
   character.alignment = fields.alignment ?? '';
   character.initiativeBonus =
     fields.initiative_bonus == null

@@ -5,11 +5,74 @@ const { createEmulatorRuntime } = require('../../tools/cloud/emulator-runtime.js
 const { CloudAccountAccess, pilotAccountKey } = require('../../tools/cloud/account-access.js');
 const { signedInIdentity } = require('./helpers/accounts.js');
 const { cloudApi } = require('./helpers/http.js');
+const { defaultMenuAppearance } = require('../../src/config/MenuAppearance.js');
 
 async function accountApi(access) {
   const api = await cloudApi({ access });
   return { ...api, url: `${api.url}/api/cloud/account` };
 }
+
+test(
+  'account appearance persists by authenticated UID with stale-window and invalid-color guards',
+  { timeout: 30000 },
+  async (t) => {
+    const runtime = await createEmulatorRuntime();
+    t.after(() => runtime.close());
+    const first = await signedInIdentity(runtime);
+    const second = await signedInIdentity(runtime);
+    t.after(() => first.close());
+    t.after(() => second.close());
+    const access = new CloudAccountAccess({
+      auth: runtime.auth,
+      firestore: runtime.firestore,
+      eligibilityMode: 'public',
+    });
+    const api = await accountApi(access);
+    t.after(() => api.close());
+    const call = (identity, change) =>
+      fetch(api.url + '/appearance', {
+        method: change ? 'POST' : 'GET',
+        headers: {
+          Authorization: `Bearer ${identity.token}`,
+          Origin: api.origin,
+          ...(change ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(change ? { body: JSON.stringify(change) } : {}),
+      });
+    const appearance = {
+      ...defaultMenuAppearance(),
+      preset: 'terminal',
+      mode: 'system',
+    };
+    const saved = await call(first, { revision: 0, appearance });
+    assert.equal(saved.status, 200);
+    assert.deepEqual((await saved.json()).result, { version: 1, revision: 1, appearance });
+    assert.deepEqual((await (await call(first)).json()).result, {
+      version: 1,
+      revision: 1,
+      appearance,
+    });
+    assert.equal((await (await call(second)).json()).result.appearance.preset, 'monochrome');
+    const stale = await call(first, { revision: 0, appearance });
+    assert.equal(stale.status, 409);
+    assert.equal((await stale.json()).code, 'appearance-conflict');
+    const invalid = structuredClone(appearance);
+    invalid.custom.light.text = 'not-a-color';
+    assert.equal((await call(first, { revision: 1, appearance: invalid })).status, 400);
+    assert.equal((await call(second, { revision: 0, appearance, uid: first.uid })).status, 400);
+    assert.deepEqual((await access.getAppearance({ uid: first.uid })).appearance, appearance);
+    const custom = structuredClone(appearance);
+    custom.opacity = 0;
+    custom.custom.enabled = true;
+    custom.custom.features.titlebar = 'retro';
+    custom.custom.features.transparency = 'glass';
+    custom.custom.light.text = custom.custom.light.surface;
+    custom.custom.dark.text = custom.custom.dark.background;
+    const accepted = await call(first, { revision: 1, appearance: custom });
+    assert.equal(accepted.status, 200);
+    assert.deepEqual((await accepted.json()).result.appearance, custom);
+  }
+);
 
 test(
   'verified identity can be proven for invitation acceptance without granting unapproved campaign access',

@@ -5,6 +5,7 @@ import CloudAccountConnection from '../../../src/campaigns/CloudAccountConnectio
 import CloudParticipantCache from '../../../src/campaigns/CloudParticipantCache.js';
 import { emptyPlayerScene } from '../../../src/campaigns/PlayerPublicProtocol.js';
 import { participantStorage } from '../../helpers/participantStorage.js';
+import { defaultMenuAppearance } from '../../../src/config/MenuAppearance.js';
 
 const runtime = {
   version: 1,
@@ -62,6 +63,33 @@ function accountFixture() {
     observers,
   };
 }
+
+test('account appearance is UID-authorized without a campaign scope and rejects invalid settings receipts', async () => {
+  const setup = accountFixture();
+  const appearance = { ...defaultMenuAppearance(), preset: 'deco' };
+  const fetch = jest.fn(async (_url, options) =>
+    response({
+      version: 1,
+      result: { version: 1, revision: options.method === 'POST' ? 1 : 0, appearance },
+    })
+  );
+  const connection = new CloudAccountConnection({
+    account: setup.account,
+    runtime,
+    fetch,
+    baseURL: 'http://127.0.0.1:19410/',
+  });
+  await expect(connection.getAppearance()).resolves.toMatchObject({ revision: 0, appearance });
+  await expect(connection.saveAppearance({ revision: 0, appearance })).resolves.toMatchObject({
+    revision: 1,
+    appearance,
+  });
+  expect(fetch.mock.calls[1][0]).toBe('http://127.0.0.1:19410/api/cloud/account/appearance');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ revision: 0, appearance });
+  expect(fetch.mock.calls[1][1].headers.Authorization).toBe('Bearer initial-token');
+  fetch.mockResolvedValueOnce(response({ version: 1, result: { revision: 1, appearance } }));
+  await expect(connection.getAppearance()).rejects.toThrow(/invalid appearance/i);
+});
 
 test('managed logout cancels existing HTTP before purging its cached UID even without an active player view', async () => {
   const setup = accountFixture();

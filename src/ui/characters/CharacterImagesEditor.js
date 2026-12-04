@@ -19,25 +19,23 @@ export default class CharacterImagesEditor {
     this.root = document.createElement('section');
     this.root.className = 'sheet-image-editor';
     this.root.setAttribute('aria-label', 'Character images');
-    this.root.innerHTML = `<h4>Character images</h4>
-      <p class="sheet-reference">Upload JPEG, PNG or WebP files under 10 MB. Portraits are center-cropped
-        to a square for circular tactical tokens. Separate artwork keeps its full proportions.
-        Images are resized and saved locally with this character.</p>
+    this.root.innerHTML = `<details data-sheet-disclosure="images" open>
+      <summary><h4>Character images</h4></summary>
       <div class="sheet-image-grid">${CHARACTER_IMAGE_FIELDS.map((field) => {
         const { heading, label } = LABELS[field];
         return `<section class="sheet-image-card" aria-label="${heading}">
-          <h4>${heading}</h4>
+          <details data-sheet-disclosure="image:${field}" open><summary><h4>${heading}</h4></summary>
           <div class="sheet-image-preview" data-image-kind="${field}">
             <img alt="${heading}" hidden><span class="sheet-image-placeholder"></span>
           </div>
           <div class="sheet-entry-actions">
-            <button type="button" data-character-image-upload="${field}" aria-label="Upload ${label}">Upload image</button>
+            <button type="button" data-character-image-upload="${field}" aria-label="Upload ${label}" title="JPEG, PNG or WebP; up to 10 MB">Upload image</button>
             <button type="button" data-character-image-remove="${field}" aria-label="Remove ${label}">Remove</button>
             <input type="file" accept="image/jpeg,image/png,image/webp" data-character-image-input="${field}"
               aria-label="${heading} image file" hidden>
           </div>
-        </section>`;
-      }).join('')}</div>`;
+          </details></section>`;
+      }).join('')}</div></details>`;
     this.root.addEventListener('click', (event) => {
       const upload = event.target.closest('[data-character-image-upload]');
       if (upload) {

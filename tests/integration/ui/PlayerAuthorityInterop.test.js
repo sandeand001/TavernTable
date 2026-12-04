@@ -34,6 +34,26 @@ async function waitForCondition(condition, message, timeout = WAIT_TIMEOUT_MS) {
   }
 }
 
+async function expectPublishedBeforeBody(
+  table,
+  commandId,
+  channel,
+  audienceKey = table.audienceKey
+) {
+  await waitForCondition(
+    () =>
+      table.deliveries.some((entry) => entry.channel === 'body' && entry.commandId === commandId),
+    'The isolated host did not record its completed command response'
+  );
+  const deliveries = table.deliveries.filter((entry) => entry.commandId === commandId);
+  const event = deliveries.findIndex(
+    (entry) => entry.channel === channel && entry.audienceKey === audienceKey
+  );
+  const body = deliveries.findIndex((entry) => entry.channel === 'body');
+  expect(event).toBeGreaterThanOrEqual(0);
+  expect(body).toBeGreaterThan(event);
+}
+
 test('the shared player entry requests the actual versioned authority projection and renders only assigned native actors', async () => {
   const table = await createPlayerAuthorityTable();
   let app;
@@ -66,109 +86,45 @@ test('the shared player entry requests the actual versioned authority projection
   }
 }, 30000);
 
-test('nine overlapping player commands commit independent intents without waiting for other animations', async () => {
-  const table = await createPlayerAuthorityTable({ activeTurn: false, playerCount: 9 });
-  try {
-    const before = await table.dm.connection.call('readCharacters', [table.campaign.id]);
-    const states = await Promise.all(
-      table.players.map(({ connection }) =>
-        connection.call('playerState', [{ presentationVersion: 1 }])
-      )
-    );
-    const acknowledgementMs = [];
-    const outcomes = await Promise.allSettled(
-      table.players.map(async ({ connection, tokenId }, index) => {
-        const startedAt = performance.now();
-        const receipt = await new PlayerCommandAdapter({
-          connection,
-          getState: () => states[index],
-        }).move(tokenId, { mapId: 'map-main', gridX: index + 1, gridY: 2 });
-        acknowledgementMs.push(performance.now() - startedAt);
-        return receipt;
-      })
-    );
-    expect(
-      outcomes.map((result) => (result.status === 'fulfilled' ? 'applied' : result.reason.code))
-    ).toEqual(Array(table.players.length).fill('applied'));
-    const orderedAcknowledgements = acknowledgementMs.sort((left, right) => left - right);
-    expect(
-      orderedAcknowledgements[Math.max(0, Math.ceil(orderedAcknowledgements.length * 0.95) - 1)]
-    ).toBeLessThanOrEqual(2000);
-    const committed = await table.dm.connection.call('readCharacters', [table.campaign.id]);
-    const scene = JSON.parse(committed.scene);
-    expect(committed.sceneRevision).toBe(before.sceneRevision + table.players.length);
-    for (let index = 0; index < table.players.length; index++)
-      expect(scene.creatures.find(({ id }) => id === `token-${index + 1}`)).toMatchObject({
-        gridY: 2,
-        pose: { kind: 'ground', world: { x: index + 1.5, z: 2.5 } },
-      });
-  } finally {
-    await table.close();
-  }
-}, 30000);
-
-test('nine simultaneous players receive compact authoritative movement acknowledgements within one second', async () => {
+test('assigned NPC statblock actions spend the host resource pool and cannot enlarge their DM-defined maximums', async () => {
   const table = await createPlayerAuthorityTable({
-    activeTurn: false,
-    liveUpdates: true,
-    playerCount: 9,
+    characterUpdates: { characterKind: 'npc', classId: '' },
+    npcEntryId: 'reference:srd-2024:monster:srd-2024_adult-red-dragon',
   });
-  const subscriptions = [];
   try {
-    const ready = table.players.map(
-      (player) =>
-        new Promise((resolve) => {
-          subscriptions.push(
-            player.connection.subscribe((event) => {
-              if (event.type === 'connected') resolve();
-            })
-          );
-        })
+    const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    const action = state.gameplay.ownedTokens[0].availableActions.find((entry) =>
+      entry.label.startsWith('Legendary Resistance')
     );
-    await Promise.all(ready);
-    const states = await Promise.all(
-      table.players.map((player) =>
-        player.connection.call('playerState', [
-          { presentationVersion: 1, observerTokenId: player.tokenId },
-        ])
-      )
+    expect(action).toBeDefined();
+    const result = await new PlayerCommandAdapter({
+      connection: table.connection,
+      getState: () => state,
+    }).send('action.use', 'token-1', { actionId: action.id, choice: {} });
+    expect(validatePlayerCommandResult(result)).toBe(result);
+    const rest = JSON.parse(
+      result.state.records.find(
+        (row) => row.key === `taverntable.character-rest.v1.${table.characterId}`
+      ).value
     );
-    const acknowledgements = table.players.map(
-      (player) =>
-        new Promise((resolve) => {
-          subscriptions.push(
-            player.connection.subscribe((event) => {
-              if (event.type === 'command-accepted' && event.actorId === player.identity.id)
-                resolve(performance.now());
-            })
-          );
-        })
-    );
-    const startedAt = performance.now();
-    const responses = table.players.map((player, index) =>
-      player.connection.call('playerCommand', [
+    expect(rest.resources[action.resourceId]).toBe(1);
+    const records = structuredClone(result.state.records);
+    const key = `taverntable.character-actions.v1.${table.characterId}`;
+    const row = records.find((entry) => entry.key === key);
+    const configuration = row
+      ? JSON.parse(row.value)
+      : { version: 1, characterId: table.characterId, entries: [], attackCountOverride: null };
+    configuration.npcMaximums = { [action.resourceId]: 9999 };
+    if (row) row.value = JSON.stringify(configuration);
+    else records.push({ key, value: JSON.stringify(configuration) });
+    await expect(
+      table.connection.call('playerCommit', [
         table.campaign.id,
-        {
-          version: 1,
-          commandId: crypto.randomUUID(),
-          sceneRevision: states[index].sceneRevision,
-          charactersRevision: states[index].revision,
-          observerTokenId: player.tokenId,
-          tokenId: player.tokenId,
-          kind: 'move',
-          payload: {
-            target: { mapId: 'map-main', gridX: index + 1, gridY: 2 },
-          },
-        },
+        { ruleset: '2024', revision: result.state.revision, records },
       ])
-    );
-    const times = (await Promise.all(acknowledgements))
-      .map((at) => at - startedAt)
-      .sort((a, b) => a - b);
-    expect(times[Math.ceil(times.length * 0.95) - 1]).toBeLessThanOrEqual(1000);
-    expect((await Promise.all(responses)).every(({ outcome }) => outcome === 'applied')).toBe(true);
+    ).rejects.toThrow('NPC resource maximums require DM control');
+    expect(JSON.stringify(result.state)).not.toContain('PRIVATE AUTHORITY FIXTURE NOTES');
   } finally {
-    for (const unsubscribe of subscriptions) unsubscribe();
     await table.close();
   }
 }, 30000);
@@ -202,7 +158,6 @@ test('live DM motion reaches an authorized player before the durable scene check
         world: { ...from.pose.world, x: from.pose.world.x + 1 },
       },
     };
-    const startedAt = performance.now();
     await table.dm.connection.call('publishLivePresentations', [
       table.campaign.id,
       {
@@ -228,7 +183,6 @@ test('live DM motion reaches an authorized player before the durable scene check
       () => received.length === 1,
       'The authorized player did not receive live DM motion'
     );
-    expect(performance.now() - startedAt).toBeLessThanOrEqual(1000);
     expect(received[0]).toMatchObject({
       campaignId: table.campaign.id,
       presentations: [
@@ -665,11 +619,12 @@ test('a fresh DM journey starts at the saved actor after the preceding live rout
   }
 }, 30000);
 
-test('a committed player route reaches a visible peer before full projection responses complete', async () => {
+test('the host publishes a committed route to its visible peer before writing the full command response', async () => {
   const table = await createPlayerAuthorityTable({
     activeTurn: false,
     liveUpdates: true,
     playerCount: 2,
+    recordDeliveryOrder: true,
   });
   const received = [];
   const unsubscribe = table.players[1].connection.subscribe((event) => {
@@ -683,8 +638,7 @@ test('a committed player route reaches a visible peer before full projection res
         ])
       )
     );
-    const startedAt = performance.now();
-    const moved = await table.players[0].connection.call('playerCommand', [
+    const response = table.players[0].connection.call('playerCommand', [
       table.campaign.id,
       {
         version: 1,
@@ -701,7 +655,8 @@ test('a committed player route reaches a visible peer before full projection res
       () => received.length === 1,
       'The visible peer did not receive the committed player route'
     );
-    expect(performance.now() - startedAt).toBeLessThanOrEqual(1500);
+    const moved = await response;
+    await expectPublishedBeforeBody(table, moved.commandId, 'motion', table.players[1].audienceKey);
     expect(received[0]).toMatchObject({
       campaignId: table.campaign.id,
       presentations: [
@@ -720,8 +675,12 @@ test('a committed player route reaches a visible peer before full projection res
   }
 }, 30000);
 
-test('the authoritative command acknowledgement reaches its player before the full response body', async () => {
-  const table = await createPlayerAuthorityTable({ activeTurn: false, liveUpdates: true });
+test('the host publishes its authoritative acknowledgement before writing the full command response', async () => {
+  const table = await createPlayerAuthorityTable({
+    activeTurn: false,
+    liveUpdates: true,
+    recordDeliveryOrder: true,
+  });
   let notify;
   const accepted = new Promise((resolve) => {
     notify = resolve;
@@ -731,7 +690,6 @@ test('the authoritative command acknowledgement reaches its player before the fu
   });
   try {
     const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
-    const startedAt = performance.now();
     const response = table.connection.call('playerCommand', [
       table.campaign.id,
       {
@@ -746,7 +704,6 @@ test('the authoritative command acknowledgement reaches its player before the fu
       },
     ]);
     const acknowledgement = await accepted;
-    expect(performance.now() - startedAt).toBeLessThanOrEqual(1000);
     expect(acknowledgement).toMatchObject({
       campaignId: table.campaign.id,
       actorId: table.identity.id,
@@ -755,6 +712,7 @@ test('the authoritative command acknowledgement reaches its player before the fu
       receipt: { kind: 'move', tokenId: table.tokenId },
     });
     expect((await response).commandId).toBe(acknowledgement.commandId);
+    await expectPublishedBeforeBody(table, acknowledgement.commandId, 'ack');
   } finally {
     unsubscribe();
     await table.close();

@@ -1,4 +1,5 @@
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
+import { ErrorHandler } from '../../../src/utils/error/ErrorHandler.js';
 
 test('disposing an interaction manager removes its input lifecycle listeners', () => {
   const canvas = document.createElement('canvas');
@@ -128,47 +129,33 @@ describe('InteractionManager.getGridCoordinatesFromClick', () => {
 
     const manager = new InteractionManager(gm);
     manager.isValidGridPosition = jest.fn(() => true);
-    manager.getMousePosition = jest.fn(() => {
-      throw new Error('2D fallback should not run when picking succeeds');
-    });
 
     const result = manager.getGridCoordinatesFromClick({ clientX: 10, clientY: 15 });
 
     expect(result).toEqual({ gridX: 2, gridY: 4 });
     expect(gm.pickingService.pickGroundSync).toHaveBeenCalledWith(10, 15, null);
-    expect(manager.getMousePosition).not.toHaveBeenCalled();
   });
 
-  test('falls back to 2D conversion when picking unavailable', () => {
-    const gm = {
-      is3DModeActive: jest.fn(() => true),
-    };
-
-    const manager = new InteractionManager(gm);
-    manager.getMousePosition = jest.fn(() => ({ mouseX: 5, mouseY: 6 }));
-    manager.convertToLocalCoordinates = jest.fn(() => ({ localX: 1, localY: 2 }));
-    manager.pickTopmostGridCellAt = jest.fn(() => ({ gridX: 1, gridY: 2 }));
-    manager.isValidGridPosition = jest.fn(() => true);
-
-    const result = manager.getGridCoordinatesFromClick({ clientX: 20, clientY: 30 });
-
-    expect(manager.getMousePosition).toHaveBeenCalled();
-    expect(manager.convertToLocalCoordinates).toHaveBeenCalledWith({ mouseX: 5, mouseY: 6 });
-    expect(manager.pickTopmostGridCellAt).toHaveBeenCalledWith(1, 2);
-    expect(result).toEqual({ gridX: 1, gridY: 2 });
-  });
-
-  test('a real 3D miss does not fall back to legacy 2D grid conversion', () => {
+  test('a valid 3D miss does not manufacture a grid target', () => {
     const manager = new InteractionManager({
       is3DModeActive: () => true,
       pickingService: { pickGroundSync: () => null },
     });
-    manager.getMousePosition = jest.fn(() => ({ mouseX: 5, mouseY: 6 }));
-    manager.convertToLocalCoordinates = jest.fn(() => ({ localX: 1, localY: 2 }));
-    manager.pickTopmostGridCellAt = jest.fn(() => ({ gridX: 1, gridY: 2 }));
     manager.isValidGridPosition = jest.fn(() => true);
     expect(manager.getGridCoordinatesFromClick({ clientX: 20, clientY: 30 })).toBeNull();
-    expect(manager.getMousePosition).not.toHaveBeenCalled();
+  });
+
+  test('unavailable 3D picking reports the failed input rather than using camera-less coordinates', () => {
+    const handle = jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
+    try {
+      const manager = new InteractionManager({ is3DModeActive: () => true });
+      expect(manager.getGridCoordinatesFromClick({ clientX: 20, clientY: 30 })).toBeNull();
+      expect(handle).toHaveBeenCalledTimes(1);
+      expect(handle.mock.calls[0][0].message).toBe('3D picking is unavailable');
+      expect(handle.mock.calls[0][3].stage).toBe('coordinate_conversion');
+    } finally {
+      handle.mockRestore();
+    }
   });
 
   test.each(['async', 'sync'])(

@@ -24,10 +24,7 @@ import {
   EXTERIOR_CAVERN_WALL_PADDING_FEET,
   publicCavernLayout,
 } from '../../campaigns/InteriorDungeonWalls.js';
-import {
-  CAVERN_FLOOR_LEVEL,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
-} from '../../terrain/generation/CavernInteriors.js';
+import { CAVERN_FLOOR_LEVEL } from '../../terrain/generation/CavernInteriors.js';
 
 export default class PublicPlayerLocation {
   constructor(assets) {
@@ -145,7 +142,7 @@ export default class PublicPlayerLocation {
         seed: map.terrain.seed,
         floorFeet,
         feetPerLevel,
-        recipeVersion: exterior.version ?? SHAPED_CAVERN_EXTERIOR_VERSION,
+        recipeVersion: exterior.version,
         requireComplete: false,
       })
     );
@@ -154,7 +151,7 @@ export default class PublicPlayerLocation {
       paddingFeet,
       areaId: area.id,
       shape: exterior.shape,
-      version: exterior.version ?? SHAPED_CAVERN_EXTERIOR_VERSION,
+      version: exterior.version,
       footprintPlanes: interiorAreaFootprintPlanes(area),
     };
     this.exteriorCavernWalls.set(id, value);

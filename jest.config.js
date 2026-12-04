@@ -6,6 +6,7 @@ module.exports = {
     '<rootDir>/.attic/',
     '<rootDir>/tools/',
     '[\\\\/]tests[\\\\/]cloud[\\\\/]',
+    '[\\\\/]tests[\\\\/]node[\\\\/]',
     '[\\\\/]tests[\\\\/]browser[\\\\/]',
     '<rootDir>/devworkflow/',
   ],

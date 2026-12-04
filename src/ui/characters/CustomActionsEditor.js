@@ -12,9 +12,8 @@ export default class CustomActionsEditor {
     this.root.className = 'sheet-custom-actions';
     this.root.setAttribute('aria-label', 'Custom ability editor');
     this.root.innerHTML = `
-      <details>
+      <details data-sheet-disclosure="custom-abilities">
         <summary>Custom abilities &amp; attack settings</summary>
-        <p>Configure unsupported features here. Play buttons track costs/uses; conditions and effects remain manual.</p>
         <div class="sheet-custom-attack-count">
           <label><input type="checkbox" aria-label="Override attacks per action"> Override class attacks per Attack action</label>
           <input type="number" min="1" max="10" step="1" value="2" aria-label="Attacks per Attack action">
@@ -151,8 +150,7 @@ export default class CustomActionsEditor {
           <button type="button" data-custom-action="delete" data-id="${entry.id}">Delete</button>
         </article>`
           )
-          .join('') ||
-          '<p>No custom abilities. Standard class options are supplied automatically where supported.</p>'
+          .join('') || '<p>No custom abilities.</p>'
       );
       this._visibility();
     } catch (error) {

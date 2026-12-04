@@ -46,6 +46,7 @@ export const HEARTHFOLD_BUILDING_VERSIONS = Object.freeze([
   HEARTHFOLD_FARMHOUSE_VERSION,
   HEARTHFOLD_STABLE_VERSION,
   HEARTHFOLD_GRANARY_VERSION,
+  ...HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
 ]);
 export const HEARTHFOLD_COTTAGE_KIT = Object.freeze({
   wall: 'hearthfold-cottage-wall',
@@ -685,6 +686,7 @@ const scenery = (
   });
 
 export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
+  ...HEARTHFOLD_VILLAGE_ASSETS,
   ...scenery('tree', 'tree', ['forestTemperate'], 6.2, [
     ['hearthfold-oak-01', 'HF_Nat_Tree_Oak_01', 'assets/protected/hearthfold-oak-01.ttasset'],
     ['hearthfold-oak-02', 'HF_Nat_Tree_Oak_02', 'assets/protected/hearthfold-oak-02.ttasset'],
@@ -2392,3 +2394,7 @@ const byId = new Map(
 export function getHearthfoldAsset(id) {
   return byId.get(id) || null;
 }
+import {
+  HEARTHFOLD_VILLAGE_ASSETS,
+  HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
+} from './HearthfoldVillageAssets.js';

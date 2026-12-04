@@ -94,7 +94,12 @@ beforeEach(() => {
       }),
     },
     token3DAdapter: { setSelectedToken: jest.fn(async () => {}) },
-    sceneAutosave: { ready: true, subscribe: () => unsubscribe },
+    sceneAutosave: { ready: true, subscribe: () => unsubscribe, flush: jest.fn(async () => {}) },
+    inputCoordinator: {
+      removeToken: jest.fn((token) => {
+        gm.placedTokens = gm.placedTokens.filter((entry) => entry !== token);
+      }),
+    },
   };
   sheets = { open: jest.fn(async () => true), refresh: jest.fn(), destroy: jest.fn() };
   SavedCharacterSheets.mockImplementation(() => sheets);
@@ -118,8 +123,71 @@ test('the actual page puts campaign characters first without the old token palet
   );
   expect(page.getElementById('creature-content')).toBeNull();
   expect(
-    roster.list.compareDocumentPosition(roster.createForm) & Node.DOCUMENT_POSITION_FOLLOWING
+    roster.list.compareDocumentPosition(roster.root.querySelector('[data-create-character]')) &
+      Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
+  expect(roster.root.querySelector('form')).toBeNull();
+  expect(page.getElementById('token-remove')).toBeNull();
+});
+
+test('Create Character opens the in-app form and closing returns focus without creating a record', () => {
+  const button = roster.root.querySelector('[data-create-character]');
+  button.focus();
+  button.click();
+  const modal = document.querySelector('[data-character-create-dialog]');
+  expect(modal.getAttribute('role')).toBe('dialog');
+  expect(modal.contains(roster.createForm)).toBe(true);
+  expect(document.activeElement).toBe(roster.createForm.elements.namedItem('name'));
+  modal.querySelector('[data-cancel]').click();
+  expect(document.querySelector('[data-character-create-dialog]')).toBeNull();
+  expect(document.activeElement).toBe(button);
+  expect(library.create).not.toHaveBeenCalled();
+});
+
+test('collapsed PC, NPC and disposition groups survive refreshes and filtering', () => {
+  const group = (id) => roster.list.querySelector(`[data-character-group="${id}"]`);
+  for (const id of ['pc', 'npc', 'npc-friendly']) {
+    expect(group(id).open).toBe(true);
+    group(id).open = false;
+  }
+  records.get('npc').name = 'Renamed NPC';
+  roster.render();
+  for (const id of ['pc', 'npc', 'npc-friendly']) expect(group(id).open).toBe(false);
+  roster.search.value = 'hero';
+  roster.search.dispatchEvent(new Event('input'));
+  expect(group('npc-friendly')).toBeNull();
+  roster.search.value = '';
+  roster.search.dispatchEvent(new Event('input'));
+  for (const id of ['pc', 'npc', 'npc-friendly']) expect(group(id).open).toBe(false);
+});
+
+test('Remove from map removes only the placement and saves without deleting the character', async () => {
+  roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="remove"]').click();
+  await settle();
+  expect(gm.inputCoordinator.removeToken).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'npc-token' })
+  );
+  expect(gm.sceneAutosave.flush).toHaveBeenCalledTimes(2);
+  expect(gm.placedTokens).toHaveLength(0);
+  expect(records.get('npc').hp.current).toBe(7);
+  expect(
+    roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="place"]')
+  ).not.toBeNull();
+});
+
+test('the creature picker names the model Zombie while retaining legacy saved appearance compatibility', async () => {
+  const option = roster.createForm.querySelector('datalist option[value="Zombie"]');
+  expect(option.label).toBe('Zombie');
+  expect(option.textContent).not.toContain('monk');
+  roster.createForm.elements.name.value = 'Walker';
+  roster.createForm.elements.tokenAppearance.value = 'Zombie';
+  roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await settle();
+  expect(library.create).toHaveBeenCalledWith(
+    'Walker',
+    expect.objectContaining({ tokenAppearance: 'monk' })
+  );
+  expect(records.get('new-character').name).toBe('Walker');
 });
 
 test('saved cards use their persisted appearance and are grouped without a next-sprite workflow', () => {
@@ -171,6 +239,8 @@ test('expanded character and assignment controls survive a roster refresh', () =
 });
 
 test('DM creation saves the chosen token and NPC group before the new card can be dragged', async () => {
+  roster.list.querySelector('[data-character-group="npc"]').open = false;
+  roster.root.querySelector('[data-create-character]').click();
   roster.createForm.elements.name.value = 'New guard';
   roster.createForm.elements.tokenAppearance.value = 'Knight';
   roster.createForm.elements.characterKind.value = 'npc';
@@ -184,6 +254,8 @@ test('DM creation saves the chosen token and NPC group before the new card can b
   expect(roster.list.querySelector('[data-roster-character="new-character"]').draggable).toBe(true);
   expect(gm.placedTokens).toHaveLength(1);
   expect(sheets.open).not.toHaveBeenCalled();
+  expect(document.querySelector('[data-character-create-dialog]')).toBeNull();
+  expect(roster.list.querySelector('[data-character-group="npc"]').open).toBe(true);
 });
 
 test('saved appearances survive a fresh roster and existing tokens remain draggable for the DM', () => {
@@ -268,14 +340,17 @@ test('Place remains a click alternative and Escape cancels without altering the 
 });
 
 test('save failures stay visible and destroying the roster releases subscriptions', async () => {
+  roster.root.querySelector('[data-create-character]').click();
   library.create.mockRejectedValueOnce(new Error('Host unavailable'));
   roster.createForm.elements.name.value = 'New hero';
   roster.createForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await settle();
   expect(roster.status.textContent).toContain('Host unavailable');
+  expect(roster.createStatus.textContent).toContain('Host unavailable');
   expect(GameErrors.input).toHaveBeenCalled();
   roster.destroy();
   expect(unsubscribe).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[data-character-create-dialog]')).toBeNull();
 });
 
 test('players cannot construct the DM creation and assignment menu', () => {

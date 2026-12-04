@@ -140,6 +140,8 @@ export default class CampaignCharacters {
         'remove',
         'setRemaining',
         'setAttackCount',
+        'setNpcMaximum',
+        'resetNpcTurn',
         'setTargetingProfile',
         'consume',
         'undo',

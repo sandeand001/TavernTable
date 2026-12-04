@@ -1,3 +1,4 @@
+import { DEFAULT_CHARACTER_ID } from '../../../../src/config/CharacterCatalog.js';
 import * as three from 'three';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
@@ -271,16 +272,6 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
     expect(f.data.current).toBe('actionCoverHold');
   });
 
-  test('removing the supporting cover wall releases the held crouch', async () => {
-    const f = await fixture(type, 24);
-    await f.adapter.playTokenAction(f.token, 'action-cover');
-    finishHumanoid(f);
-    f.gm.getTerrainHeight = () => 0;
-    for (let frame = 0; frame < 40; frame++) stepHumanoid(f);
-    expect(f.data.current).toBe('idle');
-    expect(f.adapter._getManualAnimationState(f.token)).toBeNull();
-  });
-
   test('Dodge visibly travels outward and walks back without changing its logical position', async () => {
     const f = await fixture(type, 0);
     const world = { ...f.token.world };
@@ -349,15 +340,6 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
     expect(library.get(characterId)).toEqual(before);
   });
 
-  test('Cover rejects a scene with no adjacent wall', async () => {
-    const f = await fixture(type, 0);
-    expect(f.adapter.getManualActionAvailability(f.token, 'action-cover').allowed).toBe(false);
-    await expect(f.adapter.playTokenAction(f.token, 'action-cover')).rejects.toThrow(
-      /adjacent wall/
-    );
-    expect(f.data.current).toBe('idle');
-  });
-
   test('Cover smoothly aligns the crouched body with a valid wall and preserves its cell', async () => {
     const f = await fixture(type, 24);
     await f.adapter.playTokenAction(f.token, 'action-cover');
@@ -376,5 +358,27 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
     for (let frame = 0; frame < 40; frame++) stepHumanoid(f);
     expect(f.data.current).toBe('idle');
     expect(f.token.world).toEqual(held);
+  });
+});
+
+describe('shared manual-action lifecycle and eligibility contracts', () => {
+  const type = DEFAULT_CHARACTER_ID;
+  test('removing the supporting cover wall releases the held crouch', async () => {
+    const f = await fixture(type, 24);
+    await f.adapter.playTokenAction(f.token, 'action-cover');
+    finishHumanoid(f);
+    f.gm.getTerrainHeight = () => 0;
+    for (let frame = 0; frame < 40; frame++) stepHumanoid(f);
+    expect(f.data.current).toBe('idle');
+    expect(f.adapter._getManualAnimationState(f.token)).toBeNull();
+  });
+
+  test('Cover rejects a scene with no adjacent wall', async () => {
+    const f = await fixture(type, 0);
+    expect(f.adapter.getManualActionAvailability(f.token, 'action-cover').allowed).toBe(false);
+    await expect(f.adapter.playTokenAction(f.token, 'action-cover')).rejects.toThrow(
+      /adjacent wall/
+    );
+    expect(f.data.current).toBe('idle');
   });
 });

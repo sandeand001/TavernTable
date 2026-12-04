@@ -100,3 +100,36 @@ test('invalid roll summaries fail before costs and valid history summaries are i
   expect(session.historyEntry(hero, use.sequence).rollResult.total).toBe(8);
   expect(session.status(hero).bonusActions).toBe(0);
 });
+
+test('a history follow-up is linked to a valid part of its original use without spending costs again', () => {
+  const used = session.useAction(hero, 'attack:unarmed');
+  const request = used.followups[0];
+  const roll = {
+    label: request.label,
+    expression: request.expression,
+    rollText: 'Unarmed strike damage = 1',
+    parentSequence: used.sequence,
+    parentPart: 0,
+  };
+  expect(() => session.recordRoll(session.captureRoll(hero), { ...roll, parentPart: 99 })).toThrow(
+    'follow-up'
+  );
+  expect(() =>
+    session.recordRoll(session.captureRoll(hero), { ...roll, parentSequence: undefined })
+  ).toThrow('invalid fields');
+  session.recordRoll(session.captureRoll(hero), roll);
+  expect(session.history(hero)).toEqual([
+    expect.objectContaining({ type: 'roll', parentSequence: used.sequence, parentPart: 0 }),
+    expect.objectContaining({ type: 'use', sequence: used.sequence }),
+  ]);
+  expect(session.status(hero)).toMatchObject({ actions: 1, bonusActions: 1, reactions: 1 });
+  const saved = session.snapshot();
+  const restored = new CombatSession({ library });
+  restored.restore(saved, [hero, other]);
+  expect(restored.history(hero)[0]).toMatchObject({
+    parentSequence: used.sequence,
+    parentPart: 0,
+  });
+  saved.histories[0].entries[0].parentPart = 99;
+  expect(() => restored.restore(saved, [hero, other])).toThrow();
+});

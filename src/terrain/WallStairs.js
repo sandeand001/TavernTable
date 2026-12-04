@@ -15,18 +15,13 @@ export function wallStairFootprint(spec) {
   return {
     mode,
     lengthFeet: mode === 'switchback' ? 55 : count * 5 + 5,
-    widthFeet:
-      mode === 'switchback'
-        ? (spec.wallStairVersion ?? 1) >= 2
-          ? Math.max(2, Math.ceil(spec.heightFeet / 10)) * 7.5
-          : 15
-        : 5,
+    widthFeet: mode === 'switchback' ? Math.max(2, Math.ceil(spec.heightFeet / 10)) * 7.5 : 5,
   };
 }
 
 export function validateWallStairs(spec) {
   if (
-    ![1, 2].includes(spec.wallStairVersion ?? 1) ||
+    (spec.wallStairVersion ?? 2) !== 2 ||
     !['auto', 'straight', 'switchback'].includes(spec.wallStairLayout ?? 'straight') ||
     !['forward', 'reverse'].includes(spec.wallStairDirection ?? 'forward') ||
     !['near', 'far'].includes(spec.wallStairSide ?? 'near') ||
@@ -92,15 +87,14 @@ export function wallStairLayout(spec) {
     const flights = Math.max(2, Math.ceil(spec.heightFeet / 10)),
       rise = spec.heightFeet / flights;
     const lane = 7.5;
-    const solid = (spec.wallStairVersion ?? 1) >= 2;
     for (let flight = 0; flight < flights; flight++) {
       const forward = flight % 2 === 0,
-        z = solid ? (flights - 1 - flight) * lane : forward ? 0 : lane,
+        z = (flights - 1 - flight) * lane,
         floor = flight * rise;
       for (let i = 0; i < 8; i++) {
         const x = forward ? 7.5 + i * 5 : 42.5 - i * 5,
           top = floor + (rise * (i + 1)) / 8;
-        slab(`stair-${flight * 8 + i}`, x, z, x + 5, z + lane, top, !solid);
+        slab(`stair-${flight * 8 + i}`, x, z, x + 5, z + lane, top, false);
         path.push(point({ x: x + 2.5, y: top, z: z + lane / 2 }));
       }
       const x = forward ? 47.5 : 0,
@@ -108,21 +102,18 @@ export function wallStairLayout(spec) {
       slab(
         flight === flights - 1 ? 'stair-landing' : `stair-turn-${flight}`,
         x,
-        flight === flights - 1 ? -2.5 : solid ? z - lane : 0,
+        flight === flights - 1 ? -2.5 : z - lane,
         x + 7.5,
-        solid ? z + lane : lane * 2,
+        z + lane,
         top,
-        !solid
+        false
       );
       path.push(point({ x: x + 3.75, y: top, z: z + lane / 2 }));
-      if (flight < flights - 1)
-        path.push(
-          point({ x: x + 3.75, y: top, z: solid ? z - lane / 2 : forward ? lane * 1.5 : lane / 2 })
-        );
+      if (flight < flights - 1) path.push(point({ x: x + 3.75, y: top, z: z - lane / 2 }));
     }
     topX = flights % 2 ? 47.5 : 0;
     path.push(point({ x: topX + 3.75, y: spec.heightFeet, z: -2.5 }));
-    entry = point({ x: 5, y: 0, z: solid ? (flights - 0.5) * lane : lane / 2 });
+    entry = point({ x: 5, y: 0, z: (flights - 0.5) * lane });
     exit = point({ x: topX + 3.75, y: spec.heightFeet, z: -2.5 });
   }
   const a = point({ x: topX - 0.6, y: spec.heightFeet, z: 0.01 });

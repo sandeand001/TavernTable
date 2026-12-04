@@ -62,6 +62,8 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
   );
   const wallHeightFeet = Math.max(10, Math.ceil(tallestWindow / 10) * 10);
   const natural = CAVERN_BIOME_KEYS.includes(terrain.biome);
+  const shapedWalls =
+    !natural && terrain.geometry?.volumes.some(({ id }) => id.endsWith(':shape:wall'));
   const feetPerLevel = (terrain.worldElevationUnit * CELL_FEET) / grid.tileWorldSize;
   const floorFeet = natural
     ? Math.min(...terrain.heights.flatMap((row, z) => row.filter((_, x) => inside(x, z)))) *
@@ -151,6 +153,7 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
         for (const [side, [dx, dz]] of Object.entries(DIRECTIONS)) {
           if (inside(x + dx, z + dz)) continue;
           const edge = `${x}:${z}:${side}`;
+          if (shapedWalls && !openingEdges.has(edge)) continue;
           const window = openingEdges.get(edge);
           const segments = window
             ? [

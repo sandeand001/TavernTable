@@ -23,6 +23,7 @@ import {
   hearthfoldSmithyFixtures,
   HEARTHFOLD_SMITHY_ENTRIES,
   buildingLevels,
+  buildingVolumes,
   buildingLevelElevation,
   cellarAccessLayout,
   structureDisplayName,
@@ -164,7 +165,16 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
   const anchor = contentFrame
     ? { ...contentFrame, quarterTurns }
     : {
-        originFeet: desired,
+        originFeet: hearthfoldVillageNativeLevels(spec).some(({ id }) => id === floor)
+          ? mapFeetToCampaign(
+              owner,
+              buildingLocalToFeet(spec, {
+                x: -length / 2 - 2.5,
+                y: buildingLevelElevation(spec, floor),
+                z: -width / 2 - 2.5,
+              })
+            )
+          : desired,
         quarterTurns,
         grid: { tileWorldSize: unit },
       };
@@ -310,11 +320,11 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
   const levels = buildingLevels(spec),
     index = levels.findIndex((level) => level.id === floor);
   const incoming =
-    index > 0
+    index > 0 && spec.building.stairs
       ? buildingStairs(spec, levels[index].elevationFeet - levels[index - 1].elevationFeet)
       : null;
   const stairs =
-    index < levels.length - 1
+    index < levels.length - 1 && spec.building.stairs
       ? buildingStairs(spec, levels[index + 1].elevationFeet - levels[index].elevationFeet)
       : null;
   const move = (point) => ({ x: point.x + offset.x, y: point.y, z: point.z + offset.z });
@@ -369,6 +379,31 @@ function floorMap(owner, spec, floor, previous, gridSize = null) {
           }),
         },
       });
+  const nativeLevel = hearthfoldVillageNativeLevels(spec).find(({ id }) => id === floor);
+  if (nativeLevel) {
+    cut('village-deck-clear', { x: 0, y: -1000, z: 0 }, { x: cols * 5, y: 0.01, z: rows * 5 });
+    const translate = (point) => ({
+      x: point.x + length / 2 + offset.x,
+      y: point.y - nativeLevel.elevationFeet,
+      z: point.z + width / 2 + offset.z,
+    });
+    for (const volume of buildingVolumes({ ...spec, baseFeet: 0 })) {
+      if (!/-native-(?:watch-deck|lookout-deck|lookout-hatch)$/.test(volume.id)) continue;
+      const input = {
+        id: `${prefix}village:${volume.id}`,
+        layerId: volume.layerId,
+        bounds: { min: translate(volume.bounds.min), max: translate(volume.bounds.max) },
+      };
+      input.bounds.min.x = Math.max(0, input.bounds.min.x);
+      input.bounds.min.z = Math.max(0, input.bounds.min.z);
+      input.bounds.max.x = Math.min(cols * 5, input.bounds.max.x);
+      input.bounds.max.z = Math.min(rows * 5, input.bounds.max.z);
+      if (input.bounds.min.x >= input.bounds.max.x || input.bounds.min.z >= input.bounds.max.z)
+        continue;
+      if (volume.operation === 'subtract') geometry.carve(input);
+      else geometry.addSolid(input);
+    }
+  }
   const saved = geometry.save();
   if (!previous && spec.building.cellarLayout) {
     const rooms = createCastleCellarRooms(spec, floor, offset.x, offset.z);
@@ -813,17 +848,23 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
   for (const owner of owners) {
     for (const spec of owner.terrain.geometry?.structures || []) {
       if (!spec.building) continue;
-      if (spec.building.interiorMode === 'separate') {
+      const outsideLevels = ['separate', 'open'].includes(spec.building.interiorMode)
+        ? hearthfoldVillageNativeLevels(spec)
+        : null;
+      if (outsideLevels) {
         if (
           [...previous.values()].some(
-            (map) => map.building?.ownerMapId === owner.id && map.building.structureId === spec.id
+            (map) =>
+              map.building?.ownerMapId === owner.id &&
+              map.building.structureId === spec.id &&
+              !outsideLevels.some(({ id }) => id === map.building.floor)
           )
         )
           throw new Error('A separate interior cannot replace existing building floors');
-        continue;
+        if (!outsideLevels.length) continue;
       }
       const floors = [];
-      for (const { id: floor } of buildingLevels(spec)) {
+      for (const { id: floor } of outsideLevels ?? buildingLevels(spec)) {
         const id = buildingFloorId(owner.id, spec.id, floor);
         const old = previous.get(id);
         if (isStructureTranslation(oldMaps.get(id), spec)) translatedMaps.add(id);
@@ -843,7 +884,7 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
         floors.push(map);
         maps.push(map);
       }
-      if (spec.kind !== 'cellar' && !entryUsesBuildingJoin(owner, spec)) {
+      if (!outsideLevels && spec.kind !== 'cellar' && !entryUsesBuildingJoin(owner, spec)) {
         const entry = buildingEntryDoor(spec);
         const entries =
           spec.appearance?.kit === HEARTHFOLD_SMITHY_VERSION
@@ -1065,3 +1106,4 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
     next.view.cameras = next.view.cameras.filter((camera) => byId.has(camera.mapId));
   return next;
 }
+import { hearthfoldVillageNativeLevels } from '../config/assets/HearthfoldVillageAssets.js';

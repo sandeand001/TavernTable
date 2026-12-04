@@ -3,12 +3,11 @@ import SidebarController from '../../../src/ui/SidebarController.js';
 function buildBasicSidebarDOM() {
   document.body.innerHTML = `
     <div id="sidebar-tabs">
-      <button id="dice-tab" class="tab-button" data-tab="dice-log" aria-controls="dice-log-panel"></button>
+      <button id="creatures-tab" class="tab-button" data-tab="creatures" aria-controls="creatures-panel"></button>
       <button id="biomes-tab" class="tab-button" data-tab="biomes" aria-controls="biomes-panel">Map creation</button>
     </div>
-    <div id="dice-log-panel" class="tab-panel"></div>
+    <div id="creatures-panel" class="tab-panel"></div>
     <div id="biomes-panel" class="tab-panel"></div>
-    <div id="dice-log-content"></div>
     <input type="checkbox" id="terrain-mode-toggle" />
     <div id="terrain-tools" style="display:none;"></div>
   `;
@@ -55,7 +54,7 @@ describe('SidebarController terrain mode auto-reset', () => {
     expect(window.gameManager.disableTerrainMode).not.toHaveBeenCalled();
 
     // Switch to another tab should auto-disable terrain mode
-    controller.switchTab('dice-log');
+    controller.switchTab('creatures');
 
     expect(toggleEl.checked).toBe(false);
     expect(toolsEl.style.display).toBe('none');
@@ -75,7 +74,7 @@ describe('SidebarController terrain mode auto-reset', () => {
     toggleEl.checked = true;
     toolsEl.style.display = 'block';
 
-    controller.switchTab('dice-log');
+    controller.switchTab('creatures');
 
     expect(toggleEl.checked).toBe(false);
     expect(toolsEl.style.display).toBe('none');

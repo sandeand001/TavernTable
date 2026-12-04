@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Ten Hearthfold packs have 180 selected encrypted models for
+local hosts. Eleven Hearthfold packs have 222 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -50,6 +50,15 @@ the existing procedural door controls opening and closing.
 The open smithy pilot uses the Village workshop with roof and roofless views
 clipped in memory, plus a Crafting Stations quench trough. Its authored forge,
 anvil and other built-in workstations are static fixtures with physical bounds.
+The source-backed village-support review adds the actual rotunda, cairn,
+Village watchtower, Camps lookout/gate and new cargo/apsidal compositions.
+Native tower floors and external ladders use measured source elevations rather
+than ten-foot house stairs. Roof, door-frame and roof-junction derivatives adapt
+authenticated geometry in memory without distributing plaintext models.
+Public `nativeBuildingVolumeIds` identifies only existing additive collision
+volumes whose visible surfaces are supplied by ready native models. It is
+validated against the delivered geometry, does not remove physics, and retains
+physical picking; it must not expose a second proxy shell or roof to players.
 
 Standing shop shelves support saved `hearthfold-shelf-finish-*` variants:
 original green, natural wood, dusty blue and muted burgundy. The original

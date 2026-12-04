@@ -129,6 +129,19 @@ export function restoreCombat(data, tokens, library) {
       entries.set(entry.sequence, entry);
       saved.push(entry);
     }
+    for (const entry of saved) {
+      if (entry.parentPart === undefined) continue;
+      const parent = entries.get(entry.parentSequence);
+      if (
+        entry.type !== 'roll' ||
+        !identifier(entry.parentSequence) ||
+        !integer(entry.parentPart, 0, 29) ||
+        parent?.type !== 'use' ||
+        parent.characterId !== group.characterId ||
+        parent.followups[entry.parentPart]?.expression !== entry.expression
+      )
+        fail();
+    }
     histories.set(group.characterId, saved);
   }
   const states = new Map();
@@ -143,7 +156,7 @@ export function restoreCombat(data, tokens, library) {
       budget.restrictedActions > budget.actions ||
       FLAGS.some((key) => typeof budget[key] !== 'boolean') ||
       !finite(budget.movementBonus, -10000, 10000) ||
-      (budget.dashes !== undefined && !integer(budget.dashes, 0, 20)) ||
+      !integer(budget.dashes, 0, 20) ||
       !finite(row.movementSpent, 0, 1000000) ||
       !record(budget.customTurnUses) ||
       Object.entries(budget.customTurnUses).some(
@@ -177,7 +190,6 @@ export function restoreCombat(data, tokens, library) {
       fail();
     states.set(token, {
       ...clone(budget),
-      dashes: budget.dashes ?? 0,
       movementSpent: row.movementSpent,
       recent: row.recent.map((id) => entries.get(id)),
       undo: [],

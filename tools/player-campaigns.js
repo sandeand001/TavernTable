@@ -526,7 +526,8 @@ class PlayerCampaigns {
       charactersRevision < 0 ||
       !Array.isArray(presentations) ||
       presentations.length > 256 ||
-      new Set(presentations.map((entry) => entry?.commandId)).size !== presentations.length
+      new Set(presentations.map((entry) => `${entry?.kind}:${entry?.commandId}`)).size !==
+        presentations.length
     )
       throw presentationError('Shared scene presentations must be a bounded, unique list');
     let scene;

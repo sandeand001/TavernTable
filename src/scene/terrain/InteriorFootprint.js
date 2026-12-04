@@ -45,7 +45,9 @@ export function interiorFootprint(map, geometry) {
     (cached.maskSignature ?? null) === maskSignature
   )
     return cached.value;
-  if (mask) {
+  const volumes = geometry.save().volumes;
+  const standaloneShape = volumes.some(({ id }) => id.includes(':shape:exterior:'));
+  if (mask && !standaloneShape) {
     const rectangles = interiorMaskRectangles(mask);
     const value = {
       signature: `cells:${maskSignature}`,
@@ -61,7 +63,6 @@ export function interiorFootprint(map, geometry) {
     if (cacheable) footprints.set(geometry, { revision: geometry.revision, maskSignature, value });
     return value;
   }
-  const volumes = geometry.save().volumes;
   const walls = volumes.filter(
     (volume) =>
       volume.operation === 'add' &&

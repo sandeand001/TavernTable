@@ -22,15 +22,17 @@ import {
   HEARTHFOLD_INTERIOR_WINDOW,
   HEARTHFOLD_INTERIOR_WINDOWS,
   HEARTHFOLD_SMITHY_VERSION,
-  HEARTHFOLD_VILLAGE_SHOP_KIT,
 } from '../config/assets/HearthfoldAssets.js';
-import { boundsOverlap } from '../terrain/ConvexGeometry.js';
+import {
+  HEARTHFOLD_VILLAGE_SUPPORT,
+  getHearthfoldVillageSupport,
+} from '../config/assets/HearthfoldVillageAssets.js';
+import { mappedWindowView } from './CampaignLogicalPassages.js';
 import {
   getConstructionAppearance,
   getConstructionPalette,
 } from '../config/biome/ConstructionPalettes.js';
 import { darkenColor, lightenColor } from '../utils/color/ColorUtils.js';
-import { sameJsonMultiset } from '../utils/JsonValue.js';
 import {
   createHearthfoldBakery,
   createHearthfoldBarn,
@@ -71,7 +73,7 @@ import {
   releaseConstructionAssets,
 } from '../scene/terrain/ConstructionAssets.js';
 
-function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, subject }) {
+export function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, subject }) {
   const scene = CampaignWorld.fromScene(input, context).save();
   const id = ownerMapId ?? scene.view.mapId;
   const owner = scene.maps.find((map) => map.id === id);
@@ -1495,7 +1497,7 @@ export function prepareHearthfoldLandmarkShowcaseLayout(input, context, options 
   return assemblePilot(scene, owner, id, context, structures, 'Hearthfold village landmarks');
 }
 
-function nativePilotModelCache(gameManager, owner) {
+export function nativePilotModelCache(gameManager, owner) {
   const cache = gameManager?.modelAssetCache;
   if (
     !cache?.getModel ||
@@ -1513,17 +1515,22 @@ function nativePilotModelCache(gameManager, owner) {
   };
 }
 
-function mountHearthfoldInteriorWindows(map, placements) {
+function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) {
   const panes = placements.filter(({ modelKey }) => HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey));
   if (!panes.length) return false;
   let changed = false;
-  const walls = (map.terrain.geometry?.volumes ?? [])
-    .filter(({ operation }) => operation === 'add')
-    .map(({ bounds }) => bounds);
+  const walls = world
+    ? world
+        .getMapGeometry(map.id)
+        .getSolidCells()
+        .map(({ bounds }) => bounds)
+    : (map.terrain.geometry?.volumes ?? [])
+        .filter(({ operation }) => operation === 'add')
+        .map(({ bounds }) => bounds);
   if (map.grid.exteriorWalls === true) {
-    const { cells, paddingFeet } = createInteriorExteriorWalls(map, [], {
-      assetPack: 'hearthfold',
-    });
+    const { cells, paddingFeet } =
+      world?.getExteriorInteriorWalls(map.id) ??
+      createInteriorExteriorWalls(map, [], { assetPack: 'hearthfold' });
     walls.push(
       ...cells.map(({ bounds }) => ({
         min: { x: bounds.min.x - paddingFeet, y: bounds.min.y, z: bounds.min.z - paddingFeet },
@@ -1548,23 +1555,46 @@ function mountHearthfoldInteriorWindows(map, placements) {
     const inward = horizontal ? Math.cos(pane.angleRadians) : Math.sin(pane.angleRadians);
     if (!Number.isFinite(inward) || Math.abs(Math.abs(inward) - 1) > 1e-6)
       throw new Error('A Hearthfold interior window requires a wall-aligned rotation');
-    let wallFace = null;
-    for (const bounds of walls) {
-      if (
-        bounds.max.y <= point.y + 1 ||
-        bounds.min.y > point.y + 1 ||
-        bounds.max[normal] - bounds.min[normal] > 2 ||
-        alongFeet < bounds.min[along] - 1e-6 ||
-        alongFeet > bounds.max[along] + 1e-6
-      )
-        continue;
-      const face = inward > 0 ? bounds.max[normal] : bounds.min[normal];
-      if (
-        Math.abs(face - point[normal]) < 2 &&
-        (wallFace === null || inward * (face - wallFace) > 0)
-      )
-        wallFace = face;
+    let samples = [alongFeet];
+    if (world) {
+      const side = horizontal ? (inward > 0 ? 'north' : 'south') : inward > 0 ? 'west' : 'east';
+      const passage = world
+        .getLogicalPassages(map.id)
+        .find(
+          (passage) =>
+            passage.version === 6 &&
+            passage.ends.some(
+              (end) =>
+                end.mapId === map.id &&
+                end.side === side &&
+                Math.floor(end.offsetFeet / 5) === Math.floor(alongFeet / 5)
+            )
+        );
+      if (!passage) throw new Error('A shaped Hearthfold window requires its mapped opening');
+      const width = mappedWindowView(world, passage, map.id).widthFeet;
+      samples = [alongFeet - width / 2 - 0.25, alongFeet + width / 2 + 0.25];
     }
+    let wallFace = null;
+    let common = null;
+    for (const sample of samples) {
+      const faces = walls
+        .filter(
+          (bounds) =>
+            bounds.max.y > point.y + 1 &&
+            bounds.min.y <= point.y + 1 &&
+            bounds.max[normal] - bounds.min[normal] <= 2 &&
+            sample >= bounds.min[along] - 1e-6 &&
+            sample <= bounds.max[along] + 1e-6
+        )
+        .map((bounds) => (inward > 0 ? bounds.max[normal] : bounds.min[normal]))
+        .filter((face) => Math.abs(face - point[normal]) < 2);
+      common =
+        common === null
+          ? faces
+          : common.filter((face) => faces.some((other) => Math.abs(face - other) < 1e-6));
+    }
+    for (const face of common ?? [])
+      if (wallFace === null || inward * (face - wallFace) > 0) wallFace = face;
     if (wallFace === null)
       throw new Error('A Hearthfold interior window requires a physical room wall');
     const value = wallFace + Math.sign(inward) * 0.025;
@@ -1605,8 +1635,14 @@ function mountHearthfoldInteriorWindows(map, placements) {
   return changed;
 }
 
-async function stagePilotFurniture(gameManager, modelAssetCache, map, placements) {
-  mountHearthfoldInteriorWindows(map, placements);
+export async function stagePilotFurniture(
+  gameManager,
+  modelAssetCache,
+  map,
+  placements,
+  options = {}
+) {
+  mountHearthfoldInteriorWindows(map, placements, options);
   const scenery = await prepareBiomePlacements(
     gameManager,
     {
@@ -1627,14 +1663,16 @@ async function stagePilotFurniture(gameManager, modelAssetCache, map, placements
   };
 }
 
-function addHearthfoldWindows(
+export function addHearthfoldWindows(
   scene,
   owner,
   inside,
   floor = 0,
   spec = owner.terrain.geometry.structures[0]
 ) {
-  const chapel = spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION;
+  const chapel =
+    spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION ||
+    getHearthfoldVillageSupport(spec) === HEARTHFOLD_VILLAGE_SUPPORT.shrine;
   const elevation = buildingLevelElevation(spec, floor);
   const sides = {
     north: { x: 0, z: -1, angle: 0, opposite: 'south' },
@@ -1703,7 +1741,13 @@ function addHearthfoldWindows(
         return { id, layerId: 'ground', operation: 'subtract', bounds: { min, max } };
       };
       owner.terrain.geometry.volumes.push(
-        volume(apertureId, part.sillFeet, part.sillFeet + part.heightFeet, 0.1, -thickness - 0.5),
+        volume(
+          apertureId,
+          part.sillFeet,
+          part.sillFeet + part.heightFeet,
+          part.exteriorRevealFeet ?? 0.1,
+          -thickness - 0.5
+        ),
         volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1)
       );
       scene.logicalPassages.push({
@@ -2282,323 +2326,6 @@ export async function prepareHearthfoldPlayableTavern(input, context, gameManage
     hearthfoldPlayableTavernPlacements(inside, options)
   );
   if (options.accessibleWindows) addHearthfoldWindows(scene, owner, inside);
-  return validateScene(scene, context);
-}
-
-const near = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1e-6;
-const samePosition = (a, b) =>
-  a.gridX === b.gridX &&
-  a.gridY === b.gridY &&
-  near(a.gridOffsetX, b.gridOffsetX) &&
-  near(a.gridOffsetY, b.gridOffsetY);
-
-async function updateInteriorWindowsAndShelf(gameManager, map, placements, subject, updateShelf) {
-  const isOriginalShelfPosition = (placement) =>
-    near(5 * (placement.gridX + 0.5 + placement.gridOffsetX), 57) &&
-    near(5 * (placement.gridY + 0.5 + placement.gridOffsetY), 12);
-  const shelfTemplate = updateShelf
-    ? placements.find(({ modelKey }) => modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves)
-    : null;
-  const shelves = shelfTemplate
-    ? map.terrain.placeables.filter(
-        (placement) =>
-          placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-          (samePosition(placement, shelfTemplate) || isOriginalShelfPosition(placement))
-      )
-    : [];
-  if (
-    updateShelf &&
-    (!shelfTemplate ||
-      shelves.length !== 1 ||
-      (!near(shelves[0].angleRadians, 0) &&
-        !near(shelves[0].angleRadians, shelfTemplate.angleRadians)))
-  )
-    throw new Error(
-      `The original ${subject} shelf was changed; review it before updating this room`
-    );
-  const alignedWindows = mountHearthfoldInteriorWindows(map, map.terrain.placeables);
-  mountHearthfoldInteriorWindows(map, placements);
-  const shelf = shelves[0];
-  const previous = map.terrain.placeables.filter((placement) => placement !== shelf);
-  let changed =
-    alignedWindows ||
-    (!!shelf &&
-      (!samePosition(shelf, shelfTemplate) ||
-        !near(shelf.angleRadians, shelfTemplate.angleRadians)));
-  if (shelf)
-    for (const key of ['gridX', 'gridY', 'gridOffsetX', 'gridOffsetY', 'angleRadians'])
-      shelf[key] = shelfTemplate[key];
-  const addedWindows = [];
-  for (const window of placements.filter(
-    ({ modelKey }) => modelKey === HEARTHFOLD_INTERIOR_WINDOW
-  )) {
-    const matches = map.terrain.placeables.filter(
-      (placement) =>
-        placement.modelKey === HEARTHFOLD_INTERIOR_WINDOW && samePosition(placement, window)
-    );
-    if (
-      matches.length > 1 ||
-      (matches.length === 1 &&
-        (!near(matches[0].angleRadians, window.angleRadians) ||
-          !near(matches[0].heightOffset, window.heightOffset)))
-    )
-      throw new Error(`A ${subject} window was changed; review it before updating this room`);
-    if (!matches.length) {
-      map.terrain.placeables.push(window);
-      addedWindows.push(window);
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  const expectedShelf = shelf ? { ...shelf } : null;
-  const modelAssetCache = nativePilotModelCache(gameManager, map);
-  await stagePilotFurniture(gameManager, modelAssetCache, map, map.terrain.placeables);
-  const stagedShelf = map.terrain.placeables.filter(
-    (placement) =>
-      shelfTemplate &&
-      placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-      samePosition(placement, shelfTemplate)
-  );
-  const retained = map.terrain.placeables.filter(
-    (placement) =>
-      !(
-        shelfTemplate &&
-        placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-        samePosition(placement, shelfTemplate)
-      ) &&
-      !addedWindows.some(
-        (window) => placement.modelKey === window.modelKey && samePosition(placement, window)
-      )
-  );
-  if (
-    !sameJsonMultiset(previous, retained) ||
-    !sameJsonMultiset(expectedShelf ? [expectedShelf] : [], stagedShelf)
-  )
-    throw new Error(
-      `The ${subject} update would change other scenery; the saved room was not changed`
-    );
-}
-
-export async function prepareHearthfoldPlayableChapelUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const inside = scene.maps.find((map) => map.id === scene.view.mapId);
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-chapel' &&
-      passage.ends[1].mapId === inside?.id
-  );
-  if (!door) throw new Error('Open the separate Hearthfold chapel before updating it');
-  const templates = hearthfoldPlayableChapelPlacements(inside);
-  const newPews = templates.filter(({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.pew);
-  const newCandles = templates.filter(({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.candles);
-  const atFeet = (placement, x, z) =>
-    near(5 * (placement.gridX + 0.5 + placement.gridOffsetX), x) &&
-    near(5 * (placement.gridY + 0.5 + placement.gridOffsetY), z);
-  const matching = (template) =>
-    inside.terrain.placeables.filter(
-      (placement) => placement.modelKey === template.modelKey && samePosition(placement, template)
-    );
-  const legacyMatches = [9, 31].flatMap((z) =>
-    [17, 26, 35].map((x) =>
-      inside.terrain.placeables.filter(
-        (placement) => placement.modelKey === HEARTHFOLD_CHAPEL_KIT.pew && atFeet(placement, x, z)
-      )
-    )
-  );
-  const updatedMatches = newPews.map(matching);
-  const legacy =
-    legacyMatches.every((matches) => matches.length === 1) &&
-    updatedMatches.every((matches) => matches.length === 0);
-  const current =
-    legacyMatches.every((matches) => matches.length === 0) &&
-    updatedMatches.every((matches) => matches.length === 1);
-  const sameModelShape = (placement, template) =>
-    placement.type === template.type &&
-    placement.placeableId === template.placeableId &&
-    placement.renderProfile === template.renderProfile &&
-    near(placement.heightOffset, template.heightOffset) &&
-    ['x', 'y', 'z'].every((axis) =>
-      near(placement.persistedScale?.[axis], template.persistedScale[axis])
-    );
-  const selectedPews = (legacy ? legacyMatches : updatedMatches).flat();
-  if (
-    (!legacy && !current) ||
-    selectedPews.some(
-      (pew) => !sameModelShape(pew, newPews[0]) || !near(pew.angleRadians, Math.PI / 2)
-    )
-  )
-    throw new Error('The original chapel pews were changed; review them before updating');
-  const candleMatches = newCandles.map(matching);
-  if (
-    candleMatches.some(
-      (matches, index) =>
-        matches.length !== 1 ||
-        !sameModelShape(matches[0], newCandles[index]) ||
-        (!near(matches[0].angleRadians, 0) &&
-          !near(matches[0].angleRadians, newCandles[index].angleRadians))
-    )
-  )
-    throw new Error('The original chapel candles were changed; review them before updating');
-  const candles = candleMatches.flat();
-  const changed =
-    legacy ||
-    candles.some((candle, index) => !near(candle.angleRadians, newCandles[index].angleRadians));
-  if (!changed) return scene;
-  const previous = inside.terrain.placeables.filter(
-    (placement) => !(legacy && selectedPews.includes(placement)) && !candles.includes(placement)
-  );
-  for (const [index, candle] of candles.entries())
-    candle.angleRadians = newCandles[index].angleRadians;
-  const expectedCandles = candles.map((candle) => ({ ...candle }));
-  const modelAssetCache = nativePilotModelCache(gameManager, inside);
-  if (legacy) {
-    const prepare = (placements) =>
-      prepareBiomePlacements(
-        gameManager,
-        {
-          biomeKey: 'town',
-          seed: inside.terrain.seed,
-          heights: inside.terrain.heights,
-          placements,
-        },
-        { modelAssetCache }
-      );
-    const [seats, other] = await Promise.all([
-      prepare(newPews),
-      prepare(
-        inside.terrain.placeables.filter(
-          (placement) =>
-            !selectedPews.includes(placement) && ['structure', 'building'].includes(placement.type)
-        )
-      ),
-    ]);
-    if (
-      seats.coverBounds.some((seat, index) =>
-        seats.coverBounds.slice(index + 1).some((otherSeat) => boundsOverlap(seat, otherSeat))
-      ) ||
-      seats.coverBounds.some((seat) => other.coverBounds.some((item) => boundsOverlap(seat, item)))
-    )
-      throw new Error('The new chapel pews would overlap existing furnishings');
-    const tile = inside.grid.tileWorldSize;
-    const geometry = CampaignWorld.fromScene(scene, context).getMapGeometry(inside.id);
-    for (const seat of seats.coverBounds) {
-      const bounds = {
-        min: {
-          x: (seat.min.x * 5) / tile,
-          y: Math.max(0, (seat.min.y * 5) / tile) + 1e-4,
-          z: (seat.min.z * 5) / tile,
-        },
-        max: { x: (seat.max.x * 5) / tile, y: (seat.max.y * 5) / tile, z: (seat.max.z * 5) / tile },
-      };
-      if (!geometry.isSpaceClear(bounds))
-        throw new Error('The new chapel pews would overlap existing construction');
-      for (const actor of scene.creatures.filter(({ mapId }) => mapId === inside.id)) {
-        const point = actor.pose.world;
-        const body = {
-          min: { x: point.x - 0.4 * tile, y: point.y + 0.002 * tile, z: point.z - 0.4 * tile },
-          max: { x: point.x + 0.4 * tile, y: point.y + 0.998 * tile, z: point.z + 0.4 * tile },
-        };
-        if (boundsOverlap(seat, body))
-          throw new Error('A creature occupies the new chapel pews; move it before updating');
-      }
-    }
-    inside.terrain.placeables = inside.terrain.placeables.filter(
-      (placement) => !selectedPews.includes(placement)
-    );
-    inside.terrain.placeables.push(...newPews);
-  }
-  await stagePilotFurniture(gameManager, modelAssetCache, inside, inside.terrain.placeables);
-  const retained = inside.terrain.placeables.filter(
-    (placement) =>
-      !newCandles.some(
-        (candle) => placement.modelKey === candle.modelKey && samePosition(placement, candle)
-      ) &&
-      !(
-        legacy &&
-        newPews.some((pew) => placement.modelKey === pew.modelKey && samePosition(placement, pew))
-      )
-  );
-  const stagedCandles = inside.terrain.placeables.filter((placement) =>
-    newCandles.some(
-      (candle) => placement.modelKey === candle.modelKey && samePosition(placement, candle)
-    )
-  );
-  if (!sameJsonMultiset(previous, retained) || !sameJsonMultiset(expectedCandles, stagedCandles))
-    throw new Error('The chapel update would change other scenery; the saved room was not changed');
-  return validateScene(scene, context);
-}
-
-export async function prepareHearthfoldPlayableTavernUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const inside = scene.maps?.find((map) => map.id === scene.view.mapId);
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-tavern' &&
-      passage.ends[1].mapId === inside?.id
-  );
-  if (!door) throw new Error('Open the separate Hearthfold tavern interior before updating it');
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    inside,
-    hearthfoldPlayableTavernPlacements(inside),
-    'tavern',
-    true
-  );
-  return validateScene(scene, context);
-}
-
-export async function prepareHearthfoldPlayableInnUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const layouts = (scene.interiorLayouts || []).filter((layout) => {
-    const ground = layout.areas.find(({ areaId }) => areaId === 'common');
-    const upper = layout.areas.find(({ areaId }) => areaId === 'guests');
-    return ground && upper && [ground.mapId, upper.mapId].includes(scene.view.mapId);
-  });
-  if (layouts.length !== 1)
-    throw new Error('Open a separate Hearthfold inn floor before updating it');
-  const layout = layouts[0];
-  const ground = scene.maps.find(
-    (map) => map.id === layout.areas.find(({ areaId }) => areaId === 'common').mapId
-  );
-  const upper = scene.maps.find(
-    (map) => map.id === layout.areas.find(({ areaId }) => areaId === 'guests').mapId
-  );
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-inn' &&
-      passage.ends[1].mapId === ground?.id
-  );
-  const stair = layout.connections.find(({ connectionId }) => connectionId === 'guest-stairs');
-  const flight =
-    stair && CampaignWorld.fromScene(scene, context).getPlannedStairLayout(stair.passageId);
-  if (!door || !ground || !upper || !flight)
-    throw new Error('The original inn doorway or staircase was changed; review it before updating');
-  const exterior = scene.maps.find((map) => map.id === door.building.ownerMapId);
-  const facade = exterior?.terrain.geometry.structures.find(
-    ({ id }) => id === door.building.structureId
-  );
-  if (!facade) throw new Error('The original inn exterior is unavailable');
-  facade.building.facadeWindowLayout = HEARTHFOLD_INN_FACADE_WINDOWS;
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    ground,
-    hearthfoldPlayableInnPlacements(ground, 0, flight),
-    'inn',
-    true
-  );
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    upper,
-    hearthfoldPlayableInnPlacements(upper, 1, flight),
-    'inn',
-    false
-  );
   return validateScene(scene, context);
 }
 

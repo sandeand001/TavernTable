@@ -185,7 +185,7 @@ function createSightQuery(world, rootMapId) {
   const shafts = new Map();
   const passageById = new Map(allPassages.map((passage) => [passage.id, passage]));
   for (const layout of world.getInteriorLayouts()) {
-    if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+    if (!layout.connectorFixtureVersion === 4) continue;
     const maps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
     const passageIds = new Map(
       layout.connections.map(({ connectionId, passageId }) => [connectionId, passageId])
@@ -195,14 +195,14 @@ function createSightQuery(world, rootMapId) {
     for (const connection of layout.plan.connections) {
       const passage = passageById.get(passageIds.get(connection.id));
       const flight =
-        layout.connectorFixtureVersion >= 4 &&
+        layout.connectorFixtureVersion === 4 &&
         ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind)
           ? interiorStairLayout(layout.plan, connection)
           : null;
       if (
         !['ladder', 'rope'].includes(connection.kind) &&
         !flight &&
-        !(layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door')
+        !(layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door')
       )
         continue;
       const [a, b] = connection.ends;

@@ -2,13 +2,15 @@ import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../../utils/error/
 import { reconcileContent } from './reconcileContent.js';
 import { escapeHtml } from './escapeHtml.js';
 import { afterCharacterCommit } from '../../entities/characters/storageChanges.js';
+import { isNpcResourceId } from '../../entities/characters/NpcCombat.js';
 
 const signed = (value) => `${value >= 0 ? '+' : ''}${value}`;
 
 export default class RestControls {
-  constructor({ onChanged, canRest = () => true, roll = null }) {
+  constructor({ onChanged, canRest = () => true, canEditNpcMaximum = () => false, roll = null }) {
     this.onChanged = onChanged;
     this.canRest = canRest;
+    this.canEditNpcMaximum = canEditNpcMaximum;
     this.roll = roll;
     this.characterId = null;
     this.generation = 0;
@@ -45,8 +47,7 @@ export default class RestControls {
           <button type="button" data-rest-action="arcane-cancel">Cancel slot selection</button>
         </form>
         <div class="sheet-rest-resources">
-          <h5>Class resource counters</h5>
-          <p>Adjust remaining uses manually after using abilities. Effects and action costs are not applied here.</p>
+          <h5>Resource counters</h5>
           <div class="sheet-rest-resource-list"></div>
           <button type="button" data-rest-action="daily" hidden>New game day: reset daily uses (DM)</button>
         </div>
@@ -87,6 +88,20 @@ export default class RestControls {
       if (action) this._action(action);
     });
     this.root.addEventListener('change', (event) => {
+      const maximum = event.target.dataset.npcResourceMaximum;
+      if (maximum) {
+        if (!this.canEditNpcMaximum()) {
+          this._failure(new Error('NPC resource maximums require DM control'));
+          return;
+        }
+        const id = this.characterId;
+        const value = event.target.valueAsNumber;
+        this._perform(
+          () => this.library.actions.setNpcMaximum(id, maximum, value),
+          'NPC resource maximum updated.'
+        );
+        return;
+      }
       const resource = event.target.dataset.restResource;
       if (resource) {
         const id = this.characterId;
@@ -157,7 +172,7 @@ export default class RestControls {
     const dice = this.info.hitDice;
     this.remaining.textContent = dice.sides
       ? `${dice.remaining}/${dice.total} d${dice.sides} Hit Dice | CON ${signed(dice.constitutionModifier)}`
-      : 'Choose a class to spend Hit Dice';
+      : '';
     this.panel.hidden = !this.mode;
     const confirmation = this.mode?.endsWith('-confirm');
     const short = this.mode === 'short';
@@ -174,14 +189,13 @@ export default class RestControls {
               : 'Rest resources';
     this.explanation.textContent =
       this.mode === 'short-confirm'
-        ? `Confirm at least 1 hour of qualifying rest in game time. Supported short-rest resources recover even if you spend no Hit Dice.${this.classId === 'monk' && !revised ? ' Ki recovery includes at least 30 minutes of meditation.' : ''}${revised ? ' You must start with at least 1 HP.' : ''}`
+        ? `1 hour${this.classId === 'monk' && !revised ? ' | 30 min meditation' : ''}${revised ? ' | Start with at least 1 HP' : ''}`
         : this.mode === 'long-confirm'
           ? revised
-            ? 'Confirm a qualifying 8-hour rest; wait at least 16 hours after finishing before starting another. Restore HP/slots, long-rest uses and all spent Hit Dice. Other HP-maximum/condition effects are manual.'
-            : `Confirm a qualifying 8-hour rest, at most once per 24 game hours. Restore HP/slots and short/long-rest uses; recover up to ${Math.max(1, Math.floor(dice.total / 2))} spent Hit Dice. Daily uses require New game day.`
-          : short
-            ? 'Optionally spend one Hit Die at a time, see its healing, and stop whenever you choose. Temporary HP is unchanged. Other healing bonuses, such as Song of Rest or item effects, remain manual.'
-            : 'Other item, subclass, condition and party-rest effects remain manual. Daily resets are declared by the DM, not the computer clock.';
+            ? '8 hours | 16 hours between rests | HP/slots | All Hit Dice'
+            : `8 hours | Once per 24 hours | HP/slots | Up to ${Math.max(1, Math.floor(dice.total / 2))} Hit Dice`
+          : '';
+    this.explanation.hidden = !confirmation;
     this.choices.hidden = this.mode !== 'short-confirm';
     if (!this.choices.hidden) {
       reconcileContent(
@@ -248,13 +262,20 @@ export default class RestControls {
           .map(
             (resource) => `
         <div class="sheet-rest-resource" data-sheet-key="resource:${escapeHtml(resource.id)}">
-          <div><strong>${escapeHtml(resource.name)}</strong><small>${
+          <div><strong>${escapeHtml(resource.name)}</strong><small title="${escapeHtml(resource.note || '')}">${
             resource.reset === 'short'
               ? 'Short / long rest'
               : resource.reset === 'daily'
                 ? 'New game day'
-                : 'Long rest'
-          }${resource.shortRecovery ? `; short rest: +${resource.shortRecovery}` : ''}</small></div>
+                : resource.reset === 'turn'
+                  ? 'Start of own turn'
+                  : resource.reset === 'recharge'
+                    ? 'Explicit recharge check'
+                    : resource.reset === 'manual'
+                      ? 'Manual reset'
+                      : 'Long rest'
+          }${resource.shortRecovery ? `; short rest: +${resource.shortRecovery}` : ''}</small>
+          ${resource.reset === 'recharge' && resource.note ? `<small>${escapeHtml(resource.note)}</small>` : ''}</div>
           ${
             resource.maximum === null
               ? '<span>Unlimited</span>'
@@ -263,9 +284,18 @@ export default class RestControls {
               aria-label="Remaining ${escapeHtml(resource.name)}" data-rest-resource="${escapeHtml(resource.id)}"
               value="${resource.remaining}" ${this.busy ? 'disabled' : ''}> / ${resource.maximum}</label>`
           }
+          ${
+            isNpcResourceId(resource.id) && this.canEditNpcMaximum()
+              ? `<label>Maximum
+            <input type="number" min="1" max="10000" step="1"
+              aria-label="Maximum ${escapeHtml(resource.name)}"
+              data-npc-resource-maximum="${escapeHtml(resource.id)}"
+              value="${resource.maximum}" ${this.busy ? 'disabled' : ''}></label>`
+              : ''
+          }
         </div>`
           )
-          .join('') || '<p>No tracked class-use counters at this class and level.</p>'
+          .join('') || '<p>No resource counters.</p>'
       );
     }
     this.root.querySelector('[data-rest-action="daily"]').hidden = !this.info.resources.some(

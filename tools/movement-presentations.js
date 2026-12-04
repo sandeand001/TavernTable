@@ -10,19 +10,22 @@ async function validateMovementPresentations({ root, previous, scene, presentati
   if (
     !Array.isArray(presentations) ||
     presentations.length > 256 ||
-    new Set(presentations.map((entry) => entry?.commandId)).size !== presentations.length ||
+    new Set(presentations.map((entry) => `${entry?.kind}:${entry?.commandId}`)).size !==
+      presentations.length ||
     !scene ||
     !Array.isArray(scene.creatures) ||
     (scene.version === 3 && !Array.isArray(scene.maps))
   )
     throw invalid('Shared movement requires a valid scene and bounded unique presentations');
-  const [{ validatePlayerMotion, validatePlayerVisual }, { samePlacement, sceneActorPlacement }] =
-    await Promise.all([
-      import(pathToFileURL(path.join(root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href),
-      import(
-        pathToFileURL(path.join(root, 'src', 'scene', 'token-adapter', 'SavedPlacements.js')).href
-      ),
-    ]);
+  const [
+    { validatePlayerMotion, validatePlayerVisual, validatePlayerDicePresentation },
+    { samePlacement, sceneActorPlacement },
+  ] = await Promise.all([
+    import(pathToFileURL(path.join(root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href),
+    import(
+      pathToFileURL(path.join(root, 'src', 'scene', 'token-adapter', 'SavedPlacements.js')).href
+    ),
+  ]);
   const published = new PublishedMaps(root);
   const currentMaps = new Map(published.maps(scene).map((map) => [map.id, map]));
   const previousMaps = new Map(published.maps(previous).map((map) => [map.id, map]));
@@ -41,6 +44,12 @@ async function validateMovementPresentations({ root, previous, scene, presentati
     });
   }
   for (const entry of presentations) {
+    if (entry?.kind === 'dice') {
+      validatePlayerDicePresentation(entry, currentMaps);
+      if (entry.tokenId !== null && !scene.creatures.some(({ id }) => id === entry.tokenId))
+        throw invalid('The dice presentation has no committed actor');
+      continue;
+    }
     if (entry?.kind === 'emote') {
       try {
         validatePlayerVisual(entry, currentMaps);
@@ -126,6 +135,18 @@ async function visibleMovementPresentations({
   const maps = new Set(view.maps.map(({ id }) => id));
   const actors = new Map(view.publicScene.actors.map((actor) => [actor.id, actor]));
   const visible = new Map();
+  for (const entry of updates) {
+    if (
+      entry.kind !== 'dice' ||
+      entry.sceneRevision > state.sceneRevision ||
+      entry.charactersRevision > state.revision ||
+      (sinceSceneRevision !== undefined && entry.sceneRevision <= sinceSceneRevision) ||
+      (entry.tokenId !== null && !actors.has(entry.tokenId)) ||
+      !entry.rolls.every((roll) => maps.has(roll.mapId))
+    )
+      continue;
+    visible.set(`dice:${entry.commandId}`, copy(entry));
+  }
   const current = updates.filter(
     (update) =>
       update.motion &&

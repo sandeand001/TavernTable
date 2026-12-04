@@ -10,7 +10,6 @@ import { getTokenCommand } from '../config/TokenCommandConfig.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
 import {
   CAVERN_SIDES,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
   SHAPED_CAVERN_RECIPE_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
@@ -26,6 +25,8 @@ import {
 } from './InteriorAreaShape.js';
 import { EXOTIC_BIOME_APPEARANCES } from '../config/biome/ExoticBiomeAppearance.js';
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
+import { DICE_MODES } from '../config/DicePreferences.js';
+import { validateAuthoritativeRoll } from '../systems/dice/AuthoritativeRollProtocol.js';
 
 export const PLAYER_PUBLIC_VERSION = 1;
 export const MAX_LOGICAL_GLIMPSES = 2000;
@@ -155,6 +156,7 @@ export function validatePlayerAssets(assets) {
         'renderStyle',
         'exteriorCavern',
         'exteriorWallModelKey',
+        'nativeBuildingVolumeIds',
       ])
     )
       invalid();
@@ -234,6 +236,20 @@ export function validatePlayerAssets(assets) {
     )
       invalid('The public exterior wall presentation is invalid');
     validateMapBoard(map.grid, map.terrain, geometry ? 2 : 1, map.base);
+    if (map.terrain.nativeBuildingVolumeIds !== undefined) {
+      const ids = map.terrain.nativeBuildingVolumeIds;
+      if (
+        !Array.isArray(ids) ||
+        ids.length > 2000 ||
+        new Set(ids).size !== ids.length ||
+        ids.some(
+          (value) =>
+            !id(value) ||
+            !geometry?.volumes.some((volume) => volume.id === value && volume.operation === 'add')
+        )
+      )
+        invalid('The native building presentation does not match its physical volumes');
+    }
     if (
       map.grid.exteriorWalls === true &&
       (map.quarterTurns !== 0 || !PLANNED_INTERIOR_BIOMES.includes(map.terrain.biome))
@@ -245,10 +261,7 @@ export function validatePlayerAssets(assets) {
       (!only(exterior, ['areaId', 'shape', 'version']) ||
         !id(exterior.areaId) ||
         !exterior.shape ||
-        (exterior.version !== undefined &&
-          ![SHAPED_CAVERN_EXTERIOR_VERSION, SHAPED_CAVERN_RECIPE_VERSION].includes(
-            exterior.version
-          )) ||
+        exterior.version !== SHAPED_CAVERN_RECIPE_VERSION ||
         map.grid.plannedInterior !== true ||
         map.quarterTurns !== 0 ||
         map.terrain.renderStyle !== 'cavern' ||
@@ -686,6 +699,32 @@ export function validateLivePlayerPresentation(entry, maps = null) {
   return entry;
 }
 
+export function validatePlayerDicePresentation(entry, maps = null) {
+  if (
+    !only(entry, [
+      'commandId',
+      'tokenId',
+      'kind',
+      'rolls',
+      'sceneRevision',
+      'charactersRevision',
+    ]) ||
+    typeof entry.commandId !== 'string' ||
+    !/^[a-zA-Z0-9_-]{8,100}$/.test(entry.commandId) ||
+    !(entry.tokenId === null || id(entry.tokenId)) ||
+    entry.kind !== 'dice' ||
+    !Array.isArray(entry.rolls) ||
+    !entry.rolls.length ||
+    entry.rolls.length > 100
+  )
+    invalid('The shared dice presentation is invalid');
+  for (const roll of entry.rolls) {
+    validateAuthoritativeRoll(roll);
+    if (maps && !maps.has(roll.mapId)) invalid('The shared dice are outside the authorized maps');
+  }
+  return entry;
+}
+
 export function scopePlayerReceipt(receipt, state) {
   const maps = new Set(state.maps.map(({ id }) => id));
   const placements = [
@@ -1076,6 +1115,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
     !object(state.campaign) ||
     !id(state.campaign.id) ||
     !['2014', '2024'].includes(state.campaign.ruleset) ||
+    (state.campaign.diceMode !== undefined && !DICE_MODES.includes(state.campaign.diceMode)) ||
     !(state.observerTokenId === null || id(state.observerTokenId))
   )
     invalid();
@@ -1212,6 +1252,18 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   if (state.observerTokenId !== null && !actors.get(state.observerTokenId)?.owned)
     invalid('The public observer must be an owned real actor');
   for (const update of snapshot.updates) {
+    if (update?.kind === 'dice') {
+      validatePlayerDicePresentation(update, maps);
+      if (
+        (update.tokenId !== null && !actors.has(update.tokenId)) ||
+        !revision(update.sceneRevision) ||
+        update.sceneRevision > state.sceneRevision ||
+        !revision(update.charactersRevision) ||
+        update.charactersRevision > state.revision
+      )
+        invalid('The shared dice do not belong to an authorized visible roll');
+      continue;
+    }
     if (update?.kind === 'emote') {
       validatePlayerVisual(update, maps);
       if (

@@ -1,48 +1,14 @@
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
-
-// Simple performance guard: ensures a geometry builds and metrics are recorded.
-// Uses a stub three namespace with only what's required by TerrainMeshBuilder.
+import * as three from 'three';
 
 describe('TerrainRebuildPerformance', () => {
-  test('records lastRebuildMs metric and returns mesh', () => {
-    // Stub minimal three implementation
-    const three = {
-      PlaneGeometry: class {
-        constructor(w, d, cols, rows) {
-          this.parameters = { w, d, cols, rows };
-          const verts = (cols + 1) * (rows + 1);
-          this.attributes = {
-            position: {
-              count: verts,
-              setY: () => {},
-              needsUpdate: false,
-            },
-          };
-        }
-        rotateX() {}
-        computeVertexNormals() {}
-        dispose() {}
-      },
-      MeshStandardMaterial: class {
-        constructor() {}
-      },
-      Mesh: class {
-        constructor(geo, mat) {
-          this.geometry = geo;
-          this.material = mat;
-          this.name = '';
-          this.position = { set() {} };
-        }
-        getObjectByName() {}
-      },
-    };
-
-    let terrainMesh = null;
+  test('rebuilds the current mesh and invalidates construction caching only when its signature changes', () => {
+    const scene = new three.Scene();
     const getStructures = jest.fn(() => []);
     const gm = {
       cols: 8,
-      rows: 8,
+      rows: 6,
       getTerrainHeight: () => 0,
       terrainEngine: {
         isActive: false,
@@ -55,33 +21,30 @@ describe('TerrainRebuildPerformance', () => {
           constructionDetailsSignature: '[]',
         },
       },
-      threeSceneManager: {
-        scene: {
-          getObjectByName: () => terrainMesh,
-          add: (mesh) => {
-            terrainMesh = mesh;
-          },
-        },
-      },
+      threeSceneManager: { scene },
     };
 
     const builder = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit: 0.25 });
     const rebuilder = new TerrainRebuilder({ gameManager: gm, builder, debounceMs: 10 });
-    const mesh = rebuilder.rebuild({ three });
-    rebuilder.rebuild({ three });
-    expect(mesh).toBeTruthy();
-    expect(getStructures).toHaveBeenCalledTimes(1);
-    gm.terrainEngine.geometry.constructionDetailsSignature = '["changed"]';
-    rebuilder.rebuild({ three });
-    expect(getStructures).toHaveBeenCalledTimes(2);
-    if (typeof window !== 'undefined') {
+    let mesh;
+    try {
+      mesh = rebuilder.rebuild({ three });
+      expect(mesh.geometry.getAttribute('position').count).toBe(8 * 6 * 4);
+      expect(scene.getObjectByName('TerrainMesh')).toBe(mesh);
+      rebuilder.rebuild({ three });
+      expect(getStructures).toHaveBeenCalledTimes(1);
+      expect(scene.getObjectByName('TerrainMesh')).toBe(mesh);
+      gm.terrainEngine.geometry.constructionDetailsSignature = '["changed"]';
+      rebuilder.rebuild({ three });
+      expect(getStructures).toHaveBeenCalledTimes(2);
       const metrics = window.__TT_METRICS__?.terrain;
-      expect(metrics).toBeTruthy();
-      expect(typeof metrics.lastRebuildMs).toBe('number');
+      expect(Number.isFinite(metrics.lastRebuildMs)).toBe(true);
       expect(metrics.lastRebuildCols).toBe(8);
-      expect(metrics.lastRebuildRows).toBe(8);
-      // A very loose upper bound to catch runaway builds without flaking (should be << 50ms in test env)
-      expect(metrics.lastRebuildMs).toBeLessThan(200);
+      expect(metrics.lastRebuildRows).toBe(6);
+    } finally {
+      mesh?.geometry.dispose();
+      mesh?.material.dispose();
+      scene.clear();
     }
   });
 

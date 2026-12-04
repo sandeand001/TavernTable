@@ -37,7 +37,6 @@ function movementMeter({ maximum, available, description, label }) {
       aria-valuetext="${feet(available)} of ${feet(maximum)} feet; ${description}">
       <div class="sheet-movement-fill" style="width: ${100 * proportion}%"></div>
     </div>
-    <p>${description}</p>
   </div>`;
 }
 
@@ -94,6 +93,7 @@ function actionCategory(action) {
   if (['spell', 'spell-effect'].includes(action.kind) || action.isSpell) return 'spells';
   if (
     action.kind === 'weapon' ||
+    action.npcMultiattack ||
     ['attack', 'bonus-attack'].includes(action.cost) ||
     action.roll?.attack
   )
@@ -102,28 +102,31 @@ function actionCategory(action) {
 }
 
 function categorizedActions(actions, context, sectionId, sectionLabel) {
-  return [
+  if (!actions.length) return '';
+  const categories = [
     ['attacks', 'Attacks'],
     ['spells', 'Spells'],
     ['actions', 'Other actions'],
-  ]
+  ];
+  return `<div class="sheet-play-action-categories">${categories
     .map(([id, label]) => {
       const entries = actions.filter((action) => actionCategory(action) === id);
       if (!entries.length) return '';
       return `<div class="sheet-play-action-category" role="group" aria-label="${label} (${sectionLabel})"
         data-play-category="${id}" data-sheet-key="play-category:${sectionId}:${id}">
-        <h5>${label}</h5>
+        <details data-sheet-disclosure="play:${context.mode}:${sectionId}:${id}" open>
+        <summary><h5>${label}</h5></summary>
         <div class="sheet-play-action-grid">${actionCards(entries, context)}</div>
-      </div>`;
+      </details></div>`;
     })
-    .join('');
+    .join('')}</div>`;
 }
 
 function actionCards(actions, context) {
   const { resources, customs, status, choices, editingLayout } = context;
-  const disabled = editingLayout ? 'disabled' : '';
   return actions
     .map((action, index) => {
+      const disabled = editingLayout || action.unavailableReason ? 'disabled' : '';
       const attributes = `data-sheet-key="play:${escape(action.id)}" data-play-card="${escape(action.id)}"
         data-play-home="${action.home}" data-play-label="${escape(action.label)}"
         data-play-category-id="${actionCategory(action)}"`;
@@ -139,6 +142,11 @@ function actionCards(actions, context) {
           <button type="button" data-sheet-action="details" data-entry-id="${escape(action.entryId)}" ${disabled}>
             ${escape(action.label)}</button></article>`;
       }
+      if (action.kind === 'trait') {
+        return `<article class="sheet-play-action" ${attributes}>${cardControls(action, context, index, actions.length)}
+          <strong>${escape(action.label)}</strong><p>${escape(action.note)}</p>
+          </article>`;
+      }
       const resource = resources.find((entry) => entry.id === action.resourceId);
       const custom = customs.find((entry) => entry.id === action.customId);
       const remaining =
@@ -148,25 +156,27 @@ function actionCards(actions, context) {
       const choice = choices[action.id] || {};
       return `<article class="sheet-play-action" ${attributes}>${cardControls(action, context, index, actions.length)}
       <button type="button" data-sheet-action="use-action" data-action-id="${escape(action.id)}"
-        aria-label="Use ${escape(action.label)}" title="${escape(action.note || 'Resolve action effects manually')}" ${disabled}>
+        aria-label="Use ${escape(action.label)}" title="${escape(action.unavailableReason || action.note || 'Resolve action effects manually')}" ${disabled}>
         <strong>${escape(action.label)}</strong><small>${escape(
-          action.cost === 'attack'
-            ? 'Attack action / remaining attack'
-            : action.cost === 'bonus-attack'
-              ? 'Remaining bonus attack'
-              : action.cost === 'long'
-                ? 'Long casting / activation time'
-                : `${title(action.cost)}${action.kind === 'spell' ? (action.spellLevel ? `; Level ${action.spellLevel} spell` : '; Cantrip (no spell slot)') : ''}${action.spellConcentration ? '; Concentration' : ''}`
+          action.costLabel ||
+            (action.cost === 'attack'
+              ? 'Attack action / remaining attack'
+              : action.cost === 'bonus-attack'
+                ? 'Remaining bonus attack'
+                : action.cost === 'long'
+                  ? 'Long casting / activation time'
+                  : `${title(action.cost)}${action.kind === 'spell' ? (action.spellLevel ? `; Level ${action.spellLevel} spell${action.usesSlot ? '' : ' (no spell slot)'}` : '; Cantrip (no spell slot)') : ''}${action.spellConcentration ? '; Concentration' : ''}`)
         )}
           ${resource ? ` | ${resource.maximum === null ? 'Unlimited' : resource.remaining} ${escape(resource.name)}` : ''}</small>
         ${
           custom && custom.maximum !== null
             ? context.playerGameplay && custom.reset === 'turn'
-              ? '<small>Turn uses are controlled by the host.</small>'
+              ? '<small>Host-tracked uses</small>'
               : `<small>${remaining}/${custom.maximum} uses</small>`
             : ''
         }
       </button>
+      ${action.unavailableReason && !editingLayout ? '<small class="sheet-layout-unavailable">Unavailable</small>' : ''}
       ${action.targeting?.kind === 'manual' ? `<small class="sheet-targeting-manual" title="${escape(action.targeting.reason)}">Manual targeting</small>` : ''}
       ${
         action.kind === 'spell' && action.targeting?.kind === 'manual'
@@ -176,6 +186,24 @@ function actionCards(actions, context) {
           : ''
       }
       ${editingLayout && action.available === false ? '<small class="sheet-layout-unavailable">Currently unavailable</small>' : ''}
+      ${
+        action.npcMultiattack
+          ? `${action.activationOptions?.length ? '' : '<small>Manual sequence</small>'}`
+          : ''
+      }
+      ${
+        action.activationOptions?.length
+          ? `<label>Sequence
+        <select data-play-variant="${escape(action.id)}" aria-label="Sequence for ${escape(action.label)}" ${disabled}>
+          ${action.activationOptions
+            .map(
+              (option) => `<option value="${escape(option.id)}"
+            ${option.id === (choice.variant ?? action.activationVariant) ? 'selected' : ''}>${escape(option.label)}</option>`
+            )
+            .join('')}
+        </select></label>`
+          : ''
+      }
       ${
         action.variableCost
           ? `<label>Points
@@ -193,6 +221,7 @@ function actionCards(actions, context) {
 function playSections(context, available, options) {
   const {
     library,
+    session,
     token,
     character,
     snapshot,
@@ -205,39 +234,73 @@ function playSections(context, available, options) {
   } = context;
   const combat = mode === 'combat';
   const publicView = !!context.playerGameplay;
+  const npcCombatView = combat && !!character.npcStatBlock;
   const ready = new Set(available.map((action) => action.id));
   const definitions =
-    publicView || editingLayout
+    publicView || editingLayout || npcCombatView
       ? characterActionOptions(library, token, options, snapshot)
       : available;
   const home = (action) =>
-    ['action', 'attack'].includes(action.cost)
-      ? 'action'
-      : ['bonus', 'bonus-attack'].includes(action.cost)
-        ? 'bonus'
-        : action.cost === 'reaction'
-          ? 'reaction'
-          : action.cost === 'free'
-            ? 'free'
-            : null;
+    action.npcLegendary
+      ? 'legendary'
+      : action.npcRecharge
+        ? 'recharge'
+        : ['action', 'attack'].includes(action.cost)
+          ? 'action'
+          : ['bonus', 'bonus-attack'].includes(action.cost)
+            ? 'bonus'
+            : action.cost === 'reaction'
+              ? 'reaction'
+              : action.cost === 'free'
+                ? 'free'
+                : null;
   const useful = (action) =>
-    ['spell', 'spell-effect', 'custom', 'ability'].includes(action.kind) ||
-    ['hide', 'help', 'search-perception', 'search-investigation'].includes(action.id);
+    !(
+      action.combatOnly ||
+      action.npcLegendary ||
+      action.npcRecharge ||
+      action.npcMultiattack ||
+      action.roll?.attack ||
+      action.targeting?.attack ||
+      ['attack', 'bonus-attack'].includes(action.cost)
+    ) &&
+    (['spell', 'spell-effect', 'custom', 'ability'].includes(action.kind) ||
+      ['hide', 'help', 'search-perception', 'search-investigation'].includes(action.id));
   const cards = [
     ...definitions
-      .filter((action) =>
-        combat
-          ? home(action) &&
-            (publicView || editingLayout || status.active) &&
-            !action.id.startsWith('search-') &&
-            !action.id.startsWith('study-')
-          : useful(action)
+      .filter(
+        (action) =>
+          action.id !== 'reaction:manual' &&
+          (combat
+            ? home(action) &&
+              (publicView || editingLayout || status.active || npcCombatView) &&
+              !action.id.startsWith('search-') &&
+              !action.id.startsWith('study-')
+            : useful(action))
       )
-      .map((action) => ({
-        ...action,
-        home: combat ? home(action) : 'utility',
-        available: ready.has(action.id),
-      })),
+      .map((action) => {
+        const available = ready.has(action.id);
+        const unavailableReason =
+          npcCombatView && !publicView && !available
+            ? (action.targeting && session.targeting?.availability(token, action).reason) ||
+              (!status.active && action.requiresCombat
+                ? 'Combat only.'
+                : 'Unavailable: turn, costs, uses or conditions.')
+            : '';
+        return {
+          ...action,
+          home: combat ? home(action) : 'utility',
+          available,
+          unavailableReason,
+        };
+      }),
+    ...(!combat
+      ? (stats.npcCombat?.traits || []).map((trait) => ({
+          ...trait,
+          kind: 'trait',
+          home: 'utility',
+        }))
+      : []),
     ...checkCards(stats),
     ...(!combat
       ? character.equipment.map((item) => ({
@@ -252,9 +315,15 @@ function playSections(context, available, options) {
   const sections = combat
     ? [
         ['favorites', 'Favorites'],
+        ...(stats.npcCombat?.actions.some((action) => action.npcLegendary)
+          ? [['legendary', 'Legendary actions']]
+          : []),
+        ...(stats.npcCombat?.actions.some((action) => action.npcRecharge)
+          ? [['recharge', 'Recharge checks']]
+          : []),
         ['action', 'Action'],
-        ['bonus', 'Bonus action'],
-        ['reaction', 'Reaction'],
+        ['bonus', 'Bonus actions'],
+        ['reaction', 'Reactions'],
         ['free', 'No action'],
       ]
     : [
@@ -267,9 +336,17 @@ function playSections(context, available, options) {
     ['skills', 'Skill checks'],
     ['abilities', 'Ability checks']
   );
+  const sectionOrder = [...layout.sectionOrder];
+  const actionIndex = sectionOrder.indexOf('action');
+  if (combat && actionIndex >= 0)
+    sectionOrder.splice(
+      actionIndex,
+      0,
+      ...['legendary', 'recharge'].filter((id) => !sectionOrder.includes(id))
+    );
   const sectionDefinitions = ordered(
     sections.map(([id, label]) => ({ id, label })),
-    layout.sectionOrder
+    sectionOrder
   );
   return sectionDefinitions
     .map(({ id, label }, index) => {
@@ -281,48 +358,61 @@ function playSections(context, available, options) {
             ? layout.favorites.includes(card.id)
             : card.home === id && !layout.favorites.includes(card.id)
         ),
-        id === 'favorites' ? layout.favorites : layout.cardOrder[id]
+        id === 'favorites'
+          ? layout.favorites
+          : (layout.cardOrder[id] ??
+              (['legendary', 'recharge'].includes(id) ? layout.cardOrder.free : []))
       );
       if (!entries.length && !editingLayout && !['utility', 'items', 'bonus'].includes(id))
         return '';
       if (['saves', 'skills', 'abilities'].includes(id)) {
-        const open = id === 'abilities' ? opened[id] : opened[id] !== false;
+        const key = `play:${mode}:${id}`;
+        const open = Object.hasOwn(opened, key) ? opened[key] : id !== 'abilities';
         return `<section class="sheet-play-checks" ${attributes}>${tools}
-        <details data-play-details="${id}" ${open ? 'open' : ''}><summary>${label}</summary>
+        <details data-sheet-disclosure="${key}" ${open ? 'open' : ''}><summary>${label}</summary>
           <div class="sheet-play-roll-grid">${actionCards(entries, context)}</div>
         </details></section>`;
       }
-      return `<section class="sheet-play-action-group" aria-label="${label === 'Favorites' ? 'Favorite' : label} options" ${attributes}>
-      <h4>${label}${id === 'bonus' && !publicView && status.bonusAttacksRemaining ? ` (${status.bonusAttacksRemaining} strikes left)` : ''}</h4>${tools}
+      const optionLabel =
+        id === 'favorites'
+          ? 'Favorite'
+          : id === 'bonus'
+            ? 'Bonus action'
+            : id === 'reaction'
+              ? 'Reaction'
+              : label;
+      return `<section class="sheet-play-action-group" aria-label="${optionLabel} options" ${attributes}>
+      ${tools}<details data-sheet-disclosure="play:${mode}:${id}" open>
+      <summary><h4>${label}${id === 'bonus' && !publicView && status.bonusAttacksRemaining ? ` (${status.bonusAttacksRemaining} strikes left)` : ''}</h4></summary>
       ${
-        (combat && ['action', 'bonus', 'reaction', 'free'].includes(id)
+        (combat && id === 'action'
           ? categorizedActions(entries, context, id, label)
           : entries.length
             ? `<div class="sheet-play-action-grid">${actionCards(entries, context)}</div>`
             : '') ||
         `<p>${
           id === 'favorites'
-            ? 'Choose Favorite on a card to pin it here.'
+            ? 'No favorites.'
             : id === 'bonus'
               ? publicView
-                ? 'The host authorizes available bonus-action choices.'
-                : !status.active
-                  ? 'Start a turn to see bonus-action options.'
+                ? 'Unavailable.'
+                : !status.active && !character.npcStatBlock
+                  ? 'No active turn.'
                   : status.busy
-                    ? 'Finish the current use or save to see bonus-action options.'
-                    : !status.isTurn
-                      ? 'Bonus actions are available on this creature’s turn.'
+                    ? 'Busy.'
+                    : status.active && !status.isTurn
+                      ? 'Off turn.'
                       : status.bonusActions === 0
-                        ? 'Bonus action spent this turn.'
+                        ? 'Spent.'
                         : cards.some(
                               (card) => card.home === 'bonus' && layout.favorites.includes(card.id)
                             )
-                          ? 'Available bonus-action options are in Favorites.'
-                          : 'No available bonus-action options for this character.'
-              : 'No options currently available.'
+                          ? 'In Favorites.'
+                          : 'None.'
+              : 'None.'
         }</p>`
       }
-    </section>`;
+    </details></section>`;
     })
     .join('');
 }
@@ -386,17 +476,15 @@ export function renderPlayView(context) {
       : library.rest.status(character, snapshot ?? undefined).resources,
     customs: library.actions.list(character, snapshot?.actions ?? null),
   };
-  return `<section class="sheet-play-view ${editingLayout ? 'sheet-layout-editing' : ''}" aria-label="${combat ? 'Combat play' : 'Non-combat play'}">
+  return `<section class="sheet-play-view ${editingLayout ? 'sheet-layout-editing' : ''}" data-sheet-key="play-view:${mode}" aria-label="${combat ? 'Combat play' : 'Non-combat play'}">
     <div class="sheet-layout-toolbar">
       <button type="button" data-play-layout-action="toggle" aria-label="Customize play layout"
         aria-pressed="${editingLayout}" ${!editingLayout && (playerGameplay ? playerGameplay.commands.pending : status.busy) ? 'disabled' : ''}>${editingLayout ? 'Done customizing' : 'Customize layout'}</button>
       ${editingLayout ? '<button type="button" data-play-layout-action="reset" aria-label="Reset this page layout">Reset this page</button>' : ''}
-      ${editingLayout ? `<small>Drag handles or use Earlier/Later${combat ? ' within each category' : ''}. Drop cards into Favorites to pin them. Changes save automatically; play buttons are disabled.</small>` : ''}
     </div>
     ${
       !playerGameplay && status.downed
-        ? `<p class="sheet-play-downed">0 HP: normal combat actions and voluntary movement are unavailable.
-      Resolve unconsciousness, stabilization and special exceptions manually.
+        ? `<p class="sheet-play-downed">0 HP
       <button type="button" data-sheet-action="roll" data-roll-kind="death" ${editingLayout ? 'disabled' : ''}>Roll death saving throw</button></p>`
         : ''
     }
@@ -404,10 +492,10 @@ export function renderPlayView(context) {
       playerGameplay
         ? `<p class="sheet-play-turn" role="status">${
             publicTurn?.tokenId === token.id
-              ? 'Your turn. The DM starts and advances turns.'
+              ? 'Your turn'
               : publicTurn
-                ? 'Waiting for your active turn. The DM advances turns.'
-                : 'The DM starts and advances turns. No active turn is assigned.'
+                ? 'Waiting for your turn'
+                : 'No active turn'
           }</p>
       ${
         combat || canUndo
@@ -439,7 +527,7 @@ export function renderPlayView(context) {
           ? `
       <div class="sheet-play-turn" role="status">${
         !status.active
-          ? 'Free play. Start a turn to track combat costs.'
+          ? 'Free play'
           : status.isTurn
             ? 'Your turn'
             : activeName
@@ -463,7 +551,7 @@ export function renderPlayView(context) {
       ${movementBar(status)}
       ${
         status.isTurn && !editingLayout
-          ? `<details data-play-details="dm" ${opened.dm ? 'open' : ''}>
+          ? `<details data-sheet-disclosure="play:${mode}:dm" ${opened[`play:${mode}:dm`] ? 'open' : ''}>
         <summary>Manual / DM turn corrections</summary>
         <label>Remaining feet <input type="number" min="0" max="10000" step="any"
           aria-label="DM remaining movement" data-play-dm-movement value="${escape(context.dmDraft ?? status.movement.remaining)}"></label>
@@ -486,27 +574,15 @@ export function renderPlayView(context) {
             .join('')}
         </div>
         <button type="button" data-sheet-action="economy-adjust">Apply action corrections</button>
-        <p class="sheet-reference">This adjusts this turn only, not character speed. Ongoing attacks belong to an Attack action already started; unspent actions contribute separately to Attacks left. Undo refunds costs, not dice results or target effects.</p>
       </details>`
           : ''
       }
-      ${!status.active && !editingLayout ? '<p>Start a turn to see available combat choices.</p>' : ''}`
+      `
           : `
-      <p class="sheet-play-turn">${
-        status.active
-          ? 'Combat is active: this view does not bypass turn or resource costs.'
-          : 'Free play: no action budget. Spell slots and limited-use resources are still spent.'
-      }</p>`
+      <p class="sheet-play-turn">${status.active ? 'Combat active' : 'Free play'}</p>`
     }
     <div class="sheet-play-action-groups" aria-label="Available ${combat ? 'combat' : 'non-combat'} options">
       ${playSections(playContext, available, options)}
     </div>
-    <p class="sheet-reference">${
-      playerGameplay
-        ? 'Gameplay controls require advertised host capabilities; no local roll, movement or resource result is submitted as authority.'
-        : 'Costs and tracked uses are enforced; reviewed targeting is checked. Fly grants temporary flight automatically. Hits, saves, trigger conditions and other mechanical effects remain manual.'
-    }
-      <button type="button" data-sheet-section="core">Configure abilities in Core</button></p>
-    <p class="sheet-reference">Ordinary checks and saves below are free rolls. Search/Study cards are omitted here; use a Manual / DM action correction when a check represents an action. Hide remains a tracked combat choice.</p>
   </section>`;
 }

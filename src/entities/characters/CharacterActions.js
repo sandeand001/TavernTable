@@ -1,6 +1,7 @@
 import { commitStorageChanges } from './storageChanges.js';
 import { REST_STORAGE_PREFIX } from './CharacterRest.js';
 import { validateTargetingProfile } from '../../rules/targeting/profiles.js';
+import { isNpcResourceId, npcCombat } from './NpcCombat.js';
 
 export const ACTION_STORAGE_PREFIX = 'taverntable.character-actions.v1.';
 const COSTS = ['action', 'bonus', 'reaction', 'free'];
@@ -114,6 +115,46 @@ export default class CharacterActions {
     this._save(state);
   }
 
+  setNpcMaximum(id, resourceId, maximum) {
+    const character = this.library.get(id);
+    if (
+      !Number.isInteger(maximum) ||
+      maximum < 1 ||
+      maximum > 10000 ||
+      !npcCombat(character, this.library.catalog).resources.some((entry) => entry.id === resourceId)
+    )
+      throw new Error('Choose a valid NPC resource and maximum from 1 to 10000');
+    const state = this.snapshot(character);
+    state.npcMaximums = { ...(state.npcMaximums || {}), [resourceId]: maximum };
+    this._save(state);
+  }
+
+  resetNpcTurn(id, dropConcentration = false) {
+    if (typeof dropConcentration !== 'boolean') throw new Error('Invalid turn resource reset');
+    const character = this.library.get(id);
+    const rest = this.library.rest.snapshot(id);
+    const actions = this.snapshot(character);
+    const changes = [];
+    for (const resource of this.library.rest.status(character).resources) {
+      if (isNpcResourceId(resource.id) && resource.reset === 'turn' && resource.used > 0) {
+        changes.push({
+          type: 'resource',
+          key: resource.id,
+          before: rest.resources[resource.id],
+          beforePresent: true,
+          after: 0,
+        });
+        rest.resources[resource.id] = 0;
+      }
+    }
+    if (dropConcentration) {
+      changes.push({ type: 'concentration', before: character.concentration, after: '' });
+      character.concentration = '';
+    }
+    this._writeDrafts(character, rest, actions, changes);
+    return { characterId: id, changes };
+  }
+
   setTargetingProfile(id, actionId, profile) {
     if (typeof actionId !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(actionId))
       throw new Error('Choose a valid action to configure targeting');
@@ -155,6 +196,8 @@ export default class CharacterActions {
             'resourceCost',
             'customId',
             'dropConcentration',
+            'npcRecharge',
+            'additionalResourceCosts',
           ].includes(key)
       )
     )
@@ -166,26 +209,72 @@ export default class CharacterActions {
     const beforeConcentration = character.concentration;
     const beforeResources = { ...rest.resources };
     const beforeUses = new Map(actions.entries.map((entry) => [entry.id, entry.used]));
+    if (effect.npcRecharge !== undefined) {
+      if (
+        !effect.npcRecharge ||
+        typeof effect.npcRecharge !== 'object' ||
+        Array.isArray(effect.npcRecharge) ||
+        Object.keys(effect.npcRecharge).some((key) => !['resourceId', 'roll'].includes(key))
+      )
+        throw new Error('Invalid NPC recharge result');
+      const { resourceId, roll } = effect.npcRecharge;
+      const recharge = npcCombat(character, this.library.catalog).actions.find(
+        (entry) => entry.npcRecharge?.resourceId === resourceId
+      )?.npcRecharge;
+      if (!recharge || !Number.isInteger(roll) || roll < 1 || roll > 6)
+        throw new Error('An NPC recharge requires its actual completed d6 result');
+      const resource = this.library.rest
+        .status(character)
+        .resources.find((entry) => entry.id === resourceId);
+      if (resource.remaining > 0) throw new Error('This ability is already charged');
+      if (roll >= recharge.threshold) rest.resources[resourceId] = 0;
+    }
     const custom = effect.customId
       ? actions.entries.find((entry) => entry.id === effect.customId)
       : null;
     if (effect.customId && !custom) throw new Error('The custom ability no longer exists');
+    const ownedSpell = character.spells.find((entry) => entry.id === effect.spellId);
+    const npcSpell =
+      ownedSpell &&
+      npcCombat(character, this.library.catalog).casting?.spells.find(
+        (entry) => entry.entryId === ownedSpell.entryId
+      );
     if (effect.spellId) this.library._applyCast(character, effect.spellId, effect.slotLevel);
     if (effect.dropConcentration) character.concentration = '';
-    const resourceId = custom?.resourceId || effect.resourceId;
+    const resourceId = custom?.resourceId || npcSpell?.resourceId || effect.resourceId;
     const resourceCost = custom?.resourceId ? custom.resourceCost : (effect.resourceCost ?? 1);
-    if (resourceId) {
+    if (
+      effect.additionalResourceCosts !== undefined &&
+      (!Array.isArray(effect.additionalResourceCosts) ||
+        effect.additionalResourceCosts.length > 10 ||
+        effect.additionalResourceCosts.some(
+          (cost) =>
+            !cost ||
+            typeof cost !== 'object' ||
+            Object.keys(cost).some((key) => !['resourceId', 'resourceCost'].includes(key))
+        ))
+    )
+      throw new Error('Invalid additional resource costs');
+    for (const cost of [
+      ...(resourceId ? [{ resourceId, resourceCost }] : []),
+      ...(effect.additionalResourceCosts || []),
+    ]) {
       const resource = this.library.rest
         .status(id)
-        .resources.find((entry) => entry.id === resourceId);
-      if (!resource) throw new Error('The required class resource is not available');
-      if (!Number.isInteger(resourceCost) || resourceCost < 1 || resourceCost > 10000) {
-        throw new Error('Invalid class-resource cost');
+        .resources.find((entry) => entry.id === cost.resourceId);
+      if (!resource) throw new Error('The required resource is not available');
+      if (
+        !Number.isInteger(cost.resourceCost) ||
+        cost.resourceCost < 1 ||
+        cost.resourceCost > 10000
+      ) {
+        throw new Error('Invalid resource cost');
       }
       if (resource.maximum !== null) {
-        if (resource.remaining < resourceCost)
+        const used = rest.resources[cost.resourceId] ?? 0;
+        if (resource.maximum - used < cost.resourceCost)
           throw new Error(`Not enough ${resource.name} remains`);
-        rest.resources[resourceId] = resource.used + resourceCost;
+        rest.resources[cost.resourceId] = used + cost.resourceCost;
       }
     }
     if (custom?.maximum !== null && custom && custom.reset !== 'turn') {
@@ -338,6 +427,7 @@ export default class CharacterActions {
             'entries',
             'attackCountOverride',
             'targetingOverrides',
+            'npcMaximums',
           ].includes(key)
       ) ||
       !Array.isArray(state.entries) ||
@@ -364,6 +454,18 @@ export default class CharacterActions {
           throw new Error('Saved targeting override references are invalid');
         validateTargetingProfile(profile);
       }
+      if (
+        state.npcMaximums !== undefined &&
+        (!state.npcMaximums ||
+          typeof state.npcMaximums !== 'object' ||
+          Array.isArray(state.npcMaximums) ||
+          Object.keys(state.npcMaximums).length > 300 ||
+          Object.entries(state.npcMaximums).some(
+            ([key, value]) =>
+              !isNpcResourceId(key) || !Number.isInteger(value) || value < 1 || value > 10000
+          ))
+      )
+        throw new Error('Saved NPC resource maximums are invalid');
     }
     const ids = new Set();
     for (const entry of state.entries) {

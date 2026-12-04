@@ -86,7 +86,6 @@ export function captureReadyCampaignScene(
     combat = gameManager.characterServices.combat,
     change = null,
     result = null,
-    rollLog = [],
     placements = combat.scenePlacements || null,
     completedActionsOnly = false,
     geometryOverride = undefined,
@@ -270,7 +269,6 @@ export function captureReadyCampaignScene(
     camera: gm.threeSceneManager.snapshotView?.() || captureCameraView(gm.threeSceneManager),
     combat: savedCombat,
     selection: gm.token3DAdapter.getSelectedToken()?.id ?? null,
-    rollLog: JSON.parse(JSON.stringify(rollLog)),
   };
   if (gm.campaignWorld) {
     const saved = gm.campaignWorld.save();
@@ -295,7 +293,6 @@ export function captureReadyCampaignScene(
     saved.creatures = creatures;
     saved.tokenCounters = scene.tokenCounters;
     saved.combat = savedCombat;
-    saved.rollLog = scene.rollLog;
     saved.view = gm.campaignView.snapshot(scene.camera);
     const followedId = placements?.has(saved.view.focusTokenId)
       ? saved.view.focusTokenId
@@ -771,7 +768,6 @@ export async function finishCampaignPhysicalLanding(gm, token, landing) {
     gm.campaignFallSettling = false;
     const scene = await captureCampaignScene(gm, gm.characterServices.library, {
       placements: new Map([[token.id, landing]]),
-      rollLog: gm.sceneAutosave?.getRollLog() || gm.campaignWorld.save().rollLog,
     });
     gm.campaignView.setCamera(gm.threeSceneManager.snapshotView());
     gm.campaignWorld.acceptCheckpoint(scene);
@@ -859,9 +855,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   try {
     notifyCampaignViewState(gm);
     await gm.sceneAutosave?.flush();
-    before = await captureCampaignScene(gm, gm.characterServices.library, {
-      rollLog: gm.sceneAutosave?.getRollLog() || gm.campaignWorld.save().rollLog,
-    });
+    before = await captureCampaignScene(gm, gm.characterServices.library, {});
     gm.campaignWorld.acceptCheckpoint(before);
     gm.campaignView.setCamera(before.view.camera);
     const next = gm.campaignWorld.save();
@@ -1111,9 +1105,7 @@ async function applyCampaignView(
   try {
     notifyCampaignViewState(gm);
     await gm.sceneAutosave?.flush({ waitForScene: false });
-    before = await captureCampaignScene(gm, gm.characterServices.library, {
-      rollLog: gm.sceneAutosave ? gm.sceneAutosave.getRollLog() : gm.campaignWorld.save().rollLog,
-    });
+    before = await captureCampaignScene(gm, gm.characterServices.library, {});
     gm.campaignWorld.acceptCheckpoint(before);
     gm.campaignView.setCamera(before.view.camera);
     gm.campaignMapTransition = true;

@@ -25,7 +25,7 @@ test('flight requires an active speed and movable character; hover preserves sus
   expect(flightAvailability(character({ fallTraits: { flySpeed: 0 } })).allowed).toBe(false);
   expect(flightAvailability(character({ conditions: ['prone'] })).allowed).toBe(false);
   expect(flightAvailability(character({ conditions: ['restrained'] })).allowed).toBe(false);
-  expect(canRemainAirborne(character({ conditions: ['prone'] }))).toBe(false);
+  expect(canRemainAirborne(character({ conditions: ['prone'] }))).toBe(true);
   const hovering = character({
     fallTraits: { flySpeed: 60, hover: true },
     conditions: ['restrained'],

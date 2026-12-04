@@ -8,8 +8,6 @@ import { createStructure } from '../terrain/ConstructionBlueprints.js';
 import {
   cavernRidgeElevation,
   cavernRockColor,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
-  SHAPED_CAVERN_NATURAL_WALL_VERSION,
   SHAPED_CAVERN_RECIPE_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { hash32 } from '../utils/SeededRNG.js';
@@ -363,6 +361,7 @@ export function createShapedInteriorAreaWalls(
     feetPerLevel = 1.5,
     recipeVersion = SHAPED_CAVERN_RECIPE_VERSION,
     requireComplete = true,
+    wallHeightFeet = WALL_HEIGHT_FEET,
   }
 ) {
   validateInteriorLayout(plan, { requireComplete });
@@ -370,8 +369,12 @@ export function createShapedInteriorAreaWalls(
   const cavern = CAVERN_BIOME_KEYS.includes(biomeKey);
   if (
     !area?.shape ||
+    (cavern && recipeVersion !== SHAPED_CAVERN_RECIPE_VERSION) ||
     (!cavern && !PLANNED_CONSTRUCTED_INTERIOR_BIOMES.includes(biomeKey)) ||
-    !Number.isFinite(floorFeet)
+    !Number.isFinite(floorFeet) ||
+    !Number.isFinite(wallHeightFeet) ||
+    wallHeightFeet < 5 ||
+    wallHeightFeet > 100
   )
     throw new Error('Choose a valid shaped interior room and biome');
   const width = area.widthFeet;
@@ -385,7 +388,10 @@ export function createShapedInteriorAreaWalls(
   geometry.addSolid({
     id: `${area.id}:shape:wall`,
     layerId: 'ground',
-    bounds: { min: { x: 0, y: floorFeet, z: 0 }, max: { x: width, y: floorFeet + 10, z: depth } },
+    bounds: {
+      min: { x: 0, y: floorFeet, z: 0 },
+      max: { x: width, y: floorFeet + wallHeightFeet, z: depth },
+    },
     materialRole: cavern ? 'rock' : 'masonry',
     materialColor: cavern ? cavernRockColor(biomeKey) : appearance.wallColor,
     materialStyle: cavern ? 'rock' : appearance.wallMaterial,
@@ -400,7 +406,7 @@ export function createShapedInteriorAreaWalls(
       const z = part.zFeet + part.depthFeet / 2;
       bounds = {
         min: { x: x - radius, y: floorFeet, z: z - radius },
-        max: { x: x + radius, y: floorFeet + WALL_HEIGHT_FEET, z: z + radius },
+        max: { x: x + radius, y: floorFeet + wallHeightFeet, z: z + radius },
       };
       shape = { kind: 'cylinder', axis: 'y', segments: 32 };
     } else {
@@ -412,7 +418,7 @@ export function createShapedInteriorAreaWalls(
         },
         max: {
           x: Math.min(width - WALL_THICKNESS_FEET, part.xFeet + part.widthFeet),
-          y: floorFeet + WALL_HEIGHT_FEET,
+          y: floorFeet + wallHeightFeet,
           z: Math.min(depth - WALL_THICKNESS_FEET, part.zFeet + part.depthFeet),
         },
       };
@@ -458,7 +464,7 @@ export function createShapedInteriorAreaWalls(
       source: 'generated',
     });
   }
-  if (cavern && recipeVersion >= SHAPED_CAVERN_NATURAL_WALL_VERSION) {
+  if (cavern) {
     const exterior = createExteriorCavernAreaWalls(plan, areaId, {
       biomeKey,
       seed,
@@ -503,7 +509,7 @@ export function createExteriorCavernAreaWalls(
     !Number.isInteger(seed) ||
     seed < 0 ||
     seed > 0xffffffff ||
-    ![SHAPED_CAVERN_EXTERIOR_VERSION, SHAPED_CAVERN_RECIPE_VERSION].includes(recipeVersion) ||
+    recipeVersion !== SHAPED_CAVERN_RECIPE_VERSION ||
     !Number.isFinite(floorFeet) ||
     !Number.isFinite(feetPerLevel) ||
     feetPerLevel <= 0
@@ -536,7 +542,7 @@ export function createExteriorCavernAreaWalls(
       ...(circle ? { shape: { kind: 'cylinder', axis: 'y', segments: 64 } } : {}),
       materialRole: 'rock',
       materialColor: cavernRockColor(biomeKey),
-      materialStyle: recipeVersion >= SHAPED_CAVERN_NATURAL_WALL_VERSION ? 'naturalRock' : 'rock',
+      materialStyle: 'naturalRock',
       source: 'generated',
     });
   }
@@ -627,26 +633,9 @@ export function createExteriorCavernAreaWalls(
         seed
       );
       const nextHeight = floorFeet + Math.max(WALL_HEIGHT_FEET, (nextRidge + 8) * feetPerLevel);
-      if (
-        height >= top &&
-        (recipeVersion < SHAPED_CAVERN_NATURAL_WALL_VERSION || nextHeight >= top)
-      )
-        continue;
-      const bounds = {
-        min: {
-          x: 0,
-          y:
-            recipeVersion >= SHAPED_CAVERN_NATURAL_WALL_VERSION
-              ? Math.min(height, nextHeight)
-              : height,
-          z: 0,
-        },
-        max: { x: width, y: top, z: depth },
-      };
-      bounds.min[axis] = offset;
-      bounds.max[axis] = Math.min(extent, offset + CELL_FEET);
+      if (height >= top && nextHeight >= top) continue;
       const id = `${area.id}:shape:ridge:${axis}:${offset / CELL_FEET}`;
-      if (recipeVersion >= SHAPED_CAVERN_NATURAL_WALL_VERSION) {
+      {
         const cross = axis === 'x' ? depth : width;
         const point = (along, across, y) =>
           axis === 'x' ? { x: along, y, z: across } : { x: across, y, z: along };
@@ -661,7 +650,7 @@ export function createExteriorCavernAreaWalls(
           point(end, cross, top + 0.01),
           point(offset, cross, top + 0.01),
         ]);
-      } else geometry.carve({ id, layerId: 'ground', bounds, source: 'generated' });
+      }
     }
   for (const connection of plan.connections) {
     if (!['door', 'passage', 'outside'].includes(connection.kind)) continue;
@@ -689,8 +678,7 @@ export function createExteriorCavernAreaWalls(
       source: 'generated',
     });
   }
-  if (recipeVersion >= SHAPED_CAVERN_NATURAL_WALL_VERSION)
-    addNaturalCavernRockCuts(geometry, area, seed, floorFeet, top, padding);
+  addNaturalCavernRockCuts(geometry, area, seed, floorFeet, top, padding);
   return geometry.save();
 }
 

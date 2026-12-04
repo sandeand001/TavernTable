@@ -235,7 +235,9 @@ test('Core owns editable speed while Walk/Run and style remain available on the 
   speed.value = '20';
   speed.dispatchEvent(new Event('change', { bubbles: true }));
   sheets.root.querySelector('[aria-label="Run movement"]').click();
-  sheets.root.querySelector('[aria-label="Drunk movement style"]').click();
+  const style = sheets.root.querySelector('select[aria-label="Movement style"]');
+  style.value = 'drunk';
+  style.dispatchEvent(new Event('change', { bubbles: true }));
   expect(services.library.get(token.characterSheetId).speed).toBe(20);
   expect(getTokenMovementSettings(token)).toEqual({ speed: 20, mode: 'run', type: 'drunk' });
   expect(sheets.root.querySelectorAll('[data-character-field="speed"]')).toHaveLength(1);
@@ -249,9 +251,7 @@ test('Core owns editable speed while Walk/Run and style remain available on the 
     expect(
       sheets.root.querySelector('[aria-label="Run movement"]').getAttribute('aria-pressed')
     ).toBe('true');
-    expect(
-      sheets.root.querySelector('[aria-label="Drunk movement style"]').getAttribute('aria-pressed')
-    ).toBe('true');
+    expect(sheets.root.querySelector('select[aria-label="Movement style"]').value).toBe('drunk');
   }
   sheets.root.querySelector('[data-sheet-section="core"]').click();
   expect(sheets.root.querySelector('[data-character-field="speed"]').value).toBe('20');

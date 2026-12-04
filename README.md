@@ -11,15 +11,18 @@ Open this project directory in VS Code: the directory containing this file and
 
 Requirements:
 
-- Node.js 24.4 with npm 11.4.2 (the local host uses built-in SQLite).
+- Node.js 24.15 or newer in the Node 24 line, with npm 11.4.2 or newer in the
+  npm 11 line (the local host uses built-in SQLite).
 - A modern browser with WebGL 2.
 - Internet access for the pinned Three.js modules and the large d20's cannon-es
   physics module loaded from jsDelivr.
 
-Verified development environment: Windows, Node.js 24.4.1 and npm 11.4.2.
+Verified development environment: Windows, Node.js 24.15.0 and npm 11.4.2.
 The project-local `.nvmrc`, `packageManager`, and `engines` fields define those
 runtime expectations.
-Node 24.4 currently prints an experimental-feature notice for its SQLite module.
+Node 24 may print an experimental-feature notice for its SQLite module.
+The [native archive toolchain](./tools/vendor/README.md) uses the patched tar
+implementation and a source-migrated build tool; security audits remain enforced.
 
 Run these commands from the project directory:
 
@@ -83,9 +86,15 @@ Restart the local host after changing server code or bundled resource manifests.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
-- **Characters** lists campaign-owned character cards above DM-only creation.
+- **Characters** lists campaign-owned cards in collapsible **Player Characters**
+  and **NPCs** sections, with Friendly/Neutral/Hostile NPC disclosures. Groups
+  start expanded and keep their open/closed state during roster refreshes and
+  filtering. **Create Character** opens the DM-only in-app creation dialog;
+  creation options are no longer inline.
   Cards initially show only names. Select a name to reveal sheet, focus,
   assignment and placement controls; collapsed cards remain draggable.
+  **Remove from map** on a placed card saves only the placement removal, keeping
+  the character and its sheet. The old Placement Mode section is retired.
   Create a character with a name, searchable token appearance and PC/NPC type.
   The available appearances include Mannequin, Knight, Mutant, Female Archer,
   Armored Knight, Zombie, female and male Elves and Orcs, Imp, and Puglin,
@@ -93,6 +102,8 @@ Restart the local host after changing server code or bundled resource manifests.
   appearances require configured protected-model access.
   NPCs are grouped as Friendly, Neutral or Hostile. The appearance is saved
   before placement and survives reopening and JSON backups.
+  The picker shows public appearance names, including **Zombie**, rather than
+  exposing legacy internal IDs.
 - The DM can assign PCs or NPCs to several players, at creation or afterward.
   Players see only assigned roster records. A DM-designated placement area
   allows them to drag an unplaced character onto a valid floor; the DM can also
@@ -111,8 +122,37 @@ Restart the local host after changing server code or bundled resource manifests.
   Numbering, character data and placement save atomically; invalid or
   rejected copies do not leave extra sheets behind. A standalone character
   import starts a new copy family; complete campaign backups preserve numbering.
-- NPC compendium entries can populate supported stats after DM confirmation.
-  Complete statblocks are retained; traits and actions remain manual.
+- NPC compendium entries populate supported stats, printed attacks/damage,
+  action/bonus/reaction options, Multiattack sequences, use pools and declared
+  spells after DM confirmation. Imported combat choices are visible in free play;
+  start a turn to track action costs. Limited uses and spell slots are always tracked.
+  Unavailable NPC choices stay visible but disabled, with targeting/availability
+  explanations instead of disappearing when no legal target is nearby.
+  Passive traits such as Amphibious appear as references in Non-combat.
+  Attack, damaging spell/NPC, Multiattack, legendary and recharge options stay in Combat.
+  Printed natural/statblock attacks are not Equipment; that tab uses owned items.
+  The sheet shows only positive walking, flying, swimming, climbing and burrowing
+  speeds. **Core > Movement** exposes all five editable base speeds, including
+  zero-valued fields. Setting a mode to zero removes it from the overview.
+  Swim/climb/burrow rates are
+  references for manual adjudication, not new terrain traversal modes.
+  Multiattack spends one action; choose its
+  supported sequence and resolve the listed attack/damage rolls from history.
+  Recharge checks are explicit d6 actions, not automatic rolls. Recharge uses
+  also recover on a short/long rest; NPC uses per day recover on a long rest.
+  Legendary actions share a pool that refreshes on the creature's own turn;
+  confirm trigger/lair exceptions and adjust its maximum as the DM when needed.
+  Legendary Resistance is grouped alongside those options but retains its own
+  daily/rest counter; using it does not spend the legendary-action pool.
+  Reapplying resets NPC uses and spent slots without duplicating spell cards;
+  replacing a block removes only spells that the previous block granted.
+  Equipment and custom abilities remain independent. Reapply older saved blocks
+  once to populate their declared spellbook; derived attacks and counters do not
+  require a save-time migration.
+  Complete source statblocks are retained. Hits, saves, damage application,
+  conditional effects and unparsed spell lists/sequences remain explicitly manual.
+  Self-only spell restrictions are retained; other qualified spell variants
+  explicitly require manual adjudication instead of silently gaining broader effects.
   Resource seed revision 3 retains structured NPC data and readable class
   progressions instead of exposing table columns as standalone features.
   Existing pinned catalogs receive the same reference-only display cleanup
@@ -128,9 +168,52 @@ Restart the local host after changing server code or bundled resource manifests.
   terrain placeables controls are retired; saved scenery and shared generation
   remain supported. Grid Configuration and Terrain Tools sit below biome families
   in **Map creation**, including **Terrain Tools > View > Show underground**.
+  Biome Families expands within the blade; it has no separate nested scrollbar.
+- The main menu opens on **Characters**, with **Compendium**, **Map creation**
+  and **Settings** completing the four-tab layout. Dice history lives in each
+  character sheet; the old shared Dice Log tab is retired. The separate
+  **Roll Dice** controls remain available. Campaigns preserve character-owned
+  history, not the retired global roll archive.
 - Menu buttons and text entries share consistent typography, padding, borders
   and corners. Selected, disabled and destructive controls retain distinct
   states; radial geometry and native toggles keep their functional shapes.
+- **Settings > Appearance** offers **Preset**, independent
+  **Light/Dark/Follow system**, and a live **Opacity** slider. Opacity runs from
+  0-100% for every preset and Custom, changing panel backgrounds without fading
+  text or controls. A manual value survives preset, material and mode changes;
+  **Default** restores the current material's preset opacity.
+  The presets are Monochrome, CRT Terminal,
+  Aero, Windows 10, Windows 11, Pastel Desktop, Retro Desktop, Botanical Journal
+  and Art Deco. They replace the old style set with different typography,
+  section arrangements, window chrome, button shapes and materials, without
+  moving menus or the map. Colorful presets combine contrasting hues across
+  neutral surfaces and independently colored titles; Monochrome and Terminal
+  intentionally retain their reference looks. Aero, Acrylic and Mica materials
+  use a shared translucent backing, faint inset tints and backdrop blur.
+  The map draws behind see-through menus without shifting the playable view,
+  picking or elevation calibration. Opaque mode retains the original viewport.
+  **Custom** is a separate disclosure. **Start from preset** copies the selected
+  appearance; **Style** and **Colors** can then be sourced independently.
+  Typography, button shape, borders, section layout, title bars and material
+  each have their own selector. Light and dark colors are independent, with
+  explicit background, surface, text, accent, title, secondary, tertiary and
+  border roles, including paired foreground colors. All pickers preview live;
+  custom colors are not automatically corrected for contrast. Choosing a preset
+  turns Custom off without discarding its choices. Current appearance settings
+  use schema version 3; early development schemas are no longer migrated.
+  Saved manual opacity follows the account, including an exact 0%.
+  Preset readability checks cover navigation, settings, the compendium, all six
+  sheet views and gradient/translucent surfaces against black and white map
+  extremes. Rendered-pixel tests verify that real sidebar and sheet content
+  actually transmit the backdrop, rather than only checking CSS alpha.
+  Native dropdown rows have
+  opaque backgrounds and paired normal, selected and disabled colors.
+  **Save** stores the choices on the account, **Revert** restores loaded choices,
+  and **Reload** resolves another window's changes or an unconfirmed save. Cloud
+  choices follow the signed-in UID across campaigns and devices; local choices
+  follow the host identity or individual invitation, not browser storage.
+  Character-sheet popouts follow live colors and feature changes. Monochrome is
+  the provisional default for new accounts, pending visual review.
 - Click a creature to select it and open its radial menu; right-click also works.
   Menus retain emotes, offer visual-only **Actions**, and open an in-app
   tabbed character sheet. Other planned commands share a
@@ -139,6 +222,12 @@ Restart the local host after changing server code or bundled resource manifests.
   d6, d8, d10, d12 or d20 uses rigid-body physics and reads its actual resting
   face. The separate **DM Gold d20** button retains the original large gold die
   for special DM rolls. Percentile d100 remains digital for now.
+- **Settings > Dice** contains **3D dice for my rolls**. Turning it off uses
+  digital results for that participant's rolls; it does not hide other
+  participants' physical dice. The DM's **Campaign dice** selector offers
+  **Player choice**, **Force 3D on for everyone**, and **Force 3D off for everyone**.
+  Overrides preserve personal choices. Mode is captured when a roll starts;
+  changing it does not replace an in-flight or unreadable physical result.
 - **Roll Dice** and the right-side **Menu** each collapse with their header button.
   Only small tabs remain; click them to reopen. Collapse both for a full-width map.
   These choices are remembered in this browser, and opening a Compendium entry
@@ -183,12 +272,15 @@ old marker viewer, fake NPC records or client-local gameplay.
   DM and player moves publish their actual map-local waypoints for authorized
   receiving clients to animate. Foreign movement never includes private budgets.
   Busy-only animation notifications do not create another canonical save.
-- The host simulates player-selected d4/d6/d8/d10/d12/d20 rolls and records the
+- When 3D is enabled, the host simulates player-selected d4/d6/d8/d10/d12/d20 rolls and records the
   actual trajectories and face results. The player client replays the selected
   color while verifying the host geometry key. The existing gold model remains
   the DM-only special d20 and is not the player-command die. No client face,
   forced orientation or substitute result is submitted. Cocked results require
-  an explicit new user roll.
+  an explicit new user roll. When 3D is disabled, the host generates the digital
+  result; players still submit only an intent and their personal preference.
+  Actual approved physical rolls reach authorized peers and the DM, even viewers
+  whose own-roll preference is off. DM-origin physical rolls are shared too.
 - The DM starts/advances turns; players may end only their advertised active
   turn. Existing trusted self HP, speed and resource edits remain available
   through assigned-record commits. These allowances are not anti-cheat.
@@ -230,15 +322,15 @@ Browser/editor restarts do not remove acknowledged host saves. A missing,
 unwritable or disconnected host reports an error instead of silently switching
 campaigns back to IndexedDB. After a host restart, reload the page to reconnect.
 
-Existing browser-only campaigns are not erased or automatically overwritten:
-the picker offers **Copy to host** for each one visible in that browser profile.
-This validates a complete backup and creates a separate host campaign. Campaign
-**Export** remains the portable, independent backup mechanism. Stop the host
+Campaign authority is durable host or explicit cloud storage; browser-primary
+campaigns and the old browser-to-host migration are retired. Browser-local
+catalog and artwork caches remain supported. Campaign **Export** remains the
+portable, independent backup mechanism. Stop the host
 before copying its data directory for a consistent whole-database backup; retain
 the directory's SQLite companion files if they are present.
 
-The host uses the same edition/source validation, atomic character-and-scene
-transactions and stale-write checks as browser storage. Two tabs cannot silently
+The host enforces edition/source validation, atomic character-and-scene
+transactions and stale-write checks. Two tabs cannot silently
 overwrite newer campaign revisions; reopen a stale campaign before continuing.
 The host bounds each JSON request to 64 MiB in addition to the existing scene,
 character and backup limits; oversized requests fail explicitly.
@@ -329,10 +421,34 @@ Ordinary Jest tests do not need emulators; `tests/cloud` runs separately with
 Node's native test runner so native SDK upload/stream behavior is preserved.
 Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
+The loopback local/cloud-development hosts serve pinned Three/Cannon browser
+modules from the installed dependencies through a restricted public module route;
+engine startup does not depend on third-party CDN availability. Raw
+`node_modules`, package metadata and non-module files remain private. The source
+HTML's pinned CDN declarations remain available to standalone/static packaging.
+Trusted unit, Node, integration, cloud and browser CI jobs provision the same private
+artwork key file, so licensed real-model checks run rather than silently skipping.
+The profile requires both encrypted Actions secrets, `TAVERNTABLE_HEARTHFOLD_KEY`
+and `TAVERNTABLE_QUATERNIUS_CHARACTER_KEY`; a partial profile fails during setup
+rather than enabling character tests without their decryption key.
+Local runs without licensed artwork access still report those checks as skipped.
+Browser CI distributes the official Playwright catalog round-robin with
+`npm run test:browser:shard -- --shard=1/8`. Every selected case is verified
+against Playwright's supported test-list filter before execution; all eight
+partitions cover the complete catalog exactly once. This spreads adjacent
+artwork-heavy cases without increasing the existing test/job time limits.
+Append `--list` to inspect a partition without starting its fixtures.
+Linux CI installs Canvas's compiler and Cairo/Pixman/Pango/image headers before
+`npm ci`; the quality gate also forces a real Canvas source rebuild. A missing
+or interrupted prebuilt download must not leave the native fallback untested.
 See the [archived setup and compatibility evidence](./.attic/proposals/cloud-migration-preparation.md#isolated-sdk-and-emulator-feedback-loop).
 
-The pinned Storage emulator does not enforce GCS generation preconditions.
-Its explicit characterization test is not a create-only safety proof.
+The source-patched Storage emulator enforces GCS upload `ifGenerationMatch`,
+including create-only writes and resumable uploads, at its atomic write point.
+Real SDK regressions require one concurrent winner and preserve the original
+bytes/generation after a rejected write. Other GCS generation operations, including
+conditional deletion, still require separate real-service evidence; emulator
+coverage is not a production safety proof. See the [toolchain source fixes](./tools/vendor/README.md).
 The [separately approved real Storage canary](./.attic/proposals/cloud-migration-preparation.md#immutable-object-primitive-approved-production-proof)
 verified overwrite rejection and cleanup; production-only error branches also
 have focused external-service fault tests. Normal test commands never run that
@@ -544,8 +660,8 @@ editing, rules, animation control or persistence work off the CPU.
 
 Wait for campaign autosave to report **Saved** before restarting a browser or
 host. Host-backed campaigns are shared across browsers using the same host data
-directory. Legacy browser-only campaigns remain profile-specific until explicitly
-copied to host storage.
+directory. Browser-local catalogs and private participant caches are not an
+alternative campaign authority.
 
 ## Camera views
 
@@ -832,7 +948,7 @@ Connected-map campaigns show a compact **Locations, areas & focus** tab for the 
 
 Each map remembers its camera framing, including across campaign reopening.
 Browsing or focusing preserves creature identities, positions, character resources,
-movement spent, the active turn and shared roll history. Opening a character sheet
+movement spent, the active turn and character roll history. Opening a character sheet
 or activating its tab explicitly focuses the creature's actual map and position,
 not its mirrored model. This also applies to keyboard tabs and pop-out sheets.
 All local creature-selection routes focus that creature's actual map and position,
@@ -1151,10 +1267,9 @@ silently substituted. You can still add, move, resize or remove manual windows
 on any wall.
 
 The optional versioned window-layout recipe is saved with the building.
-Version 2 saves its composition seed; version-1 spacing recipes and existing
-saved buildings without a recipe keep their old automatic windows, including
-on resize; loading never removes manual features or silently changes a facade.
-New construction or explicit regeneration uses the new recipes.
+Version 2 saves its composition seed, and version 3 adds symmetric fortress
+compositions. Version-1 spacing recipes are retired. Current buildings without
+a recipe use the default automatic layout; manual features remain editable.
 Generated variable windows use the normal feature controls: resize one to save a
 manual override, or remove it without respawning its automatic counterpart.
 
@@ -1340,9 +1455,8 @@ doorways, portals and floor connectors stay accessible. In
 **Locations, areas & focus -> Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
 creatures or modified room contents are refused.
-For older shaped caverns, **Update cavern relief** in the overview upgrades
-unchanged, unoccupied rooms with the restored terrain and regenerates their
-scenery. Rooms with creatures or authored content are protected.
+Saved natural caverns use recipe 7 and planned caverns use recipe 14.
+Earlier development recipes and their one-off upgrade control are retired.
 
 Floor connectors use paid travel; controls show up or down from their actual
 landings. Access indicators and a minimizable legend appear only for the DM in
@@ -1355,8 +1469,8 @@ they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and
 preserve movement costs. Players are not shown a ground height when the
-supporting floor is hidden. Existing layouts retain their original fixtures;
-new straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
+supporting floor is hidden. Current layouts use connector fixtures version 4;
+straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
 and upper-floor openings. Straight and spiral stairs have physical supports,
 and their upper openings show a depth-compressed, render-only relief of the
 staircase so the treads remain visible without widening the hole. It does not
@@ -1470,7 +1584,8 @@ Character sheets share one non-modal window:
 - Inside the game, drag the title bar to move it, and the bottom-right handle to resize it.
   The map remains interactive around the window.
 - In-app **− (Minimize)** collapses it to a movable title bar. **□ (Restore)** brings back
-  its tabs and previous full size.
+  its tabs and previous full size. The collapsed height fits the actual themed
+  title bar and borders, and stays within the viewport when styles change.
 - Selecting creatures while minimized updates the selected sheet but leaves the
   window collapsed. Choosing **Character Sheet** from a creature menu restores it.
 - Each creature gets its own tab. Selecting a creature on the map creates or
@@ -1487,7 +1602,8 @@ Character sheets share one non-modal window:
   Selecting creatures does not reopen a closed window; use Character Sheet again.
 - The `x` on a tab closes just that sheet. Deleting a creature also removes its tab.
 - Each tab includes the selected campaign's character sheet and a health bar. **Core** holds
-  editable speed; **Combat** shows remaining movement with a progress bar.
+  editable speed and concise labelled controls without inline help, with stacked
+  fall-protection checkboxes; **Combat** shows remaining movement with a progress bar.
   Pace/style controls stay available across sections. The **Compendium** has its own sidebar tab.
   Character records persist locally; the board, token links and window layout
   do not yet persist across page reloads.
@@ -1561,7 +1677,7 @@ separate resource databases, not a filter over a mixed catalog.
   still lose changes that have not yet been acknowledged; storage failures remain
   visible rather than reporting a successful save.
   Active combat resumes its turn, remaining movement/actions/attacks and completed
-  sheet/shared roll history. Unfinished dice requests are not replayed or charged.
+  character roll history. Unfinished dice requests are not replayed or charged.
   Undo receipts, open sheet tabs, window positions and transient visual animations
   remain session-local.
 - **Campaigns** above the board saves before returning to the picker. Each campaign
@@ -1647,10 +1763,13 @@ Equipment/spell **Details** buttons on the sheet open the same sidebar entry.
   slot and track concentration. Casting values, supported upcast/cantrip damage
   and class spell-slot progression are calculated. Concentration can be ended
   explicitly; **Long rest** restores HP/slots and clears concentration.
-- Roll buttons use the shared dice system and Dice Log. Single
+- Roll buttons use the shared dice system and record character-sheet history.
+  With 3D enabled, single
   d4/d6/d8/d10/d12/d20 rolls use the selected player color when the 3D renderer
   is available. Authorized player commands can carry multiple physical dice in
   the same roll. Rolling damage does not cast a spell or spend another slot.
+  Personal choice and the DM campaign override select physical or digital
+  resolution without changing modifiers, costs, retries or Undo.
 - **Reference** labels mean inventory/rules text only, not automated effects.
   Reviewed targeting profiles automate selection and projectile attack rolls,
   not hits, damage, saves or effect application. Unreviewed spells explicitly
@@ -1672,10 +1791,16 @@ header and read-only check/save buttons instead of editable ability boxes.
   no automatic initiative order. **End Combat / Free Play** removes turn
   enforcement without restoring persistent spell slots or limited uses.
 - Actions, bonus actions, reactions and remaining attacks have separate budgets.
-  Combat choices are grouped into **Attacks**, **Spells** and **Other actions**
-  inside each action-cost section. Spell attacks stay under Spells; weapon attacks,
+  **Action** choices are grouped into vertically stacked **Attacks**, **Spells**
+  and **Other actions**. Spell attacks stay under Spells; weapon attacks,
   unarmed strikes, Grapple and Shove appear under Attacks. Empty categories are hidden.
-  The **Bonus action** section remains visible even if this character has no
+  Choice cards use responsive columns within each section/category, returning to
+  one column when narrow. **Bonus actions** and **Reactions**
+  are flat lists without nested categories; the generic **Use a reaction** choice
+  is omitted. Favorites has its own row, with NPC legendary actions and recharge
+  checks above Actions. At the section level, only saving throw, skill and ability
+  check panels sit side by side, with a single-column list inside each panel.
+  The **Bonus actions** section remains visible even if this character has no
   available bonus-action abilities, and explains when its budget is spent.
   It follows Action in the default layout; saved custom section ordering is retained.
   **Attacks left** includes the attacks available if you spend your remaining
@@ -1684,7 +1809,8 @@ header and read-only check/save buttons instead of editable ability boxes.
   are used, and drops when an action is spent on something else. Additional
   actions such as Action Surge contribute additional possible attacks; bonus
   attacks and reactions are separate. The action is not spent until you attack.
-  Spent choices disappear. Supported base-class **Extra Attack** leaves the
+  Spent ordinary choices disappear; NPC abilities stay visible but disabled.
+  Supported base-class **Extra Attack** leaves the
   remaining attacks available without reopening other action choices; **Finish
   attack action** explicitly forfeits those attacks.
 - Consecutive grid moves share one allowance, using the actual navigation and
@@ -1727,8 +1853,8 @@ header and read-only check/save buttons instead of editable ability boxes.
   save button only rolls: unconsciousness, stabilization and special exceptions
   remain manual. End combat before taking rests or resetting daily uses.
 
-Pace, Style and Roll use pressed buttons rather than drop-downs. Style changes
-Default/Drunk animation; Roll selects manual Normal/Advantage/Disadvantage and
+Pace and Roll use pressed buttons. Style is a dropdown for saved Default/Drunk
+animation settings; Roll selects manual Normal/Advantage/Disadvantage and
 still combines with automatic targeting modifiers. Neither spends movement or
 an action. Creature allegiance, biological type and size are editable only on Core.
 Search/Study cards are omitted from the Combat action menu because their checks
@@ -1783,8 +1909,9 @@ larger; their edition-specific contest/save and outcomes remain manual.
   willingness; a willing enemy can be selected with the Any filter. A level 3 cast
   targets one creature, with one additional target per higher slot level.
   Confirmation automatically grants **60-foot flying speed**, without taking off
-  or overwriting base flight. The 2024 spell grants **Hover**; the 2014 spell
-  instead keeps its targets aloft by magic, including while Prone or unable to move.
+  or overwriting base flight. Active flight always grants **Hover** protection in
+  both editions, including while Prone or unable to move; movement restrictions
+  themselves still apply.
   Use **Take flight** on the recipient's radial menu to begin flying.
 - **Preview an area:** move the pointer over the board and left-click to lock it.
   Caster-origin cones/lines begin along the creature's actual facing. Point-origin
@@ -1922,14 +2049,15 @@ On **Combat** or **Non-combat**, choose **Customize layout**:
 
 - Drag a section's handle to move it before another section. Drag card handles
   to reorder cards within their section. **Earlier / Later** buttons provide
-  the same controls with the keyboard. In Combat, cards reorder within their
-  automatic category; Favorites retains its freely arranged order.
+  the same controls with the keyboard. Action cards reorder within their
+  category; Bonus actions, Reactions and Favorites allow free ordering within
+  their respective lists.
 - Choose **Favorite**, or drag a card into **Favorites**, to move it there
   without a duplicate in its original section. **Unfavorite** returns it to its
   normal section; dragging it back can also choose its position.
-- Play buttons are disabled while customizing. Unavailable options are shown
-  only for arrangement; after **Done customizing**, spent choices still disappear
-  and every favorite uses its original action/resource cost.
+- Play buttons are disabled while customizing. After **Done customizing**, ordinary
+  spent choices disappear; NPC abilities remain visible but disabled. Every
+  favorite retains its original action/resource cost.
 - Arrangements save automatically per saved character, separately for Combat and
   Non-combat. They survive reloads and travel in character backups. Switching
   characters/pages exits customization without resetting a turn.
@@ -1941,16 +2069,28 @@ Checks/saves and carried
 reference items can also be arranged or favorited; item buttons remain Details,
 not automatic item-use effects.
 
+The upper overview, health/recovery, condition, movement/roll controls and turn
+tracking stay visible without disclosures. Pace, Style and Roll share a compact
+horizontal row, wrapping only when space is narrow.
+Lower content sections and categories, Core configuration, inventory, spells,
+artwork/notes and history remain collapsible. Closing a section does not reset
+its controls, draft, history or costs.
+The browser remembers open/closed preferences across updates and reopening; these
+personal UI preferences are not character/campaign backup data. Collapsing history
+returns its column to the main sheet.
+Saving throws, skill checks and ability checks occupy three adjacent columns where
+space permits, with one check per row within each column; narrower sheets wrap them.
+
 ### Uses and roll history
 
 **Recent uses & follow-up rolls** is a vertical panel on the right of the character
 window. It stays visible while the main sheet scrolls and has its own scrollbar.
 In narrow windows it stacks above the sheet instead of squeezing the controls.
-Character names are omitted from this per-character panel; the shared Dice Log
-still identifies who rolled.
-Both logs show compact results such as **Longsword attack: 23**. Hover over the
-dotted-underlined total for the actual dice, modifiers, kept advantage/disadvantage
-die and physical/digital source. Totals can also receive keyboard focus and expose
+Character names are omitted from this per-character panel.
+Results are compact, such as **Longsword attack: 23**. Hover over the
+dotted-underlined total for the actual dice, modifiers and kept advantage/disadvantage
+die. Physical/digital source labels are omitted from the tooltip while the stored
+roll keeps its original provenance. Totals can also receive keyboard focus and expose
 the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 
 - **All rolls** shows the selected saved character's recorded uses and
@@ -1960,9 +2100,14 @@ the breakdown to assistive technology. Non-roll uses/messages remain plain text.
 - **This turn** shows entries from the current manual combat turn, including
   off-turn reactions. It does not mean the character's last own turn. Without
   an active combat turn it displays an explicit empty-state message.
-- Follow-up buttons remain available on older uses without charging another
-  action or resource. New follow-up results are logged when rolled, not backdated
-  to the original use. Applying damage/healing effects remains manual.
+- Unrolled follow-up buttons remain available on older uses without charging
+  another action/resource. A completed attack/damage roll replaces its own button
+  inside that use; other unrolled buttons remain. Pending rolls cannot be submitted
+  twice, and failed/cancelled rolls can be retried.
+  Actual roll records keep their starting turn, rather than being backdated:
+  **All** groups them with the use; **This turn** shows later-turn rolls even when
+  their original use is outside the filter. Attack follow-ups respect the selected
+  advantage/disadvantage mode; damage remains a normal roll. Applying effects is manual.
 - A roll finishing after a turn/profile change stays with its original
   character and starting turn. Committed uses are logged once; successful rolls
   from cancelled/uncommitted uses are labeled as rolls, not paid uses.
@@ -2065,6 +2210,9 @@ and a **Default / Drunk** style dropdown; **Combat** has a compact, read-only
 
 - **Core > Character speed (feet)** is the ground-distance setting for a linked
   character and its token/grid range. Flying uses **Core > Flying speed (feet)**.
+  **Core > Movement** also includes swimming, climbing and burrowing speeds.
+  All five fields stay available for editing; only positive speeds appear in the
+  main overview. Additional speeds persist in character copies and backups.
   New saved characters default to **30 feet** on the ground and no flying speed.
   Loading a saved character applies its speed; tokens sharing that record share
   speed, while retaining their individual pace/style. There is no second editable
@@ -2141,8 +2289,13 @@ of base and granted speeds. It persists with concentration, recipients and durat
 in campaign saves/backups, but never becomes a character-only exported trait or
 grants every token sharing a character record flight. Other spell/item flight
 effects still require manual application and cleanup; preparing/owning them does
-not activate them. **Can hover** is a
-rules protection, independent of the stationary hover animation.
+not activate them. Every **active flying speed** grants hover protection. Core's
+read-only **Can hover** checkbox reflects that capability, including temporary
+Fly only while its grant is active. The movement summary shows the effective
+flying speed while the editable field remains the base/manual value.
+Walking and flying subtract all distance already spent from the selected mode's
+allowance: with walking 40/flying 80, walk 40 then fly 40 is allowed, but fly 40
+then walk 40 and fly 80 then walk 40 are not.
 
 Flight uses lazy, retargeted **Floating.fbx** and **Flying.fbx** locomotion
 clips in `assets/animated-sprites/`, with a quarter-second blend between hover
@@ -2298,11 +2451,12 @@ and the landing plays more gently. These are visual timings, not extra movement
 or a change to the feature's rules. If damage remains after reduction, the
 creature still lands Prone. Declining does not spend the reaction.
 
-**Other protections:** Core has Flying speed, Can hover, Feather Fall active,
-other flat fall-damage reduction and Prone immunity. Available flight can avert
-a ledge fall; hovering or magical support differs from merely owning a fly
-speed. Incapacitated flight and Stunned movement use the selected 2014/2024
-rules. A flight **Drop** deliberately relinquishes flight protection but still
+**Other protections:** Core has base Flying speed, automatic Can hover,
+Feather Fall active, other flat fall-damage reduction and Prone immunity.
+Any active flying speed provides hover protection, including while Prone or
+incapacitated. Merely owning or preparing a flight spell provides none.
+Stunned movement retains the selected edition's rules.
+A flight **Drop** deliberately relinquishes flight protection but still
 honors Feather Fall and Slow Fall. Feather Fall is an already-applied effect,
 slows descent to 60 feet per game round, prevents fall damage, and ends on landing;
 its checkbox does not cast or spend a spell slot. Other conditional defenses,
@@ -2361,15 +2515,15 @@ its population and appearance.
 
 | Biome             | Generated asset appearance                                                | Profile opacity |
 | ----------------- | ------------------------------------------------------------------------- | --------------- |
-| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%        |
-| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%        |
-| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%        |
-| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%        |
-| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%        |
-| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%        |
-| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%        |
-| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%        |
-| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%        |
+| Blood Marsh       | Crimson, burgundy, and muted red tones; suitable shallow-marsh vegetation | 65-85%          |
+| Mystic Grove      | Teal, mint, lavender, and pale gold                                       | 60-80%          |
+| Feywild Bloom     | Pink, aqua, lilac, and lime                                               | 50-75%          |
+| Shadowfell Forest | Muted blue-violet and ghostly gray dead trees                             | 30-60%          |
+| Crystal Spires    | Blue-purple stalagmite spires                                             | 45-80%          |
+| Eldritch Rift     | Violet and eerie teal dead trees, fungi, and rocks                        | 30-65%          |
+| Lava Fields       | Dark ember-tinted rocks and pebbles only; no plants or foliage            | 80-95%          |
+| Astral Plateau    | Original natural texture colors, with transparency only                   | 35-65%          |
+| Arcane Ley Nexus  | Unnatural magenta, cyan, violet, and blue tones                           | 35-70%          |
 
 Lower opacity means more see-through. Variation is stable for the same biome,
 seed, model, and position, so locking the seed also preserves the appearance
@@ -2411,12 +2565,17 @@ Hard-refresh and regenerate to apply these changes to a new map.
 
 `npm run test:cloud` is the separate real-SDK emulator integration gate described
 above. It requires Java 21+; it does not deploy or test against production.
+`npm run test:node` runs service-independent packaging, host startup, projection
+and protected-model checks with Node's native runner, without Firebase emulators.
 
 | Command                                | Purpose                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
 | `npm test`                             | Run the full Jest suite, including real-asset integration tests                 |
 | `npm run test:unit`                    | Run fast unit and mocked-boundary tests without the real-model suites           |
 | `npm run test:integration`             | Run integration tests that load actual FBX, OBJ, and GLB model assets           |
+| `npm run test:node`                    | Run service-independent native Node integration checks                          |
+| `npm run test:cloud`                   | Run the automatic real-SDK emulator integration suite                           |
+| `npm run test:browser`                 | Run automatic current-user-flow Chrome/WebGL checks                             |
 | `npm run test:stable -- --watch=false` | Run the full Jest suite serially with open-handle detection                     |
 | `npm run test:watch`                   | Run tests in watch mode                                                         |
 | `npm run test:coverage`                | Generate a new coverage report                                                  |
@@ -2437,8 +2596,31 @@ package manifest for this app; lint configuration remains under
 - [tests/helpers](./tests/helpers/): shared fixtures used by either group.
 - [tests/cloud](./tests/cloud/): explicit demo-only native SDK integration checks,
   run with `npm run test:cloud`, not the ordinary Jest command.
+- [tests/node](./tests/node/): service-independent native Node integration checks,
+  run with `npm run test:node`; neither Jest nor the emulator runner collects them.
 - [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
   with `npm run test:browser`, not Jest.
+- [tools/manual](./tools/manual/): explicitly invoked diagnostics, design
+  checklists and source inventories, outside all automatic discovery roots.
+
+### Deliberately manual checks
+
+| Command                             | Purpose                                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `npm run manual:live-play`          | Local nine-player-plus-DM live-play/latency exercises              |
+| `npm run manual:live-play:cloud`    | The ten-managed-SDK-client cloud live-play exercise                |
+| `npm run manual:design:unit`        | Fixed building/pilot design approval checklists                    |
+| `npm run manual:design:browser`     | Browser building approvals and the broad scenery screenshot survey |
+| `npm run manual:assets`             | Downloaded-pack and source-CSV ingestion inventory                 |
+| `npm run manual:recovery`           | Broad multi-worker/process-loss qualification                      |
+| `npm run manual:capacity`           | The exact maximum-size complete-file transfer exercise             |
+| `npm run manual:projection-profile` | Explicit projection CPU qualification                              |
+
+These are not CI, hook, scheduled, default-test or automatic-verifier requirements.
+Do not split or rename the ten-participant drill into replacement automatic tests.
+Run a design checklist while that design is being built, then retire superseded
+stages after actual signoff. Keep concise current geometry/rendering/gameplay
+regressions; screenshots without comparisons do not constitute visual approval.
 
 Tests follow current application behavior. Retiring a workflow also retires its
 acceptance scenarios and exclusive fixtures; do not keep an old visual workflow
@@ -2447,19 +2629,32 @@ Exercise useful rendering, travel, saving and rejection coverage through current
 workflows instead. Format, protocol and migration checks remain relevant only
 where current loaders and endpoints still handle those inputs.
 
-Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
-the real-asset regressions remain required coverage, not optional replacements.
+Use `npm run test:unit` for quick local feedback. Before pushing, run the focused
+quality and behavioral checks needed for the changed code and its integration;
+do not replay every CI job locally. Before merging, require the current CI result,
+including its configured real-asset regressions.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
 
-GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+The [repository Husky pre-commit hook](./.husky/pre-commit) checks architecture
+layering and staged sources. The experimental PC-wide blocking verifier is
+retired for TavernTable; do not re-enable it without owner approval. This does
+not remove project checks, required GitHub CI or branch protections.
+
+GitHub CI runs on pull requests, pushes to `main`, and explicit workflow dispatch.
+Other branch pushes do not start a duplicate full pipeline. Local edits and
+unpushed commits never start GitHub CI.
 CI uses the project Node version in [.nvmrc](.nvmrc). The first-party checkout,
 setup and artifact actions separately use Node 24 runtimes; updating the project
 version alone does not update those actions.
 Its **CI result** job fails if any required quality, installation, test, emulator
 or browser job fails, is cancelled or is skipped. Read that revision's result
 before merging; a green run on an older commit does not validate later work.
-Repository branch rules separately determine whether GitHub enforces that check.
+Main branch protection requires a pull request, an up-to-date branch and the
+**CI result** check from GitHub Actions before merging, including for
+administrators. No reviewer approval is required. Force pushes and deletion of
+main are blocked. These repository-wide safeguards apply to every session;
+individual sessions do not need to enable CI.
 Real-asset integration files run across two isolated hosted shards, serially
 within each shard. Their combined selection covers the complete integration
 suite, and both are required by the aggregate result.
@@ -2477,9 +2672,9 @@ capture the authenticated asset-key response. Do not override that protection wi
 Ordinary browser actions have a 30-second deadline so missing controls fail
 promptly; longer generation/render waits must declare their own bounded budgets.
 Player startup waits for the real application and its opening dialog to finish,
-not just the first model to appear. The Hearthfold scenery matrix is partitioned
-by current biome family, with each heavier Underground variant independently
-sharded; the same 48 current variants remain covered. CI uses the existing
+not just the first model to appear. The broad per-family Hearthfold scenery
+survey is an explicit manual design tool, not permanent automated visual approval.
+Current functional rendering and error checks remain automatic. CI uses the existing
 half-device-pixel-ratio software-rendering profile consistently for host and
 player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
 fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
@@ -2506,9 +2701,12 @@ smoke checks. Consolidate overlapping cases around the public behavior they
 protect; keep meaningful table-driven inputs and remove obsolete coverage
 alongside its unused production code.
 
-Coverage check (October 30, 2026): the existing 60% global branch threshold is
-unmet both at the starting commit (56.82%) and after this cleanup (56.83%).
-All test cases pass; the threshold and full-suite coverage selection are unchanged.
+Coverage is an on-demand diagnostic. The configured 60% global thresholds apply
+when coverage is requested through `test:coverage` or the coverage-enabled Jest
+`test:ci` script. GitHub CI's selected unit/integration commands do not request
+coverage; that package script is not the complete GitHub CI workflow. Do not
+interpret a test-only PASS as a coverage PASS or chase a percentage by adding
+low-value tests. Historical snapshots below do not verify a newer candidate.
 
 ### Verification snapshot: November 19, 2026
 
@@ -2528,10 +2726,13 @@ All test cases pass; the threshold and full-suite coverage selection are unchang
 - The [archived handoff](./.attic/HANDOFF.md) contains historical maintenance
   context. Current setup and active work live here and in [TODO.md](./TODO.md).
 
-The humanoid contracts replay actual FBXs on every registered appearance:
-grounding, shared locomotion, live gait changes, movement budgets, double-cost
-climbs, frozen wall poses, two-hand ledge grips, gravity-driven falls, every
-manual action, asynchronous failures and removal/loading races. Browser checks
+With the required private-art profile configured, per-appearance contracts
+replay actual FBXs for grounding, locomotion, frozen wall poses, two-hand grips,
+body bounds and manual actions. Shared gameplay rules, asynchronous failures
+and removal/loading races use representative rigs or controlled animation
+fixtures. Root-only directional checks use normalization classes; posed-body
+and wall-contact checks retain the full per-rig products. A run without the
+private profile is not complete artwork coverage. Browser checks
 also decoded the imported 2048-pixel textures and exercised body picking and the
 eight-action menu. The earlier `webgl_unavailable` result was caused by an
 overly strict application startup check, not missing browser support. The

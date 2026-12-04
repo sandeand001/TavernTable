@@ -271,6 +271,7 @@ function createCloudHttpHandler({
     }
     const url = new URL(request.url, 'http://cloud.invalid');
     const account = url.pathname === '/api/cloud/account';
+    const appearance = url.pathname === '/api/cloud/account/appearance';
     const redeem = url.pathname === '/api/cloud/account/invitations/redeem';
     const directory = url.pathname === '/api/cloud/account/campaigns';
     const collection = url.pathname === '/api/cloud/campaigns';
@@ -284,6 +285,7 @@ function createCloudHttpHandler({
       );
     if (
       !account &&
+      !appearance &&
       !redeem &&
       !directory &&
       !collection &&
@@ -292,7 +294,7 @@ function createCloudHttpHandler({
       !importAction
     )
       return false;
-    const subject = account ? 'account' : 'campaign';
+    const subject = account || appearance ? 'account' : 'campaign';
     const snapshot = campaign?.[2];
     const presenceControl = ['live/presence/ack', 'live/presence/close'].includes(snapshot);
     const participantAsset = snapshot?.startsWith('participant-assets/');
@@ -337,13 +339,14 @@ function createCloudHttpHandler({
       ].includes(snapshot);
     const writable =
       postOnly ||
+      appearance ||
       collection ||
       ['scene', 'characters', 'assigned-characters', 'settings', 'backups', 'live'].includes(
         snapshot
       );
     const methods = postOnly ? 'POST, OPTIONS' : writable ? 'GET, POST, OPTIONS' : 'GET, OPTIONS';
     let operation = 'campaign.get';
-    if (account) operation = 'account';
+    if (account || appearance) operation = 'account';
     else if (redeem) operation = 'campaign.join';
     else if (directory) operation = 'campaign.listAccess';
     else if (importStart) operation = 'campaign.import.start';
@@ -478,6 +481,11 @@ function createCloudHttpHandler({
       let result;
       if (account) {
         result = { uid: principal.uid, emailVerified: principal.emailVerified, eligible: true };
+      } else if (appearance) {
+        result =
+          request.method === 'POST'
+            ? await access.saveAppearance(principal, await requestJSON(request, 4096))
+            : await access.getAppearance(principal);
       } else {
         if (store === null)
           throw new CloudError(

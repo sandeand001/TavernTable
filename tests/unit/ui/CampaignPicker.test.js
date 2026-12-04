@@ -1,3 +1,4 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder, TextEncoder } from 'node:util';
 import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
@@ -46,7 +47,6 @@ test('a Joined live-game choice uses only current member access and never opens 
         backups: false,
         invitations: false,
         portability: false,
-        browserImport: false,
       },
       connection: {
         account: { identity: () => ({ uid: access.uid, email: 'player@example.invalid' }) },
@@ -131,7 +131,6 @@ test('account private-cache settings remain accessible while live gameplay is ga
         backups: false,
         invitations: false,
         portability: false,
-        browserImport: false,
       },
       listAccess: async () => ({ owned: [], joined: [] }),
       getLiveSession: jest.fn(),
@@ -189,7 +188,6 @@ test('a large cloud export omits only the text preview and still downloads the e
         backups: false,
         settings: false,
         invitations: false,
-        browserImport: false,
       },
       connection: { account: { identity: () => ({ email: 'preview@example.invalid' }) } },
       listAccess: async () => ({ owned: [{ campaign, role: 'owner', seatId: null }], joined: [] }),
@@ -239,38 +237,8 @@ test('a large cloud export omits only the text preview and still downloads the e
   }
 });
 
-test('the picker identifies durable host storage and offers an explicit non-destructive browser copy', async () => {
-  let copied = false;
-  const workspace = {
-    store: { storageInfo: { kind: 'host', dataDirectory: 'C:\\Campaigns' } },
-    list: jest.fn(async () =>
-      copied ? [{ id: 'copied', name: 'Copied world', ruleset: '2024', sourcePacks: [] }] : []
-    ),
-    browserCampaigns: jest.fn(async () => [{ id: 'old', name: 'Browser world', ruleset: '2024' }]),
-    copyBrowserCampaign: jest.fn(async () => {
-      copied = true;
-    }),
-  };
-  const launcher = new CampaignLauncher({ workspace });
-  launcher.choose();
-  await launcher.ready;
-  expect(launcher.root.querySelector('[data-campaign-storage]').textContent).toContain(
-    'C:\\Campaigns'
-  );
-  const button = launcher.root.querySelector('[data-copy-browser-campaign]');
-  button.click();
-  for (let step = 0; step < 10 && launcher.busy; step++) await Promise.resolve();
-  expect(workspace.copyBrowserCampaign).toHaveBeenCalledWith('old');
-  expect(launcher.list.textContent).toContain('Copied world');
-  expect(launcher.root.querySelector('[data-browser-campaigns]').textContent).toContain(
-    'Browser world'
-  );
-  launcher.destroy();
-});
-
 test('startup requires an explicit campaign ruleset before opening a scoped, ready-to-play workspace', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

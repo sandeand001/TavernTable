@@ -82,7 +82,6 @@ export function addCavernArea(
     cols,
     rows,
     kind,
-    feetPerLevel: (parent.terrain.worldElevationUnit * 5) / parent.grid.tileWorldSize,
     exits: [oppositeCavernSide(side)],
     ...(parent.terrain.cavern.version >= 6 ? { recipeVersion: parent.terrain.cavern.version } : {}),
   });
@@ -310,7 +309,6 @@ function hasAuthoredArea(map) {
           rows: map.grid.rows,
           exits: recipe.exits,
           recipeVersion: recipe.version,
-          feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
         }).heights;
   return (
     map.terrain.placeables.length > 0 ||

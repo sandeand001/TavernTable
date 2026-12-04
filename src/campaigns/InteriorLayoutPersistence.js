@@ -46,12 +46,9 @@ export function validateInteriorLayouts(layouts, scene) {
         'defaultBiome',
       ]) ||
       layout.version !== 1 ||
-      (layout.defaultBiome !== undefined &&
-        !PLANNED_INTERIOR_BIOMES.includes(layout.defaultBiome)) ||
-      (layout.shaftAlignmentVersion !== undefined && layout.shaftAlignmentVersion !== 1) ||
-      (layout.connectorFixtureVersion !== undefined &&
-        (![1, 2, 3, 4].includes(layout.connectorFixtureVersion) ||
-          layout.shaftAlignmentVersion !== 1)) ||
+      !PLANNED_INTERIOR_BIOMES.includes(layout.defaultBiome) ||
+      layout.shaftAlignmentVersion !== 1 ||
+      layout.connectorFixtureVersion !== 4 ||
       !identifier(layout.id) ||
       layoutIds.has(layout.id) ||
       !Array.isArray(layout.areas) ||
@@ -73,9 +70,9 @@ export function validateInteriorLayouts(layouts, scene) {
     layoutIds.add(layout.id);
     try {
       validateInteriorLayout(layout.plan);
-      if (layout.shaftAlignmentVersion === 1) validateShaftAlignment(layout.plan);
-      if (layout.connectorFixtureVersion >= 3) validateShaftOpenings(layout.plan);
-      if (layout.connectorFixtureVersion >= 4) validateInteriorStairLayouts(layout.plan);
+      validateShaftAlignment(layout.plan);
+      validateShaftOpenings(layout.plan);
+      validateInteriorStairLayouts(layout.plan);
     } catch (error) {
       invalid(error);
     }
@@ -112,6 +109,8 @@ export function validateInteriorLayouts(layouts, scene) {
           ? !sameJsonValue(map.grid.interiorMask, interiorAreaCellMask(area))
           : map.grid.interiorMask !== undefined) ||
         map.originFeet.y !== floors.get(area.floorId).elevationFeet ||
+        (CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
+          map.terrain.cavern?.version !== PLANNED_CAVERN_HEIGHTFIELD_VERSION) ||
         (selectedBiome !== undefined && map.terrain.biome !== selectedBiome) ||
         (layout.scenery &&
           (!PLANNED_INTERIOR_BIOMES.includes(map.terrain.biome) ||

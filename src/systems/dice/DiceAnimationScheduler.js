@@ -54,6 +54,32 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
   mesh.position.copy(simulation.body.position);
   mesh.quaternion.copy(simulation.body.quaternion);
   const renderQuaternion = new three.Quaternion();
+  const frames = [];
+  const capture = () => {
+    if (!options.capture || frames.at(-1)?.timeSeconds === simulation.world.time) return;
+    const body = simulation.body;
+    frames.push({
+      timeSeconds: simulation.world.time,
+      position: { x: body.position.x, y: body.position.y, z: body.position.z },
+      quaternion: {
+        x: body.quaternion.x,
+        y: body.quaternion.y,
+        z: body.quaternion.z,
+        w: body.quaternion.w,
+      },
+    });
+  };
+  capture();
+  const trace = (faceInfo = null) =>
+    options.capture
+      ? {
+          scale: mesh.scale.x,
+          frames,
+          cocked: simulation.cocked,
+          value: faceInfo?.value ?? null,
+          faceIndex: faceInfo?.faceIndex ?? null,
+        }
+      : undefined;
 
   let finished = false;
   let lastTimestamp = null;
@@ -78,6 +104,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
       const delta = lastTimestamp == null ? 0 : Math.max((timestamp - lastTimestamp) / 1000, 0);
       lastTimestamp = timestamp;
       const done = simulation.advance(delta);
+      capture();
       const body = simulation.body;
       if (done) {
         mesh.position.copy(body.position);
@@ -86,7 +113,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
         if (simulation.cocked) {
           finished = true;
           stopScheduling();
-          notify(options.onCocked, { mesh }, 'cocked');
+          notify(options.onCocked, { mesh, physics: trace() }, 'cocked');
           return;
         }
         const faceInfo = playerDefinition
@@ -98,7 +125,7 @@ export async function scheduleRollAnimation(manager, mesh, metrics, options = {}
         }
         finished = true;
         stopScheduling();
-        notify(options.onSettle, { mesh, faceInfo }, 'settle');
+        notify(options.onSettle, { mesh, faceInfo, physics: trace(faceInfo) }, 'settle');
       } else {
         mesh.position.copy(body.previousPosition).lerp(body.position, simulation.alpha);
         mesh.quaternion

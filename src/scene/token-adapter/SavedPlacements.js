@@ -141,17 +141,36 @@ export function receiptVisualPresentation(commandId, receipt, scene) {
   };
 }
 
+export function receiptPresentations(commandId, receipt, scene) {
+  const entries = [];
+  if (receipt.motion)
+    entries.push({
+      commandId,
+      tokenId: receipt.tokenId,
+      kind: receipt.kind,
+      motion: receipt.motion,
+      ...(receipt.costFeet === undefined ? {} : { costFeet: receipt.costFeet }),
+      ...(receipt.budget === undefined ? {} : { budget: receipt.budget }),
+    });
+  const visual = receiptVisualPresentation(commandId, receipt, scene);
+  if (visual) entries.push(visual);
+  const rolls = receipt.rolls?.length ? receipt.rolls : receipt.roll ? [receipt.roll] : [];
+  if (rolls.length)
+    entries.push({ commandId, tokenId: receipt.tokenId, kind: 'dice', rolls: clone(rolls) });
+  return entries;
+}
+
 export function coalesceMovementPresentations(presentations) {
   const unique = new Map(
     presentations.map((entry) => [
-      `${entry.sceneRevision}:${entry.tokenId}:${entry.commandId}`,
+      `${entry.sceneRevision}:${entry.tokenId}:${entry.commandId}:${entry.kind}`,
       entry,
     ])
   );
   const actors = new Map();
   const visuals = [];
   for (const entry of [...unique.values()].sort((a, b) => a.sceneRevision - b.sceneRevision)) {
-    if (entry.kind === 'emote') {
+    if (entry.kind === 'emote' || entry.kind === 'dice') {
       visuals.push(entry);
       continue;
     }

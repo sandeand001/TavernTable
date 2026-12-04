@@ -14,13 +14,18 @@ export function renderCharacterCard(character, { attributes, expanded, draggable
   </details>`;
 }
 
-export function renderCharacterGroups(characters, renderCard) {
+export function rememberCharacterGroups(root, state) {
+  for (const group of root.querySelectorAll('details[data-character-group]'))
+    state.set(group.dataset.characterGroup, group.open);
+}
+
+export function renderCharacterGroups(characters, renderCard, state = new Map()) {
   const group = (id, title, rows) =>
-    `<section data-character-group="${id}" data-sheet-key="roster-group:${id}"><h4>${title}</h4>${rows.map(renderCard).join('') || '<small>None</small>'}</section>`;
+    `<details class="character-roster-group" data-character-group="${id}" data-sheet-key="roster-group:${id}" ${state.get(id) !== false ? 'open' : ''}><summary>${title}</summary>${rows.map(renderCard).join('') || '<small>None</small>'}</details>`;
   const players = characters.filter((character) => (character.characterKind ?? 'pc') === 'pc');
   const npcs = characters.filter((character) => character.characterKind === 'npc');
   return `${group('pc', 'Player Characters', players)}
-    <section class="character-roster-npcs"><h4>NPCs</h4>${
+    <details class="character-roster-group character-roster-npcs" data-character-group="npc" data-sheet-key="roster-group:npc" ${state.get('npc') !== false ? 'open' : ''}><summary>NPCs</summary>${
       npcs.length
         ? ['friendly', 'neutral', 'hostile']
             .map((disposition) => {
@@ -37,5 +42,5 @@ export function renderCharacterGroups(characters, renderCard) {
             })
             .join('')
         : '<small>None</small>'
-    }</section>`;
+    }</details>`;
 }

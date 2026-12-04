@@ -16,6 +16,7 @@ export default class PlayerCommandAdapter {
     getState,
     getCachedAssets = () => getState().publicScene.assets,
     createCommandId = () => crypto.randomUUID(),
+    getDice3D = null,
     onReceipt = () => {},
     onAccepted = () => {},
     onFailure = () => {},
@@ -25,6 +26,7 @@ export default class PlayerCommandAdapter {
     this.getState = getState;
     this.getCachedAssets = getCachedAssets;
     this.createCommandId = createCommandId;
+    this.getDice3D = getDice3D;
     this.onReceipt = onReceipt;
     this.onAccepted = onAccepted;
     this.onFailure = onFailure;
@@ -200,6 +202,7 @@ export default class PlayerCommandAdapter {
       observerTokenId: state.observerTokenId,
       tokenId,
       kind,
+      ...(this.getDice3D ? { dice3D: this.getDice3D() } : {}),
       payload: JSON.parse(JSON.stringify(payload)),
       view: {
         mapId: kind === 'place' ? state.view.id : state.publicScene.presentation.mapId,
@@ -391,6 +394,7 @@ export default class PlayerCommandAdapter {
             (receipt.receipt.kind === 'roll' && receipt.outcome === 'applied')
           )
             validateAuthoritativeRoll(receipt.receipt.roll);
+          for (const roll of receipt.receipt.rolls || []) validateAuthoritativeRoll(roll);
           if (
             receipt?.version !== 1 ||
             receipt.commandId !== command.commandId ||

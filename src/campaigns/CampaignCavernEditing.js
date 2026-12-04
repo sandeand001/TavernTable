@@ -27,10 +27,7 @@ export async function createCampaignCavernArea(gm, options) {
   try {
     await gm.sceneAutosave?.flush();
     await library.flush?.();
-    const before = await captureCampaignScene(gm, library, {
-      completedActionsOnly: true,
-      rollLog: gm.sceneAutosave?.getRollLog() || [],
-    });
+    const before = await captureCampaignScene(gm, library, { completedActionsOnly: true });
     const context = { ruleset: library.ruleset, library };
     const scene = addCavernArea(before, context, gm.campaignMapId, options);
     const map = scene.maps.find((entry) => entry.id === gm.campaignMapId);
@@ -106,10 +103,7 @@ export async function createCampaignLogicalCavernArea(gm, options) {
   const mapId = gm.campaignMapId;
   const engine = gm.terrainEngine;
   const originalWorld = gm.campaignWorld;
-  const captureOptions = {
-    completedActionsOnly: true,
-    rollLog: gm.sceneAutosave?.getRollLog() || [],
-  };
+  const captureOptions = { completedActionsOnly: true };
   const before = await captureCampaignScene(gm, library, captureOptions);
   const context = { ruleset: library.ruleset, library };
   const scene = addLogicalCavernArea(before, { mapId, ...options });

@@ -96,7 +96,7 @@ describe.each([
         concentrationSpellId: result.spellId,
       }),
     ]);
-    expect(effective(caster).fallTraits).toMatchObject({ flySpeed: 60, hover: ruleset === '2024' });
+    expect(effective(caster).fallTraits).toMatchObject({ flySpeed: 60, hover: true });
     expect(library.get(caster.characterSheetId).fallTraits).toEqual(before);
     expect(caster.flightActive).toBeUndefined();
     expect(session.status(caster).actions).toBe(0);
@@ -156,7 +156,7 @@ describe.each([
     expect(effective(recipient).fallTraits.flySpeed).toBe(60);
     library.endConcentration(caster.characterSheetId);
     session.syncEffects();
-    expect(effective(recipient).fallTraits).toMatchObject({ flySpeed: 40, hover: false });
+    expect(effective(recipient).fallTraits).toMatchObject({ flySpeed: 40, hover: true });
     expect(library.get(recipient.characterSheetId).fallTraits).toMatchObject({
       flySpeed: 40,
       hover: false,

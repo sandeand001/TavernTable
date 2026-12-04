@@ -60,8 +60,6 @@ export default class TargetingProfileEditor {
       name="${name}" aria-label="${label}" min="0" max="${max}" step="${step}" value="${value}"></label>`;
     const checked = (value) => (value ? 'checked' : '');
     this.root.innerHTML = `<form><h3>Targeting: ${escape(action.label)}</h3>
-      <p>Manual overrides are static settings. Reviewed edition profiles resume when reset. Damage and saves remain manual.</p>
-      ${profile.flightGrant ? '<p>Fly automatically grants temporary flight to willing creatures. Its flight grant is preserved when editing targeting.</p>' : ''}
       <label>Target kind<select name="kind" aria-label="Target kind">${(profile.flightGrant
         ? ['tokens']
         : ['tokens', 'area', 'point', 'self']
@@ -115,12 +113,12 @@ export default class TargetingProfileEditor {
       ${number('Area height (feet)', 'heightFeet', profile.heightFeet, TARGETING_LIMITS.areaFeet, 'any')}
       ${number('Minimum origin height above caster (feet)', 'minOriginHeightFeet', profile.minOriginHeightFeet, TARGETING_LIMITS.areaFeet)}
       ${number('Lingering duration (caster turns)', 'lingerTurns', profile.lingerTurns, TARGETING_LIMITS.durationTurns)}
-      ${!profile.flightGrant ? '<p>Durations track reminders and configured sprite size changes, not conditions, statistics or movement abilities.</p>' : ''}
+      ${!profile.flightGrant ? '<small>Visual duration only</small>' : ''}
       <label><input type="checkbox" name="indefiniteDuration" ${checked(profile.indefiniteDuration)} ${profile.flightGrant ? 'disabled' : ''}> Duration ends manually / until dispelled</label>
       ${
         !profile.flightGrant && !action.roll?.attack
           ? `<fieldset><legend>Creature sprite size</legend>
-          <p>Match the ability description explicitly. Set a duration above or choose manual ending. This does not change grid footprint or statistics.</p>
+          <small>Sprite only; statistics and grid footprint unchanged</small>
           <label>Size effect<select name="sizeEffect" aria-label="Size effect">
             ${[
               ['none', 'No size change'],

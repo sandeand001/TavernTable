@@ -1,0 +1,8 @@
+{
+  "upstream": "https://registry.npmjs.org/firebase-tools/-/firebase-tools-15.37.0.tgz",
+  "upstreamIntegrity": "sha512-px7Du9nXLHxANs0RzqB5EPnVGNChJju9bTAEJewWniGKtJoFTMYgRIEH30FfA1llYK5LwgYCko3bcl0bIq4BvQ==",
+  "version": "15.37.0-taverntable.1",
+  "archive": "firebase-tools-15.37.0-taverntable.1.tgz",
+  "integrity": "sha512-FVs973XbvMJu+LDc9wxkZQF40iVQ4Feh8A81G5yRaRvJdt+SaoMLeo2FREJYipTI8mz2w49zk6/Zd/SLER3Tzw==",
+  "patchSHA256": "35486efa13a06d49475a4d1e8410ca5d191e551248e3284401bda6c59fbdcfb4"
+}

@@ -65,29 +65,6 @@ export function interiorAreaBiome(plan, area, defaultBiome) {
   return biomeKey;
 }
 
-export function preserveLegacyInteriorBiomes(plan, layout, maps) {
-  const result = JSON.parse(JSON.stringify(plan));
-  if (layout.defaultBiome !== undefined) return result;
-  const defaultBiome = maps.find(({ id }) => id === layout.areas[0].mapId).terrain.biome;
-  for (const { areaId, mapId } of layout.areas) {
-    const previous = layout.plan.areas.find(({ id }) => id === areaId);
-    const next = result.areas.find(({ id }) => id === areaId);
-    if (!previous || !next) continue;
-    const oldFloor = layout.plan.floors.find(({ id }) => id === previous.floorId);
-    const newFloor = result.floors.find(({ id }) => id === next.floorId);
-    const biome = maps.find(({ id }) => id === mapId).terrain.biome;
-    if (
-      previous.biomeKey === undefined &&
-      oldFloor.biomeKey === undefined &&
-      next.biomeKey === undefined &&
-      newFloor.biomeKey === undefined &&
-      biome !== defaultBiome
-    )
-      next.biomeKey = biome;
-  }
-  return result;
-}
-
 export function isAlignedInteriorFloorConnection(plan, connection) {
   if (!INTERIOR_VERTICAL_CONNECTION_KINDS.includes(connection.kind)) return true;
   const [first, second] = connection.ends;

@@ -161,7 +161,9 @@ export default class CombatSession {
       session.activeToken = token;
       session.turn++;
       for (const previous of session.states.values()) {
-        previous.customTurnUses = {};
+        previous.customTurnUses = Object.fromEntries(
+          Object.entries(previous.customTurnUses).filter(([id]) => id.startsWith('npc:'))
+        );
         previous.undo = [];
         previous.spellsCast = [];
       }
@@ -208,21 +210,31 @@ export default class CombatSession {
       advance(session);
       advanceTargetingEffects(session, token, phase);
     };
-    if (!expiredConcentration) {
+    const npcTurnReset =
+      phase === 'start' &&
+      this.library.rest
+        .status(token.characterSheetId)
+        .resources.some(
+          (entry) => entry.reset === 'turn' && entry.id.startsWith('npc:') && entry.used > 0
+        );
+    if (!expiredConcentration && !npcTurnReset) {
       apply();
       this._publish();
       return;
     }
     const ticket = Object.freeze({
       token,
-      characterId: expiredConcentration.characterId,
+      characterId: expiredConcentration?.characterId ?? token.characterSheetId,
       effectExpiry: true,
     });
     this.pending = ticket;
     let managed = false;
     try {
       const persisted = this._persistWithScene(
-        () => this.library.endConcentration(expiredConcentration.characterId),
+        () =>
+          npcTurnReset
+            ? this.library.actions.resetNpcTurn(token.characterSheetId, !!expiredConcentration)
+            : this.library.endConcentration(expiredConcentration.characterId),
         apply
       );
       managed = true;
@@ -327,21 +339,39 @@ export default class CombatSession {
       !roll ||
       typeof roll !== 'object' ||
       Object.keys(roll).some(
-        (key) => !['label', 'expression', 'rollText', 'parentSequence', 'rollResult'].includes(key)
+        (key) =>
+          ![
+            'label',
+            'expression',
+            'rollText',
+            'parentSequence',
+            'parentPart',
+            'rollResult',
+          ].includes(key)
       ) ||
       ['label', 'expression', 'rollText'].some(
         (key) => typeof roll[key] !== 'string' || !roll[key].length || roll[key].length > 10000
       ) ||
-      (roll.parentSequence !== undefined && typeof roll.parentSequence !== 'string')
+      (roll.parentSequence !== undefined && typeof roll.parentSequence !== 'string') ||
+      (roll.parentPart !== undefined &&
+        (!Number.isInteger(roll.parentPart) || roll.parentPart < 0 || !roll.parentSequence))
     ) {
       throw new Error('The roll history entry has invalid fields');
     }
     const summary = roll.rollResult == null ? null : copyRollSummary(roll.rollResult);
     this.library.get(scope.characterId);
     const entries = this.histories.get(scope.characterId) || [];
-    if (roll.parentSequence && !entries.some((entry) => entry.sequence === roll.parentSequence)) {
+    const parent = roll.parentSequence
+      ? entries.find((entry) => entry.sequence === roll.parentSequence)
+      : null;
+    if (roll.parentSequence && !parent) {
       throw new Error('The original use is no longer in this character history');
     }
+    if (
+      roll.parentPart !== undefined &&
+      (parent?.type !== 'use' || parent.followups[roll.parentPart]?.expression !== roll.expression)
+    )
+      throw new Error('The original follow-up roll is no longer available');
     const entry = {
       ...roll,
       characterId: scope.characterId,
@@ -518,6 +548,8 @@ export default class CombatSession {
     try {
       const summary = rollResult === null ? null : copyRollSummary(rollResult);
       const { character, action, attackCount } = this._currentAction(ticket);
+      if (action.npcRecharge && (!summary || summary.total < 1 || summary.total > 6))
+        throw new Error('Complete the actual d6 recharge roll before saving the check');
       if (action.targeting?.flightGrant && !this.targeting)
         throw new Error('Fly requires confirmed targets from the board targeting service');
       if (action.targeting?.sizeChange && !this.targeting)
@@ -603,6 +635,10 @@ export default class CombatSession {
             state.customTurnUses[action.customId] =
               (state.customTurnUses[action.customId] || 0) + 1;
           }
+          if (action.npcOwnTurnLimit)
+            state.customTurnUses[action.id] = (state.customTurnUses[action.id] || 0) + 1;
+          if (action.resourceId && action.resourceId.startsWith('npc:'))
+            state.customTurnUses[`${action.resourceId}-recharge`] = 1;
         }
         const result = {
           ...action,
@@ -669,7 +705,13 @@ export default class CombatSession {
             ...(action.resourceId
               ? { resourceId: action.resourceId, resourceCost: action.resourceCost }
               : {}),
+            ...(action.additionalResourceCosts
+              ? { additionalResourceCosts: action.additionalResourceCosts }
+              : {}),
             ...(action.customId ? { customId: action.customId } : {}),
+            ...(action.npcRecharge
+              ? { npcRecharge: { resourceId: action.npcRecharge.resourceId, roll: summary.total } }
+              : {}),
           }),
         apply
       );
@@ -892,15 +934,26 @@ export default class CombatSession {
     if (action.targeting && this.targeting && !this.targeting.availability(token, action).allowed)
       return false;
     if (action.spellReady === false) return false;
-    if (action.resourceId) {
+    if (action.npcRecharge) {
+      const resource = this.library.rest
+        .status(snapshot?.character ?? token.characterSheetId, snapshot ?? undefined)
+        .resources.find((entry) => entry.id === action.npcRecharge.resourceId);
+      if (!resource || resource.remaining > 0) return false;
+    }
+    for (const cost of [
+      ...(action.resourceId
+        ? [{ resourceId: action.resourceId, resourceCost: action.resourceCost }]
+        : []),
+      ...(action.additionalResourceCosts || []),
+    ]) {
       const status = snapshot?.readRestStatus
         ? snapshot.readRestStatus()
         : this.library.rest.status(
             snapshot?.character ?? token.characterSheetId,
             snapshot ?? undefined
           );
-      const resource = status.resources.find((entry) => entry.id === action.resourceId);
-      if (!resource || (resource.maximum !== null && resource.remaining < action.resourceCost))
+      const resource = status.resources.find((entry) => entry.id === cost.resourceId);
+      if (!resource || (resource.maximum !== null && resource.remaining < cost.resourceCost))
         return false;
     }
     if (action.customId && action.maximum !== null) {
@@ -917,6 +970,9 @@ export default class CombatSession {
     }
     if (!this.active) return !action.requiresCombat;
     const state = this._state(token);
+    if (action.offTurnOnly && this.activeToken === token) return false;
+    if (action.npcOwnTurnLimit && (state.customTurnUses[action.id] || 0) >= action.npcOwnTurnLimit)
+      return false;
     if (action.ownTurnOnly && this.activeToken !== token) return false;
     if (action.oncePerTurn && state.actionSurgeUsed) return false;
     if (action.readiedRequired && !state.readied) return false;
@@ -1194,9 +1250,8 @@ export default class CombatSession {
       )
         continue;
       fallTraits.flySpeed = Math.max(fallTraits.flySpeed ?? 0, effect.flySpeed);
-      fallTraits.hover = fallTraits.hover === true || effect.hover;
-      fallTraits.magicalSupport = fallTraits.magicalSupport === true || effect.magicalSupport;
     }
+    fallTraits.hover = (fallTraits.flySpeed ?? 0) > 0;
     return { ...character, fallTraits };
   }
 

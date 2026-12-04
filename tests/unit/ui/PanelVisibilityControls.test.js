@@ -46,9 +46,26 @@ test('both panels start expanded and their controls retain the original dice sel
   ]);
 });
 
-test('the sidebar becomes one reopening tab without discarding its selected tab or roll history', () => {
+test('the main menu starts on Characters with four tabs and no global Dice Log', () => {
   const controller = new SidebarController();
-  controller.addDiceLogEntry('Earlier roll: 12', 'roll');
+  try {
+    expect(
+      [...document.querySelectorAll('#sidebar-tabs [role="tab"]')].map(
+        (button) => button.dataset.tab
+      )
+    ).toEqual(['creatures', 'compendium', 'biomes', 'settings']);
+    expect(controller.activeTab).toBe('creatures');
+    expect(panel('creatures-panel').classList.contains('active')).toBe(true);
+    expect(panel('dice-log-panel')).toBeNull();
+    expect(panel('dice-log-content')).toBeNull();
+  } finally {
+    controller.dispose();
+  }
+});
+
+test('the sidebar becomes one reopening tab without discarding its selected tab or character content', () => {
+  const controller = new SidebarController();
+  panel('saved-character-roster').textContent = 'Saved hero';
   controller.switchTab('settings');
   const resize = jest.fn();
   window.addEventListener('resize', resize);
@@ -67,7 +84,7 @@ test('the sidebar becomes one reopening tab without discarding its selected tab 
     expect(panel('sidebar-tabs').hidden).toBe(false);
     expect(panel('sidebar-content').inert).toBe(false);
     expect(panel('settings-panel').classList.contains('active')).toBe(true);
-    expect(panel('dice-log-content').textContent).toContain('Earlier roll: 12');
+    expect(panel('saved-character-roster').textContent).toBe('Saved hero');
     expect(controller.activeTab).toBe('settings');
     expect(resize).toHaveBeenCalledTimes(2);
   } finally {

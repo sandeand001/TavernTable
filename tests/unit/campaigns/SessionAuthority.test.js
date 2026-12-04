@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { SessionAuthority } from '../../../tools/session-authority.js';
+import { defaultMenuAppearance } from '../../../src/config/MenuAppearance.js';
 
 let folder;
 let authority;
@@ -16,6 +17,54 @@ beforeEach(async () => {
 afterEach(async () => {
   authority.close();
   await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('appearance follows the same host or invitation across sign-ins and server restarts, not another player', () => {
+  const dm = authority.signInHost(hostKey).session;
+  const first = authority.createInvite(dm, 'campaign', 'First');
+  const second = authority.createInvite(dm, 'campaign', 'Second');
+  const hostAppearance = { ...defaultMenuAppearance(), preset: 'botanical' };
+  const playerAppearance = { ...defaultMenuAppearance(), preset: 'terminal', mode: 'system' };
+  authority.saveAppearance(dm, { revision: 0, appearance: hostAppearance });
+  authority.saveAppearance(authority.join(first.invite).session, {
+    revision: 0,
+    appearance: playerAppearance,
+  });
+  expect(authority.getAppearance(authority.join(second.invite).session).appearance.preset).toBe(
+    'monochrome'
+  );
+  authority.close();
+  authority = new SessionAuthority({ filename: path.join(folder, 'access.sqlite'), hostKey });
+  expect(authority.getAppearance(authority.signInHost(hostKey).session)).toEqual({
+    version: 1,
+    revision: 1,
+    appearance: hostAppearance,
+  });
+  expect(authority.getAppearance(authority.join(first.invite).session)).toEqual({
+    version: 1,
+    revision: 1,
+    appearance: playerAppearance,
+  });
+});
+
+test('appearance saves reject stale windows and invalid colors without overwriting the account', () => {
+  const dm = authority.signInHost(hostKey).session;
+  const saved = authority.saveAppearance(dm, {
+    revision: 0,
+    appearance: { ...defaultMenuAppearance(), preset: 'retro' },
+  });
+  expect(() =>
+    authority.saveAppearance(dm, {
+      revision: 0,
+      appearance: defaultMenuAppearance(),
+    })
+  ).toThrow(/another window/i);
+  const invalid = defaultMenuAppearance();
+  invalid.custom.light.text = 'not-a-color';
+  expect(() => authority.saveAppearance(dm, { revision: 1, appearance: invalid })).toThrow(
+    /hex colors/i
+  );
+  expect(authority.getAppearance(dm)).toEqual(saved);
 });
 
 test('expired and explicitly signed-out cookies cannot authenticate again', () => {

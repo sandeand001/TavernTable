@@ -859,19 +859,9 @@ export class ThreeSceneManager {
 
   _resize() {
     if (!this.renderer || !this.camera) return;
-    // Use the canvas container's actual dimensions (accounts for sidebar)
-    // rather than window.innerWidth which ignores CSS layout.
-    const container = this.canvas?.parentElement;
-    const w =
-      (container && container.clientWidth) ||
-      (typeof window !== 'undefined' && window.innerWidth) ||
-      800;
-    const h =
-      (container && container.clientHeight) ||
-      (typeof window !== 'undefined' && window.innerHeight) ||
-      600;
+    const { width: w, height: h, renderWidth } = this._getCameraViewport();
     try {
-      this.renderer.setSize(w, h, true);
+      this.renderer.setSize(renderWidth, h, true);
     } catch (_) {
       /* noop */
     }

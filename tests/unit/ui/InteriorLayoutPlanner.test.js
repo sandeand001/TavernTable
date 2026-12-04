@@ -239,41 +239,6 @@ test('a hidden cavern biome is not offered when choosing interior biomes', () =>
     expect(dialog.querySelector(`[aria-label="${label}"] option[value="eldritchRift"]`)).toBeNull();
 });
 
-test('existing hidden cavern biomes remain visible but cannot be selected for new rooms', async () => {
-  const initialPlan = {
-    version: 1,
-    floors: [{ ...floors[0], biomeKey: 'eldritchRift' }],
-    areas: [
-      {
-        id: 'a',
-        floorId: 'floor-1',
-        xFeet: 0,
-        zFeet: 0,
-        widthFeet: 10,
-        depthFeet: 10,
-        biomeKey: 'eldritchRift',
-      },
-    ],
-    connections: [
-      { id: 'outside', kind: 'outside', ends: [{ areaId: 'a', side: 'west', offsetFeet: 0 }] },
-    ],
-  };
-  const { result, dialog, grid } = open({ initialPlan, defaultBiome: 'dungeon' });
-  drag(grid, grid.querySelector('[data-area-id="a"]'), [75, 75], [75, 75]);
-  dialog.querySelector('[aria-label="Edit interior biomes"]').click();
-  for (const label of ['Floor biome', 'Selected room biome']) {
-    const select = dialog.querySelector(`[aria-label="${label}"]`);
-    expect(select.value).toBe('eldritchRift');
-    expect(select.selectedOptions[0].disabled).toBe(true);
-  }
-  dialog.querySelector('[aria-label="Apply interior biomes"]').click();
-  dialog.querySelector('[aria-label="Use interior plan"]').click();
-  await expect(result).resolves.toMatchObject({
-    floors: [{ biomeKey: 'eldritchRift' }],
-    areas: [{ biomeKey: 'eldritchRift' }],
-  });
-});
-
 test('Hearthfold cavern rooms can switch to newly supported fungal scenery', async () => {
   const initialPlan = {
     version: 1,
@@ -741,38 +706,6 @@ test('moving a room cannot leave an aligned shaft outside its boundaries', async
   expect(dialog.querySelector('[role="status"]').textContent).toMatch(/inside each room/i);
   dialog.querySelector('[aria-label="Use interior plan"]').click();
   await expect(result).resolves.toEqual(initialPlan);
-});
-
-test('a saved legacy unaligned shaft can still be opened and edited', async () => {
-  const initialPlan = {
-    version: 1,
-    floors,
-    areas: [
-      { id: 'a', floorId: 'floor-1', xFeet: 5, zFeet: 5, widthFeet: 10, depthFeet: 10 },
-      { id: 'b', floorId: 'floor-2', xFeet: 20, zFeet: 5, widthFeet: 10, depthFeet: 10 },
-    ],
-    connections: [
-      {
-        id: 'legacy-ladder',
-        kind: 'ladder',
-        ends: [
-          { areaId: 'a', xFeet: 0, zFeet: 0 },
-          { areaId: 'b', xFeet: 0, zFeet: 0 },
-        ],
-      },
-    ],
-  };
-  const { result, dialog, grid } = open({ initialPlan });
-  drag(grid, grid.querySelector('[data-area-id="a"]'), [75, 75], [125, 75]);
-  expect(dialog.querySelector('[aria-label="Use interior plan"]').disabled).toBe(false);
-  dialog.querySelector('[aria-label="Use interior plan"]').click();
-  await expect(result).resolves.toMatchObject({
-    areas: [
-      { id: 'a', xFeet: 10 },
-      { id: 'b', xFeet: 20 },
-    ],
-    connections: [{ id: 'legacy-ladder', kind: 'ladder' }],
-  });
 });
 
 test('a saved offset stairway remains intact when its layout is edited', async () => {

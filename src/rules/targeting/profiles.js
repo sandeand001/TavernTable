@@ -103,6 +103,7 @@ export function targetingProfile(
       maxSizeDifference: 1,
       preferred: 'hostile',
     });
+  if (action.npcTargeting) return validateTargetingProfile(action.npcTargeting);
   if (action.kind === 'weapon') return weaponProfile(library, character, action);
   if (action.kind !== 'spell') return null;
   if (!spec) {

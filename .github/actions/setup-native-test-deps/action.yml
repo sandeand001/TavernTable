@@ -1,0 +1,12 @@
+name: Native test dependencies
+description: Install the compiler and graphics headers required for a real Canvas source build.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install --no-install-recommends -y \
+          build-essential python3 pkg-config \
+          libcairo2-dev libpixman-1-dev libpango1.0-dev \
+          libjpeg-dev libgif-dev librsvg2-dev

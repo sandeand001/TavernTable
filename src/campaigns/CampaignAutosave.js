@@ -35,7 +35,6 @@ function sameMovementWorld(left, right) {
         combat: null,
         camera: null,
         selection: null,
-        rollLog: null,
         tokenCounters: null,
       }) ===
         JSON.stringify({
@@ -44,7 +43,6 @@ function sameMovementWorld(left, right) {
           combat: null,
           camera: null,
           selection: null,
-          rollLog: null,
           tokenCounters: null,
         });
 }
@@ -122,12 +120,10 @@ function mergeCombatSnapshots(base, local, remote, movedActorIds) {
 }
 
 export default class CampaignAutosave {
-  constructor({ gameManager, library, combat, getRollLog = () => [], restoreRollLog = () => {} }) {
+  constructor({ gameManager, library, combat }) {
     this.gameManager = gameManager;
     this.library = library;
     this.combat = combat;
-    this.getRollLog = getRollLog;
-    this.restoreRollLog = restoreRollLog;
     this.generation = 0;
     this.acknowledged = 0;
     this.ready = false;
@@ -140,6 +136,7 @@ export default class CampaignAutosave {
     this.firstDirtyAt = null;
     this.changeKinds = new Set();
     this.livePresentations = [];
+    this.dicePresentations = new Map();
     this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
@@ -192,7 +189,6 @@ export default class CampaignAutosave {
     try {
       if (scene) {
         await restoreCampaignScene(this.gameManager, scene, this.library, this.combat);
-        this.restoreRollLog(scene.rollLog);
       }
       this.library.bindScene({
         capture: (engine, context) => this._capture(engine, context),
@@ -244,6 +240,24 @@ export default class CampaignAutosave {
     this.firstDirtyAt ??= performance.now();
     this._publish();
     this._schedule();
+  }
+
+  publishDiceRoll(roll) {
+    if (this.closed) return;
+    const commandId = crypto.randomUUID();
+    const shared = JSON.parse(JSON.stringify(roll));
+    shared.label = 'DM roll';
+    shared.text = roll.rerollRequired
+      ? 'DM roll: physical die cocked; reroll required.'
+      : `DM roll: ${roll.expression} [${roll.values.join(', ')}] = ${roll.total}`;
+    if (shared.summary) shared.summary.label = shared.label;
+    this.dicePresentations.set(commandId, {
+      commandId,
+      tokenId: null,
+      kind: 'dice',
+      rolls: [shared],
+    });
+    this.changed('dice roll');
   }
 
   publishLivePresentation(presentation) {
@@ -491,7 +505,6 @@ export default class CampaignAutosave {
       await reconcileCampaignScene(gm, scene, this.library, this.combat, {
         preserveMovingActors,
       });
-      this.restoreRollLog(scene.rollLog);
       gm.campaign = this.library.campaign;
       if (gm.campaignContext) gm.campaignContext.campaign = this.library.campaign;
       if (discardLocal) {
@@ -541,7 +554,9 @@ export default class CampaignAutosave {
       this.library.store?.wantsSharedPresentations?.(this.library.campaign.id) === true;
     const sharedAction =
       shared &&
-      (this.changeKinds.has('movement checkpoint') || this.changeKinds.has('visual action'));
+      (this.changeKinds.has('movement checkpoint') ||
+        this.changeKinds.has('visual action') ||
+        this.changeKinds.has('dice roll'));
     const movingSharedCheckpoint =
       moving && sharedAction && this.changeKinds.has('movement checkpoint');
     const delay = movingSharedCheckpoint
@@ -571,13 +586,15 @@ export default class CampaignAutosave {
     const scene = await captureCampaignScene(this.gameManager, engine, {
       ...context,
       combat: context.combat || this.combat,
-      rollLog: this.getRollLog(),
     });
     if (this.sharedConflict) throw this.sharedConflict;
     const presentations =
       this.library.store.storageInfo?.kind === 'host' ||
       this.library.store.wantsSharedPresentations?.(this.library.campaign.id) === true
-        ? this.gameManager.token3DAdapter.getSharedPresentations(scene)
+        ? [
+            ...this.gameManager.token3DAdapter.getSharedPresentations(scene),
+            ...this.dicePresentations.values(),
+          ]
         : [];
     return {
       generation,
@@ -600,6 +617,8 @@ export default class CampaignAutosave {
       );
     this.gameManager.campaignWorld?.acceptCheckpoint(captured.scene);
     this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations);
+    for (const entry of captured.presentations || [])
+      if (entry.kind === 'dice') this.dicePresentations.delete(entry.commandId);
     this.gameManager.token3DAdapter.clearSharedActorPatches?.();
     this.acknowledged = Math.max(this.acknowledged, captured.generation);
     this.firstDirtyAt = this.generation > this.acknowledged ? captured.capturedAt : null;

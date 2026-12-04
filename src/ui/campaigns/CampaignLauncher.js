@@ -24,6 +24,13 @@ import CloudCacheControls from '../sessions/CloudCacheControls.js';
 import CloudParticipantCache, {
   CloudParticipantCacheError,
 } from '../../campaigns/CloudParticipantCache.js';
+import DiceSettings from '../dice/DiceSettings.js';
+import {
+  readDice3DPreference,
+  resolveDice3D,
+  dicePreferenceParticipant,
+} from '../../config/DicePreferences.js';
+import { setDiceDomPorts } from '../../systems/dice/dice.js';
 
 export default class CampaignLauncher {
   constructor({
@@ -57,11 +64,6 @@ export default class CampaignLauncher {
           <section aria-label="Saved campaigns">
             <h2>Open a campaign</h2>
             <div class="campaign-list"></div>
-            <section class="campaign-browser-import" aria-label="Browser-only campaigns" hidden>
-              <h3>Browser-only campaigns</h3>
-              <p>Copy these to host storage for durable saves. The browser originals are not removed.</p>
-              <div data-browser-campaigns></div>
-            </section>
             <button type="button" data-campaign-import>Import campaign backup</button>
             <input type="file" accept=".json,application/json" aria-label="Import campaign JSON" hidden>
           </section>
@@ -233,13 +235,6 @@ export default class CampaignLauncher {
           campaignId: id,
           onRestored: () => this._renderSaved(),
         }).open();
-      if (button.hasAttribute('data-copy-browser-campaign'))
-        void this._perform(async () => {
-          await this.workspace.copyBrowserCampaign(button.dataset.copyBrowserCampaign);
-          await this._renderSaved();
-          this.status.textContent =
-            'Copied the browser campaign to durable host storage. The original is unchanged.';
-        }, 'Copying the browser campaign to the host...');
       if (button.hasAttribute('data-campaign-import')) this.importFile.click();
       if (button.hasAttribute('data-settings-cancel')) this.settings.hidden = true;
       if (button.hasAttribute('data-backup-close')) {
@@ -404,18 +399,6 @@ export default class CampaignLauncher {
         (await this.workspace.list()).map((campaign) => row(campaign)).join('') ||
         '<p class="campaign-empty">No campaigns saved in this storage location yet.</p>';
     }
-    const browserCampaigns =
-      capabilities?.browserImport === false
-        ? []
-        : (await this.workspace.browserCampaigns?.()) || [];
-    this.root.querySelector('.campaign-browser-import').hidden = browserCampaigns.length === 0;
-    this.root.querySelector('[data-browser-campaigns]').innerHTML = browserCampaigns
-      .map(
-        (campaign) =>
-          `<article><strong>${escape(campaign.name)}</strong> (${escape(campaign.ruleset)})
-      <button type="button" data-copy-browser-campaign="${escape(campaign.id)}">Copy to host</button></article>`
-      )
-      .join('');
   }
 
   _sources(host, ruleset, enabled = []) {
@@ -659,6 +642,31 @@ export function mountCampaignControls(gameManager, services) {
   const store = services.workspace.store;
   const role = store.identity?.role;
   const cloud = store.storageInfo?.kind === 'cloud';
+  const participantId = store.uid || dicePreferenceParticipant(store.identity);
+  services.diceSettings = new DiceSettings({
+    participantId,
+    campaign: services.campaign,
+    onMode:
+      role === undefined || role === 'dm'
+        ? async (diceMode) => {
+            const snapshot = cloud ? await store.getSettings(services.campaign.id) : undefined;
+            const campaign = await store.update(services.campaign.id, { diceMode }, snapshot);
+            services.campaign = campaign;
+            services.library.campaign = campaign;
+            gameManager.campaign = campaign;
+            return campaign;
+          }
+        : null,
+  });
+  settingsPanel.append(services.diceSettings.root);
+  setDiceDomPorts({
+    getDice3D: () => resolveDice3D(services.campaign, readDice3DPreference(participantId)),
+    getMapId: () => gameManager.campaignMapId || 'map-main',
+    shouldPublish: () =>
+      store.storageInfo?.kind === 'host' ||
+      store.wantsSharedPresentations?.(services.campaign.id) === true,
+    onRoll: (roll) => services.autosave.publishDiceRoll(roll),
+  });
   if (role === undefined || role === 'dm') {
     const maps = new CampaignMapControls({
       gameManager,

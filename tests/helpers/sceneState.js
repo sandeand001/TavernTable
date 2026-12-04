@@ -49,7 +49,6 @@ function sceneState({ ruleset = '2014', characterId = null, name = 'Rook' } = {}
     },
     combat: { version: 1, active: false, turn: 0, activeTokenId: null, states: [], histories: [] },
     selection: null,
-    rollLog: [],
   };
 }
 

@@ -95,7 +95,13 @@ function _getCameraViewport() {
   const rect = canvas?.getBoundingClientRect?.();
   const width = container?.clientWidth || rect?.width || canvas?.width || 800;
   const height = container?.clientHeight || rect?.height || canvas?.height || 600;
-  return { width, height, aspect: width / height };
+  const hostWindow = container?.ownerDocument?.defaultView;
+  const opacity = Number(container?.ownerDocument?.documentElement.dataset.menuOpacity);
+  const renderWidth =
+    container?.id === 'game-container' && hostWindow && opacity < 100
+      ? Math.max(width, hostWindow.innerWidth - container.getBoundingClientRect().left)
+      : width;
+  return { width, height, aspect: width / height, renderWidth };
 }
 
 function getCameraTarget() {
@@ -216,13 +222,13 @@ function setTopDownView(enabled) {
 
 function _screenToGround(x, y) {
   if (!this.camera?.isCamera || !this.three) return null;
-  const { width, height } = this._getCameraViewport();
+  const { renderWidth, height } = this._getCameraViewport();
   this.camera.updateMatrixWorld(true);
   this._cameraRaycaster ||= new this.three.Raycaster();
   this._cameraNdc ||= new this.three.Vector2();
   this._cameraGroundPlane ||= new this.three.Plane(new this.three.Vector3(0, 1, 0), 0);
   this._cameraGroundPlane.constant = -this.getCameraTarget().y;
-  this._cameraNdc.set((x / width) * 2 - 1, 1 - (y / height) * 2);
+  this._cameraNdc.set((x / renderWidth) * 2 - 1, 1 - (y / height) * 2);
   this._cameraRaycaster.setFromCamera(this._cameraNdc, this.camera);
   return this._cameraRaycaster.ray.intersectPlane(
     this._cameraGroundPlane,
@@ -555,7 +561,7 @@ function measureTileStepPixelsProjected() {
     const three = this.three;
     const { x: cx, y: cy, z: cz } = this.getCameraTarget();
     const tileSize = this.gameManager?.spatial?.tileWorldSize || 1;
-    const { width, height } = this._getCameraViewport();
+    const { renderWidth, height } = this._getCameraViewport();
     this.camera.updateMatrixWorld(true);
     const base = new three.Vector3(cx, cy, cz);
     const px = base.clone().add(new three.Vector3(tileSize, 0, 0));
@@ -563,7 +569,7 @@ function measureTileStepPixelsProjected() {
     const proj = (v) => {
       const vv = v.clone();
       vv.project(this.camera);
-      return { x: (vv.x * 0.5 + 0.5) * width, y: (-vv.y * 0.5 + 0.5) * height };
+      return { x: (vv.x * 0.5 + 0.5) * renderWidth, y: (-vv.y * 0.5 + 0.5) * height };
     };
     const b = proj(base);
     const bx = proj(px);
@@ -664,7 +670,11 @@ function reframe() {
       this.camera.bottom = -halfHeight / zoom;
       this.camera.zoom = 1;
     }
-    this.camera.updateProjectionMatrix();
+    const { width, height, renderWidth } = this._getCameraViewport();
+    // Extend the picture behind glass without shifting or rescaling the playable viewport.
+    if (renderWidth > width) this.camera.setViewOffset(width, height, 0, 0, renderWidth, height);
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset();
+    else this.camera.updateProjectionMatrix();
     const target = this.getCameraTarget();
     this._applyCameraBase({
       cx: target.x,

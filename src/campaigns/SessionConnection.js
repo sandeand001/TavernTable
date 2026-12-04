@@ -1,5 +1,9 @@
 import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { isProtectedAssetId } from '../core/ProtectedAsset.js';
+import {
+  validateMenuAppearanceChange,
+  validateMenuAppearanceReceipt,
+} from '../config/MenuAppearance.js';
 
 export async function sessionJSON(fetch, url, options = {}) {
   const response = await fetch(url, { cache: 'no-store', ...options });
@@ -131,6 +135,26 @@ export default class SessionConnection {
       headers: { 'X-TavernTable-Host': this.identity.csrf },
     });
     this.close();
+  }
+
+  async getAppearance() {
+    return validateMenuAppearanceReceipt(
+      await sessionJSON(this.fetch, new URL('api/session/appearance', this.baseURL).href)
+    );
+  }
+
+  async saveAppearance(input) {
+    const change = validateMenuAppearanceChange(input);
+    return validateMenuAppearanceReceipt(
+      await sessionJSON(this.fetch, new URL('api/session/appearance', this.baseURL).href, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-TavernTable-Host': this.identity.csrf,
+        },
+        body: JSON.stringify(change),
+      })
+    );
   }
 
   subscribe(listener) {

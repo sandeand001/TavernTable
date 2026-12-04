@@ -1,6 +1,7 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
+
 import CharacterSheetWindow from '../../../src/ui/components/CharacterSheetWindow.js';
 import CompendiumSidebar from '../../../src/ui/characters/CompendiumSidebar.js';
 import { fetchBundledResource } from '../../helpers/bundledResources.js';
@@ -9,8 +10,7 @@ import { testIndexedDB } from '../../helpers/indexedDB.js';
 globalThis.TextDecoder ??= TextDecoder;
 
 test('real campaign sheets acknowledge creation, edits, equipment, recovery and layouts before showing success', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -88,8 +88,7 @@ test('real campaign sheets acknowledge creation, edits, equipment, recovery and 
 test.each(['2014', '2024'])(
   'the %s equipment sheet saves a choice among equipped sprite weapons',
   async (ruleset) => {
-    const workspace = await CampaignWorkspace.load({
-      storage: 'browser',
+    const workspace = await createTestWorkspace({
       fetch: fetchBundledResource,
       indexedDB: testIndexedDB(),
       crypto: webcrypto,
@@ -130,8 +129,7 @@ test.each(['2014', '2024'])(
 test.each(['2014', '2024'])(
   'the %s information card acknowledges edits and restores all identity values after reopening',
   async (ruleset) => {
-    const workspace = await CampaignWorkspace.load({
-      storage: 'browser',
+    const workspace = await createTestWorkspace({
       fetch: fetchBundledResource,
       indexedDB: testIndexedDB(),
       crypto: webcrypto,
@@ -187,8 +185,7 @@ test.each(['2014', '2024'])(
 );
 
 test('one plain-text title edits the name across all pages, updating linked labels and persisting without a prompt', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -258,8 +255,7 @@ test('one plain-text title edits the name across all pages, updating linked labe
 }, 30000);
 
 test('a pending title rename remains bound to its original character, and a failed save changes no stored name', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -306,8 +302,7 @@ test('a pending title rename remains bound to its original character, and a fail
 }, 30000);
 
 test('2024 short-rest UI spends Sorcerous Restoration only when its optional choice is selected', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

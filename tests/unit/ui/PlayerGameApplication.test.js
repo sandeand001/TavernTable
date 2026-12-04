@@ -1486,7 +1486,7 @@ test('a committed attack presents both its animation and authoritative roll, but
   }
 });
 
-test('a rebased authoritative roll still presents its accepted face and log entry', async () => {
+test('a rebased authoritative roll still presents its accepted face and result', async () => {
   const { app, state } = fixture();
   await app.start();
   const next = JSON.parse(JSON.stringify(state));
@@ -1501,9 +1501,6 @@ test('a rebased authoritative roll still presents its accepted face and log entr
     text: '14',
   };
   const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
-  const previousSidebar = window.sidebarController;
-  const log = jest.fn();
-  window.sidebarController = { addDiceLogEntry: log };
   await app.receiveReceipt(
     {
       state: next,
@@ -1525,10 +1522,7 @@ test('a rebased authoritative roll still presents its accepted face and log entr
     }
   );
   expect(play).toHaveBeenCalledTimes(1);
-  expect(log).toHaveBeenCalledWith('14', 'roll', 'd20 14');
   expect(app.controls.diceResult.textContent).toBe('14');
-  if (previousSidebar) window.sidebarController = previousSidebar;
-  else delete window.sidebarController;
   await app.destroy();
 });
 
@@ -1570,9 +1564,6 @@ test('a fall replays its physical damage roll after the approved movement finish
     );
   const roll = { text: '1d6 = 4', summary: 'd6 4' };
   const play = jest.spyOn(app.dice, 'play').mockResolvedValue({ completed: true });
-  const previousSidebar = window.sidebarController;
-  const log = jest.fn();
-  window.sidebarController = { addDiceLogEntry: log };
   try {
     const receipt = {
       state: next,
@@ -1599,11 +1590,9 @@ test('a fall replays its physical damage roll after the approved movement finish
       roll,
       expect.objectContaining({ commandId: '00000000-0000-4000-8000-0000000000ae' })
     );
-    expect(log).toHaveBeenCalledWith('1d6 = 4', 'roll', 'd6 4');
+    expect(app.controls.diceResult.textContent).toBe('1d6 = 4');
   } finally {
     finishMovement?.({ completed: false });
-    if (previousSidebar) window.sidebarController = previousSidebar;
-    else delete window.sidebarController;
     await app.destroy();
   }
 });

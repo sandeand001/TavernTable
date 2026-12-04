@@ -1,0 +1,8 @@
+{
+  "upstream": "https://registry.npmjs.org/node-gyp/-/node-gyp-13.1.0.tgz",
+  "upstreamIntegrity": "sha512-FpNzOLFACKG0oRBYbZ5WOeWD1EqRTIWX90MaRIWTO18lVYPx8fqIjrdS3pihjnCkSmgop6zVGkSqg1vXZLksuw==",
+  "version": "13.1.0-taverntable.1",
+  "archive": "node-gyp-13.1.0-taverntable.1.tgz",
+  "integrity": "sha512-8W676A5v1bh3jRl1KYgiYBwCt5ptmM3WKp3YMS4SwQnA7rL7snN64cIfIp3rGoWuMvudC9qX35sm+je87+hwLA==",
+  "patchSHA256": "182a5bfb4d48961ba1e4730f77ef13a254fc1dd7efa785bdcb88fe681f9c1f5c"
+}

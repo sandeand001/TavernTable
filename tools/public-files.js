@@ -1,6 +1,11 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const {
+  BROWSER_MODULE_PREFIX,
+  localBrowserImports,
+  resolveBrowserModule,
+} = require('./browser-modules.js');
+const {
   PROTECTED_ASSET_MAGIC,
   PROTECTED_ASSET_MAX_BYTES,
 } = require('../src/core/ProtectedAsset.js');
@@ -73,6 +78,7 @@ async function resolvePublicFile(root, pathname) {
       .some((part) => part.startsWith('.'))
   )
     throw notFound();
+  if (pathname.startsWith(BROWSER_MODULE_PREFIX)) return resolveBrowserModule(root, pathname);
   const filename = path.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
   const relative = path.relative(root, filename);
   if (relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) throw notFound();
@@ -85,10 +91,15 @@ async function resolvePublicFile(root, pathname) {
   if (!stat.isFile()) throw notFound();
   if ((requestedProtected || actualProtected) && !(await isProtectedAssetFile(resolved, stat.size)))
     throw notFound();
+  const body =
+    relative === 'index.html' || relative === 'player.html'
+      ? Buffer.from(localBrowserImports(await fs.readFile(resolved, 'utf8')))
+      : null;
   return {
     filename: resolved,
-    size: stat.size,
+    size: body === null ? stat.size : body.length,
     contentType: mimeTypes[path.extname(resolved).toLowerCase()] || 'application/octet-stream',
+    ...(body === null ? {} : { body }),
   };
 }
 

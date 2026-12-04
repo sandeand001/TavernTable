@@ -1,7 +1,6 @@
 import * as three from 'three';
 import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 import { UndergroundConstructionView } from '../../../../src/scene/terrain/UndergroundConstructionView.js';
-import { ConstructionPreview } from '../../../../src/scene/terrain/ConstructionPreview.js';
 import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
 import { syncWaterSurface } from '../../../../src/scene/terrain/WaterSurface.js';
 
@@ -154,11 +153,10 @@ test('underground construction hides water without a floating wire grid or leaki
   }
 });
 
-test('selected cellar levels are visible through ground and new previews do not mutate authoritative terrain', () => {
+test('underground candidates and selected cellar floors remain visible without mutating authoritative terrain', () => {
   const { gm, engine, view, terrain } = fixture();
   const material = terrain.material;
-  const preview = new ConstructionPreview(gm),
-    saved = engine.save();
+  const saved = engine.save();
   const candidate = createStructure({
     id: 'preview',
     kind: 'cellar',
@@ -170,8 +168,6 @@ test('selected cellar levels are visible through ground and new previews do not 
   });
 
   try {
-    preview.show(candidate);
-    expect(preview.mesh.material.depthTest).toBe(false);
     view.update({ enabled: true, candidate, selectedId: null, levelId: 0 });
     const floor = gm.threeSceneManager.scene.getObjectByName('UndergroundActiveFloor');
     expect(floor).toBeDefined();
@@ -187,7 +183,6 @@ test('selected cellar levels are visible through ground and new previews do not 
     expect(terrain.material).toBe(material);
   } finally {
     view.dispose();
-    preview.dispose();
     terrain.geometry.dispose();
     material.dispose();
   }

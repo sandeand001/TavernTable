@@ -1843,6 +1843,168 @@
       "bytes": 666296,
       "sourceSha256": "3147ecea283ba30b253e60b0dc1e3c3b3e1ee7ed3f59b961e8219b52b991bc8d",
       "sha256": "85cb932d8ae76d482e95bb7b87ea14d8962c8a829a414dbd23268a09840ba8a8"
+    },
+    {
+      "assetId": "hearthfold-cargo-loading-door-wall",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Timber_DoorBarn_4m_01.glb",
+      "path": "assets/protected/hearthfold-cargo-loading-door-wall.ttasset",
+      "bytes": 539560,
+      "sourceSha256": "bf7dfc83e0e6028b113d59b07e4694285dfb2e32692c6218cc47ce9f0d6b5e7a",
+      "sha256": "cfdc3fbfe7c12f552abb7fa228a03a1f0d9207a3cca98b125333c2eecaea53b3"
+    },
+    {
+      "assetId": "hearthfold-cargo-gable-hoist",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Gable_HoistBeam_01.glb",
+      "path": "assets/protected/hearthfold-cargo-gable-hoist.ttasset",
+      "bytes": 548036,
+      "sourceSha256": "f67c83e408e2b3d2866314edcc979720dbf8d22e0fce17e49c86513d2bb47d9c",
+      "sha256": "e0263fab8a55cd3085f8de2a5371883cf572e7b7e06535d27ee8fd0d9cb57918"
+    },
+    {
+      "assetId": "hearthfold-rotunda-source",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Temple_Rotunda_Open_01.glb",
+      "path": "assets/protected/hearthfold-rotunda-source.ttasset",
+      "bytes": 879552,
+      "sourceSha256": "ba68b02ee657157ebd38ca073b4f6ddb945839eeafb70b094d4d123d917b3b95",
+      "sha256": "87aed6f9d743738b30cbab01f1b36fc3861bdd0fed6242cd4a3982465fd46907"
+    },
+    {
+      "assetId": "hearthfold-ribboned-cairn",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Shrine_Cairn_Ribbons_01.glb",
+      "path": "assets/protected/hearthfold-ribboned-cairn.ttasset",
+      "bytes": 664160,
+      "sourceSha256": "00117d84de96557bc33f278a9e14d3b017b38d9d8d8ae58f77353b31e36a59ac",
+      "sha256": "40e649c400fb021758c235ac543b317af78b630eaba0891527310ec1bc2204e7"
+    },
+    {
+      "assetId": "hearthfold-apse-source",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Apse_Round_01.glb",
+      "path": "assets/protected/hearthfold-apse-source.ttasset",
+      "bytes": 863248,
+      "sourceSha256": "b0975b1c0dcdf76162f3776c9481edba4ef16d494c947b614a05f1c0dcdf6e97",
+      "sha256": "54ea786029ee98254050d908ba5fddb2fea32fb1d6d6c8b9a4633c86b307ea95"
+    },
+    {
+      "assetId": "hearthfold-watchtower-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Building_Watchtower_01.glb",
+      "path": "assets/protected/hearthfold-watchtower-source.ttasset",
+      "bytes": 1091500,
+      "sourceSha256": "4b8a7998c9eb713a80fd4612f01e55797438aa831a0605fafc3daba748118024",
+      "sha256": "80128e2fe9e3dd9e9da9acd10b1521a25a1b3f1796ecf834afd501ea75dae54f"
+    },
+    {
+      "assetId": "hearthfold-palisade-lookout-source",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Palisade_Lookout_Tower_01.glb",
+      "path": "assets/protected/hearthfold-palisade-lookout-source.ttasset",
+      "bytes": 828220,
+      "sourceSha256": "fe7d8c5a3764652568c3d28fd760787699962c8230648b08fec77d5910b7f297",
+      "sha256": "2932b2a405efb678033d59a9a5227bdfc6b1d6e1516089ec263f2cc34e530dde"
+    },
+    {
+      "assetId": "hearthfold-palisade-gate-source",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Palisade_Gate_01.glb",
+      "path": "assets/protected/hearthfold-palisade-gate-source.ttasset",
+      "bytes": 705664,
+      "sourceSha256": "e5cc34234dc767401c83caaf1b6e128d056a949ea3399aff3b6eae1a8b92ed09",
+      "sha256": "f3d4859ed4396d343fac1cd1ea0ebcc24a631b5130dc9d42f2fd997eee347a60"
+    },
+    {
+      "assetId": "hearthfold-palisade-wall",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Palisade_Wall_01.glb",
+      "path": "assets/protected/hearthfold-palisade-wall.ttasset",
+      "bytes": 690980,
+      "sourceSha256": "9afdeb4a2b3efe60f09e6c813dd82f2b560effe4d7dcc4f327970c951fdd0814",
+      "sha256": "33a307cf73ffedd829e5db763a6cc0decda3a1d5a2ed5ceb686e82c8b8d36fcb"
+    },
+    {
+      "assetId": "hearthfold-checkpoint-canopy",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Awning_Frame_Green_01.glb",
+      "path": "assets/protected/hearthfold-checkpoint-canopy.ttasset",
+      "bytes": 815756,
+      "sourceSha256": "06cc3de004166d9471af50bae29d17d601f2132da4e47198f8f95ede51da9a5f",
+      "sha256": "8112d83847e8958291d3c28684e9c24bc9afec0a3fbf027aea7baa325c4ae3a0"
+    },
+    {
+      "assetId": "hearthfold-camp-folding-table",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Table_Folding_Camp_01.glb",
+      "path": "assets/protected/hearthfold-camp-folding-table.ttasset",
+      "bytes": 594676,
+      "sourceSha256": "2a323684039efca56cd00f0b2e49c6ec407a39d001dfece4d2a4fd5f79414226",
+      "sha256": "be5de886b3e5666f43e10ca8be2abf7fde32996f2c480e2b57031367819b161a"
+    },
+    {
+      "assetId": "hearthfold-camp-officer-chair",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Chair_Folding_Officer_01.glb",
+      "path": "assets/protected/hearthfold-camp-officer-chair.ttasset",
+      "bytes": 594548,
+      "sourceSha256": "ea596bea9465d5faee9aeee81f33d38bfcb3120775d8f31147919a0fe40012cb",
+      "sha256": "283f83d47a789dbb084e0b30766cc1f00387ab03dc155b75c00699bb26392f5f"
+    },
+    {
+      "assetId": "hearthfold-camp-campaign-chest",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Chest_Campaign_01.glb",
+      "path": "assets/protected/hearthfold-camp-campaign-chest.ttasset",
+      "bytes": 617376,
+      "sourceSha256": "9c341030218c8c0887cce8c7b9f9b971186165563b3b9ae69d04a86bb92e3bb7",
+      "sha256": "ae12b8fb87537a7efaf396b11d55b024becdcfdf173212731fb21089455f848f"
+    },
+    {
+      "assetId": "hearthfold-camp-road-sign",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Sign_Board_Stake_01.glb",
+      "path": "assets/protected/hearthfold-camp-road-sign.ttasset",
+      "bytes": 580936,
+      "sourceSha256": "c6eb1f0b01c4c0802df9795d1be02ca1363c860d69e5cbbb008695ce7f49a86a",
+      "sha256": "d7b0914f5cb786342dec5bc4feca485b7085327435c3c3d0e65a2bb51b1e90b0"
+    },
+    {
+      "assetId": "hearthfold-camp-hitching-post",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Hitching_Post_01.glb",
+      "path": "assets/protected/hearthfold-camp-hitching-post.ttasset",
+      "bytes": 615152,
+      "sourceSha256": "a3ebb90601c9b9c9a6edf16664e15c63c218c1ced1e90408722fec3ebe7b05a8",
+      "sha256": "8e133aba1290bd984c3aefcac122f835545ca4daf7ee685c19b766aaf303ead8"
+    },
+    {
+      "assetId": "hearthfold-camp-covered-supplies",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Supply_Pile_Tarp_01.glb",
+      "path": "assets/protected/hearthfold-camp-covered-supplies.ttasset",
+      "bytes": 661192,
+      "sourceSha256": "73e04c06a799626b3fa1525198f3805b558881efba0bc0d9e0a26ffdfd3b4c5c",
+      "sha256": "9023da26ecba0cd7cf4cb2b69b412cc5f10582f040a5f2a03ef4827ff99a35fc"
+    },
+    {
+      "assetId": "hearthfold-outdoor-plank-bench",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Bench_Plank_01.glb",
+      "path": "assets/protected/hearthfold-outdoor-plank-bench.ttasset",
+      "bytes": 557324,
+      "sourceSha256": "5eb7c551e2fc0978e57112a255d29199b90b649b1a7da57cf79ffb47d050118b",
+      "sha256": "dca0c8bb649a49f3a3118c2e528f6f622543ba3aac84da065c560b78cb46045f"
+    },
+    {
+      "assetId": "hearthfold-tripod-offering-bowl",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Offering_Bowl_Tripod_01.glb",
+      "path": "assets/protected/hearthfold-tripod-offering-bowl.ttasset",
+      "bytes": 638892,
+      "sourceSha256": "6608a38ffca85253f45622682bdbcd83276c050538fcb753388315e0de9002ac",
+      "sha256": "bc7e8ba537709318683a7af71e03984624343de4908ea5ff1f9928b78ff2fd84"
     }
   ]
 }

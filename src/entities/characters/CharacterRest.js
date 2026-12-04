@@ -1,4 +1,5 @@
 import { commitStorageChanges } from './storageChanges.js';
+import { isNpcResourceId } from './NpcCombat.js';
 
 export const REST_STORAGE_PREFIX = 'taverntable.character-rest.v1.';
 
@@ -20,9 +21,15 @@ export default class CharacterRest {
     }
     const spent = Math.min(character.level, state.hitDiceSpent);
     const stats = snapshot.stats ?? this.library.stats(character);
+    const actions = snapshot.actions ?? this.library.actions.snapshot(character);
     const resources = [
       ...this._resources(character, state, stats),
-      ...this.library.actions.resourceRows(character, snapshot.actions),
+      ...(stats.npcCombat?.resources || []).map((resource) => {
+        const maximum = actions.npcMaximums?.[resource.id] ?? resource.maximum;
+        const used = Math.min(maximum, state.resources[resource.id] ?? 0);
+        return { ...resource, maximum, used, remaining: maximum - used };
+      }),
+      ...this.library.actions.resourceRows(character, actions),
     ];
     return {
       classId: character.classId,
@@ -92,7 +99,10 @@ export default class CharacterRest {
     character.slotsUsed.fill(0);
     character.concentration = '';
     for (const resource of this.status(id).resources) {
-      if (!resource.id.startsWith('custom:') && ['short', 'long'].includes(resource.reset))
+      if (
+        !resource.id.startsWith('custom:') &&
+        ['short', 'long', 'recharge'].includes(resource.reset)
+      )
         state.resources[resource.id] = 0;
     }
     this._write(character, state, this.library.actions.restChanges(id, 'long'));
@@ -111,7 +121,7 @@ export default class CharacterRest {
       choices,
     });
     for (const resource of info.resources) {
-      if (resource.reset === 'short') {
+      if (['short', 'recharge'].includes(resource.reset)) {
         if (!resource.id.startsWith('custom:')) state.resources[resource.id] = 0;
         if (resource.used > 0) restored.push(resource.name);
       } else if (resource.shortRecovery > 0) {
@@ -345,8 +355,11 @@ export default class CharacterRest {
       !state.resources ||
       typeof state.resources !== 'object' ||
       Array.isArray(state.resources) ||
+      Object.keys(state.resources).length > 500 ||
       Object.keys(state.resources).some(
-        (key) => !this.library.rules.restResources.some((resource) => resource.id === key)
+        (key) =>
+          !isNpcResourceId(key) &&
+          !this.library.rules.restResources.some((resource) => resource.id === key)
       ) ||
       Object.values(state.resources).some(
         (used) => !Number.isInteger(used) || used < 0 || used > 1000000

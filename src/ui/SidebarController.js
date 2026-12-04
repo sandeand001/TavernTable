@@ -2,12 +2,11 @@
 /**
  * SidebarController.js - Manages the right sidebar menu system
  *
- * Handles tab switching, dice log management, and sidebar interactions
+ * Handles tab switching and sidebar interactions
  * Following clean, modular design principles with single responsibility
  */
 import {
   getCreatureButtons,
-  getDiceLogContentEl,
   getTokenButtonByType,
   getShadingControls,
   getBiomeRootEl,
@@ -24,8 +23,6 @@ import {
 import { logger, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import CompendiumSidebar from './characters/CompendiumSidebar.js';
 import { ErrorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
-import { copyRollSummary } from '../systems/dice/rollSummary.js';
-import { rollSummaryMarkup } from './dice/rollSummary.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import {
   addCampaignBiome,
@@ -104,9 +101,7 @@ class SidebarController {
   // ── Constructor ─────────────────────────────────────────────
 
   constructor() {
-    this.activeTab = 'dice-log';
-    this.diceLogEntries = [];
-    this.maxLogEntries = 50;
+    this.activeTab = 'creatures';
     this._biomesBuilt = false;
     this._lifecycle = 0;
     this._disposers = [];
@@ -122,7 +117,6 @@ class SidebarController {
     // Wire tab buttons
     try {
       const buttons = getTabButtons();
-      const panels = getTabPanels();
       buttons.forEach((btn) => {
         if (!btn.dataset.boundClick) {
           this._listen(
@@ -196,8 +190,6 @@ class SidebarController {
           );
         }
       }
-      // Panels (show/hide by class)
-      panels.forEach((p) => p.classList.remove('active'));
     } catch (_) {
       /* ignore init errors */
     }
@@ -286,8 +278,7 @@ class SidebarController {
   // ── Event Handlers ──────────────────────────────────────────
 
   onTabChange(tabId) {
-    if (tabId === 'dice-log') this.refreshDiceLog();
-    else if (tabId === 'creatures') this.refreshCreatureSelection();
+    if (tabId === 'creatures') this.refreshCreatureSelection();
     else if (tabId === 'compendium') {
       this.compendiumReady = this._showCompendium(this.pendingCompendiumEntry);
       this.pendingCompendiumEntry = null;
@@ -582,7 +573,6 @@ class SidebarController {
               await library.flush?.();
               const expectedScene = await captureCampaignScene(gm, library, {
                 completedActionsOnly: true,
-                rollLog: gm.sceneAutosave?.getRollLog() || [],
               });
               if (!mapUnchanged())
                 throw new Error('The active map changed while preparing the interior');
@@ -639,7 +629,6 @@ class SidebarController {
                 await library.flush?.();
                 expectedScene = await captureCampaignScene(gm, library, {
                   completedActionsOnly: true,
-                  rollLog: gm.sceneAutosave?.getRollLog() || [],
                 });
               }
               if (
@@ -1066,63 +1055,6 @@ class SidebarController {
       button.classList.toggle('selected', active);
       button.setAttribute('aria-pressed', String(active));
     }
-  }
-
-  // ── Public API (Dice Log) ─────────────────────────────────
-
-  addDiceLogEntry(message, type = 'roll', rollResult = null) {
-    const summary = rollResult === null ? null : copyRollSummary(rollResult);
-    const timestamp = new Date().toLocaleTimeString();
-    const entry = { message, type, timestamp, id: Date.now() + Math.random(), rollResult: summary };
-    this.diceLogEntries.unshift(entry);
-    if (this.diceLogEntries.length > this.maxLogEntries) {
-      this.diceLogEntries = this.diceLogEntries.slice(0, this.maxLogEntries);
-    }
-    if (this.activeTab === 'dice-log') this.refreshDiceLog();
-    window.gameManager?.sceneAutosave?.changed('shared roll log');
-  }
-
-  snapshotDiceLog() {
-    return JSON.parse(JSON.stringify(this.diceLogEntries));
-  }
-
-  restoreDiceLog(entries) {
-    this.diceLogEntries = JSON.parse(JSON.stringify(entries));
-    this.refreshDiceLog();
-  }
-
-  refreshDiceLog() {
-    const logContent = getDiceLogContentEl();
-    if (!logContent) return;
-    while (logContent.firstChild) logContent.removeChild(logContent.firstChild);
-    if (this.diceLogEntries.length === 0) {
-      const emptyEntry = document.createElement('div');
-      emptyEntry.className = 'dice-log-entry';
-      emptyEntry.textContent = 'No dice rolls yet. Roll some dice!';
-      logContent.appendChild(emptyEntry);
-      return;
-    }
-    this.diceLogEntries.forEach((entry, index) => {
-      const isRecent = index < 3;
-      const entryDiv = document.createElement('div');
-      entryDiv.className = `dice-log-entry${isRecent ? ' recent' : ''}`;
-      const timeSpan = document.createElement('span');
-      timeSpan.className = 'log-time';
-      timeSpan.textContent = `[${entry.timestamp}]`;
-      const messageSpan = document.createElement('span');
-      messageSpan.className = 'log-message';
-      if (entry.rollResult) messageSpan.innerHTML = rollSummaryMarkup(entry.rollResult);
-      else messageSpan.textContent = entry.message;
-      entryDiv.appendChild(timeSpan);
-      entryDiv.appendChild(messageSpan);
-      logContent.appendChild(entryDiv);
-    });
-    logContent.scrollTop = 0;
-  }
-
-  clearDiceLog() {
-    this.diceLogEntries = [];
-    this.addDiceLogEntry('Dice log cleared.', 'system');
   }
 
   // ── Public API (Creatures) ────────────────────────────────

@@ -9,6 +9,7 @@ import { loadBundledResources } from '../../../src/resources/ResourceSeeds.js';
 import { webcrypto } from 'node:crypto';
 import * as three from 'three';
 import { TextDecoder } from 'node:util';
+import { defaultMenuAppearance } from '../../../src/config/MenuAppearance.js';
 
 test('authenticated player startup uses the authorized session RPC and the existing shared game manager', async () => {
   const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
@@ -74,6 +75,11 @@ test('the normal game bootstrap routes an authenticated player to the shared ren
   globalThis.fetch = async (url, options) => {
     if (new URL(url).pathname === '/api/session')
       return { ok: true, json: async () => ({ role: 'player', csrf: 'test-only-csrf' }) };
+    if (new URL(url).pathname === '/api/session/appearance')
+      return {
+        ok: true,
+        json: async () => ({ version: 1, revision: 0, appearance: defaultMenuAppearance() }),
+      };
     if (new URL(url).pathname === '/api/campaigns') {
       const request = JSON.parse(options.body);
       operations.push(request.operation);
@@ -87,6 +93,8 @@ test('the normal game bootstrap routes an authenticated player to the shared ren
     const { initializeApplication } = require('../../../src/ui/UIController.js');
     window.gameManager.__threeTestDouble = three;
     await initializeApplication();
+    await window.gameManager.menuAppearanceControls.ready;
+    expect(window.gameManager.menuAppearanceControls.receipt.revision).toBe(0);
     expect(document.querySelector('[aria-label="Opening campaign"]')?.textContent).toBeUndefined();
     expect(window.gameManager.playerApplication).toBeDefined();
     expect(window.gameManager.placedTokens.map(({ id }) => id)).toEqual(['canonical-scout']);
@@ -94,6 +102,7 @@ test('the normal game bootstrap routes an authenticated player to the shared ren
     expect(window.gameManager.sceneAutosave).toBeUndefined();
     await window.gameManager.playerApplication.destroy();
   } finally {
+    window.gameManager?.menuAppearanceControls?.destroy();
     window.gameManager?.threeSceneManager?.dispose();
     globalThis.fetch = previousFetch;
     globalThis.indexedDB = previousIndexedDB;

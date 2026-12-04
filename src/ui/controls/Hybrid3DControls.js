@@ -43,24 +43,24 @@ function attach3DControls() {
         ? 'Your view stays locked to the active character. Right-drag rotates and tilts; zoom out with the mouse wheel to see visible connected areas.'
         : 'Hold Space and left-drag the map to pan. Right-drag rotates and tilts; the mouse wheel zooms.'
     }</p>
-    <div class="setting-item" style="display:flex;flex-direction:column;gap:6px;">
+    <div class="setting-item camera-driver-control">
       <span>Graphics driver</span>
       <output id="graphics-status" class="small-text" aria-live="polite" style="overflow-wrap:anywhere;">Not initialized</output>
     </div>
-    <div class="setting-item">
+    <div class="setting-item camera-grid-control">
       <label class="toggle-switch" for="bootstrap-grid-toggle">
         <input type="checkbox" id="bootstrap-grid-toggle" checked />
         <span class="toggle-slider"></span>
         <span class="toggle-label">Show 3D Wire Grid</span>
       </label>
     </div>
-    <div class="setting-item" style="margin-top:0.5rem;display:flex;flex-direction:column;gap:6px;">
-      <label class="toggle-switch" for="topdown-view-toggle" style="align-self:flex-start;">
+    <div class="setting-item camera-view-control">
+      <label class="toggle-switch" for="topdown-view-toggle">
         <input type="checkbox" id="topdown-view-toggle" data-viewmode-toggle="true" />
         <span class="toggle-slider"></span>
         <span class="toggle-label">Top-Down Camera</span>
       </label>
-      <div class="small-text" style="opacity:0.75;">Use a parallel tactical map view; disable for natural 3D perspective.</div>
+      <div class="small-text">Use a parallel tactical map view; disable for natural 3D perspective.</div>
     </div>
   `;
 

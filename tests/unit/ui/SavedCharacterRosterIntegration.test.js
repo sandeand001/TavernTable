@@ -114,8 +114,6 @@ test('real bootstrap mounts the roster only after restoration, keeps saved and g
     choose: async () => ({ campaign: { id: 'campaign' }, library, sessionRole: 'dm', scene: {} }),
   }));
   window.sidebarController = {
-    snapshotDiceLog: () => [],
-    restoreDiceLog: () => {},
     refreshCreatureSelection: jest.fn(),
   };
   document.dispatchEvent(new Event('DOMContentLoaded'));

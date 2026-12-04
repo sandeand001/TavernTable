@@ -628,10 +628,13 @@ export default class CloudPlayerSessionConnection {
           entry.charactersRevision <= state.revision
       )
     ).filter((entry) =>
-      samePlacement(
-        entry.kind === 'emote' ? entry.placement : entry.motion.route.at(-1),
-        actors.get(entry.tokenId)
-      )
+      entry.kind === 'dice'
+        ? (entry.tokenId === null || actors.has(entry.tokenId)) &&
+          entry.rolls.every((roll) => this.assets?.maps.some((map) => map.id === roll.mapId))
+        : samePlacement(
+            entry.kind === 'emote' ? entry.placement : entry.motion.route.at(-1),
+            actors.get(entry.tokenId)
+          )
     );
     return state;
   }
