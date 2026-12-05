@@ -7,6 +7,8 @@ import {
 import { FALL_GRAVITY_FEET_PER_SECOND_SQUARED } from '../../../config/token-adapter/MannequinConfig.js';
 import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
+import { navigationGeometry } from './SurfaceMotion.js';
+import { createWalkingSegment, sampleWalkingSegment } from './WalkingPath.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const CONTINUATION_GRACE_SECONDS = 0.5;
@@ -116,6 +118,26 @@ function beginSegment(adapter, job) {
   const speed = job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
   if (!(speed > 0) || !Number.isFinite(speed) || !data?.actions[key])
     throw new Error('The approved movement animation is not available');
+  const walking =
+    job.kind === 'walk' &&
+    job.sourceKind === 'ground' &&
+    target.pose.kind === 'ground' &&
+    target.mapId === token.mapId &&
+    Math.abs(dy) < 1e-6 &&
+    Math.hypot(dx, dz) > 1e-6 &&
+    adapter.gameManager.terrainEngine &&
+    (!world || token.mapId === adapter.gameManager.campaignMapId);
+  job.walkingSegment = walking
+    ? createWalkingSegment(start, endpoint, {
+        geometry: (job.walkingGeometry ??= navigationGeometry(adapter.gameManager)),
+        feetPerWorld: FEET_PER_GRID_SQUARE / adapter.gameManager.spatial.tileWorldSize,
+        speed,
+        incomingDirection: job.walkingDirection,
+      })
+    : null;
+  job.walkingDirection = job.walkingSegment?.direction ?? null;
+  job.walkingFacingOffset = direction < 0 ? Math.PI : 0;
+  job.animationKey = key;
   const gravity =
     (FALL_GRAVITY_FEET_PER_SECOND_SQUARED * adapter.gameManager.spatial.tileWorldSize) /
     FEET_PER_GRID_SQUARE;
@@ -135,17 +157,22 @@ function beginSegment(adapter, job) {
     Math.abs(dy) < 1e-6
       ? Math.min(LIVE_GROUND_PLAYOUT_MARGIN_SECONDS, duration / 2)
       : 0;
-  job.duration = duration + pad;
+  job.duration = (job.walkingSegment?.duration ?? duration) + pad;
   if (!Number.isFinite(job.duration)) throw new Error('The approved movement duration is invalid');
-  const timeScale = duration / job.duration;
+  const sample = job.walkingSegment ? sampleWalkingSegment(job.walkingSegment, 0) : null;
+  const timeScale = sample
+    ? sample.timeScale * (job.walkingSegment.duration / job.duration)
+    : duration / job.duration;
   token.flightActive = flying || job.falling;
-  if (data.current === key) adapter._setAnimationTimeScale(token, key, timeScale);
-  else adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
-  const groundFacing =
-    job.kind === 'walk' &&
-    job.sourceKind === 'ground' &&
-    target.pose.kind === 'ground' &&
-    Math.hypot(dx, dz) > 1e-6
+  if (data.current !== key)
+    adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
+  adapter._setAnimationTimeScale(token, key, timeScale);
+  const groundFacing = sample
+    ? sample.facingAngle + job.walkingFacingOffset
+    : job.kind === 'walk' &&
+        job.sourceKind === 'ground' &&
+        target.pose.kind === 'ground' &&
+        Math.hypot(dx, dz) > 1e-6
       ? facingAngleFromDirection(dx, dz) + (direction < 0 ? Math.PI : 0)
       : target.facingAngle;
   adapter._applyOrientationImmediate(token, groundFacing);
@@ -441,7 +468,18 @@ function advanceApprovedMovement(delta) {
         job.elapsed += elapsed;
         remaining -= elapsed;
         const progress = Math.min(1, job.elapsed / job.duration);
-        const position = this._lerp3(job.start, job.target, progress);
+        const sample = job.walkingSegment
+          ? sampleWalkingSegment(job.walkingSegment, progress * job.walkingSegment.duration)
+          : null;
+        const position = sample?.world ?? this._lerp3(job.start, job.target, progress);
+        if (sample) {
+          this._applyOrientationImmediate(token, sample.facingAngle + job.walkingFacingOffset);
+          this._setAnimationTimeScale(
+            token,
+            job.animationKey,
+            sample.timeScale * (job.walkingSegment.duration / job.duration)
+          );
+        }
         if (job.falling) position.y = job.start.y + (job.target.y - job.start.y) * progress ** 2;
         this._syncTokenAndMeshWorld(job.state, position);
         this._applyTokenGridFromWorld(token, token.world);

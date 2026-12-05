@@ -4,6 +4,7 @@ import {
   TOKEN_MOVEMENT_DEFAULTS,
   FALL_TRAITS_DEFAULTS,
 } from '../../config/TokenMovementConfig.js';
+import { pushMinCost as push, popMinCost as pop } from '../../utils/minCostQueue.js';
 
 const characterLibraries = new WeakMap();
 
@@ -550,37 +551,4 @@ export function getWallMovementTarget(range, faceId, height) {
     (a, b) => Math.abs(a.height - height) - Math.abs(b.height - height) || a.cost - b.cost
   );
   return destinations[0] || null;
-}
-
-// ── Stable Minimum-Cost Queue ─────────────────────────────────
-function compare(a, b) {
-  return a.cost - b.cost || a.distance - b.distance || a.order - b.order;
-}
-
-function push(heap, entry) {
-  let index = heap.length;
-  heap.push(entry);
-  while (index > 0) {
-    const parent = (index - 1) >> 1;
-    if (compare(heap[parent], entry) <= 0) break;
-    heap[index] = heap[parent];
-    index = parent;
-  }
-  heap[index] = entry;
-}
-
-function pop(heap) {
-  const first = heap[0];
-  const last = heap.pop();
-  if (!heap.length) return first;
-  let index = 0;
-  while (index * 2 + 1 < heap.length) {
-    let child = index * 2 + 1;
-    if (child + 1 < heap.length && compare(heap[child + 1], heap[child]) < 0) child++;
-    if (compare(last, heap[child]) <= 0) break;
-    heap[index] = heap[child];
-    index = child;
-  }
-  heap[index] = last;
-  return first;
 }

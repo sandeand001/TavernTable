@@ -11,10 +11,15 @@ import { navigationGeometry } from '../../../../../src/scene/token-adapter/movem
 import {
   buildSurfaceRange,
   getSurfaceRoute,
+  SURFACE_BODY_RADIUS_FEET,
 } from '../../../../../src/terrain/SurfaceNavigation.js';
 import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
 import { sceneState } from '../../../../helpers/sceneState.js';
 import { boundsIntersectSolid } from '../../../../../src/terrain/ConvexGeometry.js';
+import {
+  createWalkingSegment,
+  sampleWalkingSegment,
+} from '../../../../../src/scene/token-adapter/movement/WalkingPath.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(async ({ expression }) => ({
@@ -129,6 +134,246 @@ function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
   expect(engine.geometry.hasVolumes).toBe(false);
   return context;
 }
+
+test('furniture clearance guides avoid a wide grid detour around a table', () => {
+  const context = furnishedInterior(
+    [{ min: { x: 2, y: 0, z: 2 }, max: { x: 4, y: 0.6, z: 2.6 } }],
+    { x: 1.5, y: 0, z: 2.5 }
+  );
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    const route = getSurfaceRoute(range, 4, 2, {
+      heightFeet: 0,
+      nearFeet: { x: 22.5, y: 0, z: 12.5 },
+    });
+    expect(route).not.toBeNull();
+    let previous = { x: 7.5, z: 12.5 };
+    let length = 0;
+    for (const point of route) {
+      const next = {
+        x: point.xFeet ?? (point.gridX + 0.5) * 5,
+        z: point.zFeet ?? (point.gridY + 0.5) * 5,
+      };
+      length += Math.hypot(next.x - previous.x, next.z - previous.z);
+      expect(next.z).toBeLessThan(13.6);
+      previous = next;
+    }
+    expect(length).toBeLessThan(16);
+    expect(route.at(-1).cost).toBeCloseTo(15);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('an unobstructed floor route has no artificial grid bends and keeps safe-step checkpoints', () => {
+  const context = furnishedInterior([]);
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    const route = getSurfaceRoute(range, 4, 2);
+    let previous = { x: 2.5, z: 2.5 };
+    for (const point of route) {
+      const next = {
+        x: point.xFeet ?? (point.gridX + 0.5) * 5,
+        z: point.zFeet ?? (point.gridY + 0.5) * 5,
+      };
+      expect(next.z - 2.5).toBeCloseTo((next.x - 2.5) / 2);
+      expect(
+        Math.max(Math.abs(next.x - previous.x), Math.abs(next.z - previous.z))
+      ).toBeLessThanOrEqual(5 + 1e-7);
+      previous = next;
+    }
+    expect(route.at(-1).cost).toBe(20);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('a short redirected journey is rounded once rather than once per destination click', () => {
+  const context = furnishedInterior([]);
+  const { adapter, token, combat } = context;
+  try {
+    expect(
+      adapter.requestMoveToSurface(token, {
+        point: { x: 0.9, y: 0, z: 0.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      })
+    ).toBeTruthy();
+    expect(
+      adapter.requestMoveToSurface(token, {
+        point: { x: 1.1, y: 0, z: 0.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      })
+    ).toMatchObject({ queued: true });
+    finish(context);
+    expect(token.world).toEqual({ x: 1.1, y: 0, z: 0.5 });
+    expect(combat.status(token).movement.spent).toBe(5);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each(['walk', 'run'])(
+  '%s rounds furniture turns without clipping the table or changing movement costs',
+  (mode) => {
+    const context = furnishedInterior(
+      [{ min: { x: 2, y: 0, z: 3 }, max: { x: 4, y: 1.2, z: 5 } }],
+      { x: 1.5, y: 0, z: 4.5 }
+    );
+    const { token, adapter, combat } = context;
+    token.movementSettings = { ...token.movementSettings, mode };
+    try {
+      const request = adapter.requestMoveToGrid(token, 4, 4);
+      expect(request?.cost).toBeGreaterThan(0);
+      const geometry = adapter._movementRoutes.get(token).range.geometry;
+      const positions = [{ ...token.world }];
+      finish(context, (actor) => positions.push({ ...actor.world }));
+      expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
+      expect(combat.status(token).movement.spent).toBe(request.cost);
+      const headings = [];
+      for (let index = 1; index < positions.length; index++) {
+        const start = positions[index - 1];
+        const end = positions[index];
+        expect(
+          geometry.isSpaceClear({
+            min: {
+              x: end.x * 5 - SURFACE_BODY_RADIUS_FEET,
+              y: 1e-6,
+              z: end.z * 5 - SURFACE_BODY_RADIUS_FEET,
+            },
+            max: {
+              x: end.x * 5 + SURFACE_BODY_RADIUS_FEET,
+              y: 5 - 1e-6,
+              z: end.z * 5 + SURFACE_BODY_RADIUS_FEET,
+            },
+          })
+        ).toBe(true);
+        if (Math.hypot(end.x - start.x, end.z - start.z) > 1e-6)
+          headings.push(Math.atan2(end.z - start.z, end.x - start.x));
+      }
+      const turns = headings.slice(1).map((heading, index) => {
+        const difference = heading - headings[index];
+        return Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)));
+      });
+      expect(Math.max(...turns)).toBeLessThan(Math.PI / 12);
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test('a clearance-limited diagonal turn keeps sprite facing smooth', () => {
+  const context = furnishedInterior(
+    [{ min: { x: 6.85, y: 0, z: 1.4 }, max: { x: 7.4, y: 1, z: 2.2 } }],
+    { x: 6.5, y: 0, z: 1.5 }
+  );
+  try {
+    const geometry = navigationGeometry(context.gm);
+    const segment = createWalkingSegment(
+      context.token.world,
+      { x: 7.5, y: 0, z: 0.5 },
+      {
+        geometry,
+        feetPerWorld: 5,
+        speed: 4,
+        incomingDirection: { x: 1, z: 0 },
+      }
+    );
+    let previous = sampleWalkingSegment(segment, 0);
+    let maximumTurn = 0;
+    for (let frame = 1; frame <= Math.ceil(segment.duration * 60); frame++) {
+      const sample = sampleWalkingSegment(segment, frame / 60);
+      const difference = sample.facingAngle - previous.facingAngle;
+      maximumTurn = Math.max(
+        maximumTurn,
+        Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)))
+      );
+      expect(
+        geometry.isSpaceClear({
+          min: {
+            x: sample.world.x * 5 - SURFACE_BODY_RADIUS_FEET,
+            y: 1e-6,
+            z: sample.world.z * 5 - SURFACE_BODY_RADIUS_FEET,
+          },
+          max: {
+            x: sample.world.x * 5 + SURFACE_BODY_RADIUS_FEET,
+            y: 5 - 1e-6,
+            z: sample.world.z * 5 + SURFACE_BODY_RADIUS_FEET,
+          },
+        })
+      ).toBe(true);
+      previous = sample;
+    }
+    expect(maximumTurn).toBeLessThan(Math.PI / 12);
+    expect(previous.world).toEqual({ x: 7.5, y: 0, z: 0.5 });
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('nearly coincident supported clearance anchors still reach their exact destination', () => {
+  const context = furnishedInterior([]);
+  const target = { x: 0.5000001, y: 0, z: 0.5 };
+  try {
+    const segment = createWalkingSegment(context.token.world, target, {
+      geometry: navigationGeometry(context.gm),
+      feetPerWorld: 5,
+      speed: 4,
+      incomingDirection: { x: 0, z: -1 },
+    });
+    expect(sampleWalkingSegment(segment, segment.duration).world).toEqual(target);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('a turn too tight for a curve pivots before walking without clipping adjacent furniture', () => {
+  const start = { x: 1.5, y: 0, z: 1.5 };
+  const target = { x: 3.5, y: 0, z: 1.5 };
+  const context = furnishedInterior(
+    [{ min: { x: 0.5, y: 0, z: 0.5 }, max: { x: 4.5, y: 1, z: 1.4 } }],
+    start
+  );
+  try {
+    const geometry = navigationGeometry(context.gm);
+    const segment = createWalkingSegment(start, target, {
+      geometry,
+      feetPerWorld: 5,
+      speed: 2,
+      incomingDirection: { x: 0, z: -1 },
+    });
+    let previous = sampleWalkingSegment(segment, 0);
+    let pivoted = false;
+    let maximumTurn = 0;
+    for (let frame = 1; frame <= Math.ceil(segment.duration * 60); frame++) {
+      const sample = sampleWalkingSegment(segment, frame / 60);
+      const distance = Math.hypot(
+        sample.world.x - previous.world.x,
+        sample.world.z - previous.world.z
+      );
+      const difference = sample.facingAngle - previous.facingAngle;
+      const turn = Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)));
+      maximumTurn = Math.max(maximumTurn, turn);
+      if (distance < 1e-6 && turn > 1e-6) pivoted = true;
+      if (distance > 1e-6) expect(Math.abs(sample.facingAngle)).toBeLessThan(1e-5);
+      expect(sample.world.z).toBeCloseTo(start.z);
+      expect(
+        geometry.isSweptSpaceClear(
+          { x: previous.world.x * 5, y: 0, z: previous.world.z * 5 },
+          { x: sample.world.x * 5, y: 0, z: sample.world.z * 5 },
+          SURFACE_BODY_RADIUS_FEET,
+          0,
+          5
+        )
+      ).toBe(true);
+      previous = sample;
+    }
+    expect(pivoted).toBe(true);
+    expect(maximumTurn).toBeLessThan(Math.PI / 12);
+    expect(previous.world).toEqual(target);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
 
 test('click-to-walk in a flat furnished interior uses collision-aware movement even without terrain volumes', () => {
   const cover = { min: { x: 1.1, y: 0, z: 0.1 }, max: { x: 1.9, y: 0.6, z: 0.9 } };
@@ -253,7 +498,19 @@ test.each([false, true])(
     ).toBeNull();
     const route = getSurfaceRoute(range, 4, 1, { heightFeet: 0 });
     expect(route).not.toBeNull();
-    expect(route.some((cell) => cell.gridY !== 1)).toBe(true);
+    expect(
+      route.some((cell) => Math.abs((cell.zFeet ?? (cell.gridY + 0.5) * 5) - 7.5) > 1e-7)
+    ).toBe(true);
+    let previous = { x: 2.5, y: 0, z: 7.5 };
+    for (const cell of route) {
+      const next = {
+        x: cell.xFeet ?? (cell.gridX + 0.5) * 5,
+        y: cell.heightFeet,
+        z: cell.zFeet ?? (cell.gridY + 0.5) * 5,
+      };
+      expect(geometry.isSweptSpaceClear(previous, next, SURFACE_BODY_RADIUS_FEET, 0, 5)).toBe(true);
+      previous = next;
+    }
     expect(
       geometry.isSweptSpaceClear({ x: 2.5, y: 0, z: 7.5 }, { x: 22.5, y: 0, z: 7.5 }, 0.5, 0, 5)
     ).toBe(false);

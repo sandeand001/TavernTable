@@ -86,6 +86,15 @@ Restart the local host after changing server code or bundled resource manifests.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
+  Furnished-floor walking chooses shorter clearance-aware routes, removes
+  unnecessary bends and eases through the remaining turns with matching sprite
+  facing/cadence. Safety checkpoints stay within one five-foot grid step. Short clearance
+  adjustments are measured proportionally and the whole journey's movement cost
+  is rounded up to five feet, without rounding each helper waypoint separately.
+  Ordinary grid and stair steps keep their existing costs. When a curve cannot
+  fit, the sprite pivots in place before following the tight straight route.
+  Stairs, climbing and falling keep
+  their existing traversal.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**
   and **NPCs** sections, with Friendly/Neutral/Hostile NPC disclosures. Groups
   start expanded and keep their open/closed state during roster refreshes and

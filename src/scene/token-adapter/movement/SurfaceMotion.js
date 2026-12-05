@@ -17,6 +17,7 @@ import {
 } from '../../../terrain/ConvexGeometry.js';
 import { campaignLandingForSupport } from '../SavedPlacements.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
+import { createWalkingSegment, sampleWalkingSegment } from './WalkingPath.js';
 
 export function navigationGeometry(gm) {
   const world = gm.campaignWorld;
@@ -91,6 +92,14 @@ export function navigationGeometry(gm) {
     get depthFeet() {
       return gm.terrainEngine.geometry.depthFeet;
     },
+    get hasCurves() {
+      refresh();
+      return gm.terrainEngine.geometry.hasCurves;
+    },
+    getPartition() {
+      refresh();
+      return gm.terrainEngine.geometry.getPartition();
+    },
     isCurvedSupport(id) {
       refresh();
       return gm.terrainEngine.geometry.isCurvedSupport(id);
@@ -148,7 +157,7 @@ export function navigationGeometry(gm) {
             )
               continue;
             seen.add(key);
-            points.push({ x, y: support.heightFeet, z });
+            points.push({ x, y: support.heightFeet, z, clearance: true });
           }
         }
       }
@@ -249,7 +258,7 @@ function prepareSurfacePoint(cell, spatial) {
   cell.height = spatial.elevationUnit > 0 ? cell.world.y / spatial.elevationUnit : 0;
 }
 
-function getTokenSurfaceRange(token, allowance = null) {
+function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0) {
   const gm = this.gameManager;
   const publicAllowance = gm.playerInput?.movementAllowance(token);
   if (gm.playerInput && publicAllowance === null) return null;
@@ -265,6 +274,13 @@ function getTokenSurfaceRange(token, allowance = null) {
       : combat && token.characterSheetId
         ? combat.freeMovementAllowance(token)
         : settings.speed;
+  if (roundingOffsetFeet > 0) {
+    if (available === 0 && settings.speed === 0) return null;
+    if (combat && token.characterSheetId) {
+      const character = combat.movementCharacter(token, combat.library.get(token.characterSheetId));
+      if (combat.library.rules.movementImpaired(character)) return null;
+    }
+  }
   const occupied = (gm.placedTokens || [])
     .filter(
       (other) =>
@@ -290,6 +306,7 @@ function getTokenSurfaceRange(token, allowance = null) {
       zFeet: world.z * feetPerWorld,
     },
     speedFeet: Math.min(available, allowance ?? Infinity),
+    roundingOffsetFeet,
     prone: getTokenConditions(token).includes('prone'),
     isOccupied: (x, y, height, bodyHeight) =>
       occupied.some(
@@ -379,6 +396,7 @@ function requestSurfaceMovement(token, destination, range) {
     settings: { ...getTokenMovementSettings(token), speed: range.speed },
     range,
     spent: 0,
+    rawSpent: 0,
     plannedCost: cost,
     combat,
     combatMove: combat?.active ? combat.beginMovement(token, cost) : null,
@@ -432,27 +450,57 @@ function beginSurfaceSegment(state, job) {
   const riseFeet =
     ((point.world.y - start.y) * FEET_PER_GRID_SQUARE) / this.gameManager.spatial.tileWorldSize;
   const stepLimit = MAX_STEP_HEIGHT_FEET + 1e-7;
-  state.token.facingAngle = facingAngleFromDirection(dx, dz);
+  const followSurface =
+    job.range.geometry.isCurvedSupport?.(point.surfaceId) ||
+    job.range.geometry.isCurvedSupport?.(
+      job.index === 1 ? job.range.start.surfaceId : job.points[job.index - 2].surfaceId
+    );
+  const walking =
+    !followSurface && Math.abs(riseFeet) < 1e-6
+      ? createWalkingSegment(start, point.world, {
+          geometry: job.range.geometry,
+          feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
+          speed: speed / (job.range.prone ? 2 : 1),
+          bodyHeightFeet: job.range.bodyHeightFeet,
+          isOccupied: job.range.isOccupied,
+          incomingDirection: job.walkingDirection,
+        })
+      : null;
+  job.walkingDirection = walking?.direction ?? null;
+  const initial = walking ? sampleWalkingSegment(walking, 0) : null;
+  state.token.facingAngle = initial?.facingAngle ?? facingAngleFromDirection(dx, dz);
   this._applyOrientationImmediate(state.token, state.token.facingAngle);
   state.surfaceMotion = {
     start,
     target: point.world,
     elapsed: 0,
-    duration: Math.max((Math.hypot(dx, dz) / speed) * (job.range.prone ? 2 : 1), 0.16),
-    followSurface:
-      job.range.geometry.isCurvedSupport?.(point.surfaceId) ||
-      job.range.geometry.isCurvedSupport?.(
-        job.index === 1 ? job.range.start.surfaceId : job.points[job.index - 2].surfaceId
-      ),
+    duration:
+      walking?.duration ?? Math.max((Math.hypot(dx, dz) / speed) * (job.range.prone ? 2 : 1), 0.16),
+    walking,
+    animationKey: clip,
+    followSurface,
     fall: riseFeet < -stepLimit,
   };
   state.phase = 'surface';
   this._setAnimation(state.token, clip, { fadeIn: 0.2, fadeOut: 0.2 });
+  if (initial) this._setAnimationTimeScale(state.token, clip, initial.timeScale);
   if (!state.surfaceMotion.followSurface && Math.abs(riseFeet) <= stepLimit)
     this.publishPlannedSharedMovement?.(state.token, point, { surfaceId: point.surfaceId });
 }
 
 function advanceSurfaceMotion(state, delta) {
+  let remaining = delta;
+  while (remaining > 0 && state.phase === 'surface') {
+    const motion = state.surfaceMotion;
+    if (!motion) throw new Error('Surface movement has no active segment');
+    const elapsed = Math.min(remaining, motion.duration - motion.elapsed);
+    advanceSurfaceSegment.call(this, state, elapsed);
+    remaining -= elapsed;
+    if (state.surfaceMotion === motion) break;
+  }
+}
+
+function advanceSurfaceSegment(state, delta) {
   const job = this._movementRoutes.get(state.token);
   const motion = state.surfaceMotion;
   if (!job?.layered || !motion) throw new Error('Surface movement has no approved route');
@@ -472,7 +520,31 @@ function advanceSurfaceMotion(state, delta) {
   }
   motion.elapsed += delta;
   const progress = Math.min(motion.elapsed / motion.duration, 1);
-  const world = this._lerp3(motion.start, motion.target, progress);
+  const sample = motion.walking ? sampleWalkingSegment(motion.walking, motion.elapsed) : null;
+  const world = sample?.world ?? this._lerp3(motion.start, motion.target, progress);
+  if (sample) {
+    const scale = FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize;
+    const previous = this._resolveTokenWorldPosition(state.token);
+    const underfoot = geometry.findSupport(world.x * scale, world.z * scale, {
+      belowFeet: world.y * scale + 1e-6,
+      clearanceFeet: job.range.bodyHeightFeet,
+    });
+    if (
+      !underfoot ||
+      Math.abs(underfoot.heightFeet - world.y * scale) > 1e-5 ||
+      !geometry.isSweptSpaceClear(
+        { x: previous.x * scale, y: previous.y * scale, z: previous.z * scale },
+        { x: world.x * scale, y: world.y * scale, z: world.z * scale },
+        SURFACE_BODY_RADIUS_FEET,
+        world.y * scale,
+        world.y * scale + job.range.bodyHeightFeet
+      )
+    )
+      throw new Error('The walking route no longer has clear, supported floor space');
+    state.token.facingAngle = sample.facingAngle;
+    this._applyOrientationImmediate(state.token, sample.facingAngle);
+    this._setAnimationTimeScale(state.token, motion.animationKey, sample.timeScale);
+  }
   if (motion.fall) world.y = motion.start.y;
   else if (motion.followSurface) {
     const scale = 5 / this.gameManager.spatial.tileWorldSize;

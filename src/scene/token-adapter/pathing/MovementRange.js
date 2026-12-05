@@ -94,7 +94,7 @@ function applyMovementStyle(token) {
   }
 }
 
-function getTokenMovementRange(token, allowance = null) {
+function getTokenMovementRange(token, allowance = null, roundingOffsetFeet = 0) {
   if (!token || this.isMovementInProgress(token)) return null;
   if (token.openingHold || token.surfaceHold) return null;
   const gm = this.gameManager;
@@ -106,10 +106,11 @@ function getTokenMovementRange(token, allowance = null) {
   if (combat?.isActionBusy(token)) return null;
   if (combat?.active && combat.activeToken !== token) return null;
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
-  if (gm.terrainEngine?.geometry.hasVolumes) return this.getTokenSurfaceRange(token, allowance);
+  if (gm.terrainEngine?.geometry.hasVolumes)
+    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet);
   const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
   if (map?.grid.plannedInterior || map?.building || map?.floorContext)
-    return this.getTokenSurfaceRange(token, allowance);
+    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet);
   const world = this._resolveTokenWorldPosition(token);
   const start = this._mapWorldToGrid(world) || token;
   const settings = getTokenMovementSettings(token);
@@ -390,7 +391,7 @@ function _requestPlannedMovement(token, destination, options = {}) {
           Math.abs(destination.surface.normal?.y) < 0.45))
     )
       return this._requestSurfaceClimb(token, destination, options);
-    const range = this.getTokenMovementRange(token, options.allowance);
+    const range = this.getTokenMovementRange(token, options.allowance, options.roundingOffsetFeet);
     if (!range) {
       this._logPathing('movement:range-rejected', {
         reason: 'turn-unavailable',
@@ -774,6 +775,11 @@ function disposeMovementRange() {
 
 function _commitPlannedMovementCost(job) {
   if (job.segmentCharged) return;
+  if (job.layered) {
+    if (!Number.isFinite(job.current.rawCost))
+      throw new Error('Surface movement has no measured checkpoint cost');
+    job.rawSpent = job.current.rawCost;
+  }
   job.spent = (job.spent || 0) + (job.segmentCost || 0);
   job.segmentCharged = true;
   if (job.spent > job.settings.speed + 1e-7)
