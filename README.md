@@ -694,8 +694,10 @@ Controls remain attached when the 3D renderer recovers from a fallback surface.
 
 Switching views preserves the current focus and zoom, and returning to 3D
 restores the previous orbit angle. Top-down pitch stays locked while rotating.
-Mouse-wheel zoom remains anchored to the ground beneath the cursor. Camera
-changes do not rescale terrain heights or token movement.
+Mouse-wheel zoom remains anchored to the ground beneath the cursor for DMs;
+the player camera continues to follow the active assigned creature. Both DMs
+and players can zoom in up to **30×** the baseline in either view. Zooming does
+not expand player visibility or rescale terrain heights or token movement.
 
 At a camera pitch of **80 degrees or higher**, creatures and characters switch
 to circular tactical tokens, whether you use the top-down toggle or rotate

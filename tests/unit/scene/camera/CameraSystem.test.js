@@ -1,10 +1,11 @@
 import * as three from 'three';
-import { installCameraMethods } from '../../../../src/scene/camera/CameraSystem.js';
+import { ThreeSceneManager } from '../../../../src/scene/ThreeSceneManager.js';
 import { PickingService } from '../../../../src/scene/picking/PickingService.js';
 import { StateCoordinator } from '../../../../src/coordinators/StateCoordinator.js';
 
-class CameraHarness {
+class CameraHarness extends ThreeSceneManager {
   constructor({ cols = 25, rows = 25, tileSize = 1, width = 1000, height = 700 } = {}) {
+    super({ cols, rows });
     this.three = three;
     this.viewport = { width, height };
     const container = document.createElement('div');
@@ -25,9 +26,7 @@ class CameraHarness {
     this.renderer = { domElement: this.canvas };
     this.camera = new three.OrthographicCamera(-20, 20, 20, -20, -100, 500);
     this.scene = new three.Scene();
-    this.gameManager = {
-      cols,
-      rows,
+    Object.assign(this.gameManager, {
       tileWidth: 64,
       tileHeight: 32,
       getViewMode: () => 'isometric',
@@ -43,24 +42,16 @@ class CameraHarness {
       },
       cameraRig: { attach: jest.fn() },
       threeSceneManager: this,
-    };
+    });
     this._isoMode = true;
     this._isoYaw = 4.686209041604776;
     this._isoPitch = 0.17352511420554814;
     this._isoManualLock = true;
     this._isoPresetPitchDeg = 35.264389682754654;
-    this._panCx = null;
-    this._panCz = null;
-    this._zoom = 1;
-    this._targetZoom = 1;
-    this._minZoom = 0.35;
-    this._maxZoom = 3;
     this._zoomEase = 0;
     this._updateSunCoverage = jest.fn();
   }
 }
-
-installCameraMethods(CameraHarness.prototype);
 
 test('campaign camera state preserves focus, zoom, top-down mode and its return orbit', () => {
   const first = new CameraHarness();
@@ -103,6 +94,53 @@ test('camera-only interactions never dirty scene state during a zoom sequence', 
   expect(changed).not.toHaveBeenCalled();
 });
 
+test.each([
+  { role: 'DM', player: false, previousMaximum: 3, topDown: false },
+  { role: 'DM', player: false, previousMaximum: 3, topDown: true },
+  { role: 'player', player: true, previousMaximum: 6, topDown: false },
+  { role: 'player', player: true, previousMaximum: 6, topDown: true },
+])(
+  '$role can magnify beyond the previous limit without clipping the focus; topdown=$topDown',
+  ({ player, previousMaximum, topDown }) => {
+    const camera = new CameraHarness({ cols: 4, rows: 4 });
+    if (player) camera.gameManager.playerInput = {};
+    camera._isoPitch = 0.65;
+    camera.setTopDownView(topDown);
+    camera.reframe();
+    const target = camera.getCameraTarget();
+    const center = new three.Vector3(target.x, target.y, target.z);
+    const point = center
+      .clone()
+      .add(new three.Vector3(Math.sin(camera._isoYaw) * 0.1, 0, -Math.cos(camera._isoYaw) * 0.1));
+    const projectedSize = () => {
+      const a = project(camera, center);
+      const b = project(camera, point);
+      return Math.hypot(b.x - a.x, b.y - a.y);
+    };
+    camera.setZoom(previousMaximum);
+    camera._updateZoom(16);
+    const previousSize = projectedSize();
+
+    camera.setZoom(30);
+    camera._updateZoom(16);
+
+    expect(camera.getZoom()).toBe(30);
+    expect(projectedSize() / previousSize).toBeCloseTo(30 / previousMaximum, 6);
+    const { ndc } = project(camera, center);
+    expect(Math.abs(ndc.x)).toBeLessThan(1);
+    expect(Math.abs(ndc.y)).toBeLessThan(1);
+    expect(Math.abs(ndc.z)).toBeLessThan(1);
+    camera.setZoom(100);
+    camera._updateZoom(16);
+    expect(camera.getZoom()).toBe(30);
+    camera.setTopDownView(!topDown);
+    expect(camera.getZoom()).toBe(30);
+    camera.setZoom(0);
+    camera._updateZoom(16);
+    expect(camera.getZoom()).toBe(0.35);
+  }
+);
+
 test('player camera follows the active assigned creature, ignores panning and permits close zoom', () => {
   const camera = new CameraHarness({ cols: 60, rows: 60 });
   const token = {
@@ -124,13 +162,15 @@ test('player camera follows the active assigned creature, ignores panning and pe
 
   camera.panBy(120, -80);
   expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
-  camera.setZoom(6);
-  expect(camera._targetZoom).toBe(6);
+  camera.setZoom(30);
+  camera._updateZoom(16);
+  expect(camera.getZoom()).toBe(30);
   camera._screenToGround = jest
     .fn()
     .mockReturnValueOnce({ x: 10, y: 0, z: 10 })
     .mockReturnValueOnce({ x: 12, y: 0, z: 12 });
   camera.zoomAtScreenPoint(1.1, 50, 50);
+  expect(camera.getZoom()).toBe(30);
   expect(camera.getCameraTarget()).toEqual({ x: 19, y: 2.5, z: 26 });
   camera.setCameraTarget(0, 0, 0);
   camera.resetCameraTarget();
@@ -321,16 +361,27 @@ describe('Natural 3D perspective and tactical top-down', () => {
     expect(manager.gameManager.cameraRig.attach.mock.lastCall[0]).toBe(manager.camera);
   });
 
-  test('perspective zoom keeps the cursor ground point fixed using CSS pixels', () => {
-    const manager = new CameraHarness();
-    manager._isoPitch = 0.65;
-    manager.reframe();
-    const before = groundPoint(manager, 650, 420);
+  test.each([false, true])(
+    'close zoom keeps the cursor ground point fixed using CSS pixels; topdown=%s',
+    (topDown) => {
+      const manager = new CameraHarness();
+      manager._isoPitch = 0.65;
+      manager.setTopDownView(topDown);
+      manager.reframe();
+      const before = groundPoint(manager, 650, 420);
 
-    manager.zoomAtScreenPoint(1.5, 650, 420);
+      manager.zoomAtScreenPoint(30, 650, 420);
 
-    expect(groundPoint(manager, 650, 420).distanceTo(before)).toBeLessThan(1e-6);
-  });
+      expect(manager.getZoom()).toBe(30);
+      expect(groundPoint(manager, 650, 420).distanceTo(before)).toBeLessThan(1e-6);
+      manager.zoomAtScreenPoint(2, 650, 420);
+      expect(manager.getZoom()).toBe(30);
+      expect(groundPoint(manager, 650, 420).distanceTo(before)).toBeLessThan(1e-6);
+      manager.zoomAtScreenPoint(1 / 30, 650, 420);
+      expect(manager.getZoom()).toBe(1);
+      expect(groundPoint(manager, 650, 420).distanceTo(before)).toBeLessThan(1e-6);
+    }
+  );
 
   test('perspective panning grabs the ground without changing the orbit angle', () => {
     const manager = new CameraHarness();

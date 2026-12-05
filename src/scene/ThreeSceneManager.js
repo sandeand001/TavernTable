@@ -102,7 +102,7 @@ export class ThreeSceneManager {
     // Shared zoom state: orthographic extents or perspective orbit distance.
     this._zoom = 1.0; // 1 == baseline
     this._minZoom = 0.35;
-    this._maxZoom = 3.0;
+    this._maxZoom = 30.0;
     this._zoomEase = 0.18; // smoothing factor (0 == instant)
     this._targetZoom = this._zoom;
     // Metrics
