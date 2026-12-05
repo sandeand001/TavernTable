@@ -271,7 +271,7 @@ export class PickingService {
       const point = furniture.target.floor;
       const cell = gm.spatial.worldToGrid(point.x, point.z);
       const geometry = gm.terrainEngine?.geometry;
-      const support = geometry?.hasVolumes
+      const support = geometry
         ? geometry.findSupport((point.x * 5) / tileSize, (point.z * 5) / tileSize, {
             belowFeet: (point.y * 5) / tileSize + 1e-5,
           })
@@ -281,7 +281,7 @@ export class PickingService {
         grid: { gx: cell.gridX, gy: cell.gridY },
         furnitureId: furniture.target.bedId,
         token: null,
-        ...(geometry?.hasVolumes
+        ...(geometry
           ? {
               surface: {
                 kind: 'floor',

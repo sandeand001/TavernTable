@@ -4,9 +4,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { webcrypto, randomUUID } from 'node:crypto';
-import { TextDecoder } from 'node:util';
+import { promisify, TextDecoder } from 'node:util';
 
 import CombatSession from '../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.js';
@@ -29,7 +29,6 @@ import {
   buildingJoinConnections,
   reconcileBuildingScene,
 } from '../../src/campaigns/BuildingAssembly.js';
-import { DatabaseSync } from 'node:sqlite';
 import {
   decodePlayerTerrainBuffer,
   validatePlayerState,
@@ -5742,28 +5741,52 @@ test('a real receipt persistence failure rolls back scene, character conditions 
     kind: 'stand',
     payload: {},
   };
-  const database = new DatabaseSync(path.join(dataDirectory, 'campaigns.sqlite'));
-  try {
-    database.exec(
-      "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  const receiptFixture = async (sql) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '-e',
+        `
+          const { DatabaseSync } = require('node:sqlite');
+          const database = new DatabaseSync(process.argv[1]);
+          try {
+            database.exec(process.argv[2]);
+            process.stdout.write(JSON.stringify(
+              database.prepare('SELECT count(*) AS count FROM player_commands').get()
+            ));
+          } finally {
+            database.close();
+          }
+        `,
+        path.join(dataDirectory, 'campaigns.sqlite'),
+        sql,
+      ],
+      { cwd: root, timeout: 15000, maxBuffer: 100000 }
     );
+    return JSON.parse(stdout).count;
+  };
+  // Keep native SQLite fixture handles outside Jest's VM.
+  await receiptFixture(
+    "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  );
+  try {
     const failed = await player.request('playerCommand', [campaignId, command]);
     expect(failed.status).toBe(500);
     expect(failed.body.error).toBe(
       'The host could not save/read campaign data. Check its terminal and retry.'
     );
     expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(saved);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(0);
-    database.exec('DROP TRIGGER authority_fixture_receipt_failure');
+    expect(await receiptFixture('')).toBe(0);
+    await receiptFixture('DROP TRIGGER authority_fixture_receipt_failure');
     const applied = await player.request('playerCommand', [campaignId, command]);
     expect(applied.status).toBe(200);
     const replay = await player.request('playerCommand', [campaignId, command]);
     expect(replay.body.result.outcome).toBe('duplicate');
     const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
     expect(canonical.combat.states[0].movementSpent).toBe(15);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(1);
+    expect(await receiptFixture('')).toBe(1);
   } finally {
-    database.close();
+    await receiptFixture('DROP TRIGGER IF EXISTS authority_fixture_receipt_failure');
   }
 }, 30000);
 

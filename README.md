@@ -1583,6 +1583,8 @@ The new actions are animation previews, not combat or movement rules:
 ### Chairs and beds
 
 Select a creature, then click a chair or bed as its movement destination.
+Flat and layered maps retain the specific furniture floor anchor, including
+separate pieces sharing one grid cell.
 Creatures approach chairs from the front before sitting down. Regular beds and
 lower bunks use a side-entry sequence: sit on the edge, swing the legs onto the
 mattress, and lie down before **Sleeping Idle**. Upper bunks use the ladder and
