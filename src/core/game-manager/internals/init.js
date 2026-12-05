@@ -187,7 +187,12 @@ export async function enableHybridRender(gm) {
 
             gm._tokenHoverListener = async (evt) => {
               try {
-                if (!gm.is3DModeActive() || !gm.pickingService) return;
+                if (
+                  !gm.is3DModeActive() ||
+                  !gm.pickingService ||
+                  gm.interactionManager?.isRotating3D
+                )
+                  return;
                 const t0 = (typeof performance !== 'undefined' && performance.now()) || Date.now();
                 const ground = await gm.pickingService.pickGround(
                   evt.clientX,

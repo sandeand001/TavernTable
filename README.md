@@ -645,6 +645,10 @@ software fallback, or unverified because the browser hides adapter information.
 It is hidden by default, and visibility is remembered in this browser rather than
 saved with the campaign. Hiding it does not reset or stop the measurements.
 
+Right-drag camera rotation pauses terrain, creature and scenery hover picking.
+Normal pointer movement resumes those checks after rotation ends; resolution,
+shadows and other rendering settings are unchanged.
+
 The top-right map overlay refreshes twice per second with live FPS, recent
 average/peak frame intervals, CPU render/update times, draw calls, triangles,
 allocated geometry/texture counts, and instanced scenery counts. Renderer totals
