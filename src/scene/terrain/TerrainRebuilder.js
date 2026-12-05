@@ -48,6 +48,7 @@ import {
 } from './InteriorStairPreview.js';
 import {
   buildConstructionAssets,
+  advanceConstructionAnimations,
   clipConstructionReplacementFace,
   hearthfoldChapelFloorReady,
   hearthfoldVillageDeckReady,
@@ -785,7 +786,13 @@ export class TerrainRebuilder {
     const previousAssets = mesh.getObjectByName?.('ConstructionAssets');
     if (previousAssets !== assets) {
       releaseConstructionAssets(previousAssets);
-      if (assets) mesh.add(assets);
+      if (assets) {
+        mesh.add(assets);
+        if (assets._constructionMotion?.length)
+          assets._stopConstructionAnimation = gm.threeSceneManager.addAnimationCallback(
+            (timestamp) => advanceConstructionAnimations(assets, timestamp)
+          );
+      }
       if (
         (nativeInterior ||
           assets?.userData.replacements.some(

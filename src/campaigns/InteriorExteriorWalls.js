@@ -16,7 +16,11 @@ const DIRECTIONS = {
   west: [-1, 0],
 };
 
-export function createInteriorExteriorWalls(map, openings, { assetPack = 'standard' } = {}) {
+export function createInteriorExteriorWalls(
+  map,
+  openings,
+  { assetPack = 'standard', wallHeightFeet: requestedHeightFeet } = {}
+) {
   const { grid, terrain } = map;
   const mask = grid.interiorMask;
   if (
@@ -37,30 +41,84 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
     const direction = DIRECTIONS[end.side];
     if (!direction) throw new Error('An exterior wall opening has an invalid direction');
     const { x, z } = interiorWallGridLocation(grid, end);
-    const edge = `${x}:${z}:${end.side}`;
-    if (openingEdges.has(edge)) throw new Error('Exterior wall openings cannot overlap');
-    openingEdges.set(edge, end.window || null);
-    for (let distance = 1; ; distance++) {
-      const px = x + direction[0] * distance;
-      const pz = z + direction[1] * distance;
-      if (
-        px < -PADDING_CELLS ||
-        pz < -PADDING_CELLS ||
-        px >= grid.cols + PADDING_CELLS ||
-        pz >= grid.rows + PADDING_CELLS ||
-        inside(px, pz)
-      )
-        break;
-      tunnel.add(key(px, pz));
+    const horizontal = ['north', 'south'].includes(end.side);
+    const center = end.door && (horizontal ? end.door.center.x : end.door.center.z);
+    const aperture =
+      end.window ??
+      (end.door
+        ? {
+            centerFeet: center,
+            widthFeet: end.door.widthFeet,
+            sillFeet: end.door.center.y,
+            heightFeet: end.door.heightFeet,
+            ...(end.door.outlineFeet
+              ? {
+                  openingOutlineFeet: end.door.outlineFeet.map(([along, height]) => [
+                    center + along,
+                    end.door.center.y + height,
+                  ]),
+                }
+              : {}),
+          }
+        : null);
+    const first = end.door
+      ? Math.floor((center - end.door.widthFeet / 2) / CELL_FEET)
+      : horizontal
+        ? x
+        : z;
+    const last = end.door
+      ? Math.floor((center + end.door.widthFeet / 2 - 1e-6) / CELL_FEET)
+      : first;
+    for (let cell = first; cell <= last; cell++) {
+      const gx = horizontal ? cell : x;
+      const gz = horizontal ? z : cell;
+      if (gx < 0 || gz < 0 || gx >= grid.cols || gz >= grid.rows)
+        throw new Error('The exterior doorway must fit within its room wall');
+      const edge = `${gx}:${gz}:${end.side}`;
+      if (openingEdges.has(edge)) {
+        const windows = openingEdges.get(edge);
+        if (
+          !windows ||
+          !aperture ||
+          windows.some(
+            (window) =>
+              window.sillFeet < aperture.sillFeet + aperture.heightFeet - 1e-5 &&
+              window.sillFeet + window.heightFeet > aperture.sillFeet + 1e-5
+          )
+        )
+          throw new Error('Exterior wall openings cannot overlap');
+        windows.push(aperture);
+      } else openingEdges.set(edge, aperture ? [aperture] : null);
+      for (let distance = 1; ; distance++) {
+        const px = gx + direction[0] * distance;
+        const pz = gz + direction[1] * distance;
+        if (
+          px < -PADDING_CELLS ||
+          pz < -PADDING_CELLS ||
+          px >= grid.cols + PADDING_CELLS ||
+          pz >= grid.rows + PADDING_CELLS ||
+          inside(px, pz)
+        )
+          break;
+        tunnel.add(key(px, pz));
+      }
     }
   }
+  const windowColumns = [...openingEdges.values()].filter(Boolean);
+  for (const windows of windowColumns) windows.sort((a, b) => a.sillFeet - b.sillFeet);
   const tallestWindow = Math.max(
     0,
-    ...[...openingEdges.values()].map((window) =>
-      window ? window.sillFeet + window.heightFeet : 0
-    )
+    ...windowColumns.flat().map((window) => window.sillFeet + window.heightFeet)
   );
-  const wallHeightFeet = Math.max(10, Math.ceil(tallestWindow / 10) * 10);
+  if (
+    requestedHeightFeet !== undefined &&
+    (!Number.isFinite(requestedHeightFeet) ||
+      requestedHeightFeet < 10 ||
+      requestedHeightFeet > 100 ||
+      requestedHeightFeet < tallestWindow)
+  )
+    throw new Error('An interior wall height must contain all of its window openings');
+  const wallHeightFeet = requestedHeightFeet ?? Math.max(10, Math.ceil(tallestWindow / 10) * 10);
   const natural = CAVERN_BIOME_KEYS.includes(terrain.biome);
   const shapedWalls =
     !natural && terrain.geometry?.volumes.some(({ id }) => id.endsWith(':shape:wall'));
@@ -154,11 +212,15 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
           if (inside(x + dx, z + dz)) continue;
           const edge = `${x}:${z}:${side}`;
           if (shapedWalls && !openingEdges.has(edge)) continue;
-          const window = openingEdges.get(edge);
-          const segments = window
+          const windows = openingEdges.get(edge);
+          const segments = windows
             ? [
-                [0, window.sillFeet, 'sill'],
-                [window.sillFeet + window.heightFeet, wallHeightFeet, 'lintel'],
+                ...windows.map((window, index) => [
+                  index ? windows[index - 1].sillFeet + windows[index - 1].heightFeet : 0,
+                  window.sillFeet,
+                  index ? `between-${index}` : 'sill',
+                ]),
+                [windows.at(-1).sillFeet + windows.at(-1).heightFeet, wallHeightFeet, 'lintel'],
               ]
             : [[openingEdges.has(edge) ? 8 : 0, wallHeightFeet, 'wall']];
           const wallBounds = (bottom, top, start, finish) => {
@@ -180,14 +242,15 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
             if (top <= bottom) continue;
             add(
               wallBounds(bottom, top, start, finish),
-              window ? `${id}:${part}` : id,
+              windows ? `${id}:${part}` : id,
               x,
               z,
-              window ? part === 'lintel' : openingEdges.has(edge),
+              windows ? part !== 'sill' : openingEdges.has(edge),
               side
             );
           }
-          if (window) {
+          for (const [windowIndex, window] of (windows ?? []).entries()) {
+            const windowId = windows.length === 1 ? id : `${id}:window-${windowIndex}`;
             if (
               !Number.isFinite(window.centerFeet) ||
               !Number.isFinite(window.widthFeet) ||
@@ -204,7 +267,7 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
               if (last > first)
                 add(
                   wallBounds(window.sillFeet, window.sillFeet + window.heightFeet, first, last),
-                  `${id}:jamb-${name}`,
+                  `${windowId}:jamb-${name}`,
                   x,
                   z,
                   false,
@@ -295,7 +358,7 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
               for (const [index, cell] of infill.entries())
                 cells.push({
                   ...cell,
-                  id: `${id}:arch:${index}`,
+                  id: `${windowId}:arch:${index}`,
                   gridX: x,
                   gridZ: z,
                   lintel: false,
@@ -307,6 +370,7 @@ export function createInteriorExteriorWalls(map, openings, { assetPack = 'standa
   }
   return {
     kind: 'grid',
+    ...(requestedHeightFeet === undefined ? {} : { wallHeightFeet }),
     cells,
     specs,
     paddingFeet,

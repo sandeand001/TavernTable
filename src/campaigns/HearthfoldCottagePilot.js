@@ -9,6 +9,7 @@ import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 import { createStructure, structureVolumes } from '../terrain/ConstructionBlueprints.js';
 import {
   buildingEntryDoor,
+  buildingExteriorDoor,
   buildingLevelElevation,
   buildingLevels,
   buildingLocalToFeet,
@@ -102,6 +103,42 @@ export function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, su
   return { scene, owner, id };
 }
 
+export function connectHearthfoldInteriorDoor(
+  scene,
+  ownerMapId,
+  interiorMapId,
+  building,
+  offsetFeet,
+  wallFeet,
+  { entryId, side = 'south' } = {}
+) {
+  const entry = buildingExteriorDoor(building, entryId);
+  const point = buildingLocalToFeet(building, buildingWallPoint(building, entry.side, entry.u));
+  const sides = ['north', 'east', 'south', 'west'];
+  const quarter = ((Math.round(building.angleRadians / (Math.PI / 2)) % 4) + 4) % 4;
+  const exteriorSide = sides[(sides.indexOf(entry.side) + 2 + quarter) % 4];
+  const along = ['north', 'south'].includes(exteriorSide) ? 'x' : 'z';
+  const normal = along === 'x' ? 'z' : 'x';
+  scene.logicalPassages.push({
+    version: 5,
+    id: entryId ? `${building.id}-${entryId}-door` : `${building.id}-door`,
+    kind: 'door',
+    open: false,
+    locked: false,
+    building: { ownerMapId, structureId: building.id, ...(entryId ? { entryId } : {}) },
+    ends: [
+      {
+        mapId: ownerMapId,
+        side: exteriorSide,
+        offsetFeet: Math.floor(point[along] / 5) * 5,
+        wallFeet: point[normal],
+        heightFeet: building.baseFeet,
+      },
+      { mapId: interiorMapId, side, offsetFeet, wallFeet, heightFeet: 0 },
+    ],
+  });
+}
+
 function assemblePilot(scene, owner, id, context, structures, name) {
   const xFeet = (Math.floor(owner.grid.cols / 2) + 0.5) * 5;
   const zFeet = (Math.floor(owner.grid.rows / 2) + 0.5) * 5;
@@ -138,7 +175,7 @@ function alignShowcaseEntrance(input) {
   return createStructure({ ...spec, zFeet });
 }
 
-function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening = false) {
+export function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening = false) {
   return createStructure({
     id,
     kind: 'wall',
@@ -155,7 +192,7 @@ function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening
   });
 }
 
-function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'ground' } = {}) {
+export function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'ground' } = {}) {
   map.terrain.geometry.volumes.push({
     id,
     layerId,
@@ -169,7 +206,7 @@ function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'groun
   });
 }
 
-function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
+export function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
   const top = flight.lowerPath.at(-2);
   const bottom = flight.lowerPath[1];
   const landing = flight.lowerPath.at(-1);
@@ -275,7 +312,7 @@ function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
     );
 }
 
-function colorHearthfoldStairs(ground, areaId, connectionId, timber) {
+export function colorHearthfoldStairs(ground, areaId, connectionId, timber) {
   for (const volume of ground.terrain.geometry.volumes)
     if (volume.id.startsWith(`${areaId}:stairs:${connectionId}:`) && volume.operation === 'add') {
       const trim = volume.id.includes(':trim:');
@@ -1148,26 +1185,7 @@ function prepareHearthfoldResidenceLayout(
     addTimber,
     kind
   );
-  const entry = buildingEntryDoor(building);
-  const point = buildingLocalToFeet(building, buildingWallPoint(building, entry.side, entry.u));
-  next.logicalPassages.push({
-    version: 5,
-    id: `playable-${kind}-door`,
-    kind: 'door',
-    open: false,
-    locked: false,
-    building: { ownerMapId: id, structureId: building.id },
-    ends: [
-      {
-        mapId: id,
-        side: 'north',
-        offsetFeet: Math.floor(point.x / 5) * 5,
-        wallFeet: point.z,
-        heightFeet: building.baseFeet,
-      },
-      { mapId: groundId, side: 'south', offsetFeet: 15, wallFeet: rows * 5, heightFeet: 0 },
-    ],
-  });
+  connectHearthfoldInteriorDoor(next, id, groundId, building, 15, rows * 5);
   next.interiorLayouts.at(-1).scenery = { densityMultiplier: 0, assetPack: 'hearthfold' };
   next.view = view;
   next.view.mapId = id;
@@ -1560,7 +1578,7 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
       const side = horizontal ? (inward > 0 ? 'north' : 'south') : inward > 0 ? 'west' : 'east';
       const passage = world
         .getLogicalPassages(map.id)
-        .find(
+        .filter(
           (passage) =>
             passage.version === 6 &&
             passage.ends.some(
@@ -1569,7 +1587,10 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
                 end.side === side &&
                 Math.floor(end.offsetFeet / 5) === Math.floor(alongFeet / 5)
             )
-        );
+        )
+        .sort(
+          (a, b) => Math.abs(a.window.sillFeet - point.y) - Math.abs(b.window.sillFeet - point.y)
+        )[0];
       if (!passage) throw new Error('A shaped Hearthfold window requires its mapped opening');
       const width = mappedWindowView(world, passage, map.id).widthFeet;
       samples = [alongFeet - width / 2 - 0.25, alongFeet + width / 2 + 0.25];
@@ -1681,11 +1702,14 @@ export function addHearthfoldWindows(
     west: { x: -1, z: 0, angle: Math.PI / 2, opposite: 'east' },
   };
   const parts = hearthfoldBuildingWindowFacades(spec, floor);
-  const panes = inside.terrain.placeables.filter(
-    (entry) =>
-      entry.modelKey ===
-      (chapel ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW)
+  const paneKeys = new Set(
+    parts.map(
+      (part) =>
+        part.interiorModelKey ??
+        (chapel ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW)
+    )
   );
+  const panes = inside.terrain.placeables.filter((entry) => paneKeys.has(entry.modelKey));
   if (!parts.length || parts.length !== panes.length)
     throw new Error('Every Hearthfold window needs its matching interior pane');
   const position = (pane, axis) =>
@@ -1695,10 +1719,13 @@ export function addHearthfoldWindows(
     const normal = direction.x ? 'x' : 'z';
     const exterior = parts
       .filter((part) => part.side === side)
-      .sort((a, b) => a.wall[along] - b.wall[along]);
+      .sort((a, b) => a.wall[along] - b.wall[along] || a.sillFeet - b.sillFeet);
     const interior = panes
       .filter((pane) => Math.abs(pane.angleRadians - direction.angle) < 1e-6)
-      .sort((a, b) => position(a, along) - position(b, along));
+      .sort(
+        (a, b) =>
+          position(a, along) - position(b, along) || (a.heightOffset ?? 0) - (b.heightOffset ?? 0)
+      );
     if (exterior.length !== interior.length)
       throw new Error(`The Hearthfold ${side} windows do not match their interior panes`);
     for (const [index, part] of exterior.entries()) {
@@ -1740,7 +1767,7 @@ export function addHearthfoldWindows(
         );
         return { id, layerId: 'ground', operation: 'subtract', bounds: { min, max } };
       };
-      owner.terrain.geometry.volumes.push(
+      const cuts = [
         volume(
           apertureId,
           part.sillFeet,
@@ -1748,8 +1775,18 @@ export function addHearthfoldWindows(
           part.exteriorRevealFeet ?? 0.1,
           -thickness - 0.5
         ),
-        volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1)
-      );
+        volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1),
+      ];
+      owner.terrain.geometry.volumes.push(...cuts);
+      if (part.roofOpening)
+        owner.terrain.geometry.volumes.push(
+          ...cuts.map((cut) => ({
+            ...cut,
+            id: `${cut.id}:roof`,
+            layerId: 'roof',
+            bounds: { min: { ...cut.bounds.min }, max: { ...cut.bounds.max } },
+          }))
+        );
       scene.logicalPassages.push({
         version: 6,
         id,

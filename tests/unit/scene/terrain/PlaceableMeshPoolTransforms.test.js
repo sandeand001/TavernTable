@@ -78,6 +78,145 @@ function preparationFixture() {
 describe('Instanced model transforms', () => {
   const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
 
+  test('fitted village panes put the actual glazing in the opening and do not cast an opaque window shadow', async () => {
+    const geometry = new BoxGeometry(0.8, 1, 0.008).translate(0, 0.735, -0.157);
+    const material = new MeshStandardMaterial();
+    const root = new Group();
+    root.scale.setScalar(0.5);
+    root.add(new Mesh(geometry, material));
+    root.updateMatrixWorld(true);
+    const key = 'hearthfold-village-window-longhouse-0';
+    const prepared = createPlaceableModelGeometry(three, root, key);
+    const { gameManager, model } = preparationFixture();
+    gameManager.modelAssetCache.getModel = async () => root;
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      prepared.geometry.computeBoundingBox();
+      const bounds = prepared.geometry.boundingBox.clone();
+      bounds.min.multiplyScalar(20 / 3);
+      bounds.max.multiplyScalar(20 / 3);
+      expect(bounds.max.x - bounds.min.x).toBeCloseTo(2.6);
+      expect(bounds.max.y - bounds.min.y).toBeCloseTo(8 / 3);
+      expect(bounds.min.y).toBeCloseTo(0);
+      expect((bounds.min.z + bounds.max.z) / 2).toBeCloseTo(0);
+      const handle = await pool.addPlaceable(
+        {
+          type: 'path',
+          modelKey: key,
+          renderProfile: 'model',
+          gridX: 2,
+          gridY: 2,
+          persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+        },
+        { strict: true }
+      );
+      expect(pool._groups.get(handle.key).instancedMesh.castShadow).toBe(false);
+    } finally {
+      pool.dispose();
+      prepared.geometry.dispose();
+      geometry.dispose();
+      material.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('authored rotor instances animate around their own pivots without changing saved placements or cached poses', async () => {
+    const { gameManager, model } = preparationFixture();
+    const callbacks = new Set();
+    const source = new Group();
+    source.scale.setScalar(0.5);
+    const body = new Mesh(new BoxGeometry(8, 5, 8), new MeshStandardMaterial());
+    body.name = 'HF_Vil_Building_Windmill_01';
+    body.position.set(0.5, 0, -0.25);
+    const rotor = new Mesh(new BoxGeometry(2, 0.2, 0.1), new MeshStandardMaterial());
+    rotor.name = 'HF_Vil_Building_Windmill_01_Sails';
+    rotor.position.set(2, 3, 4);
+    body.add(rotor);
+    source.add(body);
+    source.animations = [
+      new three.AnimationClip('Loop', 2, [
+        new three.QuaternionKeyframeTrack(
+          `${rotor.name}.quaternion`,
+          [0, 2],
+          [0, 0, 0, 1, 0, 0, 1, 0]
+        ),
+      ]),
+    ];
+    source.updateMatrixWorld(true);
+    const pivot = rotor.getWorldPosition(new Vector3());
+    gameManager.modelAssetCache.getModel = jest.fn(async () => source);
+    gameManager.threeSceneManager.addAnimationCallback = (callback) => {
+      callbacks.add(callback);
+      return () => callbacks.delete(callback);
+    };
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    const pool = new PlaceableMeshPool({ gameManager, initialCapacity: 1, maxCapacity: 4 });
+    try {
+      const handles = [];
+      for (const [gridX, angleRadians] of [
+        [1, 0],
+        [3, Math.PI / 2],
+      ]) {
+        handles.push(
+          await pool.addPlaceable(
+            {
+              type: 'path',
+              modelKey: 'hearthfold-windmill-sails',
+              renderProfile: 'model',
+              gridX,
+              gridY: 2,
+              angleRadians,
+              heightOffset: 0.4,
+              persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+            },
+            { strict: true }
+          )
+        );
+      }
+      const saved = await pool.snapshotPlacements();
+      const matrices = () =>
+        handles.map((handle) => {
+          const matrix = new three.Matrix4();
+          pool._groups.get(handle.key).instancedMesh.getMatrixAt(handle.index, matrix);
+          return matrix;
+        });
+      const before = matrices();
+      expect(callbacks.size).toBe(1);
+      for (const callback of callbacks) callback(500);
+      for (const [index, matrix] of matrices().entries()) {
+        expect(
+          pivot.clone().applyMatrix4(matrix).distanceTo(pivot.clone().applyMatrix4(before[index]))
+        ).toBeLessThan(1e-5);
+        expect(
+          new Vector3(1, 0, 0)
+            .transformDirection(matrix)
+            .distanceTo(new Vector3(1, 0, 0).transformDirection(before[index]))
+        ).toBeGreaterThan(0.5);
+      }
+      expect(await pool.snapshotPlacements()).toEqual(saved);
+      expect(rotor.quaternion.toArray()).toEqual([0, 0, 0, 1]);
+      pool.clearAll();
+      expect(callbacks.size).toBe(0);
+      expect(pool.getStats().instances).toBe(0);
+      const reopened = { ...saved[0] };
+      await pool.addPlaceable(reopened, { strict: true });
+      expect(callbacks.size).toBe(1);
+      pool.removePlaceable(reopened);
+      expect(callbacks.size).toBe(0);
+    } finally {
+      pool.dispose();
+      for (const mesh of [model, body, rotor]) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+    }
+    expect(callbacks.size).toBe(0);
+  });
+
   test('native tower preparation removes the measured door leaf and roof without modifying the source', () => {
     const door = new BoxGeometry(0.2, 0.7, 0.1).translate(0.4, 0.4, 0.58);
     const frame = new BoxGeometry(0.2, 0.7, 0.1).translate(1, 0.4, 0.8);

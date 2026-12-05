@@ -3,6 +3,7 @@ import { PickingService } from '../../../../src/scene/picking/PickingService.js'
 import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { updateLogicalPassageMarkers } from '../../../../src/scene/terrain/LogicalPassageMarkers.js';
+import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
 
 describe('Actual terrain-face wall picking', () => {
   let scene;
@@ -194,6 +195,121 @@ describe('Actual terrain-face wall picking', () => {
     scene.updateMatrixWorld(true);
     expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe('inset');
   });
+
+  test.each([false, true])(
+    'a native window frame edge resolves its physical connection without clicking through walls for player view %s',
+    (player) => {
+      const terrain = scene.getObjectByName('TerrainMesh');
+      terrain.geometry.dispose();
+      terrain.geometry = new three.BoxGeometry(6, 0.1, 6).translate(3, -0.05, 3);
+      terrain.position.set(0, 0, 0);
+      const map = {
+        id: 'main',
+        originFeet: { x: 0, y: 0, z: 0 },
+        quarterTurns: 0,
+        grid: { cols: 6, rows: 6, tileWorldSize: 1 },
+        terrain: {
+          worldElevationUnit: 0.3,
+          heights: Array.from({ length: 6 }, () => Array(6).fill(0)),
+          geometry: {
+            structures: [
+              createStructure({
+                id: 'house',
+                kind: 'building',
+                xFeet: 15,
+                zFeet: 15,
+                lengthFeet: 30,
+                widthFeet: 30,
+                building: {
+                  autoWindows: false,
+                  windows: [
+                    {
+                      id: 'one',
+                      floor: 0,
+                      side: 'north',
+                      u: 0.25,
+                      sillFeet: 3.3,
+                      heightFeet: 3.3,
+                      widthFeet: 2.6,
+                    },
+                  ],
+                },
+              }),
+            ],
+          },
+          placeables: [
+            {
+              modelKey: 'hearthfold-tavern-interior-window',
+              gridX: 1,
+              gridY: 0,
+              gridOffsetX: 0,
+              gridOffsetY: -0.3,
+              angleRadians: 0,
+              heightOffset: 0.5,
+              persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+            },
+          ],
+        },
+      };
+      const connection = {
+        id: 'native-window',
+        kind: 'window',
+        outsideMapId: 'outside',
+        building: {
+          kind: 'window',
+          ownerMapId: map.id,
+          structureId: 'house',
+          featureId: 'window-one',
+          floor: 0,
+        },
+        feature: { mapId: map.id, volumeIds: ['opening'] },
+        ends: [{ mapId: map.id, positionFeet: { x: 7.5, y: 0, z: 2.5 } }],
+      };
+      const geometry = {
+        save: () => ({ volumes: [] }),
+        getVolume: () => ({
+          bounds: { min: { x: 6.2, y: 3.3, z: 0 }, max: { x: 8.8, y: 6.6, z: 1 } },
+        }),
+      };
+      const scale = (point, factor) => ({
+        x: point.x * factor,
+        y: point.y * factor,
+        z: point.z * factor,
+      });
+      gm.campaignMapId = map.id;
+      if (player) gm.playerInput = {};
+      gm.campaignWorld = {
+        getMap: () => map,
+        getMapSnapshot: () => map,
+        getConnections: () => [connection],
+        getLogicalPassages: () => [],
+        getMapGeometry: () => geometry,
+        toCampaignPosition: (_id, p) => scale(p, 5),
+        toMapPosition: (_id, p) => scale(p, 1 / 5),
+        toCampaignBounds: (_id, box) => ({ min: scale(box.min, 5), max: scale(box.max, 5) }),
+      };
+      gm.terrainEngine = { geometry, getHeightAt: () => 0 };
+      updateLogicalPassageMarkers(terrain, gm, three);
+      camera.position.set(1.11, 0.9, 3);
+      camera.lookAt(1.11, 0.9, 0);
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe(connection.id);
+      gm.threeSceneManager._boundaryWallCutaway = { hidden: new Uint8Array(36) };
+      gm.threeSceneManager._boundaryWallCutaway.hidden[1] = 1;
+      expect(picking.pickConnectionSync(100, 100)).toBeNull();
+      gm.threeSceneManager._boundaryWallCutaway.hidden[1] = 0;
+      const blocker = new three.Mesh(
+        new three.BoxGeometry(1, 2, 0.2),
+        new three.MeshBasicMaterial()
+      );
+      blocker.name = 'MapInteriorWalls';
+      blocker.position.set(1.11, 0.9, 1);
+      scene.add(blocker);
+      scene.updateMatrixWorld(true);
+      expect(picking.pickConnectionSync(100, 100)).toBeNull();
+    }
+  );
 
   test('a visible connected-room wall is not accepted as a floor destination', () => {
     const group = new three.Group();

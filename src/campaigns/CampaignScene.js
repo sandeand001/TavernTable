@@ -15,6 +15,7 @@ import {
   buildingFloorId,
   buildingSignature,
   buildingDimensions,
+  buildingExteriorDoors,
   buildingLevels,
   buildingLevelElevation,
   buildingLocalToFeet,
@@ -404,9 +405,16 @@ export function validateScene(scene, { ruleset, library }) {
             passage.building?.ownerMapId === owner.id &&
             passage.building.structureId === spec.id
         );
+        const entrances = buildingExteriorDoors(spec);
+        const primary = links.find(
+          ({ building }) => building.entryId === undefined || building.entryId === 'main'
+        );
         if (
           owner.building ||
-          links.length !== 1 ||
+          links.length !== entrances.length ||
+          new Set(links.map(({ building }) => building.entryId ?? 'main')).size !==
+            entrances.length ||
+          !primary ||
           scene.maps.some(
             (map) =>
               map.building?.ownerMapId === owner.id &&
@@ -415,7 +423,21 @@ export function validateScene(scene, { ruleset, library }) {
           )
         )
           failure('separate building doorway');
-        const ground = byId.get(links[0].ends[1].mapId);
+        const ground = byId.get(primary.ends[1].mapId);
+        const layout = (scene.interiorLayouts || []).find(({ areas }) =>
+          areas.some(({ mapId }) => mapId === ground.id)
+        );
+        if (
+          links.some((link) => {
+            const target = byId.get(link.ends[1].mapId);
+            return (
+              target.id !== ground.id &&
+              (!layout?.areas.some(({ mapId }) => mapId === target.id) ||
+                Math.abs(target.originFeet.y - ground.originFeet.y) > 1e-5)
+            );
+          })
+        )
+          failure('separate building doorway destinations');
         for (const window of (scene.logicalPassages || []).filter(
           (passage) =>
             passage.version === 6 &&

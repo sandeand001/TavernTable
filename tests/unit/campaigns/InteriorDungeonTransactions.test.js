@@ -55,6 +55,93 @@ function dispose(gm) {
   gm.token3DAdapter.disposeMapProjectionTerrain();
 }
 
+test('a wider interior loading doorway cuts every covered wall cell while retaining its jambs', () => {
+  const map = {
+    grid: {
+      cols: 3,
+      rows: 1,
+      tileWorldSize: 1,
+      exteriorWalls: true,
+      interiorMask: [[true, true, true]],
+    },
+    terrain: {
+      biome: 'town',
+      seed: 1,
+      heights: [[0, 0, 0]],
+      worldElevationUnit: 0.3,
+      geometry: { volumes: [] },
+    },
+  };
+  const { cells, paddingFeet } = createInteriorExteriorWalls(map, [
+    {
+      side: 'north',
+      offsetFeet: 5,
+      wallFeet: 0,
+      door: { widthFeet: 7, heightFeet: 7, center: { x: 7.5, y: 0, z: 0 } },
+    },
+  ]);
+  const blocked = (x, y) =>
+    cells.some(
+      ({ bounds }) =>
+        x + paddingFeet > bounds.min.x &&
+        x + paddingFeet < bounds.max.x &&
+        y > bounds.min.y &&
+        y < bounds.max.y &&
+        paddingFeet - 0.5 > bounds.min.z &&
+        paddingFeet - 0.5 < bounds.max.z
+    );
+  expect(blocked(3.5, 3)).toBe(true);
+  for (const x of [4.5, 7.5, 10.5]) expect(blocked(x, 3)).toBe(false);
+  expect(blocked(11.5, 3)).toBe(true);
+  expect(blocked(7.5, 8)).toBe(true);
+});
+
+test('stacked windows retain their individual jambs and separating wall without accepting overlapping openings', () => {
+  const map = {
+    grid: { cols: 1, rows: 1, tileWorldSize: 1, exteriorWalls: true, interiorMask: [[true]] },
+    terrain: {
+      biome: 'town',
+      seed: 42,
+      heights: [[0]],
+      worldElevationUnit: 0.3,
+      geometry: { volumes: [] },
+    },
+  };
+  const openings = [3, 1].map((widthFeet, index) => ({
+    side: 'north',
+    offsetFeet: 0,
+    wallFeet: 0,
+    window: { centerFeet: 2.5, widthFeet, sillFeet: index ? 7 : 2, heightFeet: 2 },
+  }));
+  const { cells, paddingFeet } = createInteriorExteriorWalls(map, openings, { wallHeightFeet: 12 });
+  expect(Math.max(...cells.map(({ bounds }) => bounds.max.y))).toBe(12);
+  const blocked = (x, y) =>
+    cells.some(
+      ({ bounds }) =>
+        x + paddingFeet > bounds.min.x &&
+        x + paddingFeet < bounds.max.x &&
+        y > bounds.min.y &&
+        y < bounds.max.y &&
+        paddingFeet - 0.5 > bounds.min.z &&
+        paddingFeet - 0.5 < bounds.max.z
+    );
+  expect(blocked(2.5, 3)).toBe(false);
+  expect(blocked(2.5, 8)).toBe(false);
+  expect(blocked(2.5, 5)).toBe(true);
+  expect(blocked(0.5, 3)).toBe(true);
+  expect(blocked(1.5, 3)).toBe(false);
+  expect(blocked(1.5, 8)).toBe(true);
+  const overlapping = JSON.parse(JSON.stringify(openings));
+  overlapping[1].window.sillFeet = 3;
+  expect(() => createInteriorExteriorWalls(map, overlapping)).toThrow(/cannot overlap/);
+  expect(() =>
+    createInteriorExteriorWalls(map, [...openings, { ...openings[0], window: null }])
+  ).toThrow(/cannot overlap/);
+  expect(() => createInteriorExteriorWalls(map, openings, { wallHeightFeet: 8 })).toThrow(
+    /height must contain/
+  );
+});
+
 test('removing several rooms treats cross-floor flight targets as one removal', () => {
   const scene = {
     creatures: [

@@ -3,6 +3,73 @@
   "keyId": "hearthfold-v1",
   "files": [
     {
+      "assetId": "hearthfold-mill-grain-pile",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Sack_Pile_02.glb",
+      "path": "assets/protected/hearthfold-mill-grain-pile.ttasset",
+      "bytes": 613132,
+      "sourceSha256": "97c8ddd0c7405ffbd4535464c33c47a5a94919bee5ff4887eac0a2614184662a",
+      "sha256": "e4ca37513f9cd757100d673a8108720d7dd96653e1c63f8cbf9f4c0f157be237"
+    },
+    {
+      "assetId": "hearthfold-mill-grain-sack",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Sack_Single_01.glb",
+      "path": "assets/protected/hearthfold-mill-grain-sack.ttasset",
+      "bytes": 533996,
+      "sourceSha256": "f97b0a29452ca1e8157fff43212e20aa849ec1b47980b71c02876b7d5e827afe",
+      "sha256": "43655bb2438f7738c74e7046329a079fe192132787a0fe6b9e428fc415636fc6"
+    },
+    {
+      "assetId": "hearthfold-mill-open-grain",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Sack_Open_03.glb",
+      "path": "assets/protected/hearthfold-mill-open-grain.ttasset",
+      "bytes": 536052,
+      "sourceSha256": "cf667424613f5a3021f6729bb1eeb62f7695e7200180da1dd25876c9232ea27a",
+      "sha256": "a10ac93de69766dd853a2e5b6f9449385bbf30d0a0cbbabee2b667a2d40c0b85"
+    },
+    {
+      "assetId": "hearthfold-family-cottage-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_House_Cottage_Medium_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-family-cottage-source.ttasset",
+      "bytes": 1116812,
+      "sourceSha256": "026f05590bc4cb94028dd11e177baefe3e63729d8b2cd20ef58b59edcf857da2",
+      "sha256": "bf4ef6e78060bb59ba05635a1ed392552e4b04807645d923b51efcdfd783e806"
+    },
+    {
+      "assetId": "hearthfold-longhouse-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_House_Longhouse_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-longhouse-source.ttasset",
+      "bytes": 1101860,
+      "sourceSha256": "eec148f591f6f1f7976268de47f7a55c9f225460f75e21eaf8afe0402812cf97",
+      "sha256": "1ef169beccefc24fae5a05dc3882130b41aebb35db1a0cd22c16ca906d8bdbe9"
+    },
+    {
+      "assetId": "hearthfold-windmill-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Building_Windmill_01.glb",
+      "sourceVariant": "animated",
+      "path": "assets/protected/hearthfold-windmill-source.ttasset",
+      "bytes": 1121192,
+      "sourceSha256": "5683f723d5ffad46d5161e5b015c21c955caf985a423605bb5a6804fcadcdd4e",
+      "sha256": "1b72785d58a2439767e52f32b1d7b6e474bc4ccd1342c784a785ca658a5d9555"
+    },
+    {
+      "assetId": "hearthfold-watermill-source",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Building_Watermill_01.glb",
+      "sourceVariant": "animated",
+      "path": "assets/protected/hearthfold-watermill-source.ttasset",
+      "bytes": 1231008,
+      "sourceSha256": "60022e1f11c989fe929aebc6b83956e985c27dbf104e0a466df9a24c251d7fae",
+      "sha256": "c01debb8c828c8cf799bc1582f94d8084dbf53d33c785c073285c7b6bffa610f"
+    },
+    {
       "assetId": "hearthfold-oak-01",
       "sourcePack": "hearthfold-nature-environment",
       "source": "HF_Nat_Tree_Oak_01.glb",

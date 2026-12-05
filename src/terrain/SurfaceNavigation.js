@@ -3,6 +3,7 @@ import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../config/TokenMovem
 export const WALKABLE_ROOF_NORMAL_Y =
   FEET_PER_GRID_SQUARE / Math.hypot(FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET);
 export const WALKABLE_RAMP_NORMAL_Y = 2 / Math.sqrt(5);
+export const SURFACE_BODY_RADIUS_FEET = 0.5;
 export function isFloorSurface(surface) {
   return (
     surface?.normal?.y > 0.9 ||
@@ -208,7 +209,7 @@ export function buildSurfaceRange({
           continue;
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
-      const radius = 0.5;
+      const radius = SURFACE_BODY_RADIUS_FEET;
       const curved =
         geometry.isCurvedSupport?.(current.surfaceId) || geometry.isCurvedSupport?.(support.id);
       const body = {
@@ -286,6 +287,8 @@ export function buildSurfaceRange({
     previous,
     speed: speedFeet,
     prone,
+    bodyHeightFeet,
+    isOccupied,
     walls: new Map(),
   };
 }
@@ -316,6 +319,80 @@ export function getSurfaceRoute(
       ([, a], [, b]) => (nearFeet ? distanceToPoint(a) - distanceToPoint(b) : 0) || a.cost - b.cost
     );
   let key = candidates[0]?.[0];
+  let destination = null;
+  if (nearFeet) {
+    const support = range.geometry.findSupport(nearFeet.x, nearFeet.z, {
+      belowFeet: nearFeet.y + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: range.bodyHeightFeet ?? 5,
+    });
+    if (
+      support &&
+      Math.abs(support.heightFeet - nearFeet.y) < 1e-5 &&
+      !range.geometry.isCurvedSupport?.(support.id)
+    ) {
+      if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
+        return null;
+      const radius = SURFACE_BODY_RADIUS_FEET;
+      const precise = [...range.tiles]
+        .flatMap(([entryKey, cell]) => {
+          const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
+          const z = cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE;
+          const distance = Math.max(Math.abs(x - nearFeet.x), Math.abs(z - nearFeet.z));
+          if (
+            distance > FEET_PER_GRID_SQUARE + 1e-7 ||
+            Math.abs(cell.heightFeet - support.heightFeet) > 1e-5
+          )
+            return [];
+          const cost = cell.cost + distance * (range.prone ? 2 : 1);
+          if (cost > range.speed + 1e-7) return [];
+          const samples = Math.max(1, Math.ceil(Math.hypot(x - nearFeet.x, z - nearFeet.z)));
+          for (let i = 1; i < samples; i++)
+            if (
+              range.isOccupied?.(
+                Math.floor((x + ((nearFeet.x - x) * i) / samples) / FEET_PER_GRID_SQUARE),
+                Math.floor((z + ((nearFeet.z - z) * i) / samples) / FEET_PER_GRID_SQUARE),
+                support.heightFeet,
+                range.bodyHeightFeet ?? 5
+              )
+            )
+              return [];
+          const clear =
+            distance < 1e-7
+              ? range.geometry.isSpaceClear({
+                  min: { x: x - radius, y: support.heightFeet, z: z - radius },
+                  max: {
+                    x: x + radius,
+                    y: support.heightFeet + (range.bodyHeightFeet ?? 5),
+                    z: z + radius,
+                  },
+                })
+              : range.geometry.isSweptSpaceClear(
+                  { x, y: cell.heightFeet, z },
+                  nearFeet,
+                  radius,
+                  support.heightFeet,
+                  support.heightFeet + (range.bodyHeightFeet ?? 5)
+                );
+          return clear ? [{ key: entryKey, cell, cost, distance }] : [];
+        })
+        .sort((a, b) => a.cost - b.cost || a.distance - b.distance);
+      if (!precise.length) return null;
+      const best = precise[0];
+      key = best.key;
+      if (best.distance > 1e-7)
+        destination = {
+          gridX,
+          gridY,
+          heightFeet: support.heightFeet,
+          surfaceId: support.id,
+          layerId: support.layerId,
+          xFeet: nearFeet.x,
+          zFeet: nearFeet.z,
+          cost: best.cost,
+          distance: best.cell.distance + best.distance / FEET_PER_GRID_SQUARE,
+        };
+    }
+  }
   if (!key) return null;
   const route = [];
   while (key !== range.startKey) {
@@ -325,5 +402,7 @@ export function getSurfaceRoute(
     route.push(cell);
     key = range.previous.get(key);
   }
-  return route.reverse();
+  route.reverse();
+  if (destination) route.push(destination);
+  return route;
 }

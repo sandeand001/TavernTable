@@ -6,6 +6,7 @@ import { CharacterLibrary } from '../../../../src/entities/characters/CharacterL
 import { sceneState } from '../../../helpers/sceneState.js';
 import { createInteriorCutaway } from '../../../../src/scene/terrain/InteriorCutaway.js';
 import { TerrainVolumeMeshBuilder } from '../../../../src/scene/terrain/TerrainVolumeMeshBuilder.js';
+import { createBoxCell } from '../../../../src/terrain/ConvexGeometry.js';
 
 function fixture(roof = 'gable', roomHeight = 10, floorId = 1) {
   localStorage.clear();
@@ -66,6 +67,43 @@ function fixture(roof = 'gable', roomHeight = 10, floorId = 1) {
   };
   return { gm, world, lowest, depth };
 }
+
+test('flat cutaways do not fragment curved cells at irrelevant partitions, but follow live height changes', () => {
+  const { gm, lowest } = fixture();
+  const geometry = {
+    hasCurves: true,
+    save: () => ({ volumes: [] }),
+    getSolidCells: () => [
+      createBoxCell({
+        min: { x: 1, y: -2, z: 1 },
+        max: { x: 14, y: 8, z: 14 },
+      }),
+    ],
+  };
+  const partition = {
+    x: Array.from({ length: lowest.grid.cols * 5 + 1 }, (_, x) => x),
+    z: Array.from({ length: lowest.grid.rows * 5 + 1 }, (_, z) => z),
+  };
+  const query = createInteriorCutaway(gm).query(geometry, lowest, partition);
+  const flat = query.getSolidCells();
+  expect(flat).toHaveLength(1);
+  expect(flat[0].bounds).toEqual({
+    min: { x: 1, y: 0, z: 1 },
+    max: { x: 14, y: 8, z: 14 },
+  });
+  gm.terrainEngine.getHeightAt = (x, z) => (x === 1 && z === 1 ? 2 : 0);
+  const stepped = query
+    .getSolidCells()
+    .filter(
+      (cell) =>
+        cell.bounds.min.x < 7.5 &&
+        cell.bounds.max.x > 7.5 &&
+        cell.bounds.min.z < 7.5 &&
+        cell.bounds.max.z > 7.5
+    );
+  expect(stepped).not.toHaveLength(0);
+  expect(stepped.every((cell) => cell.bounds.min.y === 3)).toBe(true);
+});
 
 test('the upper cellar cutaway also keeps its walls joined to the floor without exposing the surface ceiling', () => {
   const { gm, world } = fixture('gable', 10, 0),

@@ -15,6 +15,38 @@ import {
   hearthfoldStorehouseFloor,
 } from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
 import { hearthfoldBuildingModules } from '../../../../src/terrain/generation/HearthfoldCottage.js';
+import { hearthfoldTimberFloorPlacements } from '../../../../src/terrain/generation/HearthfoldPlacements.js';
+
+test('timber cladding leaves a through-floor stair opening visible without removing adjacent floor', () => {
+  const map = {
+    grid: { cols: 3, rows: 3, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 3 }, () => Array(3).fill(0)),
+      worldElevationUnit: 0.3,
+      geometry: {
+        version: 4,
+        volumes: [
+          {
+            id: 'upper:stairs:opening:flight',
+            operation: 'subtract',
+            layerId: 'ground',
+            throughTerrain: true,
+            bounds: { min: { x: 5, y: -1, z: 5 }, max: { x: 10, y: 0.1, z: 10 } },
+          },
+        ],
+      },
+    },
+  };
+  const placements = hearthfoldTimberFloorPlacements(map);
+  const covered = (x, z) =>
+    placements.some((p) => {
+      const minX = (p.gridX + 0.5 + p.gridOffsetX) * 5;
+      const maxZ = (p.gridY + 0.5 + p.gridOffsetY) * 5;
+      return x > minX && x < minX + 5 && z > maxZ - 5 && z < maxZ;
+    });
+  expect(covered(7.5, 7.5)).toBe(false);
+  expect(covered(2.5, 7.5)).toBe(true);
+});
 
 const make = (kind) =>
   createStructure(createHearthfoldVillageSupport(kind, { id: kind, xFeet: 80, zFeet: 80 }));
@@ -37,6 +69,23 @@ const solidAt = (spec, point) => {
   }
   return solid;
 };
+
+test.each(['familyCottage', 'longhouse', 'windmill', 'watermill'])(
+  '%s keeps a supported floor, hollow working space and an open authored entry',
+  (kind) => {
+    const spec = make(kind);
+    const profile = getHearthfoldVillageSupport(spec);
+    const { x, z } = profile.origin;
+    const floor = profile.floorMetres;
+    const front = z + profile.width / 2;
+    const doorX = x + (profile.doorU - 0.5) * profile.length;
+    expect(solidAt(spec, [x, floor - 0.02, z])).toBe(true);
+    expect(solidAt(spec, [x, floor + 1, z])).toBe(false);
+    expect(solidAt(spec, [x, floor + 1, z - profile.width / 2])).toBe(true);
+    expect(solidAt(spec, [doorX, floor + 1, front])).toBe(false);
+    expect(hearthfoldBuildingModules(spec).some(({ layer }) => layer === 'roof')).toBe(true);
+  }
+);
 
 function storehouseFloorFixture(seed = 71) {
   return {

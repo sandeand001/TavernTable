@@ -156,6 +156,7 @@ export function validatePlayerAssets(assets) {
         'renderStyle',
         'exteriorCavern',
         'exteriorWallModelKey',
+        'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
       ])
     )
@@ -227,6 +228,14 @@ export function validatePlayerAssets(assets) {
     )
       invalid('The public interior wall models are invalid');
     if (map.terrain.renderStyle !== undefined && map.terrain.renderStyle !== 'cavern') invalid();
+    if (
+      map.terrain.exteriorWallHeightFeet !== undefined &&
+      (map.grid.exteriorWalls !== true ||
+        !Number.isFinite(map.terrain.exteriorWallHeightFeet) ||
+        map.terrain.exteriorWallHeightFeet < 10 ||
+        map.terrain.exteriorWallHeightFeet > 100)
+    )
+      invalid('The public interior wall height is invalid');
     if (
       map.terrain.exteriorWallModelKey !== undefined &&
       (!Object.hasOwn(HEARTHFOLD_INTERIOR_WALLS, map.terrain.biome) ||
@@ -392,9 +401,7 @@ export function validatePlayerAssets(assets) {
       wallArea && CAVERN_SIDES.includes(passage?.side)
         ? side +
           interiorWallSlotSuffix(wallArea, passage) +
-          (passage.kind === 'window' && passage.window?.exterior
-            ? `:window:${passage.window.sillFeet}`
-            : '')
+          (passage.kind === 'window' && passage.window?.exterior ? ':window' : '')
         : side;
     if (portal) {
       if (
@@ -504,11 +511,40 @@ export function validatePlayerAssets(assets) {
         'kind',
         'open',
         'window',
+        'door',
       ]) ||
       !id(passage.id) ||
       passageIds.has(passage.id) ||
       !map ||
       !CAVERN_SIDES.includes(passage.side) ||
+      (passage.door !== undefined &&
+        (passage.kind !== 'door' ||
+          !only(passage.door, ['widthFeet', 'heightFeet', 'center', 'outlineFeet']) ||
+          (passage.door.outlineFeet !== undefined &&
+            (!Array.isArray(passage.door.outlineFeet) ||
+              passage.door.outlineFeet.length < 3 ||
+              passage.door.outlineFeet.length > 64 ||
+              passage.door.outlineFeet.some(
+                (p) =>
+                  !Array.isArray(p) ||
+                  p.length !== 2 ||
+                  !p.every(Number.isFinite) ||
+                  Math.abs(p[0]) > passage.door.widthFeet / 2 + 1e-5 ||
+                  p[1] < 0 ||
+                  p[1] > passage.door.heightFeet + 1e-5
+              ))) ||
+          !Number.isFinite(passage.door.widthFeet) ||
+          passage.door.widthFeet < 0.5 ||
+          passage.door.widthFeet > 100 ||
+          !Number.isFinite(passage.door.heightFeet) ||
+          passage.door.heightFeet < 5 ||
+          passage.door.heightFeet > 100 ||
+          !point(passage.door.center) ||
+          passage.door.center.x < 0 ||
+          passage.door.center.x > map.grid.cols * 5 ||
+          passage.door.center.z < 0 ||
+          passage.door.center.z > map.grid.rows * 5 ||
+          Math.abs(passage.door.center.y) > 1000000)) ||
       passageSides.has(side) ||
       (passage.kind === 'window'
         ? !positioned ||
@@ -525,8 +561,26 @@ export function validatePlayerAssets(assets) {
             'insideFaceFeet',
             'maxCreatureSize',
             'openingOutlineFeet',
+            'frameBoundsFeet',
           ]) ||
           typeof passage.window.exterior !== 'boolean' ||
+          (passage.window.frameBoundsFeet !== undefined &&
+            (passage.window.exterior ||
+              !only(passage.window.frameBoundsFeet, ['min', 'max']) ||
+              !point(passage.window.frameBoundsFeet.min) ||
+              !point(passage.window.frameBoundsFeet.max) ||
+              ['x', 'y', 'z'].some(
+                (axis) =>
+                  passage.window.frameBoundsFeet.min[axis] >=
+                    passage.window.frameBoundsFeet.max[axis] ||
+                  passage.window.frameBoundsFeet.max[axis] -
+                    passage.window.frameBoundsFeet.min[axis] >
+                    100
+              ) ||
+              passage.window.frameBoundsFeet.min.x < -2 ||
+              passage.window.frameBoundsFeet.min.z < -2 ||
+              passage.window.frameBoundsFeet.max.x > map.grid.cols * 5 + 2 ||
+              passage.window.frameBoundsFeet.max.z > map.grid.rows * 5 + 2)) ||
           !Number.isFinite(passage.window.sillFeet) ||
           !Number.isFinite(passage.window.heightFeet) ||
           !Number.isFinite(passage.window.widthFeet) ||
@@ -566,7 +620,11 @@ export function validatePlayerAssets(assets) {
           passage.window.centerFeet < 0 ||
           passage.window.centerFeet >=
             5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
-          (!passage.window.exterior && passage.window.sillFeet + passage.window.heightFeet > 100)
+          (!passage.window.exterior &&
+            (passage.window.sillFeet + passage.window.heightFeet > 100 ||
+              (map.terrain.exteriorWallHeightFeet !== undefined &&
+                passage.window.sillFeet + passage.window.heightFeet >
+                  map.terrain.exteriorWallHeightFeet + 1e-5)))
         : Object.hasOwn(passage, 'window') ||
           ((Object.hasOwn(passage, 'kind') || Object.hasOwn(passage, 'open')) &&
             (passage.kind !== 'door' || typeof passage.open !== 'boolean' || !positioned))) ||
@@ -583,16 +641,33 @@ export function validatePlayerAssets(assets) {
           passage.offsetFeet < 0 ||
           passage.offsetFeet % 5 !== 0 ||
           passage.offsetFeet >=
-            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
-          passageSlots.get(slot)?.has(passage.offsetFeet))) ||
+            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows))) ||
       (!positioned && positionedSides.has(side))
     )
       invalid('The public cavern entrance is invalid');
     passageIds.add(passage.id);
     if (positioned) {
       positionedSides.add(side);
-      if (!passageSlots.has(slot)) passageSlots.set(slot, new Set());
-      passageSlots.get(slot).add(passage.offsetFeet);
+      if (!passageSlots.has(slot)) passageSlots.set(slot, new Map());
+      const offsets = passageSlots.get(slot);
+      if (!offsets.has(passage.offsetFeet)) offsets.set(passage.offsetFeet, []);
+      const ranges = offsets.get(passage.offsetFeet);
+      const bottom =
+        passage.kind === 'window'
+          ? passage.window.sillFeet + (passage.window.exterior ? 0 : (passage.heightFeet ?? 0))
+          : null;
+      const range =
+        passage.kind === 'window' ? { min: bottom, max: bottom + passage.window.heightFeet } : null;
+      if (
+        ranges.some(
+          (other) =>
+            !range || !other || (range.min < other.max - 1e-5 && range.max > other.min + 1e-5)
+        )
+      )
+        invalid(
+          range ? 'The public wall openings overlap' : 'The public cavern entrance is invalid'
+        );
+      ranges.push(range);
     } else passageSides.add(side);
   }
   return assets;

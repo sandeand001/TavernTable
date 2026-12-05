@@ -1,4 +1,5 @@
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
+import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 
 const feet = (metres) => (metres * 10) / 3;
 
@@ -95,7 +96,131 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
     });
   const opening = (name, min, max) => add(name, min, max, { subtract: true });
 
-  if (profile.version.includes('receiving-storehouse')) {
+  if (profile.sourceShell) {
+    const { x, z } = profile.origin;
+    const x0 = x - profile.length / 2;
+    const x1 = x + profile.length / 2;
+    const z0 = z - profile.width / 2;
+    const z1 = z + profile.width / 2;
+    const { bottom, top, thickness } = profile.sourceWalls;
+    if (profile.round) {
+      const count = 32;
+      const radius = Math.min(profile.length, profile.width) / 2;
+      for (let index = 0; index < count; index++) {
+        const a = (index * Math.PI * 2) / count;
+        const b = ((index + 1) * Math.PI * 2) / count;
+        const points = [
+          [x + radius * Math.cos(a), z + radius * Math.sin(a)],
+          [x + radius * Math.cos(b), z + radius * Math.sin(b)],
+          [x + (radius - thickness) * Math.cos(b), z + (radius - thickness) * Math.sin(b)],
+          [x + (radius - thickness) * Math.cos(a), z + (radius - thickness) * Math.sin(a)],
+        ];
+        const vertices = [bottom, top].flatMap((height) =>
+          points.map(([px, pz]) => point([px, height, pz]))
+        );
+        add(
+          `mill-wall-${index}`,
+          [Math.min(...points.map(([px]) => px)), bottom, Math.min(...points.map(([, pz]) => pz))],
+          [Math.max(...points.map(([px]) => px)), top, Math.max(...points.map(([, pz]) => pz))],
+          {
+            shape: {
+              kind: 'polyhedron',
+              vertices,
+              faces: [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+              ],
+            },
+          }
+        );
+      }
+      cylinder('mill-floor', x, z, radius, bottom - 0.15, profile.floorMetres);
+      cylinder('mill-cap', x, z, radius + 0.12, top, profile.sourcePeak, 'roof');
+    } else {
+      add('home-wall-north', [x0, bottom, z0 - thickness / 2], [x1, top, z0 + thickness / 2]);
+      add('home-wall-south', [x0, bottom, z1 - thickness / 2], [x1, top, z1 + thickness / 2]);
+      add('home-wall-west', [x0 - thickness / 2, bottom, z0], [x0 + thickness / 2, top, z1]);
+      add('home-wall-east', [x1 - thickness / 2, bottom, z0], [x1 + thickness / 2, top, z1]);
+      add('home-floor', [x0, profile.floorMetres - 0.15, z0], [x1, profile.floorMetres, z1]);
+      roof(
+        'home-roof',
+        x0 - 0.4,
+        x1 + 0.4,
+        z0 - 0.4,
+        z1 + 0.4,
+        top,
+        profile.sourcePeak,
+        profile.roofAlongX !== false
+      );
+    }
+    const doorX = x0 + profile.length * profile.doorU;
+    opening(
+      'home-entry-opening',
+      [doorX - profile.doorWidth / 2, profile.floorMetres, z1 - 0.6],
+      [doorX + profile.doorWidth / 2, profile.floorMetres + (profile.doorHeight * 3) / 10, z1 + 0.6]
+    );
+    add(
+      'home-entry-step',
+      [doorX - profile.doorWidth / 2 - 0.2, profile.floorMetres / 2, z1],
+      [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.6]
+    ).id = `${spec.id}-porch`;
+    if (feet(profile.floorMetres) > MAX_STEP_HEIGHT_FEET) {
+      const landing = add(
+        'entry-landing',
+        [doorX - profile.doorWidth / 2 - 0.2, 0, z1 + 0.25],
+        [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.95]
+      );
+      landing.id = `${spec.id}-entrance-landing`;
+      const step = add(
+        'entry-approach',
+        [doorX - profile.doorWidth / 2 - 0.3, 0, z1 + 0.95],
+        [doorX + profile.doorWidth / 2 + 0.3, profile.floorMetres / 2, z1 + 1.4]
+      );
+      step.id = `${spec.id}-entrance-approach`;
+      for (const volume of [landing, step]) {
+        volume.materialRole = 'masonry';
+        volume.materialColor = 0xbdb9ad;
+        volume.materialStyle = 'stone';
+      }
+    }
+    for (const door of profile.extraDoors ?? []) {
+      const horizontal = ['north', 'south'].includes(door.side);
+      const along = horizontal ? 'x' : 'z';
+      const normal = horizontal ? 'z' : 'x';
+      const span = horizontal ? profile.length : profile.width;
+      const cross = horizontal ? profile.width : profile.length;
+      const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
+      const center = profile.origin[along] + (door.u - 0.5) * span;
+      const wall = profile.origin[normal] + (sign * cross) / 2;
+      const half = door.widthFeet * 0.15;
+      const min = { [along]: center - half, y: profile.floorMetres, [normal]: wall - 0.6 };
+      const max = {
+        [along]: center + half,
+        y: profile.floorMetres + door.heightFeet * 0.3,
+        [normal]: wall + 0.6,
+      };
+      opening(`home-${door.id}-opening`, [min.x, min.y, min.z], [max.x, max.y, max.z]);
+      const stepMin = {
+        [along]: center - half - 0.2,
+        y: profile.floorMetres / 2,
+        [normal]: Math.min(wall, wall + sign * 0.6),
+      };
+      const stepMax = {
+        [along]: center + half + 0.2,
+        y: profile.floorMetres,
+        [normal]: Math.max(wall, wall + sign * 0.6),
+      };
+      add(
+        `home-${door.id}-step`,
+        [stepMin.x, stepMin.y, stepMin.z],
+        [stepMax.x, stepMax.y, stepMax.z]
+      ).id = `${spec.id}-porch:${door.id}`;
+    }
+  } else if (profile.version.includes('receiving-storehouse')) {
     const walls = [
       ['back', [-6, 0, -2.15], [6, 3, -1.82]],
       ['west', [-6.15, 0, -2], [-5.82, 3, 2]],
@@ -274,6 +399,7 @@ export function isHearthfoldVillageRenderedVolume(spec, id) {
     typeof id === 'string' &&
     (id === `${spec.id}-shell` ||
       id.startsWith(`${spec.id}-native-`) ||
-      (profile.version.includes('native-watch') && id === `${spec.id}-porch`))
+      ((profile.version.includes('native-watch') || profile.sourceShell) &&
+        (id === `${spec.id}-porch` || id.startsWith(`${spec.id}-porch:`))))
   );
 }

@@ -3,6 +3,7 @@ import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { planConnection, connectionEntryDistance } from './CampaignConnections.js';
 import {
   localWorldToCampaign,
@@ -24,6 +25,7 @@ import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogic
 import {
   mappedWindowConnection,
   mappedWindowView,
+  logicalBuildingDoorView,
   portalPassageEntries,
 } from './CampaignLogicalPassages.js';
 import {
@@ -315,23 +317,32 @@ export default class CampaignWorld {
     const map = this._map(mapId);
     if (map.grid.exteriorWalls !== true) return null;
     if (this._exteriorCavernWalls.has(mapId)) return this._exteriorCavernWalls.get(mapId);
-    const openings = this.getLogicalPassages(mapId).flatMap((passage) =>
+    const passages = this.getLogicalPassages(mapId);
+    const openings = passages.flatMap((passage) =>
       (passage.ends || [])
         .filter((end) => end.mapId === mapId && end.side)
-        .map((end) =>
-          passage.version === 6 && passage.kind === 'window'
-            ? {
-                ...end,
-                window: mappedWindowView(this, passage, mapId),
-              }
-            : end
-        )
+        .map((end) => {
+          if (passage.version === 6 && passage.kind === 'window')
+            return { ...end, window: mappedWindowView(this, passage, mapId) };
+          const door = logicalBuildingDoorView(this, passage, mapId);
+          return door ? { ...end, door } : end;
+        })
     );
     const layout = this._scene.interiorLayouts?.find((entry) =>
       entry.areas.some((area) => area.mapId === mapId)
     );
+    const window = passages.find(
+      (passage) => passage.version === 6 && passage.ends[1].mapId === mapId
+    );
+    const spec =
+      window &&
+      this._map(window.building.ownerMapId).terrain.geometry.structures.find(
+        (entry) => entry.id === window.building.structureId
+      );
     const walls = createInteriorExteriorWalls(map, openings, {
       assetPack: layout?.scenery?.constructedAssetPack,
+      wallHeightFeet:
+        spec && getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[window.building.floor],
     });
     this._exteriorCavernWalls.set(mapId, walls);
     return walls;

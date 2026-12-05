@@ -1,6 +1,26 @@
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
+test('a precise stop still respects creature occupancy', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 20,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: 0, gridY: 0, heightFeet: 0 },
+    speedFeet: 30,
+    isOccupied: (x, z) => x === 1 && z === 0,
+  });
+  expect(
+    getSurfaceRoute(range, 1, 0, {
+      heightFeet: 0,
+      nearFeet: { x: 6, y: 0, z: 2.5 },
+    })
+  ).toBeNull();
+});
+
 test('surface navigation can reach a bridge deck via stairs and the ground beneath it separately', () => {
   const geometry = new TerrainGeometry({
     widthFeet: 50,

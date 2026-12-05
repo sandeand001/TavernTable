@@ -4,6 +4,22 @@ export const HEARTHFOLD_CAVE_GRID_LINE_OFFSET = 0.045;
 export const HEARTHFOLD_DUNGEON_WALL = 'hearthfold-dungeon-wall';
 export const HEARTHFOLD_DUNGEON_TORCH = 'hearthfold-dungeon-torch';
 export const HEARTHFOLD_INTERIOR_WINDOW = 'hearthfold-tavern-interior-window';
+// Measured source glazing and complete frame, in metres.
+export const HEARTHFOLD_WINDOW_GLAZING = Object.freeze({
+  minX: -0.4,
+  maxX: 0.4,
+  minY: 0.235,
+  maxY: 1.235,
+  z: -0.157,
+});
+const interiorWindowBounds = {
+  min: { x: -0.6300910711, y: 0, z: -0.215 },
+  max: { x: 0.6298816204, y: 1.5111970901, z: 0.12 },
+};
+function windowFrameBoundsFeet(min, max) {
+  const feet = ([x, y, z]) => Object.freeze({ x: (x * 20) / 3, y: (y * 20) / 3, z: (z * 20) / 3 });
+  return Object.freeze({ min: feet(min), max: feet(max) });
+}
 export const HEARTHFOLD_COTTAGE_VERSION = 'hearthfold-cottage-v1';
 export const HEARTHFOLD_LOG_HOME_VERSION = 'hearthfold-log-home-v1';
 export const HEARTHFOLD_VILLAGE_SHOP_VERSION = 'hearthfold-village-shop-v1';
@@ -247,6 +263,86 @@ export const HEARTHFOLD_INN_KIT = Object.freeze({
   paddedChair: 'hearthfold-inn-padded-chair',
   doorFrame: 'hearthfold-inn-door-frame',
 });
+export const HEARTHFOLD_BEDDING_PALETTES = Object.freeze({
+  earth: Object.freeze({
+    variantKey: 'hearthfold-bedding-earth',
+    colors: Object.freeze([0x9b6147, 0x788365]),
+  }),
+  blue: Object.freeze({
+    variantKey: 'hearthfold-bedding-blue',
+    colors: Object.freeze([0x537a92, 0xbda05d]),
+  }),
+  plum: Object.freeze({
+    variantKey: 'hearthfold-bedding-plum',
+    colors: Object.freeze([0x876b89, 0x648f8b]),
+  }),
+  ochre: Object.freeze({
+    variantKey: 'hearthfold-bedding-ochre',
+    colors: Object.freeze([0xa58c54, 0x995d56]),
+  }),
+});
+export function getHearthfoldBeddingPalette(variantKey) {
+  if (typeof variantKey !== 'string' || !variantKey.startsWith('hearthfold-bedding-')) return null;
+  const palette = Object.values(HEARTHFOLD_BEDDING_PALETTES).find(
+    (p) => p.variantKey === variantKey
+  );
+  if (!palette) throw new Error('The Hearthfold bedding palette is invalid');
+  return palette;
+}
+// Measured UVs and prepared-model positions keep paint off sheets, pillows and timber.
+const beddingPaintMasks = Object.freeze(
+  Object.fromEntries(
+    [
+      [
+        HEARTHFOLD_TOWNHOUSE_KIT.bed,
+        [
+          {
+            uvMin: [0.5458, 0.68],
+            uvMax: [0.5792, 0.737],
+            luminance: 0.08997259,
+            min: [-0.44, 0.14, -0.24],
+            max: [0.44, 0.27, 0.52],
+          },
+        ],
+      ],
+      [
+        HEARTHFOLD_INN_KIT.bunkBed,
+        [
+          {
+            uvMin: [0.5458, 0.68],
+            uvMax: [0.5792, 0.737],
+            luminance: 0.08997259,
+            min: [-0.24, 0.17, -0.25],
+            max: [0.285, 0.26, 0.51],
+          },
+          {
+            uvMin: [0.7958, 0.645],
+            uvMax: [0.829, 0.692],
+            luminance: 0.21890593,
+            min: [-0.215, 0.585, -0.25],
+            max: [0.285, 0.675, 0.51],
+          },
+        ],
+      ],
+    ].map(([key, masks]) => [
+      key,
+      Object.freeze(
+        masks.map((mask) =>
+          Object.freeze({
+            ...mask,
+            uvMin: Object.freeze(mask.uvMin),
+            uvMax: Object.freeze(mask.uvMax),
+            min: Object.freeze(mask.min),
+            max: Object.freeze(mask.max),
+          })
+        )
+      ),
+    ])
+  )
+);
+export function getHearthfoldBeddingPaintMasks(modelKey) {
+  return Object.hasOwn(beddingPaintMasks, modelKey) ? beddingPaintMasks[modelKey] : null;
+}
 export const HEARTHFOLD_TAVERN_KIT = Object.freeze({
   valley: 'hearthfold-tavern-tile-valley',
   stool: 'hearthfold-tavern-bar-stool',
@@ -330,6 +426,7 @@ export const HEARTHFOLD_CHAPEL_WINDOW_ARCH = Object.freeze(
 export const HEARTHFOLD_INTERIOR_WINDOWS = Object.freeze([
   HEARTHFOLD_INTERIOR_WINDOW,
   HEARTHFOLD_CHAPEL_KIT.interiorWindow,
+  ...HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => part.interiorModelKey),
 ]);
 export const HEARTHFOLD_WALL_MOUNTED_FURNISHINGS = Object.freeze([
   HEARTHFOLD_CARPENTER_KIT.rack,
@@ -1567,6 +1664,10 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
     meshOffsetZ: -0.0105,
     meshRotationY: Math.PI,
     meshScaleZ: 0.5,
+    windowFrameBoundsFeet: windowFrameBoundsFeet(
+      [-0.5550000072, 0, -0.128249988],
+      [0.5550000072, 2.3399999142, 0.1140000001]
+    ),
     meshComponentBounds: Object.freeze({
       minX: -0.56,
       maxX: 0.56,
@@ -2076,8 +2177,8 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
       'HF_Fur_Window_Interior_Sill_01',
       'assets/protected/hearthfold-tavern-interior-window.ttasset',
     ],
-  ].map(([id, source, path]) =>
-    Object.freeze({
+  ].flatMap(([id, source, path]) => {
+    const asset = Object.freeze({
       id,
       source,
       path,
@@ -2089,9 +2190,50 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
       groundPivot: true,
       generatedOnly: true,
       sourcePack: 'hearthfold-furniture-interior',
-      ...(id === HEARTHFOLD_INTERIOR_WINDOW ? { meshOffsetZ: 0.0725, meshRotationY: Math.PI } : {}),
-    })
-  ),
+      ...(id === HEARTHFOLD_INTERIOR_WINDOW
+        ? {
+            meshOffsetZ: 0.0725,
+            meshRotationY: Math.PI,
+            windowFrameBoundsFeet: windowFrameBoundsFeet(
+              [-0.3149408102, 0, -0.1325000077],
+              [0.3150455356, 0.7555985451, 0.0350000001]
+            ),
+          }
+        : {}),
+    });
+    if (id !== HEARTHFOLD_INTERIOR_WINDOW) return [asset];
+    return [
+      asset,
+      ...HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => {
+        const glazing = HEARTHFOLD_WINDOW_GLAZING;
+        const x = part.width / (glazing.maxX - glazing.minX);
+        const y = part.height / (glazing.maxY - glazing.minY);
+        const feet = (value) => (value * 10) / 3;
+        return Object.freeze({
+          ...asset,
+          id: part.interiorModelKey,
+          geometrySource: id,
+          protectedAssetId: id,
+          meshScaleX: x,
+          meshScaleY: y,
+          meshOffsetY: -glazing.minY / 2,
+          meshOffsetZ: -glazing.z / 2,
+          windowFrameBoundsFeet: {
+            min: {
+              x: feet(interiorWindowBounds.min.x * x),
+              y: feet((interiorWindowBounds.min.y - glazing.minY) * y),
+              z: feet(glazing.z - interiorWindowBounds.max.z),
+            },
+            max: {
+              x: feet(interiorWindowBounds.max.x * x),
+              y: feet((interiorWindowBounds.max.y - glazing.minY) * y),
+              z: feet(glazing.z - interiorWindowBounds.min.z),
+            },
+          },
+        });
+      }),
+    ];
+  }),
   ...scenery('bush', 'bush', ['forestTemperate', 'forestConifer'], 2.4, [
     [
       'hearthfold-bush-round-01',
@@ -2397,4 +2539,5 @@ export function getHearthfoldAsset(id) {
 import {
   HEARTHFOLD_VILLAGE_ASSETS,
   HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS,
+  HEARTHFOLD_VILLAGE_WINDOW_VARIANTS,
 } from './HearthfoldVillageAssets.js';

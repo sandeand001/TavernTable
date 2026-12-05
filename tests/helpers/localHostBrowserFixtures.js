@@ -173,9 +173,20 @@ async function clickLogicalBuildingDoor(target, id, outside) {
       const gm = window.gameManager;
       const manager = gm.threeSceneManager;
       const opening = manager.scene.getObjectByName(`LogicalPassageOpeningHit:${id}`);
+      const passage = gm.campaignWorld
+        .getLogicalPassages(gm.campaignMapId)
+        .find((passage) => passage.id === id);
+      const end = passage.ends?.find((end) => end.mapId === gm.campaignMapId) ?? passage;
+      const direction = { north: [0, 1], east: [-1, 0], south: [0, -1], west: [1, 0] }[end.side];
+      if (!direction) throw new Error('The building doorway has no usable wall orientation');
       manager.scene.updateMatrixWorld(true);
       const world = new manager.three.Vector3().setFromMatrixPosition(opening.matrixWorld);
-      manager.camera.position.set(world.x - 3, world.y + 4, world.z + (outside ? 7 : -7));
+      const tangent = outside ? -3 : 3;
+      manager.camera.position.set(
+        world.x + direction[0] * 7 + direction[1] * tangent,
+        world.y + 4,
+        world.z + direction[1] * 7 - direction[0] * tangent
+      );
       manager.camera.lookAt(world);
       manager.camera.updateMatrixWorld(true);
       const projected = world.project(manager.camera);
@@ -192,10 +203,15 @@ async function clickLogicalBuildingDoor(target, id, outside) {
 
 async function clickLogicalStair(target, id, upper = false) {
   await target.waitForFunction(
-    ({ key, upper }) =>
-      !!window.gameManager?.threeSceneManager?.scene.getObjectByName(
-        upper ? `LogicalStairwellHit:${key}` : `LogicalStairFootHit:${key}`
-      ),
+    ({ key, upper }) => {
+      const scene = window.gameManager?.threeSceneManager?.scene;
+      return !!(
+        scene?.getObjectByName(
+          upper ? `LogicalStairwellHit:${key}` : `LogicalStairFootHit:${key}`
+        ) ||
+        (!upper && scene?.getObjectByName(`LogicalPassageHit:${key}`))
+      );
+    },
     { key: id, upper },
     { timeout: 60000 }
   );
@@ -203,20 +219,25 @@ async function clickLogicalStair(target, id, upper = false) {
     ({ key, upper }) => {
       const gm = window.gameManager;
       const manager = gm.threeSceneManager;
-      const marker = manager.scene.getObjectByName(
-        upper ? `LogicalStairwellHit:${key}` : `LogicalStairFootHit:${key}`
-      );
+      const marker =
+        manager.scene.getObjectByName(
+          upper ? `LogicalStairwellHit:${key}` : `LogicalStairFootHit:${key}`
+        ) ||
+        (!upper && manager.scene.getObjectByName(`LogicalPassageHit:${key}`));
       if (!marker) throw new Error('The visible staircase has no clickable target');
       manager.scene.updateMatrixWorld(true);
-      const world = upper
-        ? new manager.three.Box3().setFromObject(marker).getCenter(new manager.three.Vector3())
-        : (() => {
-            const step = gm.campaignWorld.getPlannedStairNavigationPoints(gm.campaignMapId)[1];
-            const unit = gm.spatial.tileWorldSize / 5;
-            return new manager.three.Vector3(step.x * unit, step.y * unit, step.z * unit);
-          })();
-      if (upper) {
-        world.x += 0.3 * gm.spatial.tileWorldSize;
+      const genericFoot = marker.name === `LogicalPassageHit:${key}`;
+      const world =
+        upper || genericFoot
+          ? new manager.three.Box3().setFromObject(marker).getCenter(new manager.three.Vector3())
+          : (() => {
+              const step = gm.campaignWorld.getPlannedStairNavigationPoints(gm.campaignMapId)[1];
+              const unit = gm.spatial.tileWorldSize / 5;
+              return new manager.three.Vector3(step.x * unit, step.y * unit, step.z * unit);
+            })();
+      if (genericFoot) world.x += 0.3 * gm.spatial.tileWorldSize;
+      if (upper || genericFoot) {
+        if (upper) world.x += 0.3 * gm.spatial.tileWorldSize;
         manager.camera.position.set(world.x, world.y + 8, world.z + 0.1);
       } else manager.camera.position.set(world.x + 3, world.y + 5, world.z + 7);
       manager.camera.lookAt(world);
@@ -235,23 +256,24 @@ async function clickLogicalStair(target, id, upper = false) {
 }
 
 async function expectMountedInteriorWindows(target, modelKey, count) {
+  const modelKeys = Array.isArray(modelKey) ? modelKey : [modelKey];
   await target.waitForFunction(
-    ({ modelKey, count }) => {
+    ({ modelKeys, count }) => {
       const gm = window.gameManager;
       const entries = [...gm.placeableMeshPool._metadata.values()].flatMap((group) => [
         ...group.values(),
       ]);
       return (
-        entries.filter(({ source }) => source?.modelKey === modelKey).length === count &&
+        entries.filter(({ source }) => modelKeys.includes(source?.modelKey)).length === count &&
         gm.threeSceneManager._boundaryWallCutaway?.wallModels
           .flatMap(({ instances }) => instances || [])
-          .filter(({ entry }) => entry?.source?.modelKey === modelKey).length === count
+          .filter(({ entry }) => modelKeys.includes(entry?.source?.modelKey)).length === count
       );
     },
-    { modelKey, count },
+    { modelKeys, count },
     { timeout: 60000 }
   );
-  const windows = await target.evaluate(async (modelKey) => {
+  const windows = await target.evaluate(async (modelKeys) => {
     const { mappedWindowView } = await import('/src/campaigns/CampaignLogicalPassages.js');
     const gm = window.gameManager;
     const manager = gm.threeSceneManager;
@@ -268,7 +290,7 @@ async function expectMountedInteriorWindows(target, modelKey, count) {
       if (!mesh) continue;
       mesh.geometry.computeBoundingBox();
       for (const [index, item] of entries) {
-        if (item.source?.modelKey !== modelKey) continue;
+        if (!modelKeys.includes(item.source?.modelKey)) continue;
         const matrix = new three.Matrix4();
         mesh.getMatrixAt(index, matrix);
         matrix.premultiply(mesh.matrixWorld);
@@ -296,22 +318,32 @@ async function expectMountedInteriorWindows(target, modelKey, count) {
             ? 'west'
             : 'east';
         const alongCell = horizontal ? item.source.gridX : item.source.gridY;
-        const passage = gm.campaignWorld
-          .getLogicalPassages(gm.campaignMapId)
-          .find(
-            (p) =>
-              p.kind === 'window' &&
-              (p.version === 6
-                ? p.ends.some(
-                    (end) =>
-                      end.mapId === gm.campaignMapId &&
-                      end.side === side &&
-                      Math.floor(end.offsetFeet / 5) === alongCell
-                  )
-                : p.mapId === gm.campaignMapId &&
-                  p.side === side &&
-                  Math.floor(p.offsetFeet / 5) === alongCell)
-          );
+        const passage = gm.campaignWorld.getLogicalPassages(gm.campaignMapId).find(
+          (p) =>
+            p.kind === 'window' &&
+            (p.version === 6
+              ? p.ends.some(
+                  (end) =>
+                    end.mapId === gm.campaignMapId &&
+                    end.side === side &&
+                    Math.floor(end.offsetFeet / 5) === alongCell
+                )
+              : p.mapId === gm.campaignMapId &&
+                p.side === side &&
+                Math.floor(p.offsetFeet / 5) === alongCell) &&
+            (p.version !== 6 ||
+              (() => {
+                const frame = mappedWindowView(
+                  gm.campaignWorld,
+                  p,
+                  gm.campaignMapId
+                ).frameBoundsFeet;
+                return (
+                  !frame ||
+                  Math.abs(((frame.min.y + frame.max.y) * tile) / 10 - center.y) < tile / 20
+                );
+              })())
+        );
         const opening =
           passage &&
           (passage.version === 6
@@ -345,17 +377,18 @@ async function expectMountedInteriorWindows(target, modelKey, count) {
     }
     cutaway.update(manager.camera);
     return result;
-  }, modelKey);
+  }, modelKeys);
   expect(windows).toHaveLength(count);
   for (const window of windows)
     expect(window, JSON.stringify(window)).toMatchObject({ visible: true, wall: true });
 }
 
 async function expectVisibleInteriorWindowsHaveWalls(target, modelKey) {
+  const modelKeys = Array.isArray(modelKey) ? modelKey : [modelKey];
   await expect
     .poll(
       () =>
-        target.evaluate((modelKey) => {
+        target.evaluate((modelKeys) => {
           const gm = window.gameManager;
           const manager = gm.threeSceneManager;
           const three = manager.three;
@@ -364,7 +397,7 @@ async function expectVisibleInteriorWindowsHaveWalls(target, modelKey) {
           const result = [];
           for (const model of manager._boundaryWallCutaway.wallModels) {
             for (const instance of model.instances || []) {
-              if (instance.entry?.source?.modelKey !== modelKey) continue;
+              if (!modelKeys.includes(instance.entry?.source?.modelKey)) continue;
               const matrix = new three.Matrix4();
               model.object.getMatrixAt(instance.index, matrix);
               const hidden = Math.abs(matrix.determinant()) < 1e-8;
@@ -380,7 +413,7 @@ async function expectVisibleInteriorWindowsHaveWalls(target, modelKey) {
             }
           }
           return result;
-        }, modelKey),
+        }, modelKeys),
       { timeout: 5000 }
     )
     .toEqual([]);

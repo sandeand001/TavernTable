@@ -107,6 +107,9 @@ function getTokenMovementRange(token, allowance = null) {
   if (combat?.active && combat.activeToken !== token) return null;
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
   if (gm.terrainEngine?.geometry.hasVolumes) return this.getTokenSurfaceRange(token, allowance);
+  const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
+  if (map?.grid.plannedInterior || map?.building || map?.floorContext)
+    return this.getTokenSurfaceRange(token, allowance);
   const world = this._resolveTokenWorldPosition(token);
   const start = this._mapWorldToGrid(world) || token;
   const settings = getTokenMovementSettings(token);

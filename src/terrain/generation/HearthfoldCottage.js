@@ -34,6 +34,9 @@ import {
   getHearthfoldShelfFinish,
   HEARTHFOLD_CLOTH_PALETTES,
   getHearthfoldClothPalette,
+  HEARTHFOLD_BEDDING_PALETTES,
+  getHearthfoldBeddingPalette,
+  getHearthfoldBeddingPaintMasks,
   HEARTHFOLD_TAILOR_KIT as TAILOR,
   HEARTHFOLD_TAILOR_VERSION,
   HEARTHFOLD_TAVERN_KIT as TAVERN,
@@ -51,7 +54,10 @@ import {
   buildingStairs,
   isHearthfoldJettyBuilding,
 } from '../BuildingModel.js';
-import { hearthfoldAuthoredPlacement as authoredPlacement } from './HearthfoldPlacements.js';
+import {
+  hearthfoldAuthoredPlacement as authoredPlacement,
+  hearthfoldTimberFloorPlacements,
+} from './HearthfoldPlacements.js';
 import { getHearthfoldVillageSupport } from '../../config/assets/HearthfoldVillageAssets.js';
 import {
   hearthfoldVillageModules,
@@ -887,7 +893,8 @@ export function hearthfoldCottageModules(spec, options) {
 }
 
 export function applyHearthfoldShelfFinishes(placements, map, version, floor = 0) {
-  const profile = PROFILES[version];
+  const profile =
+    PROFILES[version] ?? getHearthfoldVillageSupport({ appearance: { kit: version } });
   if (
     !Array.isArray(placements) ||
     !profile ||
@@ -940,6 +947,18 @@ export function applyHearthfoldTailorClothPalettes(placements) {
     if (getHearthfoldClothPalette(bolt.variantKey)) continue;
     if (bolt.variantKey && bolt.variantKey !== TAILOR.cloth) continue;
     bolt.variantKey = palettes[index % palettes.length].variantKey;
+  }
+  return placements;
+}
+
+export function applyHearthfoldBeddingPalettes(placements) {
+  if (!Array.isArray(placements)) throw new Error('Bedding palettes require saved placements');
+  const palettes = Object.values(HEARTHFOLD_BEDDING_PALETTES);
+  const beds = placements.filter(({ modelKey }) => getHearthfoldBeddingPaintMasks(modelKey));
+  for (const [index, bed] of beds.entries()) {
+    if (getHearthfoldBeddingPalette(bed.variantKey)) continue;
+    if (bed.variantKey && bed.variantKey !== bed.modelKey) continue;
+    bed.variantKey = palettes[index % palettes.length].variantKey;
   }
   return placements;
 }
@@ -1090,19 +1109,7 @@ export function hearthfoldPlayableChapelPlacements(
 export function hearthfoldPlayableShopPlacements(map, spec, { richDecor = false } = {}) {
   if (map?.grid?.cols !== 7 || map.grid.rows !== 5)
     throw new Error('The playable village shop needs its original floor');
-  const placements = [];
-  for (let x = 0; x < 7; x++)
-    for (let z = 0; z < 5; z++) {
-      const floor = authoredPlacement(
-        map,
-        KIT.floor,
-        { x: x * 5, y: -0.03, z: 25 - z * 5 },
-        0,
-        'path'
-      );
-      for (const axis of ['x', 'y', 'z']) floor.persistedScale[axis] *= 0.75;
-      placements.push(floor);
-    }
+  const placements = hearthfoldTimberFloorPlacements(map);
   const furnishings = richDecor
     ? [
         [SHOP.counter, 19, 12.5, 0, 'structure'],

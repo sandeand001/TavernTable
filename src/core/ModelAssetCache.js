@@ -699,6 +699,7 @@ class ModelAssetCache {
     const gltf = await this.loadProtectedGltf(key, descriptor);
     const root = gltf.scene || gltf.scenes?.[0];
     if (!root) throw new Error('The protected GLB has no scene');
+    if (gltf.animations?.length) root.animations = gltf.animations;
     this.prepareLoadedModel(three, root, key, descriptor);
     this._modelReadiness.set(root, Promise.resolve());
     return root;
@@ -730,6 +731,7 @@ class ModelAssetCache {
         });
         const root = gltf.scene || gltf.scenes?.[0];
         if (!root) return null;
+        if (gltf.animations?.length) root.animations = gltf.animations;
         this.prepareLoadedModel(three, root, key, descriptor, url);
         this._modelReadiness.set(root, readiness);
         return root;

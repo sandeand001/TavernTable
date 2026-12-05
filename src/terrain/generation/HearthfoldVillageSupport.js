@@ -16,8 +16,9 @@ import {
   HEARTHFOLD_VILLAGE_SUPPORT,
   getHearthfoldVillageSupport,
   hearthfoldVillageNativeLevels,
+  HEARTHFOLD_VILLAGE_WINDOW_VARIANTS,
 } from '../../config/assets/HearthfoldVillageAssets.js';
-import { buildingLocalToFeet } from '../BuildingModel.js';
+import { buildingLevelElevation, buildingLocalToFeet } from '../BuildingModel.js';
 import { hearthfoldAuthoredPlacement } from './HearthfoldPlacements.js';
 import { createSeededRNG, hash32, rngInt } from '../../utils/SeededRNG.js';
 
@@ -34,10 +35,16 @@ export function createHearthfoldVillageSupport(
 ) {
   const profile = HEARTHFOLD_VILLAGE_SUPPORT[kind];
   if (!profile) throw new Error('Choose an approved village-support design');
-  const levels = [
-    { id: 0, elevationFeet: 0, openings: [] },
-    ...hearthfoldVillageNativeLevels({ appearance: { kit: profile.version } }),
-  ];
+  const levels = profile.storeys
+    ? Array.from({ length: profile.storeys }, (_, id) => ({
+        id,
+        elevationFeet: id * 10,
+        openings: [],
+      }))
+    : [
+        { id: 0, elevationFeet: 0, openings: [] },
+        ...hearthfoldVillageNativeLevels({ appearance: { kit: profile.version } }),
+      ];
   return {
     id,
     kind: 'building',
@@ -141,7 +148,11 @@ export function hearthfoldVillageModules(spec, { interior = false, floor = 0 } =
     add(profile === HEARTHFOLD_VILLAGE_SUPPORT.watch ? K.watchRoofless : K.lookoutRoofless);
     return parts;
   }
-  if (profile === HEARTHFOLD_VILLAGE_SUPPORT.storehouse) {
+  if (profile.sourceShell) {
+    add(profile.sourceShell);
+    add(profile.sourceRoof, 0, 0, 0, 0, 'roof');
+    if (profile.sourceMotion) add(profile.sourceMotion);
+  } else if (profile === HEARTHFOLD_VILLAGE_SUPPORT.storehouse) {
     const run = (x, z, dx, dz, length) => {
       const angle = Math.atan2(-dz, dx);
       for (let distance = 0; distance < length; distance += 2) {
@@ -365,71 +376,80 @@ export function hearthfoldVillageInteriorFurniture(kind, map) {
 }
 
 export function hearthfoldVillageWindowFacades(spec, floor = 0) {
-  if (getHearthfoldVillageSupport(spec) !== HEARTHFOLD_VILLAGE_SUPPORT.shrine || floor !== 0)
+  const profile = getHearthfoldVillageSupport(spec);
+  if (
+    !profile ||
+    (!profile.sourceWindows && (profile !== HEARTHFOLD_VILLAGE_SUPPORT.shrine || floor !== 0))
+  )
     return [];
   const sideX = 3.769386649131775;
   const sideZ = Math.sqrt(2.97 ** 2 - (sideX - 2.2) ** 2);
-  const definitions = [
-    {
-      side: 'north',
-      x: 0,
-      z: -4.4,
-      width: 1.3,
-      sill: 1.07,
-      height: 3.885101556777954 - 1.07,
-      thickness: 0.8,
-      insideAlong: 7.5,
-      paneScale: 1,
-    },
-    ...[-2.15, 2.15].map((z) => ({
-      side: 'west',
-      x: -2.4,
-      z,
-      width: 0.58,
-      sill: 1.35,
-      height: 3.47680044 - 1.35,
-      thickness: 0.8,
-      insideAlong: z < 0 ? 7.5 : 32.5,
-      paneScale: 0.7,
-      maxCreatureSize: 'small',
-    })),
-    {
-      side: 'west',
-      x: -2.4,
-      z: 0,
-      width: 1.5,
-      sill: 6.03,
-      height: 2.04,
-      thickness: 0.8,
-      insideAlong: 22.5,
-      paneScale: 0.7,
-      maxCreatureSize: 'medium',
-    },
-    ...[-1, 1].map((sign) => ({
-      side: sign < 0 ? 'north' : 'south',
-      x: sideX,
-      z: sideZ * sign,
-      width: 0.628,
-      sill: 1.47,
-      height: 1.9884202480316162,
-      thickness: 0.8,
-      insideAlong: 17.5,
-      paneScale: 0.7,
-      exteriorRevealFeet: feet(0.2),
-    })),
-    {
-      side: 'east',
-      x: 5.17,
-      z: 0,
-      width: 0.82,
-      sill: 1.47,
-      height: 1.9884202480316162,
-      thickness: 0.6,
-      insideAlong: 22.5,
-      paneScale: 0.7,
-    },
-  ];
-  const origin = HEARTHFOLD_VILLAGE_SUPPORT.shrine.origin;
+  const definitions = profile.sourceWindows
+    ? HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.filter(
+        (part) => part.profileVersion === profile.version && part.floor === floor
+      )
+    : [
+        {
+          side: 'north',
+          x: 0,
+          z: -4.4,
+          width: 1.3,
+          sill: 1.07,
+          height: 3.885101556777954 - 1.07,
+          thickness: 0.8,
+          insideAlong: 7.5,
+          paneScale: 1,
+        },
+        ...[-2.15, 2.15].map((z) => ({
+          side: 'west',
+          x: -2.4,
+          z,
+          width: 0.58,
+          sill: 1.35,
+          height: 3.47680044 - 1.35,
+          thickness: 0.8,
+          insideAlong: z < 0 ? 7.5 : 32.5,
+          paneScale: 0.7,
+          maxCreatureSize: 'small',
+        })),
+        {
+          side: 'west',
+          x: -2.4,
+          z: 0,
+          width: 1.5,
+          sill: 6.03,
+          height: 2.04,
+          thickness: 0.8,
+          insideAlong: 22.5,
+          paneScale: 0.7,
+          maxCreatureSize: 'medium',
+        },
+        ...[-1, 1].map((sign) => ({
+          side: sign < 0 ? 'north' : 'south',
+          x: sideX,
+          z: sideZ * sign,
+          width: 0.628,
+          sill: 1.47,
+          height: 1.9884202480316162,
+          thickness: 0.8,
+          insideAlong: 17.5,
+          paneScale: 0.7,
+          exteriorRevealFeet: feet(0.2),
+        })),
+        {
+          side: 'east',
+          x: 5.17,
+          z: 0,
+          width: 0.82,
+          sill: 1.47,
+          height: 1.9884202480316162,
+          thickness: 0.6,
+          insideAlong: 22.5,
+          paneScale: 0.7,
+        },
+      ];
+  const origin = profile.origin;
+  const elevation = buildingLevelElevation(spec, floor);
   return definitions.map((part) => ({
     ...part,
     wall: buildingLocalToFeet(spec, {
@@ -438,14 +458,23 @@ export function hearthfoldVillageWindowFacades(spec, floor = 0) {
       z: feet(part.z - origin.z),
     }),
     widthFeet: feet(part.width),
-    sillFeet: feet(part.sill - (HEARTHFOLD_VILLAGE_SUPPORT.shrine.floorMetres ?? 0)),
+    sillFeet: feet(part.sill - (profile.floorMetres ?? 0)) - elevation,
     heightFeet: feet(part.height),
-    thickness: feet(part.thickness),
+    thickness: feet(part.thickness ?? profile.sourceWalls.thickness),
+    ...(profile.sourceWindows
+      ? {
+          maxCreatureSize: part.maxCreatureSize ?? 'small',
+          exteriorRevealFeet:
+            profile.round || part.sill + part.height > profile.sourceWalls.top ? 2 : 0.5,
+          roofOpening: part.sill + part.height > profile.sourceWalls.top,
+        }
+      : {}),
   }));
 }
 
-export function hearthfoldVillageShrineWindows(map, spec) {
-  return hearthfoldVillageWindowFacades(spec).map((part) => {
+export function hearthfoldVillageInteriorWindows(map, spec, floor = 0) {
+  const sourceWindows = !!getHearthfoldVillageSupport(spec)?.sourceWindows;
+  return hearthfoldVillageWindowFacades(spec, floor).map((part) => {
     const poses = {
       north: [part.insideAlong, 0, 0],
       south: [part.insideAlong, map.grid.rows * 5, Math.PI],
@@ -455,12 +484,14 @@ export function hearthfoldVillageShrineWindows(map, spec) {
     const [x, z, angle] = poses[part.side];
     const placement = hearthfoldAuthoredPlacement(
       map,
-      T.interiorWindow,
-      { x, y: part.sillFeet - feet(1.07) * part.paneScale, z },
+      sourceWindows ? part.interiorModelKey : T.interiorWindow,
+      { x, y: sourceWindows ? part.sillFeet : part.sillFeet - feet(1.07) * part.paneScale, z },
       angle,
       'path'
     );
-    for (const axis of ['x', 'y', 'z']) placement.persistedScale[axis] *= part.paneScale;
+    if (!sourceWindows) {
+      for (const axis of ['x', 'y', 'z']) placement.persistedScale[axis] *= part.paneScale;
+    }
     return placement;
   });
 }

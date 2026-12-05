@@ -2530,6 +2530,64 @@ test.each([
 });
 
 test.each([
+  ['clear floor beside furniture', null, 200],
+  ['the furniture itself', { id: 'terrain', x: 11, y: 0, z: 6 }, 422],
+])(
+  'measured furniture permits %s without blocking its entire tile',
+  async (_label, surface, status) => {
+    const { campaignId, player } = await table('2024', {
+      sceneTransform: (scene) => {
+        scene.terrain.placeables.push({
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-chair',
+          gridX: 2,
+          gridY: 1,
+          gridOffsetX: -0.3,
+          gridOffsetY: -0.3,
+          angleRadians: 0,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        });
+        scene.terrain.coverBounds = [
+          {
+            min: { x: 2.1, y: 0, z: 1.1 },
+            max: { x: 2.3, y: 0.6, z: 1.3 },
+          },
+        ];
+        scene.terrain.sceneryVisibility = {
+          version: 2,
+          sightOwners: [],
+          models: [
+            {
+              modelKey: 'hearthfold-cottage-chair',
+              supportMinY: 0,
+              bounds: { min: { x: -0.1, y: 0, z: -0.1 }, max: { x: 0.1, y: 0.6, z: 0.1 } },
+            },
+          ],
+        };
+        return scene;
+      },
+    });
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'move',
+        payload: {
+          target: { mapId: 'map-main', gridX: 2, gridY: 1, ...(surface ? { surface } : {}) },
+        },
+      },
+    ]);
+    expect(moved.status).toBe(status);
+  }
+);
+
+test.each([
   ['source-cave-stalagmite', 'source-cave-stalagmite', 200],
   ['mushroom-giant-cap', 'mushroom-giant-cap', 200],
   ['pure-poly-grass-01', 'pure-poly-grass-01', 200],

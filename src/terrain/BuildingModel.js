@@ -995,13 +995,30 @@ export function buildingEntryDoor(spec) {
   return spec.building?.entryDoor ? { ...ENTRY_DOOR, ...spec.building.entryDoor } : ENTRY_DOOR;
 }
 
+export function buildingExteriorDoors(spec) {
+  const primary = buildingEntryDoor(spec);
+  return [
+    { ...primary, id: 'main' },
+    ...(getHearthfoldVillageSupport(spec)?.extraDoors ?? []).map((door) => ({
+      ...primary,
+      ...door,
+    })),
+  ];
+}
+
+export function buildingExteriorDoor(spec, id = 'main') {
+  const door = buildingExteriorDoors(spec).find((entry) => entry.id === id);
+  if (!door) throw new Error('Choose an existing building entrance');
+  return door;
+}
+
 function balconyDoorOpening({ side, u, floor }) {
   return { ...ENTRY_DOOR, side, u, floor };
 }
 
 export function buildingWallApertures(spec) {
   return [
-    buildingEntryDoor(spec),
+    ...buildingExteriorDoors(spec),
     ...buildingWindows(spec),
     ...(spec.building?.balconies ?? []).map(balconyDoorOpening),
   ].map(({ side, u, floor, widthFeet, sillFeet, heightFeet }) => {

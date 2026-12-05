@@ -7,6 +7,7 @@ import {
   buildSurfaceRange,
   getSurfaceRoute,
   isFloorSurface,
+  SURFACE_BODY_RADIUS_FEET,
 } from '../../../terrain/SurfaceNavigation.js';
 import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
 import {
@@ -21,7 +22,22 @@ export function navigationGeometry(gm) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
   const unit = gm.spatial.tileWorldSize / 5;
-  let foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
+  const activeCover = () => {
+    const bounds =
+      world?.getMapSnapshot?.(mapId)?.terrain.coverBounds ??
+      gm.placeableMeshPool?.targetingCoverBounds?.() ??
+      [];
+    return new FootprintIndex(
+      bounds.map(({ min, max }) => ({
+        min: { x: min.x / unit, y: min.y / unit, z: min.z / unit },
+        max: { x: max.x / unit, y: max.y / unit, z: max.z / unit },
+      }))
+    );
+  };
+  let cover = activeCover();
+  let pool = gm.placeableMeshPool;
+  let poolRevision = pool?._revision;
+  let foreign = new FootprintIndex(world ? world.getObstacles({ mapId, excludeMapId: mapId }) : []);
   let worldRevision = world?.mapRevision;
   let activeGeometry = gm.terrainEngine.geometry;
   let activeRevision = activeGeometry.revision;
@@ -45,10 +61,15 @@ export function navigationGeometry(gm) {
       geometry === activeGeometry &&
       geometry.revision === activeRevision &&
       world?.mapRevision === worldRevision &&
+      gm.placeableMeshPool === pool &&
+      gm.placeableMeshPool?._revision === poolRevision &&
       sources.every(({ geometry: source, revision }) => source.revision === revision)
     )
       return;
-    foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
+    foreign = new FootprintIndex(world ? world.getObstacles({ mapId, excludeMapId: mapId }) : []);
+    cover = activeCover();
+    pool = gm.placeableMeshPool;
+    poolRevision = pool?._revision;
     worldRevision = world?.mapRevision;
     activeGeometry = geometry;
     activeRevision = geometry.revision;
@@ -56,7 +77,9 @@ export function navigationGeometry(gm) {
     supports.clear();
   };
   const local = (point) => ({ x: point.x * unit, y: point.y * unit, z: point.z * unit });
-  const foreignClear = (bounds) => {
+  const obstaclesClear = (bounds) => {
+    if (cover.inBounds(bounds).some((obstacle) => boundsIntersectSolid(bounds, obstacle, 1e-6)))
+      return false;
     if (!world) return true;
     const body = world.toCampaignBounds(mapId, { min: local(bounds.min), max: local(bounds.max) });
     return !foreign.inBounds(body).some((obstacle) => boundsIntersectSolid(body, obstacle, 1e-6));
@@ -74,15 +97,67 @@ export function navigationGeometry(gm) {
     },
     getNavigationPoints() {
       refresh();
-      return [
+      const points = [
         ...gm.terrainEngine.geometry.getNavigationPoints(),
         ...(world?.getPlannedStairNavigationPoints?.(mapId) || []),
       ];
+      const seen = new Set(points.map((point) => `${point.x}:${point.y}:${point.z}`));
+      const radius = SURFACE_BODY_RADIUS_FEET;
+      const geometry = gm.terrainEngine.geometry;
+      for (const bounds of cover.inBounds({
+        min: { x: 0, z: 0 },
+        max: { x: geometry.widthFeet, z: geometry.depthFeet },
+      })) {
+        const corners = [
+          [bounds.min.x - radius, bounds.min.z - radius],
+          [bounds.max.x + radius, bounds.min.z - radius],
+          [bounds.max.x + radius, bounds.max.z + radius],
+          [bounds.min.x - radius, bounds.max.z + radius],
+        ];
+        for (let edge = 0; edge < corners.length; edge++) {
+          const a = corners[edge],
+            b = corners[(edge + 1) % corners.length];
+          const divisions = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 5));
+          for (let i = 0; i < divisions; i++) {
+            const x = a[0] + ((b[0] - a[0]) * i) / divisions;
+            const z = a[1] + ((b[1] - a[1]) * i) / divisions;
+            if (
+              x < radius ||
+              z < radius ||
+              x > geometry.widthFeet - radius ||
+              z > geometry.depthFeet - radius
+            )
+              continue;
+            const support = geometry.findSupport(x, z, {
+              belowFeet: bounds.min.y + MAX_STEP_HEIGHT_FEET,
+              clearanceFeet: 0,
+            });
+            if (
+              !support ||
+              bounds.min.y >= support.heightFeet + 5 ||
+              bounds.max.y <= support.heightFeet
+            )
+              continue;
+            const key = `${x}:${support.heightFeet}:${z}`;
+            if (
+              seen.has(key) ||
+              !obstaclesClear({
+                min: { x: x - radius, y: support.heightFeet + 1e-6, z: z - radius },
+                max: { x: x + radius, y: support.heightFeet + 5 - 1e-6, z: z + radius },
+              })
+            )
+              continue;
+            seen.add(key);
+            points.push({ x, y: support.heightFeet, z });
+          }
+        }
+      }
+      return points;
     },
     isGroundSpaceClear(bounds, belowFeet) {
       refresh();
       return (
-        gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet) && foreignClear(bounds)
+        gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet) && obstaclesClear(bounds)
       );
     },
     findSupport(x, z, options) {
@@ -142,11 +217,18 @@ export function navigationGeometry(gm) {
     },
     isSpaceClear(bounds) {
       refresh();
-      return gm.terrainEngine.geometry.isSpaceClear(bounds) && foreignClear(bounds);
+      return gm.terrainEngine.geometry.isSpaceClear(bounds) && obstaclesClear(bounds);
     },
     isSweptSpaceClear(start, end, radius, bottom, top) {
       refresh();
       if (!gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top))
+        return false;
+      const localBody = sweptBodyCell(start, end, radius, bottom + 1e-6, top - 1e-6);
+      if (
+        cover
+          .inBounds(localBody.bounds)
+          .some((obstacle) => cellIntersectsSolid(localBody, obstacle))
+      )
         return false;
       if (!world) return true;
       const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
@@ -155,6 +237,16 @@ export function navigationGeometry(gm) {
       return !foreign.inBounds(body.bounds).some((obstacle) => cellIntersectsSolid(body, obstacle));
     },
   };
+}
+
+function prepareSurfacePoint(cell, spatial) {
+  const unit = spatial.tileWorldSize / FEET_PER_GRID_SQUARE;
+  cell.world = {
+    x: (cell.xFeet ?? (cell.gridX + 0.5) * 5) * unit,
+    y: cell.heightFeet * unit,
+    z: (cell.zFeet ?? (cell.gridY + 0.5) * 5) * unit,
+  };
+  cell.height = spatial.elevationUnit > 0 ? cell.world.y / spatial.elevationUnit : 0;
 }
 
 function getTokenSurfaceRange(token, allowance = null) {
@@ -209,12 +301,7 @@ function getTokenSurfaceRange(token, allowance = null) {
       ),
   });
   for (const cell of range.tiles.values()) {
-    cell.world = {
-      x: (cell.xFeet ?? (cell.gridX + 0.5) * 5) / feetPerWorld,
-      y: cell.heightFeet / feetPerWorld,
-      z: (cell.zFeet ?? (cell.gridY + 0.5) * 5) / feetPerWorld,
-    };
-    cell.height = gm.spatial.elevationUnit > 0 ? cell.world.y / gm.spatial.elevationUnit : 0;
+    prepareSurfacePoint(cell, gm.spatial);
   }
   range.mode = settings.mode;
   range.visibleLayers = gm.terrainEngine.visibleLayers;
@@ -264,6 +351,7 @@ function requestSurfaceMovement(token, destination, range) {
     throw new Error('That floor is outside the reachable supported movement range');
   }
   if (!route.length) return { goal: null, cost: 0, distance: 0, speedMode: range.mode };
+  for (const cell of route) prepareSurfacePoint(cell, gm.spatial);
   const data = this._tokenAnimationData.get(token);
   if (!token.__threeMesh || !data?.actions.walk || !data?.profile) {
     throw new Error('Wait for the creature movement animations to finish loading');

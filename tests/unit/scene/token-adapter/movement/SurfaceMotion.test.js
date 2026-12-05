@@ -7,6 +7,14 @@ import { linkTokenCharacter } from '../../../../../src/entities/creatures/TokenM
 import FallingController from '../../../../../src/ui/characters/FallingController.js';
 import { getTokenCharacter } from '../../../../../src/ui/characters/characterServices.js';
 import { rollDiceExpression } from '../../../../../src/systems/dice/dice.js';
+import { navigationGeometry } from '../../../../../src/scene/token-adapter/movement/SurfaceMotion.js';
+import {
+  buildSurfaceRange,
+  getSurfaceRoute,
+} from '../../../../../src/terrain/SurfaceNavigation.js';
+import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
+import { sceneState } from '../../../../helpers/sceneState.js';
+import { boundsIntersectSolid } from '../../../../../src/terrain/ConvexGeometry.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(async ({ expression }) => ({
@@ -79,13 +87,193 @@ function fixture() {
   return { gm, engine, token, adapter, combat };
 }
 
-function finish({ token, adapter }) {
+function finish({ token, adapter }, observe = () => {}) {
   for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(token); frame++) {
     adapter._updateForwardMovements(1 / 60);
     adapter._updatePlannedMovements();
+    observe(token);
   }
   expect(adapter.isMovementInProgress(token)).toBe(false);
 }
+
+function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
+  const context = fixture();
+  const { gm, engine, token } = context;
+  engine.geometry.load({ version: 1, volumes: [] });
+  token.world = { ...start };
+  token.gridX = Math.floor(start.x);
+  token.gridY = Math.floor(start.z);
+  token.__threeMesh.position.set(start.x, start.y, start.z);
+  const scene = sceneState({ characterId: token.characterSheetId, name: 'Bridge Scout' });
+  scene.version = 2;
+  scene.grid = {
+    cols: 10,
+    rows: 5,
+    tileWorldSize: 1,
+    plannedInterior: true,
+    exteriorWalls: true,
+    interiorMask: Array.from({ length: 5 }, () => Array(10).fill(true)),
+  };
+  scene.terrain.heights = engine.save().heights;
+  scene.terrain.geometry = engine.geometry.save();
+  scene.terrain.coverBounds = coverBounds;
+  scene.creatures[0].gridX = token.gridX;
+  scene.creatures[0].gridY = token.gridY;
+  scene.creatures[0].pose.world = { ...token.world };
+  gm.campaignWorld = CampaignWorld.fromScene(scene, {
+    ruleset: '2014',
+    library: gm.characterServices.library,
+  });
+  gm.campaignMapId = 'map-main';
+  token.mapId = gm.campaignMapId;
+  expect(engine.geometry.hasVolumes).toBe(false);
+  return context;
+}
+
+test('click-to-walk in a flat furnished interior uses collision-aware movement even without terrain volumes', () => {
+  const cover = { min: { x: 1.1, y: 0, z: 0.1 }, max: { x: 1.9, y: 0.6, z: 0.9 } };
+  const context = furnishedInterior([cover]);
+  const { token, adapter } = context;
+  let crossedFurniture = false;
+  try {
+    expect(adapter.requestMoveToGrid(token, 3, 0)).toBeTruthy();
+    finish(context, (actor) => {
+      const body = {
+        min: { x: actor.world.x - 0.1, y: actor.world.y + 1e-6, z: actor.world.z - 0.1 },
+        max: { x: actor.world.x + 0.1, y: actor.world.y + 1, z: actor.world.z + 0.1 },
+      };
+      if (boundsIntersectSolid(body, cover)) crossedFurniture = true;
+    });
+    expect(crossedFurniture).toBe(false);
+    expect(token.world).toEqual({ x: 3.5, y: 0, z: 0.5 });
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each([
+  [1.2, true],
+  [1, true],
+  [0.99, false],
+])(
+  'a %s-foot furniture gap uses physical clearance rather than blocking its whole grid square',
+  (gap, passable) => {
+    const covers = [
+      { min: { x: 0, y: 0, z: 1 }, max: { x: 2, y: 0.6, z: 4 } },
+      { min: { x: (10 + gap) / 5, y: 0, z: 1 }, max: { x: 10, y: 0.6, z: 4 } },
+    ];
+    const x = (10 + gap / 2) / 5;
+    const context = furnishedInterior(covers, { x, y: 0, z: 0.5 });
+    const { token, adapter } = context;
+    try {
+      const range = adapter.getTokenMovementRange(token);
+      const goal = { x: x * 5, y: 0, z: 12.5 };
+      const route = getSurfaceRoute(range, Math.floor(x), 2, { heightFeet: 0, nearFeet: goal });
+      if (!passable) {
+        expect(route).toBeNull();
+        return;
+      }
+      expect(route).not.toBeNull();
+      expect(
+        adapter.requestMoveToSurface(token, {
+          kind: 'floor',
+          point: { x, y: 0, z: 2.5 },
+          normal: { x: 0, y: 1, z: 0 },
+        })
+      ).toBeTruthy();
+      let overlap = false;
+      finish(context, (actor) => {
+        const body = {
+          min: { x: actor.world.x - 0.1, y: 1e-6, z: actor.world.z - 0.1 },
+          max: { x: actor.world.x + 0.1, y: 1, z: actor.world.z + 0.1 },
+        };
+        if (covers.some((cover) => boundsIntersectSolid(body, cover))) overlap = true;
+      });
+      expect(overlap).toBe(false);
+      expect(token.world.x).toBeCloseTo(x, 6);
+      expect(token.world.z).toBeCloseTo(2.5, 6);
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test.each([false, true])(
+  'surface routes avoid local furniture rather than walking through it on a connected map %s',
+  (connected) => {
+    const engine = new TerrainEngine(5, 3);
+    const coverBounds = [
+      {
+        min: { x: 2.1, y: 0, z: 1.1 },
+        max: { x: 2.9, y: 0.6, z: 1.9 },
+      },
+    ];
+    const map = {
+      id: 'floor',
+      grid: { cols: 5, rows: 3, tileWorldSize: 1 },
+      terrain: { coverBounds },
+    };
+    const gm = {
+      terrainEngine: engine,
+      campaignMapId: map.id,
+      spatial: { tileWorldSize: 1 },
+      ...(connected
+        ? {
+            campaignWorld: {
+              mapRevision: 0,
+              getMapSnapshot: () => map,
+              listLocationMaps: () => [{ id: map.id }],
+              getObstacles: ({ mapId }) => {
+                if (mapId !== map.id)
+                  throw new Error('Movement must query the authorized active area');
+                return [];
+              },
+              getMapGeometry: () => engine.geometry,
+              toCampaignPosition: (_id, point) => ({
+                x: point.x * 5,
+                y: point.y * 5,
+                z: point.z * 5,
+              }),
+              toCampaignBounds: (_id, bounds) => bounds,
+            },
+          }
+        : { placeableMeshPool: { _revision: 0, targetingCoverBounds: () => coverBounds } }),
+    };
+    const geometry = navigationGeometry(gm);
+    const range = buildSurfaceRange({
+      geometry,
+      start: { gridX: 0, gridY: 1, heightFeet: 0 },
+      speedFeet: 40,
+    });
+    expect(
+      getSurfaceRoute(range, 2, 1, {
+        heightFeet: 0,
+        nearFeet: { x: 12.5, y: 0, z: 7.5 },
+      })
+    ).toBeNull();
+    const route = getSurfaceRoute(range, 4, 1, { heightFeet: 0 });
+    expect(route).not.toBeNull();
+    expect(route.some((cell) => cell.gridY !== 1)).toBe(true);
+    expect(
+      geometry.isSweptSpaceClear({ x: 2.5, y: 0, z: 7.5 }, { x: 22.5, y: 0, z: 7.5 }, 0.5, 0, 5)
+    ).toBe(false);
+    expect(
+      geometry.isSpaceClear({
+        min: { x: 11, y: 5, z: 6 },
+        max: { x: 14, y: 10, z: 9 },
+      })
+    ).toBe(true);
+    coverBounds.length = 0;
+    if (connected) gm.campaignWorld.mapRevision++;
+    else gm.placeableMeshPool._revision++;
+    expect(
+      geometry.isSpaceClear({
+        min: { x: 11, y: 0.001, z: 6 },
+        max: { x: 14, y: 5, z: 9 },
+      })
+    ).toBe(true);
+  }
+);
 
 test('a live creature walks the approved stair route, spends its cost and saves upper-floor support', () => {
   const context = fixture();

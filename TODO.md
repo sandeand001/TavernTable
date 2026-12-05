@@ -785,13 +785,41 @@ props, not just the four initial shelf finishes.
   - [ ] **Village and city building backlog** - Generate appropriate buildings
         by settlement size and purpose; no settlement needs every entry. Each
         type needs genuine structural and interior variation, not just a reskin.
+        Completed village batch: family cottage, longhouse, windmill and watermill.
+        All four source-backed exterior/layout concepts are approved: a
+        4-6-person family home with a sleeping loft, a 10-12-person communal
+        longhouse and two grain mills for 2-3 workers each. Four exteriors,
+        eight furnished floors, seven linked entrances, 25 mapped windows,
+        full-size static milling equipment and animated sails/wheel are
+        implemented. Review corrections fit interior glazing and full-frame
+        interaction, remove opaque window shadows and duplicate terrain water,
+        retain walls below mill windows, fit the windmill arch and longhouse
+        loading doorway, and vary saved blanket colours. Upper stair openings
+        show only three descending, uncompressed treads rather than a full
+        lower flight. Redundant flat-room geometry subdivision is removed;
+        measured mill transitions are approximately 0.3-0.5 seconds.
+        Physical access, portable backup and real save/reopen checks pass.
+        The corrected playable review is saved separately from the original;
+        this batch and its review corrections are accepted.
+        Shared interaction consistency: old/new window frames and staircase
+        bottom areas use the same host/player hit-target path, not separate
+        building-specific controls.
+        Interior movement, including flat rooms without terrain volumes, now
+        selects the shared collision-aware route around existing furniture
+        bounds. Regression checks exercise click-to-walk and the animated path,
+        not only a directly invoked route planner.
+        Routing now includes fractional clear-space waypoints and exact floor
+        approaches around furniture rather than excluding partially occupied
+        squares. The blue outer reachability perimeter remains, without outlines
+        around enclosed obstacle holes.
+        Next design group: the unfinished city residential buildings below.
         Illustrative candidates and distinguishing needs:
     - **Village residential**
       - [x] Modest cottage.
       - [x] Compact log home.
-      - [ ] Family cottage.
+      - [x] Family cottage (completed and reviewed).
       - [x] Farmhouse with food storage and a yard (visually accepted).
-      - [ ] Longhouse with shared living space.
+      - [x] Longhouse with shared living space (completed and reviewed).
     - **Village trades**
       - [x] General shop with counter and goods.
       - [x] Blacksmith with forge and anvil.
@@ -817,8 +845,8 @@ props, not just the four initial shelf finishes.
       - [x] Watch post (visually accepted: native Village tower
             for 2–4 guards, roofed Camps lookout for two, and a palisade
             gate/checkpoint with a single-level staff shelter).
-      - [ ] Windmill with machinery and surroundings.
-      - [ ] Watermill with machinery and surroundings.
+      - [x] Windmill with machinery and surroundings (completed and reviewed).
+      - [x] Watermill with machinery and surroundings (completed and reviewed).
     - **City residential**
       - [ ] Compact row house.
       - [x] Multi-storey townhouse.
@@ -2111,10 +2139,13 @@ do not equate passing physical tests with satisfying the artistic requirement.
 
 ### Parked UX work and verification gates
 
-- [ ] **S7 - Creation-control refinement** - Revisit structure creation, selection
-      and direct manipulation after the generation/map workflows settle. Keep
-      this parked item visible; the current illustrated builder is a foundation,
-      not the final creation UX.
+- [ ] **S7 - A way to place and manipulate structures** - Provide a clear DM
+      workflow to choose an approved structure, place it on the map, then select,
+      move, rotate and adjust it. Preserve its doors, connected interiors,
+      furnishings and saved state. Revisit structure creation, selection and
+      direct manipulation after the generation/map workflows settle; the current
+      illustrated builder is a foundation, not the final creation UX. Keep this
+      control work separate from completing the structure designs.
 - [ ] **S8 - Representative-scene and performance gates** - Apply across S1-S7:
       compare village, dense city, flat/cliff/mountain castle and natural cave
       scenes at their intended sizes. Validate real input/pathfinding latency,
@@ -2983,10 +3014,11 @@ tracked below; this is not a claim of production readiness.
       create/render/edit/save/reopen smoke pass. Formatting, JS/CSS/layering
       checks and contract types pass. This is local implementation evidence,
       not published CI success or complete licensed-art certification.
-- [ ] **Publish the pending cleanup and finish PR #30 delivery** - In progress;
-      keep this separate from completed implementation. Review and publish the exact
-      candidate only after the agreed local QA process permits it, then require
-      the configured CI result before merging. The offline-engine startup and
+- [x] **Publish the cleanup and restore PR #30 CI** - Published application
+      cleanup `41bfb20` and workflow documentation `1a48d33` through the normal
+      project hooks. [Exact-head CI](https://github.com/sandeand001/TavernTable/actions/runs/47284183364)
+      passed all 16 jobs on `1a48d33`, including all eight browser shards.
+      The offline-engine startup and
       original preset workflow pass (2/2); two bounded real-host, same-map
       observer/movement probes also pass with public models. These do not
       revalidate the complete original private-art architecture journey or
@@ -2996,8 +3028,11 @@ tracked below; this is not a claim of production readiness.
       The committed application candidate `41bfb20` passed all 11 selected local
       gates and 5,902 tests without skips. The owner retired the experimental
       blocking verifier for TavernTable; normal project hooks and required
-      GitHub CI remain. Push, current-head CI confirmation and merge remain
-      outstanding.
+      GitHub CI remain; publication and CI recovery are complete.
+- [x] **Merge PR #30 after final approval** - Merged into `main` as `4295a43`
+      after explicit owner approval. Reconfirmed all 16 checks passed on
+      `1a48d33` and that it included current `main`; the normal merge matched
+      that exact head without bypassing protections.
 - [x] **Self-host pinned browser engines and verify offline startup** - Local
       hosting serves the pinned browser engines/addons without exposing
       dependency internals. Actual Chrome startup succeeds with external engine

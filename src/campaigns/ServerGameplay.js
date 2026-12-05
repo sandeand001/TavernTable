@@ -451,9 +451,19 @@ export async function movePlayerActor(
     });
   }
 
+  const measuredModels = new Set(
+    map.terrain.coverBounds?.length
+      ? (map.terrain.sceneryVisibility?.models || []).map((model) => model.modelKey)
+      : []
+  );
   const blocked = new Set(
     map.terrain.placeables
-      .filter(blocksCreatureMovement)
+      // Measured furnishings use physical bounds instead of an additional whole-tile veto.
+      .filter(
+        (entry) =>
+          blocksCreatureMovement(entry) &&
+          !(['structure', 'building'].includes(entry.type) && measuredModels.has(entry.modelKey))
+      )
       .map((entry) => `${entry.gridX},${entry.gridY}`)
   );
   const unlinked = ownerFreeRoam && !runtime.combat.active && !actor.characterSheetId;
