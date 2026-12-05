@@ -14,12 +14,13 @@ import { validatePlayerAssets } from '../../../../src/campaigns/PlayerPublicProt
 import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
 
 test.each([
-  ['stairs', 10],
-  ['spiral-stairs', 10],
-  ['ramp', 7.3],
+  ['stairs', 10, null],
+  ['spiral-stairs', 10, null],
+  ['ramp', 7.3, null],
+  ['stairs', 10, 'hearthfold-straight'],
 ])(
   'the upper opening depicts %s for the DM and player without exposing the lower room',
-  (kind, rise) => {
+  (kind, rise, stairProfile) => {
     const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
     const context = { ruleset: '2014', library };
     const original = sceneState();
@@ -40,6 +41,7 @@ test.each([
         {
           id: 'flight',
           kind,
+          ...(stairProfile ? { stairProfile } : {}),
           downDirection: 'north',
           ends: ['a', 'b'].map((areaId) => ({ areaId, xFeet: 25, zFeet: 25 })),
         },
@@ -87,7 +89,26 @@ test.each([
     expect(clipInteriorStairwellFace({ id: 'wall' }, side, openings)).toEqual([side]);
     expect(bounds.min.y).toBeLessThan(0);
     expect(bounds.max.y).toBeLessThanOrEqual(0.005);
-    expect(bounds.min.y).toBeGreaterThanOrEqual(-0.5 - 1e-5);
+    const depth = 0.5;
+    expect(bounds.min.y).toBeGreaterThanOrEqual(-depth - 1e-5);
+    if (stairProfile) {
+      const positions = preview.children[0].geometry.getAttribute('position');
+      const normals = preview.children[0].geometry.getAttribute('normal');
+      const treads = new Set();
+      for (let index = 0; index < positions.count; index++)
+        if (normals.getY(index) > 0.9 && positions.getY(index) < -1e-5)
+          treads.add(Math.round(positions.getY(index) * 100000));
+      const heights = [...treads].sort((a, b) => b - a).map((y) => y / 100000);
+      expect(heights.length).toBeGreaterThanOrEqual(3);
+      expect(heights.length).toBeLessThanOrEqual(4);
+      const physicalSteps = world.getPlannedStairLayout(prepared.connections[0].passageId).steps;
+      const expected = physicalSteps
+        .map((step) => (step.bounds.max.y - rise) / 5)
+        .filter((y) => y < -1e-5)
+        .sort((a, b) => b - a)
+        .slice(0, heights.length);
+      heights.forEach((height, index) => expect(height).toBeCloseTo(expected[index], 4));
+    }
     const heights = new Set(
       Array.from(preview.children[0].geometry.getAttribute('position').array)
         .filter((_value, index) => index % 3 === 1)
@@ -130,7 +151,7 @@ test.each([
     expect(publicPreview).toBeDefined();
     publicPreview.children[0].geometry.computeBoundingBox();
     expect(publicPreview.children[0].geometry.boundingBox.min.y).toBeGreaterThanOrEqual(
-      -0.5 - 1e-5
+      -depth - 1e-5
     );
     const malformed = JSON.parse(JSON.stringify(assets));
     malformed.logicalPassages.find(({ id }) => id === passage.id).stairRelief.positions[0] = 100000;

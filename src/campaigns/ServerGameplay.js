@@ -39,6 +39,17 @@ import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import {
+  furnitureAtFloor,
+  furnitureTraversal,
+  placedFurniture,
+} from '../entities/creatures/FurnitureNavigation.js';
+import {
+  availableBunks,
+  placedBunk,
+  sameBunkBed,
+  validBunk,
+} from '../entities/creatures/BunkOccupancy.js';
 import { placementPose } from './CharacterPlacementGeometry.js';
 import {
   logicalPassageLandingOccupied,
@@ -56,9 +67,20 @@ function followMovedCreature(scene, moved) {
     scene.view = focusCampaignSceneView(scene.view, moved.id, moved.mapId, moved.pose.world);
 }
 
-function canPlayerEmote(saved, character, library) {
+function canPlayerEmote(saved, character, library, world) {
+  const map = world.getMap(saved.mapId ?? 'map-main');
+  const tile = map.grid.tileWorldSize;
+  const usingFurniture =
+    saved.pose.bunk ||
+    placedFurniture(map).some(
+      (target) =>
+        Math.floor(target.floor.x / tile) === saved.gridX &&
+        Math.floor(target.floor.z / tile) === saved.gridY &&
+        Math.abs(target.floor.y - saved.pose.world.y) <= tile * 0.05
+    );
   return (
     saved.pose.kind === 'ground' &&
+    !usingFurniture &&
     !library.rules.movementImpaired(character) &&
     !character.conditions.includes('prone')
   );
@@ -96,6 +118,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
       facingAngle: saved.facingAngle,
       movementSettings: { ...saved.movement },
       flightActive: saved.pose.kind === 'flight',
+      ...(saved.pose.bunk ? { bunk: copy(saved.pose.bunk) } : {}),
     };
     if (saved.characterId) linkTokenCharacter(actor, library, saved.characterId);
     return actor;
@@ -185,7 +208,12 @@ export function playerGameplayState(
         const movement = playerMovementBudget(runtime.combat, actor);
         const permittedTurn = !status.active || status.isTurn;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
-        const canEmote = canPlayerEmote(saved, library.get(actor.characterSheetId), library);
+        const canEmote = canPlayerEmote(
+          saved,
+          library.get(actor.characterSheetId),
+          library,
+          runtime.world
+        );
         const availableActions = runtime.combat.availableActions(actor);
         const standing = runtime.combat.standingAvailability(actor);
         const flightCharacter = runtime.combat.movementCharacter(
@@ -413,6 +441,11 @@ export async function movePlayerActor(
     throw gameplayError('Choose a valid destination on this actor map', 'invalid-destination');
   if (groundBatch && (runtime.combat.active || saved.pose.kind !== 'ground'))
     throw gameplayError('This route requires a separate world command', 'ground-batch-unavailable');
+  if (
+    target.bunk !== undefined &&
+    (!validBunk(target.bunk) || saved.pose.kind !== 'ground' || closest)
+  )
+    throw gameplayError('Choose a valid upper or lower bunk', 'invalid-destination');
   if (saved.pose.kind === 'flight' && target.surface !== undefined)
     throw gameplayError(
       'Choose a flying elevation rather than a ground surface',
@@ -436,10 +469,36 @@ export async function movePlayerActor(
   )
     throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   const map = runtime.world.getMap(actor.mapId);
+  const furniture = placedFurniture(map);
+  const bunk = target.bunk ? copy(target.bunk) : null;
+  if (bunk) {
+    if (
+      !placedBunk(map, bunk) ||
+      Math.floor(bunk.world.x / map.grid.tileWorldSize) !== target.gridX ||
+      Math.floor(bunk.world.z / map.grid.tileWorldSize) !== target.gridY
+    )
+      throw gameplayError('That bunk bed is no longer available', 'invalid-destination');
+    const levels = availableBunks(
+      scene.creatures.filter(
+        (entry) => (scene.version === 3 ? entry.mapId : 'map-main') === actor.mapId
+      ),
+      bunk,
+      actor.id
+    );
+    if (!levels.length)
+      throw gameplayError('Both bunks are occupied. Choose another bed.', 'bunk-occupied');
+    if (levels.length === 1) bunk.level = levels[0];
+  }
   const occupied = [];
   const unit = map.grid.tileWorldSize / 5;
   for (const other of runtime.actors) {
     if (other === actor || !runtime.world.sharesLocation(other.mapId, actor.mapId)) continue;
+    if (
+      other.mapId === actor.mapId &&
+      sameBunkBed(other.bunk, bunk) &&
+      other.bunk.level !== bunk.level
+    )
+      continue;
     const position = runtime.world.toMapPosition(
       actor.mapId,
       runtime.world.toCampaignPosition(other.mapId, other.world)
@@ -451,9 +510,19 @@ export async function movePlayerActor(
     });
   }
 
+  const measuredModels = new Set(
+    map.terrain.coverBounds?.length
+      ? (map.terrain.sceneryVisibility?.models || []).map((model) => model.modelKey)
+      : []
+  );
   const blocked = new Set(
     map.terrain.placeables
-      .filter(blocksCreatureMovement)
+      // Measured furnishings use physical bounds instead of an additional whole-tile veto.
+      .filter(
+        (entry) =>
+          blocksCreatureMovement(entry) &&
+          !(['structure', 'building'].includes(entry.type) && measuredModels.has(entry.modelKey))
+      )
       .map((entry) => `${entry.gridX},${entry.gridY}`)
   );
   const unlinked = ownerFreeRoam && !runtime.combat.active && !actor.characterSheetId;
@@ -461,12 +530,15 @@ export async function movePlayerActor(
   if (status && ((status.active && !status.isTurn) || status.busy || status.downed))
     throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
   const range = buildSurfaceRange({
-    geometry: navigationGeometry({
-      campaignWorld: runtime.world,
-      campaignMapId: actor.mapId,
-      spatial: { tileWorldSize: map.grid.tileWorldSize },
-      terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
-    }),
+    geometry: navigationGeometry(
+      {
+        campaignWorld: runtime.world,
+        campaignMapId: actor.mapId,
+        spatial: { tileWorldSize: map.grid.tileWorldSize },
+        terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+      },
+      furnitureAtFloor(furniture, actor.world)
+    ),
     start: {
       gridX: actor.gridX,
       gridY: actor.gridY,
@@ -479,6 +551,11 @@ export async function movePlayerActor(
       ? getTokenMovementSettings(actor).speed
       : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
+    canTraverse: furnitureTraversal(furniture, {
+      start: { gridX: actor.gridX, gridY: actor.gridY, world: actor.world },
+      tileWorldSize: map.grid.tileWorldSize,
+      bunk,
+    }),
     isOccupied: (x, y, height, bodyHeight) =>
       blocked.has(`${x},${y}`) ||
       occupied.some(
@@ -514,6 +591,16 @@ export async function movePlayerActor(
     if (!support || Math.abs(support.heightFeet - y) > 1e-4)
       throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   }
+  const furniturePoint =
+    bunk?.world ??
+    (selectedSurface
+      ? {
+          x: selectedSurface.x * unit,
+          y: selectedSurface.y * unit,
+          z: selectedSurface.z * unit,
+        }
+      : null);
+  const requestedFurniture = furnitureAtFloor(furniture, furniturePoint);
   const goal = closest
     ? closestMovementCandidate(
         [...range.tiles.values()].map((cell) => ({
@@ -541,12 +628,18 @@ export async function movePlayerActor(
           surfaceId: goal.surfaceId,
           heightFeet: goal.heightFeet,
         }
-      : selectedSurface
-        ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
-        : {}
+      : requestedFurniture
+        ? {
+            surfaceId: selectedSurface?.id ?? null,
+            heightFeet: requestedFurniture.floor.y / unit,
+          }
+        : selectedSurface
+          ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
+          : {}
   );
-  if (!route?.length)
+  if (!route || (!route.length && !bunk))
     throw gameplayError('That destination is blocked or beyond your movement', 'unreachable');
+  if (!route.length) route.push({ ...range.start, cost: 0 });
   if (
     selectedSurface &&
     Math.abs(route.at(-1).heightFeet - selectedSurface.y) > MAX_STEP_HEIGHT_FEET + 1e-5
@@ -570,19 +663,32 @@ export async function movePlayerActor(
       }
     : copy(scene);
   const moved = next.creatures.find((entry) => entry.id === actor.id);
-  const destination = {
-    x: (last.xFeet ?? (last.gridX + 0.5) * 5) * unit,
-    y: last.heightFeet * unit,
-    z: (last.zFeet ?? (last.gridY + 0.5) * 5) * unit,
-  };
+  // Furniture entry follows the clear standing route but retains its registered rest anchor.
+  const selectedFurniture =
+    distanceFeet === 0 &&
+    last === route.at(-1) &&
+    last.gridX === target.gridX &&
+    last.gridY === target.gridY
+      ? requestedFurniture
+      : null;
+  const destination = selectedFurniture
+    ? { ...selectedFurniture.floor }
+    : {
+        x: (last.xFeet ?? (last.gridX + 0.5) * 5) * unit,
+        y: last.heightFeet * unit,
+        z: (last.zFeet ?? (last.gridY + 0.5) * 5) * unit,
+      };
   let routeOrigin = actor.world;
   let routeFacing = actor.facingAngle;
   const approvedRoute = route.slice(0, route.indexOf(last) + 1).map((step) => {
-    const world = {
-      x: (step.xFeet ?? (step.gridX + 0.5) * 5) * unit,
-      y: step.heightFeet * unit,
-      z: (step.zFeet ?? (step.gridY + 0.5) * 5) * unit,
-    };
+    const world =
+      step === last
+        ? { ...destination }
+        : {
+            x: (step.xFeet ?? (step.gridX + 0.5) * 5) * unit,
+            y: step.heightFeet * unit,
+            z: (step.zFeet ?? (step.gridY + 0.5) * 5) * unit,
+          };
     const dx = world.x - routeOrigin.x;
     const dz = world.z - routeOrigin.z;
     if (Math.hypot(dx, dz) > 1e-6) routeFacing = facingAngleFromDirection(dx, dz);
@@ -604,7 +710,7 @@ export async function movePlayerActor(
       'This fall requires a separate world command',
       ownerFreeRoam ? 'owner-movement-unavailable' : 'ground-batch-unavailable'
     );
-  if (!unlinked) {
+  if (!unlinked && last.cost > 0) {
     const ticket = runtime.combat.beginConnectionMovement(actor, last.cost);
     runtime.combat.finishMovement(ticket, last.cost);
   }
@@ -615,7 +721,9 @@ export async function movePlayerActor(
     kind: 'ground',
     world: destination,
     ...(last.surfaceId !== 'terrain' ? { surfaceId: last.surfaceId } : {}),
+    ...(bunk && selectedFurniture ? { bunk } : {}),
   };
+  if (moved.pose.bunk) approvedRoute.at(-1).pose.bunk = copy(moved.pose.bunk);
   const fall =
     distanceFeet > 0
       ? await applyPlayerFall(
@@ -1113,7 +1221,7 @@ export async function executePlayerCommand(
     if (
       !action ||
       !['emotes', 'actions'].includes(action.group) ||
-      !canPlayerEmote(saved, character, library)
+      !canPlayerEmote(saved, character, library, runtime.world)
     )
       throw gameplayError(
         'Choose an available visual action for a grounded, standing creature',
@@ -1143,12 +1251,12 @@ export async function executePlayerCommand(
       if (!wall)
         throw gameplayError('Take Cover requires a supporting adjacent wall', 'cover-unavailable');
       const placement = coverDestination(actor.world, wall, metrics.back * tile, tile);
-      next = copy(scene);
+      if (next === scene) next = copy(scene);
       const covered = next.creatures.find((entry) => entry.id === actor.id);
       covered.pose.world = placement.goal;
       covered.facingAngle = placement.facingAngle;
-      encodeScene(next, { ruleset: library.ruleset, library });
     }
+    if (next !== scene) encodeScene(next, { ruleset: library.ruleset, library });
     return {
       scene: next,
       receipt: {

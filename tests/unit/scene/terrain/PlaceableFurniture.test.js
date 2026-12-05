@@ -1,0 +1,153 @@
+import * as three from 'three';
+import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
+import { PickingService } from '../../../../src/scene/picking/PickingService.js';
+import { blocksCreatureMovement } from '../../../../src/terrain/PlaceableCollision.js';
+
+function fixture() {
+  const scene = new three.Scene();
+  const camera = new three.OrthographicCamera(-2, 2, 2, -2, 0.01, 20);
+  camera.position.set(3.2, 6, 4.8);
+  camera.up.set(0, 0, -1);
+  camera.lookAt(3.2, 0, 4.8);
+  camera.updateMatrixWorld(true);
+  const gm = {
+    cols: 10,
+    rows: 10,
+    is3DModeActive: () => true,
+    getTerrainHeight: () => 0,
+    threeSceneManager: {
+      three,
+      scene,
+      camera,
+      canvas: {
+        width: 200,
+        height: 200,
+        getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }),
+      },
+    },
+    spatial: {
+      tileWorldSize: 1,
+      worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+    },
+  };
+  const pool = new PlaceableMeshPool({ gameManager: gm });
+  pool._three = three;
+  gm.placeableMeshPool = pool;
+  const mesh = new three.InstancedMesh(
+    new three.BoxGeometry(0.25, 0.02, 0.25).translate(0, 0.22811, 0),
+    new three.MeshBasicMaterial(),
+    1
+  );
+  const matrix = new three.Matrix4().compose(
+    new three.Vector3(3.2, 2, 4.8),
+    new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), Math.PI / 2),
+    new three.Vector3(2, 2, 2)
+  );
+  mesh.setMatrixAt(0, matrix);
+  scene.add(mesh);
+  pool._groups.set('chair', { instancedMesh: mesh });
+  pool._metadata.set(
+    'chair',
+    new Map([[0, { source: { type: 'structure', modelKey: 'hearthfold-cottage-chair' } }]])
+  );
+  return { gm, pool, mesh, scene };
+}
+
+test('furniture contact targets retain instance translation, rotation, scale and floor elevation', () => {
+  const { pool, mesh } = fixture();
+  const [target] = pool.furnitureTargets();
+  expect(target.floor.x).toBeCloseTo(3.2, 6);
+  expect(target.floor.y).toBe(2);
+  expect(target.floor.z).toBeCloseTo(4.8, 6);
+  expect(target.point.x).toBeCloseTo(3.2);
+  expect(target.point.y).toBeCloseTo(2.47622, 5);
+  expect(target.point.z).toBeCloseTo(4.8);
+  expect(target.heading).toBeCloseTo(Math.PI / 2);
+  expect(target.mesh).toBe(mesh);
+  pool._metadata.get('chair').delete(0);
+  pool._revision++;
+  expect(pool.furnitureTargets()).toEqual([]);
+});
+
+test('clicking the actual seat selects its floor cell, not ground projected behind the model', () => {
+  const { gm } = fixture();
+  const picking = new PickingService({ gameManager: gm });
+  const result = picking.pickGroundSync(100, 100);
+  expect(result).toMatchObject({
+    grid: { gx: 3, gy: 4 },
+    world: { y: 2 },
+    token: null,
+  });
+  expect(result.world.x).toBeCloseTo(3.2, 6);
+  expect(result.world.z).toBeCloseTo(4.8, 6);
+});
+
+test('one bunk instance exposes two separately transformed mattress targets', () => {
+  const { pool } = fixture();
+  pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-inn-bunk-bed';
+  pool._revision++;
+  const [lower, upper] = pool.furnitureTargets();
+  expect(lower.bunk.level).toBe('lower');
+  expect(upper.bunk.level).toBe('upper');
+  expect(upper.bedId).toBe(lower.bedId);
+  expect(upper.id).not.toBe(lower.id);
+  expect(upper.point.y - lower.point.y).toBeGreaterThan(0.8);
+  expect(upper.bunk.world).toEqual(lower.bunk.world);
+});
+
+test('scenery and foreground creatures occlude furniture destinations', () => {
+  const { gm, pool, scene } = fixture();
+  const blocker = new three.InstancedMesh(
+    new three.BoxGeometry(1, 0.2, 1),
+    new three.MeshBasicMaterial(),
+    1
+  );
+  blocker.setMatrixAt(0, new three.Matrix4().makeTranslation(3.2, 3, 4.8));
+  scene.add(blocker);
+  pool._groups.set('table', { instancedMesh: blocker });
+  const ray = new three.Raycaster(new three.Vector3(3.2, 6, 4.8), new three.Vector3(0, -1, 0));
+  expect(pool.pickFurnitureByRay(ray)).toBeNull();
+  blocker.visible = false;
+  const token = { id: 'foreground' };
+  gm.token3DAdapter = {
+    pickTokenByRay: () => ({ token, point: { x: 3.2, y: 4, z: 4.8 }, distance: 2 }),
+  };
+  expect(new PickingService({ gameManager: gm }).pickGroundSync(100, 100)?.token).toBe(token);
+});
+
+test('an upright selection collider does not hide a free bunk above a sleeping creature', () => {
+  const { gm, pool, mesh, scene } = fixture();
+  pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-inn-bunk-bed';
+  pool._revision++;
+  mesh.geometry.dispose();
+  mesh.geometry = new three.BoxGeometry(0.5, 0.02, 0.9).translate(0, 0.66504, 0);
+  const floor = new three.Mesh(new three.PlaneGeometry(10, 10), new three.MeshBasicMaterial());
+  floor.name = 'TerrainMesh';
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(5, 2, 5);
+  scene.add(floor);
+  scene.updateMatrixWorld(true);
+  gm.token3DAdapter = {
+    pickTokenByRay: jest.fn((_ray, options) =>
+      options?.precise ? null : { token: { id: 'lower-sleeper' }, distance: 2 }
+    ),
+  };
+  const result = new PickingService({ gameManager: gm }).pickGroundSync(100, 100);
+  expect(result.furnitureId).toBe('chair:0');
+  expect(result.token).toBeNull();
+  expect(gm.token3DAdapter.pickTokenByRay).toHaveBeenLastCalledWith(expect.anything(), {
+    precise: true,
+  });
+});
+
+test('chairs and beds are enterable without making tables or other structures passable', () => {
+  expect(blocksCreatureMovement({ type: 'structure', modelKey: 'hearthfold-cottage-chair' })).toBe(
+    false
+  );
+  expect(blocksCreatureMovement({ type: 'structure', modelKey: 'hearthfold-cottage-bed' })).toBe(
+    false
+  );
+  expect(blocksCreatureMovement({ type: 'structure', modelKey: 'hearthfold-cottage-table' })).toBe(
+    true
+  );
+});

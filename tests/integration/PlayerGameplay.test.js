@@ -1,11 +1,12 @@
+/** @jest-environment node */
 import { createTestWorkspace } from '../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { webcrypto, randomUUID } from 'node:crypto';
-import { TextDecoder } from 'node:util';
+import { promisify, TextDecoder } from 'node:util';
 
 import CombatSession from '../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.js';
@@ -28,7 +29,6 @@ import {
   buildingJoinConnections,
   reconcileBuildingScene,
 } from '../../src/campaigns/BuildingAssembly.js';
-import { DatabaseSync } from 'node:sqlite';
 import {
   decodePlayerTerrainBuffer,
   validatePlayerState,
@@ -211,10 +211,12 @@ async function table(
     sceneTransform,
   } = {}
 ) {
+  const baseURL = host.url + '/';
   const workspace = await createTestWorkspace({
-    fetch: fetchBundledResource,
+    fetch: (input) => fetchBundledResource(input, { baseURL }),
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
+    baseURL,
   });
   let records;
   let scene;
@@ -2528,6 +2530,110 @@ test.each([
     gridY: 1,
   });
 });
+
+test.each([
+  ['clear floor beside furniture', null, 200],
+  ['a solid part away from its interaction anchor', { id: 'terrain', x: 11.25, y: 0, z: 6 }, 422],
+  ['the registered furniture interaction', { id: 'terrain', x: 11, y: 0, z: 6 }, 200],
+  ['a chair beside another blocking chair', { id: 'terrain', x: 11, y: 0, z: 6 }, 200, true],
+])(
+  'measured furniture permits %s without blocking its entire tile',
+  async (_label, surface, status, blockExit = false) => {
+    const { campaignId, player } = await table('2024', {
+      sceneTransform: (scene) => {
+        scene.terrain.placeables.push({
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-chair',
+          gridX: 2,
+          gridY: 1,
+          gridOffsetX: -0.3,
+          gridOffsetY: -0.3,
+          angleRadians: 0,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        });
+        scene.terrain.coverBounds = [
+          {
+            min: { x: 2.1, y: 0, z: 1.1 },
+            max: { x: 2.3, y: 0.6, z: 1.3 },
+          },
+        ];
+        scene.terrain.sceneryVisibility = {
+          version: 2,
+          sightOwners: [],
+          models: [
+            {
+              modelKey: 'hearthfold-cottage-chair',
+              supportMinY: 0,
+              bounds: { min: { x: -0.1, y: 0, z: -0.1 }, max: { x: 0.1, y: 0.6, z: 0.1 } },
+            },
+          ],
+        };
+        if (blockExit) {
+          scene.terrain.placeables.push({
+            ...scene.terrain.placeables.at(-1),
+            gridX: 2,
+            gridY: 2,
+            gridOffsetX: 0,
+            gridOffsetY: 0,
+          });
+          scene.terrain.coverBounds.push({
+            min: { x: 2.4, y: 0, z: 2.4 },
+            max: { x: 2.6, y: 0.6, z: 2.6 },
+          });
+        }
+        return scene;
+      },
+    });
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'move',
+        payload: {
+          target: { mapId: 'map-main', gridX: 2, gridY: 1, ...(surface ? { surface } : {}) },
+        },
+      },
+    ]);
+    expect(moved.status).toBe(status);
+    if (surface && status === 200) {
+      expect(moved.body.result.receipt.placement.pose.world).toEqual({ x: 2.2, y: 0, z: 1.2 });
+      const seated = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+      const savedBeforeDeparture = (await host.request('readScene', [campaignId])).body.result;
+      const departed = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: seated.body.result.sceneRevision,
+          charactersRevision: seated.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'move',
+          payload: {
+            target: {
+              mapId: 'map-main',
+              gridX: 2,
+              gridY: 2,
+              surface: { id: 'terrain', x: 12.6, y: 0, z: 12.5 },
+            },
+          },
+        },
+      ]);
+      expect(departed.status).toBe(blockExit ? 422 : 200);
+      if (blockExit)
+        expect((await host.request('readScene', [campaignId])).body.result).toEqual(
+          savedBeforeDeparture
+        );
+      else expect(departed.body.result.receipt.placement).toMatchObject({ gridX: 2, gridY: 2 });
+    }
+  }
+);
 
 test.each([
   ['source-cave-stalagmite', 'source-cave-stalagmite', 200],
@@ -5635,28 +5741,52 @@ test('a real receipt persistence failure rolls back scene, character conditions 
     kind: 'stand',
     payload: {},
   };
-  const database = new DatabaseSync(path.join(dataDirectory, 'campaigns.sqlite'));
-  try {
-    database.exec(
-      "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  const receiptFixture = async (sql) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '-e',
+        `
+          const { DatabaseSync } = require('node:sqlite');
+          const database = new DatabaseSync(process.argv[1]);
+          try {
+            database.exec(process.argv[2]);
+            process.stdout.write(JSON.stringify(
+              database.prepare('SELECT count(*) AS count FROM player_commands').get()
+            ));
+          } finally {
+            database.close();
+          }
+        `,
+        path.join(dataDirectory, 'campaigns.sqlite'),
+        sql,
+      ],
+      { cwd: root, timeout: 15000, maxBuffer: 100000 }
     );
+    return JSON.parse(stdout).count;
+  };
+  // Keep native SQLite fixture handles outside Jest's VM.
+  await receiptFixture(
+    "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  );
+  try {
     const failed = await player.request('playerCommand', [campaignId, command]);
     expect(failed.status).toBe(500);
     expect(failed.body.error).toBe(
       'The host could not save/read campaign data. Check its terminal and retry.'
     );
     expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(saved);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(0);
-    database.exec('DROP TRIGGER authority_fixture_receipt_failure');
+    expect(await receiptFixture('')).toBe(0);
+    await receiptFixture('DROP TRIGGER authority_fixture_receipt_failure');
     const applied = await player.request('playerCommand', [campaignId, command]);
     expect(applied.status).toBe(200);
     const replay = await player.request('playerCommand', [campaignId, command]);
     expect(replay.body.result.outcome).toBe('duplicate');
     const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
     expect(canonical.combat.states[0].movementSpent).toBe(15);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(1);
+    expect(await receiptFixture('')).toBe(1);
   } finally {
-    database.close();
+    await receiptFixture('DROP TRIGGER IF EXISTS authority_fixture_receipt_failure');
   }
 }, 30000);
 

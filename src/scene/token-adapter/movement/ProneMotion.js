@@ -1,6 +1,6 @@
 import { getTokenConditions } from '../../../entities/creatures/TokenMovement.js';
 import { PRONE_ANIMATION_KEYS } from '../../../config/token-adapter/MannequinConfig.js';
-import { cloneHumanoidRig, rotateClipHeading } from '../HumanoidRig.js';
+import { clipBodyHeading, rotateClipHeading } from '../HumanoidRig.js';
 
 // -- Persistent pose and voluntary recovery --
 function syncProneState(token) {
@@ -91,33 +91,6 @@ function _prepareProneGrounding(token, container, data, three) {
     if (node.isSkinnedMesh) skins.push(node);
   });
   data.proneGrounding = { skins, bounds: new three.Box3() };
-}
-
-// -- Authored clip heading alignment --
-function clipBodyHeading(template, clip, time, rootName, three) {
-  const rig = cloneHumanoidRig(template, three);
-  const mixer = new three.AnimationMixer(rig);
-  const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1);
-  action.clampWhenFinished = true;
-  action.play();
-  mixer.setTime(time);
-  rig.updateMatrixWorld(true);
-  const at = (name) =>
-    rig.skeleton.getBoneByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
-  const feet = at('LeftToeBase').add(at('RightToeBase')).multiplyScalar(0.5);
-  const parent = rig.skeleton.getBoneByName(rootName).parent;
-  // Lying hips approach gimbal lock; measure the body's long axis instead of Euler yaw.
-  const direction = parent.worldToLocal(at('Head')).sub(parent.worldToLocal(feet));
-  mixer.stopAllAction();
-  mixer.uncacheRoot(rig);
-  if (
-    !Number.isFinite(direction.x) ||
-    !Number.isFinite(direction.z) ||
-    Math.hypot(direction.x, direction.z) < 1e-6
-  ) {
-    throw new Error(`The prone clip has no usable horizontal heading: ${clip.name}`);
-  }
-  return Math.atan2(direction.x, direction.z);
 }
 
 function _neutralizeProneRoot(token, roots) {

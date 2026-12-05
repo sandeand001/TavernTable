@@ -2,7 +2,9 @@ import {
   getWallMovementTarget,
   closestMovementCandidate,
 } from '../../../entities/creatures/TokenMovement.js';
+import { FEET_PER_GRID_SQUARE } from '../../../config/TokenMovementConfig.js';
 import { logger, LOG_CATEGORY } from '../../../utils/logger/Logger.js';
+import { getSurfaceRoute, isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 
 const EPSILON = 1e-7;
 
@@ -166,9 +168,14 @@ function _applyMovementRedirect(token) {
   if (busy) return true;
   const destination = job.redirect;
   const allowance = Math.max(0, job.settings.speed - job.spent);
+  const roundingOffsetFeet = job.layered ? (job.range.roundingOffsetFeet ?? 0) + job.rawSpent : 0;
   job.continuing = true;
   this._finishPlannedMovement(token);
-  const result = this._requestPlannedMovement(token, destination, { allowance, closest: true });
+  const result = this._requestPlannedMovement(token, destination, {
+    allowance,
+    closest: true,
+    roundingOffsetFeet,
+  });
   if (continueGroundLoop && !this._movementRoutes.has(token))
     this._resetMovementState(state, { clearStopFlags: true });
   if (!this._movementRoutes.has(token) && !job.combat?.active && token.characterSheetId)
@@ -215,6 +222,25 @@ function _closestMovementDestination(token, destination, range) {
   };
   if (!['x', 'y', 'z'].every((axis) => Number.isFinite(requested[axis])))
     throw new Error('Choose a valid map surface for the new destination');
+  if (range.layered && (!destination.surface || isFloorSurface(destination.surface))) {
+    const grid = gm.spatial.worldToGrid(requested.x, requested.z);
+    const picked = destination.surface;
+    const curved = picked && range.geometry.isCurvedSupport?.(picked.surfaceId);
+    const scale = FEET_PER_GRID_SQUARE / tile;
+    const route = getSurfaceRoute(
+      range,
+      picked ? grid.gridX : destination.gridX,
+      picked ? grid.gridY : destination.gridY,
+      picked
+        ? {
+            surfaceId: curved ? picked.surfaceId : null,
+            heightFeet: curved ? null : requested.y * scale,
+            nearFeet: { x: requested.x * scale, y: requested.y * scale, z: requested.z * scale },
+          }
+        : {}
+    );
+    if (route) return destination;
+  }
   if (!destination.surface && !range.layered && range.travelMode !== 'fly') {
     if (
       destination.gridX >= 0 &&

@@ -312,7 +312,8 @@ function _isManualMotionInProgress(token) {
 }
 
 function releaseManualActionForFacing(token) {
-  if (!this._getManualAnimationState(token)?.coverPlacement) return;
+  const manual = this._getManualAnimationState(token);
+  if (!manual?.coverPlacement || manual.furniturePlacement) return;
   this._clearManualAnimationState(token);
   this._setAnimation(token, 'idle', { force: true, __releaseManual: true });
 }

@@ -12,6 +12,7 @@ import { logger, LOG_LEVEL, LOG_CATEGORY } from '../utils/logger/Logger.js';
 import { errorHandler, ERROR_SEVERITY, ERROR_CATEGORY } from '../utils/error/ErrorHandler.js';
 
 const METRICS_SAMPLE_INTERVAL_MS = 500;
+const SLOW_FRAME_THRESHOLD_MS = 50;
 
 export class ThreeSceneManager {
   // ── Constructor ───────────────────────────────────────────────────────────
@@ -32,6 +33,7 @@ export class ThreeSceneManager {
     this._animationHandle = null;
     this._debugAnimationHandle = null;
     this._debugOverlayElement = null;
+    this._boundMetricsVisibilityChange = null;
     this._animCallbacks = [];
     this._sunLight = null;
     this._sunTarget = null;
@@ -100,7 +102,7 @@ export class ThreeSceneManager {
     // Shared zoom state: orthographic extents or perspective orbit distance.
     this._zoom = 1.0; // 1 == baseline
     this._minZoom = 0.35;
-    this._maxZoom = 3.0;
+    this._maxZoom = 30.0;
     this._zoomEase = 0.18; // smoothing factor (0 == instant)
     this._targetZoom = this._zoom;
     // Metrics
@@ -109,7 +111,10 @@ export class ThreeSceneManager {
       frameCount: 0,
       accumulatedMs: 0,
       lastFrameTs: null,
+      slowFrameCount: 0,
+      longestFrameMs: 0,
     };
+    this._frameSample = null;
     this._renderStatsSnapshot = null;
     this._renderStatsSnapshotAt = null;
     this._loggedFirstFrame = false;
@@ -478,6 +483,26 @@ export class ThreeSceneManager {
   getRenderStats() {
     const { startTime, frameCount, accumulatedMs } = this._metrics;
     const avg = frameCount > 0 ? accumulatedMs / frameCount : 0;
+    const sample = this._frameSample;
+    const frameTiming = sample
+      ? {
+          framesPerSecond:
+            sample.totalFrameMs > 0 ? (sample.intervalCount * 1000) / sample.totalFrameMs : null,
+          averageFrameMs:
+            sample.intervalCount > 0 ? sample.totalFrameMs / sample.intervalCount : null,
+          peakFrameMs: sample.intervalCount > 0 ? sample.peakFrameMs : null,
+          renderCpuMs: sample.renderMs / sample.frameCount,
+          updateCpuMs: sample.updateMs / sample.frameCount,
+        }
+      : (this._renderStatsSnapshot?.frameTiming ?? {
+          framesPerSecond: null,
+          averageFrameMs: null,
+          peakFrameMs: null,
+          renderCpuMs: null,
+          updateCpuMs: null,
+        });
+    const info = this.renderer?.info;
+    const runtimeMetrics = typeof window !== 'undefined' ? window.__TT_METRICS__ : null;
     return {
       initialized: this.initialized,
       degraded: this.degraded,
@@ -485,6 +510,21 @@ export class ThreeSceneManager {
       startTime,
       frameCount,
       averageFrameMs: Number.isFinite(avg) ? +avg.toFixed(3) : 0,
+      frameTiming,
+      slowFrameCount: this._metrics.slowFrameCount,
+      longestFrameMs: this._metrics.longestFrameMs,
+      render: {
+        drawCalls: info?.render?.calls ?? null,
+        triangles: info?.render?.triangles ?? null,
+        geometries: info?.memory?.geometries ?? null,
+        textures: info?.memory?.textures ?? null,
+      },
+      terrain: { lastRebuildMs: runtimeMetrics?.terrain?.lastRebuildMs ?? null },
+      placeables: {
+        groups: runtimeMetrics?.placeables?.groups ?? null,
+        liveInstances: runtimeMetrics?.placeables?.liveInstances ?? null,
+        lastResyncMs: runtimeMetrics?.placeables?.lastResyncMs ?? null,
+      },
       graphics: { ...this._graphicsInfo },
     };
   }
@@ -497,13 +537,10 @@ export class ThreeSceneManager {
     }
     this._renderStatsSnapshot = this.getRenderStats();
     this._renderStatsSnapshotAt = timestamp;
+    this._frameSample = null;
     if (typeof window !== 'undefined') {
-      try {
-        window.__TT_METRICS__ = window.__TT_METRICS__ || {};
-        window.__TT_METRICS__.three = this._renderStatsSnapshot;
-      } catch (_) {
-        /* noop */
-      }
+      window.__TT_METRICS__ = window.__TT_METRICS__ || {};
+      window.__TT_METRICS__.three = this._renderStatsSnapshot;
     }
     return this._renderStatsSnapshot;
   }
@@ -1000,12 +1037,25 @@ export class ThreeSceneManager {
 
   _loop() {
     if (!this.renderer || !this.camera) return;
+    if (typeof document !== 'undefined' && !this._boundMetricsVisibilityChange) {
+      this._boundMetricsVisibilityChange = () => {
+        this._metrics.lastFrameTs = null;
+        this._frameSample = null;
+      };
+      document.addEventListener('visibilitychange', this._boundMetricsVisibilityChange);
+    }
     const step = (ts) => {
+      const frameStartedAt = performance.now();
+      const visible = typeof document === 'undefined' || !document.hidden;
+      const interval =
+        visible && this._metrics.lastFrameTs !== null ? ts - this._metrics.lastFrameTs : null;
       // timing / frame metrics
-      if (this._metrics.lastFrameTs != null) {
-        this._metrics.accumulatedMs += ts - this._metrics.lastFrameTs;
+      if (interval !== null && interval >= 0) {
+        this._metrics.accumulatedMs += interval;
+        this._metrics.longestFrameMs = Math.max(this._metrics.longestFrameMs, interval);
+        if (interval > SLOW_FRAME_THRESHOLD_MS) this._metrics.slowFrameCount += 1;
       }
-      this._metrics.lastFrameTs = ts;
+      this._metrics.lastFrameTs = visible ? ts : null;
       // zoom easing
       try {
         this._updateZoom(ts - (this._prevZoomTs || ts));
@@ -1016,11 +1066,13 @@ export class ThreeSceneManager {
       this._prevZoomTs = ts;
       this._boundaryWallCutaway?.update(this.camera);
       // render
+      const renderStartedAt = performance.now();
       try {
         this.renderer.render(this.scene, this.camera);
       } catch (_) {
         /* noop */
       }
+      const renderFinishedAt = performance.now();
       // animation callbacks
       if (this._animCallbacks.length) {
         for (const fn of this._animCallbacks) {
@@ -1030,6 +1082,25 @@ export class ThreeSceneManager {
             /* noop */
           }
         }
+      }
+      if (visible) {
+        const sample = (this._frameSample ||= {
+          frameCount: 0,
+          intervalCount: 0,
+          totalFrameMs: 0,
+          peakFrameMs: 0,
+          renderMs: 0,
+          updateMs: 0,
+        });
+        sample.frameCount += 1;
+        if (interval !== null && interval >= 0) {
+          sample.intervalCount += 1;
+          sample.totalFrameMs += interval;
+          sample.peakFrameMs = Math.max(sample.peakFrameMs, interval);
+        }
+        const renderMs = renderFinishedAt - renderStartedAt;
+        sample.renderMs += renderMs;
+        sample.updateMs += performance.now() - frameStartedAt - renderMs;
       }
       // metrics export
       this._metrics.frameCount += 1;
@@ -1054,37 +1125,45 @@ export class ThreeSceneManager {
   _injectDebugOverlay() {
     if (typeof document === 'undefined') return;
     if (document.getElementById('three-debug-overlay')) return;
-    let overlay;
-    try {
-      overlay = document.createElement('div');
-      overlay.id = 'three-debug-overlay';
-      Object.assign(overlay.style, {
-        position: 'fixed',
-        top: '0',
-        right: '0',
-        font: '12px monospace',
-        background: 'rgba(0,0,0,0.35)',
-        color: '#fff',
-        padding: '4px 6px',
-        zIndex: '9999',
-        pointerEvents: 'none',
-      });
-      document.body.appendChild(overlay);
-      this._debugOverlayElement = overlay;
-    } catch (_) {
-      /* noop */
-    }
+    const container =
+      this.canvas?.parentElement || document.getElementById('game-container') || document.body;
+    const overlay = document.createElement('div');
+    overlay.id = 'three-debug-overlay';
+    overlay.setAttribute('role', 'region');
+    overlay.setAttribute('aria-label', 'Live rendering diagnostics');
+    Object.assign(overlay.style, {
+      position: container === document.body ? 'fixed' : 'absolute',
+      top: '52px',
+      right: '6px',
+      font: '12px monospace',
+      lineHeight: '1.4',
+      whiteSpace: 'pre-wrap',
+      maxWidth: 'min(460px, calc(100% - 12px))',
+      boxSizing: 'border-box',
+      background: 'rgba(0,0,0,0.7)',
+      color: '#fff',
+      padding: '4px 6px',
+      zIndex: '9999',
+      pointerEvents: 'none',
+    });
+    container.appendChild(overlay);
+    this._debugOverlayElement = overlay;
+    const format = (value, digits = 1) => (Number.isFinite(value) ? value.toFixed(digits) : '--');
+    let displayedStats = null;
     const updateOverlay = (ts) => {
       if (!this.initialized) return;
-      try {
-        const previousStats = this._renderStatsSnapshot;
-        const stats = this._updateRenderMetrics(ts);
-        const place = (window.__TT_METRICS__ && window.__TT_METRICS__.placeables) || {};
-        if (overlay && (stats !== previousStats || !overlay.textContent)) {
-          overlay.textContent = `3D frames:${stats.frameCount} avg:${stats.averageFrameMs.toFixed(2)}ms graphics:${stats.graphics.mode} placeableGroups:${place.groups || 0} instances:${place.liveInstances || 0}`;
-        }
-      } catch (_) {
-        /* noop */
+      const stats = this._updateRenderMetrics(ts);
+      if (stats !== displayedStats) {
+        const timing = stats.frameTiming;
+        overlay.textContent = [
+          `3D frames:${stats.frameCount} | ${format(timing.framesPerSecond, 0)} FPS | graphics:${stats.graphics.mode}`,
+          `Frame avg:${format(timing.averageFrameMs)}ms peak:${format(timing.peakFrameMs)}ms | >50ms:${stats.slowFrameCount} worst:${format(stats.longestFrameMs)}ms`,
+          `CPU render:${format(timing.renderCpuMs)}ms update:${format(timing.updateCpuMs)}ms`,
+          `Draws:${format(stats.render.drawCalls, 0)} triangles:${format(stats.render.triangles, 0)} | geometries:${format(stats.render.geometries, 0)} textures:${format(stats.render.textures, 0)}`,
+          `Scenery groups:${format(stats.placeables.groups, 0)} instances:${format(stats.placeables.liveInstances, 0)}`,
+          `Last terrain rebuild:${format(stats.terrain.lastRebuildMs)}ms | scenery sync:${format(stats.placeables.lastResyncMs)}ms`,
+        ].join('\n');
+        displayedStats = stats;
       }
       this._debugAnimationHandle = requestAnimationFrame(updateOverlay);
     };
@@ -1103,6 +1182,10 @@ export class ThreeSceneManager {
   dispose() {
     this.disposeLocalLighting();
     this._disposeDebugOverlay();
+    if (this._boundMetricsVisibilityChange) {
+      document.removeEventListener('visibilitychange', this._boundMetricsVisibilityChange);
+      this._boundMetricsVisibilityChange = null;
+    }
     this._clearGraphicsContextListeners();
     this.gameManager?.token3DAdapter?.disposeTacticalTokens?.();
     try {

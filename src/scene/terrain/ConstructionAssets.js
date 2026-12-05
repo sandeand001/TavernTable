@@ -28,7 +28,10 @@ import {
 } from '../../config/assets/HearthfoldAssets.js';
 import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
 import { isHearthfoldVillageRenderedVolume } from '../../terrain/HearthfoldVillageModel.js';
-import { HEARTHFOLD_VILLAGE_KIT } from '../../config/assets/HearthfoldVillageAssets.js';
+import {
+  HEARTHFOLD_VILLAGE_KIT,
+  HEARTHFOLD_VILLAGE_SUPPORT,
+} from '../../config/assets/HearthfoldVillageAssets.js';
 import { interiorAreaBoundary, interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
 import { structureRuinCuts } from '../../terrain/ConstructionBlueprints.js';
 import {
@@ -36,7 +39,10 @@ import {
   isHearthfoldBuilding,
 } from '../../terrain/generation/HearthfoldCottage.js';
 import { interiorFootprint } from './InteriorFootprint.js';
-import { createPlaceableModelGeometry } from './placeableModelGeometry.js';
+import {
+  createAuthoredModelAnimation,
+  createPlaceableModelGeometry,
+} from './placeableModelGeometry.js';
 
 const VILLAGE_FACADE = 'source-medieval-wall-door';
 
@@ -74,6 +80,9 @@ export function publicNativeBuildingModelsReady(map, pool) {
       HEARTHFOLD_VILLAGE_KIT.watchRoofless,
       HEARTHFOLD_VILLAGE_KIT.lookoutRoofless,
       HEARTHFOLD_VILLAGE_KIT.gateFrame,
+      ...Object.values(HEARTHFOLD_VILLAGE_SUPPORT)
+        .map((profile) => profile.sourceShell)
+        .filter(Boolean),
     ].includes(modelKey)
   );
   if (!home && !smithy && !nativeVillage) return false;
@@ -467,6 +476,7 @@ function instanceRepeatedMeshes(three, group) {
   const materialIds = new WeakMap();
   let nextMaterialId = 1;
   for (const root of group.children) {
+    if (root.userData.animatedConstruction === true) continue;
     root.traverse((child) => {
       if (!child.isMesh || !child.geometry || !child.material) return;
       const materials = Array.isArray(child.material) ? child.material : [child.material];
@@ -514,11 +524,32 @@ function instanceRepeatedMeshes(three, group) {
 }
 
 export function releaseConstructionAssets(group) {
+  group?._stopConstructionAnimation?.();
+  for (const { mixer, model } of group?._constructionMotion ?? []) {
+    mixer.stopAllAction();
+    mixer.uncacheRoot(model);
+  }
+  if (group) group._constructionMotion = [];
   group?.traverse((node) => {
     if (node.isInstancedMesh) node.dispose();
     if (node.userData.ownedConstructionGeometry) node.geometry.dispose();
   });
   group?.removeFromParent();
+}
+
+export function advanceConstructionAnimations(group, timestamp) {
+  if (!Number.isFinite(timestamp))
+    throw new Error('Construction animation needs a frame timestamp');
+  for (const { mixer } of group?._constructionMotion ?? []) mixer.setTime(timestamp / 1000);
+}
+
+function animatedConstructionModel(three, source, asset, group) {
+  const animation = createAuthoredModelAnimation(three, source, asset);
+  const { model } = animation;
+  model.userData.animatedConstruction = true;
+  group._constructionMotion ??= [];
+  group._constructionMotion.push(animation);
+  return model;
 }
 
 function seatModel(three, model, point, worldUnitsPerFoot) {
@@ -1161,11 +1192,13 @@ export async function buildConstructionAssets({
       )
         throw new Error(`Hearthfold building model "${part.modelKey}" has invalid source bounds`);
       let model;
-      if (
+      if (asset.animationClip) model = animatedConstructionModel(three, source, asset, group);
+      else if (
         asset.meshClipY ||
         asset.meshClipPlanes ||
         asset.meshComponentBounds ||
-        asset.meshComponentExclusions
+        asset.meshComponentExclusions ||
+        asset.meshNode
       ) {
         source.updateMatrixWorld(true);
         const prepared = createPlaceableModelGeometry(three, source, part.modelKey);

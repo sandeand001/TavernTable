@@ -120,6 +120,14 @@ export function connectionOpeningAxis(owner, connection, bounds) {
           position[axis] < bounds.min[axis] - 1e-6 || position[axis] > bounds.max[axis] + 1e-6
       );
       if (outside.length === 1) return outside[0];
+      if (connection.mappedWindow) {
+        const facade = mapFeetToCampaign(owner, connection.mappedWindow.facade);
+        const x = Math.abs(position.x - facade.x);
+        const z = Math.abs(position.z - facade.z);
+        if (Math.abs(x - z) < 1e-6)
+          throw new Error('The mapped window needs an unambiguous exterior wall direction');
+        return x > z ? 'x' : 'z';
+      }
     }
     return bounds.max.x - bounds.min.x < bounds.max.z - bounds.min.z ? 'x' : 'z';
   }

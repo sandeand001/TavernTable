@@ -3,6 +3,7 @@ import { restoreCombat } from '../entities/characters/combat/persistence.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
+import { placedBunk } from '../entities/creatures/BunkOccupancy.js';
 import { validateMovementEffects } from '../rules/falling.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
@@ -15,6 +16,8 @@ import {
   buildingFloorId,
   buildingSignature,
   buildingDimensions,
+  buildingExteriorDoors,
+  buildingExteriorDoor,
   buildingLevels,
   buildingLevelElevation,
   buildingLocalToFeet,
@@ -404,9 +407,16 @@ export function validateScene(scene, { ruleset, library }) {
             passage.building?.ownerMapId === owner.id &&
             passage.building.structureId === spec.id
         );
+        const entrances = buildingExteriorDoors(spec);
+        const primary = links.find(
+          ({ building }) => building.entryId === undefined || building.entryId === 'main'
+        );
         if (
           owner.building ||
-          links.length !== 1 ||
+          links.length !== entrances.length ||
+          new Set(links.map(({ building }) => building.entryId ?? 'main')).size !==
+            entrances.length ||
+          !primary ||
           scene.maps.some(
             (map) =>
               map.building?.ownerMapId === owner.id &&
@@ -415,7 +425,26 @@ export function validateScene(scene, { ruleset, library }) {
           )
         )
           failure('separate building doorway');
-        const ground = byId.get(links[0].ends[1].mapId);
+        const ground = byId.get(primary.ends[1].mapId);
+        const layout = (scene.interiorLayouts || []).find(({ areas }) =>
+          areas.some(({ mapId }) => mapId === ground.id)
+        );
+        if (
+          links.some((link) => {
+            const target = byId.get(link.ends[1].mapId);
+            const entry = buildingExteriorDoor(spec, link.building.entryId);
+            return (
+              (target.id !== ground.id &&
+                !layout?.areas.some(({ mapId }) => mapId === target.id)) ||
+              Math.abs(
+                target.originFeet.y -
+                  ground.originFeet.y -
+                  buildingLevelElevation(spec, entry.floor)
+              ) > 1e-5
+            );
+          })
+        )
+          failure('separate building doorway destinations');
         for (const window of (scene.logicalPassages || []).filter(
           (passage) =>
             passage.version === 6 &&
@@ -481,6 +510,7 @@ export function validateScene(scene, { ruleset, library }) {
   const ids = new Set();
   const placedCharacterIds = new Set();
   const placeholders = [];
+  const occupiedBunks = new Set();
   for (const creature of scene.creatures) {
     const board = legacyBoard || boards.get(creature?.mapId);
     if (!board) failure('creature map reference');
@@ -511,6 +541,20 @@ export function validateScene(scene, { ruleset, library }) {
     )
       failure('creature identity or position');
     validateSavedPlacement(creature);
+    if (creature.pose.bunk) {
+      const bunk = placedBunk({ grid, terrain }, creature.pose.bunk);
+      const tile = grid.tileWorldSize;
+      if (
+        !bunk ||
+        creature.gridX !== Math.floor(creature.pose.bunk.world.x / tile) ||
+        creature.gridY !== Math.floor(creature.pose.bunk.world.z / tile) ||
+        Math.abs(creature.pose.world.y - creature.pose.bunk.world.y) > tile * 0.05
+      )
+        failure('bunk bed attachment');
+      const key = `${creature.mapId ?? 'map-main'}:${terrain.placeables.indexOf(bunk)}:${creature.pose.bunk.level}`;
+      if (occupiedBunks.has(key)) failure('occupied bunk');
+      occupiedBunks.add(key);
+    }
     if (
       creature.pose.kind === 'ledge' &&
       (scene.version !== 3 ||

@@ -782,16 +782,78 @@ props, not just the four initial shelf finishes.
         revised appearance was followed by the approved chapel/window correction
         batch above. The barn retains its native open passage; closable barn
         doors would be a separate feature, not unfinished pilot construction.
+  - [x] **Hearthfold Interiors pack integration for the city batch** - Surveyed
+        all 244 static originals and 18 animated variants from the new dedicated
+        pack. Selected and protected 16 suitable domestic/noble fixtures for
+        all four city residences without replacing their approved layouts or
+        shared interactions. Real model loading, save/reopen and measured
+        furnishing/approach checks pass on all ten floors. Future buildings
+        must consider this pack alongside the existing full source collection.
+        The completed-building catalogue review below remains separate work.
+  - [ ] **Completed-building interior catalogue review** - Review all currently
+        built Hearthfold buildings for useful, relevant assets from the new
+        Interiors pack: original homes/trades/venues, farm buildings,
+        source-native village support, homes and mills, and the city residences.
+        Check purpose, capacity, furnishing density, architectural identity,
+        functional faces and circulation; propose selective improvements rather
+        than replacing everything. This is separate follow-up work. Preserve
+        saved user content and do not automatically regenerate existing campaigns.
   - [ ] **Village and city building backlog** - Generate appropriate buildings
         by settlement size and purpose; no settlement needs every entry. Each
         type needs genuine structural and interior variation, not just a reskin.
+        Completed village batch: family cottage, longhouse, windmill and watermill.
+        All four source-backed exterior/layout concepts are approved: a
+        4-6-person family home with a sleeping loft, a 10-12-person communal
+        longhouse and two grain mills for 2-3 workers each. Four exteriors,
+        eight furnished floors, seven linked entrances, 25 mapped windows,
+        full-size static milling equipment and animated sails/wheel are
+        implemented. Review corrections fit interior glazing and full-frame
+        interaction, remove opaque window shadows and duplicate terrain water,
+        retain walls below mill windows, fit the windmill arch and longhouse
+        loading doorway, and vary saved blanket colours. Upper stair openings
+        show only three descending, uncompressed treads rather than a full
+        lower flight. Redundant flat-room geometry subdivision is removed;
+        measured mill transitions are approximately 0.3-0.5 seconds.
+        Physical access, portable backup and real save/reopen checks pass.
+        The corrected playable review is saved separately from the original;
+        this batch and its review corrections are accepted.
+        Shared interaction consistency: old/new window frames and staircase
+        bottom areas use the same host/player hit-target path, not separate
+        building-specific controls.
+        Interior movement, including flat rooms without terrain volumes, now
+        selects the shared collision-aware route around existing furniture
+        bounds. Regression checks exercise click-to-walk and the animated path,
+        not only a directly invoked route planner.
+        Routing now includes fractional clear-space waypoints and exact floor
+        approaches around furniture rather than excluding partially occupied
+        squares. The blue outer reachability perimeter remains, without outlines
+        around enclosed obstacle holes.
+        Current design group: all four city residences below are implemented
+        and ready for the user's playable review.
+        Full-pack audit found modular components rather than dedicated urban
+        prefabs. Four distinct source-backed compositions and capacity briefs
+        received architectural and capacity approval, including matching native
+        railings on both ends of the tenement galleries. Ten furnished floors,
+        eight independently entered rented rooms, six self-contained flats,
+        13 exterior doors, six stair flights and 95 mapped windows are saved in
+        a separate city review. All 48 bounded passage checks and isolated player
+        assets on all ten floors pass. Measured furnishings have no overlaps,
+        blocked door/window approaches or frame intersections. Type, layering
+        and focused shared/legacy behaviour checks pass. The new Interiors
+        pack supplies 16 suitable fixtures. Review corrections move the first
+        apartment stair and landing guards clear of the hall wall, restrict
+        same-map doors to state controls, and clear the full widths of internal
+        doorways with targeted furnishing adjustments. Saved review content is
+        preserved rather than regenerated. The user accepted the current city
+        review and requested committing this batch;
+        the original village campaign and its current user state are untouched.
         Illustrative candidates and distinguishing needs:
     - **Village residential**
       - [x] Modest cottage.
       - [x] Compact log home.
-      - [ ] Family cottage.
+      - [x] Family cottage (completed and reviewed).
       - [x] Farmhouse with food storage and a yard (visually accepted).
-      - [ ] Longhouse with shared living space.
+      - [x] Longhouse with shared living space (completed and reviewed).
     - **Village trades**
       - [x] General shop with counter and goods.
       - [x] Blacksmith with forge and anvil.
@@ -817,15 +879,15 @@ props, not just the four initial shelf finishes.
       - [x] Watch post (visually accepted: native Village tower
             for 2–4 guards, roofed Camps lookout for two, and a palisade
             gate/checkpoint with a single-level staff shelter).
-      - [ ] Windmill with machinery and surroundings.
-      - [ ] Watermill with machinery and surroundings.
+      - [x] Windmill with machinery and surroundings (completed and reviewed).
+      - [x] Watermill with machinery and surroundings (completed and reviewed).
     - **City residential**
-      - [ ] Compact row house.
+      - [x] Compact row house (completed and reviewed).
       - [x] Multi-storey townhouse.
-      - [ ] Tenement with independent rooms.
-      - [ ] Apartment building with independent rooms.
+      - [x] Tenement with independent rooms (railed galleries and eight rented rooms completed and reviewed).
+      - [x] Apartment building with independent rooms (six self-contained flats completed and reviewed).
       - [x] Shop with a residence above (merchant pilot implemented; city-generation variation is separate).
-      - [ ] Larger merchant residence.
+      - [x] Larger merchant residence (courtyard house completed and reviewed).
     - **City commerce and trades**
       - [ ] Market hall.
       - [ ] Apothecary.
@@ -2111,10 +2173,13 @@ do not equate passing physical tests with satisfying the artistic requirement.
 
 ### Parked UX work and verification gates
 
-- [ ] **S7 - Creation-control refinement** - Revisit structure creation, selection
-      and direct manipulation after the generation/map workflows settle. Keep
-      this parked item visible; the current illustrated builder is a foundation,
-      not the final creation UX.
+- [ ] **S7 - A way to place and manipulate structures** - Provide a clear DM
+      workflow to choose an approved structure, place it on the map, then select,
+      move, rotate and adjust it. Preserve its doors, connected interiors,
+      furnishings and saved state. Revisit structure creation, selection and
+      direct manipulation after the generation/map workflows settle; the current
+      illustrated builder is a foundation, not the final creation UX. Keep this
+      control work separate from completing the structure designs.
 - [ ] **S8 - Representative-scene and performance gates** - Apply across S1-S7:
       compare village, dense city, flat/cliff/mountain castle and natural cave
       scenes at their intended sizes. Validate real input/pathfinding latency,
@@ -2227,6 +2292,26 @@ and the Hearthfold cave cases in
 
 ## Map View and Menus
 
+- [x] **Live performance tracker and default-off Settings toggle** - Restore the
+      top-right readout's connection to live renderer metrics. Show recent FPS,
+      average/peak frame intervals, retained slow-frame/worst-stall counters,
+      CPU render/update costs, draw/triangle/resource counts and existing
+      terrain-rebuild/scenery-sync timings. Exclude hidden-tab pauses.
+      **Settings > Show Performance Monitor** changes visibility immediately;
+      hidden by default, with explicit choices remembered in this browser rather
+      than campaign data. Measurements continue while hidden.
+      Complete 2026-12-04: 13 focused unit tests, two Chrome regressions, scoped
+      JS/CSS lint and pre-commit layering/format checks pass. Tracker-only commit
+      `e75f31f` is included in this integration. Building optimization work is
+      not closed by this task.
+- [ ] **Furniture animation cold-start and transition profiling** - **Not started.**
+      Profile first-use clip loading/retargeting and pose-curve preparation
+      separately from warm chair/bed/bunk entry and exit. Record before/after
+      frame-time spikes and CPU update/render costs in matching furnished scenes;
+      distinguish preview/browser throttling from application work. Optimize
+      confirmed bottlenecks while preserving alignment, berth occupancy, movement
+      costs, saved poses and shared movement. Resting contact is already cached;
+      cold-start and transition-time performance remain unverified.
 - [x] **Collapsible character sections and creation dialog** - Player Characters,
       NPCs and their disposition groups fold without losing state on live roster
       refresh/filtering. Create Character launches the existing DM-only fields
@@ -2983,10 +3068,11 @@ tracked below; this is not a claim of production readiness.
       create/render/edit/save/reopen smoke pass. Formatting, JS/CSS/layering
       checks and contract types pass. This is local implementation evidence,
       not published CI success or complete licensed-art certification.
-- [ ] **Publish the pending cleanup and finish PR #30 delivery** - In progress;
-      keep this separate from completed implementation. Review and publish the exact
-      candidate only after the agreed local QA process permits it, then require
-      the configured CI result before merging. The offline-engine startup and
+- [x] **Publish the cleanup and restore PR #30 CI** - Published application
+      cleanup `41bfb20` and workflow documentation `1a48d33` through the normal
+      project hooks. [Exact-head CI](https://github.com/sandeand001/TavernTable/actions/runs/47284183364)
+      passed all 16 jobs on `1a48d33`, including all eight browser shards.
+      The offline-engine startup and
       original preset workflow pass (2/2); two bounded real-host, same-map
       observer/movement probes also pass with public models. These do not
       revalidate the complete original private-art architecture journey or
@@ -2996,8 +3082,11 @@ tracked below; this is not a claim of production readiness.
       The committed application candidate `41bfb20` passed all 11 selected local
       gates and 5,902 tests without skips. The owner retired the experimental
       blocking verifier for TavernTable; normal project hooks and required
-      GitHub CI remain. Push, current-head CI confirmation and merge remain
-      outstanding.
+      GitHub CI remain; publication and CI recovery are complete.
+- [x] **Merge PR #30 after final approval** - Merged into `main` as `4295a43`
+      after explicit owner approval. Reconfirmed all 16 checks passed on
+      `1a48d33` and that it included current `main`; the normal merge matched
+      that exact head without bypassing protections.
 - [x] **Self-host pinned browser engines and verify offline startup** - Local
       hosting serves the pinned browser engines/addons without exposing
       dependency internals. Actual Chrome startup succeeds with external engine

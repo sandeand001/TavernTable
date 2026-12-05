@@ -1,4 +1,45 @@
-import { HEARTHFOLD_INTERIOR_WINDOWS } from '../../config/assets/HearthfoldAssets.js';
+import {
+  HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_COTTAGE_KIT,
+} from '../../config/assets/HearthfoldAssets.js';
+
+export function hearthfoldTimberFloorPlacements(map) {
+  const placements = [];
+  const openings = (map.terrain.geometry?.volumes ?? []).filter(
+    (volume) => volume.operation === 'subtract' && volume.throughTerrain === true
+  );
+  for (let x = 0; x < map.grid.cols; x++)
+    for (let z = 0; z < map.grid.rows; z++) {
+      const lowX = x * 5;
+      const lowZ = (map.grid.rows - z - 1) * 5;
+      if (map.grid.interiorMask) {
+        const allowed = map.grid.interiorMask[map.grid.rows - z - 1]?.[x];
+        if (typeof allowed !== 'boolean')
+          throw new Error('Timber flooring needs a valid interior mask');
+        if (!allowed) continue;
+      }
+      if (
+        openings.some(
+          ({ bounds }) =>
+            bounds.min.x <= lowX + 1e-6 &&
+            bounds.max.x >= lowX + 5 - 1e-6 &&
+            bounds.min.z <= lowZ + 1e-6 &&
+            bounds.max.z >= lowZ + 5 - 1e-6
+        )
+      )
+        continue;
+      const floor = hearthfoldAuthoredPlacement(
+        map,
+        HEARTHFOLD_COTTAGE_KIT.floor,
+        { x: x * 5, y: -0.03, z: (map.grid.rows - z) * 5 },
+        0,
+        'path'
+      );
+      for (const axis of ['x', 'y', 'z']) floor.persistedScale[axis] *= 0.75;
+      placements.push(floor);
+    }
+  return placements;
+}
 
 export function hearthfoldAuthoredPlacement(map, modelKey, point, angleRadians, type) {
   const cellAt = (value, count) => {

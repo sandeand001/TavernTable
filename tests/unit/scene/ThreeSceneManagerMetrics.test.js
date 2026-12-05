@@ -58,4 +58,146 @@ describe('ThreeSceneManager metrics', () => {
       else window.__TT_METRICS__ = previousMetrics;
     }
   });
+
+  describe('live performance sampling', () => {
+    let manager;
+    let frames;
+    let requestFrame;
+    let clock;
+    let visibility;
+    let previousMetrics;
+
+    beforeEach(() => {
+      let cpuTime = 0;
+      frames = [];
+      previousMetrics = window.__TT_METRICS__;
+      window.__TT_METRICS__ = {};
+      manager = new ThreeSceneManager({});
+      manager.initialized = true;
+      manager.camera = {};
+      manager._loggedFirstFrame = true;
+      manager._updateZoom = () => {
+        cpuTime += 2;
+      };
+      manager.syncPlayerCameraFollow = jest.fn();
+      manager.renderer = {
+        render: () => {
+          cpuTime += 4;
+        },
+        dispose: jest.fn(),
+      };
+      manager.addAnimationCallback(() => {
+        cpuTime += 3;
+      });
+      clock = jest.spyOn(performance, 'now').mockImplementation(() => cpuTime);
+      requestFrame = jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((fn) => {
+        frames.push(fn);
+        return frames.length;
+      });
+    });
+
+    afterEach(() => {
+      manager.dispose();
+      requestFrame.mockRestore();
+      clock.mockRestore();
+      visibility?.mockRestore();
+      visibility = undefined;
+      if (previousMetrics === undefined) delete window.__TT_METRICS__;
+      else window.__TT_METRICS__ = previousMetrics;
+    });
+
+    function advance(timestamp) {
+      const callbacks = frames.splice(0);
+      callbacks.forEach((callback) => callback(timestamp));
+    }
+
+    test('repaints sampled stats when the renderer publishes before the overlay callback', () => {
+      manager._loop();
+      manager._injectDebugOverlay();
+      const overlay = document.getElementById('three-debug-overlay');
+      advance(0);
+      const firstText = overlay.textContent;
+
+      advance(16);
+      expect(overlay.textContent).toBe(firstText);
+      advance(500);
+
+      expect(window.__TT_METRICS__.three.frameCount).toBe(3);
+      expect(overlay.textContent).not.toBe(firstText);
+      expect(overlay.textContent).toContain('frames:3');
+    });
+
+    test('reports recent frame and CPU costs without averaging away a retained stall', () => {
+      manager._loop();
+      advance(0);
+      advance(16);
+      advance(600);
+
+      expect(window.__TT_METRICS__.three.frameTiming).toMatchObject({
+        averageFrameMs: 300,
+        peakFrameMs: 584,
+        renderCpuMs: 4,
+        updateCpuMs: 5,
+      });
+
+      for (let timestamp = 620; timestamp <= 1100; timestamp += 20) advance(timestamp);
+
+      expect(window.__TT_METRICS__.three).toMatchObject({
+        frameTiming: {
+          framesPerSecond: 50,
+          averageFrameMs: 20,
+          peakFrameMs: 20,
+          renderCpuMs: 4,
+          updateCpuMs: 5,
+        },
+        slowFrameCount: 1,
+        longestFrameMs: 584,
+      });
+    });
+
+    test('does not report a hidden-tab pause as a building-related stall', () => {
+      manager._loop();
+      advance(0);
+      advance(16);
+      visibility = jest.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      document.dispatchEvent(new Event('visibilitychange'));
+      advance(5000);
+      visibility.mockReturnValue(false);
+      document.dispatchEvent(new Event('visibilitychange'));
+      advance(6000);
+      advance(6016);
+
+      expect(manager.getRenderStats()).toMatchObject({
+        frameTiming: { averageFrameMs: 16, peakFrameMs: 16 },
+        slowFrameCount: 0,
+        longestFrameMs: 16,
+      });
+    });
+
+    test('shows actual renderer load and existing rebuild and scenery timings', () => {
+      manager.renderer.info = {
+        render: { calls: 37, triangles: 123456 },
+        memory: { geometries: 12, textures: 4 },
+      };
+      window.__TT_METRICS__.terrain = { lastRebuildMs: 275 };
+      window.__TT_METRICS__.placeables = {
+        groups: 8,
+        liveInstances: 42,
+        lastResyncMs: 125,
+      };
+      manager._loop();
+      manager._injectDebugOverlay();
+      advance(0);
+
+      expect(manager.getRenderStats()).toMatchObject({
+        render: { drawCalls: 37, triangles: 123456, geometries: 12, textures: 4 },
+        terrain: { lastRebuildMs: 275 },
+        placeables: { groups: 8, liveInstances: 42, lastResyncMs: 125 },
+      });
+      const text = document.getElementById('three-debug-overlay').textContent;
+      expect(text).toContain('Draws:37 triangles:123456');
+      expect(text).toContain('Last terrain rebuild:275.0ms');
+      expect(text).toContain('scenery sync:125.0ms');
+    });
+  });
 });

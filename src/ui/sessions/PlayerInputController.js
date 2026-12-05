@@ -102,6 +102,7 @@ export default class PlayerInputController {
         mapId: target.wallSurface?.mapId || this.gameManager.campaignMapId,
         gridX: target.gridX,
         gridY: target.gridY,
+        ...(target.bunk ? { bunk: structuredClone(target.bunk) } : {}),
         ...(target.elevationFeet !== undefined ? { elevationFeet: target.elevationFeet } : {}),
         ...(!activeToken.flightActive && !resolveClosest && target.elevationFeet === undefined
           ? pickedGroundSurface(target.wallSurface, this.gameManager.spatial?.tileWorldSize)

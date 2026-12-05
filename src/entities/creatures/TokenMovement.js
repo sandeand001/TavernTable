@@ -4,6 +4,7 @@ import {
   TOKEN_MOVEMENT_DEFAULTS,
   FALL_TRAITS_DEFAULTS,
 } from '../../config/TokenMovementConfig.js';
+import { pushMinCost as push, popMinCost as pop } from '../../utils/minCostQueue.js';
 
 const characterLibraries = new WeakMap();
 
@@ -178,6 +179,7 @@ export function buildMovementRange({
   getWallRestHeight = null,
   maxVaultHeightDifference = 0,
   prone = false,
+  canTraverse = () => true,
 }) {
   if (
     !Number.isInteger(cols) ||
@@ -200,6 +202,7 @@ export function buildMovementRange({
     (getWallRestHeight !== null && typeof getWallRestHeight !== 'function') ||
     !['walk', 'run'].includes(mode) ||
     typeof prone !== 'boolean' ||
+    typeof canTraverse !== 'function' ||
     !(minClimbHeightDifference >= 0) ||
     !(maxVaultHeightDifference >= 0)
   ) {
@@ -324,6 +327,7 @@ export function buildMovementRange({
       const key = `${x},${y}`;
       if (x < 0 || y < 0 || x >= cols || y >= rows || obstacles.has(key)) continue;
       const height = heightAt(x, y);
+      if (!canTraverse(current, { gridX: x, gridY: y, height })) continue;
       if (prone && height - current.height > minClimbHeightDifference + 1e-9) continue;
       const diagonal = dx !== 0 && dy !== 0;
       if (diagonal) {
@@ -386,6 +390,14 @@ export function buildMovementRange({
         )
           continue;
         const obstacleHeight = heightAt(ox, oy);
+        if (
+          !canTraverse(current, { gridX: ox, gridY: oy, height: obstacleHeight }) ||
+          !canTraverse(
+            { gridX: ox, gridY: oy, height: obstacleHeight },
+            { gridX: x, gridY: y, height: heightAt(x, y) }
+          )
+        )
+          continue;
         const rise = obstacleHeight - current.height;
         if (
           rise <= minClimbHeightDifference + 1e-9 ||
@@ -431,6 +443,7 @@ export function buildMovementRange({
     for (const [dx, dy] of offsets.slice(0, 4)) {
       const face = faceAt(cell.gridX, cell.gridY, cell.gridX + dx, cell.gridY + dy);
       if (!face) continue;
+      if (!canTraverse(cell, cell.height === face.low.height ? face.high : face.low)) continue;
       if (prone) continue;
       if (obstacles.has(`${face.low.gridX},${face.low.gridY}`)) continue;
       const baseCost = cell.cost + FEET_PER_GRID_SQUARE;
@@ -550,37 +563,4 @@ export function getWallMovementTarget(range, faceId, height) {
     (a, b) => Math.abs(a.height - height) - Math.abs(b.height - height) || a.cost - b.cost
   );
   return destinations[0] || null;
-}
-
-// ── Stable Minimum-Cost Queue ─────────────────────────────────
-function compare(a, b) {
-  return a.cost - b.cost || a.distance - b.distance || a.order - b.order;
-}
-
-function push(heap, entry) {
-  let index = heap.length;
-  heap.push(entry);
-  while (index > 0) {
-    const parent = (index - 1) >> 1;
-    if (compare(heap[parent], entry) <= 0) break;
-    heap[index] = heap[parent];
-    index = parent;
-  }
-  heap[index] = entry;
-}
-
-function pop(heap) {
-  const first = heap[0];
-  const last = heap.pop();
-  if (!heap.length) return first;
-  let index = 0;
-  while (index * 2 + 1 < heap.length) {
-    let child = index * 2 + 1;
-    if (child + 1 < heap.length && compare(heap[child + 1], heap[child]) < 0) child++;
-    if (compare(last, heap[child]) <= 0) break;
-    heap[index] = heap[child];
-    index = child;
-  }
-  heap[index] = last;
-  return first;
 }

@@ -11,6 +11,8 @@ import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
 import { localWorldToCampaign } from './CampaignCoordinates.js';
 import { localMapSupport } from './PhysicalMapQueries.js';
 import { planMappedWindow } from './CampaignMappedWindow.js';
+import { buildingExteriorDoorLocalPoint, buildingLocalToFeet } from '../terrain/BuildingModel.js';
+import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { interiorStairTravelCost } from './InteriorStairGeometry.js';
 import {
   interiorWallCell,
@@ -113,6 +115,33 @@ export function logicalPassageEndpoint(
 export function logicalPassageElevationFeet(map, end, getTerrainHeight = null, elevationUnit) {
   const { world } = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
   return localWorldToCampaign(map, world).y;
+}
+
+export function logicalPassageMapEndpoint(
+  world,
+  passage,
+  map,
+  end,
+  getTerrainHeight = null,
+  elevationUnit
+) {
+  const endpoint = logicalPassageEndpoint(map, end, getTerrainHeight, elevationUnit);
+  if (passage.version !== 5 || map.id !== passage.building.ownerMapId) return endpoint;
+  const spec = world
+    .getMap(map.id)
+    .terrain.geometry?.structures?.find(({ id }) => id === passage.building.structureId);
+  if (!spec) throw new Error('The building doorway has no owning structure');
+  if (!getHearthfoldVillageSupport(spec)?.sourceDoorPositions) return endpoint;
+  const point = buildingLocalToFeet(
+    spec,
+    buildingExteriorDoorLocalPoint(spec, passage.building.entryId, 2.5)
+  );
+  const unit = map.grid.tileWorldSize / 5;
+  return {
+    gridX: Math.floor(point.x / 5),
+    gridY: Math.floor(point.z / 5),
+    world: { x: point.x * unit, y: point.y * unit, z: point.z * unit },
+  };
 }
 
 export function logicalPassageWallPlane(map, end) {
@@ -479,18 +508,20 @@ function requireDoorwaySupport(world, map, end, entryWorld, geometry) {
   const start = world.toCampaignPosition(map.id, entryWorld);
   const finish = world.toCampaignPosition(map.id, edge);
   const samples = Math.max(1, Math.ceil(distance(start, finish) / 0.5));
+  let height = start.y;
   for (let index = 0; index <= samples; index++) {
     const ratio = index / samples;
     const support = world.findSupportBelow(
       {
         x: start.x + (finish.x - start.x) * ratio,
-        y: start.y + EPS,
+        y: height + MAX_STEP_HEIGHT_FEET + EPS,
         z: start.z + (finish.z - start.z) * ratio,
       },
       { mapId: map.id, geometry }
     );
-    if (!support || support.positionFeet.y < start.y - MAX_STEP_HEIGHT_FEET - EPS)
+    if (!support || Math.abs(support.positionFeet.y - height) > MAX_STEP_HEIGHT_FEET + EPS)
       unavailable('The passage crosses unsupported ground near an entrance');
+    height = support.positionFeet.y;
   }
 }
 
@@ -515,13 +546,15 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   const doorway = passage.version === 2 || passage.version === 5;
   const entranceName = passage.version === 5 ? 'building doorway' : 'cavern entrance';
   const passageName = passage.version === 5 ? 'building doorway' : 'cavern passage';
-  let sourceEntry = logicalPassageEndpoint(
+  let sourceEntry = logicalPassageMapEndpoint(
+    world,
+    passage,
     sourceMap,
     source,
     options.getTerrainHeight,
     options.elevationUnit
   );
-  let targetEntry = logicalPassageEndpoint(targetMap, target);
+  let targetEntry = logicalPassageMapEndpoint(world, passage, targetMap, target);
   const vertical = passage.version === 3;
   const flight = vertical ? world.getPlannedStairLayout?.(passage.id) : null;
   if (flight?.lowerMapId === mapId)
@@ -659,23 +692,25 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
           Math.max(start.y, entry.y) + 5 - EPS
         )
       : null;
-  const intersectsSource = (solid) =>
-    sourceBodies.some(
+  const intersectsBodies = (bodies, solid, epsilon, sweep = null) =>
+    bodies.some(
       (body, index) =>
-        boundsIntersectSolid(body, solid, 0) &&
-        (index !== 0 || !approachSweep || cellIntersectsSolid(approachSweep, solid))
+        // The native facade supplies collision beyond the mapped room's floor mask.
+        !(passage.version === 5 && index > 0 && solid.outsideInteriorFootprint) &&
+        boundsIntersectSolid(body, solid, epsilon) &&
+        (index !== 0 || !sweep || cellIntersectsSolid(sweep, solid))
     );
   if (
-    sourceObstacles.some(intersectsSource) ||
-    destinationObstacles.some((solid) =>
-      destinationBodies.some((body) => boundsIntersectSolid(body, solid, 0))
-    )
+    sourceObstacles.some((solid) => intersectsBodies(sourceBodies, solid, EPS, approachSweep)) ||
+    destinationObstacles.some((solid) => intersectsBodies(destinationBodies, solid, EPS))
   )
     unavailable(`A wall or low ceiling blocks this ${passageName}`);
   if (
-    occupantBounds(world, mapId, occupants).some(intersectsSource) ||
+    occupantBounds(world, mapId, occupants).some((solid) =>
+      intersectsBodies(sourceBodies, solid, 0, approachSweep)
+    ) ||
     occupantBounds(world, target.mapId, occupants).some((bounds) =>
-      destinationBodies.some((body) => boundsIntersectSolid(body, bounds, 0))
+      intersectsBodies(destinationBodies, bounds, 0)
     )
   )
     unavailable(`Another creature blocks this ${passageName}`);

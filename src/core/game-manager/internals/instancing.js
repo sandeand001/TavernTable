@@ -73,7 +73,12 @@ export function enableInstancedPlaceables(gm) {
       const targetEl = canvas || document.body;
       gm._instancingPreviewListener = async (evt) => {
         try {
-          if (!gm.features.instancedPlaceables || !gm.is3DModeActive()) return;
+          if (
+            !gm.features.instancedPlaceables ||
+            !gm.is3DModeActive() ||
+            gm.interactionManager?.isRotating3D
+          )
+            return;
           if (!gm.threeSceneManager || !gm.placeableMeshPool) return;
           // Use centralized picking service (ground plane) for hover
           if (!gm.pickingService) return;

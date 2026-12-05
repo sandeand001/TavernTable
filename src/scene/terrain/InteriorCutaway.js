@@ -189,6 +189,8 @@ function createMapCutaway(gm, world, maps, map) {
       const roofs = geometry
         .save()
         .volumes.filter((volume) => volume.operation === 'add' && volume.layerId === 'roof');
+      const heightAt = (x, z) =>
+        active ? gm.terrainEngine.getHeightAt(x, z) : map.terrain.heights[z][x];
       const limitsAt = (x, z) => {
         const local = world.toMapPosition(
           map.id,
@@ -199,7 +201,7 @@ function createMapCutaway(gm, world, maps, map) {
         const floor =
           map.originFeet.y -
           source.originFeet.y +
-          (active ? gm.terrainEngine.getHeightAt(gx, gz) : map.terrain.heights[gz][gx]) *
+          heightAt(gx, gz) *
             (active ? gm.spatial.elevationUnit : map.terrain.worldElevationUnit) *
             (5 / unit);
         let ceiling = ceilingFeet - source.originFeet.y;
@@ -219,6 +221,23 @@ function createMapCutaway(gm, world, maps, map) {
         getPartition: () => partition,
         getSolidCells() {
           const cells = geometry.getSolidCells();
+          const height = heightAt(0, 0);
+          let flat = roofs.length === 0;
+          for (let z = 0; z < rows && flat; z++)
+            for (let x = 0; x < cols; x++)
+              if (heightAt(x, z) !== height) {
+                flat = false;
+                break;
+              }
+          // A flat clip needs no subdivisions at unrelated volume boundaries.
+          if (flat) {
+            const { floor, ceiling } = limitsAt(bounds.minX, bounds.minZ);
+            const clip = {
+              min: { x: bounds.minX, y: includeFloor ? -Infinity : floor, z: bounds.minZ },
+              max: { x: bounds.maxX, y: ceiling, z: bounds.maxZ },
+            };
+            return cells.map((cell) => clipCellToBounds(cell, clip)).filter(Boolean);
+          }
           const result = [];
           for (let i = 1; i < partition.x.length; i++)
             for (let j = 1; j < partition.z.length; j++) {

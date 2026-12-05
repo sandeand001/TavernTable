@@ -1,13 +1,17 @@
 import {
   logicalPassageElevationFeet,
-  logicalPassageEndpoint,
+  logicalPassageMapEndpoint,
   logicalPassageWallPlane,
   logicalStairLowerEntry,
   logicalVerticalDirection,
 } from '../../campaigns/CampaignLogicalPassageTravel.js';
 import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
 import { hasHearthfoldStraightStair } from '../../campaigns/InteriorStairGeometry.js';
-import { mappedWindowView } from '../../campaigns/CampaignLogicalPassages.js';
+import {
+  logicalBuildingDoorView,
+  mappedWindowView,
+  nativeWindowPassage,
+} from '../../campaigns/CampaignLogicalPassages.js';
 
 function release(group) {
   const geometries = new Set();
@@ -45,12 +49,57 @@ export const INTERIOR_ACCESS_SYMBOLS = {
   ],
 };
 
+function doorGeometryFor(three, door, tile, solid) {
+  const unit = tile / 5;
+  if (!door.outlineFeet)
+    return solid
+      ? new three.BoxGeometry(door.widthFeet * unit, door.heightFeet * unit, tile * 0.06)
+      : new three.PlaneGeometry(door.widthFeet * unit, door.heightFeet * unit);
+  const shape = new three.Shape(
+    door.outlineFeet.map(([x, y]) => new three.Vector2(x * unit, y * unit))
+  );
+  shape.closePath();
+  const geometry = solid
+    ? new three.ExtrudeGeometry(shape, { depth: tile * 0.06, bevelEnabled: false, steps: 1 })
+    : new three.ShapeGeometry(shape);
+  geometry.translate(0, (-door.heightFeet * unit) / 2, solid ? -tile * 0.03 : 0);
+  return geometry;
+}
+
+function windowHitBounds(window, side) {
+  if (window.frameBoundsFeet) return window.frameBoundsFeet;
+  const along = ['north', 'south'].includes(side) ? 'x' : 'z';
+  const normal = along === 'x' ? 'z' : 'x';
+  return {
+    min: {
+      [along]: window.centerFeet - window.widthFeet / 2,
+      y: window.sillFeet,
+      [normal]: Math.min(window.faceFeet, window.insideFaceFeet ?? window.faceFeet) - 0.025,
+    },
+    max: {
+      [along]: window.centerFeet + window.widthFeet / 2,
+      y: window.sillFeet + window.heightFeet,
+      [normal]: Math.max(window.faceFeet, window.insideFaceFeet ?? window.faceFeet) + 0.025,
+    },
+  };
+}
+
 export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
   const previous = terrainMesh.getObjectByName('LogicalPassageMarkers');
   const previousHits = terrainMesh.getObjectByName('LogicalPassageHitTargets');
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
-  const passages = world?.getLogicalPassages?.(mapId) || [];
+  const passages = [...(world?.getLogicalPassages?.(mapId) || [])];
+  for (const connection of world?.getConnections?.(mapId) || []) {
+    if (
+      connection.kind !== 'window' ||
+      connection.building?.kind !== 'window' ||
+      passages.some((passage) => passage.id === connection.id)
+    )
+      continue;
+    const end = connection.ends.find((end) => end.mapId === mapId);
+    if (end) passages.push(nativeWindowPassage(world, connection, end));
+  }
   if (!passages.length) {
     if (previous) release(previous);
     if (previousHits) release(previousHits);
@@ -81,7 +130,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
             logicalPassageElevationFeet(target, destination)
           )
         : undefined);
-    let position = logicalPassageEndpoint(
+    let position = logicalPassageMapEndpoint(
+      world,
+      passage,
       map,
       end,
       (x, y) => gm.terrainEngine.getHeightAt(x, y),
@@ -122,6 +173,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
               volume.bounds.max.z <= end.zFeet + 5 + 1e-6)) &&
           volume.bounds.max.y >= (position.y * 5) / map.grid.tileWorldSize - 1e-6
       );
+    const sourceDoor = passage.door ?? logicalBuildingDoorView(world, passage, mapId);
     return {
       id: passage.id,
       side: end.side,
@@ -134,6 +186,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
             ? passage.window
             : null,
       open: passage.open,
+      ...(sourceDoor ? { door: sourceDoor } : {}),
       direction,
       position,
       stairTop: top,
@@ -152,7 +205,13 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     };
   });
   const showIndicators = !isPlayerCampaignView(gm) && gm.threeSceneManager?._topDownView === true;
-  const signature = JSON.stringify([map.grid.tileWorldSize, entries, showIndicators]);
+  const signature = JSON.stringify([
+    map.grid.cols,
+    map.grid.rows,
+    map.grid.tileWorldSize,
+    entries,
+    showIndicators,
+  ]);
   if (previous?.userData.signature === signature && previousHits?.userData.signature === signature)
     return;
   if (previous) release(previous);
@@ -266,37 +325,52 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       hitGroup.add(target);
     }
     if (entry.side) {
-      const shape = entry.window
-        ? new three.PlaneGeometry(
-            (entry.window.widthFeet * tile) / 5,
-            (entry.window.heightFeet * tile) / 5
+      const frame = entry.window && windowHitBounds(entry.window, entry.side);
+      const shape = frame
+        ? new three.BoxGeometry(
+            ((frame.max.x - frame.min.x) * tile) / 5,
+            ((frame.max.y - frame.min.y) * tile) / 5,
+            ((frame.max.z - frame.min.z) * tile) / 5
           )
-        : (passageHitGeometry ||= new three.PlaneGeometry(tile * 0.9, tile * 1.6));
+        : entry.door
+          ? doorGeometryFor(three, entry.door, tile, false)
+          : (passageHitGeometry ||= new three.PlaneGeometry(tile * 0.9, tile * 1.6));
       const target = new three.Mesh(shape, hitMaterial);
       target.name = `LogicalPassageOpeningHit:${entry.id}`;
       target.userData = { passageId: entry.id, accessHitTarget: true };
       target.position.set(entry.position.x, entry.position.y + tile * 0.8, entry.position.z);
-      if (entry.window) {
-        target.position.y = ((entry.window.sillFeet + entry.window.heightFeet / 2) * tile) / 5;
-        if (['east', 'west'].includes(entry.side))
-          target.position.z = (entry.window.centerFeet * tile) / 5;
-        else target.position.x = (entry.window.centerFeet * tile) / 5;
-      }
-      const hitOffsetFeet =
-        entry.window && !entry.window.exterior && entry.window.maxCreatureSize === 'small' ? 2 : 1;
-      const wallFeet = entry.window
-        ? entry.window.faceFeet +
-          (['north', 'west'].includes(entry.side) ? hitOffsetFeet : -hitOffsetFeet)
-        : entry.wallFeet;
-      if (['east', 'west'].includes(entry.side)) {
-        target.position.x =
-          ((wallFeet ?? (entry.side === 'west' ? 0 : map.grid.cols * 5)) * tile) / 5;
-        target.rotation.y = Math.PI / 2;
+      if (frame) {
+        target.position.set(
+          ((frame.min.x + frame.max.x) * tile) / 10,
+          ((frame.min.y + frame.max.y) * tile) / 10,
+          ((frame.min.z + frame.max.z) * tile) / 10
+        );
+        if (entry.window.frameBoundsFeet && !entry.window.exterior) {
+          const x = Math.max(0, Math.min(map.grid.cols - 1, Math.floor(target.position.x / tile)));
+          const z = Math.max(0, Math.min(map.grid.rows - 1, Math.floor(target.position.z / tile)));
+          target.userData.cutawayCell = z * map.grid.cols + x;
+        }
+        hitGroup.add(target);
       } else {
-        target.position.z =
-          ((wallFeet ?? (entry.side === 'north' ? 0 : map.grid.rows * 5)) * tile) / 5;
+        if (entry.door)
+          target.position.set(
+            (entry.door.center.x * tile) / 5,
+            ((entry.door.center.y + entry.door.heightFeet / 2) * tile) / 5,
+            (entry.door.center.z * tile) / 5
+          );
+        const wallFeet = entry.door
+          ? entry.door.center[['east', 'west'].includes(entry.side) ? 'x' : 'z']
+          : entry.wallFeet;
+        if (['east', 'west'].includes(entry.side)) {
+          target.position.x =
+            ((wallFeet ?? (entry.side === 'west' ? 0 : map.grid.cols * 5)) * tile) / 5;
+          target.rotation.y = Math.PI / 2;
+        } else {
+          target.position.z =
+            ((wallFeet ?? (entry.side === 'north' ? 0 : map.grid.rows * 5)) * tile) / 5;
+        }
+        hitGroup.add(target);
       }
-      hitGroup.add(target);
     }
     if (entry.kind === 'portal') {
       portalFaceGeometry ||= new three.CircleGeometry(tile * 0.33, 32);
@@ -318,7 +392,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       rim.scale.y = face.scale.y;
       group.add(face, rim);
     }
-    if (entry.stairTop && entry.authoredStraightStair) {
+    if (entry.stairTop && entry.kind === 'stairs') {
       const bottom = entry.position;
       const top = {
         x: (entry.stairTop.x * tile) / 5,
@@ -375,9 +449,10 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       addHitTarget(top, `LogicalPassageTopHit:${entry.id}`, entry.id, stair);
     }
     if (entry.kind === 'door' && entry.open !== true) {
-      doorGeometry ||= new three.BoxGeometry(tile * 0.9, tile * 1.6, tile * 0.06);
+      if (!entry.door) doorGeometry ||= new three.BoxGeometry(tile * 0.9, tile * 1.6, tile * 0.06);
       doorMaterial ||= new three.MeshLambertMaterial({ color: 0x765034 });
-      const door = new three.Mesh(doorGeometry, doorMaterial);
+      const shape = entry.door ? doorGeometryFor(three, entry.door, tile, true) : doorGeometry;
+      const door = new three.Mesh(shape, doorMaterial);
       door.name = `LogicalDoor:${entry.id}`;
       door.userData.passageId = entry.id;
       const direction = {
@@ -395,6 +470,12 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         if (direction[0]) door.position.x = (entry.wallFeet * tile) / 5;
         else door.position.z = (entry.wallFeet * tile) / 5;
       }
+      if (entry.door)
+        door.position.set(
+          (entry.door.center.x * tile) / 5,
+          ((entry.door.center.y + entry.door.heightFeet / 2) * tile) / 5,
+          (entry.door.center.z * tile) / 5
+        );
       if (direction[0]) door.rotation.y = Math.PI / 2;
       group.add(door);
     }

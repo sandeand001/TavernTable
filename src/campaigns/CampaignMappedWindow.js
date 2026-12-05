@@ -127,7 +127,8 @@ function mappedWindowWorld(world, passage, options) {
       ...world.getObstacles({ ...live(outsideId), geometry: exteriorGeometry }),
       ...world
         .getObstacles(live(insideId))
-        .filter((entry) => !entry.outsideInteriorFootprint)
+        // The real facade already supplies the mapped window's boundary collision.
+        .filter((entry) => !entry.outsideInteriorFootprint && !entry.interiorBoundary)
         .map(solid),
     ];
   };

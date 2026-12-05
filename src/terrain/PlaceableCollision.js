@@ -1,4 +1,5 @@
 import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
+import { FURNITURE_POSES } from '../config/FurniturePoseCatalog.js';
 
 const DECORATIVE_SCENERY = new Set([
   'source-cave-stalagmite',
@@ -9,9 +10,10 @@ const DECORATIVE_SCENERY = new Set([
 
 export function blocksCreatureMovement(placeable) {
   const type = placeable?.placeableType ?? placeable?.type;
+  const model = placeable?.modelKey ?? placeable?.placeableId ?? placeable?.variantKey;
+  if (Object.hasOwn(FURNITURE_POSES, model)) return false;
   if (type === 'structure') return true;
   if (type !== 'plant') return false;
-  const model = placeable.modelKey ?? placeable.placeableId ?? placeable.variantKey;
   if (
     [
       'formation',

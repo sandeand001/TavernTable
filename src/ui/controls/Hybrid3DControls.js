@@ -1,6 +1,9 @@
 // Hybrid3DControls.js - Camera and grid controls for the Settings panel.
 
 import { logger, LOG_CATEGORY, LOG_LEVEL } from '../../utils/logger/Logger.js';
+import { GameErrors } from '../../utils/error/ErrorHandler.js';
+
+const PERFORMANCE_MONITOR_PREFERENCE = 'taverntable.performance-monitor.visible';
 
 // ── Utility Helpers ────────────────────────────────────
 function el(id) {
@@ -47,6 +50,12 @@ function attach3DControls() {
       <span>Graphics driver</span>
       <output id="graphics-status" class="small-text" aria-live="polite" style="overflow-wrap:anywhere;">Not initialized</output>
     </div>
+    <div class="setting-item">
+      <label for="performance-monitor-toggle">
+        <input type="checkbox" id="performance-monitor-toggle" aria-controls="three-debug-overlay" />
+        Show Performance Monitor
+      </label>
+    </div>
     <div class="setting-item camera-grid-control">
       <label class="toggle-switch" for="bootstrap-grid-toggle">
         <input type="checkbox" id="bootstrap-grid-toggle" checked />
@@ -73,6 +82,32 @@ function attach3DControls() {
 
   el('graphics-status').textContent =
     window.gameManager?.threeSceneManager?.getGraphicsStatus?.() || 'Not initialized';
+
+  const performanceToggle = el('performance-monitor-toggle');
+  let performanceVisible = document.body.classList.contains('performance-monitor-visible');
+  try {
+    const stored = localStorage.getItem(PERFORMANCE_MONITOR_PREFERENCE);
+    if (stored !== null) performanceVisible = stored !== 'false';
+  } catch (error) {
+    GameErrors.input(error, {
+      component: 'Hybrid3DControls',
+      operation: 'restorePerformanceMonitorPreference',
+    });
+  }
+  performanceToggle.checked = performanceVisible;
+  document.body.classList.toggle('performance-monitor-visible', performanceVisible);
+  performanceToggle.addEventListener('change', () => {
+    const visible = performanceToggle.checked;
+    document.body.classList.toggle('performance-monitor-visible', visible);
+    try {
+      localStorage.setItem(PERFORMANCE_MONITOR_PREFERENCE, String(visible));
+    } catch (error) {
+      GameErrors.input(error, {
+        component: 'Hybrid3DControls',
+        operation: 'savePerformanceMonitorPreference',
+      });
+    }
+  });
 
   const bootstrapToggle = el('bootstrap-grid-toggle');
   if (bootstrapToggle) {

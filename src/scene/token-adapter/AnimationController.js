@@ -613,9 +613,27 @@ function hasAnimation(tokenEntry, key) {
   return !!data?.actions?.[key];
 }
 
+async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {}) {
+  const data = this._tokenAnimationData.get(tokenEntry);
+  if (!data) throw new Error('Creature animations are not ready yet');
+  if (data.actions[descriptor.key]) return;
+  const clip = await this._resolveAnimationClip(descriptor, null, data.clipOptions);
+  const three = await this._getThree();
+  if (this._tokenAnimationData.get(tokenEntry) !== data || !tokenEntry.__threeMesh)
+    throw new Error('The creature was removed while its animation was loading');
+  if (!clip) throw new Error(`Creature animation is unavailable: ${descriptor.key}`);
+  beforeApply?.();
+  const action = data.mixer.clipAction(clip);
+  this._configureAction(action, descriptor, three);
+  data.actions[descriptor.key] = action;
+  data.clips[descriptor.key] = clip.duration;
+}
+
 async function playTokenAction(tokenEntry, commandId, options = {}) {
   const definition = getManualAction(commandId);
   if (!definition) throw new Error(`Unknown manual action: ${commandId}`);
+  if (this._getManualAnimationState(tokenEntry)?.furniturePlacement)
+    throw new Error('Move the creature to stand up before playing a full-body action');
   const data = this._tokenAnimationData.get(tokenEntry);
   if (!data) throw new Error('Creature animations are not ready yet');
   if (data.loadingManualAction) throw new Error('Another creature action is still loading');
@@ -662,16 +680,8 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     if (!key) throw new Error(`Manual action has no available animation: ${commandId}`);
     const descriptors = [definition.animation, definition.returnAnimation].filter(Boolean);
     for (const descriptor of descriptors) {
-      if (data.actions[descriptor.key]) continue;
-      const clip = await this._resolveAnimationClip(descriptor, null, data.clipOptions);
-      if (!clip) throw new Error(`Manual action animation is unavailable: ${commandId}`);
+      await this._ensureTokenAnimation(tokenEntry, descriptor, { beforeApply: requireGrounded });
       requireGrounded();
-      const three = await this._getThree();
-      requireGrounded();
-      const action = data.mixer.clipAction(clip);
-      this._configureAction(action, descriptor, three);
-      data.actions[descriptor.key] = action;
-      data.clips[descriptor.key] = clip.duration;
     }
     const placement = await this._prepareManualActionMotion(tokenEntry, definition, key);
     requireGrounded();
@@ -833,9 +843,15 @@ function _setManualAnimationState(tokenEntry, state) {
 
 function _clearManualAnimationState(tokenEntry) {
   if (!tokenEntry) return;
+  const data = this._tokenAnimationData.get(tokenEntry);
+  if (data?.pendingFurniturePose) {
+    data.pendingFurniturePose = null;
+    data.furnitureSyncKey = null;
+  }
   const state = this._manualAnimationStates.get(tokenEntry);
   this._manualAnimationStates.delete(tokenEntry);
   state?.onRelease?.();
+  if (state?.furniturePlacement) this._clearFurniturePose(tokenEntry);
   this._movementRangeDirty = true;
   this._applyManualHeightOffset(tokenEntry, null);
 }
@@ -926,6 +942,7 @@ export function installAnimationMethods(prototype) {
   prototype._refreshLocomotionTimeScales = _refreshLocomotionTimeScales;
   prototype._setAnimation = _setAnimation;
   prototype.hasAnimation = hasAnimation;
+  prototype._ensureTokenAnimation = _ensureTokenAnimation;
   prototype.playTokenAction = playTokenAction;
   prototype.playTokenAnimation = playTokenAnimation;
   prototype._clearManualAnimationRevert = _clearManualAnimationRevert;

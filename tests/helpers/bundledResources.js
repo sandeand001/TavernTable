@@ -3,10 +3,9 @@ import path from 'node:path';
 
 const root = path.resolve(__dirname, '..', '..');
 
-export async function fetchBundledResource(input) {
-  const url = new URL(input, globalThis.location.href);
-  if (url.origin !== globalThis.location.origin)
-    throw new Error('Tests must not fetch provider APIs');
+export async function fetchBundledResource(input, { baseURL = globalThis.location.href } = {}) {
+  const url = new URL(input, baseURL);
+  if (url.origin !== new URL(baseURL).origin) throw new Error('Tests must not fetch provider APIs');
   const bytes = await fs.readFile(path.join(root, ...url.pathname.split('/').filter(Boolean)));
   return {
     ok: true,

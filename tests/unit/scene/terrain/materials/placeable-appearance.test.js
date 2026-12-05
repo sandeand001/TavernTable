@@ -10,6 +10,26 @@ import {
 const three = { ShaderChunk };
 const context = { modelKey: 'common-broadleaf-1', gridX: 2, gridY: 3, biomeSeed: 12345 };
 
+test('a saved bedding finish is stable and cannot recolour unrelated furniture', () => {
+  const placement = {
+    modelKey: 'hearthfold-inn-bunk-bed',
+    variantKey: 'hearthfold-bedding-blue',
+  };
+  const appearance = resolvePlaceableAppearance('town', placement);
+  expect(appearance?.beddingPalette).toBeTruthy();
+  expect(appearance.tint).toBeNull();
+  expect(appearance.opacity).toBe(1);
+  expect(resolvePlaceableAppearance('town', JSON.parse(JSON.stringify(placement)))).toEqual(
+    appearance
+  );
+  expect(() =>
+    resolvePlaceableAppearance('town', {
+      ...placement,
+      modelKey: 'hearthfold-cottage-table',
+    })
+  ).toThrow(/bedding.*bed/i);
+});
+
 describe('Exotic placeable appearance rules', () => {
   test('defines exactly the biomes marked exotic, including exotic entries in other groups', () => {
     const exoticKeys = ALL_BIOMES.filter((biome) => biome.rarity === 'exotic').map(

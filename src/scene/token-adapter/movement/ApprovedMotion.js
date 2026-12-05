@@ -7,6 +7,8 @@ import {
 import { FALL_GRAVITY_FEET_PER_SECOND_SQUARED } from '../../../config/token-adapter/MannequinConfig.js';
 import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
+import { navigationGeometry } from './SurfaceMotion.js';
+import { createWalkingSegment, sampleWalkingSegment } from './WalkingPath.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const CONTINUATION_GRACE_SECONDS = 0.5;
@@ -75,15 +77,61 @@ function forgetPresentation(adapter, token, fingerprint) {
   if (fingerprint) adapter._approvedMovementFingerprints?.get(token)?.delete(fingerprint);
 }
 
+function mapPoint(adapter, point, fromMapId, toMapId) {
+  const world = adapter.gameManager.campaignWorld;
+  return !world || fromMapId === toMapId
+    ? { ...point }
+    : world.toMapPosition(toMapId, world.toCampaignPosition(fromMapId, point));
+}
+
+function furniturePlan(adapter, token, motion) {
+  const endpoint = motion.route.at(-1);
+  if (endpoint.pose.kind !== 'ground' || (motion.kind && motion.kind !== 'walk')) return null;
+  const mapId = adapter.gameManager.campaignMapId;
+  const point = mapPoint(adapter, endpoint.pose.world, endpoint.mapId, mapId);
+  const bunk = endpoint.pose.bunk
+    ? {
+        ...endpoint.pose.bunk,
+        world: mapPoint(adapter, endpoint.pose.bunk.world, endpoint.mapId, mapId),
+      }
+    : null;
+  const target = adapter._findDestinationFurniture(token, {
+    surface: { point, normal: { x: 0, y: 1, z: 0 } },
+    ...(bunk ? { bunk } : {}),
+  });
+  if (!target) return null;
+  return (async () => {
+    const metrics = await adapter._prepareFurniturePose(token, target.kind);
+    await adapter._prepareFurnitureTransitions(token, target.kind, metrics, target);
+    const previous = motion.route.at(-2) ?? motion.from;
+    const approach = adapter._furnitureApproach(
+      token,
+      target,
+      mapPoint(adapter, previous.pose.world, previous.mapId, mapId)
+    );
+    return {
+      ...approach,
+      world: { ...endpoint.pose.world },
+      nativeWorld: mapPoint(adapter, approach.startWorld, mapId, endpoint.mapId),
+    };
+  })();
+}
+
 function beginSegment(adapter, job) {
   const target = job.route[job.index];
   const token = job.state.token;
+  if (job.previousFurniturePhysical) {
+    delete token.__threeMesh.userData.__ttFurnitureOffset;
+    adapter._syncTokenAndMeshWorld(job.state, job.previousFurniturePhysical);
+    delete job.previousFurniturePhysical;
+  }
   const start = { ...token.world };
   const world = adapter.gameManager.campaignWorld;
+  const targetWorld = job.furnitureApproaches?.get(job.index)?.nativeWorld ?? target.pose.world;
   const endpoint =
     target.mapId === token.mapId
-      ? target.pose.world
-      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, target.pose.world));
+      ? targetWorld
+      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, targetWorld));
   const data = adapter._tokenAnimationData.get(token);
   const dx = endpoint.x - start.x;
   const dy = endpoint.y - start.y;
@@ -116,6 +164,26 @@ function beginSegment(adapter, job) {
   const speed = job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
   if (!(speed > 0) || !Number.isFinite(speed) || !data?.actions[key])
     throw new Error('The approved movement animation is not available');
+  const walking =
+    job.kind === 'walk' &&
+    job.sourceKind === 'ground' &&
+    target.pose.kind === 'ground' &&
+    target.mapId === token.mapId &&
+    Math.abs(dy) < 1e-6 &&
+    Math.hypot(dx, dz) > 1e-6 &&
+    adapter.gameManager.terrainEngine &&
+    (!world || token.mapId === adapter.gameManager.campaignMapId);
+  job.walkingSegment = walking
+    ? createWalkingSegment(start, endpoint, {
+        geometry: (job.walkingGeometry ??= navigationGeometry(adapter.gameManager)),
+        feetPerWorld: FEET_PER_GRID_SQUARE / adapter.gameManager.spatial.tileWorldSize,
+        speed,
+        incomingDirection: job.walkingDirection,
+      })
+    : null;
+  job.walkingDirection = job.walkingSegment?.direction ?? null;
+  job.walkingFacingOffset = direction < 0 ? Math.PI : 0;
+  job.animationKey = key;
   const gravity =
     (FALL_GRAVITY_FEET_PER_SECOND_SQUARED * adapter.gameManager.spatial.tileWorldSize) /
     FEET_PER_GRID_SQUARE;
@@ -135,17 +203,22 @@ function beginSegment(adapter, job) {
     Math.abs(dy) < 1e-6
       ? Math.min(LIVE_GROUND_PLAYOUT_MARGIN_SECONDS, duration / 2)
       : 0;
-  job.duration = duration + pad;
+  job.duration = (job.walkingSegment?.duration ?? duration) + pad;
   if (!Number.isFinite(job.duration)) throw new Error('The approved movement duration is invalid');
-  const timeScale = duration / job.duration;
+  const sample = job.walkingSegment ? sampleWalkingSegment(job.walkingSegment, 0) : null;
+  const timeScale = sample
+    ? sample.timeScale * (job.walkingSegment.duration / job.duration)
+    : duration / job.duration;
   token.flightActive = flying || job.falling;
-  if (data.current === key) adapter._setAnimationTimeScale(token, key, timeScale);
-  else adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
-  const groundFacing =
-    job.kind === 'walk' &&
-    job.sourceKind === 'ground' &&
-    target.pose.kind === 'ground' &&
-    Math.hypot(dx, dz) > 1e-6
+  if (data.current !== key)
+    adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
+  adapter._setAnimationTimeScale(token, key, timeScale);
+  const groundFacing = sample
+    ? sample.facingAngle + job.walkingFacingOffset
+    : job.kind === 'walk' &&
+        job.sourceKind === 'ground' &&
+        target.pose.kind === 'ground' &&
+        Math.hypot(dx, dz) > 1e-6
       ? facingAngleFromDirection(dx, dz) + (direction < 0 ? Math.PI : 0)
       : target.facingAngle;
   adapter._applyOrientationImmediate(token, groundFacing);
@@ -167,12 +240,19 @@ function canContinueApprovedMovement(token, motion) {
   );
 }
 
-function appendApprovedMovement(adapter, token, motion) {
+function appendApprovedMovement(adapter, token, motion, furniture = null) {
   const active = adapter._approvedMovements?.get(token);
   if (!active || !adapter.canContinueApprovedMovement(token, motion))
     throw new Error('Finish the existing approved movement presentation first');
   const waiting = active.waitingForContinuation !== null;
   active.route.push(...copy(motion.route));
+  active.furnitureArrival = furniture;
+  if (furniture) {
+    active.furnitureApproaches ??= new Map();
+    active.furnitureApproaches.set(active.route.length - 1, furniture);
+  }
+  const data = adapter._tokenAnimationData.get(token);
+  if (data) data.furnitureArrival = null;
   if (motion.kind) active.kind = motion.kind;
   active.continuing = motion.continuing === true;
   active.holdUntilFinish ||= motion.holdUntilFinish === true;
@@ -237,7 +317,13 @@ async function playApprovedMovement(token, motion) {
   const active = this._approvedMovements.get(token);
   if (active) {
     try {
-      return appendApprovedMovement(this, token, motion);
+      const preparing = furniturePlan(this, token, motion);
+      const furniture = preparing ? await preparing : null;
+      if (this._approvedMovements.get(token) !== active) {
+        forgetPresentation(this, token, remembered.fingerprint);
+        return this.playApprovedMovement(token, motion);
+      }
+      return appendApprovedMovement(this, token, motion, furniture);
     } catch (error) {
       forgetPresentation(this, token, remembered.fingerprint);
       throw error;
@@ -274,6 +360,41 @@ async function playApprovedMovement(token, motion) {
   const cancelled = { completed: false, reason: 'presentation-replaced' };
   try {
     await token.__threeMeshPromise;
+    const currentFurniture = this._getManualAnimationState(token)?.furniturePlacement;
+    const preparing = furniturePlan(this, token, motion);
+    const furniture = preparing ? await preparing : null;
+    let departure = null;
+    const departureMapId = token.mapId;
+    if (currentFurniture) {
+      const metrics = await this._prepareFurniturePose(token, currentFurniture.target.kind);
+      await this._prepareFurnitureTransitions(
+        token,
+        currentFurniture.target.kind,
+        metrics,
+        currentFurniture.target
+      );
+      if (replaced()) {
+        forgetPresentation(this, token, remembered.fingerprint);
+        return cancelled;
+      }
+      const completed = await this.leaveFurniture(token, {
+        destination:
+          motion.route.length === 1 && furniture
+            ? furniture.startWorld
+            : mapPoint(
+                this,
+                motion.route[0].pose.world,
+                motion.route[0].mapId,
+                this.gameManager.campaignMapId
+              ),
+      });
+      if (completed) departure = this._resolveTokenWorldPosition(token);
+      else {
+        request.readyResolve(false);
+        forgetPresentation(this, token, remembered.fingerprint);
+        return cancelled;
+      }
+    }
     if (replaced()) {
       forgetPresentation(this, token, remembered.fingerprint);
       return cancelled;
@@ -306,7 +427,12 @@ async function playApprovedMovement(token, motion) {
     token.mapId = motion.from.mapId;
     token.gridX = motion.from.gridX;
     token.gridY = motion.from.gridY;
-    this._syncTokenAndMeshWorld(state, { ...motion.from.pose.world });
+    this._syncTokenAndMeshWorld(
+      state,
+      departure
+        ? mapPoint(this, departure, departureMapId, motion.from.mapId)
+        : { ...motion.from.pose.world }
+    );
     this._lockTokenWorldAuthority(state);
     let resolve;
     let reject;
@@ -329,6 +455,8 @@ async function playApprovedMovement(token, motion) {
       holdUntilFinish: motion.holdUntilFinish === true,
       waitingForContinuation: null,
       finishing: false,
+      furnitureArrival: furniture,
+      furnitureApproaches: furniture ? new Map([[motion.route.length - 1, furniture]]) : new Map(),
     };
     this._approvedMovements.set(token, job);
     try {
@@ -345,7 +473,14 @@ async function playApprovedMovement(token, motion) {
     request.job = job;
     for (const queued of request.queue) {
       try {
-        queued.resolve(appendApprovedMovement(this, token, queued.motion));
+        const preparing = furniturePlan(this, token, queued.motion);
+        const nextFurniture = preparing ? await preparing : null;
+        if (this._approvedMovements.get(token) === job)
+          queued.resolve(appendApprovedMovement(this, token, queued.motion, nextFurniture));
+        else {
+          forgetPresentation(this, token, presentationFingerprint(queued.motion));
+          queued.resolve(this.playApprovedMovement(token, queued.motion));
+        }
       } catch (error) {
         queued.reject(error);
         forgetPresentation(this, token, presentationFingerprint(queued.motion));
@@ -385,7 +520,9 @@ async function finishMovement(adapter, token, job) {
   adapter._restoringApprovedMovements ??= new WeakSet();
   adapter._restoringApprovedMovements.add(token);
   try {
-    await adapter.restoreStablePlacement(token, placement);
+    await adapter.restoreStablePlacement(token, placement, {
+      animateFurniture: Boolean(job.furnitureArrival),
+    });
   } finally {
     adapter._restoringApprovedMovements.delete(token);
     adapter._approvedMovementCheckpoints?.delete(token);
@@ -441,7 +578,18 @@ function advanceApprovedMovement(delta) {
         job.elapsed += elapsed;
         remaining -= elapsed;
         const progress = Math.min(1, job.elapsed / job.duration);
-        const position = this._lerp3(job.start, job.target, progress);
+        const sample = job.walkingSegment
+          ? sampleWalkingSegment(job.walkingSegment, progress * job.walkingSegment.duration)
+          : null;
+        const position = sample?.world ?? this._lerp3(job.start, job.target, progress);
+        if (sample) {
+          this._applyOrientationImmediate(token, sample.facingAngle + job.walkingFacingOffset);
+          this._setAnimationTimeScale(
+            token,
+            job.animationKey,
+            sample.timeScale * (job.walkingSegment.duration / job.duration)
+          );
+        }
         if (job.falling) position.y = job.start.y + (job.target.y - job.start.y) * progress ** 2;
         this._syncTokenAndMeshWorld(job.state, position);
         this._applyTokenGridFromWorld(token, token.world);
@@ -455,6 +603,24 @@ function advanceApprovedMovement(delta) {
           this._updateSelectionIndicatorTransform(token);
         }
         if (progress < 1) break;
+        const furniture = job.furnitureApproaches?.get(job.index);
+        if (furniture) {
+          const actual = this.getTokenViewPosition(token);
+          const canonical = mapPoint(
+            this,
+            target.pose.world,
+            target.mapId,
+            this.gameManager.campaignMapId
+          );
+          token.__threeMesh.userData.__ttFurnitureOffset = {
+            x: actual.x - canonical.x,
+            y: actual.y - canonical.y,
+            z: actual.z - canonical.z,
+          };
+          const data = this._tokenAnimationData.get(token);
+          if (job.index === job.route.length - 1) data.furnitureArrival = furniture;
+          job.previousFurniturePhysical = mapPoint(this, position, token.mapId, target.mapId);
+        }
         job.index++;
         token.mapId = target.mapId;
         token.gridX = target.gridX;

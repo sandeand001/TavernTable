@@ -27,6 +27,29 @@ function combatClip(key, path, clipName) {
 
 const UAL1_COMBAT = 'assets/animated-sprites/UAL1-Combat.glb';
 const UAL2_COMBAT = 'assets/animated-sprites/UAL2-Combat.glb';
+const UAL_FURNITURE = 'assets/animated-sprites/UAL-Furniture.glb';
+const UAL2_FURNITURE = 'assets/animated-sprites/UAL2-Furniture.glb';
+
+const FURNITURE_ANIMATIONS = Object.fromEntries(
+  [
+    combatClip('furnitureSitEnter', UAL_FURNITURE, 'Sitting_Enter'),
+    combatClip('furnitureSitExit', UAL_FURNITURE, 'Sitting_Exit'),
+    {
+      ...combatClip('furnitureSitIdle', UAL_FURNITURE, 'Sitting_Idle_Loop'),
+      loop: 'repeat',
+      clampWhenFinished: false,
+    },
+    combatClip('furnitureBedRiseSource', UAL2_FURNITURE, 'LayToIdle'),
+    {
+      ...combatClip('furnitureCrouchSource', UAL_FURNITURE, 'Crouch_Fwd_Loop'),
+      loop: 'repeat',
+      clampWhenFinished: false,
+      preserveRootMotion: true,
+    },
+    { ...visualClip('furnitureBunkClimbSource', 'Climbing'), preserveRootMotion: true },
+    { ...visualClip('furnitureStepDownSource', 'Jump Down'), preserveRootMotion: true },
+  ].map(({ key, ...descriptor }) => [key, descriptor])
+);
 
 const LOCOMOTION_ANIMATIONS = {
   idle: clip('Standing Idle'),
@@ -303,6 +326,7 @@ export const MANUAL_ACTIONS = [
 
 export const HUMANOID_ANIMATIONS = {
   ...LOCOMOTION_ANIMATIONS,
+  ...FURNITURE_ANIMATIONS,
   ...Object.fromEntries(
     MANUAL_ACTIONS.flatMap((action) =>
       [action.animation, action.returnAnimation].filter(Boolean)

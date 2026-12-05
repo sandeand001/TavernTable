@@ -1,5 +1,6 @@
 // @ts-check
 import { FLIGHT_ELEVATION_STEPS } from '../config/TokenMovementConfig.js';
+import { validBunk } from '../entities/creatures/BunkOccupancy.js';
 
 export const PLAYER_COMMAND_VERSION = 1;
 export const PLAYER_COMMAND_KINDS = Object.freeze([
@@ -98,7 +99,18 @@ export function validatePlayerCommand(command) {
       (command.payload.useSlowFall !== undefined &&
         typeof command.payload.useSlowFall !== 'boolean') ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)) ||
-      !only(command.payload.target, ['mapId', 'gridX', 'gridY', 'elevationFeet', 'surface']) ||
+      !only(command.payload.target, [
+        'mapId',
+        'gridX',
+        'gridY',
+        'elevationFeet',
+        'surface',
+        'bunk',
+      ]) ||
+      (command.payload.target.bunk !== undefined &&
+        (!validBunk(command.payload.target.bunk) ||
+          command.payload.closest === true ||
+          command.payload.target.elevationFeet !== undefined)) ||
       (command.payload.target.elevationFeet !== undefined &&
         !Number.isFinite(command.payload.target.elevationFeet)) ||
       (command.payload.target.surface !== undefined &&

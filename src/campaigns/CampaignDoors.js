@@ -3,20 +3,28 @@ import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { isHearthfoldBuilding } from '../terrain/generation/HearthfoldCottage.js';
 import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
+import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
 const dot = (a, b) => AXES.reduce((total, axis) => total + a[axis] * b[axis], 0);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
-function logicalDoorSurface(map, end) {
+function logicalDoorSurface(map, end, world, passage) {
   const scale = 5 / map.grid.tileWorldSize;
   const entry = logicalPassageEndpoint(map, end).world;
+  const view = passage.version === 5 ? logicalBuildingDoorView(world, passage, map.id) : null;
+  const horizontal = ['north', 'south'].includes(end.side);
+  const center = view?.center[horizontal ? 'x' : 'z'] ?? end.offsetFeet + 2.5;
+  const floor = view?.center.y ?? entry.y * scale;
   return {
     scale,
-    horizontal: ['north', 'south'].includes(end.side),
-    plane: logicalPassageWallPlane(map, end),
-    floor: entry.y * scale,
+    horizontal,
+    plane: view?.center[horizontal ? 'z' : 'x'] ?? logicalPassageWallPlane(map, end),
+    floor,
+    left: center - (view?.widthFeet ?? 5) / 2,
+    right: center + (view?.widthFeet ?? 5) / 2,
+    top: floor + (view?.heightFeet ?? 8),
   };
 }
 
@@ -151,7 +159,12 @@ export function nearbyDoors(world, observer, options = {}) {
           return false;
         return world.hasSurfaceLineOfSight(position, { ...target, y: target.y + EPSILON }, sight);
       }
-      const { scale, horizontal, plane, floor } = logicalDoorSurface(map, end);
+      const { scale, horizontal, plane, floor, left, right, top } = logicalDoorSurface(
+        map,
+        end,
+        world,
+        passage
+      );
       const local = {
         x: observer.world.x * scale,
         y: observer.world.y * scale + 4,
@@ -160,8 +173,8 @@ export function nearbyDoors(world, observer, options = {}) {
       const normal = horizontal ? 'z' : 'x';
       const along = horizontal ? 'x' : 'z';
       local[normal] = plane;
-      local[along] = clamp(local[along], end.offsetFeet, end.offsetFeet + 5);
-      local.y = clamp(local.y, floor, floor + 8);
+      local[along] = clamp(local[along], left, right);
+      local.y = clamp(local.y, floor, top);
       const target = world.toCampaignPosition(
         observer.mapId,
         Object.fromEntries(AXES.map((axis) => [axis, local[axis] / scale]))
@@ -199,7 +212,12 @@ export function logicalDoorwayOccupied(world, door, creatures) {
       }
       continue;
     }
-    const { scale, horizontal, plane, floor } = logicalDoorSurface(map, end);
+    const { scale, horizontal, plane, floor, left, right, top } = logicalDoorSurface(
+      map,
+      end,
+      world,
+      door
+    );
     for (const creature of creatures) {
       if (!world.sharesLocation(creature.mapId, end.mapId)) continue;
       const campaign = world.toCampaignPosition(creature.mapId, creature.pose.world);
@@ -209,10 +227,10 @@ export function logicalDoorwayOccupied(world, door, creatures) {
       const height = local.y * scale;
       if (
         Math.abs(normal - plane) < 0.625 - EPSILON &&
-        along + 0.5 > end.offsetFeet + EPSILON &&
-        along - 0.5 < end.offsetFeet + 5 - EPSILON &&
+        along + 0.5 > left + EPSILON &&
+        along - 0.5 < right - EPSILON &&
         height + 5 > floor + EPSILON &&
-        height < floor + 8 - EPSILON
+        height < top - EPSILON
       )
         return true;
     }

@@ -8,6 +8,9 @@ import {
 } from '../config/token-adapter/MannequinConfig.js';
 import { installAnimationMethods } from './token-adapter/AnimationController.js';
 import { installManualActionMotionMethods } from './token-adapter/ManualActionMotion.js';
+import { installFurniturePoseMethods } from './token-adapter/FurniturePoses.js';
+import { installFurnitureDestinationMethods } from './token-adapter/FurnitureDestinations.js';
+import { installFurnitureTransitionMethods } from './token-adapter/FurnitureTransitions.js';
 import { installTraversalMotionMethods } from './token-adapter/movement/TraversalMotion.js';
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
@@ -145,6 +148,7 @@ export class Token3DAdapter {
             this.advanceApprovedMovement(delta);
             this._updateForwardMovements(delta);
             this._updatePlannedMovements();
+            this.syncFurniturePoses();
             this.gameManager?.characterServices?.combat?.syncMovementStatus?.();
             for (const tokenEntry of this._animationMixers.keys()) {
               try {
@@ -681,6 +685,7 @@ export class Token3DAdapter {
 
   onTokenRemoved(tokenEntry) {
     if (!tokenEntry) return;
+    this._bunkDestinations?.delete(tokenEntry);
     this._pendingLocomotionMoves.delete(tokenEntry);
     this.cancelApprovedMovement(tokenEntry);
     this.cancelOpeningCrossing(tokenEntry, new Error('The crossing creature was removed'));
@@ -871,6 +876,9 @@ export class Token3DAdapter {
 // Install mixin methods onto prototype.
 installAnimationMethods(Token3DAdapter.prototype);
 installManualActionMotionMethods(Token3DAdapter.prototype);
+installFurniturePoseMethods(Token3DAdapter.prototype);
+installFurnitureDestinationMethods(Token3DAdapter.prototype);
+installFurnitureTransitionMethods(Token3DAdapter.prototype);
 installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);

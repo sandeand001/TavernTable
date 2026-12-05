@@ -259,6 +259,62 @@ test('a player can open a nearby unlocked door from its traversal popup', async 
   }
 });
 
+test('a same-area ordinary door offers state controls without view or travel navigation', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.setDoorState('building-door', { open: false, locked: false });
+  const door = gm.campaignWorld.getConnections().find(({ id }) => id === 'building-door');
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const lookup = jest.spyOn(popup, '_connection').mockReturnValue({
+    ...door,
+    ends: door.ends.map((end) => ({ ...end, mapId: gm.campaignMapId })),
+  });
+  try {
+    popup.open(door.id);
+    expect(popup.confirm.hidden).toBe(true);
+    expect(popup.root.querySelector('[data-door-action="open"]').disabled).toBe(false);
+    expect(popup.root.querySelector('[data-door-action="lock"]').disabled).toBe(false);
+    expect(popup.root.textContent).not.toContain('View area');
+  } finally {
+    lookup.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a player door retains navigation when private endpoint metadata is absent', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
+  const actor = gm.placedTokens[0];
+  const door = {
+    id: 'building-door',
+    name: 'Inn doorway',
+    kind: 'door',
+    open: true,
+    locked: false,
+  };
+  gm.playerInput = {
+    commands: {
+      getState: () => ({ observerTokenId: actor.id, doors: [door], gameplay: {} }),
+      availability: () => ({ allowed: true }),
+    },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    application: { changeDoor: jest.fn() },
+  };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const lookup = jest.spyOn(popup, '_connection').mockReturnValue(door);
+  try {
+    popup.open(door.id, {}, actor);
+    expect(popup.confirm.hidden).toBe(false);
+    expect(popup.confirm.disabled).toBe(false);
+    expect(popup.root.querySelector('[data-door-action="close"]').disabled).toBe(false);
+    expect(popup.status.textContent).toBe('');
+  } finally {
+    lookup.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
 test('a failed door save reports the error and leaves the door and movement unchanged', async () => {
   const gm = await createConnectedTravelBoard();
   const before = gm.campaignWorld.save();

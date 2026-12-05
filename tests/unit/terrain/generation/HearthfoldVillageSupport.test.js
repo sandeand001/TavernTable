@@ -4,7 +4,11 @@ import {
 } from '../../../../src/terrain/ConstructionBlueprints.js';
 import { normalizeVolumeShape, volumeCell } from '../../../../src/terrain/TerrainVolumeShape.js';
 import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
-import { buildingLocalToFeet, buildingLevels } from '../../../../src/terrain/BuildingModel.js';
+import {
+  buildingLocalToFeet,
+  buildingLevels,
+  buildingExteriorDoorLocalPoint,
+} from '../../../../src/terrain/BuildingModel.js';
 import {
   HEARTHFOLD_VILLAGE_SUPPORT,
   getHearthfoldVillageSupport,
@@ -15,6 +19,70 @@ import {
   hearthfoldStorehouseFloor,
 } from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
 import { hearthfoldBuildingModules } from '../../../../src/terrain/generation/HearthfoldCottage.js';
+import { hearthfoldTimberFloorPlacements } from '../../../../src/terrain/generation/HearthfoldPlacements.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+
+test('timber cladding leaves a through-floor stair opening visible without removing adjacent floor', () => {
+  const map = {
+    grid: { cols: 3, rows: 3, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 3 }, () => Array(3).fill(0)),
+      worldElevationUnit: 0.3,
+      geometry: {
+        version: 4,
+        volumes: [
+          {
+            id: 'upper:stairs:opening:flight',
+            operation: 'subtract',
+            layerId: 'ground',
+            throughTerrain: true,
+            bounds: { min: { x: 5, y: -1, z: 5 }, max: { x: 10, y: 0.1, z: 10 } },
+          },
+        ],
+      },
+    },
+  };
+  const placements = hearthfoldTimberFloorPlacements(map);
+  const covered = (x, z) =>
+    placements.some((p) => {
+      const minX = (p.gridX + 0.5 + p.gridOffsetX) * 5;
+      const maxZ = (p.gridY + 0.5 + p.gridOffsetY) * 5;
+      return x > minX && x < minX + 5 && z > maxZ - 5 && z < maxZ;
+    });
+  expect(covered(7.5, 7.5)).toBe(false);
+  expect(covered(2.5, 7.5)).toBe(true);
+});
+
+test('timber cladding preserves masked courtyards without reversing the map rows', () => {
+  const map = {
+    grid: {
+      cols: 2,
+      rows: 3,
+      tileWorldSize: 1,
+      interiorMask: [
+        [false, true],
+        [true, true],
+        [true, false],
+      ],
+    },
+    terrain: {
+      heights: Array.from({ length: 3 }, () => [0, 0]),
+      worldElevationUnit: 0.3,
+      geometry: { volumes: [] },
+    },
+  };
+  const placements = hearthfoldTimberFloorPlacements(map);
+  const covered = (x, z) =>
+    placements.some((p) => {
+      const minX = (p.gridX + 0.5 + p.gridOffsetX) * 5;
+      const maxZ = (p.gridY + 0.5 + p.gridOffsetY) * 5;
+      return x > minX && x < minX + 5 && z > maxZ - 5 && z < maxZ;
+    });
+  expect(covered(2.5, 2.5)).toBe(false);
+  expect(covered(7.5, 12.5)).toBe(false);
+  expect(covered(7.5, 2.5)).toBe(true);
+  expect(covered(2.5, 12.5)).toBe(true);
+});
 
 const make = (kind) =>
   createStructure(createHearthfoldVillageSupport(kind, { id: kind, xFeet: 80, zFeet: 80 }));
@@ -37,6 +105,72 @@ const solidAt = (spec, point) => {
   }
   return solid;
 };
+
+test.each(['familyCottage', 'longhouse', 'windmill', 'watermill'])(
+  '%s keeps a supported floor, hollow working space and an open authored entry',
+  (kind) => {
+    const spec = make(kind);
+    const profile = getHearthfoldVillageSupport(spec);
+    const { x, z } = profile.origin;
+    const floor = profile.floorMetres;
+    const front = z + profile.width / 2;
+    const doorX = x + (profile.doorU - 0.5) * profile.length;
+    expect(solidAt(spec, [x, floor - 0.02, z])).toBe(true);
+    expect(solidAt(spec, [x, floor + 1, z])).toBe(false);
+    expect(solidAt(spec, [x, floor + 1, z - profile.width / 2])).toBe(true);
+    expect(solidAt(spec, [doorX, floor + 1, front])).toBe(false);
+    expect(hearthfoldBuildingModules(spec).some(({ layer }) => layer === 'roof')).toBe(true);
+  }
+);
+
+test.each(['rowHouse', 'tenement', 'apartments', 'merchantHouse'])(
+  '%s retains a hollow source composition, a supported floor and the authored entrance',
+  (kind) => {
+    const spec = make(kind);
+    const profile = getHearthfoldVillageSupport(spec);
+    const z = kind === 'merchantHouse' ? 3 : 0;
+    expect(solidAt(spec, [0, profile.floorMetres - 0.02, z])).toBe(true);
+    expect(solidAt(spec, [0, profile.floorMetres + 1, z])).toBe(false);
+    const door = profile.sourceDoorPositions.main;
+    expect(solidAt(spec, [door.x, profile.floorMetres + 1, door.z])).toBe(false);
+    expect(hearthfoldBuildingModules(spec).some(({ layer }) => layer === 'roof')).toBe(true);
+  }
+);
+
+test('a city entry landing fits the full creature footprint without intersecting the next tread', () => {
+  const spec = make('rowHouse');
+  const engine = new TerrainEngine(40, 40);
+  engine.placeStructure(spec);
+  const point = buildingLocalToFeet(spec, buildingExteriorDoorLocalPoint(spec, 'main', 2.5));
+  const step = engine.geometry.getVolume(`${spec.id}-entrance-step-main-0`);
+  expect(
+    engine.geometry.isSpaceClear({
+      min: { x: point.x - 0.5, y: step.bounds.max.y + 1e-6, z: point.z - 0.5 },
+      max: { x: point.x + 0.5, y: step.bounds.max.y + 5, z: point.z + 0.5 },
+    })
+  ).toBe(true);
+});
+
+test('the city tenement has supported galleries with physical railings at both exposed ends', () => {
+  const spec = make('tenement');
+  for (const height of [3.5, 6.5]) {
+    expect(solidAt(spec, [0, height - 0.02, 5.8])).toBe(true);
+    expect(solidAt(spec, [0, height + 0.3, 5.8])).toBe(false);
+    for (const x of [-3, 3]) expect(solidAt(spec, [x, height + 0.6, 5.7])).toBe(true);
+  }
+  expect(buildingExteriorDoorLocalPoint(spec, 'gallery-1').y).toBe(10);
+  expect(buildingExteriorDoorLocalPoint(spec, 'gallery-2').y).toBe(20);
+});
+
+test('the merchant courtyard remains open rather than acquiring a filled rectangular floor or roof', () => {
+  const spec = make('merchantHouse');
+  expect(solidAt(spec, [0, 0.48, -3])).toBe(false);
+  expect(solidAt(spec, [0, 4.6, -3])).toBe(false);
+  expect(solidAt(spec, [4, 4.6, -3])).toBe(true);
+  expect(solidAt(spec, [0, 4.6, 3])).toBe(false);
+  const doorway = buildingExteriorDoorLocalPoint(spec, 'court');
+  expect(doorway.z).toBeCloseTo((0.85 * 10) / 3, 6);
+});
 
 function storehouseFloorFixture(seed = 71) {
   return {

@@ -1,6 +1,7 @@
 import {
   logicalPassageElevationFeet,
   logicalPassageEndpoint,
+  logicalPassageMapEndpoint,
   logicalPassageWallPlane,
 } from './CampaignLogicalPassageTravel.js';
 import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
@@ -16,12 +17,16 @@ const SIDES = {
 };
 const EPS = 1e-6;
 
-function boundaryFeet(map, end, widthFeet = 5) {
-  const { gridX, gridY, world } = logicalPassageEndpoint(map, end);
+function boundaryFeet(map, end, widthFeet = 5, campaignWorld = null, passage = null) {
+  const endpoint =
+    campaignWorld && passage
+      ? logicalPassageMapEndpoint(campaignWorld, passage, map, end)
+      : logicalPassageEndpoint(map, end);
+  const { world } = endpoint;
   const point = {
-    x: (gridX + 0.5) * 5,
+    x: (world.x * 5) / map.grid.tileWorldSize,
     y: (world.y * 5) / map.grid.tileWorldSize,
-    z: (gridY + 0.5) * 5,
+    z: (world.z * 5) / map.grid.tileWorldSize,
   };
   const { axis } = SIDES[end.side];
   point[axis] = logicalPassageWallPlane(map, end);
@@ -399,8 +404,10 @@ export function logicalPassageSight(
         opening.inside = true;
       if (passage.kind === 'trap-door' && !passage.open && !opening.inside) return [];
     } else {
-      const sourceBoundary = sourceToVirtual(boundaryFeet(source, first, widthFeet));
-      const rotatedBoundary = rotate(boundaryFeet(target, second, widthFeet));
+      const sourceBoundary = sourceToVirtual(
+        boundaryFeet(source, first, widthFeet, world, passage)
+      );
+      const rotatedBoundary = rotate(boundaryFeet(target, second, widthFeet, world, passage));
       virtualOrigin = Object.fromEntries(
         ['x', 'y', 'z'].map((axis) => [axis, sourceBoundary[axis] - rotatedBoundary[axis]])
       );
