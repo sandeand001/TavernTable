@@ -1,3 +1,4 @@
+/** @jest-environment node */
 import { createTestWorkspace } from '../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -211,10 +212,12 @@ async function table(
     sceneTransform,
   } = {}
 ) {
+  const baseURL = host.url + '/';
   const workspace = await createTestWorkspace({
-    fetch: fetchBundledResource,
+    fetch: (input) => fetchBundledResource(input, { baseURL }),
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
+    baseURL,
   });
   let records;
   let scene;
@@ -2531,10 +2534,12 @@ test.each([
 
 test.each([
   ['clear floor beside furniture', null, 200],
-  ['the furniture itself', { id: 'terrain', x: 11, y: 0, z: 6 }, 422],
+  ['a solid part away from its interaction anchor', { id: 'terrain', x: 11.25, y: 0, z: 6 }, 422],
+  ['the registered furniture interaction', { id: 'terrain', x: 11, y: 0, z: 6 }, 200],
+  ['a chair beside another blocking chair', { id: 'terrain', x: 11, y: 0, z: 6 }, 200, true],
 ])(
   'measured furniture permits %s without blocking its entire tile',
-  async (_label, surface, status) => {
+  async (_label, surface, status, blockExit = false) => {
     const { campaignId, player } = await table('2024', {
       sceneTransform: (scene) => {
         scene.terrain.placeables.push({
@@ -2564,6 +2569,19 @@ test.each([
             },
           ],
         };
+        if (blockExit) {
+          scene.terrain.placeables.push({
+            ...scene.terrain.placeables.at(-1),
+            gridX: 2,
+            gridY: 2,
+            gridOffsetX: 0,
+            gridOffsetY: 0,
+          });
+          scene.terrain.coverBounds.push({
+            min: { x: 2.4, y: 0, z: 2.4 },
+            max: { x: 2.6, y: 0.6, z: 2.6 },
+          });
+        }
         return scene;
       },
     });
@@ -2584,6 +2602,37 @@ test.each([
       },
     ]);
     expect(moved.status).toBe(status);
+    if (surface && status === 200) {
+      expect(moved.body.result.receipt.placement.pose.world).toEqual({ x: 2.2, y: 0, z: 1.2 });
+      const seated = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+      const savedBeforeDeparture = (await host.request('readScene', [campaignId])).body.result;
+      const departed = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: seated.body.result.sceneRevision,
+          charactersRevision: seated.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'move',
+          payload: {
+            target: {
+              mapId: 'map-main',
+              gridX: 2,
+              gridY: 2,
+              surface: { id: 'terrain', x: 12.6, y: 0, z: 12.5 },
+            },
+          },
+        },
+      ]);
+      expect(departed.status).toBe(blockExit ? 422 : 200);
+      if (blockExit)
+        expect((await host.request('readScene', [campaignId])).body.result).toEqual(
+          savedBeforeDeparture
+        );
+      else expect(departed.body.result.receipt.placement).toMatchObject({ gridX: 2, gridY: 2 });
+    }
   }
 );
 

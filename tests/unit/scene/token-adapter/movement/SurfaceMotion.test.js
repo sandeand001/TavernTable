@@ -135,6 +135,34 @@ function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
   return context;
 }
 
+test('a resting creature can leave its own chair without ignoring another furniture collider', () => {
+  const own = { min: { x: 1.1, y: 0, z: 1.1 }, max: { x: 1.3, y: 0.6, z: 1.3 } };
+  const other = { min: { x: 2.4, y: 0, z: 2.4 }, max: { x: 2.6, y: 0.6, z: 2.6 } };
+  const context = furnishedInterior([own, other], { x: 1.2, y: 0, z: 1.2 });
+  context.gm.placeableMeshPool = {
+    furnitureTargets: () => [
+      { kind: 'sit', floor: { x: 1.2, y: 0, z: 1.2 }, heading: 0, bounds: own },
+    ],
+  };
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    expect(
+      getSurfaceRoute(range, 1, 2, {
+        heightFeet: 0,
+        nearFeet: { x: 7.5, y: 0, z: 12.5 },
+      })
+    ).not.toBeNull();
+    expect(
+      getSurfaceRoute(range, 2, 2, {
+        heightFeet: 0,
+        nearFeet: { x: 12.6, y: 0, z: 12.5 },
+      })
+    ).toBeNull();
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
 test('furniture clearance guides avoid a wide grid detour around a table', () => {
   const context = furnishedInterior(
     [{ min: { x: 2, y: 0, z: 2 }, max: { x: 4, y: 0.6, z: 2.6 } }],

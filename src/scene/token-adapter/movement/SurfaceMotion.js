@@ -19,9 +19,12 @@ import { campaignLandingForSupport } from '../SavedPlacements.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
 import { createWalkingSegment, sampleWalkingSegment } from './WalkingPath.js';
 import { sameBunkBed } from '../../../entities/creatures/BunkOccupancy.js';
-import { furnitureTraversal } from '../../../entities/creatures/FurnitureNavigation.js';
+import {
+  furnitureAtFloor,
+  furnitureTraversal,
+} from '../../../entities/creatures/FurnitureNavigation.js';
 
-export function navigationGeometry(gm) {
+export function navigationGeometry(gm, departingFurniture = null) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
   const unit = gm.spatial.tileWorldSize / 5;
@@ -30,11 +33,23 @@ export function navigationGeometry(gm) {
       world?.getMapSnapshot?.(mapId)?.terrain.coverBounds ??
       gm.placeableMeshPool?.targetingCoverBounds?.() ??
       [];
+    const departingBounds = departingFurniture?.bounds;
+    const departureIndex = departingBounds
+      ? bounds.findIndex((bound) =>
+          ['min', 'max'].every((side) =>
+            ['x', 'y', 'z'].every(
+              (axis) => Math.abs(bound[side][axis] - departingBounds[side][axis]) < 1e-4
+            )
+          )
+        )
+      : -1;
     return new FootprintIndex(
-      bounds.map(({ min, max }) => ({
-        min: { x: min.x / unit, y: min.y / unit, z: min.z / unit },
-        max: { x: max.x / unit, y: max.y / unit, z: max.z / unit },
-      }))
+      bounds
+        .filter((_bound, index) => index !== departureIndex)
+        .map(({ min, max }) => ({
+          min: { x: min.x / unit, y: min.y / unit, z: min.z / unit },
+          max: { x: max.x / unit, y: max.y / unit, z: max.z / unit },
+        }))
     );
   };
   let cover = activeCover();
@@ -217,6 +232,7 @@ export function navigationGeometry(gm) {
           requiresTransfer: physical.mapId !== mapId,
         };
       }
+      if (support && options.surfaceId != null && support.id !== options.surfaceId) support = null;
       if (
         support &&
         physical &&
@@ -299,8 +315,9 @@ function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, b
         heightFeet: position.y * feetPerWorld,
       };
     });
+  const furniture = gm.placeableMeshPool?.furnitureTargets?.() ?? [];
   const range = buildSurfaceRange({
-    geometry: navigationGeometry(gm),
+    geometry: navigationGeometry(gm, furnitureAtFloor(furniture, world)),
     start: {
       gridX: token.gridX,
       gridY: token.gridY,
@@ -311,7 +328,7 @@ function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, b
     speedFeet: Math.min(available, allowance ?? Infinity),
     roundingOffsetFeet,
     prone: getTokenConditions(token).includes('prone'),
-    canTraverse: furnitureTraversal(gm.placeableMeshPool?.furnitureTargets?.() ?? [], {
+    canTraverse: furnitureTraversal(furniture, {
       start: { gridX: token.gridX, gridY: token.gridY, world },
       tileWorldSize: gm.spatial.tileWorldSize,
       bunk,

@@ -1,5 +1,6 @@
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
+import { furnitureTraversal } from '../../../src/entities/creatures/FurnitureNavigation.js';
 
 test.each([
   [false, 5, 5],
@@ -86,6 +87,74 @@ test('a precise stop still respects creature occupancy', () => {
     })
   ).toBeNull();
 });
+
+test.each([
+  ['not-a-surface', 0, 0],
+  ['terrain', 1, 1],
+])('a precise stop cannot substitute another floor for %s', (surfaceId, gridY, heightFeet) => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 20,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'platform',
+    bounds: { min: { x: 0, y: 0, z: 5 }, max: { x: 20, y: 1, z: 10 } },
+  });
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: 0, gridY: 0, heightFeet: 0 },
+    speedFeet: 30,
+  });
+  expect(
+    getSurfaceRoute(range, 1, gridY, {
+      surfaceId,
+      heightFeet,
+      nearFeet: { x: 7.5, y: heightFeet, z: (gridY + 0.5) * 5 },
+    })
+  ).toBeNull();
+});
+
+test.each([
+  [1, true],
+  [2, false],
+  [2, true],
+])(
+  'walking refinement and smoothing respect furniture gates (goal=%s, precise=%s)',
+  (gridX, precise) => {
+    const geometry = new TerrainGeometry({
+      widthFeet: 20,
+      depthFeet: 10,
+      getTerrainHeightFeet: () => 0,
+    });
+    const canTraverse = furnitureTraversal(
+      [{ kind: 'sit', floor: { x: 1.5, y: 0, z: 0.5 }, heading: 0 }],
+      {
+        start: { gridX: 0, gridY: 0, world: { x: 0.5, y: 0, z: 0.5 } },
+        tileWorldSize: 1,
+      }
+    );
+    const range = buildSurfaceRange({
+      geometry,
+      start: { gridX: 0, gridY: 0, heightFeet: 0 },
+      speedFeet: 30,
+      canTraverse,
+    });
+    const route = getSurfaceRoute(range, gridX, 0, {
+      heightFeet: 0,
+      ...(precise ? { nearFeet: { x: (gridX + 0.5) * 5, y: 0, z: 2.5 } } : {}),
+    });
+    expect(route).not.toBeNull();
+    let previous = range.start;
+    for (const point of route) {
+      expect(canTraverse(previous, point)).toBe(true);
+      previous = point;
+    }
+    expect(route.at(-1).cost).toBe(10);
+    if (gridX === 2)
+      expect(route.some((point) => point.gridX === 1 && point.gridY === 0)).toBe(false);
+  }
+);
 
 test('surface navigation can reach a bridge deck via stairs and the ground beneath it separately', () => {
   const geometry = new TerrainGeometry({

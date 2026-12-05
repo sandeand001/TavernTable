@@ -333,6 +333,7 @@ export function buildSurfaceRange({
     prone,
     bodyHeightFeet,
     isOccupied,
+    canTraverse,
     roundingOffsetFeet,
     walls: new Map(),
   };
@@ -369,9 +370,11 @@ export function getSurfaceRoute(
     const support = range.geometry.findSupport(nearFeet.x, nearFeet.z, {
       belowFeet: nearFeet.y + MAX_STEP_HEIGHT_FEET,
       clearanceFeet: range.bodyHeightFeet ?? 5,
+      surfaceId,
     });
     if (
       support &&
+      (surfaceId === null || support.id === surfaceId) &&
       Math.abs(support.heightFeet - nearFeet.y) < 1e-5 &&
       !range.geometry.isCurvedSupport?.(support.id)
     ) {
@@ -391,6 +394,7 @@ export function getSurfaceRoute(
           const rawCost = cell.rawCost + distance * (range.prone ? 2 : 1);
           const cost = surfaceCost(rawCost, range.roundingOffsetFeet ?? 0);
           if (cost > range.speed + 1e-7) return [];
+          if (!canTraverseFloorSegment(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
           const samples = Math.max(1, Math.ceil(Math.hypot(x - nearFeet.x, z - nearFeet.z)));
           for (let i = 1; i < samples; i++)
             if (
@@ -487,7 +491,32 @@ function physicalPoint(cell) {
   };
 }
 
+function canTraverseFloorSegment(range, start, end) {
+  if (!range.canTraverse) return true;
+  const span = Math.max(Math.abs(end.x - start.x), Math.abs(end.z - start.z));
+  const steps = Math.ceil(span / FEET_PER_GRID_SQUARE - 1e-7);
+  const point = (fraction) => {
+    const x = start.x + (end.x - start.x) * fraction;
+    const z = start.z + (end.z - start.z) * fraction;
+    return {
+      gridX: Math.floor(x / FEET_PER_GRID_SQUARE),
+      gridY: Math.floor(z / FEET_PER_GRID_SQUARE),
+      xFeet: x,
+      zFeet: z,
+      heightFeet: start.y + (end.y - start.y) * fraction,
+    };
+  };
+  let previous = point(0);
+  for (let step = 1; step <= steps; step++) {
+    const next = point(step / steps);
+    if (!range.canTraverse(previous, next)) return false;
+    previous = next;
+  }
+  return true;
+}
+
 function clearFloorSegment(range, start, end) {
+  if (!canTraverseFloorSegment(range, start, end)) return false;
   const geometry = range.geometry;
   const height = range.bodyHeightFeet ?? 5;
   const radius = SURFACE_BODY_RADIUS_FEET;

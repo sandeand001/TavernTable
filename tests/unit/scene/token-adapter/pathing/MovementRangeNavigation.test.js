@@ -84,7 +84,7 @@ function advanceUntil(adapter, predicate) {
   expect(predicate()).toBe(true);
 }
 
-test('a cold-loaded move waits and uses the latest requested destination', async () => {
+test('a cold-loaded move stays queued without starting a route and uses the latest destination', async () => {
   const { adapter, token } = fixture();
   const animation = adapter._tokenAnimationData.get(token);
   adapter._tokenAnimationData.delete(token);
@@ -94,7 +94,8 @@ test('a cold-loaded move waits and uses the latest requested destination', async
   const latest = adapter.requestMoveToGrid(token, 3, 5);
   expect(latest).toBe(first);
   expect(token.world).toEqual({ x: 2.5, y: 0, z: 4.5 });
-  expect(adapter.isMovementInProgress(token)).toBe(false);
+  expect(adapter.isMovementInProgress(token)).toBe(true);
+  expect(adapter._movementRoutes.has(token)).toBe(false);
   adapter._tokenAnimationData.set(token, animation);
   release(token.__threeMesh);
   expect(await first).toBeTruthy();

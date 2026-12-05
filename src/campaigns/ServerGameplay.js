@@ -39,7 +39,11 @@ import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
-import { furnitureTraversal, placedFurniture } from '../entities/creatures/FurnitureNavigation.js';
+import {
+  furnitureAtFloor,
+  furnitureTraversal,
+  placedFurniture,
+} from '../entities/creatures/FurnitureNavigation.js';
 import {
   availableBunks,
   placedBunk,
@@ -465,6 +469,7 @@ export async function movePlayerActor(
   )
     throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   const map = runtime.world.getMap(actor.mapId);
+  const furniture = placedFurniture(map);
   const bunk = target.bunk ? copy(target.bunk) : null;
   if (bunk) {
     if (
@@ -525,12 +530,15 @@ export async function movePlayerActor(
   if (status && ((status.active && !status.isTurn) || status.busy || status.downed))
     throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
   const range = buildSurfaceRange({
-    geometry: navigationGeometry({
-      campaignWorld: runtime.world,
-      campaignMapId: actor.mapId,
-      spatial: { tileWorldSize: map.grid.tileWorldSize },
-      terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
-    }),
+    geometry: navigationGeometry(
+      {
+        campaignWorld: runtime.world,
+        campaignMapId: actor.mapId,
+        spatial: { tileWorldSize: map.grid.tileWorldSize },
+        terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+      },
+      furnitureAtFloor(furniture, actor.world)
+    ),
     start: {
       gridX: actor.gridX,
       gridY: actor.gridY,
@@ -543,7 +551,7 @@ export async function movePlayerActor(
       ? getTokenMovementSettings(actor).speed
       : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
-    canTraverse: furnitureTraversal(placedFurniture(map), {
+    canTraverse: furnitureTraversal(furniture, {
       start: { gridX: actor.gridX, gridY: actor.gridY, world: actor.world },
       tileWorldSize: map.grid.tileWorldSize,
       bunk,
@@ -583,6 +591,16 @@ export async function movePlayerActor(
     if (!support || Math.abs(support.heightFeet - y) > 1e-4)
       throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   }
+  const furniturePoint =
+    bunk?.world ??
+    (selectedSurface
+      ? {
+          x: selectedSurface.x * unit,
+          y: selectedSurface.y * unit,
+          z: selectedSurface.z * unit,
+        }
+      : null);
+  const requestedFurniture = furnitureAtFloor(furniture, furniturePoint);
   const goal = closest
     ? closestMovementCandidate(
         [...range.tiles.values()].map((cell) => ({
@@ -610,9 +628,14 @@ export async function movePlayerActor(
           surfaceId: goal.surfaceId,
           heightFeet: goal.heightFeet,
         }
-      : selectedSurface
-        ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
-        : {}
+      : requestedFurniture
+        ? {
+            surfaceId: selectedSurface?.id ?? null,
+            heightFeet: requestedFurniture.floor.y / unit,
+          }
+        : selectedSurface
+          ? { surfaceId: selectedSurface.id, nearFeet: selectedSurface }
+          : {}
   );
   if (!route || (!route.length && !bunk))
     throw gameplayError('That destination is blocked or beyond your movement', 'unreachable');
@@ -640,13 +663,13 @@ export async function movePlayerActor(
       }
     : copy(scene);
   const moved = next.creatures.find((entry) => entry.id === actor.id);
+  // Furniture entry follows the clear standing route but retains its registered rest anchor.
   const selectedFurniture =
-    selectedSurface && distanceFeet === 0 && last === route.at(-1)
-      ? placedFurniture(map).find((target) =>
-          ['x', 'y', 'z'].every(
-            (axis) => Math.abs(target.floor[axis] - selectedSurface[axis] * unit) <= 1e-4
-          )
-        )
+    distanceFeet === 0 &&
+    last === route.at(-1) &&
+    last.gridX === target.gridX &&
+    last.gridY === target.gridY
+      ? requestedFurniture
       : null;
   const destination = selectedFurniture
     ? { ...selectedFurniture.floor }
@@ -698,7 +721,7 @@ export async function movePlayerActor(
     kind: 'ground',
     world: destination,
     ...(last.surfaceId !== 'terrain' ? { surfaceId: last.surfaceId } : {}),
-    ...(bunk && distanceFeet === 0 ? { bunk } : {}),
+    ...(bunk && selectedFurniture ? { bunk } : {}),
   };
   if (moved.pose.bunk) approvedRoute.at(-1).pose.bunk = copy(moved.pose.bunk);
   const fall =

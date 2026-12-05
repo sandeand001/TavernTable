@@ -1591,6 +1591,8 @@ animate moving onto the mattress.
 Moving again plays the stand-up/get-out sequence before walking. Beds can use
 the opposite side when the requested route has a clear, supported exit; upper
 bunks also require headroom. Turning does not release a seated or sleeping pose.
+Departure ignores only the resting furniture's own measured collision bounds;
+other furnishings, walls and occupants remain checked.
 Full-body manual actions require the creature to move and stand first.
 Removing the furniture releases the pose.
 Direct placement or restoring a saved creature applies the resting pose without
@@ -1607,11 +1609,14 @@ is saved with each creature and restored without replaying its entry animation.
 
 Furniture cells are interaction endpoints, not shortcuts through furniture;
 other structure blockers are unchanged.
+Walking finishes at a supported, clear standing approach; the saved resting pose
+uses the chair, bed or selected bunk's registered floor anchor.
 Normal route reachability, occupied cells and movement allowances still apply.
 Furniture entry/exit remains visual only: no rest, healing, Prone condition,
-extra movement cost or new traversal ability. Clips load on first use; a failed
-load is reported. Stationary creatures regain their saved furniture pose after
-loading; unfinished movement and entry/exit animations are never resumed.
+extra movement cost or new traversal ability. Clips load on first use; movement
+stays queued until loading finishes and uses the latest requested destination.
+A failed load is reported. Stationary creatures regain their saved furniture pose
+after loading; unfinished movement and entry/exit animations are never resumed.
 
 The sheet's **Equipment** section offers **Weapon shown on sprite** when a
 weapon is equipped. It defaults to the first equipped weapon and can select a

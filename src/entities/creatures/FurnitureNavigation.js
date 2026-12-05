@@ -1,7 +1,25 @@
+import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import { FURNITURE_POSES } from '../../config/FurniturePoseCatalog.js';
+
+function placedFurnitureBounds(model, floor, scale, angle) {
+  const matrix = new Matrix4().compose(
+    new Vector3(floor.x, floor.y - model.supportMinY * scale.y, floor.z),
+    new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle),
+    new Vector3(scale.x, scale.y, scale.z)
+  );
+  matrix.fromArray(new Float32Array(matrix.elements));
+  const bounds = new Box3(
+    new Vector3(model.bounds.min.x, model.bounds.min.y, model.bounds.min.z),
+    new Vector3(model.bounds.max.x, model.bounds.max.y, model.bounds.max.z)
+  ).applyMatrix4(matrix);
+  return { min: { ...bounds.min }, max: { ...bounds.max } };
+}
 
 export function placedFurniture(map) {
   const tile = map.grid.tileWorldSize;
+  const models = new Map(
+    (map.terrain.sceneryVisibility?.models ?? []).map((model) => [model.modelKey, model])
+  );
   return map.terrain.placeables.flatMap((source) => {
     const profile = Object.hasOwn(FURNITURE_POSES, source.modelKey)
       ? FURNITURE_POSES[source.modelKey]
@@ -20,6 +38,7 @@ export function placedFurniture(map) {
       y: (tile * 4) / 3,
       z: (tile * 4) / 3,
     };
+    const model = models.get(source.modelKey);
     return [
       {
         kind: profile.kind,
@@ -27,6 +46,7 @@ export function placedFurniture(map) {
         floor,
         heading: (source.angleRadians ?? 0) + (profile.kind === 'sleep' ? Math.PI : 0),
         source,
+        ...(model ? { bounds: placedFurnitureBounds(model, floor, scale, angle) } : {}),
         ...(profile.kind === 'sleep' ? { halfWidth: profile.halfWidth * scale.x } : {}),
         ...(profile.ladder
           ? {
@@ -49,6 +69,15 @@ export function placedFurniture(map) {
       },
     ];
   });
+}
+
+export function furnitureAtFloor(targets, point) {
+  if (!point) return null;
+  return (
+    targets.find((target) =>
+      ['x', 'y', 'z'].every((axis) => Math.abs(target.floor[axis] - point[axis]) <= 1e-4)
+    ) ?? null
+  );
 }
 
 export function furnitureTraversal(

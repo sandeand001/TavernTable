@@ -319,6 +319,8 @@ export default class CampaignTraversalPopup {
       const connection = this.surfaceTarget ? null : this._connection();
       const controlsOnly =
         connection?.kind === 'door' &&
+        Array.isArray(connection.ends) &&
+        connection.ends.length === 2 &&
         connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId);
       const actions = controlsOnly
         ? [
