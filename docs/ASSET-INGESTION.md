@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Eleven Hearthfold packs have 222 selected encrypted models for
+local hosts. Twelve Hearthfold packs have 251 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -89,6 +89,9 @@ the existing lower-entry/first-treads target whether their geometry is authored 
 generated; existing upper-opening and traversal behavior is unchanged.
 Cut-away window frames are excluded from physical and logical picking; opaque
 walls and other visible obstructions still block interactions.
+Interaction validation must also include visible same-floor room-door meshes
+alongside logical door and stair targets. Exercise the picker before traversal;
+successful passage planning alone does not verify that a user can select it.
 Solid furnishings reuse their existing saved cover bounds for movement. Layered
 surface navigation includes the active floor's furniture as well as connected-map
 obstacles, including swept diagonal clearance. Saved physical bounds do not vanish
@@ -110,6 +113,42 @@ Public `nativeBuildingVolumeIds` identifies only existing additive collision
 volumes whose visible surfaces are supplied by ready native models. It is
 validated against the delivered geometry, does not remove physics, and retains
 physical picking; it must not expose a second proxy shell or roof to players.
+
+The approved city residences use four distinct compositions of original Modular
+Building components, not renamed village shells: a row house, railed-gallery
+tenement, six-flat apartment building and courtyard merchant residence. Their
+ten furnished floors include eight independently entered rented rooms and six
+self-contained flats, with 13 exterior door links, six stair flights and 95
+mapped windows. All 48 bounded door, stair and permitted-size window travel
+checks pass, as do isolated player assets on all ten floors and real save/reopen.
+The four designs and their current review corrections are accepted for now;
+the playable review is saved separately from existing user campaigns.
+The actual city apertures admit Tiny and Small creatures, not Medium creatures;
+their heights remain below the existing five-foot Medium requirement.
+Doorway support follows the successive physical treads within the unchanged
+step-height limit. Static clearance uses the existing small geometry tolerance.
+The native facade validates doorway crossing beyond a mapped floor mask; the
+full standing footprint, physical furnishings and occupants remain checked.
+Same-map room doors expose only their appropriate open/close and lock/unlock
+controls; entrances to other maps retain view/travel actions. The apartment's
+first flight and its upper landing guards are inset from the hall partition,
+with the stair opening and timber flooring kept aligned. Furnishing checks cover
+the full physical doorway and both approaches, not only a clear centreline.
+
+The dedicated Hearthfold Interiors pack is separate from Furniture & Interiors.
+Its full source survey covers 244 static originals and 18 animated variants in
+20 authored families. Sixteen suitable domestic and noble fixtures are protected
+and used selectively in the current city residences: hearths, dressers, larder
+shelves, hanging kitchen stock, boot racks, laundry, a wash stand and noble
+furnishings. Placement uses inspected functional faces, native pivots and measured
+support surfaces. The wash stand retains its authored water, material groups and
+normalized colour/UV data; the shared importer completes only missing optional
+attributes without discarding source geometry. Timber cladding follows the
+interior mask as well as stair openings, preserving the merchant courtyard void.
+Measured bounds show no furniture overlaps or blocked door/window approaches on
+the ten floors. Future buildings must consider the full source collection,
+including this pack. Review of previously completed buildings is separate pending
+work; existing user campaigns are not regenerated automatically.
 
 Standing shop shelves support saved `hearthfold-shelf-finish-*` variants:
 original green, natural wood, dusty blue and muted burgundy. The original

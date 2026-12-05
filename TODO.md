@@ -782,6 +782,22 @@ props, not just the four initial shelf finishes.
         revised appearance was followed by the approved chapel/window correction
         batch above. The barn retains its native open passage; closable barn
         doors would be a separate feature, not unfinished pilot construction.
+  - [x] **Hearthfold Interiors pack integration for the city batch** - Surveyed
+        all 244 static originals and 18 animated variants from the new dedicated
+        pack. Selected and protected 16 suitable domestic/noble fixtures for
+        all four city residences without replacing their approved layouts or
+        shared interactions. Real model loading, save/reopen and measured
+        furnishing/approach checks pass on all ten floors. Future buildings
+        must consider this pack alongside the existing full source collection.
+        The completed-building catalogue review below remains separate work.
+  - [ ] **Completed-building interior catalogue review** - Review all currently
+        built Hearthfold buildings for useful, relevant assets from the new
+        Interiors pack: original homes/trades/venues, farm buildings,
+        source-native village support, homes and mills, and the city residences.
+        Check purpose, capacity, furnishing density, architectural identity,
+        functional faces and circulation; propose selective improvements rather
+        than replacing everything. This is separate follow-up work. Preserve
+        saved user content and do not automatically regenerate existing campaigns.
   - [ ] **Village and city building backlog** - Generate appropriate buildings
         by settlement size and purpose; no settlement needs every entry. Each
         type needs genuine structural and interior variation, not just a reskin.
@@ -812,7 +828,25 @@ props, not just the four initial shelf finishes.
         approaches around furniture rather than excluding partially occupied
         squares. The blue outer reachability perimeter remains, without outlines
         around enclosed obstacle holes.
-        Next design group: the unfinished city residential buildings below.
+        Current design group: all four city residences below are implemented
+        and ready for the user's playable review.
+        Full-pack audit found modular components rather than dedicated urban
+        prefabs. Four distinct source-backed compositions and capacity briefs
+        received architectural and capacity approval, including matching native
+        railings on both ends of the tenement galleries. Ten furnished floors,
+        eight independently entered rented rooms, six self-contained flats,
+        13 exterior doors, six stair flights and 95 mapped windows are saved in
+        a separate city review. All 48 bounded passage checks and isolated player
+        assets on all ten floors pass. Measured furnishings have no overlaps,
+        blocked door/window approaches or frame intersections. Type, layering
+        and focused shared/legacy behaviour checks pass. The new Interiors
+        pack supplies 16 suitable fixtures. Review corrections move the first
+        apartment stair and landing guards clear of the hall wall, restrict
+        same-map doors to state controls, and clear the full widths of internal
+        doorways with targeted furnishing adjustments. Saved review content is
+        preserved rather than regenerated. The user accepted the current city
+        review and requested committing this batch;
+        the original village campaign and its current user state are untouched.
         Illustrative candidates and distinguishing needs:
     - **Village residential**
       - [x] Modest cottage.
@@ -848,12 +882,12 @@ props, not just the four initial shelf finishes.
       - [x] Windmill with machinery and surroundings (completed and reviewed).
       - [x] Watermill with machinery and surroundings (completed and reviewed).
     - **City residential**
-      - [ ] Compact row house.
+      - [x] Compact row house (completed and reviewed).
       - [x] Multi-storey townhouse.
-      - [ ] Tenement with independent rooms.
-      - [ ] Apartment building with independent rooms.
+      - [x] Tenement with independent rooms (railed galleries and eight rented rooms completed and reviewed).
+      - [x] Apartment building with independent rooms (six self-contained flats completed and reviewed).
       - [x] Shop with a residence above (merchant pilot implemented; city-generation variation is separate).
-      - [ ] Larger merchant residence.
+      - [x] Larger merchant residence (courtyard house completed and reviewed).
     - **City commerce and trades**
       - [ ] Market hall.
       - [ ] Apothecary.

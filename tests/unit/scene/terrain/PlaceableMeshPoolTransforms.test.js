@@ -39,6 +39,58 @@ import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorE
 import { buildExteriorCavernWallGeometry } from '../../../../src/scene/terrain/ExteriorCavernWallView.js';
 import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
 
+test('material-split static furniture preserves optional water UVs and normalized colour data', () => {
+  const waterGeometry = new three.PlaneGeometry(1, 1);
+  const woodGeometry = new three.BoxGeometry(1, 1, 1);
+  const count = waterGeometry.attributes.position.count;
+  const colors = new Uint16Array(count * 4);
+  for (let index = 0; index < count; index++) colors.set([65535, 32768, 0, 45000], index * 4);
+  waterGeometry.setAttribute('color', new three.BufferAttribute(colors, 4, true));
+  for (const channel of [1, 2, 3])
+    waterGeometry.setAttribute(
+      `uv${channel}`,
+      new three.Float32BufferAttribute(new Float32Array(count * 2).fill(channel / 4), 2)
+    );
+  const waterMaterial = new three.MeshStandardMaterial({
+    transparent: true,
+    opacity: 0.72,
+    vertexColors: true,
+  });
+  const woodMaterial = new three.MeshStandardMaterial({ color: 0x846040 });
+  const root = new three.Group();
+  root.add(
+    new three.Mesh(waterGeometry, waterMaterial),
+    new three.Mesh(woodGeometry, woodMaterial)
+  );
+  const prepared = createPlaceableModelGeometry(three, root);
+  try {
+    const water = prepared.geometry.groups[0],
+      wood = prepared.geometry.groups[1];
+    const color = prepared.geometry.attributes.color;
+    expect(prepared.material[water.materialIndex].transparent).toBe(true);
+    expect(prepared.material[water.materialIndex].opacity).toBe(0.72);
+    expect(prepared.material[wood.materialIndex].vertexColors).toBe(false);
+    expect(color.normalized).toBe(true);
+    expect(color.getY(water.start)).toBeCloseTo(32768 / 65535, 6);
+    expect(color.getW(water.start)).toBeCloseTo(45000 / 65535, 6);
+    expect(color.getX(wood.start)).toBe(1);
+    expect(color.getW(wood.start)).toBe(1);
+    for (const channel of [1, 2, 3]) {
+      const uv = prepared.geometry.getAttribute(`uv${channel}`);
+      expect(uv.getX(water.start)).toBe(channel / 4);
+      expect(uv.getX(wood.start)).toBe(0);
+    }
+    expect(water.count + wood.count).toBe(prepared.geometry.attributes.position.count);
+    expect(woodGeometry.attributes.color).toBeUndefined();
+  } finally {
+    prepared.geometry.dispose();
+    waterGeometry.dispose();
+    woodGeometry.dispose();
+    waterMaterial.dispose();
+    woodMaterial.dispose();
+  }
+});
+
 function preparationFixture() {
   const model = new Mesh(new BoxGeometry(0.5, 2, 0.5), new MeshStandardMaterial());
   model.position.y = 1;

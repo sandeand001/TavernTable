@@ -12,6 +12,7 @@ import {
 } from '../entities/creatures/TokenMovement.js';
 import {
   logicalPassageEndpoint,
+  logicalPassageMapEndpoint,
   logicalStairLowerEntry,
   logicalStairTopEntry,
 } from './CampaignLogicalPassageTravel.js';
@@ -290,7 +291,9 @@ function logicalPassageOption(gm, token, passage, action) {
         window.widthFeet < body.width - 1e-6)
     )
       denied('This window is too small for the creature.');
-    let entry = logicalPassageEndpoint(
+    let entry = logicalPassageMapEndpoint(
+      gm.campaignWorld,
+      passage,
       map,
       source,
       (x, y) => gm.terrainEngine.getHeightAt(x, y),

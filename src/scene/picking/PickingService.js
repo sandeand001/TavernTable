@@ -433,12 +433,14 @@ export class PickingService {
       }
       const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
       if (doors?.visible) {
-        const connections = new Map(connections.map((connection) => [connection.id, connection]));
+        const doorConnections = new Map(
+          connections.map((connection) => [connection.id, connection])
+        );
         for (const hit of this._raycaster.intersectObjects(
           doors.children.filter((object) => object.visible),
           false
         )) {
-          const connection = connections.get(hit.object.userData.connectionId);
+          const connection = doorConnections.get(hit.object.userData.connectionId);
           if (connection && (!closest || hit.distance < closest.distance))
             closest = {
               connection,

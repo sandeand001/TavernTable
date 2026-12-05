@@ -1,3 +1,9 @@
+import { HEARTHFOLD_CITY_ASSETS } from './HearthfoldCityAssets.js';
+import {
+  HEARTHFOLD_INTERIORS_ASSETS,
+  HEARTHFOLD_INTERIORS_KIT,
+} from './HearthfoldInteriorsAssets.js';
+
 export const HEARTHFOLD_KEY_ID = 'hearthfold-v1';
 export const HEARTHFOLD_CAVE_FLOOR_OFFSET = -0.075;
 export const HEARTHFOLD_CAVE_GRID_LINE_OFFSET = 0.045;
@@ -426,9 +432,11 @@ export const HEARTHFOLD_CHAPEL_WINDOW_ARCH = Object.freeze(
 export const HEARTHFOLD_INTERIOR_WINDOWS = Object.freeze([
   HEARTHFOLD_INTERIOR_WINDOW,
   HEARTHFOLD_CHAPEL_KIT.interiorWindow,
-  ...HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => part.interiorModelKey),
+  ...new Set(HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => part.interiorModelKey)),
 ]);
 export const HEARTHFOLD_WALL_MOUNTED_FURNISHINGS = Object.freeze([
+  HEARTHFOLD_INTERIORS_KIT.tapestry,
+  HEARTHFOLD_INTERIORS_KIT.scrollRack,
   HEARTHFOLD_CARPENTER_KIT.rack,
   HEARTHFOLD_HERBALIST_KIT.dryingRack,
   HEARTHFOLD_DECOR_KIT.shelf,
@@ -784,6 +792,8 @@ const scenery = (
 
 export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
   ...HEARTHFOLD_VILLAGE_ASSETS,
+  ...HEARTHFOLD_CITY_ASSETS,
+  ...HEARTHFOLD_INTERIORS_ASSETS,
   ...scenery('tree', 'tree', ['forestTemperate'], 6.2, [
     ['hearthfold-oak-01', 'HF_Nat_Tree_Oak_01', 'assets/protected/hearthfold-oak-01.ttasset'],
     ['hearthfold-oak-02', 'HF_Nat_Tree_Oak_02', 'assets/protected/hearthfold-oak-02.ttasset'],
@@ -2204,7 +2214,11 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
     if (id !== HEARTHFOLD_INTERIOR_WINDOW) return [asset];
     return [
       asset,
-      ...HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => {
+      ...[
+        ...new Map(
+          HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.map((part) => [part.interiorModelKey, part])
+        ).values(),
+      ].map((part) => {
         const glazing = HEARTHFOLD_WINDOW_GLAZING;
         const x = part.width / (glazing.maxX - glazing.minX);
         const y = part.height / (glazing.maxY - glazing.minY);

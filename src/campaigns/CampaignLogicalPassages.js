@@ -13,12 +13,12 @@ import {
 import {
   buildingDimensions,
   buildingExteriorDoor,
+  buildingExteriorDoorLocalPoint,
   buildingFeetToLocal,
   buildingLevelHeight,
   buildingLevelElevation,
   buildingLevels,
   buildingLocalToFeet,
-  buildingWallPoint,
 } from '../terrain/BuildingModel.js';
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 import { hearthfoldBuildingWindowFacades } from '../terrain/generation/HearthfoldCottage.js';
@@ -161,12 +161,12 @@ export function logicalBuildingDoorView(world, passage, mapId) {
     .getMap(passage.building.ownerMapId)
     .terrain.geometry?.structures?.find(({ id }) => id === passage.building.structureId);
   const profile = getHearthfoldVillageSupport(spec);
-  if (!profile?.sourceShell) return null;
+  if (!profile?.sourceShell && !profile?.sourceModules) return null;
   const entry = buildingExteriorDoor(spec, passage.building.entryId);
   const end = passage.ends.find((end) => end.mapId === mapId);
   if (!end) throw new Error('The building doorway does not belong to this map');
   const horizontal = ['north', 'south'].includes(end.side);
-  const wallPoint = buildingWallPoint(spec, entry.side, entry.u);
+  const wallPoint = buildingExteriorDoorLocalPoint(spec, entry.id);
   const doorPoint =
     profile.sourceDoorPosition && entry.id === 'main'
       ? {
@@ -555,6 +555,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           byId.get(passage.ends[1].mapId).originFeet.y)
     )
       invalid();
+    let doorwayHeight = 0;
     if (buildingDoor) {
       const owner = byId.get(passage.building?.ownerMapId);
       const spec = owner?.terrain.geometry?.structures?.find(
@@ -571,7 +572,8 @@ export function validateLogicalPassages(passages, maps, connections = []) {
       )
         invalid();
       const entry = buildingExteriorDoor(spec, passage.building.entryId);
-      const point = buildingLocalToFeet(spec, buildingWallPoint(spec, entry.side, entry.u));
+      doorwayHeight = entry.heightFeet;
+      const point = buildingLocalToFeet(spec, buildingExteriorDoorLocalPoint(spec, entry.id));
       const quarter = ((Math.round(spec.angleRadians / (Math.PI / 2)) % 4) + 4) % 4;
       const sides = ['north', 'east', 'south', 'west'];
       const side = sides[(sides.indexOf(entry.side) + 2 + quarter) % 4];
@@ -584,7 +586,11 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           volume.id === (entry.id === 'main' ? `${spec.id}-porch` : `${spec.id}-porch:${entry.id}`)
       );
       const levelEntrance = spec.building.entranceStyle === 'level';
-      const outside = buildingLocalToFeet(spec, buildingWallPoint(spec, entry.side, entry.u, 2.5));
+      const authored = !!getHearthfoldVillageSupport(spec)?.sourceDoorPositions;
+      const outside = buildingLocalToFeet(
+        spec,
+        buildingExteriorDoorLocalPoint(spec, entry.id, 2.5)
+      );
       const height = owner.terrain.heights[Math.floor(outside.z / 5)]?.[Math.floor(outside.x / 5)];
       const ground = (height * owner.terrain.worldElevationUnit * 5) / owner.grid.tileWorldSize;
       if (
@@ -594,8 +600,10 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           ? porch || !Number.isFinite(ground) || Math.abs(ground - spec.baseFeet) > 1e-5
           : !porch) ||
         Math.abs(source.wallFeet - normal) > 1e-5 ||
-        Math.abs(source.offsetFeet + 2.5 - along) > entry.widthFeet / 2 - 0.5 + 1e-5 ||
-        Math.abs(source.heightFeet - spec.baseFeet) > 1e-5
+        (authored
+          ? source.offsetFeet !== Math.floor(along / 5) * 5
+          : Math.abs(source.offsetFeet + 2.5 - along) > entry.widthFeet / 2 - 0.5 + 1e-5) ||
+        Math.abs(source.heightFeet - point.y) > 1e-5
       )
         invalid();
     }
@@ -684,10 +692,14 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         const bottom = buildingWindow
           ? (end.mapId === passage.building.ownerMapId ? passage.window.facade.y : end.heightFeet) +
             passage.window.sillFeet
-          : null;
+          : buildingDoor
+            ? end.heightFeet
+            : null;
         const range = buildingWindow
           ? { min: bottom, max: bottom + passage.window.heightFeet }
-          : null;
+          : buildingDoor
+            ? { min: bottom, max: bottom + doorwayHeight }
+            : null;
         if (
           usedSlots
             .get(slot)

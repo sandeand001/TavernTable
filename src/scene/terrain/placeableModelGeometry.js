@@ -4,6 +4,38 @@ import { getModelSupportBounds } from '../../core/ModelPostProcessing.js';
 import { opaqueModelBounds } from './placeableSight.js';
 import TerrainSightMask from './TerrainSightMask.js';
 
+function completeOptionalAttributes(three, geometries) {
+  const templates = new Map();
+  for (const geometry of geometries)
+    for (const [name, attribute] of Object.entries(geometry.attributes))
+      if (!templates.has(name)) templates.set(name, attribute);
+  for (const geometry of geometries)
+    for (const [name, template] of templates) {
+      if (geometry.hasAttribute(name)) continue;
+      if (name !== 'color' && !/^uv[1-9]$/.test(name) && !name.startsWith('_'))
+        throw new Error(`Static placeable mesh is missing required "${name}" data`);
+      if (template.isInterleavedBufferAttribute)
+        throw new Error('Optional static model attributes must use noninterleaved buffers');
+      const ArrayType = template.array.constructor;
+      const attribute = new three.BufferAttribute(
+        new ArrayType(geometry.attributes.position.count * template.itemSize),
+        template.itemSize,
+        template.normalized
+      );
+      attribute.gpuType = template.gpuType;
+      if (name === 'color') {
+        if (![3, 4].includes(template.itemSize))
+          throw new Error('Static vertex colours must use RGB or RGBA components');
+        // White preserves uncoloured materials; missing UVs and sway weights stay neutral.
+        for (let index = 0; index < attribute.count; index++) {
+          attribute.setXYZ(index, 1, 1, 1);
+          if (template.itemSize === 4) attribute.setW(index, 1);
+        }
+      }
+      geometry.setAttribute(name, attribute);
+    }
+}
+
 export function createAuthoredModelAnimation(three, source, asset) {
   const target = source.getObjectByName(asset.meshNode);
   const clip = source.animations.find(({ name }) => name === asset.animationClip);
@@ -434,6 +466,7 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
       }
       vertexOffset += geometry.attributes.position.count;
     }
+    completeOptionalAttributes(three, geometries);
     const geometry = mergeGeometries(geometries, false);
     if (!geometry) throw new Error('Static placeable meshes have incompatible vertex attributes');
     geometry.clearGroups();

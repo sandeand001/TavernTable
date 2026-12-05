@@ -16,6 +16,7 @@ import {
   buildingSignature,
   buildingDimensions,
   buildingExteriorDoors,
+  buildingExteriorDoor,
   buildingLevels,
   buildingLevelElevation,
   buildingLocalToFeet,
@@ -430,10 +431,15 @@ export function validateScene(scene, { ruleset, library }) {
         if (
           links.some((link) => {
             const target = byId.get(link.ends[1].mapId);
+            const entry = buildingExteriorDoor(spec, link.building.entryId);
             return (
-              target.id !== ground.id &&
-              (!layout?.areas.some(({ mapId }) => mapId === target.id) ||
-                Math.abs(target.originFeet.y - ground.originFeet.y) > 1e-5)
+              (target.id !== ground.id &&
+                !layout?.areas.some(({ mapId }) => mapId === target.id)) ||
+              Math.abs(
+                target.originFeet.y -
+                  ground.originFeet.y -
+                  buildingLevelElevation(spec, entry.floor)
+              ) > 1e-5
             );
           })
         )

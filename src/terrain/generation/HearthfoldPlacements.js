@@ -12,6 +12,12 @@ export function hearthfoldTimberFloorPlacements(map) {
     for (let z = 0; z < map.grid.rows; z++) {
       const lowX = x * 5;
       const lowZ = (map.grid.rows - z - 1) * 5;
+      if (map.grid.interiorMask) {
+        const allowed = map.grid.interiorMask[map.grid.rows - z - 1]?.[x];
+        if (typeof allowed !== 'boolean')
+          throw new Error('Timber flooring needs a valid interior mask');
+        if (!allowed) continue;
+      }
       if (
         openings.some(
           ({ bounds }) =>

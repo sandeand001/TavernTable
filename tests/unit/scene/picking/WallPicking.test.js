@@ -142,6 +142,55 @@ describe('Actual terrain-face wall picking', () => {
     expect(picking.pickLogicalTargetSync(100, 100)).toBeNull();
   });
 
+  test.each(['room door', 'stairs'])(
+    'visible room-door meshes do not disable picking a %s',
+    (target) => {
+      const door = {
+        id: 'flat-door',
+        kind: 'door',
+        feature: { mapId: 'main', volumeIds: [] },
+      };
+      const stairs = { id: 'stairs', kind: 'stairs' };
+      const map = { grid: { tileWorldSize: 1 } };
+      gm.campaignMapId = 'main';
+      gm.campaignWorld = {
+        getConnections: () => [door],
+        getLogicalPassages: () => [stairs],
+        getMapSnapshot: () => map,
+        toCampaignPosition: (_id, point) => ({
+          x: point.x * 5,
+          y: point.y * 5,
+          z: point.z * 5,
+        }),
+      };
+      gm.terrainEngine = { geometry: {} };
+      const doors = new three.Group();
+      doors.name = 'MapDoors';
+      const panel = new three.Mesh(new three.BoxGeometry(0.2, 2, 1), new three.MeshBasicMaterial());
+      panel.userData.connectionId = door.id;
+      panel.position.set(0.5, 4, target === 'room door' ? 0.5 : 4);
+      doors.add(panel);
+      scene.add(doors);
+      if (target === 'stairs') {
+        const targets = new three.Group();
+        targets.name = 'LogicalPassageHitTargets';
+        const marker = new three.Mesh(
+          new three.BoxGeometry(0.2, 2, 1),
+          new three.MeshBasicMaterial()
+        );
+        marker.userData.passageId = stairs.id;
+        marker.userData.accessHitTarget = true;
+        marker.position.set(0.5, 4, 0.5);
+        targets.add(marker);
+        scene.add(targets);
+      }
+      scene.updateMatrixWorld(true);
+      expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe(
+        target === 'room door' ? door.id : stairs.id
+      );
+    }
+  );
+
   test('an inset wall passage is clickable at the doorway without a selected creature', () => {
     const terrain = scene.getObjectByName('TerrainMesh');
     terrain.geometry.dispose();

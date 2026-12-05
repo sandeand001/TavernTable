@@ -96,7 +96,83 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
     });
   const opening = (name, min, max) => add(name, min, max, { subtract: true });
 
-  if (profile.sourceShell) {
+  if (profile.sourceVolumes) {
+    for (const entry of profile.sourceVolumes) {
+      add(entry.name, entry.min, entry.max, {
+        subtract: entry.subtract,
+        layer: entry.layer,
+        ...(entry.shape
+          ? {
+              shape: {
+                ...entry.shape,
+                vertices: entry.shape.vertices.map(point),
+              },
+            }
+          : {}),
+      });
+    }
+    for (const door of profile.extraDoors
+      ? [
+          { id: 'main', side: 'south', widthFeet: feet(profile.doorWidth), floor: 0 },
+          ...profile.extraDoors,
+        ]
+      : []) {
+      if (door.floor !== 0) continue;
+      const at = profile.sourceDoorPositions[door.id];
+      const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
+      const along = normal === 'z' ? 'x' : 'z';
+      const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
+      for (let index = 0; index < 3; index++) {
+        const depth = (3 - index) * 0.3;
+        const wall = at[normal] - sign * 0.15;
+        const min = {
+          [along]: at[along] - 0.85,
+          [normal]: wall + sign * (index === 2 ? 0 : depth - 0.15),
+          y: 0,
+        };
+        const max = {
+          [along]: at[along] + 0.85,
+          [normal]: wall + sign * (depth + 0.15),
+          y: (profile.floorMetres * (index + 1)) / 3,
+        };
+        const volume = add(
+          `step-${door.id}-${index}`,
+          [Math.min(min.x, max.x), 0, Math.min(min.z, max.z)],
+          [Math.max(min.x, max.x), max.y, Math.max(min.z, max.z)]
+        );
+        volume.id =
+          index === 2
+            ? door.id === 'main'
+              ? `${spec.id}-porch`
+              : `${spec.id}-porch:${door.id}`
+            : `${spec.id}-entrance-step-${door.id}-${index}`;
+        volume.materialRole = 'masonry';
+        volume.materialColor = 0xa29c8d;
+        volume.materialStyle = 'stone';
+      }
+    }
+    for (const door of profile.extraDoors.filter(({ floor }) => floor > 0)) {
+      const at = profile.sourceDoorPositions[door.id];
+      const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
+      const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
+      const approach = { ...at, [normal]: at[normal] + sign * 0.75 };
+      const height = profile.floorMetres + door.floor * 3;
+      const landing = profile.sourceVolumes.find(
+        (entry) =>
+          !entry.subtract &&
+          Math.abs(entry.max[1] - height) < 1e-6 &&
+          entry.max[1] - entry.min[1] < 0.3 &&
+          approach.x > entry.min[0] &&
+          approach.x < entry.max[0] &&
+          approach.z > entry.min[2] &&
+          approach.z < entry.max[2]
+      );
+      if (!landing) throw new Error('Each upper source doorway needs a supported native landing');
+      const volume = result.find(({ id }) => id === `${spec.id}-native-${landing.name}`);
+      if (!volume) throw new Error('The authored native landing has no collision geometry');
+      volume.id = `${spec.id}-porch:${door.id}`;
+    }
+  } else if (profile.sourceShell) {
     const { x, z } = profile.origin;
     const x0 = x - profile.length / 2;
     const x1 = x + profile.length / 2;
@@ -400,6 +476,8 @@ export function isHearthfoldVillageRenderedVolume(spec, id) {
     (id === `${spec.id}-shell` ||
       id.startsWith(`${spec.id}-native-`) ||
       ((profile.version.includes('native-watch') || profile.sourceShell) &&
-        (id === `${spec.id}-porch` || id.startsWith(`${spec.id}-porch:`))))
+        (id === `${spec.id}-porch` || id.startsWith(`${spec.id}-porch:`))) ||
+      (profile.sourceModules &&
+        profile.extraDoors.some((door) => door.floor > 0 && id === `${spec.id}-porch:${door.id}`)))
   );
 }

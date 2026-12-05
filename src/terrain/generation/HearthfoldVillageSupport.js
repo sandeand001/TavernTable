@@ -148,7 +148,11 @@ export function hearthfoldVillageModules(spec, { interior = false, floor = 0 } =
     add(profile === HEARTHFOLD_VILLAGE_SUPPORT.watch ? K.watchRoofless : K.lookoutRoofless);
     return parts;
   }
-  if (profile.sourceShell) {
+  if (profile.sourceModules) {
+    if (interior) throw new Error('City residences use their connected furnished floor plans');
+    for (const part of profile.sourceModules)
+      add(part.modelKey, ...part.position, part.angle, part.layer);
+  } else if (profile.sourceShell) {
     add(profile.sourceShell);
     add(profile.sourceRoof, 0, 0, 0, 0, 'roof');
     if (profile.sourceMotion) add(profile.sourceMotion);
@@ -476,10 +480,10 @@ export function hearthfoldVillageInteriorWindows(map, spec, floor = 0) {
   const sourceWindows = !!getHearthfoldVillageSupport(spec)?.sourceWindows;
   return hearthfoldVillageWindowFacades(spec, floor).map((part) => {
     const poses = {
-      north: [part.insideAlong, 0, 0],
-      south: [part.insideAlong, map.grid.rows * 5, Math.PI],
-      west: [0, part.insideAlong, Math.PI / 2],
-      east: [map.grid.cols * 5, part.insideAlong, -Math.PI / 2],
+      north: [part.insideAlong, part.insideWallFeet ?? 0, 0],
+      south: [part.insideAlong, part.insideWallFeet ?? map.grid.rows * 5, Math.PI],
+      west: [part.insideWallFeet ?? 0, part.insideAlong, Math.PI / 2],
+      east: [part.insideWallFeet ?? map.grid.cols * 5, part.insideAlong, -Math.PI / 2],
     };
     const [x, z, angle] = poses[part.side];
     const placement = hearthfoldAuthoredPlacement(

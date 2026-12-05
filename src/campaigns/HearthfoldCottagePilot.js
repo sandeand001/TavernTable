@@ -10,6 +10,7 @@ import { createStructure, structureVolumes } from '../terrain/ConstructionBluepr
 import {
   buildingEntryDoor,
   buildingExteriorDoor,
+  buildingExteriorDoorLocalPoint,
   buildingLevelElevation,
   buildingLevels,
   buildingLocalToFeet,
@@ -113,7 +114,7 @@ export function connectHearthfoldInteriorDoor(
   { entryId, side = 'south' } = {}
 ) {
   const entry = buildingExteriorDoor(building, entryId);
-  const point = buildingLocalToFeet(building, buildingWallPoint(building, entry.side, entry.u));
+  const point = buildingLocalToFeet(building, buildingExteriorDoorLocalPoint(building, entry.id));
   const sides = ['north', 'east', 'south', 'west'];
   const quarter = ((Math.round(building.angleRadians / (Math.PI / 2)) % 4) + 4) % 4;
   const exteriorSide = sides[(sides.indexOf(entry.side) + 2 + quarter) % 4];
@@ -132,7 +133,7 @@ export function connectHearthfoldInteriorDoor(
         side: exteriorSide,
         offsetFeet: Math.floor(point[along] / 5) * 5,
         wallFeet: point[normal],
-        heightFeet: building.baseFeet,
+        heightFeet: point.y,
       },
       { mapId: interiorMapId, side, offsetFeet, wallFeet, heightFeet: 0 },
     ],
@@ -287,10 +288,12 @@ export function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) 
       { x: x - 0.2, y: index < 2 ? 0 : 10, z: z - 0.2 },
       { x: x + 0.2, y: 12.8, z: z + 0.2 }
     );
+  const upperTop = flight.upperPath.at(-2);
+  const upperX = upperTop.x;
   for (const [index, [x1, z1, x2, z2]] of [
-    [stairX - 2.63, top.z, stairX - 2.63, top.z + 5],
-    [stairX + 2.63, top.z, stairX + 2.63, top.z + 5],
-    [stairX - 2.5, top.z + 5.13, stairX + 2.5, top.z + 5.13],
+    [upperX - 2.63, upperTop.z, upperX - 2.63, upperTop.z + 5],
+    [upperX + 2.63, upperTop.z, upperX + 2.63, upperTop.z + 5],
+    [upperX - 2.5, upperTop.z + 5.13, upperX + 2.5, upperTop.z + 5.13],
   ].entries())
     addTimber(
       upper,
@@ -299,10 +302,10 @@ export function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) 
       { x: Math.max(x1, x2) + 0.12, y: 2.8, z: Math.max(z1, z2) + 0.12 }
     );
   for (const [index, [x, z]] of [
-    [stairX - 2.7, top.z],
-    [stairX + 2.7, top.z],
-    [stairX - 2.7, top.z + 5.2],
-    [stairX + 2.7, top.z + 5.2],
+    [upperX - 2.7, upperTop.z],
+    [upperX + 2.7, upperTop.z],
+    [upperX - 2.7, upperTop.z + 5.2],
+    [upperX + 2.7, upperTop.z + 5.2],
   ].entries())
     addTimber(
       upper,

@@ -55,6 +55,7 @@ import {
 } from './HearthfoldCottagePilot.js';
 import { prepareHearthfoldVillageSupportReview } from './HearthfoldVillageSupportReview.js';
 import { prepareHearthfoldVillageHomesReview } from './HearthfoldVillageHomesReview.js';
+import { prepareHearthfoldCityResidencesReview } from './HearthfoldCityResidencesReview.js';
 
 function generationSignature(gm) {
   return JSON.stringify({
@@ -164,6 +165,14 @@ export async function generateHearthfoldVillageHomesReview(gm) {
     gm,
     prepareHearthfoldVillageHomesReview,
     'village homes and mills review'
+  );
+}
+
+export async function generateHearthfoldCityResidencesReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityResidencesReview,
+    'city residences review'
   );
 }
 

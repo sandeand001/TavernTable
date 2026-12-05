@@ -1,6 +1,6 @@
 import {
   logicalPassageElevationFeet,
-  logicalPassageEndpoint,
+  logicalPassageMapEndpoint,
   logicalPassageWallPlane,
   logicalStairLowerEntry,
   logicalVerticalDirection,
@@ -130,7 +130,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
             logicalPassageElevationFeet(target, destination)
           )
         : undefined);
-    let position = logicalPassageEndpoint(
+    let position = logicalPassageMapEndpoint(
+      world,
+      passage,
       map,
       end,
       (x, y) => gm.terrainEngine.getHeightAt(x, y),

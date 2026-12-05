@@ -1,3 +1,5 @@
+import { HEARTHFOLD_CITY_RESIDENCES } from './HearthfoldCityAssets.js';
+
 export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   storehouse: Object.freeze({
     version: 'hearthfold-receiving-storehouse-v1',
@@ -464,6 +466,7 @@ export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
       }),
     ]),
   }),
+  ...HEARTHFOLD_CITY_RESIDENCES,
 });
 
 export const HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS = Object.freeze(
@@ -476,7 +479,9 @@ export const HEARTHFOLD_VILLAGE_WINDOW_VARIANTS = Object.freeze(
       Object.freeze({
         ...part,
         profileVersion: profile.version,
-        interiorModelKey: `hearthfold-village-window-${kind.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}-${index}`,
+        interiorModelKey:
+          part.interiorModelKey ??
+          `hearthfold-village-window-${kind.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}-${index}`,
       })
     )
   )
