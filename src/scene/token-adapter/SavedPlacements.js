@@ -4,6 +4,7 @@ import {
 } from '../../entities/creatures/TokenMovement.js';
 import { TOKEN_WORLD_LOCK_PROP } from '../../config/token-adapter/MannequinConfig.js';
 import { validGripReference, isSurfaceGripValid } from '../../campaigns/CampaignSurfaceClimb.js';
+import { sameBunk, validBunk } from '../../entities/creatures/BunkOccupancy.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const invalidPlacement = (message) =>
@@ -70,6 +71,8 @@ export function validateSavedPlacement(placement) {
     throw invalidPlacement('The saved creature placement is invalid');
   if (pose.kind === 'grip' && !validGripReference(pose.grip))
     throw invalidPlacement('The saved physical wall grip is invalid');
+  if (pose.bunk !== undefined && (pose.kind !== 'ground' || !validBunk(pose.bunk)))
+    throw invalidPlacement('The saved upper/lower bunk assignment is invalid');
   if (
     pose.kind === 'ledge' &&
     (typeof pose.openingId !== 'string' ||
@@ -100,6 +103,8 @@ export function validateSavedPlacement(placement) {
 export function samePlacement(left, right) {
   const a = left?.pose?.world || left?.world;
   const b = right?.pose?.world || right?.world;
+  const firstBunk = left?.pose?.bunk ?? left?.bunk;
+  const secondBunk = right?.pose?.bunk ?? right?.bunk;
   return Boolean(
     a &&
     b &&
@@ -107,6 +112,7 @@ export function samePlacement(left, right) {
     left.gridX === right.gridX &&
     left.gridY === right.gridY &&
     (!left.pose || !right.pose || left.pose.kind === right.pose.kind) &&
+    ((!firstBunk && !secondBunk) || sameBunk(firstBunk, secondBunk)) &&
     ['x', 'y', 'z'].every((axis) => Math.abs(a[axis] - b[axis]) < 1e-6)
   );
 }
@@ -211,6 +217,7 @@ function currentPlacement(adapter, token) {
     facingAngle: token.facingAngle ?? 0,
     pose: { kind: token.flightActive ? 'flight' : 'ground', world: { ...world } },
   };
+  if (token.bunk && !token.flightActive) placement.pose.bunk = clone(token.bunk);
   if (
     !motion?.holding &&
     (adapter.gameManager.campaignWorld || adapter.gameManager.terrainEngine?.geometry.hasVolumes)
@@ -497,7 +504,21 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
     kind === 'ground'
       ? this._nextGroundMovementCheckpoint(token, origin.pose.world, { advance: true })
       : null;
-  const target = checkpoint?.flat ? checkpoint : goal;
+  const job = this._movementRoutes.get(token);
+  const furniture = job?.furnitureArrival;
+  let target = checkpoint?.flat ? checkpoint : goal;
+  const terminalFurniture =
+    furniture &&
+    Math.hypot(
+      target.world.x - furniture.startWorld.x,
+      target.world.y - furniture.startWorld.y,
+      target.world.z - furniture.startWorld.z
+    ) <= 1e-4;
+  const approachWorld = terminalFurniture ? { ...target.world } : null;
+  if (terminalFurniture) {
+    const grid = this.gameManager.spatial.worldToGrid(furniture.world.x, furniture.world.z);
+    target = { ...target, ...grid, world: furniture.world };
+  }
   const destination = {
     mapId: target.mapId ?? token.mapId ?? this.gameManager.campaignMapId ?? 'map-main',
     gridX: target.gridX,
@@ -507,12 +528,47 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
       kind,
       world: { ...target.world },
       ...(surfaceId ? { surfaceId } : {}),
+      ...(terminalFurniture && job.bunkDestination ? { bunk: clone(job.bunkDestination) } : {}),
     },
   };
   const dx = destination.pose.world.x - origin.pose.world.x;
   const dz = destination.pose.world.z - origin.pose.world.z;
-  if (Math.hypot(dx, dz) <= 1e-6) return false;
-  destination.facingAngle = facingAngleFromDirection(dx, dz);
+  if (Math.hypot(dx, dz) <= 1e-6 && !terminalFurniture && !job?.furnitureDeparture) return false;
+  const walkingStart = job?.segmentStartWorld;
+  destination.facingAngle =
+    walkingStart && (terminalFurniture || job.furnitureDeparture)
+      ? facingAngleFromDirection(goal.world.x - walkingStart.x, goal.world.z - walkingStart.z)
+      : facingAngleFromDirection(dx, dz);
+  if (
+    terminalFurniture &&
+    samePlacement(origin, destination) &&
+    Math.abs(origin.facingAngle - destination.facingAngle) <= 1e-6
+  )
+    return false;
+  const route = [];
+  if (!journey && job?.furnitureDeparture) {
+    const departure = job.furnitureDeparture;
+    const grid = this.gameManager.spatial.worldToGrid(departure.world.x, departure.world.z);
+    route.push({
+      mapId: origin.mapId,
+      ...grid,
+      facingAngle: departure.facingAngle,
+      pose: {
+        kind: 'ground',
+        world: { ...departure.world },
+        ...(origin.pose.surfaceId ? { surfaceId: origin.pose.surfaceId } : {}),
+      },
+    });
+  }
+  if (approachWorld) {
+    const grid = this.gameManager.spatial.worldToGrid(approachWorld.x, approachWorld.z);
+    route.push({
+      ...destination,
+      ...grid,
+      pose: { kind, world: approachWorld, ...(surfaceId ? { surfaceId } : {}) },
+    });
+  }
+  route.push(destination);
   if (!journey) {
     journey = { commandId: globalThis.crypto.randomUUID(), endpoint: origin };
     this._liveMovementJourneys.set(token, journey);
@@ -531,7 +587,7 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
       completed: false,
       continuing: true,
       from: clone(origin),
-      route: [...turn, clone(destination)],
+      route: [...turn, ...clone(route)],
     },
   };
   journey.planned = true;
@@ -547,7 +603,13 @@ function advanceSharedMovementForecast(adapter, state) {
   if (!journey?.planned || !state.pathActive || !state.pathGoal?.world || job?.redirect) return;
   const world = token.world;
   const goal = state.pathGoal.world;
-  while (journey.planned) {
+  const reachedFurniture = () =>
+    job.furnitureArrival &&
+    ['x', 'y', 'z'].every(
+      (axis) =>
+        Math.abs(journey.endpoint.pose.world[axis] - job.furnitureArrival.world[axis]) <= 1e-4
+    );
+  while (journey.planned && !reachedFurniture()) {
     const endpoint = journey.endpoint.pose.world;
     const dx = goal.x - endpoint.x;
     const dz = goal.z - endpoint.z;
@@ -804,6 +866,8 @@ export function readStablePlacement(adapter, token) {
 
 function reframeStablePlacement(token, placement) {
   validateSavedPlacement(placement);
+  if (placement.pose.bunk) token.bunk = clone(placement.pose.bunk);
+  else delete token.bunk;
   if (placement.mapId === undefined) delete token.mapId;
   else token.mapId = placement.mapId;
   token.gridX = placement.gridX;
@@ -844,9 +908,17 @@ function assertSurfaceGrip(adapter, token, placement) {
     throw new SceneNotReadyError('The creature needs a valid physical wall grip before saving');
 }
 
-async function restoreStablePlacement(token, placement) {
+async function restoreStablePlacement(token, placement, { animateFurniture = false } = {}) {
   validateSavedPlacement(placement);
   const gm = this.gameManager;
+  if (placement.pose.bunk) token.bunk = clone(placement.pose.bunk);
+  else delete token.bunk;
+  const furnitureData = this._tokenAnimationData.get(token);
+  if (furnitureData) {
+    furnitureData.furnitureRestore = !animateFurniture;
+    furnitureData.furnitureSyncKey = null;
+    if (token.bunk) furnitureData.furnitureSuppressedAt = null;
+  }
   if (placement.pose.kind === 'grip') token.surfaceHold = clone(placement.pose.grip);
   else delete token.surfaceHold;
   if (gm.campaignWorld && token.mapId !== gm.campaignMapId) {

@@ -1108,6 +1108,14 @@ body {
   overflow: hidden;
 }
 
+#three-debug-overlay {
+  display: none;
+}
+
+body.performance-monitor-visible #three-debug-overlay {
+  display: block;
+}
+
 #dice-panel {
   position: absolute;
   top: 10px;

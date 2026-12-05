@@ -506,7 +506,7 @@ export class InteractionManager {
 
       return Promise.resolve(this._resolvePointerTarget(event))
         .then(async (target) => {
-          const safeTarget = target || {};
+          let safeTarget = target || {};
           const gridX = Number.isFinite(safeTarget.gridX) ? safeTarget.gridX : null;
           const gridY = Number.isFinite(safeTarget.gridY) ? safeTarget.gridY : null;
           const tokenEntry = safeTarget.token || null;
@@ -547,6 +547,10 @@ export class InteractionManager {
             );
             return;
           }
+          if (is3D && actor && adapter?.prepareFurnitureDestination) {
+            safeTarget = await adapter.prepareFurnitureDestination(actor, safeTarget);
+            if (!safeTarget) return;
+          }
           if (gm.playerInput && is3D) return gm.playerInput.requestMove(selectedToken, safeTarget);
           const canNavigate =
             selectedToken &&
@@ -575,15 +579,28 @@ export class InteractionManager {
                 (gm.placedTokens && !gm.placedTokens.includes(selectedToken))
               )
                 throw new Error('The creature or map changed before the queued movement could run');
+              const moveOptions =
+                safeTarget.bunk || safeTarget.furnitureId
+                  ? [
+                      {
+                        ...(safeTarget.bunk ? { bunk: safeTarget.bunk } : {}),
+                        ...(safeTarget.furnitureId ? { furnitureId: safeTarget.furnitureId } : {}),
+                      },
+                    ]
+                  : [];
               return safeTarget.wallSurface
-                ? adapter.requestMoveToSurface?.(selectedToken, safeTarget.wallSurface)
-                : adapter.requestMoveToGrid(selectedToken, gridX, gridY);
+                ? adapter.requestMoveToSurface?.(
+                    selectedToken,
+                    safeTarget.wallSurface,
+                    ...moveOptions
+                  )
+                : adapter.requestMoveToGrid(selectedToken, gridX, gridY, ...moveOptions);
             };
             const session = gm.characterServices?.combat;
             const result =
               session?.isActorBusy(selectedToken) && !adapter.isMovementInProgress?.(selectedToken)
                 ? await session.runWhenReady(selectedToken, move)
-                : move();
+                : await move();
             if (result) {
               logger.log('Token navigation accepted', LOG_LEVEL.INFO, LOG_CATEGORY.INTERACTION, {
                 source: 'grid-click',

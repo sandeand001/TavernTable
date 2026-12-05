@@ -20,6 +20,7 @@ import {
 } from './placeableModelGeometry.js';
 import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
 import { fitTreeScale } from './treeSupport.js';
+import { furnitureTargets, pickFurnitureByRay } from './placeableFurniture.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
 import { hash32 } from '../../utils/SeededRNG.js';
@@ -83,6 +84,14 @@ export class PlaceableMeshPool {
   }
 
   // ── Three.js Initialization ──────────────────────────────────────
+
+  furnitureTargets() {
+    return furnitureTargets(this);
+  }
+
+  pickFurnitureByRay(raycaster) {
+    return pickFurnitureByRay(this, raycaster);
+  }
 
   targetingCoverBounds() {
     if (!this._groups.size) return [];
@@ -376,6 +385,7 @@ export class PlaceableMeshPool {
     this._metadata.get(handle.key)?.get(handle.index)?.restMatrix?.copy(matrix);
     group.instancedMesh.instanceMatrix.needsUpdate = true;
     group.instancedMesh.raycast = () => {};
+    this._revision += 1;
     invalidatePlaceableBounds(group);
   }
 

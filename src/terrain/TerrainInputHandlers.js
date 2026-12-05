@@ -73,6 +73,7 @@ export class TerrainInputHandlers {
     return (
       gm.getViewMode?.() !== 'topdown' &&
       !this.engine.constructionTool &&
+      !gm.interactionManager?.isRotating3D &&
       !gm.interactionManager?.isDragging &&
       !gm.interactionManager?.isSpacePressed
     );

@@ -47,6 +47,35 @@ for (const [side, suffix] of [
       QUATERNIUS_BONES[`${source}_0${index}_${suffix}`] = `mixamorig${side}Hand${target}${index}`;
 }
 
+export function clipBodyHeading(template, clip, time, rootName, three, { forward = false } = {}) {
+  const rig = cloneHumanoidRig(template, three);
+  const mixer = new three.AnimationMixer(rig);
+  const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1);
+  action.clampWhenFinished = true;
+  action.play();
+  try {
+    mixer.setTime(time);
+    rig.updateMatrixWorld(true);
+    const at = (name) =>
+      rig.skeleton.getBoneByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
+    const toes = at('LeftToeBase').add(at('RightToeBase')).multiplyScalar(0.5);
+    const parent = rig.skeleton.getBoneByName(rootName).parent;
+    const origin = forward ? at('LeftFoot').add(at('RightFoot')).multiplyScalar(0.5) : toes;
+    const target = forward ? toes : at('Head');
+    const direction = parent.worldToLocal(target).sub(parent.worldToLocal(origin));
+    if (
+      !Number.isFinite(direction.x) ||
+      !Number.isFinite(direction.z) ||
+      Math.hypot(direction.x, direction.z) < 1e-6
+    )
+      throw new Error(`The clip has no usable horizontal heading: ${clip.name}`);
+    return Math.atan2(direction.x, direction.z);
+  } finally {
+    mixer.stopAllAction();
+    mixer.uncacheRoot(rig);
+  }
+}
+
 export function normalizeQuaterniusRig(root, { bakeRoot = true, animations = [] } = {}) {
   if (!root?.isObject3D) throw new Error('A complete humanoid hierarchy is required');
   const bones = new Map();

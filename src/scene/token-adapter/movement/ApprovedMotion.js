@@ -77,15 +77,61 @@ function forgetPresentation(adapter, token, fingerprint) {
   if (fingerprint) adapter._approvedMovementFingerprints?.get(token)?.delete(fingerprint);
 }
 
+function mapPoint(adapter, point, fromMapId, toMapId) {
+  const world = adapter.gameManager.campaignWorld;
+  return !world || fromMapId === toMapId
+    ? { ...point }
+    : world.toMapPosition(toMapId, world.toCampaignPosition(fromMapId, point));
+}
+
+function furniturePlan(adapter, token, motion) {
+  const endpoint = motion.route.at(-1);
+  if (endpoint.pose.kind !== 'ground' || (motion.kind && motion.kind !== 'walk')) return null;
+  const mapId = adapter.gameManager.campaignMapId;
+  const point = mapPoint(adapter, endpoint.pose.world, endpoint.mapId, mapId);
+  const bunk = endpoint.pose.bunk
+    ? {
+        ...endpoint.pose.bunk,
+        world: mapPoint(adapter, endpoint.pose.bunk.world, endpoint.mapId, mapId),
+      }
+    : null;
+  const target = adapter._findDestinationFurniture(token, {
+    surface: { point, normal: { x: 0, y: 1, z: 0 } },
+    ...(bunk ? { bunk } : {}),
+  });
+  if (!target) return null;
+  return (async () => {
+    const metrics = await adapter._prepareFurniturePose(token, target.kind);
+    await adapter._prepareFurnitureTransitions(token, target.kind, metrics, target);
+    const previous = motion.route.at(-2) ?? motion.from;
+    const approach = adapter._furnitureApproach(
+      token,
+      target,
+      mapPoint(adapter, previous.pose.world, previous.mapId, mapId)
+    );
+    return {
+      ...approach,
+      world: { ...endpoint.pose.world },
+      nativeWorld: mapPoint(adapter, approach.startWorld, mapId, endpoint.mapId),
+    };
+  })();
+}
+
 function beginSegment(adapter, job) {
   const target = job.route[job.index];
   const token = job.state.token;
+  if (job.previousFurniturePhysical) {
+    delete token.__threeMesh.userData.__ttFurnitureOffset;
+    adapter._syncTokenAndMeshWorld(job.state, job.previousFurniturePhysical);
+    delete job.previousFurniturePhysical;
+  }
   const start = { ...token.world };
   const world = adapter.gameManager.campaignWorld;
+  const targetWorld = job.furnitureApproaches?.get(job.index)?.nativeWorld ?? target.pose.world;
   const endpoint =
     target.mapId === token.mapId
-      ? target.pose.world
-      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, target.pose.world));
+      ? targetWorld
+      : world.toMapPosition(token.mapId, world.toCampaignPosition(target.mapId, targetWorld));
   const data = adapter._tokenAnimationData.get(token);
   const dx = endpoint.x - start.x;
   const dy = endpoint.y - start.y;
@@ -194,12 +240,19 @@ function canContinueApprovedMovement(token, motion) {
   );
 }
 
-function appendApprovedMovement(adapter, token, motion) {
+function appendApprovedMovement(adapter, token, motion, furniture = null) {
   const active = adapter._approvedMovements?.get(token);
   if (!active || !adapter.canContinueApprovedMovement(token, motion))
     throw new Error('Finish the existing approved movement presentation first');
   const waiting = active.waitingForContinuation !== null;
   active.route.push(...copy(motion.route));
+  active.furnitureArrival = furniture;
+  if (furniture) {
+    active.furnitureApproaches ??= new Map();
+    active.furnitureApproaches.set(active.route.length - 1, furniture);
+  }
+  const data = adapter._tokenAnimationData.get(token);
+  if (data) data.furnitureArrival = null;
   if (motion.kind) active.kind = motion.kind;
   active.continuing = motion.continuing === true;
   active.holdUntilFinish ||= motion.holdUntilFinish === true;
@@ -264,7 +317,13 @@ async function playApprovedMovement(token, motion) {
   const active = this._approvedMovements.get(token);
   if (active) {
     try {
-      return appendApprovedMovement(this, token, motion);
+      const preparing = furniturePlan(this, token, motion);
+      const furniture = preparing ? await preparing : null;
+      if (this._approvedMovements.get(token) !== active) {
+        forgetPresentation(this, token, remembered.fingerprint);
+        return this.playApprovedMovement(token, motion);
+      }
+      return appendApprovedMovement(this, token, motion, furniture);
     } catch (error) {
       forgetPresentation(this, token, remembered.fingerprint);
       throw error;
@@ -301,6 +360,41 @@ async function playApprovedMovement(token, motion) {
   const cancelled = { completed: false, reason: 'presentation-replaced' };
   try {
     await token.__threeMeshPromise;
+    const currentFurniture = this._getManualAnimationState(token)?.furniturePlacement;
+    const preparing = furniturePlan(this, token, motion);
+    const furniture = preparing ? await preparing : null;
+    let departure = null;
+    const departureMapId = token.mapId;
+    if (currentFurniture) {
+      const metrics = await this._prepareFurniturePose(token, currentFurniture.target.kind);
+      await this._prepareFurnitureTransitions(
+        token,
+        currentFurniture.target.kind,
+        metrics,
+        currentFurniture.target
+      );
+      if (replaced()) {
+        forgetPresentation(this, token, remembered.fingerprint);
+        return cancelled;
+      }
+      const completed = await this.leaveFurniture(token, {
+        destination:
+          motion.route.length === 1 && furniture
+            ? furniture.startWorld
+            : mapPoint(
+                this,
+                motion.route[0].pose.world,
+                motion.route[0].mapId,
+                this.gameManager.campaignMapId
+              ),
+      });
+      if (completed) departure = this._resolveTokenWorldPosition(token);
+      else {
+        request.readyResolve(false);
+        forgetPresentation(this, token, remembered.fingerprint);
+        return cancelled;
+      }
+    }
     if (replaced()) {
       forgetPresentation(this, token, remembered.fingerprint);
       return cancelled;
@@ -333,7 +427,12 @@ async function playApprovedMovement(token, motion) {
     token.mapId = motion.from.mapId;
     token.gridX = motion.from.gridX;
     token.gridY = motion.from.gridY;
-    this._syncTokenAndMeshWorld(state, { ...motion.from.pose.world });
+    this._syncTokenAndMeshWorld(
+      state,
+      departure
+        ? mapPoint(this, departure, departureMapId, motion.from.mapId)
+        : { ...motion.from.pose.world }
+    );
     this._lockTokenWorldAuthority(state);
     let resolve;
     let reject;
@@ -356,6 +455,8 @@ async function playApprovedMovement(token, motion) {
       holdUntilFinish: motion.holdUntilFinish === true,
       waitingForContinuation: null,
       finishing: false,
+      furnitureArrival: furniture,
+      furnitureApproaches: furniture ? new Map([[motion.route.length - 1, furniture]]) : new Map(),
     };
     this._approvedMovements.set(token, job);
     try {
@@ -372,7 +473,14 @@ async function playApprovedMovement(token, motion) {
     request.job = job;
     for (const queued of request.queue) {
       try {
-        queued.resolve(appendApprovedMovement(this, token, queued.motion));
+        const preparing = furniturePlan(this, token, queued.motion);
+        const nextFurniture = preparing ? await preparing : null;
+        if (this._approvedMovements.get(token) === job)
+          queued.resolve(appendApprovedMovement(this, token, queued.motion, nextFurniture));
+        else {
+          forgetPresentation(this, token, presentationFingerprint(queued.motion));
+          queued.resolve(this.playApprovedMovement(token, queued.motion));
+        }
       } catch (error) {
         queued.reject(error);
         forgetPresentation(this, token, presentationFingerprint(queued.motion));
@@ -412,7 +520,9 @@ async function finishMovement(adapter, token, job) {
   adapter._restoringApprovedMovements ??= new WeakSet();
   adapter._restoringApprovedMovements.add(token);
   try {
-    await adapter.restoreStablePlacement(token, placement);
+    await adapter.restoreStablePlacement(token, placement, {
+      animateFurniture: Boolean(job.furnitureArrival),
+    });
   } finally {
     adapter._restoringApprovedMovements.delete(token);
     adapter._approvedMovementCheckpoints?.delete(token);
@@ -493,6 +603,24 @@ function advanceApprovedMovement(delta) {
           this._updateSelectionIndicatorTransform(token);
         }
         if (progress < 1) break;
+        const furniture = job.furnitureApproaches?.get(job.index);
+        if (furniture) {
+          const actual = this.getTokenViewPosition(token);
+          const canonical = mapPoint(
+            this,
+            target.pose.world,
+            target.mapId,
+            this.gameManager.campaignMapId
+          );
+          token.__threeMesh.userData.__ttFurnitureOffset = {
+            x: actual.x - canonical.x,
+            y: actual.y - canonical.y,
+            z: actual.z - canonical.z,
+          };
+          const data = this._tokenAnimationData.get(token);
+          if (job.index === job.route.length - 1) data.furnitureArrival = furniture;
+          job.previousFurniturePhysical = mapPoint(this, position, token.mapId, target.mapId);
+        }
         job.index++;
         token.mapId = target.mapId;
         token.gridX = target.gridX;

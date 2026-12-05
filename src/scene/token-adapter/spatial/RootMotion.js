@@ -68,6 +68,10 @@ function _neutralizeRootMotion(tokenEntry) {
   }
   const manualState = this._getManualAnimationState(tokenEntry);
   if (manualState?.allowRootMotion) {
+    if (manualState.furniturePlacement) {
+      this._advanceFurniturePose(tokenEntry, manualState);
+      return;
+    }
     this._advanceManualActionMotion(tokenEntry, manualState);
     if (manualState.inPlace) {
       for (const { bone, basePosition } of roots) {

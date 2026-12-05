@@ -95,6 +95,39 @@ describe('Input bindings after 3D renderer recovery', () => {
     expect(scene._targetZoom).toBeCloseTo(1.1);
   });
 
+  test.each([false, true])(
+    'canvas and fallback wheel zoom reach the shared close limit; player=%s',
+    async (player) => {
+      if (player) scene.gameManager.playerInput = {};
+      await recover();
+      scene._zoomEase = 0;
+      for (let index = 0; index < 40; index++) {
+        scene.canvas.dispatchEvent(
+          new WheelEvent('wheel', {
+            deltaY: -100,
+            clientX: 200,
+            clientY: 150,
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }
+      expect(scene.getZoom()).toBe(30);
+      expect(scene._targetZoom).toBe(30);
+
+      scene.setZoom(28);
+      scene._updateZoom(16);
+      container.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })
+      );
+      expect(scene.getZoom()).toBe(30);
+      container.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })
+      );
+      expect(scene.getZoom()).toBeCloseTo(30 / Math.exp(0.2));
+    }
+  );
+
   test('keeps the container wheel fallback for events not handled by canvas controls', async () => {
     await recover();
     container.dispatchEvent(

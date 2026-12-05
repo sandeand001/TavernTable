@@ -2292,6 +2292,26 @@ and the Hearthfold cave cases in
 
 ## Map View and Menus
 
+- [x] **Live performance tracker and default-off Settings toggle** - Restore the
+      top-right readout's connection to live renderer metrics. Show recent FPS,
+      average/peak frame intervals, retained slow-frame/worst-stall counters,
+      CPU render/update costs, draw/triangle/resource counts and existing
+      terrain-rebuild/scenery-sync timings. Exclude hidden-tab pauses.
+      **Settings > Show Performance Monitor** changes visibility immediately;
+      hidden by default, with explicit choices remembered in this browser rather
+      than campaign data. Measurements continue while hidden.
+      Complete 2026-12-04: 13 focused unit tests, two Chrome regressions, scoped
+      JS/CSS lint and pre-commit layering/format checks pass. Tracker-only commit
+      `e75f31f` is included in this integration. Building optimization work is
+      not closed by this task.
+- [ ] **Furniture animation cold-start and transition profiling** - **Not started.**
+      Profile first-use clip loading/retargeting and pose-curve preparation
+      separately from warm chair/bed/bunk entry and exit. Record before/after
+      frame-time spikes and CPU update/render costs in matching furnished scenes;
+      distinguish preview/browser throttling from application work. Optimize
+      confirmed bottlenecks while preserving alignment, berth occupancy, movement
+      costs, saved poses and shared movement. Resting contact is already cached;
+      cold-start and transition-time performance remain unverified.
 - [x] **Collapsible character sections and creation dialog** - Player Characters,
       NPCs and their disposition groups fold without losing state on live roster
       refresh/filtering. Create Character launches the existing DM-only fields
