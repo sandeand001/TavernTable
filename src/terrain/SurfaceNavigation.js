@@ -31,6 +31,7 @@ export function buildSurfaceRange({
   bodyHeightFeet = 5,
   prone = false,
   isOccupied = () => false,
+  canTraverse = () => true,
 }) {
   if (
     !geometry ||
@@ -42,7 +43,8 @@ export function buildSurfaceRange({
     !Number.isFinite(bodyHeightFeet) ||
     bodyHeightFeet <= 0 ||
     typeof prone !== 'boolean' ||
-    typeof isOccupied !== 'function'
+    typeof isOccupied !== 'function' ||
+    typeof canTraverse !== 'function'
   ) {
     throw new Error('Surface navigation requires a valid start, allowance and body clearance');
   }
@@ -144,6 +146,7 @@ export function buildSurfaceRange({
         dy = y - current.gridY;
       const support = target.support;
       if (!support || isOccupied(x, y, support.heightFeet, bodyHeightFeet)) continue;
+      if (!canTraverse(current, { ...target, heightFeet: support.heightFeet })) continue;
       const key = keyFor(x, y, support) + (target.navKey ? `#${target.navKey}` : '');
       if (tiles.has(key)) continue;
       const currentX = current.xFeet ?? center(current.gridX),

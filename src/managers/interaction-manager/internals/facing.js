@@ -49,9 +49,9 @@ export class TokenFacingGesture {
     const adapter = gm.token3DAdapter;
     return (
       gm.placedTokens.includes(token) &&
-      !adapter.isMovementInProgress(token) &&
       !adapter.isWallAttached(token) &&
-      !adapter.isFacingLocked?.(token)
+      (adapter.isFurnitureExiting?.(token) ||
+        (!adapter.isMovementInProgress(token) && !adapter.isFacingLocked?.(token)))
     );
   }
 

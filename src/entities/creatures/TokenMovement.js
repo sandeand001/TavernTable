@@ -178,6 +178,7 @@ export function buildMovementRange({
   getWallRestHeight = null,
   maxVaultHeightDifference = 0,
   prone = false,
+  canTraverse = () => true,
 }) {
   if (
     !Number.isInteger(cols) ||
@@ -200,6 +201,7 @@ export function buildMovementRange({
     (getWallRestHeight !== null && typeof getWallRestHeight !== 'function') ||
     !['walk', 'run'].includes(mode) ||
     typeof prone !== 'boolean' ||
+    typeof canTraverse !== 'function' ||
     !(minClimbHeightDifference >= 0) ||
     !(maxVaultHeightDifference >= 0)
   ) {
@@ -324,6 +326,7 @@ export function buildMovementRange({
       const key = `${x},${y}`;
       if (x < 0 || y < 0 || x >= cols || y >= rows || obstacles.has(key)) continue;
       const height = heightAt(x, y);
+      if (!canTraverse(current, { gridX: x, gridY: y, height })) continue;
       if (prone && height - current.height > minClimbHeightDifference + 1e-9) continue;
       const diagonal = dx !== 0 && dy !== 0;
       if (diagonal) {
@@ -386,6 +389,14 @@ export function buildMovementRange({
         )
           continue;
         const obstacleHeight = heightAt(ox, oy);
+        if (
+          !canTraverse(current, { gridX: ox, gridY: oy, height: obstacleHeight }) ||
+          !canTraverse(
+            { gridX: ox, gridY: oy, height: obstacleHeight },
+            { gridX: x, gridY: y, height: heightAt(x, y) }
+          )
+        )
+          continue;
         const rise = obstacleHeight - current.height;
         if (
           rise <= minClimbHeightDifference + 1e-9 ||
@@ -431,6 +442,7 @@ export function buildMovementRange({
     for (const [dx, dy] of offsets.slice(0, 4)) {
       const face = faceAt(cell.gridX, cell.gridY, cell.gridX + dx, cell.gridY + dy);
       if (!face) continue;
+      if (!canTraverse(cell, cell.height === face.low.height ? face.high : face.low)) continue;
       if (prone) continue;
       if (obstacles.has(`${face.low.gridX},${face.low.gridY}`)) continue;
       const baseCost = cell.cost + FEET_PER_GRID_SQUARE;

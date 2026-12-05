@@ -505,7 +505,7 @@ function _getMeshVerticalOffset(mesh) {
   const grip = Number.isFinite(mesh.userData.__ttOpeningGripOffset)
     ? mesh.userData.__ttOpeningGripOffset
     : 0;
-  return base + manual + grip;
+  return base + manual + grip + (mesh.userData.__ttFurnitureOffset?.y ?? 0);
 }
 
 function _attachSelectionCollider(container, three, config = {}) {
@@ -618,7 +618,12 @@ function _positionMesh(mesh, tokenEntry) {
     }
 
     const baseOffset = this._getMeshVerticalOffset(mesh);
-    mesh.position.set(worldX, worldY + this._verticalBias + baseOffset, worldZ);
+    const furniture = mesh.userData.__ttFurnitureOffset;
+    mesh.position.set(
+      worldX + (furniture?.x ?? 0),
+      worldY + this._verticalBias + baseOffset,
+      worldZ + (furniture?.z ?? 0)
+    );
     return true;
   } catch (_) {
     /* ignore */

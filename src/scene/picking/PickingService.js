@@ -259,6 +259,42 @@ export class PickingService {
         metrics: { raycasts: this._metrics.raycasts },
       };
     };
+    const furniture = gm.placeableMeshPool?.pickFurnitureByRay?.(this._raycaster);
+    if (furniture && tokenResult && usedTerrainMesh && !surface && !adapter?.isTacticalOverview?.())
+      tokenResult = adapter.pickTokenByRay(this._raycaster, { precise: true });
+    if (
+      furniture &&
+      furniture.distance <= terrainDistance + tileSize * 1e-4 &&
+      (!tokenResult ||
+        (!adapter?.isTacticalOverview?.() && furniture.distance < tokenResult.distance))
+    ) {
+      const point = furniture.target.floor;
+      const cell = gm.spatial.worldToGrid(point.x, point.z);
+      const geometry = gm.terrainEngine?.geometry;
+      const support = geometry?.hasVolumes
+        ? geometry.findSupport((point.x * 5) / tileSize, (point.z * 5) / tileSize, {
+            belowFeet: (point.y * 5) / tileSize + 1e-5,
+          })
+        : null;
+      return {
+        world: { ...point },
+        grid: { gx: cell.gridX, gy: cell.gridY },
+        furnitureId: furniture.target.bedId,
+        token: null,
+        ...(geometry?.hasVolumes
+          ? {
+              surface: {
+                kind: 'floor',
+                mapId: gm.campaignMapId,
+                surfaceId: support?.id ?? null,
+                point: { ...point },
+                normal: { x: 0, y: 1, z: 0 },
+              },
+            }
+          : {}),
+        metrics: { raycasts: this._metrics.raycasts },
+      };
+    }
     // A rendered board miss is background, not a hit on an infinite fallback plane.
     if (terrainMesh && !usedTerrainMesh) return tokenOnlyPick();
 

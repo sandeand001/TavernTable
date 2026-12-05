@@ -11,6 +11,8 @@ import {
 } from '../../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
+import { sameBunkBed } from '../../../entities/creatures/BunkOccupancy.js';
+import { furnitureTraversal } from '../../../entities/creatures/FurnitureNavigation.js';
 import { MovementRangeOverlay } from '../MovementRangeOverlay.js';
 import {
   FEET_PER_GRID_SQUARE,
@@ -23,6 +25,7 @@ function isMovementInProgress(token) {
   const state = this._movementStates.get(token);
   return (
     this._isManualMotionInProgress(token) ||
+    this._pendingLocomotionMoves.has(token) ||
     this._movementRoutes.has(token) ||
     !!(state && ((state.phase !== 'idle' && state.phase !== 'climb-hold') || state.pathActive))
   );
@@ -94,7 +97,7 @@ function applyMovementStyle(token) {
   }
 }
 
-function getTokenMovementRange(token, allowance = null) {
+function getTokenMovementRange(token, allowance = null, bunk = null) {
   if (!token || this.isMovementInProgress(token)) return null;
   if (token.openingHold || token.surfaceHold) return null;
   const gm = this.gameManager;
@@ -106,7 +109,8 @@ function getTokenMovementRange(token, allowance = null) {
   if (combat?.isActionBusy(token)) return null;
   if (combat?.active && combat.activeToken !== token) return null;
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
-  if (gm.terrainEngine?.geometry.hasVolumes) return this.getTokenSurfaceRange(token, allowance);
+  if (gm.terrainEngine?.geometry.hasVolumes)
+    return this.getTokenSurfaceRange(token, allowance, bunk);
   const world = this._resolveTokenWorldPosition(token);
   const start = this._mapWorldToGrid(world) || token;
   const settings = getTokenMovementSettings(token);
@@ -124,6 +128,7 @@ function getTokenMovementRange(token, allowance = null) {
     if (gm.campaignWorld && !gm.campaignWorld.sharesLocation(other.mapId, gm.campaignMapId))
       continue;
     if (other !== token) {
+      if (sameBunkBed(other.bunk, bunk) && other.bunk.level !== bunk.level) continue;
       const remote = gm.campaignWorld && other.mapId !== gm.campaignMapId;
       let gridX = other.gridX,
         gridY = other.gridY;
@@ -155,9 +160,15 @@ function getTokenMovementRange(token, allowance = null) {
     mode: settings.mode,
     tileWorldSize: gm.spatial.tileWorldSize,
     elevationUnit: gm.spatial.elevationUnit,
+    bunk,
     getHeight: (x, y) => gm.getTerrainHeight(x, y),
     blocked,
     occupied,
+    canTraverse: furnitureTraversal(gm.placeableMeshPool?.furnitureTargets?.() ?? [], {
+      start: { ...start, world },
+      tileWorldSize: gm.spatial.tileWorldSize,
+      elevationUnit: gm.spatial.elevationUnit,
+    }),
     // A cliff needs a face-on approach; do not cut across its corner.
     maxDiagonalHeightDifference: threshold + 1e-8,
     minClimbHeightDifference: threshold,
@@ -244,15 +255,38 @@ function refreshMovementRange() {
 }
 
 // ── Constrained User Requests ────────────────────────────────
-function requestMoveToGrid(token, gridX, gridY) {
-  return this._requestPlannedMovement(token, { gridX, gridY });
+function requestMoveToGrid(token, gridX, gridY, { bunk, furnitureId } = {}) {
+  const destination = {
+    gridX,
+    gridY,
+    ...(bunk ? { bunk } : {}),
+    ...(furnitureId ? { furnitureId } : {}),
+  };
+  if (!bunk && this._findDestinationBunk(token, destination))
+    return this.prepareFurnitureDestination(token, destination).then((selected) =>
+      selected ? this._requestPlannedMovement(token, selected) : null
+    );
+  return this._requestPlannedMovement(token, destination);
 }
 
-function requestMoveToSurface(token, surface, { closest = false } = {}) {
-  return this._requestPlannedMovement(token, { surface }, { closest });
+function requestMoveToSurface(token, surface, { closest = false, bunk, furnitureId } = {}) {
+  const destination = {
+    surface,
+    ...(bunk ? { bunk } : {}),
+    ...(furnitureId ? { furnitureId } : {}),
+  };
+  if (!bunk && !closest && this._findDestinationBunk(token, destination))
+    return this.prepareFurnitureDestination(token, destination).then((selected) =>
+      selected ? this._requestPlannedMovement(token, selected, { closest }) : null
+    );
+  return this._requestPlannedMovement(token, destination, { closest });
 }
 
 function _queueLocomotionMove(token, destination, options) {
+  if (destination.bunk) {
+    destination = { ...destination, bunk: this._resolveBunkDestination(token, destination.bunk) };
+    this._reserveBunkDestination(token, destination.bunk);
+  } else this._bunkDestinations?.delete(token);
   const pending = this._pendingLocomotionMoves.get(token);
   if (pending && pending.loading === token.__threeMeshPromise) {
     pending.destination = destination;
@@ -269,8 +303,8 @@ function _queueLocomotionMove(token, destination, options) {
     promise: null,
   };
   this._pendingLocomotionMoves.set(token, request);
-  request.promise = Promise.resolve(request.loading)
-    .then((mesh) => {
+  request.promise = Promise.resolve(request.loading ?? token.__threeMesh)
+    .then(async (mesh) => {
       if (this._pendingLocomotionMoves.get(token) !== request) return null;
       if (
         !gm.placedTokens.includes(token) ||
@@ -282,6 +316,22 @@ function _queueLocomotionMove(token, destination, options) {
       const animation = this._tokenAnimationData.get(token);
       if (!mesh || !animation?.actions?.walk || !animation.profile)
         throw new Error('The creature locomotion animations could not be loaded');
+      for (;;) {
+        const target = [
+          this._getManualAnimationState(token)?.furniturePlacement?.target,
+          this._findDestinationFurniture(token, request.destination),
+        ].find((target) => target && !this._areFurnitureTransitionsReady(token, target));
+        if (!target) break;
+        const metrics = await this._prepareFurniturePose(token, target.kind);
+        await this._prepareFurnitureTransitions(token, target.kind, metrics, target);
+      }
+      if (
+        !gm.placedTokens.includes(token) ||
+        gm.campaignMapId !== request.mapId ||
+        token.mapId !== request.tokenMapId ||
+        this._tokenAnimationData.get(token) !== animation
+      )
+        throw new Error('The creature or map changed while preparing its furniture animation');
       this._pendingLocomotionMoves.delete(token);
       return this._requestPlannedMovement(token, request.destination, request.options);
     })
@@ -294,6 +344,10 @@ function _queueLocomotionMove(token, destination, options) {
         tokenId: token.id,
       });
       return null;
+    })
+    .finally(() => {
+      if (!this._pendingLocomotionMoves.has(token) && !this._movementRoutes.has(token))
+        this._bunkDestinations?.delete(token);
     });
   return request.promise;
 }
@@ -355,7 +409,14 @@ function _requestPlannedMovement(token, destination, options = {}) {
       !this._tokenAnimationData.has(token)
     )
       return this._queueLocomotionMove(token, destination, options);
+    if (this._pendingLocomotionMoves.has(token))
+      return this._queueLocomotionMove(token, destination, options);
     const services = this.gameManager.characterServices;
+    const furniture = this._getManualAnimationState(token)?.furniturePlacement;
+    if (furniture?.transition)
+      return furniture.transition.done.then((completed) =>
+        completed ? this._requestPlannedMovement(token, destination, options) : null
+      );
     if (this.isMovementInProgress(token)) {
       const queued = this._queueMovementRedirect(token, destination);
       if (queued) return queued;
@@ -376,6 +437,25 @@ function _requestPlannedMovement(token, destination, options = {}) {
         return null;
       });
     if (destination.dropHold) return this.requestSurfaceDrop(token, destination.surface);
+    const animationData = this._tokenAnimationData.get(token);
+    if (destination.bunk)
+      destination = { ...destination, bunk: this._resolveBunkDestination(token, destination.bunk) };
+    const furnitureTarget = this._findDestinationFurniture(token, destination);
+    const currentFurniture = this._getManualAnimationState(token)?.furniturePlacement?.target;
+    if (
+      animationData &&
+      [furnitureTarget, currentFurniture].some(
+        (target) => target && !this._areFurnitureTransitionsReady(token, target)
+      )
+    )
+      return this._queueLocomotionMove(token, destination, options);
+    if (animationData) {
+      animationData.furnitureSyncKey = null;
+      animationData.furnitureRestore = false;
+      animationData.furnitureSuppressedAt = null;
+      animationData.pendingFurniturePose = null;
+      animationData.furnitureArrival = null;
+    }
     this.recordStablePlacement?.(token);
     if (
       this.gameManager.campaignWorld &&
@@ -385,9 +465,14 @@ function _requestPlannedMovement(token, destination, options = {}) {
         (!token.flightActive &&
           this.gameManager.terrainEngine?.geometry.hasVolumes &&
           Math.abs(destination.surface.normal?.y) < 0.45))
-    )
+    ) {
+      if (this._getManualAnimationState(token)?.furniturePlacement)
+        return this.leaveFurniture(token).then((completed) =>
+          completed ? this._requestPlannedMovement(token, destination, options) : null
+        );
       return this._requestSurfaceClimb(token, destination, options);
-    const range = this.getTokenMovementRange(token, options.allowance);
+    }
+    const range = this.getTokenMovementRange(token, options.allowance, destination.bunk);
     if (!range) {
       this._logPathing('movement:range-rejected', {
         reason: 'turn-unavailable',
@@ -395,7 +480,7 @@ function _requestPlannedMovement(token, destination, options = {}) {
       });
       return null;
     }
-    if (options.closest && !destination.flightApproach)
+    if (options.closest && !destination.flightApproach && !destination.bunk)
       destination = this._closestMovementDestination(token, destination, range);
     if (token.flightActive) return this._requestFlyingMovement(token, destination, range, options);
     if (range.layered) return this._requestSurfaceMovement(token, destination, range);
@@ -445,17 +530,24 @@ function _requestPlannedMovement(token, destination, options = {}) {
     const settings = { ...getTokenMovementSettings(token), speed: range.speed };
     if (range.prone) settings.mode = 'run';
     const world = this._resolveTokenWorldPosition(token);
+    this._reserveBunkDestination(token, destination.bunk);
+    const furnitureTransfer = !route.length && this._isFurnitureTransfer(token, destination);
     if (
       !route.length &&
+      !furnitureTransfer &&
       (!wallTarget ||
         (Math.abs(wallTarget.height * this.gameManager.spatial.elevationUnit - world.y) < 1e-8 &&
           (!wallTarget.ledgeHang ||
             this._movementStates.get(token)?.wallMotion?.clip === 'ledgeHang')))
-    )
+    ) {
+      this._commitFurnitureArrival(token, { bunkDestination: destination.bunk });
+      this.recordStablePlacement?.(token);
       return { goal: null, cost: 0, distance: 0, speedMode: settings.mode };
+    }
     const points = compressRoute(range.start, route);
+    if (furnitureTransfer) points.push({ ...range.start, cost: 0 });
     if (wallTarget) points.push(wallTarget);
-    const cost = wallTarget?.cost ?? route.at(-1).cost;
+    const cost = wallTarget?.cost ?? route.at(-1)?.cost ?? 0;
     const job = {
       token,
       points,
@@ -466,9 +558,19 @@ function _requestPlannedMovement(token, destination, options = {}) {
       spent: 0,
       plannedCost: cost,
       combat,
-      combatMove: combat?.active ? combat.beginMovement(token, cost) : null,
+      bunkDestination: destination.bunk,
+      combatMove: null,
+      furnitureTransfer: Boolean(furnitureTransfer),
     };
+    this._attachFurnitureApproach(token, destination, job);
+    job.combatMove = combat?.active ? combat.beginMovement(token, cost) : null;
     this._movementRoutes.set(token, job);
+    if (this._getManualAnimationState(token)?.furniturePlacement)
+      return this._leaveFurnitureForMovement(token, job, () => {
+        const result = this._beginPlannedMovementSegment(token, job);
+        this.refreshMovementRange();
+        return { ...result, cost, distance: cost };
+      });
     const result = this._beginPlannedMovementSegment(token, job);
     this.refreshMovementRange();
     return { ...result, cost, distance: cost };
@@ -525,7 +627,7 @@ function _beginPlannedMovementSegment(token, job) {
   );
   const stepCost = FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1);
   const affordableSteps = Math.floor((job.settings.speed - job.spent + 1e-9) / stepCost);
-  if (affordableSteps < steps) {
+  if (!job.furnitureTransfer && affordableSteps < steps) {
     if (affordableSteps <= 0) return this._stopPlannedMovement(token);
     cell = {
       ...cell,
@@ -536,7 +638,7 @@ function _beginPlannedMovementSegment(token, job) {
     job.points = [cell];
     job.index = 1;
   }
-  job.segmentCost = Math.min(steps, affordableSteps) * stepCost;
+  job.segmentCost = Math.min(cell.cost - job.spent, job.settings.speed - job.spent);
   if (
     from &&
     Math.abs(from.gridX - cell.gridX) + Math.abs(from.gridY - cell.gridY) === 1 &&
@@ -579,6 +681,7 @@ function _beginPlannedMovementSegment(token, job) {
   const result = this.navigateToGrid(token, cell.gridX, cell.gridY, {
     __preferredSpeedMode: job.settings.mode,
     movementType: job.settings.type,
+    ...(cell.world ? { __targetWorld: cell.world } : {}),
   });
   if (!result?.goal) throw new Error('The reachable movement route could not be started');
   this.publishPlannedSharedMovement?.(token, result.goal);
@@ -690,7 +793,7 @@ function _updatePlannedMovements() {
       this._applyMovementRedirect(token);
       continue;
     }
-    if (job.flight || job.physicalClimb) continue;
+    if (job.flight || job.physicalClimb || job.exitingFurniture) continue;
     if (job.layered) {
       this._completeSurfaceFall(token, job);
       continue;
@@ -757,6 +860,7 @@ function _isPlannedLandingPositionAllowed(state, world) {
 }
 
 function disposeMovementRange() {
+  this._bunkDestinations?.clear();
   this._pendingLocomotionMoves?.clear();
   this._landingMovementRedirects?.clear();
   this._movementRangeOverlay?.dispose();
@@ -802,10 +906,14 @@ function _finishPlannedMovement(token, interrupted = false, { recordPlacement = 
       : job.spent;
     job.combat.finishMovement(ticket, cost);
   }
-  if (job && !interrupted && recordPlacement) this.recordStablePlacement?.(token);
-  if (job) this.publishSharedMovementFinish?.(token);
-  if (job && !job.continuing && !job.combat?.active && token.characterSheetId)
-    job.combat?.completeFreeMovement(token);
+  try {
+    this._commitFurnitureArrival(token, job, interrupted);
+    if (job && !interrupted && recordPlacement) this.recordStablePlacement?.(token);
+  } finally {
+    if (job) this.publishSharedMovementFinish?.(token);
+    if (job && !job.continuing && !job.combat?.active && token.characterSheetId)
+      job.combat?.completeFreeMovement(token);
+  }
 }
 
 function _stopPlannedMovement(token) {

@@ -518,6 +518,10 @@ async function applyFlightCommand(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
   }
   let availability = this.getFlightCommandAvailability(token, kind, feet);
   if (!availability.allowed) throw new Error(availability.reason);
+  if (this._getManualAnimationState(token)?.furniturePlacement) {
+    const completed = await this.leaveFurniture(token);
+    if (!completed) throw new Error('The creature changed before it could leave the furniture');
+  }
   if (kind === 'drop') {
     dropFlight.call(this, this._ensureMovementState(token));
     return true;

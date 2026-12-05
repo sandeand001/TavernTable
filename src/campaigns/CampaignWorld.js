@@ -1122,6 +1122,7 @@ export default class CampaignWorld {
       throw new Error('Moving to an independent location requires an explicit DM relocation');
     if (creature.pose.kind === 'wall')
       throw new Error('Finish the wall or ledge hold before transferring between grids');
+    if (creature.pose.bunk) throw new Error('Leave the bunk bed before transferring between grids');
     const world = this.toMapPosition(mapId, this.getCampaignPosition(id));
     const next = this.save();
     const moved = next.creatures.find((entry) => entry.id === id);

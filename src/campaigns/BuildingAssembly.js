@@ -1056,6 +1056,11 @@ function assembleBuildingScene(input, context, { ownerMapId, restoreContext }) {
         map,
         localWorldToCampaign(old, creature.pose.world)
       );
+      if (creature.pose.bunk)
+        creature.pose.bunk.world = campaignToLocalWorld(
+          map,
+          localWorldToCampaign(old, creature.pose.bunk.world)
+        );
       creature.gridX = Math.floor(creature.pose.world.x / map.grid.tileWorldSize);
       creature.gridY = Math.floor(creature.pose.world.z / map.grid.tileWorldSize);
       creature.facingAngle += ((map.quarterTurns - old.quarterTurns) * Math.PI) / 2;

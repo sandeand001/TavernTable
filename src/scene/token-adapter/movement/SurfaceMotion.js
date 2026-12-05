@@ -16,6 +16,8 @@ import {
 } from '../../../terrain/ConvexGeometry.js';
 import { campaignLandingForSupport } from '../SavedPlacements.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
+import { sameBunkBed } from '../../../entities/creatures/BunkOccupancy.js';
+import { furnitureTraversal } from '../../../entities/creatures/FurnitureNavigation.js';
 
 export function navigationGeometry(gm) {
   const world = gm.campaignWorld;
@@ -157,7 +159,7 @@ export function navigationGeometry(gm) {
   };
 }
 
-function getTokenSurfaceRange(token, allowance = null) {
+function getTokenSurfaceRange(token, allowance = null, bunk = null) {
   const gm = this.gameManager;
   const publicAllowance = gm.playerInput?.movementAllowance(token);
   if (gm.playerInput && publicAllowance === null) return null;
@@ -177,6 +179,7 @@ function getTokenSurfaceRange(token, allowance = null) {
     .filter(
       (other) =>
         other !== token &&
+        !(sameBunkBed(other.bunk, bunk) && other.bunk.level !== bunk.level) &&
         (!gm.campaignWorld || gm.campaignWorld.sharesLocation(other.mapId, gm.campaignMapId))
     )
     .map((other) => {
@@ -199,6 +202,11 @@ function getTokenSurfaceRange(token, allowance = null) {
     },
     speedFeet: Math.min(available, allowance ?? Infinity),
     prone: getTokenConditions(token).includes('prone'),
+    canTraverse: furnitureTraversal(gm.placeableMeshPool?.furnitureTargets?.() ?? [], {
+      start: { gridX: token.gridX, gridY: token.gridY, world },
+      tileWorldSize: gm.spatial.tileWorldSize,
+      bunk,
+    }),
     isOccupied: (x, y, height, bodyHeight) =>
       occupied.some(
         (other) =>
@@ -263,7 +271,19 @@ function requestSurfaceMovement(token, destination, range) {
       return this._requestSurfaceClimb(token, destination);
     throw new Error('That floor is outside the reachable supported movement range');
   }
-  if (!route.length) return { goal: null, cost: 0, distance: 0, speedMode: range.mode };
+  this._reserveBunkDestination(token, destination.bunk);
+  const furnitureTransfer = !route.length && this._isFurnitureTransfer(token, destination);
+  if (!route.length && !furnitureTransfer) {
+    this._commitFurnitureArrival(token, { bunkDestination: destination.bunk });
+    this.recordStablePlacement?.(token);
+    return { goal: null, cost: 0, distance: 0, speedMode: range.mode };
+  }
+  if (furnitureTransfer)
+    route.push({
+      ...range.start,
+      world: { ...this._resolveTokenWorldPosition(token) },
+      cost: 0,
+    });
   const data = this._tokenAnimationData.get(token);
   if (!token.__threeMesh || !data?.actions.walk || !data?.profile) {
     throw new Error('Wait for the creature movement animations to finish loading');
@@ -293,18 +313,26 @@ function requestSurfaceMovement(token, destination, range) {
     spent: 0,
     plannedCost: cost,
     combat,
-    combatMove: combat?.active ? combat.beginMovement(token, cost) : null,
+    bunkDestination: destination.bunk,
+    combatMove: null,
   };
+  this._attachFurnitureApproach(token, destination, job);
+  job.combatMove = combat?.active ? combat.beginMovement(token, cost) : null;
   this._movementRoutes.set(token, job);
-  this._releaseManualAnimationForMovement(token);
-  const state = this._ensureMovementState(token);
-  this._clearPathState(state);
-  state.forwardKeys.clear();
-  state.backwardKeys.clear();
-  this._lockTokenWorldAuthority(state);
-  this._beginSurfaceSegment(state, job);
-  this._movementRangeDirty = true;
-  return { goal: route.at(-1), cost, distance: cost, speedMode: job.settings.mode };
+  const begin = () => {
+    this._releaseManualAnimationForMovement(token);
+    const state = this._ensureMovementState(token);
+    this._clearPathState(state);
+    state.forwardKeys.clear();
+    state.backwardKeys.clear();
+    this._lockTokenWorldAuthority(state);
+    this._beginSurfaceSegment(state, job);
+    this._movementRangeDirty = true;
+    return { goal: route.at(-1), cost, distance: cost, speedMode: job.settings.mode };
+  };
+  return this._getManualAnimationState(token)?.furniturePlacement
+    ? this._leaveFurnitureForMovement(token, job, begin)
+    : begin();
 }
 
 function beginSurfaceSegment(state, job) {

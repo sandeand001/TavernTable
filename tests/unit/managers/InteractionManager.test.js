@@ -1,4 +1,43 @@
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
+import { tryCaptureRadialTrigger } from '../../../src/managers/interaction-manager/internals/target-resolution.js';
+
+test('clicking an occupied bunk bed reaches berth selection instead of selecting its other sleeper', async () => {
+  const token = { id: 'moving-sleeper' };
+  const other = { id: 'lower-sleeper', gridX: 3, gridY: 3, world: { x: 3.5, y: 0, z: 3.5 } };
+  const bunk = { level: 'upper', world: { x: 3.5, y: 0, z: 3.5 } };
+  const hit = {
+    grid: { gx: 3, gy: 3 },
+    world: { x: 3.5, y: 0, z: 3.5 },
+    furnitureId: 'bunk:0',
+    token: null,
+  };
+  const adapter = {
+    getSelectedToken: () => token,
+    prepareFurnitureDestination: jest.fn(async (_token, target) => ({ ...target, bunk })),
+    requestMoveToGrid: jest.fn(() => ({ goal: { gridX: 3, gridY: 3 } })),
+    setSelectedToken: jest.fn(),
+  };
+  const manager = new InteractionManager({
+    selectedTokenType: 'mannequin',
+    placedTokens: [token, other],
+    is3DModeActive: () => true,
+    token3DAdapter: adapter,
+    tokenManager: { findExistingTokenAt: () => other },
+    pickingService: { pickGround: async () => hit, pickGroundSync: () => hit },
+  });
+  const event = { button: 0, clientX: 100, clientY: 100 };
+  expect(tryCaptureRadialTrigger(manager, event)).toBe(false);
+  await manager.handleLeftClick(event);
+  expect(adapter.prepareFurnitureDestination).toHaveBeenCalledWith(
+    token,
+    expect.objectContaining({ furnitureId: 'bunk:0' })
+  );
+  expect(adapter.requestMoveToGrid).toHaveBeenCalledWith(token, 3, 3, {
+    bunk,
+    furnitureId: 'bunk:0',
+  });
+  expect(adapter.setSelectedToken).not.toHaveBeenCalled();
+});
 
 test('disposing an interaction manager removes its input lifecycle listeners', () => {
   const canvas = document.createElement('canvas');

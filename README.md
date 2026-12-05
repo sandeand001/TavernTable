@@ -1563,6 +1563,39 @@ The new actions are animation previews, not combat or movement rules:
 - New clips load on first use. A failed or interrupted load is reported instead
   of being marked as successfully played.
 
+### Chairs and beds
+
+Select a creature, then click a chair or bed as its movement destination.
+Creatures approach chairs from the front before sitting down. Regular beds and
+lower bunks use a side-entry sequence: sit on the edge, swing the legs onto the
+mattress, and lie down before **Sleeping Idle**. Upper bunks use the ladder and
+animate moving onto the mattress.
+
+Moving again plays the stand-up/get-out sequence before walking. Beds can use
+the opposite side when the requested route has a clear, supported exit; upper
+bunks also require headroom. Turning does not release a seated or sleeping pose.
+Full-body manual actions require the creature to move and stand first.
+Removing the furniture releases the pose.
+Direct placement or restoring a saved creature applies the resting pose without
+playing an entry sequence from inside the furniture.
+
+Supported Hearthfold furniture includes cottage and padded chairs, bar stools,
+settles, officer chairs, single/double beds and both mattresses of bunk beds.
+When both bunks are free, choose **Lower bunk**, **Upper bunk**, or **Cancel**.
+When one is occupied or reserved by an approaching creature, the remaining bunk
+is selected automatically. A full bunk bed rejects another destination.
+Different bunk assignments allow two resting creatures to use the bed's grid
+cell; ordinary movement still respects other occupants. The selected mattress
+is saved with each creature and restored without replaying its entry animation.
+
+Furniture cells are interaction endpoints, not shortcuts through furniture;
+other structure blockers are unchanged.
+Normal route reachability, occupied cells and movement allowances still apply.
+Furniture entry/exit remains visual only: no rest, healing, Prone condition,
+extra movement cost or new traversal ability. Clips load on first use; a failed
+load is reported. Stationary creatures regain their saved furniture pose after
+loading; unfinished movement and entry/exit animations are never resumed.
+
 The sheet's **Equipment** section offers **Weapon shown on sprite** when a
 weapon is equipped. It defaults to the first equipped weapon and can select a
 different equipped item; unequipping or removing the selection returns to
