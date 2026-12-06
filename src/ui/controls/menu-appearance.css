@@ -505,7 +505,12 @@
 
 :root[data-menu-layout='editorial']
   #hybrid-3d-extended-section
-  :is(.section-title, [data-camera-instructions], .camera-driver-control) {
+  :is(
+    .section-title,
+    [data-camera-instructions],
+    .camera-driver-control,
+    .performance-monitor-control
+  ) {
   grid-column: 1 / -1;
 }
 
@@ -689,7 +694,12 @@
 
 :root[data-menu-layout='pixel']
   #hybrid-3d-extended-section
-  :is(.section-title, [data-camera-instructions], .camera-driver-control) {
+  :is(
+    .section-title,
+    [data-camera-instructions],
+    .camera-driver-control,
+    .performance-monitor-control
+  ) {
   grid-column: 1 / -1;
 }
 

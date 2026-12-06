@@ -4,6 +4,7 @@ import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { updateLogicalPassageMarkers } from '../../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
+import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
 
 describe('Actual terrain-face wall picking', () => {
   let scene;
@@ -342,6 +343,38 @@ describe('Actual terrain-face wall picking', () => {
       camera.position.set(1.11, 0.9, 3);
       camera.lookAt(1.11, 0.9, 0);
       camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      const opening = scene.getObjectByName(`LogicalPassageOpeningHit:${connection.id}`);
+      const bounds = new three.Box3().setFromObject(opening);
+      const size = bounds.getSize(new three.Vector3());
+      const center = bounds.getCenter(new three.Vector3());
+      const frame = new three.InstancedMesh(
+        new three.BoxGeometry(size.x, size.y, size.z + 0.2),
+        new three.MeshBasicMaterial(),
+        1
+      );
+      frame.name = 'Placeables:authored-window-frame';
+      frame.setMatrixAt(0, new three.Matrix4().makeTranslation(center.x, center.y, center.z));
+      scene.add(frame);
+      const pool = new PlaceableMeshPool({ gameManager: gm });
+      pool._three = three;
+      pool._groups.set('authored-window', { instancedMesh: frame });
+      pool._metadata.set(
+        'authored-window',
+        new Map([
+          [
+            0,
+            {
+              source: {
+                type: 'structure',
+                modelKey: 'hearthfold-cottage-window-wall',
+                metricsOnly: true,
+              },
+            },
+          ],
+        ])
+      );
+      gm.placeableMeshPool = pool;
       scene.updateMatrixWorld(true);
       expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe(connection.id);
       gm.threeSceneManager._boundaryWallCutaway = { hidden: new Uint8Array(36) };

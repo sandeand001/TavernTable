@@ -337,7 +337,11 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
           : (passageHitGeometry ||= new three.PlaneGeometry(tile * 0.9, tile * 1.6));
       const target = new three.Mesh(shape, hitMaterial);
       target.name = `LogicalPassageOpeningHit:${entry.id}`;
-      target.userData = { passageId: entry.id, accessHitTarget: true };
+      target.userData = {
+        passageId: entry.id,
+        accessHitTarget: true,
+        openingNormalAxis: ['east', 'west'].includes(entry.side) ? 'x' : 'z',
+      };
       target.position.set(entry.position.x, entry.position.y + tile * 0.8, entry.position.z);
       if (frame) {
         target.position.set(

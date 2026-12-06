@@ -266,7 +266,7 @@ export function navigationGeometry(gm, departingFurniture = null) {
   };
 }
 
-function prepareSurfacePoint(cell, spatial) {
+export function prepareSurfacePoint(cell, spatial) {
   const unit = spatial.tileWorldSize / FEET_PER_GRID_SQUARE;
   cell.world = {
     x: (cell.xFeet ?? (cell.gridX + 0.5) * 5) * unit,

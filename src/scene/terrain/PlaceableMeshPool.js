@@ -94,19 +94,31 @@ export class PlaceableMeshPool {
   }
 
   targetingCoverBounds() {
+    return this._measuredPlaceableBounds((source) =>
+      ['structure', 'building'].includes(source?.type)
+    );
+  }
+
+  windowFrameBounds() {
+    return this._measuredPlaceableBounds(
+      (source) => getBiomeSceneryAsset(source?.modelKey)?.source?.includes('_Window_') === true
+    );
+  }
+
+  _measuredPlaceableBounds(include) {
     if (!this._groups.size) return [];
     const three = this._three;
-    if (!three) throw new Error('Wait for building cover geometry to finish loading');
+    if (!three) throw new Error('Wait for placeable geometry to finish loading');
     const matrix = new three.Matrix4();
     const bounds = new three.Box3();
     const result = [];
     for (const [key, metadata] of this._metadata) {
       const mesh = this._groups.get(key)?.instancedMesh;
-      if (!mesh) throw new Error('A building cover group is missing');
+      if (!mesh) throw new Error('A placeable geometry group is missing');
       mesh.updateMatrixWorld(true);
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       for (const [index, entry] of metadata) {
-        if (!['structure', 'building'].includes(entry.source?.type)) continue;
+        if (!include(entry.source)) continue;
         mesh.getMatrixAt(index, matrix);
         matrix.premultiply(mesh.matrixWorld);
         bounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);

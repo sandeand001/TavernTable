@@ -657,6 +657,7 @@ software fallback, or unverified because the browser hides adapter information.
 **Settings > Show Performance Monitor** instantly shows or hides the readout.
 It is hidden by default, and visibility is remembered in this browser rather than
 saved with the campaign. Hiding it does not reset or stop the measurements.
+Its full-width settings row preserves the selected preset's camera-control layout.
 
 Right-drag camera rotation pauses terrain, creature and scenery hover picking.
 Normal pointer movement resumes those checks after rotation ends; resolution,
@@ -903,6 +904,8 @@ not additional movement. A low opening can end on nearby
 support; an unsupported high exit ends in a saved, physically attached hold.
 An opening click offers crossing only: **Enter/Exit**. It does not own all
 future control of the creature.
+Window picking includes the rendered frame depth; walls and foreground creatures
+still block obscured openings.
 
 - Click solid wall to choose a handhold and climb to that point. Actual wall-climb/down
   clips play through intermediate positions; long climbs stop at paid safe
@@ -915,6 +918,8 @@ future control of the creature.
   sideways animations and general corner traversal remain future work.
 - Window gaps are not imaginary handholds. A downward route can explicitly
   confirm **drop and re-grab**, using the first reachable real wall below.
+  A planned ground drop settles at its reserved landing point without adding a
+  second paid walk to align with that same point.
   The unsupported distance costs no movement and uses normal falling damage and
   protections at the catch, but does not make an attached creature Prone.
   Damage uses only the unsupported distance before each catch, not height above

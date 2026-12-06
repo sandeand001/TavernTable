@@ -487,6 +487,44 @@ export class PickingService {
       }
       if (!closest) return null;
       const epsilon = gm.spatial.tileWorldSize * 1e-4;
+      // Authored frames can protrude beyond their logical opening plane.
+      if (closest.connection.kind === 'window') {
+        const opening = hitTargets?.children.find(
+          (target) =>
+            target.userData.passageId === closest.connection.id &&
+            target.name.startsWith('LogicalPassageOpeningHit:')
+        );
+        if (opening) {
+          opening.updateWorldMatrix(true, false);
+          box.setFromObject(opening);
+          const center = box.getCenter(new three.Vector3());
+          const normal =
+            opening.userData.openingNormalAxis ??
+            (['east', 'west'].includes(closest.connection.side) ? 'x' : 'z');
+          const along = normal === 'x' ? 'z' : 'x';
+          const frame = gm.placeableMeshPool
+            ?.windowFrameBounds?.()
+            .find(
+              (bounds) =>
+                bounds.min[along] <= center[along] + epsilon &&
+                bounds.max[along] >= center[along] - epsilon &&
+                bounds.min.y <= center.y + epsilon &&
+                bounds.max.y >= center.y - epsilon &&
+                bounds.min[normal] <= center[normal] + epsilon &&
+                bounds.max[normal] >= center[normal] - epsilon
+            );
+          if (frame) {
+            box.min[normal] = Math.min(box.min[normal], frame.min[normal] - epsilon);
+            box.max[normal] = Math.max(box.max[normal], frame.max[normal] + epsilon);
+            if (ray.intersectBox(box, point))
+              closest = {
+                ...closest,
+                distance: ray.origin.distanceTo(point),
+                world: { x: point.x, y: point.y, z: point.z },
+              };
+          }
+        }
+      }
       const tokenHit = gm.token3DAdapter?.pickTokenByRay(this._raycaster, { precise: true });
       if (tokenHit?.token && tokenHit.distance <= closest.distance + epsilon) return null;
       const surfaces = new Set([
