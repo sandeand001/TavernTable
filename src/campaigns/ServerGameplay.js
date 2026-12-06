@@ -38,7 +38,7 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
-import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { blocksCreatureMovement, movementCellBlocker } from '../terrain/PlaceableCollision.js';
 import {
   furnitureAtFloor,
   furnitureTraversal,
@@ -510,19 +510,9 @@ export async function movePlayerActor(
     });
   }
 
-  const measuredModels = new Set(
-    map.terrain.coverBounds?.length
-      ? (map.terrain.sceneryVisibility?.models || []).map((model) => model.modelKey)
-      : []
-  );
   const blocked = new Set(
     map.terrain.placeables
-      // Measured furnishings use physical bounds instead of an additional whole-tile veto.
-      .filter(
-        (entry) =>
-          blocksCreatureMovement(entry) &&
-          !(['structure', 'building'].includes(entry.type) && measuredModels.has(entry.modelKey))
-      )
+      .filter(movementCellBlocker(map.terrain))
       .map((entry) => `${entry.gridX},${entry.gridY}`)
   );
   const unlinked = ownerFreeRoam && !runtime.combat.active && !actor.characterSheetId;

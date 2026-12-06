@@ -117,7 +117,7 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
           ...profile.extraDoors,
         ]
       : []) {
-      if (door.floor !== 0) continue;
+      if (door.floor !== 0 || profile.floorMetres <= 0) continue;
       const at = profile.sourceDoorPositions[door.id];
       const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
       const along = normal === 'z' ? 'x' : 'z';

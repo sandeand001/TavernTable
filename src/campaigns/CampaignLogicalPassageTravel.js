@@ -5,7 +5,7 @@ import {
   cellIntersectsSolid,
   sweptBodyCell,
 } from '../terrain/ConvexGeometry.js';
-import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
+import { movementCellBlocker } from '../terrain/PlaceableCollision.js';
 import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
 import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
 import { localWorldToCampaign } from './CampaignCoordinates.js';
@@ -275,18 +275,18 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
     !(options.sourcePlaceables instanceof Map)
   )
     throw new Error('Stairway clearance requires valid live scenery');
-  const blockingCells = (map) =>
-    map.id === mapId && options.sourcePlaceables instanceof Map
+  const blockingCells = (map) => {
+    const blocksCell = movementCellBlocker(map.terrain);
+    return map.id === mapId && options.sourcePlaceables instanceof Map
       ? new Set(
           [...options.sourcePlaceables]
-            .filter(([, entries]) => entries.some(blocksCreatureMovement))
+            .filter(([, entries]) => entries.some(blocksCell))
             .map(([key]) => key)
         )
       : new Set(
-          map.terrain.placeables
-            .filter(blocksCreatureMovement)
-            .map((entry) => `${entry.gridX},${entry.gridY}`)
+          map.terrain.placeables.filter(blocksCell).map((entry) => `${entry.gridX},${entry.gridY}`)
         );
+  };
   const lowerBlocked = blockingCells(lowerMap);
   const upperBlocked = blockingCells(upperMap);
   const hasBlockedCell = (bounds, blocked) => {

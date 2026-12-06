@@ -140,6 +140,27 @@ export function connectHearthfoldInteriorDoor(
   });
 }
 
+export function bindHearthfoldOutsideEntrance(scene, layout, outsideId, ownerId, passage) {
+  const outside = scene.maps.find(({ id }) => id === outsideId);
+  const connection = layout.connections[0];
+  if (
+    !outside ||
+    !connection ||
+    !layout.outsideMaps.includes(outsideId) ||
+    !scene.maps.some(({ id }) => id === ownerId) ||
+    !passage.ends.some(({ mapId }) => mapId === ownerId)
+  )
+    throw new Error('A native interior entrance needs its generated outside map and real owner');
+  scene.maps = scene.maps.filter(({ id }) => id !== outsideId);
+  scene.locations = scene.locations.filter(({ id }) => id !== outside.locationId);
+  scene.logicalPassages = scene.logicalPassages.filter(
+    (entry) => entry.id !== connection.passageId && entry !== passage
+  );
+  connection.passageId = passage.id;
+  layout.outsideMaps = [ownerId];
+  scene.logicalPassages.push(passage);
+}
+
 function assemblePilot(scene, owner, id, context, structures, name) {
   const xFeet = (Math.floor(owner.grid.cols / 2) + 0.5) * 5;
   const zFeet = (Math.floor(owner.grid.rows / 2) + 0.5) * 5;
@@ -190,6 +211,64 @@ export function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, 
     angleRadians,
     appearance: getConstructionAppearance('town'),
     ...(opening ? { opening: true, openingWidthFeet: 5, openingHeightFeet: 8 } : {}),
+  });
+}
+
+export function addHearthfoldInteriorPartition(
+  scene,
+  map,
+  id,
+  name,
+  x,
+  z,
+  length,
+  angle = 0,
+  door = false
+) {
+  if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(angle))
+    throw new Error('A room partition requires a positive length and a finite angle');
+  if (length < 5 && !door) {
+    // Short wall returns are authored geometry, not standalone editor structures.
+    const horizontal = Math.abs(Math.sin(angle)) < 1e-6;
+    if (!horizontal && Math.abs(Math.cos(angle)) >= 1e-6)
+      throw new Error('A short room partition must align with its wall');
+    const appearance = getConstructionAppearance('town');
+    map.terrain.geometry.volumes.push({
+      id,
+      layerId: 'ground',
+      operation: 'add',
+      source: 'generated',
+      bounds: {
+        min: { x: x - (horizontal ? length : 1) / 2, y: 0, z: z - (horizontal ? 1 : length) / 2 },
+        max: { x: x + (horizontal ? length : 1) / 2, y: 10, z: z + (horizontal ? 1 : length) / 2 },
+      },
+      materialRole: 'masonry',
+      materialColor: appearance.wallColor,
+      materialStyle: appearance.wallMaterial,
+    });
+    return;
+  }
+  const wall = hearthfoldInteriorPartition(id, x, z, length, angle, door);
+  map.terrain.geometry.structures.push(wall);
+  map.terrain.geometry.volumes.push(...structureVolumes(wall));
+  if (!door) return;
+  const horizontal = Math.abs(Math.sin(angle)) < 0.5;
+  scene.connections.push({
+    id: `${id}-door`,
+    name,
+    kind: 'door',
+    open: false,
+    locked: false,
+    feature: { mapId: map.id, volumeIds: [`${id}-door`] },
+    ends: [-1, 1].map((sign) => ({
+      mapId: map.id,
+      positionFeet: {
+        x: x + (horizontal ? 0 : sign * 2.5),
+        y: 0,
+        z: z + (horizontal ? sign * 2.5 : 0),
+      },
+    })),
+    pathFeet: [],
   });
 }
 

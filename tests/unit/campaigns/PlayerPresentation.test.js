@@ -59,6 +59,47 @@ test('public assets exclude rooms outside the active observer visibility set', (
   expect(JSON.stringify(assets)).not.toContain('UNENTERED ROOM');
 });
 
+test('a clerestory window above an authored doorway publishes without allowing overlapping openings', () => {
+  const { world } = fixture();
+  const assets = playerRenderAssets(world, 'outside', { visibleMapIds: new Set(['outside']) });
+  assets.logicalPassages = [
+    {
+      id: 'arcade',
+      mapId: 'outside',
+      side: 'north',
+      offsetFeet: 5,
+      wallFeet: 0,
+      heightFeet: 0,
+      kind: 'door',
+      open: true,
+      door: { widthFeet: 3.5, heightFeet: 7, center: { x: 7.5, y: 0, z: 0 } },
+    },
+    {
+      id: 'clerestory',
+      mapId: 'outside',
+      side: 'north',
+      offsetFeet: 5,
+      wallFeet: 0,
+      heightFeet: 0,
+      kind: 'window',
+      window: {
+        exterior: false,
+        sillFeet: 10,
+        heightFeet: 3,
+        widthFeet: 3,
+        centerFeet: 7.5,
+        faceFeet: 0,
+        centerNormalFeet: 0,
+        insideFaceFeet: 0.5,
+        approachFeet: { x: 7.5, z: 2.5 },
+      },
+    },
+  ];
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  assets.logicalPassages[1].window.sillFeet = 2;
+  expect(() => validatePlayerAssets(assets)).toThrow(/openings overlap/);
+});
+
 test.each([
   ['dungeon', 'hearthfold-dungeon-wall'],
   ['town', 'hearthfold-mod-wall-plaster'],

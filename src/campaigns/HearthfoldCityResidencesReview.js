@@ -9,7 +9,7 @@ import {
   nativePilotModelCache,
   stagePilotFurniture,
   connectHearthfoldInteriorDoor,
-  hearthfoldInteriorPartition,
+  addHearthfoldInteriorPartition,
   addHearthfoldTimber,
   guardHearthfoldStairs,
   colorHearthfoldStairs,
@@ -118,35 +118,20 @@ export function hearthfoldCityInteriorPlan(kind) {
   };
 }
 
-function partition(scene, map, id, name, x, z, length, angle = 0, door = false) {
-  const wall = hearthfoldInteriorPartition(id, x, z, length, angle, door);
-  map.terrain.geometry.structures.push(wall);
-  map.terrain.geometry.volumes.push(...structureVolumes(wall));
-  if (!door) return;
-  const horizontal = Math.abs(Math.sin(angle)) < 0.5;
-  scene.connections.push({
-    id: `${id}-door`,
-    name,
-    kind: 'door',
-    open: false,
-    locked: false,
-    feature: { mapId: map.id, volumeIds: [`${id}-door`] },
-    ends: [-1, 1].map((sign) => ({
-      mapId: map.id,
-      positionFeet: {
-        x: x + (horizontal ? 0 : sign * 2.5),
-        y: 0,
-        z: z + (horizontal ? sign * 2.5 : 0),
-      },
-    })),
-    pathFeet: [],
-  });
-}
-
 function rooms(scene, map, kind, floor) {
   const prefix = `${kind}-${floor}`;
   const add = (suffix, name, x, z, length, angle = 0, door = false) =>
-    partition(scene, map, `${prefix}-${suffix}`, name, x, z, length, angle, door);
+    addHearthfoldInteriorPartition(
+      scene,
+      map,
+      `${prefix}-${suffix}`,
+      name,
+      x,
+      z,
+      length,
+      angle,
+      door
+    );
   if (kind === 'rowHouse' && floor === 1) {
     add('parents-west', '', 12.5, 7.5, 15, Math.PI / 2);
     add('parents-entry', 'Parents bedroom', 18.75, 15, 12.5, 0, true);

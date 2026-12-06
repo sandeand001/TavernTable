@@ -1,5 +1,4 @@
 const feet = (metres) => (metres * 10) / 3;
-const floorMetres = 0.5;
 
 export const HEARTHFOLD_CITY_KIT = Object.freeze({
   balcony: 'hearthfold-city-balcony',
@@ -114,7 +113,10 @@ const definitions = {
   },
 };
 
-function compose(kind, definition) {
+export { sourceModels as HEARTHFOLD_CITY_SOURCE_MODELS };
+
+export function composeHearthfoldCityBuilding(kind, definition, models = sourceModels) {
+  const floorMetres = definition.floorMetres ?? 0.5;
   const modules = [],
     solids = [],
     openings = [],
@@ -151,7 +153,7 @@ function compose(kind, definition) {
     );
   };
   const part = (source, x, y, z, angle = 0, layer = 'ground') => {
-    const modelKey = sourceModels[source];
+    const modelKey = models[source];
     if (!modelKey) throw new Error(`Missing approved city module: ${source}`);
     modules.push({ modelKey, position: local([x, y, z]), angle: angle + Math.PI, layer });
   };
@@ -163,32 +165,57 @@ function compose(kind, definition) {
     Math.max(2.5, Math.min(limit - 2.5, Math.floor(value / 5) * 5 + 2.5));
   const wall = (family, type, x, y, z, angle, floor, side, normal, doorId, external = true) => {
     const source =
-      type === 'Oriel'
-        ? 'HF_Mod_Window_Oriel_2m_01'
-        : wallName(family, type === '2m' ? '2m' : `${type}_2m`);
+      type === 'Shopfront'
+        ? 'HF_Mod_Window_Shopfront_2m_01'
+        : type === 'Oriel'
+          ? 'HF_Mod_Window_Oriel_2m_01'
+          : wallName(family, type === '2m' ? '2m' : `${type}_2m`);
     part(source, x, y, z, angle);
     const id = `wall-${modules.length}`;
     orientedCell(id, [0, 0, -0.15], [2, 3, 0.15], x, y, z, angle);
-    if (!['Door', 'Window', 'Oriel'].includes(type)) return;
-    const offset = family === 'Timber' ? 1.1 : type === 'Oriel' ? 1.1 : 1;
-    const width = type === 'Door' ? 1.01 : type === 'Oriel' ? 1.31 : 0.81;
-    const sill = type === 'Door' ? 0 : type === 'Oriel' ? 0.865 : 0.945;
-    const height = type === 'Door' ? 2.15 : type === 'Oriel' ? 1.43 : 1.03;
+    if (!['Door', 'DoorArch', 'Window', 'Oriel', 'Shopfront'].includes(type)) return;
+    const door = type === 'Door' || type === 'DoorArch';
+    const measured = definition.apertures?.[type];
+    const offset = measured?.center ?? (family === 'Timber' ? 1.1 : type === 'Oriel' ? 1.1 : 1);
+    const width = measured?.width ?? (door ? 1.01 : type === 'Oriel' ? 1.31 : 0.81);
+    const sill = measured?.sill ?? (door ? 0 : type === 'Oriel' ? 0.865 : 0.945);
+    const height = measured?.height ?? (door ? 2.15 : type === 'Oriel' ? 1.43 : 1.03);
+    const outline = measured?.outline;
+    const shape = outline
+      ? {
+          kind: 'polyhedron',
+          vertices: [-0.4, 0.4].flatMap((pz) =>
+            outline.map(([px, py]) => {
+              return local(transform([px, py, pz], x, y, z, angle));
+            })
+          ),
+          faces: [
+            Array.from({ length: outline.length }, (_, index) => outline.length - index - 1),
+            Array.from({ length: outline.length }, (_, index) => index + outline.length),
+            ...outline.map((_, index) => [
+              index,
+              (index + 1) % outline.length,
+              ((index + 1) % outline.length) + outline.length,
+              index + outline.length,
+            ]),
+          ],
+        }
+      : null;
     orientedCell(
       `${id}-opening`,
       [offset - width / 2, sill, -0.4],
-      [offset + width / 2, sill + height, type === 'Oriel' ? 0.8 : 0.4],
+      [offset + width / 2, sill + height, ['Oriel', 'Shopfront'].includes(type) ? 1 : 0.4],
       x,
       y,
       z,
       angle,
-      { subtract: true }
+      { subtract: true, ...(shape ? { shape } : {}) }
     );
     const at = transform([offset, 0, type === 'Oriel' ? 0.6 : 0.15], x, y, z, angle);
     const point = local(at);
     const sides = { north: 'south', south: 'north', west: 'east', east: 'west' };
     const mappedSide = sides[side];
-    if (type === 'Door') {
+    if (door) {
       if (external)
         doors.push({
           id: doorId,
@@ -201,29 +228,39 @@ function compose(kind, definition) {
           widthFeet: feet(width),
           heightFeet: feet(height),
           point: { x: point[0], z: point[2] },
+          ...(outline ? { outline } : {}),
         });
       return;
     }
     const footprintDepth = definition.courtyard && floor === 1 ? 4 : definition.width;
     const { cols, rows } = definition.interiors[floor];
     const depthCoordinate = (value) =>
-      definition.courtyard && floor === 0
+      definition.compoundingWing && floor === 0
         ? value <= 4
           ? rows * 5 - (value * 25) / 4
-          : ((10 - value) * 35) / 6
-        : ((footprintDepth - value) / footprintDepth) * rows * 5;
+          : ((8 - value) * 20) / 4
+        : definition.compoundingWing
+          ? ((4 - value) / 4) * rows * 5
+          : definition.courtyard && floor === 0
+            ? value <= 4
+              ? rows * 5 - (value * 25) / 4
+              : ((10 - value) * 35) / 6
+            : ((footprintDepth - value) / footprintDepth) * rows * 5;
+    const widthCoordinate = (value) =>
+      definition.compoundingWing && floor === 0 && at[2] > 4
+        ? cols * 5 - (value * 25) / 4
+        : ((definition.length - value) / definition.length) * cols * 5;
     const horizontal = ['north', 'south'].includes(mappedSide);
-    const along = horizontal
-      ? ((definition.length - at[0]) / definition.length) * cols * 5
-      : depthCoordinate(at[2]);
-    const insideWallFeet = horizontal
-      ? depthCoordinate(normal)
-      : ((definition.length - normal) / definition.length) * cols * 5;
+    const along = horizontal ? widthCoordinate(at[0]) : depthCoordinate(at[2]);
+    const insideWallFeet = horizontal ? depthCoordinate(normal) : widthCoordinate(normal);
     let insideAlong = quantize(along, horizontal ? cols * 5 : rows * 5);
     if (kind === 'tenement' && floor > 0 && mappedSide === 'north' && insideAlong === 17.5)
       insideAlong = 27.5;
     if (kind === 'apartments' && !horizontal)
       insideAlong = floor === 0 && mappedSide === 'east' ? 12.5 : 22.5;
+    insideAlong =
+      definition.windowAlong?.[`${floor}:${mappedSide}:${insideWallFeet}:${insideAlong}`] ??
+      insideAlong;
     windows.push({
       floor,
       side: mappedSide,
@@ -235,12 +272,13 @@ function compose(kind, definition) {
       thickness: type === 'Oriel' ? 0.8 : 0.3,
       insideAlong,
       insideWallFeet,
-      maxCreatureSize: 'small',
+      maxCreatureSize: measured?.maxCreatureSize ?? 'small',
       ...(type === 'Oriel' ? { exteriorRevealFeet: feet(0.15) } : {}),
       interiorModelKey:
-        type === 'Oriel'
+        measured?.interiorModelKey ??
+        (type === 'Oriel'
           ? 'hearthfold-city-interior-oriel-window'
-          : 'hearthfold-city-interior-window',
+          : 'hearthfold-city-interior-window'),
     });
   };
   const gallery = (x, y, z, width, angle, closeEnds) => {
@@ -344,6 +382,7 @@ function compose(kind, definition) {
         },
       }
     );
+    if (definition.chimneys === false) return;
     const chimney =
       axis === 'depth'
         ? [x + width / 2 + 0.65, eave + cross / 2 - 0.15, z + depth - 1.4]
@@ -351,19 +390,38 @@ function compose(kind, definition) {
     part('HF_Mod_Chimney_Brick_Stack_1m_01', ...chimney, 0, 'roof');
     part('HF_Mod_Chimney_Brick_Cap_01', chimney[0], chimney[1] + 1, chimney[2], 0, 'roof');
   };
-  const house = (x0, z0, width, depth, storeys, { omitFront = false, wings = false } = {}) => {
-    for (let floor = 0; floor < storeys; floor++) {
-      const y = floorMetres + floor * 3;
-      const family = floor ? definition.upper : definition.ground;
+  const house = (x0, z0, width, depth, storeys, options = {}) => {
+    const {
+      omitFront = false,
+      wings = false,
+      west = true,
+      east = true,
+      wallStoreys = storeys,
+      floorAtEachLevel = true,
+      ground = definition.ground,
+      upper = definition.upper,
+      frontTypes = null,
+      rearTypes = null,
+      frontDoorIds = null,
+      rearDoorIds = null,
+      arcades = false,
+      axis = wings ? 'depth' : definition.axis,
+    } = options;
+    for (let level = 0; level < wallStoreys; level++) {
+      const floor = floorAtEachLevel ? level : 0;
+      const y = floorMetres + level * 3;
+      const family = level ? upper : ground;
       for (let x = 0; x < width; x += 2) {
         if (!omitFront) {
           const door =
-            floor === 0 ? x / 2 === Math.floor(width / 4) : definition.gallery && x === 0;
-          const type = door
-            ? 'Door'
-            : definition.oriels && floor > 0 && (x === 0 || x === width - 2)
-              ? 'Oriel'
-              : 'Window';
+            level === 0 ? x / 2 === Math.floor(width / 4) : definition.gallery && x === 0;
+          const type =
+            frontTypes?.[level]?.[x / 2] ??
+            (door
+              ? 'Door'
+              : definition.oriels && floor > 0 && (x === 0 || x === width - 2)
+                ? 'Oriel'
+                : 'Window');
           wall(
             family,
             type,
@@ -374,9 +432,11 @@ function compose(kind, definition) {
             floor,
             'north',
             z0,
-            floor ? `gallery-${floor}` : 'main'
+            frontDoorIds?.[x / 2] ?? (floor ? `gallery-${floor}` : 'main')
           );
         }
+        const configuredRear = rearTypes?.[level]?.[x / 2];
+        if (configuredRear === 'none') continue;
         const join = definition.courtyard && !wings && (x < 4 || x >= 8);
         const door =
           floor === 0
@@ -384,16 +444,18 @@ function compose(kind, definition) {
               ? [0, 4, 10].includes(x)
               : x === 0
             : definition.courtyard && !wings && x === 4;
-        const doorId = wings
-          ? `service-${x0 ? 'east' : 'west'}`
-          : definition.courtyard
-            ? floor
-              ? 'court-balcony'
-              : 'court'
-            : 'rear';
+        const doorId =
+          rearDoorIds?.[x / 2] ??
+          (wings
+            ? `service-${x0 ? 'east' : 'west'}`
+            : definition.courtyard
+              ? floor
+                ? 'court-balcony'
+                : 'court'
+              : 'rear');
         wall(
           family,
-          door ? 'Door' : join ? '2m' : 'Window',
+          configuredRear ?? (door ? 'Door' : join ? '2m' : 'Window'),
           x0 + x,
           y,
           z0 + depth,
@@ -406,37 +468,96 @@ function compose(kind, definition) {
         );
       }
       for (let z = 0; z < depth; z += 2) {
-        const type = !definition.party && z % 4 === 2 ? 'Window' : '2m';
-        wall(family, type, x0, y, z0 + z, -Math.PI / 2, floor, 'west', x0);
-        wall(family, type, x0 + width, y, z0 + z + 2, Math.PI / 2, floor, 'east', x0 + width);
+        const type = arcades
+          ? level === 0
+            ? z < depth - 2
+              ? 'DoorArch'
+              : '2m'
+            : 'Window'
+          : !definition.party && z % 4 === 2
+            ? 'Window'
+            : '2m';
+        if (west)
+          wall(
+            family,
+            type,
+            x0,
+            y,
+            z0 + z,
+            -Math.PI / 2,
+            floor,
+            'west',
+            x0,
+            `arcade-east-${z / 2}`
+          );
+        if (east)
+          wall(
+            family,
+            type,
+            x0 + width,
+            y,
+            z0 + z + 2,
+            Math.PI / 2,
+            floor,
+            'east',
+            x0 + width,
+            `arcade-west-${z / 2}`
+          );
       }
-      for (let x = 0; x < width; x += 2)
-        for (let z = 0; z < depth; z += 2)
-          part('HF_Mod_Floor_Storey_Timber_2x2_01', x0 + x, y - 0.017, z0 + z + 2);
-      cell(`floor-${modules.length}`, [x0, y - 0.253, z0], [x0 + width, y, z0 + depth]);
+      if (level === 0 || floorAtEachLevel) {
+        for (let x = 0; x < width; x += 2)
+          for (let z = 0; z < depth; z += 2)
+            part(
+              'HF_Mod_Floor_Storey_Timber_2x2_01',
+              x0 + x,
+              y - (definition.floorOffset ?? 0.017),
+              z0 + z + 2
+            );
+        cell(`floor-${modules.length}`, [x0, y - 0.253, z0], [x0 + width, y, z0 + depth]);
+      }
       if (definition.gallery && floor > 0) gallery(width, y, 0, width, Math.PI, true);
     }
     for (let x = 0; x < width; x += 2) {
-      if (!omitFront) part('HF_Mod_Found_Stone_2m_01', x0 + x + 2, 0, z0, Math.PI);
-      part('HF_Mod_Found_Stone_2m_01', x0 + x, 0, z0 + depth);
+      if (!omitFront)
+        part('HF_Mod_Found_Stone_2m_01', x0 + x + 2, definition.foundationMetres ?? 0, z0, Math.PI);
+      part('HF_Mod_Found_Stone_2m_01', x0 + x, definition.foundationMetres ?? 0, z0 + depth);
     }
     for (let z = 0; z < depth; z += 2) {
-      part('HF_Mod_Found_Stone_2m_01', x0, 0, z0 + z, -Math.PI / 2);
-      part('HF_Mod_Found_Stone_2m_01', x0 + width, 0, z0 + z + 2, Math.PI / 2);
+      if (west)
+        part(
+          'HF_Mod_Found_Stone_2m_01',
+          x0,
+          definition.foundationMetres ?? 0,
+          z0 + z,
+          -Math.PI / 2
+        );
+      if (east)
+        part(
+          'HF_Mod_Found_Stone_2m_01',
+          x0 + width,
+          definition.foundationMetres ?? 0,
+          z0 + z + 2,
+          Math.PI / 2
+        );
     }
     roof(
       x0,
       z0,
       width,
       depth,
-      storeys,
-      wings ? 'Stone' : definition.upper,
+      wallStoreys,
+      wings ? 'Stone' : upper,
       definition.covering,
-      wings ? 'depth' : definition.axis,
+      axis,
       omitFront
     );
   };
-  if (definition.courtyard) {
+  if (definition.assemblies) {
+    for (const assembly of definition.assemblies) {
+      const { x = 0, z = 0, width, depth, storeys, ...options } = assembly;
+      house(x, z, width, depth, storeys, options);
+    }
+  } else if (definition.courtyard) {
     house(0, 0, 12, 4, 2);
     house(0, 4, 4, 6, 1, { omitFront: true, wings: true });
     house(8, 4, 4, 6, 1, { omitFront: true, wings: true });
@@ -454,7 +575,7 @@ function compose(kind, definition) {
     doorHeight: main.heightFeet,
     sourceWalls: Object.freeze({
       bottom: floorMetres,
-      top: floorMetres + definition.storeys * 3,
+      top: floorMetres + (definition.wallHeightMetres ?? definition.storeys * 3),
       thickness: 0.3,
     }),
     sourceModules: Object.freeze(modules.map(Object.freeze)),
@@ -468,6 +589,11 @@ function compose(kind, definition) {
     sourceDoorPositions: Object.freeze(
       Object.fromEntries(doors.map(({ id, point }) => [id, Object.freeze(point)]))
     ),
+    sourceDoorOutlines: Object.freeze(
+      Object.fromEntries(
+        doors.filter(({ outline }) => outline).map(({ id, outline }) => [id, outline])
+      )
+    ),
     extraDoors: Object.freeze(
       doors
         .filter(({ id }) => id !== 'main')
@@ -480,7 +606,10 @@ function compose(kind, definition) {
 
 export const HEARTHFOLD_CITY_RESIDENCES = Object.freeze(
   Object.fromEntries(
-    Object.entries(definitions).map(([kind, definition]) => [kind, compose(kind, definition)])
+    Object.entries(definitions).map(([kind, definition]) => [
+      kind,
+      composeHearthfoldCityBuilding(kind, definition),
+    ])
   )
 );
 

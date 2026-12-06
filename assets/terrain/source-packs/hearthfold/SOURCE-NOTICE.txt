@@ -21,3 +21,12 @@ modification. It prohibits redistributing the assets as standalone files,
 asset packs, templates, or libraries, and use in AI training datasets.
 Selected models are encrypted for a private pilot; production distribution
 requires separate review of the license and delivery model.
+
+The approved city-commerce pilot adds 56 protected original selections and
+reuses 48 existing source mappings from the Market, Crafting Stations,
+Furniture & Interiors, Village, Modular Building and dedicated Interiors
+packs. Market hall, apothecary, butcher shop and city tailor compositions
+retain authored source scale, calibrated to 10/3 feet per source metre.
+ENCRYPTED-MODELS.json records each protected selection's original and
+envelope SHA-256; docs/ASSET-INVENTORY.csv identifies its runtime key.
+No raw licensed models or decryption keys are included in the pilot.

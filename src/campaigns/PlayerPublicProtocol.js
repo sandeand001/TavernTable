@@ -657,7 +657,14 @@ export function validatePlayerAssets(assets) {
           ? passage.window.sillFeet + (passage.window.exterior ? 0 : (passage.heightFeet ?? 0))
           : null;
       const range =
-        passage.kind === 'window' ? { min: bottom, max: bottom + passage.window.heightFeet } : null;
+        passage.kind === 'window'
+          ? { min: bottom, max: bottom + passage.window.heightFeet }
+          : passage.door
+            ? {
+                min: passage.door.center.y,
+                max: passage.door.center.y + passage.door.heightFeet,
+              }
+            : null;
       if (
         ranges.some(
           (other) =>

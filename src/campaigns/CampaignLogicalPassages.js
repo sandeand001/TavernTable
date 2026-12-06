@@ -184,8 +184,11 @@ export function logicalBuildingDoorView(world, passage, mapId) {
           z: horizontal ? end.wallFeet : end.offsetFeet + 2.5,
         };
   let outlineFeet;
-  if (entry.id === 'main' && profile.sourceDoorOutline) {
-    const points = profile.sourceDoorOutline;
+  const sourceOutline =
+    profile.sourceDoorOutlines?.[entry.id] ??
+    (entry.id === 'main' ? profile.sourceDoorOutline : undefined);
+  if (sourceOutline) {
+    const points = sourceOutline;
     const minX = Math.min(...points.map((p) => p[0])),
       maxX = Math.max(...points.map((p) => p[0]));
     const minY = Math.min(...points.map((p) => p[1])),

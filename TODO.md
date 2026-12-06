@@ -828,8 +828,8 @@ props, not just the four initial shelf finishes.
         approaches around furniture rather than excluding partially occupied
         squares. The blue outer reachability perimeter remains, without outlines
         around enclosed obstacle holes.
-        Current design group: all four city residences below are implemented
-        and ready for the user's playable review.
+        Completed city-residence group: all four city residences below are
+        implemented and reviewed.
         Full-pack audit found modular components rather than dedicated urban
         prefabs. Four distinct source-backed compositions and capacity briefs
         received architectural and capacity approval, including matching native
@@ -889,10 +889,28 @@ props, not just the four initial shelf finishes.
       - [x] Shop with a residence above (merchant pilot implemented; city-generation variation is separate).
       - [x] Larger merchant residence (courtyard house completed and reviewed).
     - **City commerce and trades**
-      - [ ] Market hall.
-      - [ ] Apothecary.
-      - [ ] Butcher shop.
-      - [ ] Tailor shop.
+      - [x] **Four-design batch — implemented, reviewed and accepted**:
+            market hall, apothecary, butcher shop and city tailor. The six-pack
+            survey and distinct source-backed exterior/interior concepts and
+            capacity briefs are approved. Four exteriors and six purposeful
+            floors now use shared assembly, partitions, doors, windows, stairs
+            and furnishing helpers. Real-model placement, save/reopen and portable
+            export are verified. Local QA covers 128 regression cases, 114
+            traversable passage checks and six isolated player-floor exports.
+            The two rear upper apothecary windows retain the approved lower-wing
+            roof obstruction; climbing remains unavailable there by user choice.
+            Earlier accepted designs and saved campaigns are untouched.
+      - [x] Wall-fixture review corrections: all 21 intended wall-backed shelves,
+            cabinets and fitting mirrors use measured backs against their real
+            wall faces. Clear wall sections avoid window trim; fixture counts,
+            room programmes, unrelated furnishings and the user's view are
+            preserved. Corrected review and portable backup are saved and reopen.
+      - [x] User walkthrough of the separate four-building commerce review:
+            final wall-fixture corrections accepted; local commit requested.
+      - [x] Market hall.
+      - [x] Apothecary.
+      - [x] Butcher shop.
+      - [x] Tailor shop.
       - [ ] Jeweler's shop.
       - [ ] Larger bakery.
       - [ ] City smithy.

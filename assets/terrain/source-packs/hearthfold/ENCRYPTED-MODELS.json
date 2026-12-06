@@ -2292,6 +2292,566 @@
       "bytes": 768408,
       "sourceSha256": "96276ef68ca38c217c45d6faec092d5c21c55836aa57d89f5e0f60e99fb29956",
       "sha256": "8f83f8b155db2243485938fdabbc6731429de6b67f543edaa718030ef43ea087"
+    },
+    {
+      "assetId": "hearthfold-commerce-retort-burner-stand-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Retort_BurnerStand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-retort-burner-stand-01.ttasset",
+      "bytes": 572188,
+      "sourceSha256": "6d47dc58baea529d491401fe458093d56f822f8f79f414f8fc17d333c304cb89",
+      "sha256": "2d0798f9f725951d8d0ba5ba669ae01128d4e9d814aba127b6fbb4375a8d6a97"
+    },
+    {
+      "assetId": "hearthfold-commerce-smokehouse-small-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Smokehouse_Small_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-smokehouse-small-01.ttasset",
+      "bytes": 789068,
+      "sourceSha256": "c1e349d2294a4dcc533c23ca839517e27ec156e10a0cf505538a92d3f6f92cb2",
+      "sha256": "f839d6112b831d0009a9d309e0684bc7dfef6e9caa9ef5b66e67c6c0dbdf1d00"
+    },
+    {
+      "assetId": "hearthfold-commerce-yarn-swift-table-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_YarnSwift_Table_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-yarn-swift-table-01.ttasset",
+      "bytes": 692196,
+      "sourceSha256": "0a78d6b3c000dfba91d455c4e7051f931056326357cd4cb7f6b8084a9d93946a",
+      "sha256": "d30b400aff7170282073bfcf2a2c93a11e82ed72c163f72ab618f2f84789345f"
+    },
+    {
+      "assetId": "hearthfold-commerce-coat-rack-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Coat_Rack_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-coat-rack-01.ttasset",
+      "bytes": 731776,
+      "sourceSha256": "e5604044581f83d0656a20994747cbba8e126fe898207ed30209f0722a1acf63",
+      "sha256": "ff4ed0f130651081b6163123c56477f459875abe3da90c471ce9fe52da1f6b0e"
+    },
+    {
+      "assetId": "hearthfold-commerce-mirror-wall-arched-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Mirror_Wall_Arched_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-mirror-wall-arched-01.ttasset",
+      "bytes": 563776,
+      "sourceSha256": "d9695450485cf15f1cb6ae88252edaf441bc64c416174f373797733bd1c0bd40",
+      "sha256": "9765b30c7433e1145ff9d85d4d57252af2b77ec47c836cbcf5b59c7d723a40f1"
+    },
+    {
+      "assetId": "hearthfold-commerce-rack-utensils-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Rack_Utensils_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-rack-utensils-01.ttasset",
+      "bytes": 692268,
+      "sourceSha256": "c487fb0aa2f9d71501b942dcbcd04fd7ed77e7dbfa8f42b115b7b8d75b7b4b81",
+      "sha256": "a1af679f02eceb75ea00193a02032f2e2286249289f178d670c724044101dae7"
+    },
+    {
+      "assetId": "hearthfold-commerce-stool-round-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Stool_Round_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stool-round-01.ttasset",
+      "bytes": 594596,
+      "sourceSha256": "ac7d2e2b82e602b7fe1b1b99adaac12131d96f88587a6a68e4ad56e80ee25b5e",
+      "sha256": "473f347e168df4ff247b9ca2bc88a792e700708bc99944700542e2d13688511d"
+    },
+    {
+      "assetId": "hearthfold-commerce-table-side-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Table_Side_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-table-side-01.ttasset",
+      "bytes": 634572,
+      "sourceSha256": "6a5431a97d09798530339d946966d56c7c07f9861c26f0bfb2d0be1026d06173",
+      "sha256": "eec8a123b996c69fba8369be7eb950ca3e8d12c95c4f2f013e3c7f2fb3b2b7a0"
+    },
+    {
+      "assetId": "hearthfold-commerce-apothecary-cabinet-drawers-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Apothecary_Cabinet_Drawers_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-apothecary-cabinet-drawers-01.ttasset",
+      "bytes": 551892,
+      "sourceSha256": "e3563adb9bd4b6a1f069313165dd36c631164522ce837330eced639fe297f22e",
+      "sha256": "8acf8a88e281260023800e5e56d0716806007e5c1c7decd6d065bc4f4228f4d7"
+    },
+    {
+      "assetId": "hearthfold-commerce-bench-cutout-store-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Bench_Cutout_Store_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-bench-cutout-store-01.ttasset",
+      "bytes": 442100,
+      "sourceSha256": "479956349391ab8cd144b5e4feef837cde1983b094b8a5f76e9fc96664bbdd40",
+      "sha256": "9c019038b00b231d32b46ac4b0078d64c5cf98759735cdfd115c2a8fae6f3755"
+    },
+    {
+      "assetId": "hearthfold-commerce-book-stand-open-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Book_Stand_Open_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-book-stand-open-01.ttasset",
+      "bytes": 450052,
+      "sourceSha256": "d4e044b0458f3858bfc121de4d8a599561fb5d94eb9e7fb5713a8bec2558ae86",
+      "sha256": "045143b63d83ed5d3b00ebb17f4f040ca372a340318413abbccb0719383d7640"
+    },
+    {
+      "assetId": "hearthfold-commerce-bottle-wall-shelf-tall-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_BottleWall_Shelf_Tall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-bottle-wall-shelf-tall-01.ttasset",
+      "bytes": 923932,
+      "sourceSha256": "2750cdb1a635b18b4a5161393e2bbfd8a5be315295ccb56174310924fcca78e3",
+      "sha256": "0936db09cf9596f9684da03bb88ade3ea67bbf816fc7b2737551558970a72dfa"
+    },
+    {
+      "assetId": "hearthfold-commerce-cabinet-glazed-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Cabinet_Glazed_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-cabinet-glazed-01.ttasset",
+      "bytes": 571508,
+      "sourceSha256": "a82409ea92cf528a1b04e6344be407ffb854e9396ad18c6d6cc4738a756b70ea",
+      "sha256": "b338cc665f34438a0a03d3114670bc9ecf8a265fb46fc24f95bb2a339998b88d"
+    },
+    {
+      "assetId": "hearthfold-commerce-chair-cushioned-alchemy-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Chair_Cushioned_Alchemy_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-chair-cushioned-alchemy-01.ttasset",
+      "bytes": 460608,
+      "sourceSha256": "f12440563c782007b920bd12f886390c9d6fd0f6d0720d481c6c761f094596bc",
+      "sha256": "1a9868702fb63aa6e134551a6384c348556bacb18524542e32dabe47ab0b5e17"
+    },
+    {
+      "assetId": "hearthfold-commerce-counter-heavy-alchemy-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Counter_Heavy_Alchemy_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-counter-heavy-alchemy-01.ttasset",
+      "bytes": 636420,
+      "sourceSha256": "cdb06dd94f888654f9c75edcaac4b55755fe16e9ebfcaf23a5842820a9d8a124",
+      "sha256": "d2d74c9f9ae2a9a745d66bd6863a2f73874ddfc0964dd1aa046aeca0ec02fb11"
+    },
+    {
+      "assetId": "hearthfold-commerce-counter-store-till-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Counter_Store_Till_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-counter-store-till-01.ttasset",
+      "bytes": 578956,
+      "sourceSha256": "8e9cf5bab8dfd47d3e5e8b592d4c9bc1fd4565973458e6cd2ccd70d8766d1350",
+      "sha256": "dd3191d26156db085bf2e8ed6da4b4f5c996810707f89e12eeba35b871050806"
+    },
+    {
+      "assetId": "hearthfold-commerce-crate-delivery-unpacked-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Crate_Delivery_Unpacked_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-crate-delivery-unpacked-01.ttasset",
+      "bytes": 569480,
+      "sourceSha256": "2e3833950daff371fc57e11ecb9587a2312ea05ae7990632be771ab9a0050416",
+      "sha256": "09348acb1350e8d0b73b69c1f7f010277dd322922158d8dfb5d69996ce980e26"
+    },
+    {
+      "assetId": "hearthfold-commerce-desk-mixing-slanted-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Desk_Mixing_Slanted_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-desk-mixing-slanted-01.ttasset",
+      "bytes": 562912,
+      "sourceSha256": "8d1a760c3cdfea08e0f48b3bbe28dc2099585705a2b02c98a7c03ac9c0bd28eb",
+      "sha256": "1734e8251486c20d2978ffe32945278d0071b0ca65e52eef1b87d96fc1c5b373"
+    },
+    {
+      "assetId": "hearthfold-commerce-herb-bundles-string-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Herb_Bundles_String_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-herb-bundles-string-01.ttasset",
+      "bytes": 525240,
+      "sourceSha256": "efb148725987117bd8c7f124b6c3f75bc0c75c6d512818bb5d90631b91fcaa80",
+      "sha256": "2b05f08ada09e581887f579b4ba512814b8c9fa08510836a69b9eb39d3ea3ff9"
+    },
+    {
+      "assetId": "hearthfold-commerce-jars-odd-things-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Jars_Odd_Things_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-jars-odd-things-01.ttasset",
+      "bytes": 507676,
+      "sourceSha256": "f602a78d7ee75fb5256083f31dd5e866ce3f4c96b8d4fdca61a1b15f523f395f",
+      "sha256": "c2b827d5f5e2686825715ef445f0fb9c187212bf634d13ea0dd6ea5cc92e8114"
+    },
+    {
+      "assetId": "hearthfold-commerce-jug-stoneware-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Jug_Stoneware_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-jug-stoneware-01.ttasset",
+      "bytes": 463752,
+      "sourceSha256": "4c3ac48c4bcd487d522d1b321098320d89ea369f95e53d3b8d8b2f776f4ae89d",
+      "sha256": "9e916773fbfedb58aea5dbbe61956bc4a073b4b37a1cd7d65acdb858fe939c8c"
+    },
+    {
+      "assetId": "hearthfold-commerce-mortar-pestle-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Mortar_Pestle_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-mortar-pestle-01.ttasset",
+      "bytes": 434964,
+      "sourceSha256": "f3df3f5cbbcb94e691f973e31020bf836b2240ddd9cdec69ed91f711985a9ee6",
+      "sha256": "946550e47884404cf664c41898a5fefae3c3f976b8a2a615aeea627a08eea1f4"
+    },
+    {
+      "assetId": "hearthfold-commerce-plate-food-sausage-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Plate_Food_Sausage_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-plate-food-sausage-01.ttasset",
+      "bytes": 436868,
+      "sourceSha256": "821baee9a8186468ccb9865037d4366fb1be66e3a38da6ea2d0bdadefade8675",
+      "sha256": "82bffca96ac7cd10a8a6120a2762ea7c85026519e91ed24462dca24ecc7f9042"
+    },
+    {
+      "assetId": "hearthfold-commerce-sign-window-bottle-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Sign_Window_Bottle_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-sign-window-bottle-01.ttasset",
+      "bytes": 480464,
+      "sourceSha256": "24b6de8ad3dff321f333a40a1c09d7450dadd0578bc9e7b4ebe3cb12d45e0c7f",
+      "sha256": "e1dc8ca354b8747ef66dec35afe4c259b7a2aa5708b177553a685392aeb62458"
+    },
+    {
+      "assetId": "hearthfold-commerce-table-sales-planked-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Sales_Planked_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-table-sales-planked-01.ttasset",
+      "bytes": 533328,
+      "sourceSha256": "a402e0e85216cced93a40c329ebd5598672d40759dc5909737bcea09b243536f",
+      "sha256": "d5e7589736042f8857deb5bd3f35ed0a5f5c58e92bfbb86f18e0299cb307b186"
+    },
+    {
+      "assetId": "hearthfold-commerce-basket-veg-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Basket_Veg_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-basket-veg-01.ttasset",
+      "bytes": 849632,
+      "sourceSha256": "a4697086613bf322e92c55097000bde521bbded05c3fe68a67c782be63fd44d2",
+      "sha256": "d2f749a8c7370fac1275e5212de743cd0313230280a0294185c5b4bdd75ab1dc"
+    },
+    {
+      "assetId": "hearthfold-commerce-basket-veg-02",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Basket_Veg_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-basket-veg-02.ttasset",
+      "bytes": 800352,
+      "sourceSha256": "531ec9c74cc8c0f775333e2f0cb9b1f747775e514bd0f7931591bc6fc358fcfa",
+      "sha256": "d9a1ec0127e205b980fec05f0be298cac5c6aebe3052496ffe8a8658bc98fe63"
+    },
+    {
+      "assetId": "hearthfold-commerce-cheese-wheel-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Cheese_Wheel_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-cheese-wheel-01.ttasset",
+      "bytes": 584436,
+      "sourceSha256": "a12e809bcb9e53fcc1a53316e4e0ecd1f10fe5d55f8beef0582bf48c15617fcf",
+      "sha256": "46cee945355c4dd51f8412ad70ad42117584a1246a9982ad6332d4ad69d005fe"
+    },
+    {
+      "assetId": "hearthfold-commerce-crate-oranges-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Crate_Oranges_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-crate-oranges-01.ttasset",
+      "bytes": 900328,
+      "sourceSha256": "50709068851113769c3f0ea7f8a6fb2c4d7ec046467bfe34b0eea9f8d9d5fae9",
+      "sha256": "a0cd03e84e262d8fc25436828d47421e5b6e0fa177041c0ab365cf307f19a941"
+    },
+    {
+      "assetId": "hearthfold-commerce-crate-stack-four-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Crate_Stack_Four_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-crate-stack-four-01.ttasset",
+      "bytes": 863172,
+      "sourceSha256": "d1fe8cfcf56ac6a501e3d99cfd921c117bceece25c88e559fcf684a989bb2fff",
+      "sha256": "d05579fccbbb1c601b48ae4d62280bc93135349cc4be72842201e88e68dad5de"
+    },
+    {
+      "assetId": "hearthfold-commerce-fish-hanging-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Fish_Hanging_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-fish-hanging-01.ttasset",
+      "bytes": 877428,
+      "sourceSha256": "07eced60115bb26186a5808c059527d95a472be49c2d8d82af466b5158ba7c2d",
+      "sha256": "dbc1388f87de55b8c2b4dde91341b3366140c0fe13d4d7c4d77d9fcbba478145"
+    },
+    {
+      "assetId": "hearthfold-commerce-fish-tray-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Fish_Tray_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-fish-tray-01.ttasset",
+      "bytes": 831136,
+      "sourceSha256": "b4e47e8857f8eca003a04f7ea7be250652b5db5798c1670f7654d8382856a4a1",
+      "sha256": "d0a1c001a27b2cfed81619d2d97f71b264e37efc3d2a4557fc67eca2b79965f2"
+    },
+    {
+      "assetId": "hearthfold-commerce-flower-bucket-white-purple-02",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_FlowerBucket_WhitePurple_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-flower-bucket-white-purple-02.ttasset",
+      "bytes": 724720,
+      "sourceSha256": "ffb1218684577cfc57a2d116f117e8004f8c3c7834a3c2658714268857756b27",
+      "sha256": "b6e83e69b491110e0c5e59519f2a81bd2e49534e16f51bad34fbf99b3ab0f42f"
+    },
+    {
+      "assetId": "hearthfold-commerce-hand-cart-push-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_HandCart_Push_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-hand-cart-push-01.ttasset",
+      "bytes": 697564,
+      "sourceSha256": "29ef62e702adb004a44c99b25bc3a8d1ed586b1ef9dd1d74c813f0322adcca08",
+      "sha256": "273969096c6d1cc78e548b0bd208316ed995aca67575952f132dd0cd366f11df"
+    },
+    {
+      "assetId": "hearthfold-commerce-honey-jar-02",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Honey_Jar_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-honey-jar-02.ttasset",
+      "bytes": 738612,
+      "sourceSha256": "1fbcd04ae521cea7fb6ecb08619e754dd471ce0d56173fe24deb4842021ba953",
+      "sha256": "cf575019468684306397e70a618b7e3251e37cf5340fc2efde8d49555c59ddfe"
+    },
+    {
+      "assetId": "hearthfold-commerce-meat-hanging-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Meat_Hanging_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-meat-hanging-01.ttasset",
+      "bytes": 883680,
+      "sourceSha256": "189908898e4d27364437c90cc1f2a13c9d2978ff48d7329539d66d04feeed2b4",
+      "sha256": "786be2ff6ba136b509568a2bd62545536771c5552e764e357cff95941b654d60"
+    },
+    {
+      "assetId": "hearthfold-commerce-money-box-iron-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Money_Box_Iron_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-money-box-iron-01.ttasset",
+      "bytes": 689820,
+      "sourceSha256": "08de96c5ffe1441b934c11f25edb5193184a904b79ed8a09046130fe6b21c593",
+      "sha256": "71f84cc0f25d4d295c236a9b4b0eed9e5f41b101cb0b0598809ee170914de31e"
+    },
+    {
+      "assetId": "hearthfold-commerce-pottery-jar-bowl-stack-04",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_PotteryJar_BowlStack_04.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-pottery-jar-bowl-stack-04.ttasset",
+      "bytes": 655664,
+      "sourceSha256": "57a58ed15d46eff52350c83f245fe857b2276a947cc7e120dc28cc3ebee23690",
+      "sha256": "0c87375a12f9e133e97cd8401e599e1da668d648163be9de4bcb874287a79bbc"
+    },
+    {
+      "assetId": "hearthfold-commerce-pottery-jar-jug-03",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_PotteryJar_Jug_03.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-pottery-jar-jug-03.ttasset",
+      "bytes": 577720,
+      "sourceSha256": "cccb92529cfdb58b0b20cdc0616de4a0a80d7e17a71e390917f0e1914a36ad86",
+      "sha256": "6e17f0a3b4b0dfd4267f968863340a347203ea6ad873fa027cda7f8c97e2777d"
+    },
+    {
+      "assetId": "hearthfold-commerce-price-board-aframe-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_PriceBoard_AFrame_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-price-board-aframe-01.ttasset",
+      "bytes": 716352,
+      "sourceSha256": "d2332b3230b524704f4b913a7be07aee190d252d14e760f27055fdd8632cb132",
+      "sha256": "4cf9848c79e272915af359b06c665487797ec52b8d7fa6c6b5b69044d652055e"
+    },
+    {
+      "assetId": "hearthfold-commerce-rug-flat-folded-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_RugFlat_Folded_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-rug-flat-folded-01.ttasset",
+      "bytes": 718196,
+      "sourceSha256": "4cfb84399081dc2e495a61f9379252f45322cb824c3b7326ada5caa8ed7665a7",
+      "sha256": "60d4d20118fe41eb8a951894c845e1a42912033d1599bfcbf997a186faa75879"
+    },
+    {
+      "assetId": "hearthfold-commerce-rug-rolled-green-02",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_RugRolled_Green_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-rug-rolled-green-02.ttasset",
+      "bytes": 691228,
+      "sourceSha256": "3daca50a728610d9996f8af5a42a4e63f0330305413fb2735a3290d675595dd9",
+      "sha256": "543e9e056d737b5a424300b35b12f9944ff7a8206897be539e19b610aca0b3dc"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-bakery-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Bakery_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-bakery-01.ttasset",
+      "bytes": 829560,
+      "sourceSha256": "6e9c642b2223ca2fbd7df611f95adeadad5fd6661c7c72dfa6cba882196da3ef",
+      "sha256": "6a7a7c500ace0b01dfc33f14d504592885abc4fe902087bc6cfb285172c50a87"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-butcher-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Butcher_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-butcher-01.ttasset",
+      "bytes": 819304,
+      "sourceSha256": "338e94030facd3bebc22b8a4552dbbed98c2ab7d30d85d66860acfbe90be79f8",
+      "sha256": "f64414ad1bfcf85e83953ebdf96c185c414abb877694a5679bf7d37283c4b21e"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-canopy-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Canopy_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-canopy-01.ttasset",
+      "bytes": 847656,
+      "sourceSha256": "f088f9fe707d06e666c58a408bfc2fe2b4777ba86dd47fdd18cafcd4ee73c589",
+      "sha256": "fb9090923b245ccb42069f210901eeb131d66c125725c71ecca1363fb27069f9"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-canopy-04",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Canopy_04.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-canopy-04.ttasset",
+      "bytes": 836808,
+      "sourceSha256": "0463b09c8353950f9bb2d601d6c8cfaff88e184a62af69e89ced4831888a1056",
+      "sha256": "bb9a1b82f453639ce68a7f861578dc713a4821b164c399b30b6b85fc5f7925ed"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-fabric-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Fabric_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-fabric-01.ttasset",
+      "bytes": 795416,
+      "sourceSha256": "386564dec9b98d14fe6b99247e005e5c673ab0d405a0993b3483c95ed99080fa",
+      "sha256": "a9a24f43d05069558040c50b50f44c634164c611d1462c64cd7e0d1eb8457571"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-fish-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Fish_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-fish-01.ttasset",
+      "bytes": 856024,
+      "sourceSha256": "f695201fce7f99b5661bd234a32712621dd1ba84ec50cda2f86901233a82881a",
+      "sha256": "c0905169a62ff0cfe5768680c254dc2b07b56e926d74181c87ee0d156f5b34d0"
+    },
+    {
+      "assetId": "hearthfold-commerce-stall-fruit-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Fruit_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stall-fruit-01.ttasset",
+      "bytes": 818492,
+      "sourceSha256": "a830745bade8bd00c5defc671f9e7341ffdc2030786fde01c08df73a6d342b59",
+      "sha256": "66a37b700ef224a340cd921e91cded892d564cc06ff02c432493568c15726af7"
+    },
+    {
+      "assetId": "hearthfold-commerce-stool-three-leg-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stool_ThreeLeg_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-stool-three-leg-01.ttasset",
+      "bytes": 647204,
+      "sourceSha256": "51065df074620a1215aa8b2274ffe4af6fe97026759b8a0f1294a568619a897d",
+      "sha256": "b6739dd5fc9213721182a1c78534ff027c0494cd1921229703c6903165964022"
+    },
+    {
+      "assetId": "hearthfold-commerce-wall-brick-gable-4m-01",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Brick_Gable_4m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-wall-brick-gable-4m-01.ttasset",
+      "bytes": 537940,
+      "sourceSha256": "c9d2c493493e7fe57ff50f7524db2046651bf2901f5d8d62f08b5bfe4b391ce9",
+      "sha256": "30368d708959edfea7e6340f11c77bfc3ea909d56e4da2db02084f34639d8d66"
+    },
+    {
+      "assetId": "hearthfold-commerce-wall-stone-door-arch-2m-01",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_DoorArch_2m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-wall-stone-door-arch-2m-01.ttasset",
+      "bytes": 545976,
+      "sourceSha256": "e30142a029316b944a08b8b6fd1161c80cc3e6d2e1c7b1758cf133813f5d14f0",
+      "sha256": "d9115d20e55376cee9dcd1fce3bd3094a086a94e9d7193fab5f5ab8b56d838f3"
+    },
+    {
+      "assetId": "hearthfold-commerce-barrel-standing-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Barrel_Standing_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-barrel-standing-01.ttasset",
+      "bytes": 584004,
+      "sourceSha256": "7b2e30449a1cad034ddb249db98850520a20f1454c772b9a9a8d4c46e259d53d",
+      "sha256": "7035756d3906edf742de01b9cab97ff34f8d78fb9457f2d72199169b8586b566"
+    },
+    {
+      "assetId": "hearthfold-commerce-bucket-wood-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Bucket_Wood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-bucket-wood-01.ttasset",
+      "bytes": 558696,
+      "sourceSha256": "f0e75d1ce10a95383507bd6313a64d6e249958e83f5895084f29427a736f31a6",
+      "sha256": "7891787840afa1cda41e7bff90f35c50210a99cc50d69b07179cd6c508cacf0d"
+    },
+    {
+      "assetId": "hearthfold-commerce-crate-plank-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Crate_Plank_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-crate-plank-01.ttasset",
+      "bytes": 643484,
+      "sourceSha256": "520d18ce40cccc01628a5085253231bb58648e543ee779fa2f61ca82d6377972",
+      "sha256": "4c34f865ce1c941b36e4daf2fe7f3f72dcd4d32b3439bc0689bc831d1dc6063c"
+    },
+    {
+      "assetId": "hearthfold-commerce-crate-small-03",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Crate_Small_03.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-commerce-crate-small-03.ttasset",
+      "bytes": 612800,
+      "sourceSha256": "d9c3e74d85bd53bccc02758b05cf0aadabe50677735522f9a0baa2c6291e0068",
+      "sha256": "a800d15e5d6bf11ed7c603e421fbaba41170408b1612325a66d94efaf928596d"
     }
   ]
 }

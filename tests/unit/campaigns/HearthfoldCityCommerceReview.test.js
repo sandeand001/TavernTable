@@ -1,0 +1,258 @@
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
+import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
+import {
+  prepareHearthfoldCityCommerceLayout,
+  hearthfoldCityCommercePlacements,
+} from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
+import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
+import { getBiomeSceneryAsset } from '../../../src/config/assets/BiomeSceneryAssets.js';
+import {
+  logicalPassageMapEndpoint,
+  logicalStairLowerEntry,
+} from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
+import { boundsIntersectSolid } from '../../../src/terrain/ConvexGeometry.js';
+import { hearthfoldAuthoredPlacement } from '../../../src/terrain/generation/HearthfoldPlacements.js';
+import { ConnectionUnavailableError } from '../../../src/campaigns/CampaignConnectionGeometry.js';
+import { fixture } from '../../helpers/buildingDesignFixtures.js';
+import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExteriorWalls.js';
+import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
+
+let scene, context;
+beforeAll(() => {
+  const input = fixture();
+  context = input.context;
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  scene = prepareHearthfoldCityCommerceLayout(input.scene, context);
+});
+
+test('the approved commerce programmes persist as four distinct sites and six purposeful floors', () => {
+  const owner = scene.maps.find(({ id }) => id === scene.view.mapId);
+  expect(
+    owner.terrain.geometry.structures
+      .filter(({ kind }) => kind === 'building')
+      .map(({ name }) => name)
+  ).toEqual(['City Market Hall', 'City Apothecary', 'City Butcher Shop', 'City Tailor']);
+  expect(scene.interiorLayouts.map(({ areas }) => areas.length)).toEqual([1, 2, 1, 2]);
+  const ground = scene.maps.find(({ name }) => name.startsWith('City Apothecary: Dispensing'));
+  expect(ground.grid.interiorMask.some((row) => row.some((cell) => !cell))).toBe(true);
+  expect(scene.logicalPassages.filter(({ version }) => version === 5)).toHaveLength(20);
+  const reopened = decodeScene(encodeScene(scene, context), context);
+  expect(reopened.logicalPassages).toEqual(scene.logicalPassages);
+  expect(reopened.interiorLayouts).toEqual(scene.interiorLayouts);
+});
+
+test('fitting rooms have independent doors and the market retains its unobstructed open receiving aisle', () => {
+  const fitting = scene.connections.filter(({ name }) => /^Fitting room \d$/.test(name));
+  expect(fitting.map(({ name }) => name).sort()).toEqual(['Fitting room 1', 'Fitting room 2']);
+  expect(fitting.every(({ open, locked }) => !open && !locked)).toBe(true);
+  expect(new Set(fitting.map(({ feature }) => feature.volumeIds[0])).size).toBe(2);
+  const market = scene.maps.find(({ name }) => name.startsWith('City Market Hall:'));
+  expect(scene.connections.some(({ feature }) => feature.mapId === market.id)).toBe(false);
+  const walls = market.terrain.geometry.volumes.filter(({ operation }) => operation === 'add');
+  const aisle = { min: { x: 12.5, y: 0.01, z: 6.5 }, max: { x: 22.5, y: 5, z: 9.5 } };
+  expect(walls.some(({ bounds }) => boundsIntersectSolid(bounds, aisle, 1e-6))).toBe(false);
+});
+
+test.each([
+  [
+    'apothecary',
+    0,
+    'hearthfold-commerce-bottle-wall-shelf-tall-01',
+    [-0.53016448, 0, -0.09760819],
+    [0.53021485, 1.4, 0.12],
+  ],
+  [
+    'apothecary',
+    1,
+    'hearthfold-commerce-bottle-wall-shelf-tall-01',
+    [-0.53016448, 0, -0.09760819],
+    [0.53021485, 1.4, 0.12],
+  ],
+  [
+    'cityTailor',
+    0,
+    'hearthfold-commerce-mirror-wall-arched-01',
+    [-0.14436612, 0.00051245, -0.02760938],
+    [0.145675, 0.47257003, 0.04700962],
+  ],
+  [
+    'cityTailor',
+    1,
+    'hearthfold-cottage-bookshelf',
+    [-0.30095568, 0, -0.10499999],
+    [0.284118, 0.99721378, 0.11750001],
+  ],
+])(
+  '%s floor %i keeps the measured back of %s against its real wall',
+  (kind, floor, modelKey, min, max) => {
+    const area = scene.interiorLayouts
+      .flatMap((layout) => layout.areas)
+      .find((area) => area.areaId === `${kind}-room-${floor}`);
+    const map = scene.maps.find((map) => map.id === area.mapId);
+    const exterior = createInteriorExteriorWalls(map, [], { assetPack: 'hearthfold' });
+    const walls = [
+      ...map.terrain.geometry.volumes
+        .filter((volume) => volume.operation === 'add')
+        .map((volume) => volume.bounds),
+      ...exterior.cells.map(({ bounds }) => ({
+        min: {
+          ...bounds.min,
+          x: bounds.min.x - exterior.paddingFeet,
+          z: bounds.min.z - exterior.paddingFeet,
+        },
+        max: {
+          ...bounds.max,
+          x: bounds.max.x - exterior.paddingFeet,
+          z: bounds.max.z - exterior.paddingFeet,
+        },
+      })),
+    ];
+    const fixtures = hearthfoldCityCommercePlacements(kind, floor, map).filter(
+      (p) => p.modelKey === modelKey
+    );
+    expect(fixtures.length).toBeGreaterThan(0);
+    for (const placement of fixtures) {
+      const point = new Vector3(
+        (placement.gridX + 0.5 + placement.gridOffsetX) * 5,
+        (placement.heightOffset * 5) / map.grid.tileWorldSize,
+        (placement.gridY + 0.5 + placement.gridOffsetY) * 5
+      );
+      const bounds = new Box3(new Vector3(...min), new Vector3(...max)).applyMatrix4(
+        new Matrix4().compose(
+          point,
+          new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), placement.angleRadians),
+          new Vector3(20 / 3, 20 / 3, 20 / 3)
+        )
+      );
+      const horizontal = Math.abs(Math.sin(placement.angleRadians)) < 1e-5;
+      const normal = horizontal ? 'z' : 'x',
+        along = horizontal ? 'x' : 'z';
+      const inward = horizontal
+        ? Math.cos(placement.angleRadians)
+        : Math.sin(placement.angleRadians);
+      const faces = walls
+        .filter(
+          (wall) =>
+            wall.min.y <= bounds.min.y + 1 &&
+            wall.max.y > bounds.min.y + 1 &&
+            wall.max[normal] - wall.min[normal] <= 2 &&
+            point[along] >= wall.min[along] &&
+            point[along] <= wall.max[along]
+        )
+        .map((wall) => (inward > 0 ? wall.max[normal] : wall.min[normal]))
+        .filter(
+          (face) => Math.abs(face - point[normal]) < 4 && inward * (point[normal] - face) >= -0.05
+        )
+        .sort((a, b) => Math.abs(a - point[normal]) - Math.abs(b - point[normal]));
+      expect(faces.length).toBeGreaterThan(0);
+      const gap =
+        Math.sign(inward) * ((inward > 0 ? bounds.min[normal] : bounds.max[normal]) - faces[0]);
+      expect(gap).toBeGreaterThanOrEqual(-1e-5);
+      expect(gap).toBeLessThanOrEqual(0.02);
+    }
+  }
+);
+
+test('both shared stair flights are supported in both directions and leave the internal partitions clear', () => {
+  const world = CampaignWorld.fromScene(scene, context);
+  const stairs = scene.logicalPassages.filter(({ kind }) => kind === 'stairs');
+  expect(stairs).toHaveLength(2);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (flight.lowerMapId === map.id) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+      const volumes = map.terrain.geometry.volumes;
+      const stair = volumes.filter(
+        ({ id, operation }) => operation === 'add' && id.includes('-stairs-')
+      );
+      const walls = volumes.filter(
+        ({ id, operation }) =>
+          operation === 'add' && (id.includes('-stock-') || id.includes('-compounding-'))
+      );
+      for (const tread of stair)
+        for (const wall of walls)
+          expect(boundsIntersectSolid(tread.bounds, wall.bounds, 1e-6)).toBe(false);
+    }
+  }
+});
+
+test.each([
+  ['measured stock beside the landing', true, 9.5, false],
+  ['measured stock inside the landing', true, 7.5, true],
+  ['unmeasured stock in the landing cell', false, 9.5, true],
+])('%s uses real bounds while retaining the unmeasured fallback', (_name, measured, x, blocked) => {
+  const copy = JSON.parse(JSON.stringify(scene));
+  const passage = copy.logicalPassages.find(
+    (entry) =>
+      entry.kind === 'stairs' &&
+      entry.ends.some(({ mapId }) =>
+        copy.maps.find(({ id }) => id === mapId).name.startsWith('City Tailor:')
+      )
+  );
+  const upper = copy.maps.find(({ id }) => id === passage.ends[1].mapId);
+  const modelKey = 'hearthfold-tailor-cloth-crate';
+  const placement = hearthfoldAuthoredPlacement(
+    upper,
+    modelKey,
+    { x, y: 0, z: 3.5 },
+    0,
+    'structure'
+  );
+  placement.persistedScale = { x: 1, y: 1, z: 1 };
+  upper.terrain.placeables.push(placement);
+  upper.terrain.coverBounds = [
+    {
+      min: { x: x / 5 - 0.1, y: 0, z: 0.5 },
+      max: { x: x / 5 + 0.1, y: 0.6, z: 0.9 },
+    },
+  ];
+  if (measured) {
+    const bounds = {
+      min: { x: -0.1, y: 0, z: -0.2 },
+      max: { x: 0.1, y: 0.6, z: 0.2 },
+    };
+    upper.terrain.sceneryVisibility = {
+      version: 2,
+      models: [{ modelKey, bounds, sightBounds: bounds, supportMinY: 0 }],
+      sightOwners: [],
+    };
+  }
+  const world = CampaignWorld.fromScene(copy, context);
+  const endpoint = logicalPassageMapEndpoint(
+    world,
+    passage,
+    world.getMap(upper.id),
+    passage.ends[1]
+  );
+  const travel = () => world.planLogicalPassage(passage.id, upper.id, endpoint.world);
+  if (blocked) expect(travel).toThrow(ConnectionUnavailableError);
+  else expect(travel).not.toThrow();
+});
+
+test('every proposed floor has registered native furnishings and the existing residents remain separate templates', () => {
+  for (const [kind, profile] of Object.entries(HEARTHFOLD_CITY_COMMERCE)) {
+    for (let floor = 0; floor < profile.storeys; floor++) {
+      const area = scene.interiorLayouts
+        .flatMap(({ areas }) => areas)
+        .find(({ areaId }) => areaId === `${kind}-room-${floor}`);
+      const map = scene.maps.find(({ id }) => id === area.mapId);
+      const placements = hearthfoldCityCommercePlacements(kind, floor, map);
+      const native = placements.filter(({ type }) => type === 'structure');
+      expect(native.length).toBeGreaterThan(8);
+      expect(placements.every(({ modelKey }) => getBiomeSceneryAsset(modelKey))).toBe(true);
+      expect(
+        placements.every(
+          ({ gridX, gridY }) =>
+            gridX >= 0 && gridX < map.grid.cols && gridY >= 0 && gridY < map.grid.rows
+        )
+      ).toBe(true);
+    }
+  }
+  expect(() => hearthfoldCityCommercePlacements('apartments', 0, {})).toThrow('approved floor');
+});
