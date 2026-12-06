@@ -7,6 +7,19 @@ import { linkTokenCharacter } from '../../../../../src/entities/creatures/TokenM
 import FallingController from '../../../../../src/ui/characters/FallingController.js';
 import { getTokenCharacter } from '../../../../../src/ui/characters/characterServices.js';
 import { rollDiceExpression } from '../../../../../src/systems/dice/dice.js';
+import { navigationGeometry } from '../../../../../src/scene/token-adapter/movement/SurfaceMotion.js';
+import {
+  buildSurfaceRange,
+  getSurfaceRoute,
+  SURFACE_BODY_RADIUS_FEET,
+} from '../../../../../src/terrain/SurfaceNavigation.js';
+import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
+import { sceneState } from '../../../../helpers/sceneState.js';
+import { boundsIntersectSolid } from '../../../../../src/terrain/ConvexGeometry.js';
+import {
+  createWalkingSegment,
+  sampleWalkingSegment,
+} from '../../../../../src/scene/token-adapter/movement/WalkingPath.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(async ({ expression }) => ({
@@ -79,13 +92,473 @@ function fixture() {
   return { gm, engine, token, adapter, combat };
 }
 
-function finish({ token, adapter }) {
+function finish({ token, adapter }, observe = () => {}) {
   for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(token); frame++) {
     adapter._updateForwardMovements(1 / 60);
     adapter._updatePlannedMovements();
+    observe(token);
   }
   expect(adapter.isMovementInProgress(token)).toBe(false);
 }
+
+function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
+  const context = fixture();
+  const { gm, engine, token } = context;
+  engine.geometry.load({ version: 1, volumes: [] });
+  token.world = { ...start };
+  token.gridX = Math.floor(start.x);
+  token.gridY = Math.floor(start.z);
+  token.__threeMesh.position.set(start.x, start.y, start.z);
+  const scene = sceneState({ characterId: token.characterSheetId, name: 'Bridge Scout' });
+  scene.version = 2;
+  scene.grid = {
+    cols: 10,
+    rows: 5,
+    tileWorldSize: 1,
+    plannedInterior: true,
+    exteriorWalls: true,
+    interiorMask: Array.from({ length: 5 }, () => Array(10).fill(true)),
+  };
+  scene.terrain.heights = engine.save().heights;
+  scene.terrain.geometry = engine.geometry.save();
+  scene.terrain.coverBounds = coverBounds;
+  scene.creatures[0].gridX = token.gridX;
+  scene.creatures[0].gridY = token.gridY;
+  scene.creatures[0].pose.world = { ...token.world };
+  gm.campaignWorld = CampaignWorld.fromScene(scene, {
+    ruleset: '2014',
+    library: gm.characterServices.library,
+  });
+  gm.campaignMapId = 'map-main';
+  token.mapId = gm.campaignMapId;
+  expect(engine.geometry.hasVolumes).toBe(false);
+  return context;
+}
+
+test('a resting creature can leave its own chair without ignoring another furniture collider', () => {
+  const own = { min: { x: 1.1, y: 0, z: 1.1 }, max: { x: 1.3, y: 0.6, z: 1.3 } };
+  const other = { min: { x: 2.4, y: 0, z: 2.4 }, max: { x: 2.6, y: 0.6, z: 2.6 } };
+  const context = furnishedInterior([own, other], { x: 1.2, y: 0, z: 1.2 });
+  context.gm.placeableMeshPool = {
+    furnitureTargets: () => [
+      { kind: 'sit', floor: { x: 1.2, y: 0, z: 1.2 }, heading: 0, bounds: own },
+    ],
+  };
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    expect(
+      getSurfaceRoute(range, 1, 2, {
+        heightFeet: 0,
+        nearFeet: { x: 7.5, y: 0, z: 12.5 },
+      })
+    ).not.toBeNull();
+    expect(
+      getSurfaceRoute(range, 2, 2, {
+        heightFeet: 0,
+        nearFeet: { x: 12.6, y: 0, z: 12.5 },
+      })
+    ).toBeNull();
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('furniture clearance guides avoid a wide grid detour around a table', () => {
+  const context = furnishedInterior(
+    [{ min: { x: 2, y: 0, z: 2 }, max: { x: 4, y: 0.6, z: 2.6 } }],
+    { x: 1.5, y: 0, z: 2.5 }
+  );
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    const route = getSurfaceRoute(range, 4, 2, {
+      heightFeet: 0,
+      nearFeet: { x: 22.5, y: 0, z: 12.5 },
+    });
+    expect(route).not.toBeNull();
+    let previous = { x: 7.5, z: 12.5 };
+    let length = 0;
+    for (const point of route) {
+      const next = {
+        x: point.xFeet ?? (point.gridX + 0.5) * 5,
+        z: point.zFeet ?? (point.gridY + 0.5) * 5,
+      };
+      length += Math.hypot(next.x - previous.x, next.z - previous.z);
+      expect(next.z).toBeLessThan(13.6);
+      previous = next;
+    }
+    expect(length).toBeLessThan(16);
+    expect(route.at(-1).cost).toBeCloseTo(15);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('an unobstructed floor route has no artificial grid bends and keeps safe-step checkpoints', () => {
+  const context = furnishedInterior([]);
+  try {
+    const range = context.adapter.getTokenMovementRange(context.token);
+    const route = getSurfaceRoute(range, 4, 2);
+    let previous = { x: 2.5, z: 2.5 };
+    for (const point of route) {
+      const next = {
+        x: point.xFeet ?? (point.gridX + 0.5) * 5,
+        z: point.zFeet ?? (point.gridY + 0.5) * 5,
+      };
+      expect(next.z - 2.5).toBeCloseTo((next.x - 2.5) / 2);
+      expect(
+        Math.max(Math.abs(next.x - previous.x), Math.abs(next.z - previous.z))
+      ).toBeLessThanOrEqual(5 + 1e-7);
+      previous = next;
+    }
+    expect(route.at(-1).cost).toBe(20);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('a short redirected journey is rounded once rather than once per destination click', () => {
+  const context = furnishedInterior([]);
+  const { adapter, token, combat } = context;
+  try {
+    expect(
+      adapter.requestMoveToSurface(token, {
+        point: { x: 0.9, y: 0, z: 0.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      })
+    ).toBeTruthy();
+    expect(
+      adapter.requestMoveToSurface(token, {
+        point: { x: 1.1, y: 0, z: 0.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      })
+    ).toMatchObject({ queued: true });
+    finish(context);
+    expect(token.world).toEqual({ x: 1.1, y: 0, z: 0.5 });
+    expect(combat.status(token).movement.spent).toBe(5);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each(['walk', 'run'])(
+  '%s rounds furniture turns without clipping the table or changing movement costs',
+  (mode) => {
+    const context = furnishedInterior(
+      [{ min: { x: 2, y: 0, z: 3 }, max: { x: 4, y: 1.2, z: 5 } }],
+      { x: 1.5, y: 0, z: 4.5 }
+    );
+    const { token, adapter, combat } = context;
+    token.movementSettings = { ...token.movementSettings, mode };
+    try {
+      const request = adapter.requestMoveToGrid(token, 4, 4);
+      expect(request?.cost).toBeGreaterThan(0);
+      const geometry = adapter._movementRoutes.get(token).range.geometry;
+      const positions = [{ ...token.world }];
+      finish(context, (actor) => positions.push({ ...actor.world }));
+      expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
+      expect(combat.status(token).movement.spent).toBe(request.cost);
+      const headings = [];
+      for (let index = 1; index < positions.length; index++) {
+        const start = positions[index - 1];
+        const end = positions[index];
+        expect(
+          geometry.isSpaceClear({
+            min: {
+              x: end.x * 5 - SURFACE_BODY_RADIUS_FEET,
+              y: 1e-6,
+              z: end.z * 5 - SURFACE_BODY_RADIUS_FEET,
+            },
+            max: {
+              x: end.x * 5 + SURFACE_BODY_RADIUS_FEET,
+              y: 5 - 1e-6,
+              z: end.z * 5 + SURFACE_BODY_RADIUS_FEET,
+            },
+          })
+        ).toBe(true);
+        if (Math.hypot(end.x - start.x, end.z - start.z) > 1e-6)
+          headings.push(Math.atan2(end.z - start.z, end.x - start.x));
+      }
+      const turns = headings.slice(1).map((heading, index) => {
+        const difference = heading - headings[index];
+        return Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)));
+      });
+      expect(Math.max(...turns)).toBeLessThan(Math.PI / 12);
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test('a clearance-limited diagonal turn keeps sprite facing smooth', () => {
+  const context = furnishedInterior(
+    [{ min: { x: 6.85, y: 0, z: 1.4 }, max: { x: 7.4, y: 1, z: 2.2 } }],
+    { x: 6.5, y: 0, z: 1.5 }
+  );
+  try {
+    const geometry = navigationGeometry(context.gm);
+    const segment = createWalkingSegment(
+      context.token.world,
+      { x: 7.5, y: 0, z: 0.5 },
+      {
+        geometry,
+        feetPerWorld: 5,
+        speed: 4,
+        incomingDirection: { x: 1, z: 0 },
+      }
+    );
+    let previous = sampleWalkingSegment(segment, 0);
+    let maximumTurn = 0;
+    for (let frame = 1; frame <= Math.ceil(segment.duration * 60); frame++) {
+      const sample = sampleWalkingSegment(segment, frame / 60);
+      const difference = sample.facingAngle - previous.facingAngle;
+      maximumTurn = Math.max(
+        maximumTurn,
+        Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)))
+      );
+      expect(
+        geometry.isSpaceClear({
+          min: {
+            x: sample.world.x * 5 - SURFACE_BODY_RADIUS_FEET,
+            y: 1e-6,
+            z: sample.world.z * 5 - SURFACE_BODY_RADIUS_FEET,
+          },
+          max: {
+            x: sample.world.x * 5 + SURFACE_BODY_RADIUS_FEET,
+            y: 5 - 1e-6,
+            z: sample.world.z * 5 + SURFACE_BODY_RADIUS_FEET,
+          },
+        })
+      ).toBe(true);
+      previous = sample;
+    }
+    expect(maximumTurn).toBeLessThan(Math.PI / 12);
+    expect(previous.world).toEqual({ x: 7.5, y: 0, z: 0.5 });
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('nearly coincident supported clearance anchors still reach their exact destination', () => {
+  const context = furnishedInterior([]);
+  const target = { x: 0.5000001, y: 0, z: 0.5 };
+  try {
+    const segment = createWalkingSegment(context.token.world, target, {
+      geometry: navigationGeometry(context.gm),
+      feetPerWorld: 5,
+      speed: 4,
+      incomingDirection: { x: 0, z: -1 },
+    });
+    expect(sampleWalkingSegment(segment, segment.duration).world).toEqual(target);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('a turn too tight for a curve pivots before walking without clipping adjacent furniture', () => {
+  const start = { x: 1.5, y: 0, z: 1.5 };
+  const target = { x: 3.5, y: 0, z: 1.5 };
+  const context = furnishedInterior(
+    [{ min: { x: 0.5, y: 0, z: 0.5 }, max: { x: 4.5, y: 1, z: 1.4 } }],
+    start
+  );
+  try {
+    const geometry = navigationGeometry(context.gm);
+    const segment = createWalkingSegment(start, target, {
+      geometry,
+      feetPerWorld: 5,
+      speed: 2,
+      incomingDirection: { x: 0, z: -1 },
+    });
+    let previous = sampleWalkingSegment(segment, 0);
+    let pivoted = false;
+    let maximumTurn = 0;
+    for (let frame = 1; frame <= Math.ceil(segment.duration * 60); frame++) {
+      const sample = sampleWalkingSegment(segment, frame / 60);
+      const distance = Math.hypot(
+        sample.world.x - previous.world.x,
+        sample.world.z - previous.world.z
+      );
+      const difference = sample.facingAngle - previous.facingAngle;
+      const turn = Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)));
+      maximumTurn = Math.max(maximumTurn, turn);
+      if (distance < 1e-6 && turn > 1e-6) pivoted = true;
+      if (distance > 1e-6) expect(Math.abs(sample.facingAngle)).toBeLessThan(1e-5);
+      expect(sample.world.z).toBeCloseTo(start.z);
+      expect(
+        geometry.isSweptSpaceClear(
+          { x: previous.world.x * 5, y: 0, z: previous.world.z * 5 },
+          { x: sample.world.x * 5, y: 0, z: sample.world.z * 5 },
+          SURFACE_BODY_RADIUS_FEET,
+          0,
+          5
+        )
+      ).toBe(true);
+      previous = sample;
+    }
+    expect(pivoted).toBe(true);
+    expect(maximumTurn).toBeLessThan(Math.PI / 12);
+    expect(previous.world).toEqual(target);
+  } finally {
+    context.adapter.disposeMovementRange();
+  }
+});
+
+test('click-to-walk in a flat furnished interior uses collision-aware movement even without terrain volumes', () => {
+  const cover = { min: { x: 1.1, y: 0, z: 0.1 }, max: { x: 1.9, y: 0.6, z: 0.9 } };
+  const context = furnishedInterior([cover]);
+  const { token, adapter } = context;
+  let crossedFurniture = false;
+  try {
+    expect(adapter.requestMoveToGrid(token, 3, 0)).toBeTruthy();
+    finish(context, (actor) => {
+      const body = {
+        min: { x: actor.world.x - 0.1, y: actor.world.y + 1e-6, z: actor.world.z - 0.1 },
+        max: { x: actor.world.x + 0.1, y: actor.world.y + 1, z: actor.world.z + 0.1 },
+      };
+      if (boundsIntersectSolid(body, cover)) crossedFurniture = true;
+    });
+    expect(crossedFurniture).toBe(false);
+    expect(token.world).toEqual({ x: 3.5, y: 0, z: 0.5 });
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each([
+  [1.2, true],
+  [1, true],
+  [0.99, false],
+])(
+  'a %s-foot furniture gap uses physical clearance rather than blocking its whole grid square',
+  (gap, passable) => {
+    const covers = [
+      { min: { x: 0, y: 0, z: 1 }, max: { x: 2, y: 0.6, z: 4 } },
+      { min: { x: (10 + gap) / 5, y: 0, z: 1 }, max: { x: 10, y: 0.6, z: 4 } },
+    ];
+    const x = (10 + gap / 2) / 5;
+    const context = furnishedInterior(covers, { x, y: 0, z: 0.5 });
+    const { token, adapter } = context;
+    try {
+      const range = adapter.getTokenMovementRange(token);
+      const goal = { x: x * 5, y: 0, z: 12.5 };
+      const route = getSurfaceRoute(range, Math.floor(x), 2, { heightFeet: 0, nearFeet: goal });
+      if (!passable) {
+        expect(route).toBeNull();
+        return;
+      }
+      expect(route).not.toBeNull();
+      expect(
+        adapter.requestMoveToSurface(token, {
+          kind: 'floor',
+          point: { x, y: 0, z: 2.5 },
+          normal: { x: 0, y: 1, z: 0 },
+        })
+      ).toBeTruthy();
+      let overlap = false;
+      finish(context, (actor) => {
+        const body = {
+          min: { x: actor.world.x - 0.1, y: 1e-6, z: actor.world.z - 0.1 },
+          max: { x: actor.world.x + 0.1, y: 1, z: actor.world.z + 0.1 },
+        };
+        if (covers.some((cover) => boundsIntersectSolid(body, cover))) overlap = true;
+      });
+      expect(overlap).toBe(false);
+      expect(token.world.x).toBeCloseTo(x, 6);
+      expect(token.world.z).toBeCloseTo(2.5, 6);
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test.each([false, true])(
+  'surface routes avoid local furniture rather than walking through it on a connected map %s',
+  (connected) => {
+    const engine = new TerrainEngine(5, 3);
+    const coverBounds = [
+      {
+        min: { x: 2.1, y: 0, z: 1.1 },
+        max: { x: 2.9, y: 0.6, z: 1.9 },
+      },
+    ];
+    const map = {
+      id: 'floor',
+      grid: { cols: 5, rows: 3, tileWorldSize: 1 },
+      terrain: { coverBounds },
+    };
+    const gm = {
+      terrainEngine: engine,
+      campaignMapId: map.id,
+      spatial: { tileWorldSize: 1 },
+      ...(connected
+        ? {
+            campaignWorld: {
+              mapRevision: 0,
+              getMapSnapshot: () => map,
+              listLocationMaps: () => [{ id: map.id }],
+              getObstacles: ({ mapId }) => {
+                if (mapId !== map.id)
+                  throw new Error('Movement must query the authorized active area');
+                return [];
+              },
+              getMapGeometry: () => engine.geometry,
+              toCampaignPosition: (_id, point) => ({
+                x: point.x * 5,
+                y: point.y * 5,
+                z: point.z * 5,
+              }),
+              toCampaignBounds: (_id, bounds) => bounds,
+            },
+          }
+        : { placeableMeshPool: { _revision: 0, targetingCoverBounds: () => coverBounds } }),
+    };
+    const geometry = navigationGeometry(gm);
+    const range = buildSurfaceRange({
+      geometry,
+      start: { gridX: 0, gridY: 1, heightFeet: 0 },
+      speedFeet: 40,
+    });
+    expect(
+      getSurfaceRoute(range, 2, 1, {
+        heightFeet: 0,
+        nearFeet: { x: 12.5, y: 0, z: 7.5 },
+      })
+    ).toBeNull();
+    const route = getSurfaceRoute(range, 4, 1, { heightFeet: 0 });
+    expect(route).not.toBeNull();
+    expect(
+      route.some((cell) => Math.abs((cell.zFeet ?? (cell.gridY + 0.5) * 5) - 7.5) > 1e-7)
+    ).toBe(true);
+    let previous = { x: 2.5, y: 0, z: 7.5 };
+    for (const cell of route) {
+      const next = {
+        x: cell.xFeet ?? (cell.gridX + 0.5) * 5,
+        y: cell.heightFeet,
+        z: cell.zFeet ?? (cell.gridY + 0.5) * 5,
+      };
+      expect(geometry.isSweptSpaceClear(previous, next, SURFACE_BODY_RADIUS_FEET, 0, 5)).toBe(true);
+      previous = next;
+    }
+    expect(
+      geometry.isSweptSpaceClear({ x: 2.5, y: 0, z: 7.5 }, { x: 22.5, y: 0, z: 7.5 }, 0.5, 0, 5)
+    ).toBe(false);
+    expect(
+      geometry.isSpaceClear({
+        min: { x: 11, y: 5, z: 6 },
+        max: { x: 14, y: 10, z: 9 },
+      })
+    ).toBe(true);
+    coverBounds.length = 0;
+    if (connected) gm.campaignWorld.mapRevision++;
+    else gm.placeableMeshPool._revision++;
+    expect(
+      geometry.isSpaceClear({
+        min: { x: 11, y: 0.001, z: 6 },
+        max: { x: 14, y: 5, z: 9 },
+      })
+    ).toBe(true);
+  }
+);
 
 test('a live creature walks the approved stair route, spends its cost and saves upper-floor support', () => {
   const context = fixture();

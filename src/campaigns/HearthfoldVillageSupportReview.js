@@ -22,7 +22,7 @@ import {
   hearthfoldStorehouseFloor,
   hearthfoldVillageInteriorFurniture,
   hearthfoldVillageYardFurniture,
-  hearthfoldVillageShrineWindows,
+  hearthfoldVillageInteriorWindows,
 } from '../terrain/generation/HearthfoldVillageSupport.js';
 import { hearthfoldAuthoredPlacement } from '../terrain/generation/HearthfoldPlacements.js';
 import { HEARTHFOLD_CHAPEL_KIT } from '../config/assets/HearthfoldAssets.js';
@@ -343,7 +343,7 @@ export function prepareHearthfoldVillageSupportLayout(input, context, options = 
     .flatMap(({ areas }) => areas)
     .find(({ areaId }) => areaId === 'village-shrine');
   const shrineMap = scene.maps.find(({ id }) => id === shrineArea.mapId);
-  shrineMap.terrain.placeables = hearthfoldVillageShrineWindows(shrineMap, shrine);
+  shrineMap.terrain.placeables = hearthfoldVillageInteriorWindows(shrineMap, shrine);
   addHearthfoldWindows(scene, owner, shrineMap, 0, shrine);
   for (const [index, passage] of scene.logicalPassages
     .filter(({ version }) => version === 6)

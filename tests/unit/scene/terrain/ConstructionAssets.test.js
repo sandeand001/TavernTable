@@ -1,10 +1,13 @@
 import * as three from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   buildConstructionAssets,
   clipConstructionReplacementFace,
   releaseConstructionAssets,
   plannedDungeonWallSpec,
   plannedDungeonShapeWallSpecs,
+  advanceConstructionAnimations,
+  publicNativeBuildingModelsReady,
 } from '../../../../src/scene/terrain/ConstructionAssets.js';
 import { createDungeonAreaWalls } from '../../../../src/campaigns/InteriorDungeonWalls.js';
 import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
@@ -21,6 +24,21 @@ import {
   createHearthfoldSmithy,
 } from '../../../../src/terrain/generation/HearthfoldCottage.js';
 import { buildConstructionDetails } from '../../../../src/scene/terrain/ConstructionDetails.js';
+import { createHearthfoldVillageSupport } from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
+import { HEARTHFOLD_VILLAGE_SUPPORT } from '../../../../src/config/assets/HearthfoldVillageAssets.js';
+
+test('new native public shells replace proxy solids only after all of their source parts are ready', () => {
+  const profile = HEARTHFOLD_VILLAGE_SUPPORT.windmill;
+  const placeables = [profile.sourceShell, profile.sourceRoof, profile.sourceMotion].map(
+    (modelKey) => ({ modelKey, type: 'path' })
+  );
+  const map = { terrain: { placeables } };
+  const metadata = new Map(placeables.slice(0, 2).map((source, index) => [index, { source }]));
+  const pool = { _metadata: new Map([['native', metadata]]) };
+  expect(publicNativeBuildingModelsReady(map, pool)).toBe(false);
+  metadata.set(2, { source: placeables[2] });
+  expect(publicNativeBuildingModelsReady(map, pool)).toBe(true);
+});
 
 const unit = 0.2;
 const makeSpec = ({ building = {}, ...overrides } = {}) =>
@@ -80,6 +98,56 @@ const assemble = (specs, options) =>
     ...options,
   });
 const bounds = (object) => new three.Box3().setFromObject(object, true);
+
+test('native mill motion is not frozen by repeated-mesh instancing and releases its frame subscription', async () => {
+  const source = new three.Group();
+  const body = new three.BoxGeometry(2, 5, 2).translate(0, 2.5, 0).toNonIndexed();
+  const door = new three.BoxGeometry(0.3, 0.8, 0.05).translate(0, 0.8, 1).toNonIndexed();
+  const shell = new three.Mesh(mergeGeometries([body, door]), new three.MeshBasicMaterial());
+  body.dispose();
+  door.dispose();
+  shell.name = 'HF_Vil_Building_Windmill_01';
+  const sails = new three.Mesh(new three.BoxGeometry(3, 0.1, 0.1), shell.material);
+  sails.name = 'HF_Vil_Building_Windmill_01_Sails';
+  shell.add(sails);
+  source.add(shell);
+  source.animations = [
+    new three.AnimationClip('Loop', 1, [
+      new three.QuaternionKeyframeTrack(
+        `${sails.name}.quaternion`,
+        [0, 1],
+        [0, 0, 0, 1, 0, 0, 1, 0]
+      ),
+    ]),
+  ];
+  const specs = [0, 50].map((xFeet, index) =>
+    createStructure(
+      createHearthfoldVillageSupport('windmill', { id: `mill-${index}`, xFeet, zFeet: 20 })
+    )
+  );
+  const assets = await assemble(specs, {
+    modelAssetCache: { getModel: async () => source.clone(true) },
+  });
+  expect(assets._constructionMotion).toHaveLength(2);
+  advanceConstructionAnimations(assets, 500);
+  for (const { model } of assets._constructionMotion) {
+    expect(model.getObjectByName(sails.name).quaternion.z).toBeGreaterThan(0.5);
+    const meshes = [];
+    model.traverse((node) => {
+      if (node.isMesh) meshes.push(node);
+    });
+    expect(meshes).toHaveLength(1);
+    expect(model.getObjectByName(sails.name).visible).toBe(true);
+  }
+  expect(sails.quaternion.z).toBe(0);
+  assets._stopConstructionAnimation = jest.fn();
+  releaseConstructionAssets(assets);
+  expect(assets._stopConstructionAnimation).toHaveBeenCalledTimes(1);
+  expect(assets._constructionMotion).toHaveLength(0);
+  shell.geometry.dispose();
+  sails.geometry.dispose();
+  shell.material.dispose();
+});
 
 test('Hearthfold walls leave rotated doorways and windows clear while covering adjacent wall', async () => {
   const facadeModelKey = 'hearthfold-mod-wall-plaster';

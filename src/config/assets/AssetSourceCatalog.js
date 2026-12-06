@@ -663,6 +663,30 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-interiors',
+    group: 'biome-structures',
+    name: 'Hearthfold Interiors',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-interiors-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 525,
+    distinctAssets: 244,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-interiors'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-building-furnishings',
+        consumer: 'src/campaigns/HearthfoldCityResidencesReview.js',
+        detail:
+          'Purpose-specific domestic storage, washing, kitchen fixtures and noble furnishings',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-village',
     group: 'biome-structures',
     name: 'Hearthfold Village',

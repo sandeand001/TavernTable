@@ -1,3 +1,5 @@
+import { HEARTHFOLD_CITY_RESIDENCES } from './HearthfoldCityAssets.js';
+
 export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   storehouse: Object.freeze({
     version: 'hearthfold-receiving-storehouse-v1',
@@ -75,10 +77,414 @@ export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
     origin: Object.freeze({ x: 0, z: 0 }),
     mode: 'open',
   }),
+  familyCottage: Object.freeze({
+    version: 'hearthfold-family-cottage-v1',
+    name: 'Family Cottage',
+    length: 8.34,
+    width: 5.74,
+    heightFeet: 30,
+    floorMetres: 0.417067289352417,
+    origin: Object.freeze({ x: -0.34034836292266846, z: -0.34026074409484863 }),
+    mode: 'separate',
+    storeys: 2,
+    doorU: 0.5 - 0.9 / 8.34,
+    doorWidth: 1.18,
+    doorHeight: 6.8,
+    sourceShell: 'hearthfold-family-cottage-walls',
+    sourceRoof: 'hearthfold-family-cottage-roof',
+    sourceWalls: Object.freeze({ bottom: 0.3170673, top: 3.3670673, thickness: 0.2 }),
+    sourcePeak: 7.05,
+    sourceWindows: Object.freeze(
+      [
+        {
+          floor: 0,
+          side: 'south',
+          x: -3.34035,
+          z: 2.52974,
+          width: 0.93,
+          sill: 1.63707,
+          height: 1,
+          insideAlong: 12.5,
+        },
+        {
+          floor: 0,
+          side: 'south',
+          x: 1.70965,
+          z: 2.52974,
+          width: 1.28,
+          sill: 1.63707,
+          height: 1,
+          insideAlong: 32.5,
+        },
+        {
+          floor: 0,
+          side: 'north',
+          x: -1.54035,
+          z: -3.21026,
+          width: 0.98,
+          sill: 1.63707,
+          height: 1,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 0,
+          side: 'north',
+          x: 2.05965,
+          z: -3.21026,
+          width: 0.98,
+          sill: 1.63707,
+          height: 1,
+          insideAlong: 32.5,
+        },
+        {
+          floor: 0,
+          side: 'west',
+          x: -4.51035,
+          z: -0.64026,
+          width: 0.98,
+          sill: 1.63707,
+          height: 1,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'south',
+          x: 1.50965,
+          z: 1.93974,
+          width: 0.83,
+          sill: 4.56479,
+          height: 0.85,
+          insideAlong: 32.5,
+        },
+        {
+          floor: 1,
+          side: 'west',
+          x: -4.51035,
+          z: -0.34026,
+          width: 0.7,
+          sill: 4.06707,
+          height: 0.8,
+          insideAlong: 12.5,
+        },
+      ].map(Object.freeze)
+    ),
+    extraDoors: Object.freeze([
+      Object.freeze({
+        id: 'side',
+        side: 'east',
+        u: 0.5 - 1.2 / 5.74,
+        widthFeet: (0.98 * 10) / 3,
+        heightFeet: (1.98 * 10) / 3,
+      }),
+    ]),
+  }),
+  longhouse: Object.freeze({
+    version: 'hearthfold-longhouse-v1',
+    name: 'Longhouse',
+    length: 10.2648964,
+    width: 5.2865062,
+    heightFeet: 30,
+    floorMetres: 0.4157146215438843,
+    origin: Object.freeze({ x: -0.007002830505371094, z: -0.19967031478881836 }),
+    mode: 'separate',
+    storeys: 1,
+    doorU: 0.5 - 2.4 / 10.2648964,
+    doorWidth: 1.13,
+    doorHeight: 6.7,
+    sourceShell: 'hearthfold-longhouse-walls',
+    sourceRoof: 'hearthfold-longhouse-roof',
+    sourceWalls: Object.freeze({ bottom: 0.3157146, top: 3.2131228, thickness: 0.2 }),
+    sourcePeak: 7.5,
+    sourceWindows: Object.freeze(
+      [
+        {
+          floor: 0,
+          side: 'south',
+          x: -4.007,
+          z: 2.44358,
+          width: 0.78,
+          sill: 1.36571,
+          height: 0.8,
+          insideAlong: 7.5,
+        },
+        {
+          floor: 0,
+          side: 'south',
+          x: -0.607,
+          z: 2.44358,
+          width: 0.78,
+          sill: 1.36571,
+          height: 0.8,
+          insideAlong: 27.5,
+        },
+        {
+          floor: 0,
+          side: 'north',
+          x: -3.007,
+          z: -2.84292,
+          width: 0.78,
+          sill: 1.36571,
+          height: 0.8,
+          insideAlong: 22.5,
+        },
+        {
+          floor: 0,
+          side: 'north',
+          x: 0.993,
+          z: -2.84292,
+          width: 0.78,
+          sill: 1.36571,
+          height: 0.8,
+          insideAlong: 37.5,
+        },
+        {
+          floor: 0,
+          side: 'west',
+          x: -5.13945,
+          z: -0.19967,
+          width: 0.78,
+          sill: 1.36571,
+          height: 0.8,
+          insideAlong: 17.5,
+        },
+      ].map(Object.freeze)
+    ),
+    extraDoors: Object.freeze([
+      Object.freeze({
+        id: 'loading',
+        side: 'south',
+        u: 0.5 + 2.9 / 10.2648964,
+        widthFeet: (2.06 * 10) / 3,
+        heightFeet: 7,
+      }),
+    ]),
+  }),
+  windmill: Object.freeze({
+    version: 'hearthfold-windmill-v1',
+    name: 'Windmill',
+    length: 5.479104,
+    width: 5.4588654,
+    heightFeet: 30,
+    floorMetres: 0.55,
+    origin: Object.freeze({ x: -0.0024640560150146484, z: -0.3045867681503296 }),
+    mode: 'separate',
+    storeys: 3,
+    doorU: 0.5,
+    doorWidth: 1,
+    doorHeight: 7.1,
+    sourceShell: 'hearthfold-windmill-walls',
+    sourceRoof: 'hearthfold-windmill-roof',
+    sourceMotion: 'hearthfold-windmill-sails',
+    sourceDoorPosition: Object.freeze({ x: -0.001575, z: 2.0124720931 }),
+    sourceDoorOutline: Object.freeze(
+      [
+        [-0.50154, 0.55],
+        [0.49839, 0.55],
+        [0.49638, 2.14973],
+        [0.31163, 2.56564],
+        [0.11304, 2.6843],
+        [0.08675, 2.69072],
+        [-0.08675, 2.69072],
+        [-0.1135, 2.68431],
+        [-0.3138, 2.56564],
+        [-0.49961, 2.14973],
+      ].map(Object.freeze)
+    ),
+    sourceWalls: Object.freeze({ bottom: 0.55, top: 6.95, thickness: 0.28 }),
+    sourcePeak: 9.5,
+    round: true,
+    sourceWindows: Object.freeze(
+      [
+        {
+          floor: 0,
+          side: 'west',
+          x: -1.9843,
+          z: 1.25039,
+          width: 0.44,
+          sill: 1.53,
+          height: 0.84,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 0,
+          side: 'north',
+          x: 1.6834,
+          z: -2.17015,
+          width: 0.41,
+          sill: 1.58,
+          height: 0.84,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 0,
+          side: 'east',
+          x: 2.48096,
+          z: -0.39459,
+          width: 0.48,
+          sill: 2.18,
+          height: 0.84,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'east',
+          x: 1.85922,
+          z: 1.01671,
+          width: 0.44,
+          sill: 4.38,
+          height: 0.84,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'north',
+          x: -0.23777,
+          z: -2.59724,
+          width: 0.48,
+          sill: 4.63,
+          height: 0.84,
+          insideAlong: 17.5,
+        },
+      ].map(Object.freeze)
+    ),
+  }),
+  watermill: Object.freeze({
+    version: 'hearthfold-watermill-v1',
+    name: 'Watermill',
+    length: 6,
+    width: 7.2,
+    heightFeet: 30,
+    floorMetres: 0.0039066,
+    origin: Object.freeze({ x: 1.0430202, z: 0.6320968 }),
+    mode: 'separate',
+    storeys: 2,
+    doorU: 0.5 + 0.95 / 6,
+    doorWidth: 1.2,
+    doorHeight: 7.2,
+    sourceShell: 'hearthfold-watermill-walls',
+    sourceRoof: 'hearthfold-watermill-roof',
+    sourceMotion: 'hearthfold-watermill-wheel',
+    interiorWallHeightFeet: Object.freeze({ 1: 12 }),
+    sourceWalls: Object.freeze({ bottom: 0.0039066, top: 5.25, thickness: 0.2 }),
+    sourcePeak: 8.25,
+    roofAlongX: false,
+    sourceWindows: Object.freeze(
+      [
+        {
+          floor: 0,
+          side: 'south',
+          x: -0.50698,
+          z: 4.2321,
+          width: 0.71,
+          sill: 1.03891,
+          height: 0.73,
+          insideAlong: 2.5,
+          maxCreatureSize: 'tiny',
+        },
+        {
+          floor: 0,
+          side: 'east',
+          x: 4.04302,
+          z: 0.6321,
+          width: 0.71,
+          sill: 1.03891,
+          height: 0.73,
+          insideAlong: 17.5,
+          maxCreatureSize: 'tiny',
+        },
+        {
+          floor: 0,
+          side: 'west',
+          x: -1.95698,
+          z: 3.3821,
+          width: 0.61,
+          sill: 1.03891,
+          height: 0.68,
+          insideAlong: 27.5,
+          maxCreatureSize: 'tiny',
+        },
+        {
+          floor: 1,
+          side: 'south',
+          x: 1.04302,
+          z: 4.3571,
+          width: 0.91,
+          sill: 3.33891,
+          height: 0.88,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'north',
+          x: 1.04302,
+          z: -2.9679,
+          width: 0.76,
+          sill: 3.38891,
+          height: 0.78,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'east',
+          x: 4.04302,
+          z: 1.0071,
+          width: 0.76,
+          sill: 3.38891,
+          height: 0.78,
+          insideAlong: 17.5,
+        },
+        {
+          floor: 1,
+          side: 'west',
+          x: -1.95698,
+          z: 2.6571,
+          width: 0.76,
+          sill: 3.38891,
+          height: 0.78,
+          insideAlong: 27.5,
+        },
+        {
+          floor: 1,
+          side: 'south',
+          x: 1.04302,
+          z: 4.3571,
+          width: 0.46,
+          sill: 5.48891,
+          height: 0.53,
+          insideAlong: 17.5,
+          maxCreatureSize: 'tiny',
+        },
+      ].map(Object.freeze)
+    ),
+    extraDoors: Object.freeze([
+      Object.freeze({
+        id: 'rear',
+        side: 'north',
+        u: 0.5 - 1.4 / 6,
+        widthFeet: 3.5,
+        heightFeet: (2.05 * 10) / 3,
+      }),
+    ]),
+  }),
+  ...HEARTHFOLD_CITY_RESIDENCES,
 });
 
 export const HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS = Object.freeze(
   Object.values(HEARTHFOLD_VILLAGE_SUPPORT).map(({ version }) => version)
+);
+
+export const HEARTHFOLD_VILLAGE_WINDOW_VARIANTS = Object.freeze(
+  Object.entries(HEARTHFOLD_VILLAGE_SUPPORT).flatMap(([kind, profile]) =>
+    (profile.sourceWindows ?? []).map((part, index) =>
+      Object.freeze({
+        ...part,
+        profileVersion: profile.version,
+        interiorModelKey:
+          part.interiorModelKey ??
+          `hearthfold-village-window-${kind.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}-${index}`,
+      })
+    )
+  )
 );
 
 export function getHearthfoldVillageSupport(spec) {
@@ -143,6 +549,13 @@ export const HEARTHFOLD_VILLAGE_KIT = Object.freeze({
   apseShoulderNorth: 'hearthfold-apse-shoulder-north',
   apseShoulderSouth: 'hearthfold-apse-shoulder-south',
   apseJoiningGable: 'hearthfold-apse-joining-gable',
+  familyCottage: 'hearthfold-family-cottage-source',
+  longhouse: 'hearthfold-longhouse-source',
+  windmill: 'hearthfold-windmill-source',
+  watermill: 'hearthfold-watermill-source',
+  grainPile: 'hearthfold-mill-grain-pile',
+  grainSack: 'hearthfold-mill-grain-sack',
+  openGrain: 'hearthfold-mill-open-grain',
 });
 
 const source = (id, model, sourcePack, kind = 'construction-piece') => ({
@@ -169,6 +582,14 @@ const lookout = source(
   'hearthfold-camps-siege-travel'
 );
 const gate = source(K.gate, 'HF_Cmp_Palisade_Gate_01', 'hearthfold-camps-siege-travel');
+const familyCottage = source(
+  K.familyCottage,
+  'HF_Vil_House_Cottage_Medium_01',
+  'hearthfold-village'
+);
+const longhouse = source(K.longhouse, 'HF_Vil_House_Longhouse_01', 'hearthfold-village');
+const windmill = source(K.windmill, 'HF_Vil_Building_Windmill_01', 'hearthfold-village');
+const watermill = source(K.watermill, 'HF_Vil_Building_Watermill_01', 'hearthfold-village');
 const eave = source(
   'hearthfold-log-home-slate-eave',
   'HF_Mod_Roof_Slate_Slope_Eave_2m_01',
@@ -213,6 +634,70 @@ const cargoPlankSurface = {
 
 export const HEARTHFOLD_VILLAGE_ASSETS = Object.freeze(
   [
+    familyCottage,
+    longhouse,
+    windmill,
+    watermill,
+    source(K.grainPile, 'HF_Vil_Sack_Pile_02', 'hearthfold-village', 'furniture'),
+    source(K.grainSack, 'HF_Vil_Sack_Single_01', 'hearthfold-village', 'furniture'),
+    source(K.openGrain, 'HF_Vil_Sack_Open_03', 'hearthfold-village', 'furniture'),
+    ...[
+      [
+        familyCottage,
+        'hearthfold-family-cottage',
+        3.3670673,
+        null,
+        [
+          { minX: -0.92, maxX: -0.32, minY: 0.2, maxY: 1.26, minZ: 1.1, maxZ: 1.38 },
+          { minX: 1.75, maxX: 1.81, minY: 0.2, maxY: 1.21, minZ: -1.02, maxZ: -0.52 },
+        ],
+      ],
+      [
+        longhouse,
+        'hearthfold-longhouse',
+        3.2131228,
+        null,
+        [
+          { minX: -1.49, maxX: -0.915, minY: 0.2, maxY: 1.235, minZ: 1.07, maxZ: 1.37 },
+          { minX: 0.93, maxX: 1.965, minY: 0.2, maxY: 1.27, minZ: 1.07, maxZ: 1.37 },
+        ],
+      ],
+      [
+        windmill,
+        'hearthfold-windmill',
+        6.95,
+        'HF_Vil_Building_Windmill_01',
+        [{ minX: -0.26, maxX: 0.26, minY: 0.27, maxY: 1.36, minZ: 0.94, maxZ: 1.07 }],
+      ],
+      [
+        watermill,
+        'hearthfold-watermill',
+        5.25,
+        'HF_Vil_Building_Watermill_01',
+        [
+          { minX: 0.69, maxX: 1.3, minY: -0.001, maxY: 1.1, minZ: 1.95, maxZ: 2.4 },
+          { minX: -0.46, maxX: 0.1, minY: -0.001, maxY: 1.05, minZ: -1.5, maxZ: -1.32 },
+        ],
+      ],
+    ].flatMap(([original, prefix, eave, meshNode, meshComponentExclusions]) => [
+      derivative(`${prefix}-walls`, original, {
+        meshClipY: { side: 'below', height: eave / 2 },
+        ...(meshNode ? { meshNode } : {}),
+        meshComponentExclusions,
+      }),
+      derivative(`${prefix}-roof`, original, {
+        meshClipY: { side: 'above', height: eave / 2 },
+        ...(meshNode ? { meshNode } : {}),
+      }),
+    ]),
+    derivative('hearthfold-windmill-sails', windmill, {
+      meshNode: 'HF_Vil_Building_Windmill_01_Sails',
+      animationClip: 'Loop',
+    }),
+    derivative('hearthfold-watermill-wheel', watermill, {
+      meshNode: 'HF_Vil_Building_Watermill_01_Wheel',
+      animationClip: 'Loop',
+    }),
     source(K.cargoDoor, 'HF_Mod_Wall_Timber_DoorBarn_4m_01', 'hearthfold-modular-building'),
     source(K.hoist, 'HF_Mod_Gable_HoistBeam_01', 'hearthfold-modular-building'),
     derivative(K.cargoFloor, timberFloor, cargoPlankSurface),

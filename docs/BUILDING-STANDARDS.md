@@ -29,6 +29,13 @@ not a genuinely new building. Approval of a capacity brief is not approval of
 an unseen architectural design. Automated playability checks cannot replace
 that visual approval.
 
+The dedicated Hearthfold Interiors pack joins this full-source survey for
+current and future buildings. Select relevant furnishings, supplies, fixtures
+and room linings by purpose and architectural identity; do not force every new
+asset into a room or replace suitable pieces simply because a newer pack exists.
+The completed catalogue receives a separate review tracked in
+[TODO.md](../TODO.md). This does not authorize regenerating saved user campaigns.
+
 ## 2. Purpose-led, proportional interiors
 
 - Enclosed buildings receive enough expansion to become playable while retaining
@@ -91,6 +98,10 @@ is necessary, but does not make a placement believable or useful.
 
 - Plan continuous five-foot circulation routes using actual model bounds.
 - Keep entrances, door swings, windows, stairs, landings and workstations usable.
+- Keep the full physical door opening and both approaches clear. A clear
+  centreline does not excuse shelving or furniture covering part of the doorway.
+- Doors between rooms already visible on the same map offer door-state controls,
+  not a redundant view/travel action. Entrances to another map retain navigation.
 - Shelves and equipment require access from their working/front side, not merely
   an adjacent reachable cell.
 - Chairs face tables, paired benches face each other, and wall fixtures face into

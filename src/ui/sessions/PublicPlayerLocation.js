@@ -164,6 +164,7 @@ export default class PublicPlayerLocation {
     if (this.exteriorCavernWalls.has(id)) return this.exteriorCavernWalls.get(id);
     const openings = this.getLogicalPassages(id).filter((entry) => entry.side);
     const walls = createInteriorExteriorWalls(map, openings, {
+      wallHeightFeet: map.terrain.exteriorWallHeightFeet,
       assetPack:
         typeof map.terrain.exteriorWallModelKey === 'string' &&
         map.terrain.exteriorWallModelKey === HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome]

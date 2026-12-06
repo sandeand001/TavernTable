@@ -518,6 +518,10 @@ async function applyFlightCommand(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
   }
   let availability = this.getFlightCommandAvailability(token, kind, feet);
   if (!availability.allowed) throw new Error(availability.reason);
+  if (this._getManualAnimationState(token)?.furniturePlacement) {
+    const completed = await this.leaveFurniture(token);
+    if (!completed) throw new Error('The creature changed before it could leave the furniture');
+  }
   if (kind === 'drop') {
     dropFlight.call(this, this._ensureMovementState(token));
     return true;
@@ -1037,17 +1041,7 @@ export function installFlightMotionMethods(prototype) {
   prototype.requestFlyToPoint = requestFlyToPoint;
   prototype.releaseOpeningHold = releaseOpeningHold;
   prototype._dropToSurfacePoint = function (state, point) {
-    if (point.pose.kind === 'ground') {
-      const job = this._movementRoutes.get(state.token);
-      const destination = { ...job.destination, frameMapId: this.gameManager.campaignMapId };
-      job.continuing = true;
-      this._commitPlannedMovementCost(job);
-      const allowance = Math.max(0, job.settings.speed - job.spent);
-      this._finishPlannedMovement(state.token);
-      dropFlight.call(this, state);
-      this._landingMovementRedirects ||= new Map();
-      this._landingMovementRedirects.set(state.token, { destination, allowance });
-    } else dropFlight.call(this, state, { point });
+    dropFlight.call(this, state, { point });
   };
   prototype.applyFlightCommand = applyFlightCommand;
   prototype.getFlightStatus = getFlightStatus;

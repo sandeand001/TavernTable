@@ -133,7 +133,10 @@ export function createInteriorStairReliefGeometry({
   const bounds = {
     min: {
       x: opening.bounds.min.x - offset.x,
-      y: lowerFloor,
+      y:
+        flight.stairProfile === 'hearthfold-straight'
+          ? Math.max(lowerFloor, floor - offset.y - INTERIOR_STAIR_RELIEF_DEPTH_FEET)
+          : lowerFloor,
       z: opening.bounds.min.z - offset.z,
     },
     max: {
@@ -194,7 +197,10 @@ export function createInteriorStairReliefGeometry({
     (offset.z * map.grid.tileWorldSize) / 5
   );
   const floorWorld = (floor * map.grid.tileWorldSize) / 5;
-  const reliefScale = Math.min(1, INTERIOR_STAIR_RELIEF_DEPTH_FEET / depth);
+  const reliefScale =
+    flight.stairProfile === 'hearthfold-straight'
+      ? 1
+      : Math.min(1, INTERIOR_STAIR_RELIEF_DEPTH_FEET / depth);
   built.translate(0, -floorWorld, 0);
   built.scale(1, reliefScale, 1);
   built.translate(0, floorWorld, 0);

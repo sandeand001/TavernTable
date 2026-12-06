@@ -10,6 +10,7 @@ import {
 import CombatSession from '../../entities/characters/CombatSession.js';
 import FallingController from './FallingController.js';
 import TargetingController from './TargetingController.js';
+import { chooseFurnitureBunk } from './FurnitureChoice.js';
 
 const pendingCharacters = new WeakMap();
 
@@ -30,6 +31,7 @@ export function connectCharacterServices(gameManager, services) {
       falling: null,
       targeting: null,
       playerGameplay: gameManager.playerInput,
+      chooseFurnitureBunk: (token, levels) => chooseFurnitureBunk({ gameManager, token, levels }),
     };
     gameManager.characterServices = connected;
     return connected;
@@ -63,7 +65,11 @@ export function connectCharacterServices(gameManager, services) {
         (token) => gameManager.token3DAdapter?.isMovementInProgress?.(token) || false
       ),
   });
-  const connected = { ...services, combat };
+  const connected = {
+    ...services,
+    combat,
+    chooseFurnitureBunk: (token, levels) => chooseFurnitureBunk({ gameManager, token, levels }),
+  };
   gameManager.characterServices = connected;
   connected.falling = new FallingController({
     gameManager,

@@ -4,6 +4,63 @@ import { getModelSupportBounds } from '../../core/ModelPostProcessing.js';
 import { opaqueModelBounds } from './placeableSight.js';
 import TerrainSightMask from './TerrainSightMask.js';
 
+function completeOptionalAttributes(three, geometries) {
+  const templates = new Map();
+  for (const geometry of geometries)
+    for (const [name, attribute] of Object.entries(geometry.attributes))
+      if (!templates.has(name)) templates.set(name, attribute);
+  for (const geometry of geometries)
+    for (const [name, template] of templates) {
+      if (geometry.hasAttribute(name)) continue;
+      if (name !== 'color' && !/^uv[1-9]$/.test(name) && !name.startsWith('_'))
+        throw new Error(`Static placeable mesh is missing required "${name}" data`);
+      if (template.isInterleavedBufferAttribute)
+        throw new Error('Optional static model attributes must use noninterleaved buffers');
+      const ArrayType = template.array.constructor;
+      const attribute = new three.BufferAttribute(
+        new ArrayType(geometry.attributes.position.count * template.itemSize),
+        template.itemSize,
+        template.normalized
+      );
+      attribute.gpuType = template.gpuType;
+      if (name === 'color') {
+        if (![3, 4].includes(template.itemSize))
+          throw new Error('Static vertex colours must use RGB or RGBA components');
+        // White preserves uncoloured materials; missing UVs and sway weights stay neutral.
+        for (let index = 0; index < attribute.count; index++) {
+          attribute.setXYZ(index, 1, 1, 1);
+          if (template.itemSize === 4) attribute.setW(index, 1);
+        }
+      }
+      geometry.setAttribute(name, attribute);
+    }
+}
+
+export function createAuthoredModelAnimation(three, source, asset) {
+  const target = source.getObjectByName(asset.meshNode);
+  const clip = source.animations.find(({ name }) => name === asset.animationClip);
+  if (!target || !clip || !Number.isFinite(clip.duration) || clip.duration <= 0)
+    throw new Error(`The model is missing its declared animation: ${asset.id}`);
+  const chain = [];
+  for (let node = target; node; node = node.parent) {
+    chain.unshift(node);
+    if (node === source) break;
+  }
+  const model = new three.Group();
+  let parent = model;
+  for (const node of chain) {
+    const copy = node === target ? node.clone(true) : new three.Group().copy(node, false);
+    parent.add(copy);
+    parent = copy;
+  }
+  model.animations = source.animations.slice();
+  const mixer = new three.AnimationMixer(model);
+  mixer.clipAction(clip).play();
+  mixer.setTime(0);
+  model.updateMatrixWorld(true);
+  return { model, mixer, target: parent, restInverse: parent.matrixWorld.clone().invert() };
+}
+
 function connectedComponents(geometry) {
   const positions = geometry.getAttribute('position');
   const index = geometry.getIndex();
@@ -217,15 +274,34 @@ function addCaveWallRelief(geometry, profile, partial) {
 
 /** Bake the complete cached model pose into geometry owned by one instance group. */
 export function createPlaceableModelGeometry(three, root, modelKey = null) {
-  const supportBounds = getModelSupportBounds(three, root);
-  const sightBounds = opaqueModelBounds(three, root);
   const asset = getBiomeSceneryAsset(modelKey);
+  const selected = asset?.meshNode ? root.getObjectByName(asset.meshNode) : root;
+  if (!selected)
+    throw new Error(`The source model is missing its declared mesh: ${asset.meshNode}`);
+  let subtree = selected;
+  if (asset?.meshNode) {
+    root.updateMatrixWorld(true);
+    subtree = selected.clone(false);
+    if (selected.parent) subtree.applyMatrix4(selected.parent.matrixWorld);
+    subtree.updateMatrixWorld(true);
+  }
+  const supportBounds = getModelSupportBounds(three, subtree);
+  const sightBounds = opaqueModelBounds(three, subtree);
   const rotationY = asset?.meshRotationY;
   if (rotationY !== undefined && !Number.isFinite(rotationY))
     throw new Error('A modular terrain model has an invalid rotation');
-  const scaleZ = asset?.meshScaleZ;
-  if (scaleZ !== undefined && (!Number.isFinite(scaleZ) || scaleZ <= 0))
-    throw new Error('A modular terrain model has an invalid depth scale');
+  const modelScale = {};
+  const modelOffset = {};
+  for (const axis of ['x', 'y', 'z']) {
+    const scale = asset?.[`meshScale${axis.toUpperCase()}`];
+    const offset = asset?.[`meshOffset${axis.toUpperCase()}`];
+    if (scale !== undefined && (!Number.isFinite(scale) || scale <= 0))
+      throw new Error('A modular terrain model has an invalid dimension scale');
+    if (offset !== undefined && !Number.isFinite(offset))
+      throw new Error('A modular terrain model has an invalid dimension offset');
+    modelScale[axis] = scale ?? 1;
+    modelOffset[axis] = offset ?? 0;
+  }
   const clip = asset?.meshClip;
   const planes = clip
     ? Object.entries(clip).map(([axis, sign]) => {
@@ -265,7 +341,7 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
   }
   const parts = [];
   try {
-    root.traverse((child) => {
+    subtree.traverse((child) => {
       if (!child.isMesh) return;
       if (planes.length && Array.isArray(child.material))
         throw new Error('A clipped modular terrain model must use one material per mesh');
@@ -331,12 +407,8 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
           positions.needsUpdate = true;
           geometry.computeVertexNormals();
         }
-        if (asset?.meshOffsetZ !== undefined) {
-          if (!Number.isFinite(asset.meshOffsetZ))
-            throw new Error('A modular terrain model has an invalid depth offset');
-          geometry.translate(0, 0, asset.meshOffsetZ);
-        }
-        if (scaleZ !== undefined) geometry.scale(1, 1, scaleZ);
+        geometry.translate(modelOffset.x, modelOffset.y, modelOffset.z);
+        geometry.scale(modelScale.x, modelScale.y, modelScale.z);
         if (rotationY !== undefined) geometry.rotateY(rotationY);
         parts.push({ geometry, material: child.material });
         geometry = null;
@@ -346,15 +418,21 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
     });
   } catch (error) {
     for (const part of parts) part.geometry.dispose();
+    if (modelKey && error instanceof Error) error.message = `${modelKey}: ${error.message}`;
     throw error;
   }
   if (!parts.length) throw new Error('Static placeable model contains no meshes');
-  if (rotationY !== undefined || scaleZ !== undefined) {
+  if (
+    rotationY !== undefined ||
+    Object.values(modelScale).some((value) => value !== 1) ||
+    Object.values(modelOffset).some((value) => value !== 0)
+  ) {
     const transform = new three.Matrix4();
     if (rotationY !== undefined) transform.makeRotationY(rotationY);
-    if (scaleZ !== undefined) transform.multiply(new three.Matrix4().makeScale(1, 1, scaleZ));
-    if (asset?.meshOffsetZ !== undefined)
-      transform.multiply(new three.Matrix4().makeTranslation(0, 0, asset.meshOffsetZ));
+    transform.multiply(new three.Matrix4().makeScale(modelScale.x, modelScale.y, modelScale.z));
+    transform.multiply(
+      new three.Matrix4().makeTranslation(modelOffset.x, modelOffset.y, modelOffset.z)
+    );
     supportBounds.applyMatrix4(transform);
     sightBounds?.applyMatrix4(transform);
   }
@@ -388,6 +466,7 @@ export function createPlaceableModelGeometry(three, root, modelKey = null) {
       }
       vertexOffset += geometry.attributes.position.count;
     }
+    completeOptionalAttributes(three, geometries);
     const geometry = mergeGeometries(geometries, false);
     if (!geometry) throw new Error('Static placeable meshes have incompatible vertex attributes');
     geometry.clearGroups();

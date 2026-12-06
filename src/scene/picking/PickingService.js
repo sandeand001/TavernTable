@@ -259,6 +259,42 @@ export class PickingService {
         metrics: { raycasts: this._metrics.raycasts },
       };
     };
+    const furniture = gm.placeableMeshPool?.pickFurnitureByRay?.(this._raycaster);
+    if (furniture && tokenResult && usedTerrainMesh && !surface && !adapter?.isTacticalOverview?.())
+      tokenResult = adapter.pickTokenByRay(this._raycaster, { precise: true });
+    if (
+      furniture &&
+      furniture.distance <= terrainDistance + tileSize * 1e-4 &&
+      (!tokenResult ||
+        (!adapter?.isTacticalOverview?.() && furniture.distance < tokenResult.distance))
+    ) {
+      const point = furniture.target.floor;
+      const cell = gm.spatial.worldToGrid(point.x, point.z);
+      const geometry = gm.terrainEngine?.geometry;
+      const support = geometry
+        ? geometry.findSupport((point.x * 5) / tileSize, (point.z * 5) / tileSize, {
+            belowFeet: (point.y * 5) / tileSize + 1e-5,
+          })
+        : null;
+      return {
+        world: { ...point },
+        grid: { gx: cell.gridX, gy: cell.gridY },
+        furnitureId: furniture.target.bedId,
+        token: null,
+        ...(geometry
+          ? {
+              surface: {
+                kind: 'floor',
+                mapId: gm.campaignMapId,
+                surfaceId: support?.id ?? null,
+                point: { ...point },
+                normal: { x: 0, y: 1, z: 0 },
+              },
+            }
+          : {}),
+        metrics: { raycasts: this._metrics.raycasts },
+      };
+    }
     // A rendered board miss is background, not a hit on an infinite fallback plane.
     if (terrainMesh && !usedTerrainMesh) return tokenOnlyPick();
 
@@ -378,8 +414,21 @@ export class PickingService {
       );
       const box = new three.Box3();
       const point = new three.Vector3();
+      const connections = world.getConnections(mapId);
+      const markers = gm.threeSceneManager.scene.getObjectByName('LogicalPassageMarkers');
+      const hitTargets = gm.threeSceneManager.scene.getObjectByName('LogicalPassageHitTargets');
+      const hidden = gm.threeSceneManager._boundaryWallCutaway?.hidden;
+      const hiddenWindows = new Set(
+        (hitTargets?.children || [])
+          .filter(
+            (target) =>
+              Number.isInteger(target.userData.cutawayCell) && hidden?.[target.userData.cutawayCell]
+          )
+          .map((target) => target.userData.passageId)
+      );
       let closest = null;
-      for (const connection of world.getConnections(mapId)) {
+      for (const connection of connections) {
+        if (hiddenWindows.has(connection.id)) continue;
         for (const bounds of connectionFeatureBounds(world, connection, {
           mapId,
           geometry: gm.terrainEngine.geometry,
@@ -393,11 +442,12 @@ export class PickingService {
             closest = { connection, distance, world: local };
         }
       }
-      const markers = gm.threeSceneManager.scene.getObjectByName('LogicalPassageMarkers');
-      const hitTargets = gm.threeSceneManager.scene.getObjectByName('LogicalPassageHitTargets');
       if (markers?.visible || hitTargets?.visible) {
         const passages = new Map(
-          (world.getLogicalPassages?.(mapId) || []).map((passage) => [passage.id, passage])
+          [...connections, ...(world.getLogicalPassages?.(mapId) || [])].map((passage) => [
+            passage.id,
+            passage,
+          ])
         );
         const targets = [
           ...(markers?.visible ? markers.children : []),
@@ -405,7 +455,11 @@ export class PickingService {
         ];
         for (const hit of this._raycaster.intersectObjects(targets, false)) {
           const passage = passages.get(hit.object.userData.passageId);
-          if (passage && (!closest || hit.distance < closest.distance))
+          if (
+            passage &&
+            !hiddenWindows.has(passage.id) &&
+            (!closest || hit.distance < closest.distance)
+          )
             closest = {
               connection: passage,
               distance: hit.distance,
@@ -415,14 +469,14 @@ export class PickingService {
       }
       const doors = gm.threeSceneManager.scene.getObjectByName('MapDoors');
       if (doors?.visible) {
-        const connections = new Map(
-          world.getConnections(mapId).map((connection) => [connection.id, connection])
+        const doorConnections = new Map(
+          connections.map((connection) => [connection.id, connection])
         );
         for (const hit of this._raycaster.intersectObjects(
           doors.children.filter((object) => object.visible),
           false
         )) {
-          const connection = connections.get(hit.object.userData.connectionId);
+          const connection = doorConnections.get(hit.object.userData.connectionId);
           if (connection && (!closest || hit.distance < closest.distance))
             closest = {
               connection,
@@ -433,6 +487,44 @@ export class PickingService {
       }
       if (!closest) return null;
       const epsilon = gm.spatial.tileWorldSize * 1e-4;
+      // Authored frames can protrude beyond their logical opening plane.
+      if (closest.connection.kind === 'window') {
+        const opening = hitTargets?.children.find(
+          (target) =>
+            target.userData.passageId === closest.connection.id &&
+            target.name.startsWith('LogicalPassageOpeningHit:')
+        );
+        if (opening) {
+          opening.updateWorldMatrix(true, false);
+          box.setFromObject(opening);
+          const center = box.getCenter(new three.Vector3());
+          const normal =
+            opening.userData.openingNormalAxis ??
+            (['east', 'west'].includes(closest.connection.side) ? 'x' : 'z');
+          const along = normal === 'x' ? 'z' : 'x';
+          const frame = gm.placeableMeshPool
+            ?.windowFrameBounds?.()
+            .find(
+              (bounds) =>
+                bounds.min[along] <= center[along] + epsilon &&
+                bounds.max[along] >= center[along] - epsilon &&
+                bounds.min.y <= center.y + epsilon &&
+                bounds.max.y >= center.y - epsilon &&
+                bounds.min[normal] <= center[normal] + epsilon &&
+                bounds.max[normal] >= center[normal] - epsilon
+            );
+          if (frame) {
+            box.min[normal] = Math.min(box.min[normal], frame.min[normal] - epsilon);
+            box.max[normal] = Math.max(box.max[normal], frame.max[normal] + epsilon);
+            if (ray.intersectBox(box, point))
+              closest = {
+                ...closest,
+                distance: ray.origin.distanceTo(point),
+                world: { x: point.x, y: point.y, z: point.z },
+              };
+          }
+        }
+      }
       const tokenHit = gm.token3DAdapter?.pickTokenByRay(this._raycaster, { precise: true });
       if (tokenHit?.token && tokenHit.distance <= closest.distance + epsilon) return null;
       const surfaces = new Set([

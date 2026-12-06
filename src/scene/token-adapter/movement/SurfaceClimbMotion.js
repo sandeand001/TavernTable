@@ -6,6 +6,7 @@ import {
 } from '../../../campaigns/CampaignSurfaceClimb.js';
 import { getSurfaceRoute, isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 import { wallHeightAtClock, wallClockAtHeight } from './WallMovement.js';
+import { prepareSurfacePoint } from './SurfaceMotion.js';
 import {
   ConnectionUnavailableError,
   windowCreatureDimensions,
@@ -138,6 +139,7 @@ function approachClimbPlan(token, surface, allowance, query) {
       heightFeet: (entry.world.y * 5) / gm.spatial.tileWorldSize,
     });
     if (!route) continue;
+    for (const point of route) prepareSurfacePoint(point, gm.spatial);
     const last = route.at(-1)?.world || token.world;
     const alignment =
       (Math.hypot(last.x - entry.world.x, last.z - entry.world.z) * 5) / gm.spatial.tileWorldSize;

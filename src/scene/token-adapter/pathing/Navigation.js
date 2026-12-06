@@ -123,6 +123,16 @@ function navigateToGrid(tokenEntry, gridX, gridY, options = {}) {
 
     let targetGridX = Number.isFinite(gridX) ? Math.round(gridX) : currentGridX;
     let targetGridY = Number.isFinite(gridY) ? Math.round(gridY) : currentGridY;
+    if (requestOptions.__targetWorld) {
+      if (!['x', 'y', 'z'].every((axis) => Number.isFinite(requestOptions.__targetWorld[axis])))
+        throw new Error('A physical movement goal requires a finite world position');
+      const mapped = spatial.worldToGrid(
+        requestOptions.__targetWorld.x,
+        requestOptions.__targetWorld.z
+      );
+      targetGridX = mapped.gridX;
+      targetGridY = mapped.gridY;
+    }
     const requestedTargetGridX = targetGridX;
     const requestedTargetGridY = targetGridY;
 
@@ -142,11 +152,13 @@ function navigateToGrid(tokenEntry, gridX, gridY, options = {}) {
       };
     }
 
-    const targetCenter = spatial.gridToWorld(
-      targetGridX + 0.5,
-      targetGridY + 0.5,
-      this._getTerrainHeight(targetGridX, targetGridY)
-    );
+    const targetCenter =
+      requestOptions.__targetWorld ??
+      spatial.gridToWorld(
+        targetGridX + 0.5,
+        targetGridY + 0.5,
+        this._getTerrainHeight(targetGridX, targetGridY)
+      );
     const sameTile =
       currentGridX === targetGridX &&
       currentGridY === targetGridY &&
@@ -258,9 +270,9 @@ function navigateToGrid(tokenEntry, gridX, gridY, options = {}) {
 
     const targetCenterX = targetGridX + 0.5;
     const targetCenterY = targetGridY + 0.5;
-    let targetCenterWorld = null;
+    let targetCenterWorld = requestOptions.__targetWorld ?? null;
     try {
-      targetCenterWorld = spatial.gridToWorld(
+      targetCenterWorld ??= spatial.gridToWorld(
         targetCenterX,
         targetCenterY,
         Number.isFinite(targetHeightLevel) ? targetHeightLevel : fallbackHeight

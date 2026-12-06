@@ -7,6 +7,8 @@ import { getBiomeSceneryAsset } from '../../../config/assets/BiomeSceneryAssets.
 import {
   getHearthfoldShelfFinish,
   getHearthfoldClothPalette,
+  getHearthfoldBeddingPalette,
+  getHearthfoldBeddingPaintMasks,
   HEARTHFOLD_CLOTH_PAINT_MASKS,
   HEARTHFOLD_SHELF_PAINT_MASK,
   HEARTHFOLD_TAILOR_KIT,
@@ -20,6 +22,10 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
   if (typeof modelKey !== 'string') throw new TypeError('The scenery model identifier is invalid');
   const shelfFinish = getHearthfoldShelfFinish(placement.variantKey);
   const clothPalette = getHearthfoldClothPalette(placement.variantKey);
+  const beddingPalette = getHearthfoldBeddingPalette(placement.variantKey);
+  const beddingMasks = beddingPalette && getHearthfoldBeddingPaintMasks(modelKey);
+  if (beddingPalette && !beddingMasks)
+    throw new Error('A Hearthfold bedding palette requires a supported bed model');
   if (shelfFinish && modelKey !== HEARTHFOLD_VILLAGE_SHOP_KIT.shelves)
     throw new Error('A Hearthfold shelf finish requires the standing shop shelf model');
   if (clothPalette && modelKey !== HEARTHFOLD_TAILOR_KIT.cloth)
@@ -29,7 +35,7 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
   const profile =
     hearthfold ||
     (Object.hasOwn(EXOTIC_BIOME_APPEARANCES, biomeKey) && EXOTIC_BIOME_APPEARANCES[biomeKey]);
-  if (!profile && !shelfFinish && !clothPalette) return null;
+  if (!profile && !shelfFinish && !clothPalette && !beddingPalette) return null;
   const seed = Number.isFinite(placement.biomeSeed) ? placement.biomeSeed >>> 0 : 0;
   const identity = [
     biomeKey,
@@ -47,6 +53,7 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
       profile && `exotic:${biomeKey}:${variant}`,
       shelfFinish?.variantKey,
       clothPalette?.variantKey,
+      beddingPalette?.variantKey,
     ]
       .filter(Boolean)
       .join('|'),
@@ -57,6 +64,11 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
     glow: profile ? profile.glow : 0,
     shelfFinish,
     clothPalette,
+    beddingPalette: beddingPalette && {
+      ...beddingPalette,
+      colors: beddingPalette.colors.slice(0, beddingMasks.length),
+    },
+    beddingMasks,
   };
 }
 
@@ -86,7 +98,12 @@ export function preparePlaceableMaterials(three, source, appearance = null) {
       }
     }
     const shelfPaint = appearance.shelfFinish?.color;
-    if (shelfPaint != null || appearance.clothPalette || (appearance.tint !== null && material.map))
+    if (
+      shelfPaint != null ||
+      appearance.clothPalette ||
+      appearance.beddingPalette ||
+      (appearance.tint !== null && material.map)
+    )
       installTextureAppearance(three, material, appearance);
     material.needsUpdate = true;
     return material;
@@ -111,10 +128,11 @@ export function compensateCrystalOpacity(three, materials) {
 
 function installTextureAppearance(three, material, appearance) {
   const shelfPaint = appearance.shelfFinish?.color;
-  const cloth = appearance.clothPalette;
+  const cloth = appearance.clothPalette || appearance.beddingPalette;
+  const bedding = !!appearance.beddingPalette;
   const tint = appearance.tint !== null;
   const paint = shelfPaint != null;
-  const masks = HEARTHFOLD_CLOTH_PAINT_MASKS;
+  const masks = appearance.beddingMasks || HEARTHFOLD_CLOTH_PAINT_MASKS;
   if (cloth && cloth.colors.length !== masks.length)
     throw new Error('The cloth palette does not match its measured fabric regions');
   const marker = 'diffuseColor *= sampledDiffuseColor;';
@@ -141,7 +159,13 @@ function installTextureAppearance(three, material, appearance) {
     ? `
     for (int region = 0; region < ${masks.length}; region++) {
       if (all(greaterThanEqual(vMapUv, uClothPaintRects[region].xy))
-        && all(lessThanEqual(vMapUv, uClothPaintRects[region].zw))) {
+        && all(lessThanEqual(vMapUv, uClothPaintRects[region].zw))
+        ${
+          bedding
+            ? `&& all(greaterThanEqual(vClothPaintPosition, uClothPaintMin[region]))
+        && all(lessThanEqual(vClothPaintPosition, uClothPaintMax[region]))`
+            : ''
+        }) {
         float clothShade = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))
           / uClothPaintLuminance[region];
         sampledDiffuseColor.rgb = uClothPaintColors[region] * clothShade;
@@ -177,6 +201,25 @@ function installTextureAppearance(three, material, appearance) {
       uniform vec4 uClothPaintRects[${masks.length}];
       uniform float uClothPaintLuminance[${masks.length}];
       ${shader.fragmentShader}`;
+      if (bedding) {
+        if (!shader.vertexShader.includes('#include <begin_vertex>'))
+          throw new Error('Bedding recolouring requires the model-position shader seam');
+        shader.uniforms.uClothPaintMin = {
+          value: masks.map((mask) => new three.Vector3(...mask.min)),
+        };
+        shader.uniforms.uClothPaintMax = {
+          value: masks.map((mask) => new three.Vector3(...mask.max)),
+        };
+        shader.vertexShader = `varying vec3 vClothPaintPosition;\n${shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvClothPaintPosition = position;'
+        )}`;
+        shader.fragmentShader = `
+        varying vec3 vClothPaintPosition;
+        uniform vec3 uClothPaintMin[${masks.length}];
+        uniform vec3 uClothPaintMax[${masks.length}];
+        ${shader.fragmentShader}`;
+      }
     }
     if (paint) {
       if (!this.map) throw new Error('Shelf painting requires its authored diffuse texture');
@@ -204,5 +247,5 @@ function installTextureAppearance(three, material, appearance) {
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', chunk);
   };
   material.customProgramCacheKey = () =>
-    `${originalKey}${tint ? '|exotic-map-luma-v1' : ''}${paint ? '|hearthfold-shelf-paint-v1' : ''}${cloth ? `|hearthfold-cloth-palette-v1:${masks.length}` : ''}`;
+    `${originalKey}${tint ? '|exotic-map-luma-v1' : ''}${paint ? '|hearthfold-shelf-paint-v1' : ''}${cloth ? `|hearthfold-cloth-palette-v1:${masks.length}` : ''}${bedding ? '|bedding-position-v1' : ''}`;
 }

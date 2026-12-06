@@ -67,6 +67,7 @@ export default class CloudHostSessionUpdates {
             mapId,
             gridX: target.gridX,
             gridY: target.gridY,
+            ...(target.bunk ? { bunk: copy(target.bunk) } : {}),
             ...pickedGroundSurface(target.wallSurface, gameManager.spatial?.tileWorldSize),
           },
         },

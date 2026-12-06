@@ -1,5 +1,36 @@
 import { TerrainInputHandlers } from '../../../src/terrain/TerrainInputHandlers.js';
 
+test('camera rotation skips terrain picking and resumes brush hover afterward', () => {
+  const pickGroundSync = jest.fn(() => ({ grid: { gx: 4, gy: 5 } }));
+  const input = Object.create(TerrainInputHandlers.prototype);
+  input.gameManager = {
+    getViewMode: () => 'isometric',
+    is3DModeActive: () => true,
+    interactionManager: { isRotating3D: true },
+    pickingService: { pickGroundSync },
+    threeSceneManager: { canvas: null },
+  };
+  input.engine = {
+    isActive: true,
+    isValidGridPosition: () => true,
+    getSelectedPlaceable: () => null,
+    moveBrushTo: jest.fn(),
+  };
+  input.cancelStroke = jest.fn();
+  input.updateHeightIndicator = jest.fn();
+  const event = { clientX: 10, clientY: 20, buttons: 2 };
+
+  input.handleMouseMove(event);
+  expect(pickGroundSync).not.toHaveBeenCalled();
+  expect(input.engine.moveBrushTo).not.toHaveBeenCalled();
+  expect(input.cancelStroke).toHaveBeenCalledTimes(1);
+
+  input.gameManager.interactionManager.isRotating3D = false;
+  input.handleMouseMove({ ...event, buttons: 0 });
+  expect(pickGroundSync).toHaveBeenCalledTimes(1);
+  expect(input.engine.moveBrushTo).toHaveBeenCalledWith(4, 5);
+});
+
 describe('TerrainInputHandlers getGridCoordinatesFromEvent (3D picking)', () => {
   beforeEach(() => {
     jest.resetAllMocks();

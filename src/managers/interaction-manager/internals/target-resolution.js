@@ -49,7 +49,13 @@ export async function resolvePointerTarget(mgr, event) {
     }
   }
 
-  if (!token && !wallSurface && Number.isFinite(gridX) && Number.isFinite(gridY)) {
+  if (
+    !token &&
+    !wallSurface &&
+    !groundPick?.furnitureId &&
+    Number.isFinite(gridX) &&
+    Number.isFinite(gridY)
+  ) {
     token = gm?.tokenManager?.findExistingTokenAt?.(gridX, gridY) || null;
     if (!canSelectGridToken(gm, token, groundPick)) token = null;
   }
@@ -58,6 +64,7 @@ export async function resolvePointerTarget(mgr, event) {
     gridX: Number.isFinite(gridX) ? gridX : null,
     gridY: Number.isFinite(gridY) ? gridY : null,
     token,
+    ...(groundPick?.furnitureId ? { furnitureId: groundPick.furnitureId } : {}),
     ...(wallSurface ? { wallSurface } : {}),
   };
 }
@@ -168,7 +175,7 @@ export function pick3DTarget(mgr, event) {
     let gridX = Number.isFinite(ground?.grid?.gx) ? Math.round(ground.grid.gx) : null;
     let gridY = Number.isFinite(ground?.grid?.gy) ? Math.round(ground.grid.gy) : null;
     let token = ground.token || null;
-    if (!token && !ground.surface && gridX != null && gridY != null) {
+    if (!token && !ground.surface && !ground.furnitureId && gridX != null && gridY != null) {
       const candidate = gm.tokenManager?.findExistingTokenAt?.(gridX, gridY) || null;
       if (canSelectGridToken(gm, candidate, ground)) token = candidate;
     }
@@ -200,7 +207,7 @@ export function pickSpriteTarget(mgr, event) {
     let ground = null;
     if (gm.is3DModeActive?.() && gm.pickingService?.pickGroundSync) {
       ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
-      if (!ground || (ground.surface && !ground.token)) return null;
+      if (!ground || ((ground.surface || ground.furnitureId) && !ground.token)) return null;
     }
     const gridCoords = mgr.getGridCoordinatesFromClick(event);
     if (!gridCoords) {

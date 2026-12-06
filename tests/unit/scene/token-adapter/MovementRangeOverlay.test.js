@@ -2,6 +2,7 @@ import * as three from 'three';
 import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { ThreeSceneManager } from '../../../../src/scene/ThreeSceneManager.js';
 import { setTokenMovementSettings } from '../../../../src/entities/creatures/TokenMovement.js';
+import { MovementRangeOverlay } from '../../../../src/scene/token-adapter/MovementRangeOverlay.js';
 
 function fixture(getHeight = () => 2) {
   const scene = new three.Scene();
@@ -41,6 +42,47 @@ function fixture(getHeight = () => 2) {
 }
 
 describe('Terrain-aligned reachable-tile overlay', () => {
+  test('normal exploration retains the outer reachable perimeter', async () => {
+    const { adapter, token, scene, gm } = fixture();
+    await adapter.setSelectedToken(token);
+    gm.characterServices = { combat: { active: false, isActionBusy: () => false } };
+    adapter.refreshMovementRange();
+    expect(scene.getObjectByName('TokenMovementRange').visible).toBe(true);
+    expect(adapter.getTokenMovementRange(token).tiles.size).toBeGreaterThan(1);
+    adapter.disposeMovementRange();
+  });
+
+  test('the layered outer perimeter ignores obstacle holes and duplicate fractional nodes', () => {
+    const layered = true;
+    const scene = new three.Scene();
+    const overlay = new MovementRangeOverlay(three, scene, 9, 1);
+    const cells = [];
+    for (let x = 0; x < 3; x++)
+      for (let z = 0; z < 3; z++)
+        if (x !== 1 || z !== 1)
+          cells.push({ gridX: x, gridY: z, height: 0, heightFeet: 0, layerId: 'ground' });
+    const range = {
+      layered,
+      tiles: new Map(
+        cells.map((cell) => [
+          layered ? `${cell.gridX},${cell.gridY}@terrain:0` : `${cell.gridX},${cell.gridY}`,
+          cell,
+        ])
+      ),
+      walls: new Map(),
+    };
+    range.tiles.set('0,0@terrain:0#nav-1', { ...cells[0], xFeet: 0.6, zFeet: 0.6 });
+    try {
+      overlay.update(range, { gridToWorld: (x, z, y) => ({ x, y, z }) });
+      const positions = overlay.mesh.geometry.getAttribute('position');
+      expect(positions.count).toBe(24);
+      for (let i = 0; i < positions.count; i++)
+        expect([0, 3].includes(positions.getX(i)) || [0, 3].includes(positions.getZ(i))).toBe(true);
+    } finally {
+      overlay.dispose();
+    }
+  });
+
   test('remains above a raised visual floor when the grid uses extra clearance', async () => {
     const { adapter, token, scene, gm } = fixture();
     gm.threeSceneManager._gridOverlayLineOffset = 0.045;

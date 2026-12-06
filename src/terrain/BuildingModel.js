@@ -995,13 +995,47 @@ export function buildingEntryDoor(spec) {
   return spec.building?.entryDoor ? { ...ENTRY_DOOR, ...spec.building.entryDoor } : ENTRY_DOOR;
 }
 
+export function buildingExteriorDoors(spec) {
+  const primary = buildingEntryDoor(spec);
+  return [
+    { ...primary, id: 'main' },
+    ...(getHearthfoldVillageSupport(spec)?.extraDoors ?? []).map((door) => ({
+      ...primary,
+      ...door,
+    })),
+  ];
+}
+
+export function buildingExteriorDoor(spec, id = 'main') {
+  const door = buildingExteriorDoors(spec).find((entry) => entry.id === id);
+  if (!door) throw new Error('Choose an existing building entrance');
+  return door;
+}
+
+export function buildingExteriorDoorLocalPoint(spec, id = 'main', offsetFeet = 0) {
+  const entry = buildingExteriorDoor(spec, id);
+  const profile = getHearthfoldVillageSupport(spec);
+  // The singular legacy override positions only the leaf, not its saved passage plane.
+  const authored = profile?.sourceDoorPositions?.[entry.id];
+  const elevation = buildingLevelElevation(spec, entry.floor);
+  if (!authored) return buildingWallPoint(spec, entry.side, entry.u, offsetFeet, elevation);
+  const point = {
+    x: ((authored.x - profile.origin.x) * 10) / 3,
+    y: elevation,
+    z: ((authored.z - profile.origin.z) * 10) / 3,
+  };
+  const axis = ['north', 'south'].includes(entry.side) ? 'z' : 'x';
+  point[axis] += (['south', 'east'].includes(entry.side) ? 1 : -1) * offsetFeet;
+  return point;
+}
+
 function balconyDoorOpening({ side, u, floor }) {
   return { ...ENTRY_DOOR, side, u, floor };
 }
 
 export function buildingWallApertures(spec) {
   return [
-    buildingEntryDoor(spec),
+    ...buildingExteriorDoors(spec),
     ...buildingWindows(spec),
     ...(spec.building?.balconies ?? []).map(balconyDoorOpening),
   ].map(({ side, u, floor, widthFeet, sillFeet, heightFeet }) => {

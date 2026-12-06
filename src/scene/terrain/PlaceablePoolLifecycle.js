@@ -29,6 +29,19 @@ export function disposePlaceableDepthPrepass(group) {
   group.depthPrepass = null;
 }
 
+export function stopPlaceableAnimation(group) {
+  group.stopAnimation?.();
+  group.stopAnimation = null;
+}
+
+export function disposePlaceableAnimation(group) {
+  stopPlaceableAnimation(group);
+  if (!group.animation) return;
+  group.animation.mixer.stopAllAction();
+  group.animation.mixer.uncacheRoot(group.animation.model);
+  group.animation = null;
+}
+
 // ── Preview ──────────────────────────────────────────────────────────────────
 
 export async function setPreview(pool, gx, gy) {
@@ -88,6 +101,7 @@ export function dispose(pool) {
   pool._revision = (pool._revision || 0) + 1;
   pool._pendingGroups.clear();
   for (const g of pool._groups.values()) {
+    disposePlaceableAnimation(g);
     disposePlaceableDepthPrepass(g);
     try {
       g.instancedMesh.geometry?.dispose();
@@ -136,6 +150,7 @@ export function clearAll(pool) {
       groups: Array.from(pool._groups.keys()),
     });
     for (const [key, group] of pool._groups.entries()) {
+      stopPlaceableAnimation(group);
       group.freeIndices = [];
       group.count = 0;
       pool._metadata.set(key, new Map());
@@ -196,6 +211,7 @@ export async function fullReset(pool) {
     const old = Array.from(pool._groups.entries());
     // Remove & dispose
     for (const [, g] of old) {
+      disposePlaceableAnimation(g);
       disposePlaceableDepthPrepass(g);
       try {
         pool.gameManager?.threeSceneManager?.scene?.remove(g.instancedMesh);
@@ -226,6 +242,7 @@ export async function fullReset(pool) {
 export function purgeAll(pool) {
   try {
     for (const g of pool._groups.values()) {
+      disposePlaceableAnimation(g);
       disposePlaceableDepthPrepass(g);
       try {
         pool.gameManager?.threeSceneManager?.scene?.remove(g.instancedMesh);

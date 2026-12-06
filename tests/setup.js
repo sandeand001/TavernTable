@@ -26,10 +26,9 @@ try {
 }
 
 // Disable animated view mode transitions in all tests for deterministic behavior
-if (typeof global.window === 'undefined') {
-  global.window = {};
+if (typeof global.window !== 'undefined') {
+  global.window.viewModeAnimation = false;
 }
-global.window.viewModeAnimation = false;
 
 // Provide minimal global validators/sanitizers expected by TerrainCoordinator.validateDependencies
 if (typeof global.GameValidators === 'undefined') {

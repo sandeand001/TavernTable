@@ -9,12 +9,18 @@ import {
   validateHidden as _validateHidden,
   debugSnapshot as _debugSnapshot,
   disposePlaceableDepthPrepass,
+  disposePlaceableAnimation,
+  stopPlaceableAnimation,
   invalidatePlaceableBounds,
 } from './PlaceablePoolLifecycle.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
-import { createPlaceableModelGeometry } from './placeableModelGeometry.js';
+import {
+  createAuthoredModelAnimation,
+  createPlaceableModelGeometry,
+} from './placeableModelGeometry.js';
 import { applySceneryVisibilityMask } from './SceneryVisibilityMask.js';
 import { fitTreeScale } from './treeSupport.js';
+import { furnitureTargets, pickFurnitureByRay } from './placeableFurniture.js';
 import { readPlaceablePlacements } from '../SceneSnapshotReaders.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
 import { hash32 } from '../../utils/SeededRNG.js';
@@ -25,6 +31,7 @@ import {
 import {
   HEARTHFOLD_CAVE_FLOOR_OFFSET,
   HEARTHFOLD_DUNGEON_TORCH,
+  HEARTHFOLD_INTERIOR_WINDOWS,
 } from '../../config/assets/HearthfoldAssets.js';
 import { getPurePolyAsset } from '../../config/assets/PurePolyAssets.js';
 import { TERRAIN_PLACEABLES } from '../../config/terrain/TerrainPlaceables.js';
@@ -78,20 +85,40 @@ export class PlaceableMeshPool {
 
   // ── Three.js Initialization ──────────────────────────────────────
 
+  furnitureTargets() {
+    return furnitureTargets(this);
+  }
+
+  pickFurnitureByRay(raycaster) {
+    return pickFurnitureByRay(this, raycaster);
+  }
+
   targetingCoverBounds() {
+    return this._measuredPlaceableBounds((source) =>
+      ['structure', 'building'].includes(source?.type)
+    );
+  }
+
+  windowFrameBounds() {
+    return this._measuredPlaceableBounds(
+      (source) => getBiomeSceneryAsset(source?.modelKey)?.source?.includes('_Window_') === true
+    );
+  }
+
+  _measuredPlaceableBounds(include) {
     if (!this._groups.size) return [];
     const three = this._three;
-    if (!three) throw new Error('Wait for building cover geometry to finish loading');
+    if (!three) throw new Error('Wait for placeable geometry to finish loading');
     const matrix = new three.Matrix4();
     const bounds = new three.Box3();
     const result = [];
     for (const [key, metadata] of this._metadata) {
       const mesh = this._groups.get(key)?.instancedMesh;
-      if (!mesh) throw new Error('A building cover group is missing');
+      if (!mesh) throw new Error('A placeable geometry group is missing');
       mesh.updateMatrixWorld(true);
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       for (const [index, entry] of metadata) {
-        if (!['structure', 'building'].includes(entry.source?.type)) continue;
+        if (!include(entry.source)) continue;
         mesh.getMatrixAt(index, matrix);
         matrix.premultiply(mesh.matrixWorld);
         bounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
@@ -367,8 +394,10 @@ export class PlaceableMeshPool {
     )
       throw new Error('A visible scenery model differs from its host-authorized bounds');
     group.instancedMesh.setMatrixAt(handle.index, matrix);
+    this._metadata.get(handle.key)?.get(handle.index)?.restMatrix?.copy(matrix);
     group.instancedMesh.instanceMatrix.needsUpdate = true;
     group.instancedMesh.raycast = () => {};
+    this._revision += 1;
     invalidatePlaceableBounds(group);
   }
 
@@ -786,6 +815,8 @@ export class PlaceableMeshPool {
       source.gridOffsetY = offsetZ;
     }
     const metaGroup = this._metadata.get(key) || new Map();
+    const restMatrix = group.animation ? new this._three.Matrix4() : null;
+    if (restMatrix) group.instancedMesh.getMatrixAt(index, restMatrix);
     metaGroup.set(index, {
       gx: source.gridX,
       gy: source.gridY,
@@ -795,8 +826,10 @@ export class PlaceableMeshPool {
       supportOffset,
       source,
       position,
+      ...(restMatrix ? { restMatrix } : {}),
     });
     this._metadata.set(key, metaGroup);
+    this._startModelAnimation(key, group);
     this._revision += 1;
     // Update metrics to reflect new live instance
     this._updateMetrics();
@@ -826,6 +859,7 @@ export class PlaceableMeshPool {
     }
     group.freeIndices.push(handle.index);
     metaGroup.delete(handle.index);
+    if (!metaGroup.size) stopPlaceableAnimation(group);
     this._revision += 1;
     const hidden = new this._three.Object3D();
     hidden.scale.set(0, 0, 0);
@@ -880,6 +914,7 @@ export class PlaceableMeshPool {
       .then((group) => {
         if (!group) return null;
         if (epoch !== this._clearEpoch) {
+          disposePlaceableAnimation(group);
           disposePlaceableDepthPrepass(group);
           group.instancedMesh.geometry.dispose();
           disposePlaceableMaterials(group.instancedMesh.material);
@@ -908,6 +943,31 @@ export class PlaceableMeshPool {
       });
     this._pendingGroups.set(key, creation);
     return creation;
+  }
+
+  _startModelAnimation(key, group) {
+    if (!group.animation || group.stopAnimation || this._captureVisibility) return;
+    const manager = this.gameManager.threeSceneManager;
+    if (typeof manager.addAnimationCallback !== 'function')
+      throw new Error('An animated terrain model requires scene frame updates');
+    const delta = new this._three.Matrix4();
+    const matrix = new this._three.Matrix4();
+    group.stopAnimation = manager.addAnimationCallback((timestamp) => {
+      const entries = this._metadata.get(key);
+      if (!group.animation || !entries?.size) return;
+      if (!Number.isFinite(timestamp))
+        throw new Error('Model animation requires a frame timestamp');
+      const { model, mixer, target, restInverse } = group.animation;
+      mixer.setTime(timestamp / 1000);
+      model.updateMatrixWorld(true);
+      delta.copy(target.matrixWorld).multiply(restInverse);
+      for (const [index, entry] of entries) {
+        matrix.copy(entry.restMatrix).multiply(delta);
+        group.instancedMesh.setMatrixAt(index, matrix);
+      }
+      group.instancedMesh.instanceMatrix.needsUpdate = true;
+      invalidatePlaceableBounds(group);
+    });
   }
 
   /** Create a new instanced mesh group for a variant key. */
@@ -987,7 +1047,12 @@ export class PlaceableMeshPool {
             const instanced = new three.InstancedMesh(modelGeom, modelMat, capacity);
             instanced.name = `Placeables:${key}`;
             try {
-              instanced.castShadow = !appearance;
+              instanced.castShadow =
+                (!appearance ||
+                  (appearance.beddingPalette != null &&
+                    appearance.opacity === 1 &&
+                    appearance.tint === null)) &&
+                !HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey);
             } catch (_) {
               /* ignore */
             }
@@ -1035,6 +1100,15 @@ export class PlaceableMeshPool {
               baseColor: baseColorRef,
               supportBounds: prepared.supportBounds,
               sightBounds: prepared.sightBounds,
+              ...(getBiomeSceneryAsset(modelKey)?.animationClip
+                ? {
+                    animation: createAuthoredModelAnimation(
+                      three,
+                      modelRoot,
+                      getBiomeSceneryAsset(modelKey)
+                    ),
+                  }
+                : {}),
             };
           }
           throw new Error('Prepared static model has no geometry or material');
@@ -1539,6 +1613,7 @@ export class PlaceableMeshPool {
           dummy.updateMatrix();
           try {
             inst.setMatrixAt(index, dummy.matrix);
+            coords.restMatrix?.copy(dummy.matrix);
           } catch (_) {
             /* ignore setMatrix errors */
           }

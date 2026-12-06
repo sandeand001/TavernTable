@@ -253,6 +253,82 @@ async function plannerGridMetrics(grid) {
   return { box, cellX: box.width / cols, cellZ: box.height / rows };
 }
 
+test('live rendering diagnostics refresh, retain stalls and stay clear of the sidebar', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('taverntable.performance-monitor.visible', 'true');
+  });
+  await page.goto(fixtureState.hostURL);
+  const overlay = page.getByRole('region', { name: 'Live rendering diagnostics' });
+  await expect(overlay).toContainText(/\d+ FPS/);
+  const firstText = await overlay.textContent();
+  await expect(overlay).not.toHaveText(firstText);
+
+  const slowFrames = await page.evaluate(() => window.__TT_METRICS__.three.slowFrameCount);
+  await page.evaluate(() => {
+    const manager = window.gameManager.threeSceneManager;
+    const remove = manager.addAnimationCallback(() => {
+      remove();
+      const until = performance.now() + 80;
+      while (performance.now() < until) {
+        // Reproduce one main-thread hitch without loading or changing a campaign.
+      }
+    });
+  });
+  await expect
+    .poll(() => page.evaluate(() => window.__TT_METRICS__.three.slowFrameCount))
+    .toBeGreaterThan(slowFrames);
+
+  const load = await page.evaluate(() => window.__TT_METRICS__.three.render);
+  expect(load.drawCalls).toBeGreaterThan(0);
+  expect(load.triangles).toBeGreaterThan(0);
+  const layout = await overlay.evaluate((element) => ({
+    right: element.getBoundingClientRect().right,
+    sidebarLeft: document.getElementById('right-sidebar').getBoundingClientRect().left,
+    pointerEvents: getComputedStyle(element).pointerEvents,
+  }));
+  expect(layout.right).toBeLessThanOrEqual(layout.sidebarLeft);
+  expect(layout.pointerEvents).toBe('none');
+});
+
+test('performance monitor visibility follows Settings and persists after reload', async ({
+  page,
+}) => {
+  const campaignName = 'Playwright performance monitor';
+  await page.goto(fixtureState.hostURL);
+  const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
+  await login.getByLabel('Host access key').fill(fixtureState.hostKey);
+  await login.getByRole('button', { name: 'Sign in as host' }).click();
+  const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
+  await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
+  await picker.getByLabel('Campaign ruleset').selectOption('2014');
+  await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.getByRole('tab', { name: /Settings/ }).click();
+
+  const toggle = page.getByRole('checkbox', { name: 'Show Performance Monitor', exact: true });
+  const overlay = page.getByRole('region', { name: 'Live rendering diagnostics' });
+  await expect(toggle).not.toBeChecked();
+  await expect(overlay).toBeHidden();
+  await toggle.check();
+  await expect(overlay).toBeVisible();
+
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name: campaignName, exact: true }) })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.getByRole('tab', { name: /Settings/ }).click();
+  await expect(toggle).toBeChecked();
+  await expect(overlay).toBeVisible();
+  await toggle.uncheck();
+  await expect(overlay).toBeHidden();
+});
+
 test('Enlarge and Reduce resize the actual creature model and restore it after reload and ending', async ({
   page,
 }) => {

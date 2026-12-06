@@ -84,11 +84,7 @@ export default class CampaignTraversalPopup {
     this.point = { clientX, clientY };
     this.error = null;
     const option = this._refresh();
-    const connection =
-      gm.campaignWorld.getConnections().find((entry) => entry.id === connectionId) ||
-      gm.campaignWorld
-        .getLogicalPassages?.(gm.campaignMapId)
-        .find((entry) => entry.id === connectionId);
+    const connection = this._connection();
     if (
       option?.approach &&
       !(['door', 'trap-door'].includes(connection?.kind) && connection.open !== true)
@@ -308,11 +304,36 @@ export default class CampaignTraversalPopup {
     this.open(hit.connection.id, event);
   }
 
+  _connection() {
+    const gm = this.gameManager;
+    return (
+      gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId) ||
+      gm.campaignWorld
+        .getLogicalPassages?.(gm.campaignMapId)
+        .find((entry) => entry.id === this.connectionId)
+    );
+  }
+
   _refresh() {
     try {
-      const actions = this.surfaceTarget
-        ? this._surfaceActions()
-        : getConnectionTraversalActions(this.gameManager, this.actor, this.connectionId);
+      const connection = this.surfaceTarget ? null : this._connection();
+      const controlsOnly =
+        connection?.kind === 'door' &&
+        Array.isArray(connection.ends) &&
+        connection.ends.length === 2 &&
+        connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId);
+      const actions = controlsOnly
+        ? [
+            {
+              kind: 'door',
+              name: connection.name || 'Door',
+              actionLabel: '',
+              allowed: true,
+            },
+          ]
+        : this.surfaceTarget
+          ? this._surfaceActions()
+          : getConnectionTraversalActions(this.gameManager, this.actor, this.connectionId);
       const option = actions[0];
       this.extra.replaceChildren();
       for (const extra of actions.slice(1)) {
@@ -336,25 +357,28 @@ export default class CampaignTraversalPopup {
             : option.kind === 'window' && option.actionLabel === 'Climb toward window'
               ? 'Climb'
               : option.actionLabel;
-      this.title.textContent = this.surfaceTarget
-        ? option.gapFalls?.length
-          ? 'Climb and re-grab?'
-          : actions.length > 1
-            ? 'Climb or drop?'
-            : 'Climb?'
-        : option.viewOnly
-          ? `View ${option.targetName}?`
-          : option.kind === 'window'
-            ? label === 'Climb'
-              ? 'Climb to window?'
-              : `${label} window?`
-            : option.kind === 'stairs'
-              ? 'Use stairs?'
-              : option.kind === 'ladder'
-                ? 'Use ladder?'
-                : `${label} ${option.name}?`;
+      this.title.textContent = controlsOnly
+        ? option.name
+        : this.surfaceTarget
+          ? option.gapFalls?.length
+            ? 'Climb and re-grab?'
+            : actions.length > 1
+              ? 'Climb or drop?'
+              : 'Climb?'
+          : option.viewOnly
+            ? `View ${option.targetName}?`
+            : option.kind === 'window'
+              ? label === 'Climb'
+                ? 'Climb to window?'
+                : `${label} window?`
+              : option.kind === 'stairs'
+                ? 'Use stairs?'
+                : option.kind === 'ladder'
+                  ? 'Use ladder?'
+                  : `${label} ${option.name}?`;
       this.confirm.textContent = `${label}${option.costFeet !== undefined ? ` (${option.costFeet} ft)` : ''}`;
-      this.confirm.disabled = this.pending || !option.allowed;
+      this.confirm.hidden = controlsOnly;
+      this.confirm.disabled = controlsOnly || this.pending || !option.allowed;
       this.status.textContent =
         this.error?.message ||
         (option.allowed
@@ -414,12 +438,7 @@ export default class CampaignTraversalPopup {
     const nearby = player
       ? gm.playerInput?.commands?.getState?.().doors?.find(({ id }) => id === this.connectionId)
       : null;
-    const door =
-      nearby ||
-      gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId) ||
-      gm.campaignWorld
-        .getLogicalPassages?.(gm.campaignMapId)
-        .find((entry) => entry.id === this.connectionId);
+    const door = nearby || this._connection();
     if (!nearby && !['door', 'trap-door'].includes(door?.kind)) return;
     const actions = [
       [door.open ? 'close' : 'open', door.open ? 'Close door' : 'Open door'],

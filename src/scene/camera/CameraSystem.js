@@ -6,7 +6,6 @@ import { captureCameraView } from '../SceneSnapshotReaders.js';
 
 const PERSPECTIVE_FOV = 35;
 const TOP_DOWN_PITCH = (89.9 * Math.PI) / 180;
-const PLAYER_MAX_ZOOM = 6;
 
 function playerCameraFollowWorld(manager) {
   const gm = manager.gameManager;
@@ -706,8 +705,7 @@ function _updateZoom(dtMs) {
 
 function setZoom(z) {
   if (!Number.isFinite(z)) return;
-  const maxZoom = this.gameManager?.playerInput ? PLAYER_MAX_ZOOM : this._maxZoom;
-  const clamped = Math.min(maxZoom, Math.max(this.getMinimumZoom(), z));
+  const clamped = Math.min(this._maxZoom, Math.max(this.getMinimumZoom(), z));
   this._targetZoom = clamped;
 }
 function getZoom() {
@@ -841,8 +839,7 @@ function zoomAtScreenPoint(factor, mouseX, mouseY) {
   if (!this.camera || !Number.isFinite(factor) || factor <= 0 || this.degraded) return;
   try {
     const before = this._screenToGround(mouseX, mouseY);
-    const maxZoom = this.gameManager?.playerInput ? PLAYER_MAX_ZOOM : this._maxZoom;
-    const newZoom = Math.min(maxZoom, Math.max(this.getMinimumZoom(), this._zoom * factor));
+    const newZoom = Math.min(this._maxZoom, Math.max(this.getMinimumZoom(), this._zoom * factor));
     this._zoom = newZoom;
     this._targetZoom = newZoom;
     this.reframe();

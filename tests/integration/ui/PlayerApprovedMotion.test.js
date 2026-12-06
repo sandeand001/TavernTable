@@ -11,6 +11,7 @@ import {
 } from '../../../src/entities/creatures/TokenMovement.js';
 import CombatSession from '../../../src/entities/characters/CombatSession.js';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { createTwoFloorTravelScene } from '../../../src/campaigns/examples/ConnectedTravelExample.js';
 import { sceneActorPlacement } from '../../../src/scene/token-adapter/SavedPlacements.js';
 import {
@@ -28,6 +29,7 @@ test('a resized approved sprite faces its actual segment before adopting the end
   const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
   try {
     f.token.mapId = 'main';
+    f.gm.terrainEngine = new TerrainEngine(f.gm.cols, f.gm.rows);
     f.token.publicSizeMultiplier = 2;
     f.adapter._syncTokenSize(f.token);
     const hips = f.adapter._rootBones.get(f.token)[0].bone;
@@ -63,12 +65,14 @@ test('a resized approved sprite faces its actual segment before adopting the end
     });
     for (let tick = 0; tick < 4; tick++) await Promise.resolve();
     let minimumAlignment = 1;
+    const headings = [];
     for (let frame = 0; frame < 1200 && f.adapter.isMovementInProgress(f.token); frame++) {
       const previous = { ...f.token.world };
       const index = f.adapter._approvedMovements.get(f.token)?.index;
       f.adapter.advanceApprovedMovement(1 / 120);
       stepHumanoid(f);
       const direction = new Vector3(f.token.world.x - previous.x, 0, f.token.world.z - previous.z);
+      if (direction.length() > 1e-6) headings.push(Math.atan2(direction.z, direction.x));
       if (direction.length() > 1e-6 && f.adapter._approvedMovements.get(f.token)?.index === index) {
         const rendered = localForward
           .clone()
@@ -82,6 +86,11 @@ test('a resized approved sprite faces its actual segment before adopting the end
     }
     await finished;
     expect(minimumAlignment).toBeGreaterThan(0.9);
+    const turns = headings.slice(1).map((heading, index) => {
+      const difference = heading - headings[index];
+      return Math.abs(Math.atan2(Math.sin(difference), Math.cos(difference)));
+    });
+    expect(Math.max(...turns)).toBeLessThan(Math.PI / 12);
     expect(f.token.world).toEqual(route[1].pose.world);
     expect(f.token.facingAngle).toBeCloseTo(route[1].facingAngle);
   } finally {

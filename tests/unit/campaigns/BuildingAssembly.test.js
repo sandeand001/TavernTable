@@ -4,7 +4,11 @@ import { createStructure, structureVolumes } from '../../../src/terrain/Construc
 
 import { volumeCell } from '../../../src/terrain/TerrainVolumeShape.js';
 
-import { boundsIntersectSolid, pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
+import {
+  boundsIntersectSolid,
+  pointInsideSolid,
+  clipCell,
+} from '../../../src/terrain/ConvexGeometry.js';
 
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
@@ -19,7 +23,11 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 
 import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
 
-import { buildingLevels, buildingWallApertures } from '../../../src/terrain/BuildingModel.js';
+import {
+  buildingExteriorDoors,
+  buildingLevels,
+  buildingWallApertures,
+} from '../../../src/terrain/BuildingModel.js';
 
 import { mapFeetToCampaign } from '../../../src/campaigns/CampaignCoordinates.js';
 
@@ -125,6 +133,196 @@ import {
 import * as three from 'three';
 
 import { fixture } from '../../helpers/buildingDesignFixtures.js';
+import { prepareHearthfoldVillageHomesLayout } from '../../../src/campaigns/HearthfoldVillageHomesReview.js';
+
+test('circular interior floor cuts are disjoint instead of repeatedly subtracting the same corners', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const review = prepareHearthfoldVillageHomesLayout(scene, context);
+  const map = review.maps.find((m) => m.name === 'Windmill: Grain feed and access');
+  const cells = map.terrain.geometry.volumes
+    .filter((v) => v.id.includes(':shape:exterior:'))
+    .map((volume) => volumeCell(volume));
+  let overlap = false;
+  for (let i = 0; i < cells.length && !overlap; i++)
+    for (let j = i + 1; j < cells.length; j++) {
+      let cut = cells[i];
+      for (const plane of cells[j].planes) {
+        cut = clipCell(cut, plane);
+        if (!cut) break;
+      }
+      if (
+        cut &&
+        cut.bounds.max.x - cut.bounds.min.x > 1e-4 &&
+        cut.bounds.max.z - cut.bounds.min.z > 1e-4
+      )
+        overlap = true;
+    }
+  expect(overlap).toBe(false);
+});
+
+test('new village homes and mills keep supported floor connections and survive reopening without replacing the input', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const original = JSON.parse(JSON.stringify(scene));
+  const review = prepareHearthfoldVillageHomesLayout(scene, context);
+  expect(scene).toEqual(original);
+  const world = CampaignWorld.fromScene(review, context);
+  const stairs = review.logicalPassages.filter(({ kind }) => kind === 'stairs');
+  expect(stairs).toHaveLength(4);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    const lower = world.getMap(flight.lowerMapId);
+    const upper = world.getMap(passage.ends.find(({ mapId }) => mapId !== lower.id).mapId);
+    const start = logicalStairLowerEntry(lower, flight, 0).world;
+    const plan = world.planLogicalPassage(passage.id, lower.id, start);
+    expect(plan.costFeet).toBeGreaterThan(10);
+    expect(plan.targetMapId).toBe(upper.id);
+    const upperEnd = passage.ends.find(({ mapId }) => mapId === upper.id);
+    const higher = logicalPassageEndpoint(upper, upperEnd).world;
+    expect(world.planLogicalPassage(passage.id, upper.id, higher).targetMapId).toBe(lower.id);
+  }
+  const doors = review.logicalPassages.filter(({ version }) => version === 5);
+  expect(doors).toHaveLength(7);
+  for (const passage of doors) {
+    world.setDoorState(passage.id, { open: true });
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      const endpoint = logicalPassageEndpoint(map, end).world;
+      const campaignPoint = world.toCampaignPosition(map.id, endpoint);
+      const support = world.findSupportBelow(
+        { ...campaignPoint, y: campaignPoint.y + 1e-5 },
+        { mapId: map.id }
+      );
+      expect(support).toBeTruthy();
+      const start = {
+        ...endpoint,
+        y: ((support.positionFeet.y - map.originFeet.y) * map.grid.tileWorldSize) / 5,
+      };
+      const target = passage.ends.find(({ mapId }) => mapId !== map.id);
+      let plan;
+      try {
+        plan = world.planLogicalPassage(passage.id, map.id, start);
+      } catch (error) {
+        error.message = `${passage.id} from ${map.name}: ${error.message}`;
+        throw error;
+      }
+      expect(plan.targetMapId).toBe(target.mapId);
+    }
+  }
+  const missingEntrance = JSON.parse(JSON.stringify(review));
+  missingEntrance.logicalPassages = missingEntrance.logicalPassages.filter(
+    ({ building }) => building?.entryId !== 'side'
+  );
+  expect(() => decodeScene(encodeScene(missingEntrance, context), context)).toThrow(
+    /separate building doorway/
+  );
+  const misboundEntrance = JSON.parse(JSON.stringify(review));
+  misboundEntrance.logicalPassages.find(
+    ({ building }) => building?.entryId === 'side'
+  ).building.entryId = 'rear';
+  expect(() => encodeScene(misboundEntrance, context)).toThrow();
+  world.setDoorState(doors.find(({ building }) => building.entryId === 'loading').id, {
+    open: false,
+  });
+  const savedDoors = decodeScene(
+    encodeScene(world.save(), context),
+    context
+  ).logicalPassages.filter(({ version }) => version === 5);
+  expect(savedDoors.filter(({ open }) => open)).toHaveLength(6);
+  expect(savedDoors.find(({ building }) => building.entryId === 'loading').open).toBe(false);
+  const overlappingWindows = JSON.parse(JSON.stringify(review));
+  const windows = overlappingWindows.logicalPassages.filter(
+    (passage) =>
+      passage.version === 6 &&
+      passage.building.structureId === 'playable-familyCottage' &&
+      passage.building.floor === 0 &&
+      passage.ends[1].side === 'south'
+  );
+  windows[1].ends[1].offsetFeet = windows[0].ends[1].offsetFeet;
+  windows[1].window.interior.x = windows[0].window.interior.x;
+  expect(() => encodeScene(overlappingWindows, context)).toThrow();
+  const roofWindow = review.logicalPassages.find(
+    (passage) =>
+      passage.version === 6 &&
+      passage.building.structureId === 'playable-familyCottage' &&
+      passage.building.floor === 1 &&
+      passage.ends[1].side === 'west'
+  );
+  const room = world.getMap(roofWindow.ends[1].mapId);
+  const outward = world.planLogicalPassage(
+    roofWindow.id,
+    room.id,
+    logicalPassageEndpoint(room, roofWindow.ends[1]).world,
+    { creatureSize: 'small' }
+  );
+  expect(outward.targetMapId).toBe(roofWindow.ends[0].mapId);
+  expect(['ledge', 'grip']).toContain(outward.targetPose.kind);
+  const { mapId: loftId } = review.interiorLayouts
+    .flatMap(({ areas }) => areas)
+    .find(({ areaId }) => areaId === 'watermill-room-1');
+  const loftAssets = playerRenderAssets(world, loftId);
+  expect(validatePlayerAssets(loftAssets)).toBe(loftAssets);
+  const truncatedLoft = JSON.parse(JSON.stringify(loftAssets));
+  truncatedLoft.maps.find(({ id }) => id === loftId).terrain.exteriorWallHeightFeet = Math.floor(
+    Math.max(
+      ...truncatedLoft.logicalPassages
+        .filter(({ kind }) => kind === 'window')
+        .map(({ window }) => window.sillFeet + window.heightFeet)
+    )
+  );
+  expect(() => validatePlayerAssets(truncatedLoft)).toThrow();
+  const publicLoft = new PublicPlayerLocation(loftAssets);
+  expect(
+    Math.max(...publicLoft.getExteriorInteriorWalls(loftId).cells.map(({ bounds }) => bounds.max.y))
+  ).toBe(
+    Math.max(...world.getExteriorInteriorWalls(loftId).cells.map(({ bounds }) => bounds.max.y))
+  );
+  const overlappingPublicWindows = JSON.parse(JSON.stringify(loftAssets));
+  const south = overlappingPublicWindows.logicalPassages.filter(
+    ({ side, kind }) => kind === 'window' && side === 'south'
+  );
+  south[1].window.sillFeet = south[0].window.sillFeet + 0.5;
+  expect(() => validatePlayerAssets(overlappingPublicWindows)).toThrow(/overlap/);
+  const ownerId = review.view.mapId;
+  const exteriorAssets = playerRenderAssets(world, ownerId);
+  expect(validatePlayerAssets(exteriorAssets)).toBe(exteriorAssets);
+  const publicExterior = new PublicPlayerLocation(exteriorAssets);
+  const loading = publicExterior
+    .getLogicalPassages(ownerId)
+    .find(({ id }) => id === doors.find(({ building }) => building.entryId === 'loading').id);
+  const longhouse = world
+    .getMap(ownerId)
+    .terrain.geometry.structures.find(({ id }) => id === 'playable-longhouse');
+  expect(loading.door.widthFeet).toBe(
+    buildingExteriorDoors(longhouse).find(({ id }) => id === 'loading').widthFeet
+  );
+  const loadingPassage = doors.find(({ building }) => building.entryId === 'loading');
+  const insideId = loadingPassage.ends[1].mapId;
+  const insideAssets = playerRenderAssets(world, insideId);
+  const insideDoor = insideAssets.logicalPassages.find((p) => p.id === loadingPassage.id);
+  expect(insideDoor.door?.widthFeet).toBe(loading.door.widthFeet);
+  expect(insideDoor.door?.heightFeet).toBe(loading.door.heightFeet);
+  const millWindow = review.logicalPassages.find(
+    (p) => p.id === 'playable-windmill:window:0:north:0'
+  );
+  const millInside = world.getMap(millWindow.ends[1].mapId);
+  expect(
+    world
+      .getMapGeometry(millInside.id)
+      .getSolidSpansAt(17.5, 0.5)
+      .some((span) => span.bottom <= 0 && span.top >= millWindow.window.sillFeet)
+  ).toBe(true);
+  expect(
+    world.planLogicalPassage(
+      millWindow.id,
+      millInside.id,
+      { x: 3.5, y: 0, z: 0.5 },
+      { creatureSize: millWindow.window.maxCreatureSize }
+    ).targetMapId
+  ).toBe(ownerId);
+  expect(decodeScene(encodeScene(review, context), context)).toEqual(review);
+});
 
 test('a thirty-foot building owns three physically aligned connected floor grids at zero, ten and twenty feet', () => {
   const { scene, context } = fixture();

@@ -353,6 +353,7 @@ function findInteriorStairLayouts(plan, connection) {
       continue;
     const layout = {
       lowerAreaId: lower.areaId,
+      ...(connection.stairProfile ? { stairProfile: connection.stairProfile } : {}),
       upperAreaId: upper.areaId,
       lower,
       upper,

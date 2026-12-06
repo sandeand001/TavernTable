@@ -16,6 +16,9 @@ import PlayerInputController from '../../../src/ui/sessions/PlayerInputControlle
 import PlayerCommandAdapter from '../../../src/ui/sessions/PlayerCommandAdapter.js';
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
 import { PickingService } from '../../../src/scene/picking/PickingService.js';
+import { resolvePointerTarget } from '../../../src/managers/interaction-manager/internals/target-resolution.js';
+import { movePlayerActor } from '../../../src/campaigns/ServerGameplay.js';
+import { decodeScene, encodeScene } from '../../../src/campaigns/CampaignScene.js';
 import {
   cavernRockColor,
   getCavernSurfaceColor,
@@ -1102,6 +1105,138 @@ test('a real map click sends a host movement intent without moving the sprite un
   input.destroy();
   await runtime.destroy();
 });
+
+test.each(['hearthfold-cottage-chair', 'hearthfold-cottage-bed'])(
+  'flat %s clicks preserve distinct same-cell furniture through the player receipt and reload',
+  async (modelKey) => {
+    const { gameManager, runtime, state, library, ownedId } = fixture();
+    const source = sceneState({ characterId: ownedId, name: 'Scout' });
+    source.terrain.heights = Array.from({ length: 5 }, () => Array(5).fill(0));
+    source.terrain.placeables = [-0.3, 0.25].map((gridOffsetX) => ({
+      type: 'structure',
+      modelKey,
+      placeableId: modelKey,
+      gridX: 2,
+      gridY: 1,
+      gridOffsetX,
+      gridOffsetY: -0.3,
+      angleRadians: 0,
+      heightOffset: 0,
+      persistedScale: { x: 1, y: 1, z: 1 },
+      renderProfile: 'model',
+    }));
+    const map = state.publicScene.assets.maps[0];
+    map.id = 'map-main';
+    map.terrain.heights = source.terrain.heights;
+    state.observerTokenId = source.creatures[0].id;
+    state.publicScene.presentation.mapId = map.id;
+    state.publicScene.presentation.focusTokenId = state.observerTokenId;
+    state.publicScene.actors = [
+      { ...state.publicScene.actors[0], id: state.observerTokenId, mapId: map.id },
+    ];
+    state.gameplay.ownedTokens[0].tokenId = state.observerTokenId;
+    state.gameplay.ownedTokens[0].mapId = map.id;
+    const model = new three.Mesh(
+      new three.BoxGeometry(0.2, 0.6, 0.2).translate(0, 0.3, 0),
+      new three.MeshStandardMaterial()
+    );
+    model.geometry.computeBoundingBox();
+    const pool = new PlaceableMeshPool({ gameManager });
+    gameManager.placeableMeshPool = pool;
+    const send = jest.fn();
+    let input;
+    try {
+      await runtime.update(state);
+      expect(gameManager.terrainEngine.geometry.hasVolumes).toBe(false);
+      pool._three = three;
+      const mesh = new three.InstancedMesh(model.geometry, model.material, 2);
+      const metadata = new Map();
+      for (const [index, placement] of source.terrain.placeables.entries()) {
+        mesh.setMatrixAt(
+          index,
+          new three.Matrix4().compose(
+            new three.Vector3(2.5 + placement.gridOffsetX, 0, 1.2),
+            new three.Quaternion(),
+            new three.Vector3(1, 1, 1)
+          )
+        );
+        metadata.set(index, { source: placement });
+      }
+      gameManager.threeSceneManager.scene.add(mesh);
+      pool._groups.set('visible-furniture', { instancedMesh: mesh, profile: 'model' });
+      pool._metadata.set('visible-furniture', metadata);
+      pool._revision++;
+      const canvas = document.createElement('canvas');
+      canvas.width = 800;
+      canvas.height = 600;
+      canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 800, height: 600 });
+      gameManager.getEventCanvas = () => canvas;
+      gameManager.threeSceneManager.canvas = canvas;
+      const camera = new three.OrthographicCamera(-2.5, 2.5, 2.5, -2.5, 0.1, 100);
+      camera.up.set(0, 0, -1);
+      camera.position.set(2.5, 10, 2.5);
+      camera.lookAt(2.5, 0, 2.5);
+      camera.updateMatrixWorld(true);
+      gameManager.threeSceneManager.camera = camera;
+      gameManager.pickingService = new PickingService({ gameManager });
+      const manager = new InteractionManager(gameManager);
+      input = new PlayerInputController({
+        gameManager,
+        commands: { getState: () => state, send },
+      });
+      source.terrain.coverBounds = pool.targetingCoverBounds();
+      source.terrain.sceneryVisibility = {
+        version: 2,
+        sightOwners: [],
+        models: [
+          {
+            modelKey,
+            supportMinY: 0,
+            bounds: {
+              min: { ...model.geometry.boundingBox.min },
+              max: { ...model.geometry.boundingBox.max },
+            },
+          },
+        ],
+      };
+      const actor = gameManager.placedTokens[0];
+      for (const floor of [
+        { x: 2.2, y: 0, z: 1.2 },
+        { x: 2.75, y: 0, z: 1.2 },
+      ]) {
+        const point = new three.Vector3(floor.x, 0.3, floor.z).project(camera);
+        const destination = await resolvePointerTarget(manager, {
+          clientX: (point.x + 1) * 400,
+          clientY: (1 - point.y) * 300,
+        });
+        expect(destination.furnitureId).toBeTruthy();
+        await input.requestMove(actor, destination);
+        const payload = send.mock.calls.at(-1)[2];
+        expect(payload.target.surface.x).toBeCloseTo(floor.x * 5);
+        expect(payload.target.surface.z).toBeCloseTo(floor.z * 5);
+        const result = await movePlayerActor(source, library, actor.id, payload.target, {
+          ownerFreeRoam: true,
+        });
+        expect(result.receipt.route.at(-1).pose.world).toEqual(floor);
+        expect(result.receipt.costFeet).toBeGreaterThan(0);
+        expect(result.receipt.costFeet % 5).toBe(0);
+        const restored = decodeScene(encodeScene(result.scene, { ruleset: '2014', library }), {
+          ruleset: '2014',
+          library,
+        });
+        expect(restored.creatures[0].pose.world).toEqual(floor);
+        expect(actor.world).toEqual({ x: 1.5, y: 0, z: 1.5 });
+      }
+    } finally {
+      input?.destroy();
+      await runtime.destroy();
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+      library.delete(ownedId);
+    }
+  }
+);
 
 test('visible foreign-floor models use their physical map transform and the host visibility set, not camera-derived disclosure', async () => {
   const { gameManager, runtime, state } = fixture();

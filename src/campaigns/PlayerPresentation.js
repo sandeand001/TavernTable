@@ -3,10 +3,14 @@ import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
 import { doorLeafCells } from './CampaignDoors.js';
-import { campaignFeetBounds, campaignToMapFeet } from './CampaignCoordinates.js';
-import { connectionFeatureBounds, connectionOpeningAxis } from './CampaignConnectionGeometry.js';
+import { campaignFeetBounds } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
-import { mappedWindowView, portalPassageEntries } from './CampaignLogicalPassages.js';
+import {
+  logicalBuildingDoorView,
+  mappedWindowView,
+  nativeWindowPassage,
+  portalPassageEntries,
+} from './CampaignLogicalPassages.js';
 import { createShapedInteriorAreaWalls, publicCavernLayout } from './InteriorDungeonWalls.js';
 import { hearthfoldBuildingInteriorSpec } from './HearthfoldBuildingView.js';
 import { isHearthfoldVillageRenderedVolume } from '../terrain/HearthfoldVillageModel.js';
@@ -30,54 +34,6 @@ const fields = (value, names) =>
   Object.fromEntries(
     names.filter((name) => value[name] !== undefined).map((name) => [name, copy(value[name])])
   );
-
-function publicNativeWindow(world, connection, end) {
-  const map = world.getMapSnapshot(end.mapId);
-  const owner = world.getMapSnapshot(connection.feature.mapId);
-  const bounds = connectionFeatureBounds(world, connection)[0];
-  const first = campaignToMapFeet(map, bounds.min);
-  const second = campaignToMapFeet(map, bounds.max);
-  const low = Object.fromEntries(
-    ['x', 'y', 'z'].map((axis) => [axis, Math.min(first[axis], second[axis])])
-  );
-  const high = Object.fromEntries(
-    ['x', 'y', 'z'].map((axis) => [axis, Math.max(first[axis], second[axis])])
-  );
-  const physicalAxis = connectionOpeningAxis(owner, connection, bounds);
-  const origin = campaignToMapFeet(map, { x: 0, y: 0, z: 0 });
-  const forward = campaignToMapFeet(map, {
-    x: physicalAxis === 'x' ? 1 : 0,
-    y: 0,
-    z: physicalAxis === 'z' ? 1 : 0,
-  });
-  const normal = Math.abs(forward.x - origin.x) > Math.abs(forward.z - origin.z) ? 'x' : 'z';
-  const along = normal === 'x' ? 'z' : 'x';
-  const centerNormalFeet = (low[normal] + high[normal]) / 2;
-  const sign = Math.sign(end.positionFeet[normal] - centerNormalFeet);
-  if (!sign) throw new Error('The native window has no visible approach side');
-  const side = normal === 'x' ? (sign < 0 ? 'east' : 'west') : sign < 0 ? 'south' : 'north';
-  const faceFeet = sign < 0 ? low[normal] : high[normal];
-  return {
-    id: connection.id,
-    mapId: map.id,
-    kind: 'window',
-    side,
-    offsetFeet: Math.floor((low[along] + high[along]) / 2 / 5) * 5,
-    wallFeet: faceFeet,
-    heightFeet: end.positionFeet.y,
-    window: {
-      exterior: map.id === connection.outsideMapId,
-      sillFeet: low.y,
-      heightFeet: high.y - low.y,
-      widthFeet: high[along] - low[along],
-      centerFeet: (low[along] + high[along]) / 2,
-      faceFeet,
-      centerNormalFeet,
-      approachFeet: { x: end.positionFeet.x, z: end.positionFeet.z },
-      ...(map.id === connection.outsideMapId ? {} : { insideFaceFeet: faceFeet }),
-    },
-  };
-}
 
 function publicCavernVolumes(world, map, volumes, exterior) {
   if (!exterior || map.terrain.cavern.version < SHAPED_CAVERN_NATURAL_WALL_VERSION) return volumes;
@@ -142,6 +98,10 @@ export function playerRenderAssets(
         'structureGenerationEnabled',
       ]);
       const physical = world.getMapGeometry(id).save();
+      const exteriorWalls =
+        map.grid.exteriorWalls === true ? world.getExteriorInteriorWalls(id) : null;
+      if (exteriorWalls?.wallHeightFeet !== undefined)
+        terrain.exteriorWallHeightFeet = exteriorWalls.wallHeightFeet;
       const exteriorWallModelKey = HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome];
       if (
         map.grid.exteriorWalls === true &&
@@ -413,6 +373,7 @@ export function playerRenderAssets(
           passage.version === 6 && passage.kind === 'window'
             ? mappedWindowView(world, passage, mapId)
             : null;
+        const door = logicalBuildingDoorView(world, passage, mapId);
         return {
           id: passage.id,
           mapId,
@@ -421,6 +382,7 @@ export function playerRenderAssets(
           ...(wallFeet === undefined ? {} : { wallFeet }),
           ...(heightFeet === undefined ? {} : { heightFeet }),
           ...(passage.kind === 'door' ? { kind: 'door', open: passage.open } : {}),
+          ...(door ? { door } : {}),
           ...(window ? { kind: 'window', window } : {}),
         };
       });
@@ -441,7 +403,7 @@ export function playerRenderAssets(
     );
     if (spec?.building?.nativeWindowLayout !== 1) continue;
     for (const end of connection.ends)
-      if (ids.has(end.mapId)) logicalPassages.push(publicNativeWindow(world, connection, end));
+      if (ids.has(end.mapId)) logicalPassages.push(nativeWindowPassage(world, connection, end));
   }
   return {
     location: world.listLocations().find((entry) => entry.id === locationId),
