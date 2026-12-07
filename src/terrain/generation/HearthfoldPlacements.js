@@ -1,7 +1,4 @@
-import {
-  HEARTHFOLD_INTERIOR_WINDOWS,
-  HEARTHFOLD_COTTAGE_KIT,
-} from '../../config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_COTTAGE_KIT } from '../../config/assets/HearthfoldAssets.js';
 
 export function hearthfoldTimberFloorPlacements(map) {
   const placements = [];
@@ -57,10 +54,6 @@ export function hearthfoldAuthoredPlacement(map, modelKey, point, angleRadians, 
   };
   const x = cellAt(point.x, map.grid.cols);
   const z = cellAt(point.z, map.grid.rows);
-  if (HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey)) {
-    if (Math.abs(Math.sin(angleRadians)) < 0.5) x.offset = 0;
-    else z.offset = 0;
-  }
   const height = map.terrain.heights[z.index]?.[x.index];
   if (
     !Number.isFinite(height) ||

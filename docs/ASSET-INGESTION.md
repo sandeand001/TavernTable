@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Thirteen Hearthfold packs have 361 selected encrypted models for
+local hosts. Thirteen Hearthfold packs have 402 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -29,6 +29,26 @@ envelope and adapt its geometry in memory; no separate plaintext models are
 distributed.
 Restart older local hosts to apply the source-folder restriction. Production
 delivery requires separate review of the included license and the VTT use case.
+The approved city storage/hospitality batch reuses 87 compatible source mappings
+and protects 41 missing originals from the existing seven-pack catalogue.
+Its warehouse, counting house, three-storey inn and two-height tavern use the
+shared modular composer and review/staging pipeline, with nine playing floors.
+The warehouse's open loading-platform variant removes only its front rails and
+posts through the existing component filter; the original envelope, plank faces
+and below-deck supports remain unchanged. No extra plaintext model is distributed.
+The inn has ten separately controlled guest-room doors, eight double beds and
+two single beds, a furnished middle-floor common room and separate stair columns.
+All seven newly used seat profiles use measured prepared-model contact heights
+in the existing furniture interaction catalogue.
+The tavern intentionally retains the approved orientation as drawn, rather than
+being mirrored. The user also retained six lower-roof climbing constraints: two
+counting-house upper front windows, two inn middle-floor side windows and two
+tavern upper side windows. Their visual apertures remain; roof collision and
+creature clearance are not disabled to permit climbing.
+The user accepted the separate playable walkthrough after save/reopen,
+portable-backup, interaction and player-floor qualification. This accepted
+private review does not modify existing campaigns or authorize production
+distribution. Publication remains a separate request.
 The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
 candidates, gaps and current preview status; it does not imply visual approval
 or production distribution permission.

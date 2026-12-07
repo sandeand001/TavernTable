@@ -948,10 +948,45 @@ props, not just the four initial shelf finishes.
       - [x] Larger bakery (implemented, reviewed and accepted).
       - [x] City smithy (implemented, reviewed and accepted).
       - [x] Carpenter workshop (implemented, reviewed and accepted).
-      - [ ] Warehouse.
-      - [ ] Counting house.
-      - [ ] City inn.
-      - [ ] City tavern.
+      - [x] **Storage and hospitality batch - implemented, qualified and accepted**:
+            warehouse, counting house, city inn and city tavern. Reused the
+            complete 763-original seven-pack catalogue; rendered and hash-verified
+            642 relevant candidates and inspected the source families needed
+            for loading, records, hospitality, guest rooms and architecture.
+            The private board presents four distinct source-native silhouettes,
+            all nine furnished floors, 26 views and nine readable activity plans.
+            All 128 selected originals are SHA-verified; measured fixture,
+            ceiling, partition, aisle, stair-opening and capacity checks pass.
+            The inn proposes ten private rooms for 18 guests and a real upper
+            common room; the tavern proposes 46 ground and 20 upper seats with
+            the full usable entrance-left booth run. The warehouse's upper
+            loading dock now has no front rail or posts, as requested; every
+            original deck/support face is retained. The other three designs
+            and warehouse interiors remain exactly unchanged. All four revised
+            architectures and capacities are approved. The user explicitly
+            retained the tavern orientation as drawn rather than mirroring it.
+            Reused 87 compatible source mappings and protected 41 missing
+            originals (402 protected originals total), with the open loading
+            platform derived in memory. All four buildings and nine floors use
+            shared composition, doors, windows, stairs, furniture and persistence.
+            The separate saved playable review and portable backup pass exact
+            reopening; 131 available passage checks and nine isolated player
+            floors pass. The user retained six physical lower-roof climbing
+            constraints: two upper counting-house windows, two inn middle-floor
+            side windows and two upper tavern side windows. Measured placement
+            checks find no furniture intersections or blocked approaches; all
+            75 visible frames are clear, 165 intended wall mounts meet their
+            walls within 0.02 foot, and all 109 live seat/bed targets are pickable.
+            All 198 focused regressions across seven suites, including the
+            protected-source cases, pass; lint, layering and typed contracts pass.
+            The user accepted the playable walkthrough and requested a local
+            commit and the next building batch. Publication remains a separate
+            request; no push or merge is included.
+            The accepted craft commit and all earlier playable reviews remain untouched.
+      - [x] Warehouse (implemented, reviewed and accepted).
+      - [x] Counting house (implemented, reviewed and accepted).
+      - [x] City inn (implemented, reviewed and accepted).
+      - [x] City tavern (implemented, reviewed and accepted).
     - **City civic and landmarks**
       - [ ] Guildhall.
       - [ ] Town hall.

@@ -62,13 +62,13 @@ export function createInteriorExteriorWalls(
               : {}),
           }
         : null);
-    const first = end.door
-      ? Math.floor((center - end.door.widthFeet / 2) / CELL_FEET)
+    const first = aperture
+      ? Math.floor((aperture.centerFeet - aperture.widthFeet / 2) / CELL_FEET)
       : horizontal
         ? x
         : z;
-    const last = end.door
-      ? Math.floor((center + end.door.widthFeet / 2 - 1e-6) / CELL_FEET)
+    const last = aperture
+      ? Math.floor((aperture.centerFeet + aperture.widthFeet / 2 - 1e-6) / CELL_FEET)
       : first;
     for (let cell = first; cell <= last; cell++) {
       const gx = horizontal ? cell : x;

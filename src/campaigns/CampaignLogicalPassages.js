@@ -289,10 +289,16 @@ function validMappedWindowGeometry(passage, owner, inside, spec, aperture, niche
     !near(outside.heightFeet, spec.baseFeet) ||
     !near(window.exterior.y, outside.heightFeet) ||
     !near(window.interior.y, room.heightFeet) ||
-    window.interior[roomAlong] <
-      room.offsetFeet + (opening.max[along] - opening.min[along]) / 2 - 1e-5 ||
-    window.interior[roomAlong] >
-      room.offsetFeet + 5 - (opening.max[along] - opening.min[along]) / 2 + 1e-5 ||
+    (matchesFacade.insideAlong !== undefined
+      ? !near(window.interior[roomAlong], matchesFacade.insideAlong) ||
+        room.offsetFeet !== Math.floor(window.interior[roomAlong] / 5) * 5 ||
+        window.interior[roomAlong] - (opening.max[along] - opening.min[along]) / 2 < -1e-5 ||
+        window.interior[roomAlong] + (opening.max[along] - opening.min[along]) / 2 >
+          (roomHorizontal ? inside.grid.cols : inside.grid.rows) * 5 + 1e-5
+      : window.interior[roomAlong] <
+          room.offsetFeet + (opening.max[along] - opening.min[along]) / 2 - 1e-5 ||
+        window.interior[roomAlong] >
+          room.offsetFeet + 5 - (opening.max[along] - opening.min[along]) / 2 + 1e-5) ||
     !near(window.interior[roomNormal], room.wallFeet - roomSign * 2.5) ||
     !near(opening.min.y, elevation + window.sillFeet) ||
     !near(opening.max.y, elevation + window.sillFeet + window.heightFeet) ||
@@ -591,7 +597,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (volume) =>
           volume.id === (entry.id === 'main' ? `${spec.id}-porch` : `${spec.id}-porch:${entry.id}`)
       );
-      const levelEntrance = spec.building.entranceStyle === 'level';
+      const levelEntrance = spec.building.entranceStyle === 'level' && entry.floor === 0;
       const authored = !!getHearthfoldVillageSupport(spec)?.sourceDoorPositions;
       const outside = buildingLocalToFeet(
         spec,

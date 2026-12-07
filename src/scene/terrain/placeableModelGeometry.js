@@ -157,7 +157,7 @@ function retainBoundedComponents(geometry, bounds) {
   return retainComponents(geometry, retained, vertexIndex);
 }
 
-function excludeBoundedComponents(geometry, exclusions) {
+export function excludeBoundedComponents(geometry, exclusions) {
   if (
     !Array.isArray(exclusions) ||
     !exclusions.length ||

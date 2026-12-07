@@ -100,6 +100,9 @@ is necessary, but does not make a placement believable or useful.
 - Keep entrances, door swings, windows, stairs, landings and workstations usable.
 - Keep the full physical door opening and both approaches clear. A clear
   centreline does not excuse shelving or furniture covering part of the doorway.
+- Loading platforms need an open cargo face. Do not put a balcony guard rail
+  across a working loading doorway or hoist transfer path; preserve the deck
+  and structural supports when adapting a source balcony for this purpose.
 - Doors between rooms already visible on the same map offer door-state controls,
   not a redundant view/travel action. Entrances to another map retain navigation.
 - Shelves and equipment require access from their working/front side, not merely
@@ -140,6 +143,9 @@ is necessary, but does not make a placement believable or useful.
 - Decorative placement and playable access pairing are separate concerns.
 - Panes face into the room and mount flush on the actual interior wall, including
   generated walls. Frames must not protrude incorrectly.
+- Preserve declared along-wall positions instead of forcing panes to cell
+  centres. An opening that straddles grid cells must clear every affected cell;
+  saved passage validation still binds it to its declared source representation.
 - Walls surround rectangular, arched and other shaped openings correctly.
   Physical infill must retain valid passage clearance; a non-colliding visual
   patch is not a repair for a physical wall gap.

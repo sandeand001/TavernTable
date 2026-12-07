@@ -4,6 +4,7 @@ import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.j
 import {
   prepareHearthfoldCityCommerceLayout,
   prepareHearthfoldCityCraftsLayout,
+  prepareHearthfoldCityHospitalityLayout,
   hearthfoldCityCommercePlacements,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
@@ -89,6 +90,98 @@ test('both mirrored craft stairs remain supported in both directions with the sm
       );
     }
   }
+});
+
+test('the approved hospitality batch preserves all nine floors and independently controlled guest-room doors on reopen', () => {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const hospitality = prepareHearthfoldCityHospitalityLayout(input.scene, input.context);
+  expect(hospitality.maps).toHaveLength(10);
+  expect(hospitality.interiorLayouts.map((layout) => layout.areas.length)).toEqual([2, 2, 3, 2]);
+  const doors = hospitality.connections.filter((connection) =>
+    /^Guest room \d+$/.test(connection.name)
+  );
+  expect(doors).toHaveLength(10);
+  expect(new Set(doors.map((door) => door.feature.volumeIds[0])).size).toBe(10);
+  expect(doors.every((door) => door.ends[0].mapId === door.ends[1].mapId)).toBe(true);
+  const world = CampaignWorld.fromScene(hospitality, input.context);
+  world.setDoorState(doors[0].id, { open: true });
+  const reopened = decodeScene(encodeScene(world.save(), input.context), input.context);
+  expect(reopened.interiorLayouts).toEqual(hospitality.interiorLayouts);
+  expect(reopened.connections.find((door) => door.id === doors[0].id).open).toBe(true);
+  expect(reopened.connections.find((door) => door.id === doors[1].id).open).toBe(false);
+});
+
+test('all five hospitality flights use supported routes with separate up and down columns on the inn middle floor', () => {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const hospitality = prepareHearthfoldCityHospitalityLayout(input.scene, input.context);
+  const world = CampaignWorld.fromScene(hospitality, input.context);
+  const stairs = hospitality.logicalPassages.filter((passage) => passage.kind === 'stairs');
+  expect(stairs).toHaveLength(5);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (map.id === flight.lowerMapId) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+    }
+  }
+  const middle = hospitality.interiorLayouts.find((layout) =>
+    layout.areas.some((area) => area.areaId === 'cityInn-room-1')
+  );
+  const ends = middle.plan.connections.flatMap((connection) =>
+    connection.ends.filter((end) => end.areaId === 'cityInn-room-1')
+  );
+  expect(ends).toHaveLength(2);
+  expect(ends[0].xFeet).not.toBe(ends[1].xFeet);
+  const dock = hospitality.logicalPassages.find(
+    (passage) => passage.building?.entryId === 'upper-loading'
+  );
+  world.setDoorState(dock.id, { open: true });
+  for (const end of dock.ends) {
+    const map = world.getMap(end.mapId);
+    const entry = logicalPassageMapEndpoint(world, dock, map, end);
+    expect(world.planLogicalPassage(dock.id, map.id, entry.world).targetMapId).toBe(
+      dock.ends.find((other) => other.mapId !== map.id).mapId
+    );
+  }
+  const window = hospitality.logicalPassages.find(
+    (passage) =>
+      passage.version === 6 &&
+      passage.building.structureId === 'playable-commerce-cityWarehouse' &&
+      mappedWindowView(world, passage, passage.ends[1].mapId).centerFeet % 5 === 0
+  );
+  const map = world.getMap(window.ends[1].mapId);
+  const view = mappedWindowView(world, window, map.id);
+  const unit = map.grid.tileWorldSize / 5;
+  expect(() =>
+    world.planLogicalPassage(
+      window.id,
+      map.id,
+      {
+        x: view.approachFeet.x * unit,
+        y: 0,
+        z: view.approachFeet.z * unit,
+      },
+      { creatureSize: view.maxCreatureSize }
+    )
+  ).not.toThrow();
+});
+
+test('non-grid-aligned window representations retain the authored along-wall position', () => {
+  const map = scene.maps.find((map) => map.name.startsWith('City Tailor:'));
+  const placement = hearthfoldAuthoredPlacement(
+    map,
+    'hearthfold-city-interior-window',
+    { x: 17.75, y: 3, z: 0 },
+    0,
+    'path'
+  );
+  expect((placement.gridX + 0.5 + placement.gridOffsetX) * 5).toBe(17.75);
 });
 
 test('half-cell bakehouse windows and native display glazing have real traversable climbing routes', () => {

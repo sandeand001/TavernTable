@@ -1,6 +1,7 @@
 import { HEARTHFOLD_CITY_RESIDENCES } from './HearthfoldCityAssets.js';
 import { HEARTHFOLD_CITY_COMMERCE } from './HearthfoldCityCommerceAssets.js';
 import { HEARTHFOLD_CITY_CRAFTS } from './HearthfoldCityCraftAssets.js';
+import { HEARTHFOLD_CITY_HOSPITALITY } from './HearthfoldCityHospitalityAssets.js';
 
 export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   storehouse: Object.freeze({
@@ -471,6 +472,7 @@ export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   ...HEARTHFOLD_CITY_RESIDENCES,
   ...HEARTHFOLD_CITY_COMMERCE,
   ...HEARTHFOLD_CITY_CRAFTS,
+  ...HEARTHFOLD_CITY_HOSPITALITY,
 });
 
 export const HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS = Object.freeze(

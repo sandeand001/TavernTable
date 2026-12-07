@@ -3392,6 +3392,416 @@
       "bytes": 609868,
       "sourceSha256": "a5d9351b2baa3473ba69ec004813faeecd61c313f87517954b3716ca3ac669b2",
       "sha256": "a7a9a1e48060d1b7cfa8e61c6b6cea5af80eda184db7be0105ff55ae4e4ca18e"
+    },
+    {
+      "assetId": "hearthfold-hospitality-book-press-screw-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_BookPress_Screw_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-book-press-screw-01.ttasset",
+      "bytes": 658836,
+      "sourceSha256": "5ea26cd4e257ff2c352ce09f5a83d21b899b4f172e24a794bc7f325ce56c6321",
+      "sha256": "929f0cc5a3757cf8004e8395572ef7da92af968700c3eaeabde21a939bb065d7"
+    },
+    {
+      "assetId": "hearthfold-hospitality-basket-laundry-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Basket_Laundry_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-basket-laundry-01.ttasset",
+      "bytes": 680652,
+      "sourceSha256": "329676a13619005e20fe496354603e5d152285e3473d3e94b3ddadea10463309",
+      "sha256": "1225016a163fc635cc0a1c016edfb412c8917fab3123cfed1b7a0a9473974686"
+    },
+    {
+      "assetId": "hearthfold-hospitality-books-stack-mixed-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Books_Stack_Mixed_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-books-stack-mixed-01.ttasset",
+      "bytes": 594708,
+      "sourceSha256": "20ad49de60bb5484ec6ad514c7ce87eaabf585c761f750ef20659c5322f2d57e",
+      "sha256": "afb4c03cd34e02fc58bfb6064dd2e3d096a66fcd47181577dca8207450889556"
+    },
+    {
+      "assetId": "hearthfold-hospitality-lamp-oil-clay-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Lamp_Oil_Clay_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-lamp-oil-clay-01.ttasset",
+      "bytes": 600008,
+      "sourceSha256": "695314d7904876286724c246ef947a97287f6883aa6d19f8c447db74f204de39",
+      "sha256": "ae7d0366bd64581d0a6ba8ef3821a16ef4c8c5e22bcbb26c0fb50abfced75e70"
+    },
+    {
+      "assetId": "hearthfold-hospitality-nightstand-cupboard-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Nightstand_Cupboard_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-nightstand-cupboard-01.ttasset",
+      "bytes": 669000,
+      "sourceSha256": "f417bf91e912d5e9db0b50b1db2a4c6257c894c250441f6de9e8e5e0ce3decf2",
+      "sha256": "9a8dc896b16f2d9c5acc7eeb48a35fb02d3e6bbdfa13a5de7f51d5b0fc20cc47"
+    },
+    {
+      "assetId": "hearthfold-hospitality-painting-frame-landscape-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Painting_Frame_Landscape_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-painting-frame-landscape-01.ttasset",
+      "bytes": 529428,
+      "sourceSha256": "4d148076b6d258e42be44630ad64dfa1c20dff30e7ba80a2df42c0140b952987",
+      "sha256": "753f32ae2479db33b8247510536390b4b88eff67d90087a54926bad0dcb5e691"
+    },
+    {
+      "assetId": "hearthfold-hospitality-sconce-wall-brass-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Sconce_Wall_Brass_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-sconce-wall-brass-01.ttasset",
+      "bytes": 644696,
+      "sourceSha256": "49e007a6870c6b022872a3930fe64b0b6380dfc9d051f94e9f80047ec58d0272",
+      "sha256": "a1e98034b05e0c8cccb79fe8f2c40fda2fa36b57d5ee05b6c9e83a352727c1a6"
+    },
+    {
+      "assetId": "hearthfold-hospitality-sofa-cottage-02",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Sofa_Cottage_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-sofa-cottage-02.ttasset",
+      "bytes": 729416,
+      "sourceSha256": "d9f9b8decd57047922120c7e8d6c0cb6c704f1e7c901b48a98fb28183f07e1fe",
+      "sha256": "581727e84b71c2e7c6f5c11ee644c86a310d439fec2f8c243b50a119b795e289"
+    },
+    {
+      "assetId": "hearthfold-hospitality-teapot-set-tray-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Teapot_Set_Tray_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-teapot-set-tray-01.ttasset",
+      "bytes": 736812,
+      "sourceSha256": "2ec89144df98aebfefb30633d42c7fe3c650196aab8cf581d298e28722ce0d36",
+      "sha256": "e04bd48a312bf50a6633e73f48314cccbbce2de739ee049c874d18b5f0186e79"
+    },
+    {
+      "assetId": "hearthfold-hospitality-back-bar-shelf-unit-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_BackBar_Shelf_Unit_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-back-bar-shelf-unit-01.ttasset",
+      "bytes": 866948,
+      "sourceSha256": "7d6ed934b5d617be489781aa81adb593679fa8f003d1674cc3354b91c18ed71f",
+      "sha256": "015c1d9b9010202b21e609e440fc7ffcb9f41da82b121b215f6d3afc1c02e1de"
+    },
+    {
+      "assetId": "hearthfold-hospitality-bar-counter-straight-2m-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Bar_Counter_Straight_2m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-bar-counter-straight-2m-01.ttasset",
+      "bytes": 577292,
+      "sourceSha256": "3fdf8ae974075ae5131977cb68fd75746ba0eea5cee1aa4b4edbaa6282e521ec",
+      "sha256": "7fde52205439829afc8e40e6d41a11499142ebeb213315afd19a71ab1566303a"
+    },
+    {
+      "assetId": "hearthfold-hospitality-bench-cutout-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Bench_Cutout_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-bench-cutout-01.ttasset",
+      "bytes": 451048,
+      "sourceSha256": "e153b8ee990af2d782829bb2af03a756817146c3c9f3b338a2340620b63e5d66",
+      "sha256": "cdaf0b4e4964720176f39382807ff5073aae6df96e958e4da6bb5f509f0ab9fe"
+    },
+    {
+      "assetId": "hearthfold-hospitality-bottle-round-green-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Bottle_Round_Green_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-bottle-round-green-01.ttasset",
+      "bytes": 414512,
+      "sourceSha256": "666c173f9132cb92361a2187878a82052db40801a7c391e867b2cdcebb0c785f",
+      "sha256": "418d879349f1138cba4cb4e244ab3fd3d0af3fcc5517b413beec63e9b37f14de"
+    },
+    {
+      "assetId": "hearthfold-hospitality-broom-rack-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Broom_Rack_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-broom-rack-01.ttasset",
+      "bytes": 500056,
+      "sourceSha256": "72ea253664c82305d9418b608894bc2940c97f9432a396500fd503fc9da3dcb7",
+      "sha256": "a035800678d3d8b2729ae91f3c52eac60a9be21acbf29a6500ebae8d52efcd18"
+    },
+    {
+      "assetId": "hearthfold-hospitality-candle-stub-dish-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Candle_Stub_Dish_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-candle-stub-dish-01.ttasset",
+      "bytes": 440976,
+      "sourceSha256": "210be5d844e2d3b3d722e8675bdd53dc7c19302c235af3366282cf8e56131bfc",
+      "sha256": "a1e0aa516b357fb98e7ce5d0164e06d0e78a4f4f3428eb25293aa83e5a7924d4"
+    },
+    {
+      "assetId": "hearthfold-hospitality-cash-box-open-coins-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_CashBox_Open_Coins_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-cash-box-open-coins-01.ttasset",
+      "bytes": 566156,
+      "sourceSha256": "e6634c69a698dad4007149112fe8be34fe370d2d48d9b42b6dd3a815d2681be7",
+      "sha256": "64ad798026cac1cf7382d6aa1be07c563228763e4a186cdbf97c4cc08cdaa2ad"
+    },
+    {
+      "assetId": "hearthfold-hospitality-chair-cushioned-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Chair_Cushioned_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-chair-cushioned-01.ttasset",
+      "bytes": 482884,
+      "sourceSha256": "c4cdc897c82248f3d5e2b9916c9cf7555e9af10ba70c9208f641f649f733ed1e",
+      "sha256": "5005a73121dca9b6518b8c9afab665d9e8b5d45c34786c1b41f198c0b5b971fb"
+    },
+    {
+      "assetId": "hearthfold-hospitality-chandelier-wagon-wheel-large-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Chandelier_WagonWheel_Large_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-chandelier-wagon-wheel-large-01.ttasset",
+      "bytes": 656140,
+      "sourceSha256": "c68dab4e6e31a952024b932285a08cacdd660b6d9a72fee5c49a003641269194",
+      "sha256": "ee5be0b70d00ab300b382d54e516f1995ba2e7102a49c6c24c265098de10b405"
+    },
+    {
+      "assetId": "hearthfold-hospitality-chest-travel-trunk-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Chest_Travel_Trunk_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-chest-travel-trunk-01.ttasset",
+      "bytes": 566692,
+      "sourceSha256": "7c93983d0c2d5ee6d4407ae16b51274ab9a2a8dbae1afa8a2bbc0d5cb61a2a31",
+      "sha256": "c344f8a1805d4855112e347234c722a90ce4b363ad9983e3f5b6984ac5a9ca28"
+    },
+    {
+      "assetId": "hearthfold-hospitality-coat-pegs-cloaks-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Coat_Pegs_Cloaks_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-coat-pegs-cloaks-01.ttasset",
+      "bytes": 498128,
+      "sourceSha256": "e3630de4c5bfbba304b3599ffc549b9fed50757d2cf8afff874e70e33804f2a3",
+      "sha256": "dc38a6698f72dceb14e8099e3626b39d7f0b0f0add3928651d80b58e137bab10"
+    },
+    {
+      "assetId": "hearthfold-hospitality-goblet-brass-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Goblet_Brass_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-goblet-brass-01.ttasset",
+      "bytes": 427196,
+      "sourceSha256": "4e70f6e29ad312ff67602b3eee0cf6ec1861c7e269f8d8cd1289af61334bda6b",
+      "sha256": "6274f4b638d0560be9dc94e66456a39c5b9b8a9fe24e7a6d8788ba02a4781109"
+    },
+    {
+      "assetId": "hearthfold-hospitality-keg-rack-three-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Keg_Rack_Three_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-keg-rack-three-01.ttasset",
+      "bytes": 720328,
+      "sourceSha256": "8da0fe0291aa063fb0e483d7d7da16d3347bcac851161500204f51ae15017ccb",
+      "sha256": "581486a329d65642a87a470e887d2ce34485a53f11c12e75f9e1d8a07279b43e"
+    },
+    {
+      "assetId": "hearthfold-hospitality-key-rack-rooms-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Key_Rack_Rooms_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-key-rack-rooms-01.ttasset",
+      "bytes": 571900,
+      "sourceSha256": "50834e04f005251292c7bad65b2515f08d9c60bc8cb493f12590bfe2e87d3eb0",
+      "sha256": "1161f7837fe386be0f812eedfc50148550d06c92a99f8a0450e98048e3641c20"
+    },
+    {
+      "assetId": "hearthfold-hospitality-lantern-wall-bracket-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Lantern_Wall_Bracket_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-lantern-wall-bracket-01.ttasset",
+      "bytes": 448784,
+      "sourceSha256": "69e276474ace037ef01b5b539e4e97b6514156a7ec8d6472f012a8e8bd3e428e",
+      "sha256": "c9f3d80bb9c43c4fb6f93dad01e6d665350e41a1e4b10504baf16eacb4c68d06"
+    },
+    {
+      "assetId": "hearthfold-hospitality-lute-on-stand-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Lute_On_Stand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-lute-on-stand-01.ttasset",
+      "bytes": 459144,
+      "sourceSha256": "4de8371745bbb9b2836488af15b8283bbe7f8f2e69cf85f0e48ce14c7deada7b",
+      "sha256": "68edc7dc8cbea4762ea029659c0e9b67390e3177bb949e936b4a216010965cf4"
+    },
+    {
+      "assetId": "hearthfold-hospitality-mug-ale-wood-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Mug_Ale_Wood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-mug-ale-wood-01.ttasset",
+      "bytes": 439632,
+      "sourceSha256": "c236028e6d1a28128c8ac360b13ddb8715f22915e445d44a7ac562f36f2a3b0f",
+      "sha256": "f755dbb9e6ee35cc19c334b6914209b072c45ef4dcf825059aa274ec065c02e7"
+    },
+    {
+      "assetId": "hearthfold-hospitality-notice-board-posters-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Notice_Board_Posters_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-notice-board-posters-01.ttasset",
+      "bytes": 569544,
+      "sourceSha256": "3d4d94aa26e1fb85bd6c459cf099dad84c2c50bcb8e4854141539919234b3255",
+      "sha256": "156204eed906dfd0e40d041c04a1ab6bb558015403fe2570d0ac0fd542401277"
+    },
+    {
+      "assetId": "hearthfold-hospitality-roast-platter-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Roast_Platter_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-roast-platter-01.ttasset",
+      "bytes": 451484,
+      "sourceSha256": "a20c0bbe0c97e3ef2c453ae20786eeb6beca6aeb17ff432cb41bd9a7057ae8cd",
+      "sha256": "aa2c67d79cab07f6ae7177eaae15313ef14a3422658097e325b88e73bf181ef6"
+    },
+    {
+      "assetId": "hearthfold-hospitality-settle-high-back-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Settle_HighBack_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-settle-high-back-01.ttasset",
+      "bytes": 511988,
+      "sourceSha256": "fd6b7d9089b0156682814b14df608d927b9b25c87f193b1b25a9221bc396f3ee",
+      "sha256": "a9e4348ca3bdc5142cf59ab1fad45163a91526937711268370f76bcfecedf804"
+    },
+    {
+      "assetId": "hearthfold-hospitality-shelves-tall-goods-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Shelves_Tall_Goods_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-shelves-tall-goods-01.ttasset",
+      "bytes": 800796,
+      "sourceSha256": "1b2ca7d9b471a4cf1821042e67b75fa6bac83b3d5c1cd540dca50e5eedfe6a21",
+      "sha256": "d00f0d2a870e0817adc371c2f10b21b85e7af3d5a1616ca56678c856351177b9"
+    },
+    {
+      "assetId": "hearthfold-hospitality-stool-bar-dished-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stool_Bar_Dished_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-stool-bar-dished-01.ttasset",
+      "bytes": 429584,
+      "sourceSha256": "1d51ceb32dd1136818c7acebcf506a71e1b90d4dd456a633744e441c82ec9837",
+      "sha256": "e0e820aa75007a2e9b4e2444f67cbf6db33b3843cd5bd3a11277435dbc00c185"
+    },
+    {
+      "assetId": "hearthfold-hospitality-table-card-inlaid-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Card_Inlaid_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-table-card-inlaid-01.ttasset",
+      "bytes": 494200,
+      "sourceSha256": "ef5e64f690815054dc3482b2125fef706cfe49ebf1ecaf1b2eade3f985b3110e",
+      "sha256": "39a9829cd2a30124191f5899e6b3a194d68681f60fecce72357b7b805d63f4e1"
+    },
+    {
+      "assetId": "hearthfold-hospitality-table-round-banded-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Round_Banded_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-table-round-banded-01.ttasset",
+      "bytes": 496032,
+      "sourceSha256": "f906da5aae916c56bbb78a3e20aa3de358fa7d94d054e76804b50740c115bd65",
+      "sha256": "4c45892281104eb0313fbc4385b68a81586b80c5c27965cb91665ac9e284b926"
+    },
+    {
+      "assetId": "hearthfold-hospitality-table-trestle-breadboard-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Trestle_Breadboard_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-table-trestle-breadboard-01.ttasset",
+      "bytes": 509004,
+      "sourceSha256": "5e31728646fbf3b43d243e6053f87aba18614953d8183df26a5056c8b5bf916f",
+      "sha256": "ef653ec9087ecb66a15eb1ab2aa18b9ec10878f1f42587e8ccda4c43dd8040f1"
+    },
+    {
+      "assetId": "hearthfold-hospitality-tankard-pewter-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Tankard_Pewter_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-tankard-pewter-01.ttasset",
+      "bytes": 448756,
+      "sourceSha256": "bec73ab02dd8e84db34e54eed86038b43190426f1dbd84877f0a618a9a5d63f1",
+      "sha256": "169537d6185defe8f228052751c5faf08bfc492a5eaa10df3beb00db00a497cf"
+    },
+    {
+      "assetId": "hearthfold-hospitality-trophy-antlers-mounted-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Trophy_Antlers_Mounted_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-trophy-antlers-mounted-01.ttasset",
+      "bytes": 487072,
+      "sourceSha256": "c57a57cc6ae411be7063caeeeed8010bef995ed35b7ac02b67a68944d3315092",
+      "sha256": "253d92f9057fcbef64fc3cc00a306640be9940bf8dce0dc9870ac2589b9e831c"
+    },
+    {
+      "assetId": "hearthfold-hospitality-trophy-shield-mounted-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Trophy_Shield_Mounted_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-trophy-shield-mounted-01.ttasset",
+      "bytes": 475700,
+      "sourceSha256": "3dc489b8d66a96e6fd850e7ab90063f710edc2c84a5996725e43605304ebced0",
+      "sha256": "6f5bba0699cbffd4d96f3a93b4b58084ed715a9ede3cef55e4ff8baab9072d2a"
+    },
+    {
+      "assetId": "hearthfold-hospitality-window-bench-cushion-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Window_Bench_Cushion_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-window-bench-cushion-01.ttasset",
+      "bytes": 500704,
+      "sourceSha256": "0baa4ea9d4eb532d4f04000be89f6c451fd062b4efdd14d003a602e9ba9aa1ea",
+      "sha256": "a99759dc225fc74107d34107a4408375a91924b9d280bfb1fb8ac9127bc92e2c"
+    },
+    {
+      "assetId": "hearthfold-hospitality-letter-sealed-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Letter_Sealed_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-letter-sealed-01.ttasset",
+      "bytes": 546748,
+      "sourceSha256": "c63200ce0b3f6d164db4f4af4427aaeb273ab3e7fd81d2750fcb90732777a878",
+      "sha256": "c6897a5a823a6f919ef6b924245e7a3dc23370b7156cee1f76874b84d7d21272"
+    },
+    {
+      "assetId": "hearthfold-hospitality-scroll-bundle-tied-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Scroll_Bundle_Tied_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-scroll-bundle-tied-01.ttasset",
+      "bytes": 612908,
+      "sourceSha256": "998153c22db6ce527b0a9c9e9529827543200f808a2a7a678f9ee125157f7e67",
+      "sha256": "b8084bd0181c8c7dd5e42d74015d5f1dd443c096166d702940882f67cc70240e"
+    },
+    {
+      "assetId": "hearthfold-hospitality-wall-stone-1m-01",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Wall_Stone_1m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-hospitality-wall-stone-1m-01.ttasset",
+      "bytes": 530584,
+      "sourceSha256": "047a5e07343bc218668db915b438933e074cdc5682cefdabca1a3cfee133928c",
+      "sha256": "42c424ac3ee6ccd5c36c2903c8d4e4ccdef52c89bde413916ce3a7cd624c83b4"
     }
   ]
 }

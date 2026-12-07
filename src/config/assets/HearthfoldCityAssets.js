@@ -171,10 +171,18 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
           ? 'HF_Mod_Window_Oriel_2m_01'
           : type === 'DoorBarn'
             ? 'HF_Mod_Wall_Timber_DoorBarn_4m_01'
-            : wallName(family, type === '2m' ? '2m' : `${type}_2m`);
+            : wallName(family, ['1m', '2m'].includes(type) ? type : `${type}_2m`);
     part(source, x, y, z, angle);
     const id = `wall-${modules.length}`;
-    orientedCell(id, [0, 0, -0.15], [type === 'DoorBarn' ? 4 : 2, 3, 0.15], x, y, z, angle);
+    orientedCell(
+      id,
+      [0, 0, -0.15],
+      [type === 'DoorBarn' ? 4 : type === '1m' ? 1 : 2, 3, 0.15],
+      x,
+      y,
+      z,
+      angle
+    );
     if (!['Door', 'DoorArch', 'DoorBarn', 'Window', 'Oriel', 'Shopfront'].includes(type)) return;
     const door = ['Door', 'DoorArch', 'DoorBarn'].includes(type);
     const measured = definition.apertures?.[type];
@@ -432,6 +440,7 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
       eastTypes = null,
       frontDoorIds = null,
       rearDoorIds = null,
+      frontExternal = true,
       arcades = false,
       axis = wings ? 'depth' : definition.axis,
       covering = definition.covering,
@@ -462,7 +471,10 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
               floor,
               'north',
               z0,
-              frontDoorIds?.[x / 2] ?? (floor ? `gallery-${floor}` : 'main')
+              (Array.isArray(frontDoorIds)
+                ? frontDoorIds[level]?.[x / 2]
+                : frontDoorIds?.[x / 2]) ?? (floor ? `gallery-${floor}` : 'main'),
+              Array.isArray(frontExternal) ? frontExternal[level] : frontExternal
             );
         }
         const configuredRear = rearTypes?.[level]?.[x / 2];
@@ -585,11 +597,36 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     house(8, 4, 4, 6, 1, { omitFront: true, wings: true });
     gallery(4, floorMetres + 3, 4, 4, 0, false);
   } else house(0, 0, definition.length, definition.width, definition.storeys);
+  for (const extra of definition.additionalWalls ?? []) {
+    const { family, type, position, angle = 0, floor = 0, side, normal, doorId } = extra;
+    wall(family, type, ...position, angle, floor, side, normal, doorId);
+  }
   for (const [index, extra] of (definition.additionalModules ?? []).entries()) {
-    const { source, position, angle = 0, layer = 'roof', bounds } = extra;
-    part(source, ...position, angle, layer);
+    const { source, position, angle = 0, layer = 'roof', bounds, modelKey } = extra;
+    if (modelKey) {
+      modules.push({ modelKey, position: local(position), angle: angle + Math.PI, layer });
+    } else part(source, ...position, angle, layer);
     if (bounds)
       orientedCell(`extra-${index}`, bounds.min, bounds.max, ...position, angle, { layer });
+  }
+  if (definition.interiorWindowLayouts) {
+    for (let floor = 0; floor < definition.storeys; floor++) {
+      for (const side of ['north', 'south', 'west', 'east']) {
+        const horizontal = ['north', 'south'].includes(side);
+        const sources = windows
+          .filter((window) => window.floor === floor && window.side === side)
+          .sort((a, b) => a[horizontal ? 'x' : 'z'] - b[horizontal ? 'x' : 'z']);
+        const targets = definition.interiorWindowLayouts[floor]
+          .filter((window) => window.side === side)
+          .slice()
+          .sort((a, b) => a.insideAlong - b.insideAlong);
+        if (sources.length !== targets.length)
+          throw new Error(
+            `${kind} floor ${floor} ${side}: ${sources.length} source windows require ${targets.length} declared representations`
+          );
+        for (const [index, source] of sources.entries()) Object.assign(source, targets[index]);
+      }
+    }
   }
   const main = doors.find(({ id }) => id === 'main');
   return Object.freeze({

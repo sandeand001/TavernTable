@@ -1785,7 +1785,7 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
     const horizontal = Math.abs(Math.sin(pane.angleRadians)) < 0.5;
     const normal = horizontal ? 'z' : 'x';
     const along = horizontal ? 'x' : 'z';
-    const alongFeet = ((horizontal ? pane.gridX : pane.gridY) + 0.5) * 5;
+    const alongFeet = point[along];
     const inward = horizontal ? Math.cos(pane.angleRadians) : Math.sin(pane.angleRadians);
     if (!Number.isFinite(inward) || Math.abs(Math.abs(inward) - 1) > 1e-6)
       throw new Error('A Hearthfold interior window requires a wall-aligned rotation');
@@ -1848,12 +1848,10 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
     };
     if (horizontal) {
       next.gridY = index;
-      next.gridOffsetX = 0;
       next.gridOffsetY = value / 5 - index - 0.5;
     } else {
       next.gridX = index;
       next.gridOffsetX = value / 5 - index - 0.5;
-      next.gridOffsetY = 0;
     }
     next.heightOffset =
       (point.y * map.grid.tileWorldSize) / 5 -
