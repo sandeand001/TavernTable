@@ -3802,6 +3802,256 @@
       "bytes": 530584,
       "sourceSha256": "047a5e07343bc218668db915b438933e074cdc5682cefdabca1a3cfee133928c",
       "sha256": "42c424ac3ee6ccd5c36c2903c8d4e4ccdef52c89bde413916ce3a7cd624c83b4"
+    },
+    {
+      "assetId": "hearthfold-civic-bell-alarm-frame-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Bell_Alarm_Frame_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-bell-alarm-frame-01.ttasset",
+      "bytes": 599104,
+      "sourceSha256": "5fa6d79dcc31a5ab866eb24fa2128bc491df2b1dd90f1b8def12989784b90d69",
+      "sha256": "fcb0d211f5c4726ccc114f90f9a8b11db05f4fbf443ddefbfd8ff682de67bfe2"
+    },
+    {
+      "assetId": "hearthfold-civic-chair-lord-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Chair_Lord_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-chair-lord-01.ttasset",
+      "bytes": 622496,
+      "sourceSha256": "4ae2755850172fe458ca800f9871965341fc4e34f74cc35981a0e8fb6aca2c32",
+      "sha256": "5b10f6a9cf500af7d85d48108a2dd5d909ee62d98abcb2f0408b6072adeb41d1"
+    },
+    {
+      "assetId": "hearthfold-civic-chandelier-iron-ring-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Chandelier_Iron_Ring_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-chandelier-iron-ring-01.ttasset",
+      "bytes": 671644,
+      "sourceSha256": "dd5db104006424333ab7f46df3d3ed152f245c475a5d470a178dfde9b2796c0d",
+      "sha256": "6348b98998edd3f88ab75d9c723ed919f92a9e797acbe32e147c648b512252d5"
+    },
+    {
+      "assetId": "hearthfold-civic-feast-set-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Feast_Set_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-feast-set-01.ttasset",
+      "bytes": 662016,
+      "sourceSha256": "f7c6727bb1bc5c9ad94355f585bf720423c51a26e8517a561415dce3415d4824",
+      "sha256": "0715e523d74efcd9d9d061894fd65f5704271396f074cdb68675967bfde20e3f"
+    },
+    {
+      "assetId": "hearthfold-civic-fireplace-grand-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Fireplace_Grand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-fireplace-grand-01.ttasset",
+      "bytes": 687676,
+      "sourceSha256": "495e2249fafdd54fd0c891d05c9d0f766e2f2ca2310c0a706f76d81cbd7680ff",
+      "sha256": "a1c2075850bd37f4e5bea4e14ead94d7d49dbf0ba682764c4895dc818335c274"
+    },
+    {
+      "assetId": "hearthfold-civic-flag-wall-bracket-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Flag_Wall_Bracket_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-flag-wall-bracket-01.ttasset",
+      "bytes": 554820,
+      "sourceSha256": "177dd0a7b51b4d4e23ceab8685e7c2242851e2c23723b715a29a4e6f96690a92",
+      "sha256": "532c91b69d4fbc5261be0d72bde972053874d6a734ed737fd7c98ba614d6eae4"
+    },
+    {
+      "assetId": "hearthfold-civic-heraldic-crest-wall-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Heraldic_Crest_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-heraldic-crest-wall-01.ttasset",
+      "bytes": 589652,
+      "sourceSha256": "e6c7eb9d802456bee35d41be903bf3605d578d4b16a8ad8e20a78cdf30273824",
+      "sha256": "250bd53610fb51b8fe83e9d587ddf85f43344f3929c72b41b3487faa8de90c58"
+    },
+    {
+      "assetId": "hearthfold-civic-table-feast-long-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Table_Feast_Long_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-table-feast-long-01.ttasset",
+      "bytes": 687540,
+      "sourceSha256": "4e914272b6063f82963d1b561d1416f8e1980f0983facab10156a76866cda443",
+      "sha256": "3d5a068ab6c00f6649d56630efd1a2446a21213603eadcc214194c56d6d86e90"
+    },
+    {
+      "assetId": "hearthfold-civic-tapestry-battle-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tapestry_Battle_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-tapestry-battle-01.ttasset",
+      "bytes": 676884,
+      "sourceSha256": "48b2b9dbdd1c7adf8efa9f849981db549347c54119f3337a4e45ef06fba6a7e1",
+      "sha256": "23a626c46bc00c09aabf5373d181e4019d6d4fea25cb3b433c59c96b6e445c61"
+    },
+    {
+      "assetId": "hearthfold-civic-tapestry-hunt-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tapestry_Hunt_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-tapestry-hunt-01.ttasset",
+      "bytes": 676888,
+      "sourceSha256": "94fef7f1ba0402fbb28541186322cd08f3012f3a9ebd0804ea7340f1c7438b4b",
+      "sha256": "4f110750a248c7bd338822d44fbaba581eece5b1f986801805691410121126b9"
+    },
+    {
+      "assetId": "hearthfold-civic-sphere-stand-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Sphere_Stand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-sphere-stand-01.ttasset",
+      "bytes": 534748,
+      "sourceSha256": "ee27101d1afcfb78f3bee9aec7fb1518084fbd2783ed8e3138db05bf14475459",
+      "sha256": "c7cf637076e3bf3dd341b61313b6c98c839369427f5a23239857eeb69d6b3460"
+    },
+    {
+      "assetId": "hearthfold-civic-candlestick-floor-tall-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Candlestick_Floor_Tall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-candlestick-floor-tall-01.ttasset",
+      "bytes": 611024,
+      "sourceSha256": "96a93fa933ba2938c04e3df4f0e224d66bc0b872479c538da420853e7120f6bf",
+      "sha256": "9a27561d5e2b646156356404b62d89f0b8bde5457715ab2f1d7c002d35af4c69"
+    },
+    {
+      "assetId": "hearthfold-civic-censer-hanging-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Censer_Hanging_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-censer-hanging-01.ttasset",
+      "bytes": 659112,
+      "sourceSha256": "a7eda0c153038d9298caaf228a031c8db93064eb93ae68c64ad2706e46aa5f21",
+      "sha256": "29adcddb03d379dfa22abb53f74b4714180acd2079b5e7f456d63a41d96c8fe9"
+    },
+    {
+      "assetId": "hearthfold-civic-chapel-wall-door-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Chapel_Wall_Door_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-chapel-wall-door-01.ttasset",
+      "bytes": 721252,
+      "sourceSha256": "ecac8f264af3ce01ca375c21b90274a3808e7517599f627e51d751c936ec80b0",
+      "sha256": "554749f7dc2f9548db9b69dbabc3fc69f0dd0ddf46e7d22c4185e1e3b876f35a"
+    },
+    {
+      "assetId": "hearthfold-civic-font-holy-water-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Font_Holy_Water_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-font-holy-water-01.ttasset",
+      "bytes": 625292,
+      "sourceSha256": "489990f0cd1bdbae64936ef4f69999b24c5d19aefa3da6aa9496bdda887ff93a",
+      "sha256": "2b049ecfa6e494828cba2aad455c07d08d1a8d523c9afa185e6fc6df10cf7dd3"
+    },
+    {
+      "assetId": "hearthfold-civic-kneeler-prayer-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Kneeler_Prayer_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-kneeler-prayer-01.ttasset",
+      "bytes": 565796,
+      "sourceSha256": "425925bad39af61a7c1a07b621548055b61f62e444684a29d546a03f2543086c",
+      "sha256": "ae408a668297f0a57ad826d35d6d764482eb12ea33a0ad9fb21222c7e9e18008"
+    },
+    {
+      "assetId": "hearthfold-civic-lectern-book-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Lectern_Book_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-lectern-book-01.ttasset",
+      "bytes": 588132,
+      "sourceSha256": "3063e1760d8ffa2fc05b36528fdd1e398a3ab81da5c2d3202e3ea827602c1d02",
+      "sha256": "c524aafa0405fa4a191d88c1c9eedba42c0284d8a6b40f54032b7e4e99ed4c8b"
+    },
+    {
+      "assetId": "hearthfold-civic-organ-pipe-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Organ_Pipe_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-organ-pipe-01.ttasset",
+      "bytes": 814144,
+      "sourceSha256": "308535f763e48984ba72e7549ad3601f9d264fead631964e53f770ee6cd8ac9d",
+      "sha256": "10727b18563c7a566586acd3e0fa04e75878e8a23f44e459dea1480fa0284397"
+    },
+    {
+      "assetId": "hearthfold-civic-pew-long-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Pew_Long_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-pew-long-01.ttasset",
+      "bytes": 664244,
+      "sourceSha256": "70d97ae03de058772326fd239a987790aaf965a3027c4d032eaf456a90c1d316",
+      "sha256": "cbdd75d9ac8b01ed1bc9faf0aa54189d77057ecaaca2fce04324d25e1bb4e59a"
+    },
+    {
+      "assetId": "hearthfold-civic-pulpit-carved-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Pulpit_Carved_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-pulpit-carved-01.ttasset",
+      "bytes": 726736,
+      "sourceSha256": "19ce0ecbb17e95bf7bbb954105564520db23e348730674029230c2cda90303ee",
+      "sha256": "6c4bd9f0263880c37483df7fe46e8ac89f6be7055a3be94568afa834e7902a65"
+    },
+    {
+      "assetId": "hearthfold-civic-reliquary-gold-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Reliquary_Gold_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-reliquary-gold-01.ttasset",
+      "bytes": 636120,
+      "sourceSha256": "de193f2c029be714e03c2f226b74752ac325b930fb592b38dc7b96e3ca9ad78c",
+      "sha256": "0b3d9a178dcd9755384dc56fc898cc338c45e8365c945931fa54534123e2c6d0"
+    },
+    {
+      "assetId": "hearthfold-civic-statue-deity-moon-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Statue_Deity_Moon_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-statue-deity-moon-01.ttasset",
+      "bytes": 665100,
+      "sourceSha256": "29a9d27f9fdd20ac2e8de1facb0b91397af722063b269ee89f7dd527c987d929",
+      "sha256": "e58b49a4c6bfe1b2692f354d7f9476c3eb8f721a969e5f907fbfb50c9037b09e"
+    },
+    {
+      "assetId": "hearthfold-civic-statue-deity-sun-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Statue_Deity_Sun_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-statue-deity-sun-01.ttasset",
+      "bytes": 686972,
+      "sourceSha256": "c425342a04fc46bc7d6f86f7962f1862e250dfeffdc4b27c13b49e4199e79e57",
+      "sha256": "ff515bf44dfa3fde51b217eb30d21b9960eef475f70a9e3fb4bcaea20af51e51"
+    },
+    {
+      "assetId": "hearthfold-civic-statue-guardian-beast-01",
+      "sourcePack": "hearthfold-temple-graveyard",
+      "source": "HF_Tmp_Statue_Guardian_Beast_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-statue-guardian-beast-01.ttasset",
+      "bytes": 714512,
+      "sourceSha256": "8847f9f47e9b84b4c434908a5f80469886f8cf0abe4c7db3b53e42bff6747214",
+      "sha256": "33f51f87b00ac305071df82d2a901b0f6c38a87a14f73ff7888b62fdcaea7204"
+    },
+    {
+      "assetId": "hearthfold-civic-notice-board-roofed-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_NoticeBoard_Roofed_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-civic-notice-board-roofed-01.ttasset",
+      "bytes": 814364,
+      "sourceSha256": "a648bd7d3b255af0fb80e277978727f398bec105ee9f9c6aecee8b1108346e79",
+      "sha256": "654e7680e7136ba58cea86588687b21e5617872310ecdb02c0f6a9e2b107dd91"
     }
   ]
 }

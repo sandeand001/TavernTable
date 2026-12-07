@@ -1942,14 +1942,32 @@ export function addHearthfoldWindows(
       );
     if (exterior.length !== interior.length)
       throw new Error(`The Hearthfold ${side} windows do not match their interior panes`);
+    const remaining = new Set(interior);
+    const paneHeight = (pane) =>
+      ((inside.terrain.heights[pane.gridY][pane.gridX] * inside.terrain.worldElevationUnit +
+        (pane.heightOffset ?? 0)) *
+        5) /
+      inside.grid.tileWorldSize;
     for (const [index, part] of exterior.entries()) {
+      const pane =
+        part.interiorModelKey && part.insideAlong !== undefined
+          ? interior.find(
+              (pane) =>
+                remaining.has(pane) &&
+                Math.abs(position(pane, along) - part.insideAlong) < 1e-5 &&
+                (part.insideWallFeet === undefined ||
+                  Math.abs(position(pane, normal) - part.insideWallFeet) < 1e-5) &&
+                Math.abs(paneHeight(pane) - part.sillFeet) < 1e-5
+            )
+          : interior[index];
+      if (!pane || !remaining.delete(pane))
+        throw new Error(
+          `The Hearthfold ${side} window requires its declared position and elevation`
+        );
       const { wall, thickness } = part;
-      const insideOffset = Math.floor(position(interior[index], along) / 5) * 5;
-      const insideAlong = part.maxCreatureSize
-        ? position(interior[index], along)
-        : insideOffset + 2.5;
-      const insideWall =
-        part.insideWallFeet ?? Math.round(position(interior[index], normal) / 5) * 5;
+      const insideOffset = Math.floor(position(pane, along) / 5) * 5;
+      const insideAlong = part.maxCreatureSize ? position(pane, along) : insideOffset + 2.5;
+      const insideWall = part.insideWallFeet ?? Math.round(position(pane, normal) / 5) * 5;
       const interiorPoint = {
         x: normal === 'x' ? insideWall - direction.x * 2.5 : insideAlong,
         y: 0,

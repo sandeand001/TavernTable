@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Thirteen Hearthfold packs have 402 selected encrypted models for
+local hosts. Fourteen Hearthfold packs have 427 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -49,6 +49,37 @@ The user accepted the separate playable walkthrough after save/reopen,
 portable-backup, interaction and player-floor qualification. This accepted
 private review does not modify existing campaigns or authorize production
 distribution. Publication remains a separate request.
+The approved civic concepts add guildhall, town hall, courthouse and temple
+through the same composer and staging pipeline. The complete nine-pack civic
+survey covers 925 static originals; 104 selected sources reuse 79 compatible
+mappings and require 25 newly protected originals. The temple reuses the
+established compact chapel corner post, including its measured collision bounds;
+the obsolete full-buttress alias is removed.
+Seven purposeful playing floors retain the approved capacities. Explicit window
+elevation bands and declared pane positions keep clerestories separate from
+lower glazing. The town hall has a 20-foot public hall and 10-foot administrative
+wing, not a phantom intermediate floor. Native side entrances retain their
+measured inset, threshold and supported steps. The temple reuses the established
+managed door frame rather than layering controls over baked closed leaves.
+The lord's chair and both pew lengths have nine-sample measured seating contacts.
+The separate civic review passes 124 available passage checks, seven isolated
+player-floor exports, all 90 window and seven same-floor room-door picks, all
+85 live seating picks and 63 intended wall mounts within 0.02 foot. No measured
+furniture, frame or approach conflicts remain. Four upper guildhall windows keep
+the actual lower assembly-roof constraint rather than weakening roof collision.
+Exact post-interaction reopen, portable backup, all 104 original/envelope
+fingerprints and 230 initially selected local tests pass, alongside lint, typed
+contracts and layering. Follow-up visual corrections pass 171 related tests with
+no skips. Shared Hearthfold timber cladding uses render-only surface separation
+and receives furnishing shadows without changing saved transforms or collision.
+Eight zoom levels on three representative interiors are checked with normal
+shadows; all 261 unobstructed temple floor samples match the native-floor
+reference. Only eight generated corner bounds were corrected in the latest
+saved civic campaign; other campaign state is preserved, with exact reopen and
+a freshly validated portable backup.
+The user accepted the corrected civic playable walkthrough. Existing campaigns
+are not regenerated and production distribution is not approved. Publication
+remains a separate request.
 The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
 candidates, gaps and current preview status; it does not imply visual approval
 or production distribution permission.

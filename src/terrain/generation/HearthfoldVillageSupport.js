@@ -73,6 +73,7 @@ export function createHearthfoldVillageSupport(
       ...(profile.doorU !== undefined
         ? {
             entryDoor: {
+              ...(profile.doorSide ? { side: profile.doorSide } : {}),
               u: profile.doorU,
               widthFeet: feet(profile.doorWidth),
               heightFeet: profile.doorHeight,
@@ -122,7 +123,11 @@ export function validateHearthfoldVillageSupport(spec) {
         building.levels[index]?.openings.length
     ) ||
     (entry
-      ? Object.entries(entry).some(([key, value]) => !near(building.entryDoor?.[key], value))
+      ? Object.entries(entry).some(([key, value]) =>
+          typeof value === 'number'
+            ? !near(building.entryDoor?.[key], value)
+            : building.entryDoor?.[key] !== value
+        )
       : building.entryDoor !== undefined)
   )
     throw new Error('The approved village-support design requires its source footprint and access');

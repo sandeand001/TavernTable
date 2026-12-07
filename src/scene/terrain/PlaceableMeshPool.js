@@ -1007,7 +1007,13 @@ export class PlaceableMeshPool {
           const prepared = createPlaceableModelGeometry(three, modelRoot, modelKey);
           modelGeom = prepared.geometry;
           if (modelGeom && prepared.material) {
-            modelMat = preparePlaceableMaterials(three, prepared.material, appearance);
+            const groundOverlay = getBiomeSceneryAsset(modelKey)?.groundOverlay === true;
+            modelMat = preparePlaceableMaterials(
+              three,
+              prepared.material,
+              appearance,
+              groundOverlay
+            );
             if (modelKey === 'mushroom-glow') {
               for (const material of Array.isArray(modelMat) ? modelMat : [modelMat]) {
                 if (!material.emissive)
@@ -1064,7 +1070,9 @@ export class PlaceableMeshPool {
                   (appearance.beddingPalette != null &&
                     appearance.opacity === 1 &&
                     appearance.tint === null)) &&
-                !HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey);
+                !HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) &&
+                !groundOverlay;
+              instanced.receiveShadow = groundOverlay;
             } catch (_) {
               /* ignore */
             }

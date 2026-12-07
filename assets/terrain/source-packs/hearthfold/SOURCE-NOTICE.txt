@@ -1,6 +1,7 @@
 Hearthfold Nature & Environment, Mines, Caves & Ruins, Harbor & Coast,
 Temple, Shrine & Graveyard, Dungeon, Modular Building, Furniture & Interiors,
-Village, Crafting Stations, Market, Camps, Siege & Travel, Interiors and Loot & Items
+Village, Crafting Stations, Market, Camps, Siege & Travel, Interiors, Loot & Items
+and Castle & Fortress
 Creator: Bluefrost Lowpoly
 Sources:
 https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack
@@ -16,6 +17,7 @@ https://bluefrost-lowpoly.itch.io/hearthfold-market-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-camps-siege-travel-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-interiors-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack
 
 The included Hearthfold Asset License permits use in games and apps and
 modification. It prohibits redistributing the assets as standalone files,
@@ -42,3 +44,16 @@ The open smithy retains its native footprint; enclosed playing floors
 follow the approved purpose and capacity briefs. Existing campaigns are
 not regenerated. This approval is for the private playable pilot, not
 standalone asset redistribution or production packaging.
+
+The approved city-civic concepts select 104 originals from a complete nine-pack
+catalogue of 925 static models. They reuse 79 compatible mappings and add 25
+protected originals, including reuse of the established compact chapel corner
+post rather than an uncropped buttress alias. The Castle archive has 92 static originals
+and 23 separately inventoried animated variants. Only the selected static
+furnishings are registered here.
+Guildhall, town hall, courthouse and temple retain their approved purposes,
+capacities and seven playing floors. The native temple reuses the established
+managed door frame and shared controls, with measured treads and threshold.
+Original source scale, ceiling fit, wall-backed fixtures and supported stock
+remain qualification requirements. No raw licensed models, keys, new legal or
+religious simulation, or production distribution approval are included.

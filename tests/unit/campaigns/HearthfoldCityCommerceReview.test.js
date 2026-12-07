@@ -5,6 +5,7 @@ import {
   prepareHearthfoldCityCommerceLayout,
   prepareHearthfoldCityCraftsLayout,
   prepareHearthfoldCityHospitalityLayout,
+  prepareHearthfoldCityCivicLayout,
   hearthfoldCityCommercePlacements,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
@@ -21,6 +22,9 @@ import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExte
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import { validInteriorAreaShape } from '../../../src/campaigns/InteriorAreaShape.js';
 import { mappedWindowView } from '../../../src/campaigns/CampaignLogicalPassages.js';
+import { localMapSupport } from '../../../src/campaigns/PhysicalMapQueries.js';
+import { HEARTHFOLD_CITY_CIVIC } from '../../../src/config/assets/HearthfoldCityCivicAssets.js';
+import { HEARTHFOLD_CHAPEL_KIT } from '../../../src/config/assets/HearthfoldAssets.js';
 
 let scene, context;
 beforeAll(() => {
@@ -170,6 +174,132 @@ test('all five hospitality flights use supported routes with separate up and dow
       { creatureSize: view.maxCreatureSize }
     )
   ).not.toThrow();
+});
+
+function civicFixture() {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  return { ...input, scene: prepareHearthfoldCityCivicLayout(input.scene, input.context) };
+}
+
+test('city temple corners retain the chapel compact posts instead of the large mossy buttress geometry', () => {
+  const profile = HEARTHFOLD_CITY_CIVIC.cityTemple;
+  const corners = profile.sourceModules
+    .map((module, index) => ({ module, index }))
+    .filter(
+      ({ module }) =>
+        getBiomeSceneryAsset(module.modelKey).source === 'HF_Tmp_Chapel_Corner_Buttress_01'
+    );
+  expect(corners).toHaveLength(8);
+  for (const { module, index } of corners) {
+    expect(module.modelKey).toBe(HEARTHFOLD_CHAPEL_KIT.corner);
+    const volume = profile.sourceVolumes.find((volume) => volume.name === `extra-${index}`);
+    expect(volume).toBeDefined();
+    expect(volume.max[0] - volume.min[0]).toBeLessThan(1.3);
+    expect(volume.max[2] - volume.min[2]).toBeLessThan(1.3);
+    expect(volume.max[1] - volume.min[1]).toBeCloseTo(5, 6);
+  }
+});
+
+test('the civic batch reopens with its seven shaped floors, offset offices and controlled side-entry temple', () => {
+  const { scene: civic, context } = civicFixture();
+  expect(civic.maps).toHaveLength(8);
+  expect(civic.interiorLayouts.map((layout) => layout.areas.length)).toEqual([2, 2, 2, 1]);
+  const areas = civic.interiorLayouts.flatMap((layout) => layout.plan.areas);
+  expect(areas.find((area) => area.id === 'guildhall-room-1')).toMatchObject({
+    xFeet: 0,
+    zFeet: 40,
+    widthFeet: 65,
+    depthFeet: 25,
+  });
+  expect(areas.find((area) => area.id === 'courthouse-room-1')).toMatchObject({
+    xFeet: 0,
+    zFeet: 25,
+    widthFeet: 20,
+    depthFeet: 30,
+  });
+  for (const area of areas.filter((area) => area.id.endsWith('-0')))
+    expect(validInteriorAreaShape(area)).toBe(true);
+  const temple = civic.logicalPassages.find(
+    (passage) => passage.id === 'playable-commerce-cityTemple-door'
+  );
+  expect(temple.ends[1]).toMatchObject({ side: 'east', wallFeet: 50, offsetFeet: 75 });
+  const sacristy = civic.connections.find((connection) => connection.name === 'Sacristy');
+  expect(sacristy).toBeDefined();
+  const world = CampaignWorld.fromScene(civic, context);
+  world.setDoorState(temple.id, { open: true });
+  for (const end of temple.ends) {
+    const map = world.getMap(end.mapId);
+    const point = logicalPassageMapEndpoint(world, temple, map, end).world;
+    const support = localMapSupport(map, world.getMapGeometry(map.id), point, { clearanceFeet: 5 });
+    expect(support).not.toBeNull();
+    expect(
+      world.planLogicalPassage(temple.id, map.id, { ...point, y: support.heightWorld }).targetMapId
+    ).toBe(temple.ends.find((other) => other.mapId !== map.id).mapId);
+  }
+  world.setDoorState(temple.id, { open: false });
+  world.setDoorState(sacristy.id, { open: true });
+  const reopened = decodeScene(encodeScene(world.save(), context), context);
+  expect(reopened.interiorLayouts).toEqual(civic.interiorLayouts);
+  expect(reopened.logicalPassages).toEqual(civic.logicalPassages);
+  expect(reopened.connections.find((connection) => connection.id === sacristy.id).open).toBe(true);
+});
+
+test('all civic stairs preserve supported travel into their smaller and offset upper rooms', () => {
+  const { scene: civic, context } = civicFixture();
+  const world = CampaignWorld.fromScene(civic, context);
+  const stairs = civic.logicalPassages.filter((passage) => passage.kind === 'stairs');
+  expect(stairs).toHaveLength(3);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (map.id === flight.lowerMapId) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+    }
+  }
+});
+
+test('the town hall retains high clerestory openings without giving its administrative wing double-height walls', () => {
+  const { scene: civic, context } = civicFixture();
+  const world = CampaignWorld.fromScene(civic, context);
+  const layout = civic.interiorLayouts.find((layout) =>
+    layout.areas.some((area) => area.areaId === 'townHall-room-0')
+  );
+  const ground = world.getMap(layout.areas.find((area) => area.areaId === 'townHall-room-0').mapId);
+  const walls = world.getExteriorInteriorWalls(ground.id);
+  const office = walls.cells.filter((cell) => cell.gridX < 5 && cell.gridZ < 7);
+  const hall = walls.cells.filter((cell) => cell.gridX >= 5);
+  expect(Math.max(...office.map((cell) => cell.bounds.max.y))).toBeCloseTo(10, 8);
+  expect(Math.max(...hall.map((cell) => cell.bounds.max.y))).toBeCloseTo(20, 8);
+  const high = civic.logicalPassages.filter(
+    (passage) =>
+      passage.version === 6 && passage.ends[1].mapId === ground.id && passage.window.sillFeet > 10
+  );
+  expect(high.length).toBeGreaterThan(0);
+  for (const passage of high) {
+    const view = mappedWindowView(world, passage, ground.id);
+    expect(view.sillFeet).toBeGreaterThan(10);
+    expect(view.sillFeet + view.heightFeet).toBeLessThan(20);
+  }
+  expect(() =>
+    createInteriorExteriorWalls(
+      ground,
+      high.map((passage) => ({
+        ...passage.ends[1],
+        window: mappedWindowView(world, passage, ground.id),
+      })),
+      {
+        wallHeightFeet: 20,
+        wallHeightZones: [{ xFeet: 25, zFeet: 0, widthFeet: 35, depthFeet: 65, heightFeet: 10 }],
+      }
+    )
+  ).toThrow(/zone must contain its window openings/);
+  const reopened = decodeScene(encodeScene(civic, context), context);
+  expect(reopened.logicalPassages).toEqual(civic.logicalPassages);
 });
 
 test('non-grid-aligned window representations retain the authored along-wall position', () => {

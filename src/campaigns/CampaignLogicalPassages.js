@@ -671,7 +671,8 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         passage.window.sillFeet < 0 ||
         passage.window.heightFeet <= 0 ||
         passage.window.sillFeet + passage.window.heightFeet >
-          buildingLevelHeight(spec, passage.building.floor) ||
+          (getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[passage.building.floor] ??
+            buildingLevelHeight(spec, passage.building.floor)) ||
         Math.abs(
           passage.window.facade.y -
             spec.baseFeet -

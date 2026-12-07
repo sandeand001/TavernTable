@@ -710,6 +710,29 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-castle-fortress',
+    group: 'biome-structures',
+    name: 'Hearthfold Castle & Fortress',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 231,
+    distinctAssets: 92,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-castle-fortress'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-civic-furnishings',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Source-sized hall tables, council chairs, civic bell, high lighting and heraldry',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-village',
     group: 'biome-structures',
     name: 'Hearthfold Village',

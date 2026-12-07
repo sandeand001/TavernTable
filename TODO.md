@@ -988,10 +988,63 @@ props, not just the four initial shelf finishes.
       - [x] City inn (implemented, reviewed and accepted).
       - [x] City tavern (implemented, reviewed and accepted).
     - **City civic and landmarks**
-      - [ ] Guildhall.
-      - [ ] Town hall.
-      - [ ] Courthouse.
-      - [ ] Temple.
+      - [x] **Civic batch - source survey and concepts ready**:
+            guildhall, town hall, courthouse and temple. The complete nine-pack
+            catalogue contains 925 static originals, including all Temple and
+            Castle pieces; 727 candidates across 54 families were rendered and
+            hash-verified. Four distinct exteriors and seven furnished floors
+            now have 22 views and seven activity plans using 104 selected
+            originals. All floor, capacity, ceiling, stock-support, fixture,
+            partition, aisle and stair checks pass. All 37 plan labels fit;
+            the script-free offline board fits mobile and makes no external
+            requests. Disposable legacy validation preserves the accepted
+            20-view/six-floor recipes and furnishing counts exactly.
+      - [x] **Civic batch - architecture/capacity approved**:
+            the user approved all four complete proposals before source
+            ingestion and implementation. Guildhall: 24 assembly and eight board
+            seats; town hall: 24 public and eight council seats; courthouse:
+            18 gallery, ten waiting/interview and four counsel seats; temple:
+            48 nave and two quiet-prayer seats. Staffing, service, archive and
+            ceremonial areas are furnished separately. Preserve all accepted
+            buildings, campaigns and live previews; retain physical roof and
+            creature-clearance constraints.
+       - [x] **Civic batch - saved playable qualification complete**:
+            implemented four approved exteriors and seven furnished floors using
+            shared composition, doors, windows, stairs, mounting and seating.
+            Reused 79 compatible mappings, protected 25 missing originals and
+            restored the compact chapel corner post instead of retaining an
+            uncropped buttress alias. Separate review: http://127.0.0.1:53482, campaign
+            `c2d833b8-3555-4837-84cd-f8686a41f4ad`. Exact post-interaction reopen
+            and portable backup pass. All 124 available passage checks, seven
+            isolated player floors, 90 window picks, seven same-floor door picks,
+            85 seating picks and 63 wall mounts pass; maximum mounting gap is
+            0.0100000181 foot against a 0.02-foot limit. No captured furniture,
+            frame or approach conflicts remain. Four upper guildhall windows
+            retain the real lower assembly-roof constraint; physics is not
+            weakened. All 104 original/envelope fingerprints, 230 initially selected local
+            tests, lint, typed contracts and layering pass.
+      - [x] **Civic batch - temple corner and shared floor corrections**:
+            removed the oversized mossy corner projections using the established
+            chapel post and its smaller measured collision. The latest live
+            campaign was backed up, then only its eight generated corner bounds
+            were changed; furnishings, creatures, maps, interactions and cameras
+            were not regenerated. Exact reopen and refreshed portable backup pass.
+            Shared timber-floor skin separation fixes the zoom-dependent overlap
+            with its support while preserving saved transforms and collision;
+            real furnishing shadows remain. Eight zooms on the temple, guildhall
+            and town hall are captured, and all 261 unobstructed temple pixel
+            samples match the native-floor reference. All 171 related tests pass
+            without skips; 124 passages and seven isolated player floors pass,
+            retaining all four real guildhall roof constraints.
+      - [x] **Civic batch - user playable walkthrough accepted**:
+            the user approved the corrected temple corners and shared floor
+            rendering, accepted all four buildings and requested a local commit.
+            Earlier accepted campaigns and previews remain intact; publication
+            remains a separate request.
+      - [x] Guildhall (implemented and visually accepted).
+      - [x] Town hall (implemented and visually accepted).
+      - [x] Courthouse (implemented and visually accepted).
+      - [x] Temple (implemented and visually accepted).
       - [ ] Library.
       - [ ] School.
       - [ ] Infirmary.

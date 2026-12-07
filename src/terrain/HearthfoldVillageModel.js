@@ -150,7 +150,12 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
     }
     for (const door of profile.extraDoors
       ? [
-          { id: 'main', side: 'south', widthFeet: feet(profile.doorWidth), floor: 0 },
+          {
+            id: 'main',
+            side: profile.doorSide ?? 'south',
+            widthFeet: feet(profile.doorWidth),
+            floor: 0,
+          },
           ...profile.extraDoors,
         ]
       : []) {
@@ -159,6 +164,26 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
       const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
       const along = normal === 'z' ? 'x' : 'z';
       const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
+      const addStep = (index, count, min, max) => {
+        const volume = add(`step-${door.id}-${index}`, min, max);
+        volume.id =
+          index === count - 1
+            ? door.id === 'main'
+              ? `${spec.id}-porch`
+              : `${spec.id}-porch:${door.id}`
+            : `${spec.id}-entrance-step-${door.id}-${index}`;
+        volume.materialRole = 'masonry';
+        volume.materialColor = 0xa29c8d;
+        volume.materialStyle = 'stone';
+      };
+      const nativeSteps = profile.sourceEntranceSteps?.[door.id];
+      if (nativeSteps) {
+        if (!Array.isArray(nativeSteps) || !nativeSteps.length)
+          throw new Error('A native entrance requires its measured steps and supported threshold');
+        for (const [index, step] of nativeSteps.entries())
+          addStep(index, nativeSteps.length, step.min, step.max);
+        continue;
+      }
       for (let index = 0; index < 3; index++) {
         const depth = (3 - index) * 0.3;
         const wall = at[normal] - sign * 0.15;
@@ -172,20 +197,12 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
           [normal]: wall + sign * (depth + 0.15),
           y: (profile.floorMetres * (index + 1)) / 3,
         };
-        const volume = add(
-          `step-${door.id}-${index}`,
+        addStep(
+          index,
+          3,
           [Math.min(min.x, max.x), 0, Math.min(min.z, max.z)],
           [Math.max(min.x, max.x), max.y, Math.max(min.z, max.z)]
         );
-        volume.id =
-          index === 2
-            ? door.id === 'main'
-              ? `${spec.id}-porch`
-              : `${spec.id}-porch:${door.id}`
-            : `${spec.id}-entrance-step-${door.id}-${index}`;
-        volume.materialRole = 'masonry';
-        volume.materialColor = 0xa29c8d;
-        volume.materialStyle = 'stone';
       }
     }
     for (const door of profile.extraDoors.filter(({ floor }) => floor > 0)) {

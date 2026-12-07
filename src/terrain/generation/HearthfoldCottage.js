@@ -1176,6 +1176,9 @@ function addProjectedInteriorWindows(placements, map, spec, width, depth, floor 
         ? (center.x + spec.lengthFeet / 2) / spec.lengthFeet
         : (center.z + spec.widthFeet / 2) / spec.widthFeet;
     const point = side.position(u);
+    const along = ['north', 'south'].includes(part.side) ? 'x' : 'z';
+    const extent = along === 'x' ? width : depth;
+    point[along] = Math.min(extent - 2.5, Math.floor(point[along] / 5) * 5 + 2.5);
     placements.push(
       authoredPlacement(map, HEARTHFOLD_INTERIOR_WINDOW, { ...point, y: 2.5 }, side.angle, 'path')
     );

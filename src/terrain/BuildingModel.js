@@ -682,17 +682,19 @@ export function normalizeBuilding(input, spec) {
     );
   if (building.entryDoor !== undefined) {
     const entry = building.entryDoor;
+    const span = ['east', 'west'].includes(entry?.side) ? width : length;
     if (
       spec.kind !== 'building' ||
       !entry ||
       typeof entry !== 'object' ||
       Array.isArray(entry) ||
-      Object.keys(entry).some((key) => !['u', 'widthFeet', 'heightFeet'].includes(key)) ||
+      Object.keys(entry).some((key) => !['side', 'u', 'widthFeet', 'heightFeet'].includes(key)) ||
+      (entry.side !== undefined && !BUILDING_SIDES.includes(entry.side)) ||
       !finite(entry.u, 0, 1) ||
-      !finite(entry.widthFeet, 2.5, length - 2) ||
+      !finite(entry.widthFeet, 2.5, span - 2) ||
       !finite(entry.heightFeet, 5, buildingLevelHeight({ ...spec, building }, 0) - 1) ||
-      entry.u * length - entry.widthFeet / 2 < 1 - EPSILON ||
-      entry.u * length + entry.widthFeet / 2 > length - 1 + EPSILON
+      entry.u * span - entry.widthFeet / 2 < 1 - EPSILON ||
+      entry.u * span + entry.widthFeet / 2 > span - 1 + EPSILON
     )
       throw new Error('The building entrance must fit its ground-floor wall');
   }
@@ -1036,7 +1038,9 @@ export function buildingExteriorDoorLocalPoint(spec, id = 'main', offsetFeet = 0
   if (!authored) return buildingWallPoint(spec, entry.side, entry.u, offsetFeet, elevation);
   const point = {
     x: ((authored.x - profile.origin.x) * 10) / 3,
-    y: elevation,
+    y:
+      elevation +
+      (authored.y === undefined ? 0 : ((authored.y - (profile.floorMetres ?? 0)) * 10) / 3),
     z: ((authored.z - profile.origin.z) * 10) / 3,
   };
   const axis = ['north', 'south'].includes(entry.side) ? 'z' : 'x';

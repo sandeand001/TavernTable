@@ -339,10 +339,15 @@ export default class CampaignWorld {
       this._map(window.building.ownerMapId).terrain.geometry.structures.find(
         (entry) => entry.id === window.building.structureId
       );
+    const profile = spec && getHearthfoldVillageSupport(spec);
     const walls = createInteriorExteriorWalls(map, openings, {
       assetPack: layout?.scenery?.constructedAssetPack,
-      wallHeightFeet:
-        spec && getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[window.building.floor],
+      wallHeightFeet: profile?.interiorWallHeightFeet?.[window?.building.floor],
+      wallHeightZones: profile?.interiorWallHeightZones?.[window?.building.floor]?.map((zone) => ({
+        ...zone,
+        xFeet: zone.xFeet + (map.building?.offsetX ?? 0),
+        zFeet: zone.zFeet + (map.building?.offsetZ ?? 0),
+      })),
     });
     this._exteriorCavernWalls.set(mapId, walls);
     return walls;

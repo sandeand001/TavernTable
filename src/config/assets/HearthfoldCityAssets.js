@@ -120,8 +120,8 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
   const modules = [],
     solids = [],
     openings = [],
-    windows = [],
-    doors = [];
+    windows = (definition.nativeWindows ?? []).map((window) => ({ ...window })),
+    doors = (definition.nativeDoors ?? []).map((door) => ({ ...door }));
   const center = { x: definition.length / 2, z: definition.width / 2 };
   const local = ([x, y, z]) => [center.x - x, y, center.z - z];
   const transform = (point, x, y, z, angle) => [
@@ -462,7 +462,7 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
                 : 'Window');
           if (type !== 'none')
             wall(
-              frontFamily ?? family,
+              (Array.isArray(frontFamily) ? frontFamily[level] : frontFamily) ?? family,
               type,
               x0 + x + (type === 'DoorBarn' ? 4 : 2),
               y,
@@ -598,8 +598,18 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     gallery(4, floorMetres + 3, 4, 4, 0, false);
   } else house(0, 0, definition.length, definition.width, definition.storeys);
   for (const extra of definition.additionalWalls ?? []) {
-    const { family, type, position, angle = 0, floor = 0, side, normal, doorId } = extra;
-    wall(family, type, ...position, angle, floor, side, normal, doorId);
+    const {
+      family,
+      type,
+      position,
+      angle = 0,
+      floor = 0,
+      side,
+      normal,
+      doorId,
+      external = true,
+    } = extra;
+    wall(family, type, ...position, angle, floor, side, normal, doorId, external);
   }
   for (const [index, extra] of (definition.additionalModules ?? []).entries()) {
     const { source, position, angle = 0, layer = 'roof', bounds, modelKey } = extra;
@@ -608,6 +618,14 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     } else part(source, ...position, angle, layer);
     if (bounds)
       orientedCell(`extra-${index}`, bounds.min, bounds.max, ...position, angle, { layer });
+  }
+  for (const volume of definition.additionalVolumes ?? []) {
+    const { name, min, max, shape, subtract = false, layer = 'ground' } = volume;
+    cell(name, min, max, {
+      subtract,
+      layer,
+      ...(shape ? { shape: { ...shape, vertices: shape.vertices.map(local) } } : {}),
+    });
   }
   if (definition.interiorWindowLayouts) {
     for (let floor = 0; floor < definition.storeys; floor++) {
@@ -624,7 +642,26 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
           throw new Error(
             `${kind} floor ${floor} ${side}: ${sources.length} source windows require ${targets.length} declared representations`
           );
-        for (const [index, source] of sources.entries()) Object.assign(source, targets[index]);
+        const grouped = targets.some((target) => target.sillGroup !== undefined);
+        if (grouped && targets.some((target) => !['lower', 'upper'].includes(target.sillGroup)))
+          throw new Error('An interior window representation requires a valid sill group');
+        for (const group of grouped ? ['lower', 'upper'] : [null]) {
+          const sourceGroup = grouped
+            ? sources.filter(
+                (source) =>
+                  (source.sill - floorMetres - floor * 3 >= 3 ? 'upper' : 'lower') === group
+              )
+            : sources;
+          const targetGroup = grouped
+            ? targets.filter((target) => target.sillGroup === group)
+            : targets;
+          if (sourceGroup.length !== targetGroup.length)
+            throw new Error(
+              `${kind} floor ${floor} ${side}: the ${group} window representations must match their native elevation band`
+            );
+          for (const [index, source] of sourceGroup.entries())
+            Object.assign(source, targetGroup[index]);
+        }
       }
     }
   }
@@ -636,12 +673,13 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     mode: definition.nativeInterior ? undefined : 'separate',
     floorMetres,
     doorU: main.u,
+    ...(main.side === 'south' ? {} : { doorSide: main.side }),
     doorWidth: main.widthFeet * 0.3,
     doorHeight: main.heightFeet,
     sourceWalls: Object.freeze({
       bottom: floorMetres,
       top: floorMetres + (definition.wallHeightMetres ?? definition.storeys * 3),
-      thickness: 0.3,
+      thickness: definition.wallThicknessMetres ?? 0.3,
     }),
     sourceModules: Object.freeze(modules.map(Object.freeze)),
     sourceVolumes: Object.freeze(
