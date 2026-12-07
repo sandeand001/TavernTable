@@ -61,6 +61,7 @@ import {
   prepareHearthfoldCityCraftsReview,
   prepareHearthfoldCityHospitalityReview,
   prepareHearthfoldCityCivicReview,
+  prepareHearthfoldCityServicesReview,
 } from './HearthfoldCityCommerceReview.js';
 
 function generationSignature(gm) {
@@ -203,6 +204,14 @@ export async function generateHearthfoldCityCivicReview(gm) {
     gm,
     prepareHearthfoldCityCivicReview,
     'city civic buildings review'
+  );
+}
+
+export async function generateHearthfoldCityServicesReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityServicesReview,
+    'city library, school, infirmary and barracks review'
   );
 }
 

@@ -1045,10 +1045,63 @@ props, not just the four initial shelf finishes.
       - [x] Town hall (implemented and visually accepted).
       - [x] Courthouse (implemented and visually accepted).
       - [x] Temple (implemented and visually accepted).
-      - [ ] Library.
-      - [ ] School.
-      - [ ] Infirmary.
-      - [ ] Barracks.
+      - [x] **City services batch - source survey and concepts ready**:
+            library, school, infirmary and barracks. The complete twelve-pack
+            survey rendered and fingerprinted all 1,183 static originals across
+            91 contact families, including Camps, Armour and Weapons. Four
+            distinct source-native exteriors and six furnished floors provide
+            20 views and six activity plans using 94 selected originals.
+            Proposed capacities: 16 library readers with an upper archive and
+            copying/binding work; 24 pupils across two classrooms; eight ward
+            beds plus two treatment cots, waiting and bedside visitor seating;
+            16 barracks berths with 16 mess seats, an equipped armoury, kitchen
+            and an intentionally open drill court. Two real shared-system stairs
+            serve only the declared upper ranges. Floor/ceiling fit, measured
+            fixture backs, supported stock, circulation, windows, partitions,
+            stairs and capacities pass. All 31 activity labels fit; the portable
+            board is script-free, makes no external requests and fits 390 pixels.
+            No runtime assets were ingested during concept review.
+      - [x] **City services batch - architecture/capacity approved**:
+            the user reviewed all four complete concepts at
+            http://127.0.0.1:61252 and approved the architecture and capacities
+            before source ingestion and playable implementation.
+      - [x] **City services batch - implementation and saved qualification**:
+            reused 78 compatible mappings and protected 16 missing originals
+            without changing source scale. All six approved playing floors,
+            two stairs, nine exterior entrances, six same-floor room doors and
+            96 source-bound window representations use shared systems.
+            The treatment cot has measured rest contacts; both bunk mattresses
+            are independently pickable. Parallel/recessed wall frames bind to
+            their actual plane rather than another pane in the same slot.
+            All 125 available passage checks, six isolated player floors,
+            102 window/room-door picks and 84 furniture/rest picks pass.
+            All 110 wall mounts meet real backing within 0.02 foot, all 100 stock
+            items rest on their actual support surfaces, and no measured
+            furniture/frame/approach conflicts remain. One library and four
+            barracks upper windows retain real lower-roof climbing limits.
+            Exact post-interaction reopen, portable backup and all 94 original/
+            envelope/decrypted-original fingerprints pass. All 229 selected
+            local tests pass without skips, with lint, typed contracts and
+            layering. Separate review: http://127.0.0.1:53501, campaign
+            `81e4428f-c29b-4d3c-afac-a36b3a4bf480`. Accepted buildings, campaigns
+            and earlier previews remain intact.
+      - [x] **Barracks bunk chest access correction**:
+            one personal chest sits at each bunk foot, facing the central aisle,
+            rather than blocking the routes between beds. All eight side and
+            ladder approaches, all 14 upper-floor window approaches and the
+            full five-foot central aisle remain clear. Only eight chest
+            positions changed in the latest live campaign; all other campaign
+            state is preserved. Exact reopen and refreshed portable backup pass,
+            alongside 40 focused city/bunk regressions.
+      - [x] **City services batch - user playable walkthrough accepted**:
+            the user approved all four buildings after the bunk-foot chest
+            correction and requested a local commit. The dense castle archive
+            remains queued with castle interiors. Earlier accepted campaigns
+            and previews remain intact; publication is a separate request.
+      - [x] Library (implemented and visually accepted).
+      - [x] School (implemented and visually accepted).
+      - [x] Infirmary (implemented and visually accepted).
+      - [x] Barracks (implemented and visually accepted).
       - [ ] Guardhouse.
       - [ ] Public stable.
       - [ ] Gatehouse.
@@ -2309,6 +2362,11 @@ do not equate passing physical tests with satisfying the artistic requirement.
       Acceptance: entrances and exits return to the correct location, generated
       rooms are reachable and playable, arrival points remain supported, and
       saves/Undo cannot replace current character state with old resources.
+  - [ ] **Castle archive / book vault** - Add a dedicated castle room densely
+        packed with books and full bookcases, not merely a small office with a
+        few shelves. Preserve usable routes through the packed collections.
+        This is separate from the city library's working upper archive; prepare
+        its source-native layout for approval with the castle interiors.
 
 ### Parked UX work and verification gates
 

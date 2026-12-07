@@ -22,6 +22,13 @@ export const FURNITURE_POSES = Object.freeze({
   'hearthfold-civic-chair-lord-01': { kind: 'sit', surfaceY: 0.2797373 },
   'hearthfold-civic-pew-long-01': { kind: 'sit', surfaceY: 0.22500001 },
   'hearthfold-chapel-pew': { kind: 'sit', surfaceY: 0.22500001 },
+  'hearthfold-services-cot-camp-01': {
+    kind: 'sleep',
+    surfaceY: 0.19566225,
+    halfWidth: 0.181,
+    seatXs: [-0.14, 0.14],
+    head: { x: 0, z: -0.34 },
+  },
   'hearthfold-cottage-bed': {
     kind: 'sleep',
     surfaceY: 0.24276,

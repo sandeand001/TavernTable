@@ -118,8 +118,8 @@ export function pickFurnitureByRay(pool, raycaster) {
     .filter((mesh) => mesh && isVisible(mesh));
   const hit = raycaster.intersectObjects(meshes, false)[0];
   if (!hit) return null;
-  const target = targets.find(
-    (entry) => entry.mesh === hit.object && entry.index === hit.instanceId
-  );
+  const target = targets
+    .filter((entry) => entry.mesh === hit.object && entry.index === hit.instanceId)
+    .sort((a, b) => Math.abs(a.point.y - hit.point.y) - Math.abs(b.point.y - hit.point.y))[0];
   return target ? { target, distance: hit.distance } : null;
 }

@@ -52,6 +52,8 @@ function windowFrameView(map, end, view) {
       5) /
     map.grid.tileWorldSize;
   const frame = (p) => getBiomeSceneryAsset(p.modelKey).windowFrameBoundsFeet;
+  const coordinate = (p, axis) =>
+    ((axis === 'x' ? p.gridX + (p.gridOffsetX ?? 0) : p.gridY + (p.gridOffsetY ?? 0)) + 0.5) * 5;
   const centerY = (p) => base(p) + (factor(p) * (frame(p).min.y + frame(p).max.y)) / 2;
   const candidates = map.terrain.placeables.filter(
     (p) =>
@@ -63,16 +65,20 @@ function windowFrameView(map, end, view) {
       base(p) + factor(p) * frame(p).max.y > view.sillFeet
   );
   const middle = view.sillFeet + view.heightFeet / 2;
-  const pane = candidates.sort(
-    (a, b) => Math.abs(centerY(a) - middle) - Math.abs(centerY(b) - middle)
-  )[0];
+  const pane = candidates.sort((a, b) => {
+    const firstWall = Math.abs(coordinate(a, normal) - view.faceFeet);
+    const secondWall = Math.abs(coordinate(b, normal) - view.faceFeet);
+    return near(firstWall, secondWall)
+      ? Math.abs(centerY(a) - middle) - Math.abs(centerY(b) - middle)
+      : firstWall - secondWall;
+  })[0];
   if (!pane) return view;
   const bounds = frame(pane),
     scale = factor(pane);
   const origin = {
-    x: (pane.gridX + 0.5 + (pane.gridOffsetX ?? 0)) * 5,
+    x: coordinate(pane, 'x'),
     y: base(pane),
-    z: (pane.gridY + 0.5 + (pane.gridOffsetY ?? 0)) * 5,
+    z: coordinate(pane, 'z'),
   };
   const c = Math.cos(pane.angleRadians),
     s = Math.sin(pane.angleRadians);

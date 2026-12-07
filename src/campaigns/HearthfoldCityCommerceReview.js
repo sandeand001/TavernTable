@@ -23,6 +23,12 @@ import { HEARTHFOLD_CITY_COMMERCE } from '../config/assets/HearthfoldCityCommerc
 import { HEARTHFOLD_CITY_CRAFTS } from '../config/assets/HearthfoldCityCraftAssets.js';
 import { HEARTHFOLD_CITY_HOSPITALITY } from '../config/assets/HearthfoldCityHospitalityAssets.js';
 import { HEARTHFOLD_CITY_CIVIC } from '../config/assets/HearthfoldCityCivicAssets.js';
+import { HEARTHFOLD_CITY_SERVICES } from '../config/assets/HearthfoldCityServicesAssets.js';
+import {
+  HEARTHFOLD_SERVICES_FURNISHINGS,
+  HEARTHFOLD_SERVICES_YARD_FURNISHINGS,
+  HEARTHFOLD_SERVICES_PROGRAMMES,
+} from './HearthfoldCityServicesFurnishings.js';
 import {
   HEARTHFOLD_CIVIC_FURNISHINGS,
   HEARTHFOLD_CIVIC_YARD_FURNISHINGS,
@@ -145,29 +151,69 @@ const CIVIC_DESIGNS = Object.freeze(
     ])
   )
 );
+const SERVICES_DESIGNS = Object.freeze(
+  Object.fromEntries(
+    Object.entries({
+      cityLibrary: {
+        x: 55,
+        z: 60,
+        stairs: [[15, 60, 15, 60]],
+      },
+      citySchool: {
+        x: 155,
+        z: 60,
+        entry: { side: 'south', offsetFeet: 30, wallFeet: 55 },
+      },
+      cityInfirmary: {
+        x: 55,
+        z: 155,
+        entry: { side: 'south', offsetFeet: 45, wallFeet: 85 },
+      },
+      cityBarracks: {
+        x: 155,
+        z: 155,
+        stairs: [[55, 60, 55, 20]],
+        origins: [
+          [0, 0],
+          [0, 40],
+        ],
+      },
+    }).map(([kind, design]) => [
+      kind,
+      { ...design, floors: HEARTHFOLD_SERVICES_PROGRAMMES[kind].map((floor) => floor.name) },
+    ])
+  )
+);
 const PROFILES = {
   ...HEARTHFOLD_CITY_COMMERCE,
   ...HEARTHFOLD_CITY_CRAFTS,
   ...HEARTHFOLD_CITY_HOSPITALITY,
   ...HEARTHFOLD_CITY_CIVIC,
+  ...HEARTHFOLD_CITY_SERVICES,
 };
 const FURNISHINGS = {
   ...HEARTHFOLD_COMMERCE_FURNISHINGS,
   ...HEARTHFOLD_CRAFT_FURNISHINGS,
   ...HEARTHFOLD_HOSPITALITY_FURNISHINGS,
   ...HEARTHFOLD_CIVIC_FURNISHINGS,
+  ...HEARTHFOLD_SERVICES_FURNISHINGS,
 };
 const YARD_FURNISHINGS = {
   ...HEARTHFOLD_COMMERCE_YARD_FURNISHINGS,
   ...HEARTHFOLD_CRAFT_YARD_FURNISHINGS,
   ...HEARTHFOLD_HOSPITALITY_YARD_FURNISHINGS,
   ...HEARTHFOLD_CIVIC_YARD_FURNISHINGS,
+  ...HEARTHFOLD_SERVICES_YARD_FURNISHINGS,
 };
 
 export function hearthfoldCityCommerceInteriorPlan(kind) {
   const profile = PROFILES[kind];
   const design =
-    DESIGNS[kind] ?? CRAFT_DESIGNS[kind] ?? HOSPITALITY_DESIGNS[kind] ?? CIVIC_DESIGNS[kind];
+    DESIGNS[kind] ??
+    CRAFT_DESIGNS[kind] ??
+    HOSPITALITY_DESIGNS[kind] ??
+    CIVIC_DESIGNS[kind] ??
+    SERVICES_DESIGNS[kind];
   if (!profile || !design || profile.nativeInterior)
     throw new Error('Choose an approved enclosed city-trade design');
   const floors = design.floors.map((name, index) => ({
@@ -189,76 +235,101 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
           : 0),
     widthFeet: profile.interiors[index].cols * 5,
     depthFeet: profile.interiors[index].rows * 5,
-    ...(CIVIC_DESIGNS[kind] && index === 0
+    ...(SERVICES_DESIGNS[kind] && index === 0
       ? {
           shape: {
             parts: {
-              guildhall: [
+              cityLibrary: [
+                { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 65 },
+                { kind: 'rectangle', xFeet: 40, zFeet: 0, widthFeet: 25, depthFeet: 65 },
+                { kind: 'rectangle', xFeet: 25, zFeet: 25, widthFeet: 15, depthFeet: 15 },
+              ],
+              citySchool: [
+                { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 65, depthFeet: 35 },
+                { kind: 'rectangle', xFeet: 20, zFeet: 0, widthFeet: 25, depthFeet: 20 },
+              ],
+              cityInfirmary: [
+                { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 35, depthFeet: 65 },
+                { kind: 'rectangle', xFeet: 35, zFeet: 40, widthFeet: 25, depthFeet: 45 },
+              ],
+              cityBarracks: [
                 { kind: 'rectangle', xFeet: 0, zFeet: 40, widthFeet: 65, depthFeet: 25 },
-                { kind: 'rectangle', xFeet: 15, zFeet: 0, widthFeet: 35, depthFeet: 40 },
-              ],
-              townHall: [
-                { kind: 'rectangle', xFeet: 25, zFeet: 0, widthFeet: 35, depthFeet: 65 },
-                { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 35 },
-              ],
-              courthouse: [
-                { kind: 'rectangle', xFeet: 55, zFeet: 25, widthFeet: 20, depthFeet: 30 },
-                { kind: 'rectangle', xFeet: 20, zFeet: 0, widthFeet: 35, depthFeet: 35 },
-                { kind: 'rectangle', xFeet: 0, zFeet: 25, widthFeet: 20, depthFeet: 30 },
-              ],
-              cityTemple: [
-                { kind: 'rectangle', xFeet: 15, zFeet: 0, widthFeet: 35, depthFeet: 85 },
-                { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 65, depthFeet: 30 },
+                { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 20, depthFeet: 40 },
+                { kind: 'rectangle', xFeet: 45, zFeet: 0, widthFeet: 20, depthFeet: 40 },
               ],
             }[kind],
           },
         }
-      : kind === 'countingHouse' && index === 0
+      : CIVIC_DESIGNS[kind] && index === 0
         ? {
             shape: {
-              parts: [
-                { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 35, depthFeet: 45 },
-                { kind: 'rectangle', xFeet: 5, zFeet: 45, widthFeet: 25, depthFeet: 10 },
-              ],
+              parts: {
+                guildhall: [
+                  { kind: 'rectangle', xFeet: 0, zFeet: 40, widthFeet: 65, depthFeet: 25 },
+                  { kind: 'rectangle', xFeet: 15, zFeet: 0, widthFeet: 35, depthFeet: 40 },
+                ],
+                townHall: [
+                  { kind: 'rectangle', xFeet: 25, zFeet: 0, widthFeet: 35, depthFeet: 65 },
+                  { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 25, depthFeet: 35 },
+                ],
+                courthouse: [
+                  { kind: 'rectangle', xFeet: 55, zFeet: 25, widthFeet: 20, depthFeet: 30 },
+                  { kind: 'rectangle', xFeet: 20, zFeet: 0, widthFeet: 35, depthFeet: 35 },
+                  { kind: 'rectangle', xFeet: 0, zFeet: 25, widthFeet: 20, depthFeet: 30 },
+                ],
+                cityTemple: [
+                  { kind: 'rectangle', xFeet: 15, zFeet: 0, widthFeet: 35, depthFeet: 85 },
+                  { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 65, depthFeet: 30 },
+                ],
+              }[kind],
             },
           }
-        : kind === 'cityInn' && index === 0
+        : kind === 'countingHouse' && index === 0
           ? {
               shape: {
                 parts: [
-                  { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 75, depthFeet: 25 },
-                  { kind: 'rectangle', xFeet: 20, zFeet: 0, widthFeet: 35, depthFeet: 30 },
+                  { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 35, depthFeet: 45 },
+                  { kind: 'rectangle', xFeet: 5, zFeet: 45, widthFeet: 25, depthFeet: 10 },
                 ],
               },
             }
-          : kind === 'apothecary' && index === 0
+          : kind === 'cityInn' && index === 0
             ? {
                 shape: {
                   parts: [
-                    { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 35, depthFeet: 25 },
-                    { kind: 'rectangle', xFeet: 10, zFeet: 0, widthFeet: 25, depthFeet: 20 },
+                    { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 75, depthFeet: 25 },
+                    { kind: 'rectangle', xFeet: 20, zFeet: 0, widthFeet: 35, depthFeet: 30 },
                   ],
                 },
               }
-            : kind === 'cityBakery'
+            : kind === 'apothecary' && index === 0
               ? {
                   shape: {
                     parts: [
-                      { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 45, depthFeet: 25 },
-                      { kind: 'rectangle', xFeet: 12.5, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+                      { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 35, depthFeet: 25 },
+                      { kind: 'rectangle', xFeet: 10, zFeet: 0, widthFeet: 25, depthFeet: 20 },
                     ],
                   },
                 }
-              : kind === 'cityCarpenter' && index === 0
+              : kind === 'cityBakery'
                 ? {
                     shape: {
                       parts: [
-                        { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 45, depthFeet: 30 },
-                        { kind: 'rectangle', xFeet: 20, zFeet: 30, widthFeet: 25, depthFeet: 25 },
+                        { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 45, depthFeet: 25 },
+                        { kind: 'rectangle', xFeet: 12.5, zFeet: 0, widthFeet: 20, depthFeet: 20 },
                       ],
                     },
                   }
-                : {}),
+                : kind === 'cityCarpenter' && index === 0
+                  ? {
+                      shape: {
+                        parts: [
+                          { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 45, depthFeet: 30 },
+                          { kind: 'rectangle', xFeet: 20, zFeet: 30, widthFeet: 25, depthFeet: 25 },
+                        ],
+                      },
+                    }
+                  : {}),
   }));
   return {
     version: 1,
@@ -285,7 +356,10 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
             id: `${kind}-stairs-${index}`,
             kind: 'stairs',
             downDirection:
-              CRAFT_DESIGNS[kind] || HOSPITALITY_DESIGNS[kind] || CIVIC_DESIGNS[kind]
+              CRAFT_DESIGNS[kind] ||
+              HOSPITALITY_DESIGNS[kind] ||
+              CIVIC_DESIGNS[kind] ||
+              SERVICES_DESIGNS[kind]
                 ? 'north'
                 : 'south',
             stairProfile: 'hearthfold-straight',
@@ -313,7 +387,13 @@ function rooms(scene, map, kind, floor) {
     depth = map.building?.widthFeet ?? map.grid.rows * 5;
   const offsetX = map.building?.offsetX ?? 0,
     offsetZ = map.building?.offsetZ ?? 0;
-  if ((kind === 'cityBakery' || kind === 'cityInn' || CIVIC_DESIGNS[kind]) && floor === 0) {
+  if (
+    (kind === 'cityBakery' ||
+      kind === 'cityInn' ||
+      CIVIC_DESIGNS[kind] ||
+      SERVICES_DESIGNS[kind]) &&
+    floor === 0
+  ) {
     const mask = map.terrain.geometry.volumes.find((volume) =>
       volume.id.endsWith(':outside:block')
     );
@@ -423,6 +503,16 @@ function rooms(scene, map, kind, floor) {
     wall('court-records', 55, 20, 55, 30, [2.5, 7.5], 'Court staff and records');
   } else if (kind === 'cityTemple') {
     wall('sacristy', 50, 25, 50, 55, [12.5, 17.5], 'Sacristy');
+  } else if (kind === 'cityLibrary' && floor === 1) {
+    wall('archive', 0, 25, 25, 25, [10, 15], 'Archive and copying');
+  } else if (kind === 'citySchool') {
+    // Keep five clear feet between the one-foot classroom partitions.
+    wall('classroom-a', 29.5, 0, 29.5, 35, [15, 20], 'Classroom 1');
+    wall('classroom-b', 35.5, 0, 35.5, 35, [15, 20], 'Classroom 2');
+    wall('staff', 20, 35, 45, 35, [10, 15], 'School staff and supplies');
+  } else if (kind === 'cityInfirmary') {
+    wall('dispensary', 0, 20, 25, 20, [10, 15], 'Dispensary');
+    wall('ward-treatment', 25, 20, 25, 45, [15, 20], 'Ward and treatment');
   }
   if (kind === 'butcherShop') {
     for (const [id, x, y, z, w, h, d] of [
@@ -464,6 +554,14 @@ function entrances(scene, ownerId, maps, spec, kind) {
     townHall: { main: ['south', 40, 65], 'hall-rear': ['north', 55, 0], office: ['south', 5, 35] },
     courthouse: { main: ['south', 35, 35], waiting: ['south', 55, 55], records: ['south', 5, 55] },
     cityTemple: { main: ['east', 75, 50] },
+    cityLibrary: { main: ['south', 55, 65], 'reading-rear': ['north', 55, 0] },
+    citySchool: { main: ['south', 30, 55], 'staff-rear': ['north', 30, 0] },
+    cityInfirmary: { main: ['south', 45, 85], ward: ['south', 15, 65] },
+    cityBarracks: {
+      main: ['north', 35, 40],
+      'armoury-court': ['west', 20, 45],
+      'kitchen-court': ['east', 20, 20],
+    },
   };
   const profile = PROFILES[kind];
   for (const entry of buildingExteriorDoors(spec)) {
@@ -683,6 +781,10 @@ export function prepareHearthfoldCityCivicLayout(input, context, options = {}) {
   return prepareCityTradeLayout(input, context, options, CIVIC_DESIGNS, 'City Civic Buildings');
 }
 
+export function prepareHearthfoldCityServicesLayout(input, context, options = {}) {
+  return prepareCityTradeLayout(input, context, options, SERVICES_DESIGNS, 'City Services');
+}
+
 export function hearthfoldCityCommercePlacements(kind, floor, map) {
   const profile = PROFILES[kind];
   const recipe = FURNISHINGS[kind]?.[floor];
@@ -809,6 +911,17 @@ export function prepareHearthfoldCityCivicReview(input, context, gameManager, op
     options,
     CIVIC_DESIGNS,
     prepareHearthfoldCityCivicLayout
+  );
+}
+
+export function prepareHearthfoldCityServicesReview(input, context, gameManager, options = {}) {
+  return prepareCityTradeReview(
+    input,
+    context,
+    gameManager,
+    options,
+    SERVICES_DESIGNS,
+    prepareHearthfoldCityServicesLayout
   );
 }
 

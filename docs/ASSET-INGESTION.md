@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Fourteen Hearthfold packs have 427 selected encrypted models for
+local hosts. Fifteen Hearthfold packs have 443 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -80,6 +80,37 @@ a freshly validated portable backup.
 The user accepted the corrected civic playable walkthrough. Existing campaigns
 are not regenerated and production distribution is not approved. Publication
 remains a separate request.
+The approved city-services batch adds the library, school, infirmary and barracks
+through the same composer and staging pipeline. Its complete twelve-pack survey
+covers 1,183 static originals; 94 selected sources reuse 78 compatible mappings
+and require 16 newly protected originals. The Armour archive contains 84 static
+originals, 16 separately inventoried animated variants and 201 model files.
+The full registered source catalogue now has 27 packs and 7,687 model files,
+excluding the separately counted AssetQuest entry. Only selected static display
+props are used; no character-equipment system is introduced.
+Six playing floors retain the approved capacities: 16 library readers with an
+upper archive/copying range, 24 pupils, eight ward beds plus two treatment cots,
+and 16 barracks berths with 16 mess seats. Two shared stair layouts serve only
+the declared upper ranges. Each bunk's personal chest sits at its foot facing
+the aisle, leaving side, ladder and window approaches clear.
+The treatment cot uses nine measured canvas contacts;
+the existing bunk exposes both mattress actions. Frame binding distinguishes
+parallel wall planes before elevation bands, and bunk picking selects the
+mattress nearest the actual geometry hit rather than always the lower berth.
+All 125 available passage checks, six isolated player-floor exports, 96 window
+and six same-floor door picks, and all 84 live furniture/rest picks pass.
+All 110 non-window wall mounts are within 0.02 foot of real backing, and all
+100 stock placements rest on their actual protected-model support surfaces.
+No measured furniture, frame or approach conflicts remain. One library and four
+barracks upper windows retain their actual lower-roof climbing constraints.
+The barracks drill court remains intentionally open; its dummy leaves the kitchen
+entrance clear. Exact post-interaction reopen, portable backup, all 94
+original/envelope/decrypted-original fingerprints and 229 selected local tests
+pass with no selected skips, alongside lint, typed contracts and layering.
+The user accepted the separate services playable walkthrough after the bunk-foot
+chest correction. Earlier campaigns and live previews are not regenerated or
+replaced. This private review does not authorize production distribution;
+publication remains a separate request.
 The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
 candidates, gaps and current preview status; it does not imply visual approval
 or production distribution permission.

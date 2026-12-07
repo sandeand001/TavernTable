@@ -799,6 +799,35 @@ const SOURCE_PACKS = [
         consumer: 'src/terrain/generation/HearthfoldVillageSupport.js',
         detail: 'Authored palisade lookout, gate, walls, campaign furniture and road equipment',
       },
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-care-and-garrison',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale treatment cots, washstands, campaign storage and training props',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-armor-wearables',
+    group: 'biome-structures',
+    name: 'Hearthfold Armor & Wearables',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 201,
+    distinctAssets: 84,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-armor-wearables'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-garrison-equipment',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale dressed armour stands, helmet racks and repair stock',
+      },
     ],
   },
   {

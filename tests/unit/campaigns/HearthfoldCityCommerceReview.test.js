@@ -6,6 +6,7 @@ import {
   prepareHearthfoldCityCraftsLayout,
   prepareHearthfoldCityHospitalityLayout,
   prepareHearthfoldCityCivicLayout,
+  prepareHearthfoldCityServicesLayout,
   hearthfoldCityCommercePlacements,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
@@ -181,6 +182,170 @@ function civicFixture() {
   input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
   return { ...input, scene: prepareHearthfoldCityCivicLayout(input.scene, input.context) };
 }
+
+function servicesFixture() {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  return { ...input, scene: prepareHearthfoldCityServicesLayout(input.scene, input.context) };
+}
+
+test('barracks chests pair with bunk feet instead of obstructing the between-bed access lanes', () => {
+  const { scene: services } = servicesFixture();
+  const area = services.interiorLayouts
+    .flatMap((layout) => layout.areas)
+    .find((area) => area.areaId === 'cityBarracks-room-1');
+  const map = services.maps.find((map) => map.id === area.mapId);
+  const placements = hearthfoldCityCommercePlacements('cityBarracks', 1, map);
+  const beds = placements.filter(
+    (placement) => getBiomeSceneryAsset(placement.modelKey)?.source === 'HF_Fur_Bed_Bunk_01'
+  );
+  const chests = placements.filter(
+    (placement) => getBiomeSceneryAsset(placement.modelKey)?.source === 'HF_Cmp_Chest_Campaign_01'
+  );
+  const point = (placement) => ({
+    x: (placement.gridX + 0.5 + placement.gridOffsetX) * 5,
+    z: (placement.gridY + 0.5 + placement.gridOffsetY) * 5,
+  });
+  const middle = (map.grid.rows * 5) / 2;
+  expect(beds.length).toBeGreaterThan(0);
+  expect(chests).toHaveLength(beds.length);
+  for (const bed of beds) {
+    const at = point(bed);
+    const matching = chests.filter((chest) => {
+      const location = point(chest);
+      return Math.abs(location.x - at.x) < 0.05 && (location.z - middle) * (at.z - middle) > 0;
+    });
+    expect(matching).toHaveLength(1);
+    const chest = point(matching[0]);
+    expect((chest.z - at.z) * (middle - at.z)).toBeGreaterThan(0);
+    expect(Math.abs(chest.z - middle)).toBeGreaterThan(3.5);
+    expect(Math.cos(matching[0].angleRadians) * (middle - chest.z)).toBeGreaterThan(0);
+  }
+});
+
+test.each([
+  'cityLibrary-room-0',
+  'cityLibrary-room-1',
+  'citySchool-room-0',
+  'cityInfirmary-room-0',
+  'cityBarracks-room-0',
+  'cityBarracks-room-1',
+])('%s renders its native window and doorway openings without overlap', (areaId) => {
+  const { scene: services, context } = servicesFixture();
+  const world = CampaignWorld.fromScene(services, context);
+  const area = services.interiorLayouts
+    .flatMap((layout) => layout.areas)
+    .find((area) => area.areaId === areaId);
+  expect(world.getExteriorInteriorWalls(area.mapId).cells.length).toBeGreaterThan(0);
+});
+
+test.each(['cityLibrary', 'cityBarracks'])(
+  '%s windows sharing an along-wall slot retain their own recessed wall frames',
+  (kind) => {
+    const { scene: services, context } = servicesFixture();
+    const world = CampaignWorld.fromScene(services, context);
+    const windows = services.logicalPassages.filter(
+      (passage) =>
+        passage.version === 6 &&
+        passage.building.structureId === `playable-commerce-${kind}` &&
+        passage.building.floor === 0
+    );
+    const pair = windows
+      .flatMap((first, index) =>
+        windows
+          .slice(index + 1)
+          .filter(
+            (second) =>
+              first.ends[1].side === second.ends[1].side &&
+              first.ends[1].offsetFeet === second.ends[1].offsetFeet &&
+              first.ends[1].wallFeet !== second.ends[1].wallFeet
+          )
+          .map((second) => [first, second])
+      )
+      .at(0);
+    expect(pair).toBeDefined();
+    const [first, second] = pair;
+    const axis = ['north', 'south'].includes(first.ends[1].side) ? 'z' : 'x';
+    const firstView = mappedWindowView(world, first, first.ends[1].mapId);
+    const secondView = mappedWindowView(world, second, second.ends[1].mapId);
+    expect(secondView.frameBoundsFeet.min[axis] - firstView.frameBoundsFeet.min[axis]).toBeCloseTo(
+      second.ends[1].wallFeet - first.ends[1].wallFeet,
+      5
+    );
+  }
+);
+
+test('service buildings preserve all six shaped floors and only the approved upper ranges through reopen', () => {
+  const { scene: services, context } = servicesFixture();
+  expect(services.maps).toHaveLength(7);
+  expect(services.interiorLayouts.map((layout) => layout.areas.length)).toEqual([2, 1, 1, 2]);
+  const areas = services.interiorLayouts.flatMap((layout) => layout.plan.areas);
+  expect(areas.find((area) => area.id === 'cityLibrary-room-1')).toMatchObject({
+    xFeet: 0,
+    zFeet: 0,
+    widthFeet: 25,
+    depthFeet: 65,
+  });
+  expect(areas.find((area) => area.id === 'cityBarracks-room-1')).toMatchObject({
+    xFeet: 0,
+    zFeet: 40,
+    widthFeet: 65,
+    depthFeet: 25,
+  });
+  for (const area of areas.filter((area) => area.id.endsWith('-0')))
+    expect(validInteriorAreaShape(area)).toBe(true);
+  const reopened = decodeScene(encodeScene(services, context), context);
+  expect(reopened.interiorLayouts).toEqual(services.interiorLayouts);
+  expect(reopened.logicalPassages).toEqual(services.logicalPassages);
+});
+
+test('both service stairs support normal travel between the public floor and the correctly offset upper range', () => {
+  const { scene: services, context } = servicesFixture();
+  const world = CampaignWorld.fromScene(services, context);
+  const stairs = services.logicalPassages.filter((passage) => passage.kind === 'stairs');
+  expect(stairs).toHaveLength(2);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (map.id === flight.lowerMapId) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+    }
+  }
+});
+
+test('all service entrances have supported approaches and preserve independent same-floor room doors', () => {
+  const { scene: services, context } = servicesFixture();
+  const world = CampaignWorld.fromScene(services, context);
+  const entrances = services.logicalPassages.filter((passage) => passage.version === 5);
+  expect(entrances).toHaveLength(9);
+  for (const passage of entrances) {
+    world.setDoorState(passage.id, { open: true });
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      const point = logicalPassageMapEndpoint(world, passage, map, end).world;
+      const support = localMapSupport(map, world.getMapGeometry(map.id), point, {
+        clearanceFeet: 5,
+      });
+      expect(support).not.toBeNull();
+      expect(
+        world.planLogicalPassage(passage.id, map.id, { ...point, y: support.heightWorld })
+          .targetMapId
+      ).toBe(passage.ends.find((other) => other.mapId !== map.id).mapId);
+    }
+  }
+  const rooms = services.connections.filter(
+    (connection) => connection.ends[0].mapId === connection.ends[1].mapId
+  );
+  expect(rooms).toHaveLength(6);
+  world.setDoorState(rooms[0].id, { open: true });
+  const reopened = decodeScene(encodeScene(world.save(), context), context);
+  expect(reopened.connections.find((door) => door.id === rooms[0].id).open).toBe(true);
+  expect(reopened.connections.find((door) => door.id === rooms[1].id).open).toBe(false);
+});
 
 test('city temple corners retain the chapel compact posts instead of the large mossy buttress geometry', () => {
   const profile = HEARTHFOLD_CITY_CIVIC.cityTemple;

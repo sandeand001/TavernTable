@@ -17,9 +17,9 @@ import { PURE_POLY_ASSETS } from '../../../src/config/assets/PurePolyAssets.js';
 
 test('all downloaded terrain source packs are represented in the source catalog', () => {
   const downloaded = ASSET_SOURCE_CATALOG.filter(({ id }) => id !== 'assetquest-forest');
-  expect(downloaded).toHaveLength(26);
+  expect(downloaded).toHaveLength(27);
   expect(new Set(ASSET_SOURCE_CATALOG.map(({ id }) => id)).size).toBe(ASSET_SOURCE_CATALOG.length);
-  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(7486);
+  expect(downloaded.reduce((total, pack) => total + pack.modelFiles, 0)).toBe(7687);
   expect(
     downloaded.every(
       (pack) =>
