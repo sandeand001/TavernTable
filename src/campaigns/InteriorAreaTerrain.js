@@ -53,7 +53,18 @@ function constructedMaskGeometry(plan, area, mask, biomeKey, seed) {
     materialStyle: appearance.wallMaterial,
     source: 'generated',
   });
-  for (const [index, rectangle] of interiorMaskRectangles(mask).entries())
+  const parts = interiorAreaParts(area);
+  const halfOffset = parts.some((part) => part.xFeet % 5 !== 0 || part.zFeet % 5 !== 0);
+  const rectangles =
+    halfOffset && parts.every((part) => part.kind === 'rectangle')
+      ? parts.map((part) => ({
+          minX: part.xFeet / 5,
+          minZ: part.zFeet / 5,
+          maxX: (part.xFeet + part.widthFeet) / 5,
+          maxZ: (part.zFeet + part.depthFeet) / 5,
+        }))
+      : interiorMaskRectangles(mask);
+  for (const [index, rectangle] of rectangles.entries())
     geometry.carve({
       id: `${area.id}:outside:floor:${index}`,
       layerId: 'ground',
@@ -103,8 +114,12 @@ function gridShapedRoutes(plan, area) {
   }));
   for (const part of interiorAreaParts(area)) {
     if (part.widthFeet !== 5 && part.depthFeet !== 5) continue;
-    for (let z = part.zFeet / 5; z < (part.zFeet + part.depthFeet) / 5; z++)
-      for (let x = part.xFeet / 5; x < (part.xFeet + part.widthFeet) / 5; x++)
+    for (let z = Math.floor(part.zFeet / 5); z < Math.ceil((part.zFeet + part.depthFeet) / 5); z++)
+      for (
+        let x = Math.floor(part.xFeet / 5);
+        x < Math.ceil((part.xFeet + part.widthFeet) / 5);
+        x++
+      )
         if (mask[z][x]) targets.push({ x, z });
   }
   for (const connection of plan.connections)

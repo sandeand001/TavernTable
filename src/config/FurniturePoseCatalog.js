@@ -10,6 +10,8 @@ export const FURNITURE_POSES = Object.freeze({
   'hearthfold-commerce-bench-cutout-store-01': { kind: 'sit', surfaceY: 0.2255 },
   'hearthfold-commerce-chair-cushioned-alchemy-01': { kind: 'sit', surfaceY: 0.22550895 },
   'hearthfold-commerce-stool-three-leg-01': { kind: 'sit', surfaceY: 0.23667036 },
+  'hearthfold-crafts-stool-log-smith-01': { kind: 'sit', surfaceY: 0.225 },
+  'hearthfold-crafts-stool-noble-cushion-01': { kind: 'sit', surfaceY: 0.23972069 },
   'hearthfold-cottage-bed': {
     kind: 'sleep',
     surfaceY: 0.24276,

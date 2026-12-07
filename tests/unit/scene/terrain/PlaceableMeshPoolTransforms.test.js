@@ -130,6 +130,72 @@ function preparationFixture() {
 describe('Instanced model transforms', () => {
   const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
 
+  test('visual cutaways do not erase the physical cover snapshot of a wall fixture', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      const handle = await pool.addPlaceable(
+        {
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-table',
+          renderProfile: 'model',
+          gridX: 2,
+          gridY: 2,
+          heightOffset: 1 / 3,
+          persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+        },
+        { strict: true }
+      );
+      const before = pool.targetingCoverBounds();
+      await pool.resyncHeights();
+      expect(pool.targetingCoverBounds()).toEqual(before);
+      const mesh = pool._groups.get(handle.key).instancedMesh;
+      mesh.setMatrixAt(handle.index, new three.Matrix4().makeScale(0, 0, 0));
+      expect(pool.targetingCoverBounds()).toEqual(before);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('native building floors retain measured scenery visibility without logical passages', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    gameManager.campaignMapId = 'native-floor';
+    gameManager.campaignWorld = {
+      getLogicalPassages: () => [],
+      getMap: () => ({ building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }),
+    };
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      await pool.addPlaceable(
+        {
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-table',
+          renderProfile: 'model',
+          gridX: 2,
+          gridY: 2,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        },
+        { strict: true }
+      );
+      expect(pool.snapshotVisibilityModels()).toEqual([
+        expect.objectContaining({
+          modelKey: 'hearthfold-cottage-table',
+          bounds: expect.any(Object),
+        }),
+      ]);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
   test('fitted village panes put the actual glazing in the opening and do not cast an opaque window shadow', async () => {
     const geometry = new BoxGeometry(0.8, 1, 0.008).translate(0, 0.735, -0.157);
     const material = new MeshStandardMaterial();

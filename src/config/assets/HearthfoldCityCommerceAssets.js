@@ -47,6 +47,7 @@ const apertures = Object.freeze({
     interiorModelKey: 'hearthfold-commerce-interior-shop-window',
   }),
 });
+export { apertures as HEARTHFOLD_CITY_APERTURES };
 const common = {
   floorMetres: 0,
   floorOffset: 0.017,

@@ -911,10 +911,43 @@ props, not just the four initial shelf finishes.
       - [x] Apothecary.
       - [x] Butcher shop.
       - [x] Tailor shop.
-      - [ ] Jeweler's shop.
-      - [ ] Larger bakery.
-      - [ ] City smithy.
-      - [ ] Carpenter workshop.
+      - [x] **Next four-design batch - source survey and concepts prepared**:
+            jeweler, larger bakery, city smithy and city carpenter. The seven-pack
+            inventory covers 763 static originals, including Interiors and Loot
+            Items; 410 relevant pieces were rendered and hash-verified. The
+            proposal contains eight native exterior views, twelve furnished
+            views and six activity plans. All six floors pass strict fixture-bound,
+            aisle, floor-edge and stair-opening checks; 37 wall fixtures have
+            measured backs about 0.01 foot from their walls and 56 tabletop
+            stock placements use actual support surfaces. The script-free
+            offline board passes desktop and 390-pixel mobile checks.
+            Shared presentation helpers replace the duplicated legacy loop;
+            legacy recipes and the earlier accepted export are unchanged.
+      - [x] **Next batch architecture approval**: the user approved the jewelhouse,
+            T-plan bakery, native-scale smithy and stepped carpenter office/workhall,
+            their purposeful floor programmes and capacities, and requested
+            implementation.
+      - [x] **Next four city trades - implemented and locally qualified**:
+            70 existing mappings reused and 54 missing originals protected
+            (361 protected originals total). Shared composition and staging produce
+            four sites and six playing floors in a separate seven-map campaign.
+            The smithy retains its exact native footprint; enclosed dimensions
+            and purposeful programmes match the approved concepts.
+            All 118 focused regressions, layering, lint and typed contracts pass.
+            Real qualification covers 76 passage checks, six isolated player
+            floors, zero furniture/frame clashes or blocked approaches, and all
+            37 intended wall fixtures within about 0.01 foot of their backing
+            surfaces. Measured new stool contacts use existing seating actions.
+            Exact save/reopen and the portable campaign backup are verified.
+            Earlier accepted campaigns remain untouched; no push was requested.
+      - [x] **City-craft playable walkthrough**: the user accepted the separate
+            jeweler, bakery, smithy and carpenter review and requested a local
+            commit. Both the concepts and the playable result are accepted;
+            publication remains a separate request.
+      - [x] Jeweler's shop (implemented, reviewed and accepted).
+      - [x] Larger bakery (implemented, reviewed and accepted).
+      - [x] City smithy (implemented, reviewed and accepted).
+      - [x] Carpenter workshop (implemented, reviewed and accepted).
       - [ ] Warehouse.
       - [ ] Counting house.
       - [ ] City inn.

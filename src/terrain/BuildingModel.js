@@ -888,6 +888,21 @@ function composedWindows(spec, layout) {
 export function buildingWindows(spec) {
   if (!spec.building) return [];
   const { length, width } = buildingDimensions(spec);
+  const native = getHearthfoldVillageSupport(spec);
+  if (native?.nativeInterior)
+    return native.sourceWindows.map((window, index) => ({
+      id: `native-${index}`,
+      floor: window.floor,
+      side: window.side,
+      u:
+        0.5 +
+        (window[['north', 'south'].includes(window.side) ? 'x' : 'z'] * 10) /
+          3 /
+          (['north', 'south'].includes(window.side) ? length : width),
+      widthFeet: (window.width * 10) / 3,
+      heightFeet: (window.height * 10) / 3,
+      sillFeet: (window.sill * 10) / 3 - buildingLevelElevation(spec, window.floor),
+    }));
   const windows = new Map();
   const layout = spec.building.windowLayout;
   if (spec.building.autoWindows && layout)

@@ -94,8 +94,9 @@ export class PlaceableMeshPool {
   }
 
   targetingCoverBounds() {
-    return this._measuredPlaceableBounds((source) =>
-      ['structure', 'building'].includes(source?.type)
+    return this._measuredPlaceableBounds(
+      (source) => ['structure', 'building'].includes(source?.type),
+      true
     );
   }
 
@@ -105,7 +106,7 @@ export class PlaceableMeshPool {
     );
   }
 
-  _measuredPlaceableBounds(include) {
+  _measuredPlaceableBounds(include, physical = false) {
     if (!this._groups.size) return [];
     const three = this._three;
     if (!three) throw new Error('Wait for placeable geometry to finish loading');
@@ -119,7 +120,8 @@ export class PlaceableMeshPool {
       if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
       for (const [index, entry] of metadata) {
         if (!include(entry.source)) continue;
-        mesh.getMatrixAt(index, matrix);
+        if (physical && entry.physicalMatrix) matrix.copy(entry.physicalMatrix);
+        else mesh.getMatrixAt(index, matrix);
         matrix.premultiply(mesh.matrixWorld);
         bounds.copy(mesh.geometry.boundingBox).applyMatrix4(matrix);
         result.push({
@@ -144,7 +146,8 @@ export class PlaceableMeshPool {
       group.instancedMesh.updateMatrixWorld(true);
       for (const [index, entry] of metadata) {
         if (!isSightPlaceable(entry.source)) continue;
-        group.instancedMesh.getMatrixAt(index, matrix);
+        if (entry.physicalMatrix) matrix.copy(entry.physicalMatrix);
+        else group.instancedMesh.getMatrixAt(index, matrix);
         matrix.premultiply(group.instancedMesh.matrixWorld);
         bounds.copy(group.sightBounds).applyMatrix4(matrix);
         result.push({
@@ -161,6 +164,7 @@ export class PlaceableMeshPool {
     const gm = this.gameManager;
     if (
       !this._captureVisibility &&
+      !gm?.campaignWorld?.getMap?.(gm.campaignMapId)?.building &&
       !gm?.campaignWorld
         ?.getLogicalPassages?.(gm.campaignMapId)
         .some(({ kind }) => kind !== 'portal')
@@ -395,6 +399,8 @@ export class PlaceableMeshPool {
       throw new Error('A visible scenery model differs from its host-authorized bounds');
     group.instancedMesh.setMatrixAt(handle.index, matrix);
     this._metadata.get(handle.key)?.get(handle.index)?.restMatrix?.copy(matrix);
+    const physicalMatrix = this._metadata.get(handle.key)?.get(handle.index)?.physicalMatrix;
+    if (physicalMatrix) group.instancedMesh.getMatrixAt(handle.index, physicalMatrix);
     group.instancedMesh.instanceMatrix.needsUpdate = true;
     group.instancedMesh.raycast = () => {};
     this._revision += 1;
@@ -817,6 +823,10 @@ export class PlaceableMeshPool {
     const metaGroup = this._metadata.get(key) || new Map();
     const restMatrix = group.animation ? new this._three.Matrix4() : null;
     if (restMatrix) group.instancedMesh.getMatrixAt(index, restMatrix);
+    const physicalMatrix = ['structure', 'building'].includes(source.type)
+      ? new this._three.Matrix4()
+      : null;
+    if (physicalMatrix) group.instancedMesh.getMatrixAt(index, physicalMatrix);
     metaGroup.set(index, {
       gx: source.gridX,
       gy: source.gridY,
@@ -827,6 +837,7 @@ export class PlaceableMeshPool {
       source,
       position,
       ...(restMatrix ? { restMatrix } : {}),
+      ...(physicalMatrix ? { physicalMatrix } : {}),
     });
     this._metadata.set(key, metaGroup);
     this._startModelAnimation(key, group);
@@ -964,6 +975,7 @@ export class PlaceableMeshPool {
       for (const [index, entry] of entries) {
         matrix.copy(entry.restMatrix).multiply(delta);
         group.instancedMesh.setMatrixAt(index, matrix);
+        if (entry.physicalMatrix) group.instancedMesh.getMatrixAt(index, entry.physicalMatrix);
       }
       group.instancedMesh.instanceMatrix.needsUpdate = true;
       invalidatePlaceableBounds(group);
@@ -1614,6 +1626,7 @@ export class PlaceableMeshPool {
           try {
             inst.setMatrixAt(index, dummy.matrix);
             coords.restMatrix?.copy(dummy.matrix);
+            if (coords.physicalMatrix) inst.getMatrixAt(index, coords.physicalMatrix);
           } catch (_) {
             /* ignore setMatrix errors */
           }

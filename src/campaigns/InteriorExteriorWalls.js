@@ -44,10 +44,11 @@ export function createInteriorExteriorWalls(
     const horizontal = ['north', 'south'].includes(end.side);
     const center = end.door && (horizontal ? end.door.center.x : end.door.center.z);
     const aperture =
-      end.window ??
+      (end.window ? { ...end.window, wallFeet: end.wallFeet } : null) ??
       (end.door
         ? {
             centerFeet: center,
+            wallFeet: end.wallFeet,
             widthFeet: end.door.widthFeet,
             sillFeet: end.door.center.y,
             heightFeet: end.door.heightFeet,
@@ -230,6 +231,13 @@ export function createInteriorExteriorWalls(
             if (side === 'south') [min.z, max.z] = [max.z, max.z + 1];
             if (side === 'west') [min.x, max.x] = [min.x - 1, min.x];
             if (side === 'east') [min.x, max.x] = [max.x, max.x + 1];
+            const face = windows?.[0].wallFeet;
+            if (Number.isFinite(face)) {
+              const normal = ['north', 'south'].includes(side) ? 'z' : 'x';
+              const inward = ['north', 'west'].includes(side);
+              min[normal] = face - (inward ? 1 : 0);
+              max[normal] = face + (inward ? 0 : 1);
+            }
             if (['north', 'south'].includes(side)) [min.x, max.x] = [start, finish];
             else [min.z, max.z] = [start, finish];
             return { min, max };

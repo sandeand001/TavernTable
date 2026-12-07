@@ -2852,6 +2852,546 @@
       "bytes": 612800,
       "sourceSha256": "d9c3e74d85bd53bccc02758b05cf0aadabe50677735522f9a0baa2c6291e0068",
       "sha256": "a800d15e5d6bf11ed7c603e421fbaba41170408b1612325a66d94efaf928596d"
+    },
+    {
+      "assetId": "hearthfold-crafts-bellows-great-lever-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Bellows_Great_Lever_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-bellows-great-lever-01.ttasset",
+      "bytes": 700792,
+      "sourceSha256": "019881087b04dfad757d0b15995d3f2fa6904f520dd8865ba42e328b4449df0a",
+      "sha256": "d17fb4db79ddc66c0a1ea5702aba5f0afe6dbf961136b6849c38b628c4649cb1"
+    },
+    {
+      "assetId": "hearthfold-crafts-drawknife-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Drawknife_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-drawknife-01.ttasset",
+      "bytes": 542668,
+      "sourceSha256": "2cead56591e20a2aa484810414c43769004a844f03ff416513144dc54f015491",
+      "sha256": "d6cb1a9cd8858347f2713153a930aa8b809597dc3e5dbb253dde234dfd88aa04"
+    },
+    {
+      "assetId": "hearthfold-crafts-fire-tools-rake-shovel-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_FireTools_Rake_Shovel_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-fire-tools-rake-shovel-01.ttasset",
+      "bytes": 576560,
+      "sourceSha256": "49fde31e6c65ff6196964b26329964c1397b8b57054906424012b3566daf130d",
+      "sha256": "bc22484b4eb006daa61d6634678ccc397138a23c4d773c4efd25902589f2ef76"
+    },
+    {
+      "assetId": "hearthfold-crafts-forge-hearth-brick-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Forge_Hearth_Brick_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-forge-hearth-brick-01.ttasset",
+      "bytes": 761352,
+      "sourceSha256": "466cf94e9422f818d8d950b9153a73c7d4b672f3c9ff76328a1a3a161103467a",
+      "sha256": "86ae8cb218d80d5e5ae5ff4fde698c384302f58869f6c92025c8957d2282d232"
+    },
+    {
+      "assetId": "hearthfold-crafts-grindstone-treadle-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Grindstone_Treadle_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-grindstone-treadle-01.ttasset",
+      "bytes": 679788,
+      "sourceSha256": "598f3a26f5b5fee259600c232f5aa5f9ac2a42dff78c2ee8a10465bbe8e20590",
+      "sha256": "5d8be5bd2c49d3152b71dbba60af2b98ce6bf8f47a5bf7942786593bfd774622"
+    },
+    {
+      "assetId": "hearthfold-crafts-hammer-cross-peen-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Hammer_CrossPeen_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-hammer-cross-peen-01.ttasset",
+      "bytes": 536504,
+      "sourceSha256": "345c40b3aee457035c3da227994cde8940c69a6b0014c46d9f3b7dfc0780d1e4",
+      "sha256": "33326a51eec10f754ad2f6af8bcf1bd2999ce44255ebfb29c604f4ac2e1afdd5"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-mould-empty-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_IngotMould_Empty_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-mould-empty-01.ttasset",
+      "bytes": 547652,
+      "sourceSha256": "cc19f339e0177f4eeb136afa1192ea987f55cce4ffdfbf9ea423f51224abb701",
+      "sha256": "2f1b57ddc7bfc0050c4330a76cf452583312ee901422f7943e37aaff00be7bfd"
+    },
+    {
+      "assetId": "hearthfold-crafts-jeweller-bench-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Jeweller_Bench_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-jeweller-bench-01.ttasset",
+      "bytes": 694728,
+      "sourceSha256": "2cf53318751b8b63a6169246a0b6b05adf87d51606941caa0d22c3f513387fa2",
+      "sha256": "66ad88f58f18b41b17eecc4869a928f7ea896e85b08bb6ee4c8963f51f4b363c"
+    },
+    {
+      "assetId": "hearthfold-crafts-lathe-pole-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Lathe_Pole_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-lathe-pole-01.ttasset",
+      "bytes": 663252,
+      "sourceSha256": "a3913b136fea57591c87458e9027fff28a608ce055a2b018c3544d618b3b9dfc",
+      "sha256": "49a30290df8a5baf4f48b8fdbdf25ef577c45682a827a8a3a2bbfeab6a260a80"
+    },
+    {
+      "assetId": "hearthfold-crafts-plane-wood-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Plane_Wood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-plane-wood-01.ttasset",
+      "bytes": 536756,
+      "sourceSha256": "20cd9782807e706a21fad29c7d5d060e4b25414dad679615e83a7fe4216fafce",
+      "sha256": "607c0e0bb5b9a857defffe42291d81450a962822c01d3e9cb98994165f13eff8"
+    },
+    {
+      "assetId": "hearthfold-crafts-quern-rotary-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Quern_Rotary_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-quern-rotary-01.ttasset",
+      "bytes": 612548,
+      "sourceSha256": "83cfc830e7c7c0ac4929664fbdf508ca430de6b4548ee109c37af0795d4624ba",
+      "sha256": "6a883f807764c1c1f4c225f696456b4c77a1a5ccee5a830c9db76dbd9c745bb9"
+    },
+    {
+      "assetId": "hearthfold-crafts-recipe-board-wall-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_RecipeBoard_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-recipe-board-wall-01.ttasset",
+      "bytes": 640436,
+      "sourceSha256": "f60fb5b00b6d2086fff4d92e3fabf74bbbad9e11ac4224378321d475a3d92f99",
+      "sha256": "2116169f8a77180ad68b5708767a3708e424250444f594c4b832ea88605e6eb9"
+    },
+    {
+      "assetId": "hearthfold-crafts-saw-bow-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Saw_Bow_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-saw-bow-01.ttasset",
+      "bytes": 550852,
+      "sourceSha256": "622ef58a521ba20a31fc636be45cd849e70a55ba86b6ef484ecc8f58a21e9e08",
+      "sha256": "3ff0c7b2b5753cd537e353b93c96891611874feca24cf826349cd48181e4668f"
+    },
+    {
+      "assetId": "hearthfold-crafts-swage-block-stand-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_SwageBlock_Stand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-swage-block-stand-01.ttasset",
+      "bytes": 600664,
+      "sourceSha256": "03094853b785abfab5efba36e6e6afc933aa1f43e22603c34e2e413f58028983",
+      "sha256": "651e17a99dc231f67f89fc3733c4c22946198a42ee1fc6fe04945d92d58ac638"
+    },
+    {
+      "assetId": "hearthfold-crafts-tongs-flat-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Tongs_Flat_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-tongs-flat-01.ttasset",
+      "bytes": 549412,
+      "sourceSha256": "e47877a68a83363def45ef7cbfd577650ec19eba4479a30599dec507a596d617",
+      "sha256": "77283838d478a9614e8006062b619bb41a6ca7164a7329fc55e4de8ce550e664"
+    },
+    {
+      "assetId": "hearthfold-crafts-tool-chest-open-01",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_ToolChest_Open_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-tool-chest-open-01.ttasset",
+      "bytes": 688196,
+      "sourceSha256": "b71d890fe4ccf24f7ff23fe5676bcc5df9c1e1bf6239928628dff11f294a0ad9",
+      "sha256": "f1259e267b3e29e6ef36219e591872a9423778d2ffe4881e103a842e2ca8bd91"
+    },
+    {
+      "assetId": "hearthfold-crafts-cutting-board-01",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Cutting_Board_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-cutting-board-01.ttasset",
+      "bytes": 577036,
+      "sourceSha256": "d7dac4848760cbcf471fca803fd54477d9c4506c1305de4b625449704cae8970",
+      "sha256": "2f8ffed6fccb7d6a56d224b5bfe42bfff8713e31742769d45eebf1e0de5c150d"
+    },
+    {
+      "assetId": "hearthfold-crafts-pot-clay-02",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Pot_Clay_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-pot-clay-02.ttasset",
+      "bytes": 579352,
+      "sourceSha256": "ad42b7d1e2e0e17cfc3f83bb5deca0e4ac169507aed847984555230e89477d73",
+      "sha256": "b29dd674e163d52e44c6f3683b4c93b0a9f77a2a78d473282177d258cffe7ce5"
+    },
+    {
+      "assetId": "hearthfold-crafts-barrel-open-grain-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Barrel_Open_Grain_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-barrel-open-grain-01.ttasset",
+      "bytes": 472172,
+      "sourceSha256": "3c19b0aea601ff70e00766d83a7c6a2ad06556753c627c1a24296b0e67a7671c",
+      "sha256": "e0c0d18428a7574655a1fffffdf780404bd4c42749675da4109fe226479b034a"
+    },
+    {
+      "assetId": "hearthfold-crafts-barrel-open-nails-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Barrel_Open_Nails_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-barrel-open-nails-01.ttasset",
+      "bytes": 466848,
+      "sourceSha256": "0c96a3ab1db29583ec1de1c91f078947b0dfb97fa8baa99520e1ffa31f3c2d22",
+      "sha256": "50c0c45ce1edb3fb2229a411a503b1724c259aaf7c4f88ed08c359975e52ea47"
+    },
+    {
+      "assetId": "hearthfold-crafts-forge-hearth-hood-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Forge_Hearth_Hood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-forge-hearth-hood-01.ttasset",
+      "bytes": 927524,
+      "sourceSha256": "baac51b4b6bf2cd1f723cbebc307a9eec9a59cc6a8f5c06d09c31811b9476600",
+      "sha256": "6823332d7b1a115ab9cd2bf0cc0120af896c3b836960ffd05854c09e56997db3"
+    },
+    {
+      "assetId": "hearthfold-crafts-rope-coils-hanging-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Rope_Coils_Hanging_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-rope-coils-hanging-01.ttasset",
+      "bytes": 465900,
+      "sourceSha256": "4808548052b4b68f9a3e6f3c61d60c62f41ab3e42678b3d7f7755fd61529e73d",
+      "sha256": "768cd136547aee340c5a217149074323b87efb1e46dc12f756332ade7ad8656b"
+    },
+    {
+      "assetId": "hearthfold-crafts-sales-counter-slate-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Sales_Counter_Slate_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-sales-counter-slate-01.ttasset",
+      "bytes": 589556,
+      "sourceSha256": "01c22f30ba4637d34a122dad247390cc11bd071d64b656c452bd4eaa9b342e18",
+      "sha256": "f0a71042c338553c30145f0aa3a77da4f6d3abda2aad99dd6a4ec204b46c1e6b"
+    },
+    {
+      "assetId": "hearthfold-crafts-stool-log-smith-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stool_Log_Smith_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-stool-log-smith-01.ttasset",
+      "bytes": 449344,
+      "sourceSha256": "41ebd1025ac92621c177f94f0e7f558712d13e949ca48c1ad77a1a0a94768881",
+      "sha256": "278d48820353dfa76cd84837d493417e6984991a10ec309ab0f50dcf66af6c96"
+    },
+    {
+      "assetId": "hearthfold-crafts-stool-noble-cushion-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stool_Noble_Cushion_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-stool-noble-cushion-01.ttasset",
+      "bytes": 547220,
+      "sourceSha256": "ac682b2f4382d31b6c921b9eb6a9f4ace782ff25e25835e9d8dbe63d836940c2",
+      "sha256": "eb082e3e425ac6aa0f1398117e7bcb0e88bb5075ee7f4e296e9a6ebbc627a3f0"
+    },
+    {
+      "assetId": "hearthfold-crafts-sword-half-finished-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Sword_HalfFinished_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-sword-half-finished-01.ttasset",
+      "bytes": 450552,
+      "sourceSha256": "23b3e49989586261d3cce551f2cf8c164a8c40bb058249a6751209ad4ee27951",
+      "sha256": "ab4b56ba38262e10ad1b93f33174a962b63c5178f49d0e4aeca8e15532c55840"
+    },
+    {
+      "assetId": "hearthfold-crafts-table-noble-inlaid-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Noble_Inlaid_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-table-noble-inlaid-01.ttasset",
+      "bytes": 489676,
+      "sourceSha256": "fcea24e969f45b8a221657aa780833415cf496d62f7ca67ec123ad5befcfa446",
+      "sha256": "b793900f7786867340f58063b52c2802f34c98128bcce018db5ac493f3103741"
+    },
+    {
+      "assetId": "hearthfold-crafts-weapon-display-wall-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Weapon_Display_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-weapon-display-wall-01.ttasset",
+      "bytes": 624920,
+      "sourceSha256": "9168248445015cb0bffdfdcd5741ddfb32db3db5282ec362272372c5ea90af26",
+      "sha256": "ff9f44f63de5ca04195e944e86ffdf75f8c5f9752a6af025fc2d7462056379fa"
+    },
+    {
+      "assetId": "hearthfold-crafts-workbench-slab-smith-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Workbench_Slab_Smith_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-workbench-slab-smith-01.ttasset",
+      "bytes": 567516,
+      "sourceSha256": "c4ac1e0a9842623fabcc519ea4d9087b4df61815feebf70d8243bc5397c5779b",
+      "sha256": "b009b5a8349ec7a927dfea71fe6d9d52a169c60c9b93f038a104343f1b091853"
+    },
+    {
+      "assetId": "hearthfold-crafts-chalice-gold-gem-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Chalice_Gold_Gem_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-chalice-gold-gem-01.ttasset",
+      "bytes": 677552,
+      "sourceSha256": "80a68759fed71d0c59e57510a55e8854fdb2fd351e78806d7e13930794f7a431",
+      "sha256": "c40e14553b02de73eed5f6d1a4fb25b6c8ca7fe86bcd8a5a7cfdc47078cafc5e"
+    },
+    {
+      "assetId": "hearthfold-crafts-geode-cracked-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Geode_Cracked_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-geode-cracked-01.ttasset",
+      "bytes": 580408,
+      "sourceSha256": "5d1d52865013f3f151e9486296abe7ad5709da67c3daea774124ab5db8b15054",
+      "sha256": "46933c839d3e9f0c51be35928886621370a17bb7ba2d719dd0c806bf4280b005"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-stack-gold-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_IngotStack_Gold_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-stack-gold-01.ttasset",
+      "bytes": 568412,
+      "sourceSha256": "cd5e6b51643b5821b3bbcb14c9c42e9cc9407a0927a8769af091631a94ff6490",
+      "sha256": "d5fd1239e1945bbd242a3fe933caae5f985ab0781d7dfa4135ae2cf5ec31706e"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-copper-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Ingot_Copper_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-copper-01.ttasset",
+      "bytes": 541104,
+      "sourceSha256": "fb57cf54758cfd49a916c30d3af07a1548113b54968980028f2c7468390aa241",
+      "sha256": "0fe9c847ff734d7fbbdceb320801c7ce9e34d1b4b91ba141318385561012335d"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-gold-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Ingot_Gold_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-gold-01.ttasset",
+      "bytes": 535484,
+      "sourceSha256": "ae329d9a2658277d1a2bb8446eb41cbbd6f7051b580f83c1cf70093d3d88451d",
+      "sha256": "563fdb2db5532c3002d1f55231d14471e7860c1b3896f841deaf9161b41fac43"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-iron-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Ingot_Iron_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-iron-01.ttasset",
+      "bytes": 531472,
+      "sourceSha256": "7ce5fc791e87c83842652d42564f8c78cd77ae1aff570ad6aa57286b7e073a55",
+      "sha256": "5fad0ad61b83f675f31975af2ddadec9164375ef6ea47e983b4e8f491bc945cf"
+    },
+    {
+      "assetId": "hearthfold-crafts-ingot-silver-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Ingot_Silver_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-ingot-silver-01.ttasset",
+      "bytes": 536564,
+      "sourceSha256": "8695dace1e4033320befcd74352e33e70e1c1095bd983dc15cca008f5ea83edc",
+      "sha256": "216ad285acfd8644e9ed08c95f7a3c1d8e9f16814955925cfed7ee5a93a3faf2"
+    },
+    {
+      "assetId": "hearthfold-crafts-journal-explorer-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Journal_Explorer_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-journal-explorer-01.ttasset",
+      "bytes": 573648,
+      "sourceSha256": "24f7c06b9deb64553fbe062410e5dbed1a619c3f20b82f9a0d07c954389abbe9",
+      "sha256": "af5e435622dc2510bd673ecf3a52b0c3db244ead25200ed7a0339d452ef1f2eb"
+    },
+    {
+      "assetId": "hearthfold-crafts-map-rolled-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Map_Rolled_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-map-rolled-01.ttasset",
+      "bytes": 598972,
+      "sourceSha256": "75b52594b18e05b67aff268e2c22e868715fa7897b89f73c9e9190f60209ee09",
+      "sha256": "70311a7f8ec6c170103f12f246a4d798b1cb4b31a67b2a3b6c86b59f03dd935d"
+    },
+    {
+      "assetId": "hearthfold-crafts-nails-handful-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Nails_Handful_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-nails-handful-01.ttasset",
+      "bytes": 596880,
+      "sourceSha256": "e07052b674ad52095d7c0b3cae5626d92731e87b6d37ce480da681c426989b66",
+      "sha256": "69b1b51e6ab257d5e2e2fecd09173ce380e7a7c409240701b38c042d69a25ae7"
+    },
+    {
+      "assetId": "hearthfold-crafts-pedestal-cushion-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Pedestal_Cushion_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-pedestal-cushion-01.ttasset",
+      "bytes": 636380,
+      "sourceSha256": "fbb235b9903dd3a94cf2aebf1a1483c802273a8b608be33a9833c39c817be9ff",
+      "sha256": "a491ac9e06028f9ce99339a4754f01ecf039c45caf756b69594842db48bb0eb4"
+    },
+    {
+      "assetId": "hearthfold-crafts-pie-berry-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Pie_Berry_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-pie-berry-01.ttasset",
+      "bytes": 645572,
+      "sourceSha256": "0c524b0e0436dcad211cd67cba03337b1f130ce9d69a1e8abf598cd508847f65",
+      "sha256": "cd4a5b8d624c969e75b2dd736842ab3377d256243759df215abcf0185ae58cc8"
+    },
+    {
+      "assetId": "hearthfold-crafts-planks-bundle-tied-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Planks_Bundle_Tied_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-planks-bundle-tied-01.ttasset",
+      "bytes": 626512,
+      "sourceSha256": "bfcb3dd4b3c7746ed35f50c8e32db24aeff8e87b45e76983c847c030d59d9275",
+      "sha256": "9d81cff6702cb9faea770f45c9538fbf8b0891860919ad8ce46b83ce14547a15"
+    },
+    {
+      "assetId": "hearthfold-crafts-pouch-loot-leather-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Pouch_Loot_Leather_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-pouch-loot-leather-01.ttasset",
+      "bytes": 610828,
+      "sourceSha256": "bc6f3bbd186499aa8b0acdea3ea8b2dd98b04bb5214badb5d0c70f2335467178",
+      "sha256": "de679cfa6d5bbb1ac366ae09230318bed1839e65e6db840b3d24ecf59c579dad"
+    },
+    {
+      "assetId": "hearthfold-crafts-tray-jewellery-01",
+      "sourcePack": "hearthfold-loot-items",
+      "source": "HF_Itm_Tray_Jewellery_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-tray-jewellery-01.ttasset",
+      "bytes": 596332,
+      "sourceSha256": "0f8dc13e2b55ccb4310c7764b5d1c2d13fd41ced0d8030440b8f4a14f9792893",
+      "sha256": "b30e4c0b79c829434a2b8d1521f3bc76440a793e75489f694031850e060769d0"
+    },
+    {
+      "assetId": "hearthfold-crafts-bread-loaf-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Bread_Loaf_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-bread-loaf-01.ttasset",
+      "bytes": 541784,
+      "sourceSha256": "d09457e4c23f899306b28db1b16422317e77f71e36e06729331d0ac0f7bb293d",
+      "sha256": "168a4bb082f2f4177212ca76de475bf9d0291351b090528f65a643da2b456941"
+    },
+    {
+      "assetId": "hearthfold-crafts-bread-loaf-02",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Bread_Loaf_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-bread-loaf-02.ttasset",
+      "bytes": 557944,
+      "sourceSha256": "fde238280d1566f8fe196d72904afd738fdf1d15053c957f9037f084f762b856",
+      "sha256": "8cd6222adb294e23348c6f52a4f02e705a54ea3bf2c0ed88792cf4f07f93ef39"
+    },
+    {
+      "assetId": "hearthfold-crafts-coin-pile-gold-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_CoinPile_Gold_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-coin-pile-gold-01.ttasset",
+      "bytes": 679028,
+      "sourceSha256": "15cd01d38d95d13dd4f7d2a323d2da665d6af338d7745de455faca446a3d4b55",
+      "sha256": "0376ce5c1c5d9f4ed8c89380700746cdf231abbf46fa7b594e4eddf1b2dff0b2"
+    },
+    {
+      "assetId": "hearthfold-crafts-weapon-rack-wood-01",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_WeaponRack_Wood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-weapon-rack-wood-01.ttasset",
+      "bytes": 798964,
+      "sourceSha256": "43ab80cca247a63a07f7f419adda824ff6762162e0a2482e29c24114dce07fd6",
+      "sha256": "233a05382006d0da51efdb72cd393f6ef6a5fecd09ed651e5052a4ee8318bf14"
+    },
+    {
+      "assetId": "hearthfold-crafts-anvil-iron-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Anvil_Iron_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-anvil-iron-01.ttasset",
+      "bytes": 558644,
+      "sourceSha256": "dd73c0918cc051b7114333360aed10a85ab2c14568c6b34ec50844a2a4254535",
+      "sha256": "d1a50524c66eac2afcc7ee1100886b5d5d4f8a5421d66745896b54b81c49803e"
+    },
+    {
+      "assetId": "hearthfold-crafts-barrel-water-03",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Barrel_Water_03.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-barrel-water-03.ttasset",
+      "bytes": 594964,
+      "sourceSha256": "c5742075192d633916fecdda0cafc901fae74d881585bddc7f007a376348b50a",
+      "sha256": "0dae2db0f6f95df3991f062e952a382a96df89450cebdf852058e7c76cc57398"
+    },
+    {
+      "assetId": "hearthfold-crafts-part-awning-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Part_Awning_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-part-awning-01.ttasset",
+      "bytes": 792328,
+      "sourceSha256": "6c71c6b032d23918627aa290844313f02d2adc3ef45082d443ba68e55bd3f6a3",
+      "sha256": "64d8ad000c8e5e2cc74f1b48a39381ec1ec2cb6bc1a0bf32b04b160bb4434178"
+    },
+    {
+      "assetId": "hearthfold-crafts-part-lantern-wall-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Part_Lantern_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-part-lantern-wall-01.ttasset",
+      "bytes": 660392,
+      "sourceSha256": "36ed960b26eb2d5157888c97204b53c172c1fe52d398c948e28fea7908829afa",
+      "sha256": "87c36a15328868ada61872955a353473d60b6e6d0f743a14d3efc312193f6068"
+    },
+    {
+      "assetId": "hearthfold-crafts-woodpile-logs-02",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Woodpile_Logs_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-woodpile-logs-02.ttasset",
+      "bytes": 584744,
+      "sourceSha256": "c6fba33d934a993b648fe897d342fd13a939b046b635a29ce3d8dc03e385aac5",
+      "sha256": "1494f886dda497810a19c5deaa9ee6cc5dd0caddd80c1796f02fc3a72096db23"
+    },
+    {
+      "assetId": "hearthfold-crafts-woodpile-split-01",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Woodpile_Split_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-crafts-woodpile-split-01.ttasset",
+      "bytes": 609868,
+      "sourceSha256": "a5d9351b2baa3473ba69ec004813faeecd61c313f87517954b3716ca3ac669b2",
+      "sha256": "a7a9a1e48060d1b7cfa8e61c6b6cea5af80eda184db7be0105ff55ae4e4ca18e"
     }
   ]
 }

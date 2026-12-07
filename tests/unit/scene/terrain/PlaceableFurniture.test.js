@@ -82,6 +82,25 @@ test('clicking the actual seat selects its floor cell, not ground projected behi
   expect(result.world.z).toBeCloseTo(4.8, 6);
 });
 
+test.each([
+  ['hearthfold-crafts-stool-log-smith-01', 0.225],
+  ['hearthfold-crafts-stool-noble-cushion-01', 0.23972069],
+])(
+  'the authored %s seat is pickable and enterable at its measured contact height',
+  (modelKey, surfaceY) => {
+    const { gm, pool, mesh } = fixture();
+    pool._metadata.get('chair').get(0).source.modelKey = modelKey;
+    mesh.geometry.dispose();
+    mesh.geometry = new three.BoxGeometry(0.25, 0.02, 0.25).translate(0, surfaceY - 0.01, 0);
+    const picked = new PickingService({ gameManager: gm }).pickGroundSync(100, 100);
+    expect(picked.furnitureId).toBe('chair:0');
+    expect(pool.furnitureTargets()[0].point.y).toBeCloseTo(2 + surfaceY * 2, 6);
+    expect(blocksCreatureMovement({ type: 'structure', modelKey })).toBe(false);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+);
+
 test('one bunk instance exposes two separately transformed mattress targets', () => {
   const { pool } = fixture();
   pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-inn-bunk-bed';

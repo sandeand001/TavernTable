@@ -169,12 +169,14 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
         ? 'HF_Mod_Window_Shopfront_2m_01'
         : type === 'Oriel'
           ? 'HF_Mod_Window_Oriel_2m_01'
-          : wallName(family, type === '2m' ? '2m' : `${type}_2m`);
+          : type === 'DoorBarn'
+            ? 'HF_Mod_Wall_Timber_DoorBarn_4m_01'
+            : wallName(family, type === '2m' ? '2m' : `${type}_2m`);
     part(source, x, y, z, angle);
     const id = `wall-${modules.length}`;
-    orientedCell(id, [0, 0, -0.15], [2, 3, 0.15], x, y, z, angle);
-    if (!['Door', 'DoorArch', 'Window', 'Oriel', 'Shopfront'].includes(type)) return;
-    const door = type === 'Door' || type === 'DoorArch';
+    orientedCell(id, [0, 0, -0.15], [type === 'DoorBarn' ? 4 : 2, 3, 0.15], x, y, z, angle);
+    if (!['Door', 'DoorArch', 'DoorBarn', 'Window', 'Oriel', 'Shopfront'].includes(type)) return;
+    const door = ['Door', 'DoorArch', 'DoorBarn'].includes(type);
     const measured = definition.apertures?.[type];
     const offset = measured?.center ?? (family === 'Timber' ? 1.1 : type === 'Oriel' ? 1.1 : 1);
     const width = measured?.width ?? (door ? 1.01 : type === 'Oriel' ? 1.31 : 0.81);
@@ -234,22 +236,45 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     }
     const footprintDepth = definition.courtyard && floor === 1 ? 4 : definition.width;
     const { cols, rows } = definition.interiors[floor];
+    const projectedCoordinate = (value, points, extent) => {
+      const segment = points.find(
+        (point, index) =>
+          index < points.length - 1 &&
+          value >= point[0] - 1e-6 &&
+          value <= points[index + 1][0] + 1e-6
+      );
+      if (!segment)
+        throw new Error('The approved interior projection must contain every source wall');
+      const next = points[points.indexOf(segment) + 1];
+      return (
+        extent -
+        (segment[1] + ((value - segment[0]) * (next[1] - segment[1])) / (next[0] - segment[0]))
+      );
+    };
+    const projection =
+      floor > 0 && definition.interiorProjection?.upper
+        ? definition.interiorProjection.upper
+        : definition.interiorProjection;
     const depthCoordinate = (value) =>
-      definition.compoundingWing && floor === 0
-        ? value <= 4
-          ? rows * 5 - (value * 25) / 4
-          : ((8 - value) * 20) / 4
-        : definition.compoundingWing
-          ? ((4 - value) / 4) * rows * 5
-          : definition.courtyard && floor === 0
-            ? value <= 4
-              ? rows * 5 - (value * 25) / 4
-              : ((10 - value) * 35) / 6
-            : ((footprintDepth - value) / footprintDepth) * rows * 5;
+      projection
+        ? projectedCoordinate(value, projection.z, rows * 5)
+        : definition.compoundingWing && floor === 0
+          ? value <= 4
+            ? rows * 5 - (value * 25) / 4
+            : ((8 - value) * 20) / 4
+          : definition.compoundingWing
+            ? ((4 - value) / 4) * rows * 5
+            : definition.courtyard && floor === 0
+              ? value <= 4
+                ? rows * 5 - (value * 25) / 4
+                : ((10 - value) * 35) / 6
+              : ((footprintDepth - value) / footprintDepth) * rows * 5;
     const widthCoordinate = (value) =>
-      definition.compoundingWing && floor === 0 && at[2] > 4
-        ? cols * 5 - (value * 25) / 4
-        : ((definition.length - value) / definition.length) * cols * 5;
+      projection
+        ? projectedCoordinate(value, projection.x, cols * 5)
+        : definition.compoundingWing && floor === 0 && at[2] > 4
+          ? cols * 5 - (value * 25) / 4
+          : ((definition.length - value) / definition.length) * cols * 5;
     const horizontal = ['north', 'south'].includes(mappedSide);
     const along = horizontal ? widthCoordinate(at[0]) : depthCoordinate(at[2]);
     const insideWallFeet = horizontal ? depthCoordinate(normal) : widthCoordinate(normal);
@@ -401,11 +426,15 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
       ground = definition.ground,
       upper = definition.upper,
       frontTypes = null,
+      frontFamily = null,
       rearTypes = null,
+      westTypes = null,
+      eastTypes = null,
       frontDoorIds = null,
       rearDoorIds = null,
       arcades = false,
       axis = wings ? 'depth' : definition.axis,
+      covering = definition.covering,
     } = options;
     for (let level = 0; level < wallStoreys; level++) {
       const floor = floorAtEachLevel ? level : 0;
@@ -422,18 +451,19 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
               : definition.oriels && floor > 0 && (x === 0 || x === width - 2)
                 ? 'Oriel'
                 : 'Window');
-          wall(
-            family,
-            type,
-            x0 + x + 2,
-            y,
-            z0,
-            Math.PI,
-            floor,
-            'north',
-            z0,
-            frontDoorIds?.[x / 2] ?? (floor ? `gallery-${floor}` : 'main')
-          );
+          if (type !== 'none')
+            wall(
+              frontFamily ?? family,
+              type,
+              x0 + x + (type === 'DoorBarn' ? 4 : 2),
+              y,
+              z0,
+              Math.PI,
+              floor,
+              'north',
+              z0,
+              frontDoorIds?.[x / 2] ?? (floor ? `gallery-${floor}` : 'main')
+            );
         }
         const configuredRear = rearTypes?.[level]?.[x / 2];
         if (configuredRear === 'none') continue;
@@ -477,10 +507,12 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
           : !definition.party && z % 4 === 2
             ? 'Window'
             : '2m';
-        if (west)
+        const westType = westTypes?.[level]?.[z / 2] ?? type;
+        const eastType = eastTypes?.[level]?.[z / 2] ?? type;
+        if (west && westType !== 'none')
           wall(
             family,
-            type,
+            westType,
             x0,
             y,
             z0 + z,
@@ -490,10 +522,10 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
             x0,
             `arcade-east-${z / 2}`
           );
-        if (east)
+        if (east && eastType !== 'none')
           wall(
             family,
-            type,
+            eastType,
             x0 + width,
             y,
             z0 + z + 2,
@@ -540,17 +572,7 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
           Math.PI / 2
         );
     }
-    roof(
-      x0,
-      z0,
-      width,
-      depth,
-      wallStoreys,
-      wings ? 'Stone' : upper,
-      definition.covering,
-      axis,
-      omitFront
-    );
+    roof(x0, z0, width, depth, wallStoreys, wings ? 'Stone' : upper, covering, axis, omitFront);
   };
   if (definition.assemblies) {
     for (const assembly of definition.assemblies) {
@@ -563,12 +585,18 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     house(8, 4, 4, 6, 1, { omitFront: true, wings: true });
     gallery(4, floorMetres + 3, 4, 4, 0, false);
   } else house(0, 0, definition.length, definition.width, definition.storeys);
+  for (const [index, extra] of (definition.additionalModules ?? []).entries()) {
+    const { source, position, angle = 0, layer = 'roof', bounds } = extra;
+    part(source, ...position, angle, layer);
+    if (bounds)
+      orientedCell(`extra-${index}`, bounds.min, bounds.max, ...position, angle, { layer });
+  }
   const main = doors.find(({ id }) => id === 'main');
   return Object.freeze({
     ...definition,
     cityKind: kind,
     origin: Object.freeze({ x: 0, z: 0 }),
-    mode: 'separate',
+    mode: definition.nativeInterior ? undefined : 'separate',
     floorMetres,
     doorU: main.u,
     doorWidth: main.widthFeet * 0.3,

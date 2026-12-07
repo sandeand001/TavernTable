@@ -9,6 +9,7 @@ import {
   nativePilotModelCache,
   stagePilotFurniture,
   connectHearthfoldInteriorDoor,
+  connectHearthfoldNativeDoor,
   bindHearthfoldOutsideEntrance,
   addHearthfoldInteriorPartition,
   addHearthfoldTimber,
@@ -19,6 +20,11 @@ import {
 import { createStructure, structureVolumes } from '../terrain/ConstructionBlueprints.js';
 import { buildingExteriorDoors, buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../config/assets/HearthfoldCityCommerceAssets.js';
+import { HEARTHFOLD_CITY_CRAFTS } from '../config/assets/HearthfoldCityCraftAssets.js';
+import {
+  HEARTHFOLD_CRAFT_FURNISHINGS,
+  HEARTHFOLD_CRAFT_YARD_FURNISHINGS,
+} from './HearthfoldCityCraftFurnishings.js';
 import {
   HEARTHFOLD_COMMERCE_FURNISHINGS,
   HEARTHFOLD_COMMERCE_YARD_FURNISHINGS,
@@ -55,11 +61,36 @@ const DESIGNS = Object.freeze({
     stairX: 5,
   },
 });
+const CRAFT_DESIGNS = Object.freeze({
+  cityJeweler: {
+    x: 50,
+    z: 55,
+    floors: ['Display gallery and strongroom', 'Fine work and records'],
+    stairX: 25,
+    stairZ: 30,
+  },
+  cityBakery: { x: 145, z: 55, floors: ['Shop, preparation and ovens'] },
+  citySmithy: { x: 50, z: 145, floors: ['Native forge, sales and receiving'] },
+  cityCarpenter: {
+    x: 145,
+    z: 145,
+    floors: ['Orders, joinery and stock', 'Patterns, records and fittings'],
+    stairX: 35,
+    stairZ: 50,
+  },
+});
+const PROFILES = { ...HEARTHFOLD_CITY_COMMERCE, ...HEARTHFOLD_CITY_CRAFTS };
+const FURNISHINGS = { ...HEARTHFOLD_COMMERCE_FURNISHINGS, ...HEARTHFOLD_CRAFT_FURNISHINGS };
+const YARD_FURNISHINGS = {
+  ...HEARTHFOLD_COMMERCE_YARD_FURNISHINGS,
+  ...HEARTHFOLD_CRAFT_YARD_FURNISHINGS,
+};
 
 export function hearthfoldCityCommerceInteriorPlan(kind) {
-  const profile = HEARTHFOLD_CITY_COMMERCE[kind];
-  const design = DESIGNS[kind];
-  if (!profile || !design) throw new Error('Choose an approved city-commerce design');
+  const profile = PROFILES[kind];
+  const design = DESIGNS[kind] ?? CRAFT_DESIGNS[kind];
+  if (!profile || !design || profile.nativeInterior)
+    throw new Error('Choose an approved enclosed city-trade design');
   const floors = design.floors.map((name, index) => ({
     id: `${kind}-level-${index}`,
     name,
@@ -69,8 +100,9 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
     id: `${kind}-room-${index}`,
     name: `${profile.name}: ${floor.name}`,
     floorId: floor.id,
-    xFeet: 0,
-    zFeet: kind === 'apothecary' && index === 1 ? 20 : 0,
+    xFeet: kind === 'cityCarpenter' && index === 1 ? 20 : 0,
+    zFeet:
+      kind === 'apothecary' && index === 1 ? 20 : kind === 'cityCarpenter' && index === 1 ? 30 : 0,
     widthFeet: profile.interiors[index].cols * 5,
     depthFeet: profile.interiors[index].rows * 5,
     ...(kind === 'apothecary' && index === 0
@@ -82,7 +114,25 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
             ],
           },
         }
-      : {}),
+      : kind === 'cityBakery'
+        ? {
+            shape: {
+              parts: [
+                { kind: 'rectangle', xFeet: 0, zFeet: 20, widthFeet: 45, depthFeet: 25 },
+                { kind: 'rectangle', xFeet: 12.5, zFeet: 0, widthFeet: 20, depthFeet: 20 },
+              ],
+            },
+          }
+        : kind === 'cityCarpenter' && index === 0
+          ? {
+              shape: {
+                parts: [
+                  { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 45, depthFeet: 30 },
+                  { kind: 'rectangle', xFeet: 20, zFeet: 30, widthFeet: 25, depthFeet: 25 },
+                ],
+              },
+            }
+          : {}),
   }));
   return {
     version: 1,
@@ -98,7 +148,7 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
                 {
                   areaId: areas[0].id,
                   side: 'south',
-                  offsetFeet: kind === 'marketHall' ? 15 : 10,
+                  offsetFeet: kind === 'marketHall' ? 15 : kind === 'cityBakery' ? 20 : 10,
                   wallFeet: areas[0].depthFeet,
                 },
               ],
@@ -107,23 +157,29 @@ export function hearthfoldCityCommerceInteriorPlan(kind) {
         : floors.slice(1).map((_, index) => ({
             id: `${kind}-stairs-${index}`,
             kind: 'stairs',
-            downDirection: 'south',
+            downDirection: CRAFT_DESIGNS[kind] ? 'north' : 'south',
             stairProfile: 'hearthfold-straight',
             ends: [
               {
                 areaId: areas[index].id,
                 xFeet: design.stairX,
-                zFeet: kind === 'apothecary' ? 20 : 0,
+                zFeet: kind === 'apothecary' ? 20 : (design.stairZ ?? 0),
               },
-              { areaId: areas[index + 1].id, xFeet: design.stairX, zFeet: 0 },
+              {
+                areaId: areas[index + 1].id,
+                xFeet: design.stairX - areas[index + 1].xFeet,
+                zFeet: (design.stairZ ?? 0) - (CRAFT_DESIGNS[kind] ? areas[index + 1].zFeet : 0),
+              },
             ],
           })),
   };
 }
 
 function rooms(scene, map, kind, floor) {
-  const width = map.grid.cols * 5,
-    depth = map.grid.rows * 5;
+  const width = map.building?.lengthFeet ?? map.grid.cols * 5,
+    depth = map.building?.widthFeet ?? map.grid.rows * 5;
+  const offsetX = map.building?.offsetX ?? 0,
+    offsetZ = map.building?.offsetZ ?? 0;
   const add = (id, name, x1, z1, x2, z2, door = false) => {
     const length = Math.hypot(x2 - x1, z2 - z1);
     if (length < 1e-6) return;
@@ -132,8 +188,8 @@ function rooms(scene, map, kind, floor) {
       map,
       `${kind}-${floor}-${id}`,
       name,
-      width - (x1 + x2) / 2,
-      depth - (z1 + z2) / 2,
+      offsetX + width - (x1 + x2) / 2,
+      offsetZ + depth - (z1 + z2) / 2,
       length,
       x1 === x2 ? Math.PI / 2 : 0,
       door
@@ -172,6 +228,22 @@ function rooms(scene, map, kind, floor) {
     wall('fitting-a', 18, 18, 18, 27, [2, 7], 'Fitting room 1');
     wall('fitting-b', 18, 27, 18, 35, [1, 6], 'Fitting room 2');
     wall('fitting-divider', 0, 27, 18, 27);
+  } else if (kind === 'cityJeweler' && floor === 0) {
+    wall('strongroom-front', 0, 25, 12.5, 25);
+    wall('strongroom-door', 12.5, 25, 12.5, 35, [2.5, 7.5], 'Strongroom');
+  } else if (kind === 'cityBakery') {
+    const mask = map.terrain.geometry.volumes.find((volume) =>
+      volume.id.endsWith(':outside:block')
+    );
+    if (!mask) throw new Error('The city bakery must retain its T-shaped floor mask');
+    delete mask.materialRole;
+    delete mask.materialColor;
+    delete mask.materialStyle;
+    wall('staff-preparation', 0, 12.5, 45, 12.5, [20, 25], 'Bakehouse preparation');
+  } else if (kind === 'cityCarpenter' && floor === 0) {
+    wall('joinery', 0, 25, 25, 25, [15, 20], 'Joinery hall');
+  } else if (kind === 'citySmithy') {
+    wall('forge-sales', 20, 0, 20, 40 / 3, [6, 11], 'Forge and sales');
   }
   if (kind === 'butcherShop') {
     for (const [id, x, y, z, w, h, d] of [
@@ -196,8 +268,11 @@ function entrances(scene, ownerId, maps, spec, kind) {
     apothecary: { main: ['south', 15, 45], rear: ['north', 25, 0] },
     butcherShop: { main: ['south', 10, 25], rear: ['north', 10, 0] },
     cityTailor: { main: ['south', 25, 35], rear: ['north', 5, 0] },
+    cityJeweler: { main: ['south', 10, 35], rear: ['north', 15, 0] },
+    cityBakery: { main: ['south', 20, 45], rear: ['north', 20, 0] },
+    cityCarpenter: { main: ['south', 25, 55], rear: ['north', 25, 0], loading: ['south', 10, 30] },
   };
-  const profile = HEARTHFOLD_CITY_COMMERCE[kind];
+  const profile = PROFILES[kind];
   for (const entry of buildingExteriorDoors(spec)) {
     let pose = definitions[kind][entry.id];
     if (!pose && kind === 'marketHall') {
@@ -241,11 +316,11 @@ function butcherYard(owner, spec) {
   }
 }
 
-export function prepareHearthfoldCityCommerceLayout(input, context, options = {}) {
+function prepareCityTradeLayout(input, context, options, designs, title) {
   const initial = blankPilot(input, context, options, {
     cols: 17,
     rows: 17,
-    subject: 'city commerce review',
+    subject: `${title.toLowerCase()} review`,
   });
   let scene = initial.scene;
   const ownerId = initial.id;
@@ -256,16 +331,49 @@ export function prepareHearthfoldCityCommerceLayout(input, context, options = {}
   owner.terrain.heights = Array.from({ length: owner.grid.rows }, () =>
     Array(owner.grid.cols).fill(0)
   );
-  owner.name = 'City Commerce';
+  owner.name = title;
   owner.terrain.biome = 'town';
   owner.terrain.treeDensity = 0;
   owner.terrain.structureGenerationEnabled = false;
   owner.terrain.geometry = { version: 3, structures: [], volumes: [] };
   owner.terrain.placeables = [];
   const view = JSON.parse(JSON.stringify(scene.view));
-  for (const [kind, design] of Object.entries(DESIGNS)) {
+  for (const [kind, design] of Object.entries(designs)) {
     const exterior = scene.maps.find(({ id }) => id === ownerId);
-    const profile = HEARTHFOLD_CITY_COMMERCE[kind];
+    const profile = PROFILES[kind];
+    if (profile.nativeInterior) {
+      const spec = createStructure(
+        createHearthfoldVillageSupport(kind, {
+          id: `playable-commerce-${kind}`,
+          xFeet: design.x,
+          zFeet: design.z,
+        })
+      );
+      exterior.terrain.geometry.structures.push(spec);
+      exterior.terrain.geometry.volumes.push(...structureVolumes(spec));
+      scene = reconcileBuildingScene(scene, context, { ownerMapId: ownerId });
+      const inside = scene.maps.find(
+        (map) => map.building?.structureId === spec.id && map.building.floor === 0
+      );
+      if (!inside) throw new Error('The native smithy must retain its source-sized playing floor');
+      inside.name = `${profile.name}: ${design.floors[0]}`;
+      inside.terrain.geometry.version = Math.max(3, inside.terrain.geometry.version);
+      inside.terrain.geometry.structures ??= [];
+      rooms(scene, inside, kind, 0);
+      const outside = scene.maps.find((map) => map.id === ownerId);
+      for (const entry of buildingExteriorDoors(spec).filter((entry) => entry.id !== 'main'))
+        connectHearthfoldNativeDoor(scene, outside, inside, spec, entry, {
+          sameMap: entry.id === 'receiving',
+          kind: entry.id.startsWith('forge-') ? 'opening' : 'door',
+          name:
+            entry.id === 'receiving'
+              ? 'Receiving court'
+              : entry.id === 'sales'
+                ? 'Smithy sales entrance'
+                : 'Forge side opening',
+        });
+      continue;
+    }
     const groundId = addBlankLocationMap(scene, exterior, profile.name, {
       grid: { ...exterior.grid, ...profile.interiors[0] },
     });
@@ -360,30 +468,43 @@ export function prepareHearthfoldCityCommerceLayout(input, context, options = {}
   return validateScene(scene, context);
 }
 
+export function prepareHearthfoldCityCommerceLayout(input, context, options = {}) {
+  return prepareCityTradeLayout(input, context, options, DESIGNS, 'City Commerce');
+}
+
+export function prepareHearthfoldCityCraftsLayout(input, context, options = {}) {
+  return prepareCityTradeLayout(input, context, options, CRAFT_DESIGNS, 'City Crafts');
+}
+
 export function hearthfoldCityCommercePlacements(kind, floor, map) {
-  const profile = HEARTHFOLD_CITY_COMMERCE[kind];
-  const recipe = HEARTHFOLD_COMMERCE_FURNISHINGS[kind]?.[floor];
+  const profile = PROFILES[kind];
+  const recipe = FURNISHINGS[kind]?.[floor];
   if (!profile || !Number.isInteger(floor) || !recipe || !Array.isArray(map?.terrain?.placeables))
     throw new Error('Commerce furnishings require an approved floor and map');
   const placements = [
-    ...hearthfoldTimberFloorPlacements(map),
+    ...(profile.nativeInterior ? [] : hearthfoldTimberFloorPlacements(map)),
     ...map.terrain.placeables.filter(({ modelKey }) =>
       HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey)
     ),
     ...recipe.map(([model, x, z, angle, y, type]) =>
-      hearthfoldAuthoredPlacement(map, model, { x, y, z }, angle, type)
+      hearthfoldAuthoredPlacement(
+        map,
+        model,
+        {
+          x: x + (map.building?.offsetX ?? 0),
+          y,
+          z: z + (map.building?.offsetZ ?? 0),
+        },
+        angle,
+        type
+      )
     ),
   ];
   return applyHearthfoldShelfFinishes(placements, map, profile.version, floor);
 }
 
-export async function prepareHearthfoldCityCommerceReview(
-  input,
-  context,
-  gameManager,
-  options = {}
-) {
-  const scene = prepareHearthfoldCityCommerceLayout(input, context, options);
+async function prepareCityTradeReview(input, context, gameManager, options, designs, layout) {
+  const scene = layout(input, context, options);
   const owner = scene.maps.find(({ id }) => id === scene.view.mapId);
   const cache = nativePilotModelCache(gameManager, owner);
   const world = CampaignWorld.fromScene(scene, context);
@@ -401,7 +522,20 @@ export async function prepareHearthfoldCityCommerceReview(
     strict: true,
   });
   releaseConstructionAssets(construction);
-  for (const [kind, design] of Object.entries(DESIGNS)) {
+  for (const [kind, design] of Object.entries(designs)) {
+    if (PROFILES[kind].nativeInterior) {
+      const map = scene.maps.find(
+        (map) => map.building?.structureId === `playable-commerce-${kind}`
+      );
+      await stagePilotFurniture(
+        gameManager,
+        cache,
+        map,
+        hearthfoldCityCommercePlacements(kind, 0, map),
+        { world }
+      );
+      continue;
+    }
     const layout = scene.interiorLayouts.find((entry) =>
       entry.areas.some((area) => area.areaId === `${kind}-room-0`)
     );
@@ -421,19 +555,57 @@ export async function prepareHearthfoldCityCommerceReview(
     gameManager,
     cache,
     owner,
-    hearthfoldCityCommerceExteriorPlacements(owner),
+    hearthfoldCityCommerceExteriorPlacements(owner, designs),
     { world }
   );
   return validateScene(scene, context);
 }
 
-export function hearthfoldCityCommerceExteriorPlacements(owner) {
-  return Object.entries(HEARTHFOLD_COMMERCE_YARD_FURNISHINGS).flatMap(([kind, recipe]) => {
+export function prepareHearthfoldCityCommerceReview(input, context, gameManager, options = {}) {
+  return prepareCityTradeReview(
+    input,
+    context,
+    gameManager,
+    options,
+    DESIGNS,
+    prepareHearthfoldCityCommerceLayout
+  );
+}
+
+export function prepareHearthfoldCityCraftsReview(input, context, gameManager, options = {}) {
+  return prepareCityTradeReview(
+    input,
+    context,
+    gameManager,
+    options,
+    CRAFT_DESIGNS,
+    prepareHearthfoldCityCraftsLayout
+  );
+}
+
+export function hearthfoldCityCommerceExteriorPlacements(owner, designs = DESIGNS) {
+  return Object.keys(designs).flatMap((kind) => {
+    const recipe = YARD_FURNISHINGS[kind];
     const spec = owner.terrain.geometry.structures.find(
       ({ id }) => id === `playable-commerce-${kind}`
     );
     if (!spec) throw new Error('Commerce exterior furnishings require all four approved sites');
-    return recipe.map(([model, x, z, angle, y, type]) => {
+    const native = PROFILES[kind].nativeInterior ? FURNISHINGS[kind][0] : null;
+    const indoorModels = new Set(native?.map(([model]) => model));
+    const placements = native
+      ? [
+          ...recipe.filter(([model]) => !indoorModels.has(model)),
+          ...native.map(([model, x, z, angle, y, type]) => [
+            model,
+            x - spec.lengthFeet / 2,
+            z - spec.widthFeet / 2,
+            angle,
+            y,
+            type,
+          ]),
+        ]
+      : recipe;
+    return placements.map(([model, x, z, angle, y, type]) => {
       const point = buildingLocalToFeet(spec, { x, y, z });
       return hearthfoldAuthoredPlacement(owner, model, point, angle + spec.angleRadians, type);
     });

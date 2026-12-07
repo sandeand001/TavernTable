@@ -67,7 +67,9 @@ export function createHearthfoldVillageSupport(
       autoWindows: false,
       stairs: false,
       interiorMode: profile.mode,
-      ...(profile.mode === 'separate' && !profile.floorMetres ? { entranceStyle: 'level' } : {}),
+      ...((profile.mode === 'separate' || profile.nativeInterior) && !profile.floorMetres
+        ? { entranceStyle: 'level' }
+        : {}),
       ...(profile.doorU !== undefined
         ? {
             entryDoor: {
@@ -142,6 +144,12 @@ export function hearthfoldVillageModules(spec, { interior = false, floor = 0 } =
       },
       angleRadians,
     });
+  if (interior && profile.nativeInterior) {
+    if (floor !== 0) throw new Error('This native workshop has one playing floor');
+    for (const part of profile.sourceModules)
+      if (part.layer !== 'roof') add(part.modelKey, ...part.position, part.angle, part.layer);
+    return parts;
+  }
   if (interior) {
     if (floor !== 1 || !profile.deckMetres)
       throw new Error('This design uses a purpose-made connected ground interior');

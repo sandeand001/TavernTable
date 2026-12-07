@@ -282,7 +282,10 @@ function validMappedWindowGeometry(passage, owner, inside, spec, aperture, niche
   if (
     !matchesFacade ||
     !inside.grid.exteriorWalls ||
-    !near(interiorWallGridLocation(inside.grid, room).wallFeet, room.wallFeet) ||
+    !near(
+      matchesFacade.insideWallFeet ?? interiorWallGridLocation(inside.grid, room).wallFeet,
+      room.wallFeet
+    ) ||
     !near(outside.heightFeet, spec.baseFeet) ||
     !near(window.exterior.y, outside.heightFeet) ||
     !near(window.interior.y, room.heightFeet) ||

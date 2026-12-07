@@ -3,6 +3,7 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
 import {
   prepareHearthfoldCityCommerceLayout,
+  prepareHearthfoldCityCraftsLayout,
   hearthfoldCityCommercePlacements,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
@@ -17,6 +18,8 @@ import { ConnectionUnavailableError } from '../../../src/campaigns/CampaignConne
 import { fixture } from '../../helpers/buildingDesignFixtures.js';
 import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExteriorWalls.js';
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
+import { validInteriorAreaShape } from '../../../src/campaigns/InteriorAreaShape.js';
+import { mappedWindowView } from '../../../src/campaigns/CampaignLogicalPassages.js';
 
 let scene, context;
 beforeAll(() => {
@@ -24,6 +27,122 @@ beforeAll(() => {
   context = input.context;
   input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
   scene = prepareHearthfoldCityCommerceLayout(input.scene, context);
+});
+
+test('the approved craft batch preserves its shaped floors and the exact native smithy footprint through save/reopen', () => {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const craft = prepareHearthfoldCityCraftsLayout(input.scene, input.context);
+  const native = craft.maps.find(
+    (map) => map.building?.structureId === 'playable-commerce-citySmithy'
+  );
+  expect(native.building.lengthFeet).toBeCloseTo(100 / 3, 8);
+  expect(native.building.widthFeet).toBeCloseTo(80 / 3, 8);
+  expect(
+    craft.interiorLayouts.some((layout) =>
+      layout.areas.some((area) => area.areaId.startsWith('citySmithy'))
+    )
+  ).toBe(false);
+  expect(craft.maps).toHaveLength(7);
+  const bakery = craft.interiorLayouts
+    .flatMap((layout) => layout.plan.areas)
+    .find((area) => area.id === 'cityBakery-room-0');
+  expect(bakery.shape.parts).toContainEqual({
+    kind: 'rectangle',
+    xFeet: 12.5,
+    zFeet: 0,
+    widthFeet: 20,
+    depthFeet: 20,
+  });
+  expect(validInteriorAreaShape({ ...bakery, widthFeet: 45, depthFeet: 45 })).toBe(true);
+  expect(
+    validInteriorAreaShape({
+      ...bakery,
+      widthFeet: 45,
+      depthFeet: 45,
+      shape: {
+        parts: bakery.shape.parts.map((part, index) => (index ? { ...part, xFeet: '12.5' } : part)),
+      },
+    })
+  ).toBe(false);
+  const reopened = decodeScene(encodeScene(craft, input.context), input.context);
+  expect(reopened.interiorLayouts).toEqual(craft.interiorLayouts);
+  expect(reopened.maps.find((map) => map.id === native.id).building).toEqual(native.building);
+});
+
+test('both mirrored craft stairs remain supported in both directions with the smaller upper office', () => {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const craft = prepareHearthfoldCityCraftsLayout(input.scene, input.context);
+  const world = CampaignWorld.fromScene(craft, input.context);
+  const stairs = craft.logicalPassages.filter((passage) => passage.kind === 'stairs');
+  expect(stairs).toHaveLength(2);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    expect(flight.lowerPath.at(-2).z).toBeGreaterThan(flight.lowerPath[1].z);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (map.id === flight.lowerMapId) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+    }
+  }
+});
+
+test('half-cell bakehouse windows and native display glazing have real traversable climbing routes', () => {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const craft = prepareHearthfoldCityCraftsLayout(input.scene, input.context);
+  const world = CampaignWorld.fromScene(craft, input.context);
+  const windows = craft.logicalPassages.filter(
+    (passage) =>
+      passage.kind === 'window' &&
+      passage.building?.structureId === 'playable-commerce-cityBakery' &&
+      passage.ends[1].wallFeet % 5 !== 0
+  );
+  expect(windows).toHaveLength(2);
+  for (const passage of windows) {
+    const map = world.getMap(passage.ends[1].mapId);
+    const view = mappedWindowView(world, passage, map.id);
+    const unit = map.grid.tileWorldSize / 5;
+    expect(() =>
+      world.planLogicalPassage(
+        passage.id,
+        map.id,
+        {
+          x: view.approachFeet.x * unit,
+          y: 0,
+          z: view.approachFeet.z * unit,
+        },
+        { creatureSize: view.maxCreatureSize }
+      )
+    ).not.toThrow();
+  }
+  const display = craft.connections.find(
+    (connection) =>
+      connection.kind === 'window' &&
+      connection.building?.structureId === 'playable-commerce-citySmithy' &&
+      connection.building.featureId === 'window-native-2'
+  );
+  expect(display).toBeDefined();
+  for (const end of display.ends) {
+    const map = world.getMap(end.mapId),
+      unit = map.grid.tileWorldSize / 5;
+    expect(() =>
+      world.planConnection(
+        display.id,
+        map.id,
+        {
+          x: end.positionFeet.x * unit,
+          y: 0,
+          z: end.positionFeet.z * unit,
+        },
+        { creatureSize: 'small' }
+      )
+    ).not.toThrow();
+  }
 });
 
 test('the approved commerce programmes persist as four distinct sites and six purposeful floors', () => {

@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Twelve Hearthfold packs have 251 selected encrypted models for
+local hosts. Thirteen Hearthfold packs have 361 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -113,6 +113,32 @@ Public `nativeBuildingVolumeIds` identifies only existing additive collision
 volumes whose visible surfaces are supplied by ready native models. It is
 validated against the delivered geometry, does not remove physics, and retains
 physical picking; it must not expose a second proxy shell or roof to players.
+
+The approved city-craft concepts add a stone jewelhouse, brick T-plan bakery,
+native-scale forge/sales compound and stepped carpenter office/workhall.
+The seven-pack source survey covers 763 static originals, with 410 candidates
+rendered and verified. Seventy compatible mappings are reused and 54 missing
+originals are protected, including original-sized Loot & Items stock. Its 104
+static originals and 17 separate animated variants are inventoried; these
+interiors use static stock, not production or economy simulation.
+The playing programmes are two 35-by-35-foot jeweler floors, one 45-by-45-foot
+T-shaped bakehouse, the smithy's actual 33 1/3-by-26 2/3-foot site, and a
+45-by-55-foot L-ground with a 25-by-25-foot upper carpenter office. Native
+smithy stock uses matching indoor/outdoor physical placements rather than an
+expanded private workshop. Half-cell shape offsets preserve the centered oven
+wing; mapped windows carve real aperture/niche clearance while retaining their
+one-foot sills. Native display-window grips reference the physical wall faces,
+not the deeper decorative reveal.
+The shared review/staging helpers serve both commerce batches. All 37 intended
+wall fixtures use measured backs. The two new stool contacts are ray-measured
+and use existing seating actions. Physical cover snapshots retain canonical
+instance transforms across cutaways and terrain resync; native floors retain
+their measured scenery visibility even without logical passages. Earlier
+accepted campaigns are not regenerated. The user accepted the separate playable
+review and requested a local commit. Its 118 focused regressions, 76 passage
+checks, six isolated player floors, measured fixture placement and exact
+save/reopen/backup checks pass. Private-pilot acceptance does not imply production
+distribution approval.
 
 The approved city residences use four distinct compositions of original Modular
 Building components, not renamed village shells: a row house, railed-gallery

@@ -687,6 +687,29 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-loot-items',
+    group: 'biome-structures',
+    name: 'Hearthfold Loot & Items',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 243,
+    distinctAssets: 104,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-loot-items'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-craft-stock',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale jewelry, metals, workshop samples, food and records',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-village',
     group: 'biome-structures',
     name: 'Hearthfold Village',

@@ -98,7 +98,7 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
 
   if (profile.sourceVolumes) {
     for (const entry of profile.sourceVolumes) {
-      add(entry.name, entry.min, entry.max, {
+      const volume = add(entry.name, entry.min, entry.max, {
         subtract: entry.subtract,
         layer: entry.layer,
         ...(entry.shape
@@ -110,6 +110,43 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
             }
           : {}),
       });
+      if (profile.nativeInterior && entry.subtract) {
+        const contains = (at) =>
+          at &&
+          [0, 2].every(
+            (axis) => at[axis] >= entry.min[axis] - 1e-6 && at[axis] <= entry.max[axis] + 1e-6
+          );
+        const main = profile.sourceDoorPositions.main;
+        if (contains([main.x, 0, main.z]) && entry.min[1] < 0.01)
+          volume.id = `${spec.id}-entry-door`;
+        else {
+          const index = profile.sourceWindows.findIndex(
+            (window) =>
+              contains([window.x, window.sill, window.z]) &&
+              window.sill >= entry.min[1] - 1e-6 &&
+              window.sill < entry.max[1]
+          );
+          if (index >= 0) {
+            // Grips use the wall faces, not the shopfront's deeper visual reveal cut.
+            const window = profile.sourceWindows[index];
+            const normal = ['north', 'south'].includes(window.side) ? 'z' : 'x';
+            const axis = normal === 'x' ? 0 : 2;
+            const sign = ['south', 'east'].includes(window.side) ? 1 : -1;
+            const min = [...entry.min],
+              max = [...entry.max];
+            min[axis] = Math.min(
+              window[normal],
+              window[normal] - sign * profile.sourceWalls.thickness
+            );
+            max[axis] = Math.max(
+              window[normal],
+              window[normal] - sign * profile.sourceWalls.thickness
+            );
+            const reference = add(`window-reference-${index}`, min, max, { subtract: true });
+            reference.id = `${spec.id}-window-native-${index}`;
+          }
+        }
+      }
     }
     for (const door of profile.extraDoors
       ? [

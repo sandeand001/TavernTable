@@ -463,12 +463,15 @@ export function hearthfoldBuildingFloorRiseFeet(spec) {
 }
 
 export function isHearthfoldOpenBuildingEntry(spec) {
-  return [
-    HEARTHFOLD_SMITHY_VERSION,
-    HEARTHFOLD_CARPENTER_VERSION,
-    HEARTHFOLD_BARN_VERSION,
-    HEARTHFOLD_STABLE_VERSION,
-  ].includes(spec?.appearance?.kit);
+  return (
+    getHearthfoldVillageSupport(spec)?.nativeInterior === true ||
+    [
+      HEARTHFOLD_SMITHY_VERSION,
+      HEARTHFOLD_CARPENTER_VERSION,
+      HEARTHFOLD_BARN_VERSION,
+      HEARTHFOLD_STABLE_VERSION,
+    ].includes(spec?.appearance?.kit)
+  );
 }
 
 export function validateHearthfoldBuilding(spec) {

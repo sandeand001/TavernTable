@@ -30,6 +30,7 @@ import {
   getHearthfoldVillageSupport,
 } from '../config/assets/HearthfoldVillageAssets.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
+import { mapFeetToCampaign, campaignToMapFeet } from './CampaignCoordinates.js';
 import {
   getConstructionAppearance,
   getConstructionPalette,
@@ -161,6 +162,104 @@ export function bindHearthfoldOutsideEntrance(scene, layout, outsideId, ownerId,
   scene.logicalPassages.push(passage);
 }
 
+export function connectHearthfoldNativeDoor(
+  scene,
+  owner,
+  inside,
+  spec,
+  entry,
+  { sameMap = false, kind = 'door', name = entry.id } = {}
+) {
+  const local = buildingExteriorDoorLocalPoint(spec, entry.id);
+  const wall = buildingLocalToFeet(spec, local);
+  const direction = {
+    north: { x: 0, z: -1 },
+    east: { x: 1, z: 0 },
+    south: { x: 0, z: 1 },
+    west: { x: -1, z: 0 },
+  }[entry.side];
+  const interior = {
+    x: inside.building.offsetX + spec.lengthFeet / 2 + local.x,
+    y: 0,
+    z: inside.building.offsetZ + spec.widthFeet / 2 + local.z,
+  };
+  const apertures = owner.terrain.geometry.volumes.filter(
+    (volume) =>
+      volume.operation === 'subtract' &&
+      volume.bounds.min.y >= -0.01 &&
+      ['x', 'y', 'z'].every(
+        (axis) =>
+          wall[axis] >= volume.bounds.min[axis] - 1e-5 &&
+          wall[axis] <= volume.bounds.max[axis] + 1e-5
+      )
+  );
+  if (apertures.length !== 1)
+    throw new Error(
+      `Native doorway ${spec.id}/${entry.id} requires one physical aperture; found ${apertures.length}`
+    );
+  const featureMap = sameMap ? inside : owner;
+  let aperture = apertures[0];
+  if (sameMap) {
+    const transform = (point) => campaignToMapFeet(inside, mapFeetToCampaign(owner, point));
+    const corners = [aperture.bounds.min.x, aperture.bounds.max.x].flatMap((x) =>
+      [aperture.bounds.min.z, aperture.bounds.max.z].flatMap((z) =>
+        [aperture.bounds.min.y, aperture.bounds.max.y].map((y) => transform({ x, y, z }))
+      )
+    );
+    aperture = {
+      ...aperture,
+      id: `${spec.id}-native-${entry.id}-aperture`,
+      bounds: Object.fromEntries(
+        ['min', 'max'].map((edge) => [
+          edge,
+          Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [
+              axis,
+              Math[edge](...corners.map((point) => point[axis])),
+            ])
+          ),
+        ])
+      ),
+      ...(aperture.shape
+        ? {
+            shape: {
+              ...aperture.shape,
+              vertices: aperture.shape.vertices.map(transform),
+            },
+          }
+        : {}),
+    };
+    delete aperture.structureId;
+    inside.terrain.geometry.volumes.push(aperture);
+  }
+  const outer = sameMap
+    ? { ...interior, x: interior.x + direction.x * 2.5, z: interior.z + direction.z * 2.5 }
+    : buildingLocalToFeet(spec, {
+        ...local,
+        x: local.x + direction.x * 2.5,
+        z: local.z + direction.z * 2.5,
+      });
+  scene.connections.push({
+    id: `${spec.id}-native-${entry.id}`,
+    name,
+    kind,
+    ...(kind === 'door' ? { open: false, locked: false } : {}),
+    feature: { mapId: featureMap.id, volumeIds: [aperture.id] },
+    ends: [
+      { mapId: featureMap.id, positionFeet: outer },
+      {
+        mapId: inside.id,
+        positionFeet: {
+          ...interior,
+          x: interior.x - direction.x * 2.5,
+          z: interior.z - direction.z * 2.5,
+        },
+      },
+    ],
+    pathFeet: [],
+  });
+}
+
 function assemblePilot(scene, owner, id, context, structures, name) {
   const xFeet = (Math.floor(owner.grid.cols / 2) + 0.5) * 5;
   const zFeet = (Math.floor(owner.grid.rows / 2) + 0.5) * 5;
@@ -290,8 +389,43 @@ export function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) 
   const top = flight.lowerPath.at(-2);
   const bottom = flight.lowerPath[1];
   const landing = flight.lowerPath.at(-1);
-  if (flight.turns !== 0 || Math.abs(top.x - bottom.x) > 1e-6 || top.z >= bottom.z)
+  if (
+    ![0, 2].includes(flight.turns) ||
+    Math.abs(top.x - bottom.x) > 1e-6 ||
+    Math.abs(top.z - bottom.z) < 1e-6
+  )
     throw new Error('The Hearthfold staircase no longer fits its landing');
+  if (top.z > bottom.z) {
+    const reflect = (point, map) => ({ ...point, z: map.grid.rows * 5 - point.z });
+    return guardHearthfoldStairs(
+      ground,
+      upper,
+      {
+        ...flight,
+        turns: 0,
+        lowerPath: flight.lowerPath.map((point) => reflect(point, ground)),
+        upperPath: flight.upperPath.map((point) => reflect(point, upper)),
+      },
+      (map, id, min, max, shape) => {
+        const first = reflect(max, map),
+          last = reflect(min, map);
+        addTimber(
+          map,
+          id,
+          { ...min, z: first.z },
+          { ...max, z: last.z },
+          shape
+            ? {
+                ...shape,
+                vertices: shape.vertices.map((point) => reflect(point, map)),
+                faces: shape.faces.map((face) => [...face].reverse()),
+              }
+            : null
+        );
+      },
+      prefix
+    );
+  }
   const stairX = top.x;
   const railStart = Math.max(0.2, landing.z - 2.5);
   addTimber(
@@ -1816,7 +1950,8 @@ export function addHearthfoldWindows(
       const insideAlong = part.maxCreatureSize
         ? position(interior[index], along)
         : insideOffset + 2.5;
-      const insideWall = Math.round(position(interior[index], normal) / 5) * 5;
+      const insideWall =
+        part.insideWallFeet ?? Math.round(position(interior[index], normal) / 5) * 5;
       const interiorPoint = {
         x: normal === 'x' ? insideWall - direction.x * 2.5 : insideAlong,
         y: 0,
@@ -1860,6 +1995,49 @@ export function addHearthfoldWindows(
         volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1),
       ];
       owner.terrain.geometry.volumes.push(...cuts);
+      // Clear the half-cell mask outside the opening while retaining the one-foot sill.
+      if (insideWall % 5 !== 0) {
+        const min = {
+          x: insideAlong - part.widthFeet / 2,
+          y: part.sillFeet,
+          z: insideAlong - part.widthFeet / 2,
+        };
+        const max = {
+          x: insideAlong + part.widthFeet / 2,
+          y: part.sillFeet + part.heightFeet,
+          z: insideAlong + part.widthFeet / 2,
+        };
+        min[normal] = Math.min(
+          insideWall - direction[normal] * 0.5,
+          insideWall + direction[normal] * 5
+        );
+        max[normal] = Math.max(
+          insideWall - direction[normal] * 0.5,
+          insideWall + direction[normal] * 5
+        );
+        inside.terrain.geometry.volumes.push({
+          id: `${id}:interior-aperture`,
+          layerId: 'ground',
+          operation: 'subtract',
+          bounds: { min, max },
+        });
+        const nicheMin = { ...min, y: 0 },
+          nicheMax = { ...max };
+        nicheMin[normal] = Math.min(
+          insideWall + direction[normal],
+          insideWall + direction[normal] * 5
+        );
+        nicheMax[normal] = Math.max(
+          insideWall + direction[normal],
+          insideWall + direction[normal] * 5
+        );
+        inside.terrain.geometry.volumes.push({
+          id: `${id}:interior-niche`,
+          layerId: 'ground',
+          operation: 'subtract',
+          bounds: { min: nicheMin, max: nicheMax },
+        });
+      }
       if (part.roofOpening)
         owner.terrain.geometry.volumes.push(
           ...cuts.map((cut) => ({
