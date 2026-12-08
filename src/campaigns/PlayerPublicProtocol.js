@@ -709,6 +709,37 @@ export function validateBudget(budget) {
     invalid('The public command budget is invalid');
 }
 
+function validateMotionWaypoint(step, previous, kind, maps) {
+  if (step.trajectory === undefined) return validatePlayerPlacement(step, maps);
+  if (
+    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory']) ||
+    kind !== 'walk'
+  )
+    invalid('The physical walking waypoint is invalid');
+  const { trajectory, ...placement } = step;
+  validatePlayerPlacement(placement, maps);
+  if (
+    !only(trajectory, ['kind', 'control1', 'control2']) ||
+    !['line', 'cubic'].includes(trajectory.kind)
+  )
+    invalid('The physical walking trajectory is invalid');
+  if (trajectory.kind === 'line') {
+    if (!only(trajectory, ['kind'])) invalid('A straight trajectory cannot contain controls');
+  } else if (
+    !point(trajectory.control1) ||
+    !point(trajectory.control2) ||
+    previous.mapId !== step.mapId ||
+    previous.pose.kind !== 'ground' ||
+    step.pose.kind !== 'ground' ||
+    Math.abs(previous.pose.world.y - step.pose.world.y) > 1e-6 ||
+    [trajectory.control1, trajectory.control2].some(
+      (point) => Math.abs(point.y - step.pose.world.y) > 1e-6
+    )
+  )
+    invalid('The physical walking curve requires flat same-map controls');
+  return step;
+}
+
 export function validatePlayerMotion(motion, maps = null) {
   if (
     !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
@@ -721,7 +752,11 @@ export function validatePlayerMotion(motion, maps = null) {
   )
     invalid('The public completed motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -739,7 +774,11 @@ export function validateLivePlayerMotion(motion, maps = null) {
   )
     invalid('The public live motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -883,11 +922,13 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
   }
   if (receipt.motion) {
     validatePlayerMotion(receipt.motion, maps);
+    const endpoint = { ...receipt.route.at(-1) };
+    delete endpoint.trajectory;
     if (
       !feet(receipt.costFeet) ||
       !receipt.budget ||
       JSON.stringify(receipt.route) !== JSON.stringify(receipt.motion.route) ||
-      JSON.stringify(receipt.placement) !== JSON.stringify(receipt.route.at(-1))
+      JSON.stringify(receipt.placement) !== JSON.stringify(endpoint)
     )
       invalid('The approved route, destination, cost and motion do not agree');
   }
@@ -1401,6 +1442,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'availableActions',
         'canUndo',
         'movement',
+        'walkingMetric',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1410,7 +1452,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !Array.isArray(token.availableActions) ||
       typeof token.canUndo !== 'boolean' ||
       !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
-      !Object.values(token.movement).every(feet)
+      !Object.values(token.movement).every(feet) ||
+      (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )
       invalid();
     for (const availability of Object.values(token.availability)) {

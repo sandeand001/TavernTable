@@ -1,5 +1,6 @@
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 import { restoreCombat } from '../entities/characters/combat/persistence.js';
+import { validateMovementRules } from '../entities/creatures/movement/movementRules.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
@@ -291,6 +292,7 @@ export function reuseSceneGeometry(previousLibrary, nextLibrary) {
 export function validateScene(scene, { ruleset, library }) {
   if (!record(scene) || ![1, 2, 3].includes(scene.version) || scene.ruleset !== ruleset)
     failure('version or ruleset');
+  const movementRules = validateMovementRules(scene.movementRules);
   const boards = new Map();
   const previousGeometry = sceneGeometryByLibrary.get(library);
   let legacyBoard = null;
@@ -600,8 +602,11 @@ export function validateScene(scene, { ruleset, library }) {
     if (
       creature.pose.kind === 'flight' &&
       !geometry &&
-      creature.pose.world.y <=
-        terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit + 1e-7
+      (movementRules.walking === 'physical'
+        ? creature.pose.world.y <
+          terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit - 1e-7
+        : creature.pose.world.y <=
+          terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit + 1e-7)
     ) {
       failure('flight altitude');
     }
@@ -628,14 +633,20 @@ export function validateScene(scene, { ruleset, library }) {
         if (!support || Math.abs(support.heightFeet - y) > 1e-4) failure('creature floor support');
       } else if (creature.pose.kind === 'flight') {
         const inset = 1e-5;
-        const square = {
-          min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
-          max: {
-            x: (creature.gridX + 1) * 5 - inset,
-            y: y + 5,
-            z: (creature.gridY + 1) * 5 - inset,
-          },
-        };
+        const square =
+          movementRules.walking === 'physical'
+            ? {
+                min: { x: x - 0.5, y, z: z - 0.5 },
+                max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+              }
+            : {
+                min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
+                max: {
+                  x: (creature.gridX + 1) * 5 - inset,
+                  y: y + 5,
+                  z: (creature.gridY + 1) * 5 - inset,
+                },
+              };
         const inShaft = shaftHoles
           .get(creature.mapId)
           ?.some(

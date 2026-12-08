@@ -19,6 +19,7 @@ async function fixture({
   mapId = 'map-main',
   position = { x: 5.5, y: 0, z: 10.5 },
   allowance = 30,
+  physical = false,
 } = {}) {
   const gm = await createConnectedTravelBoard({ mapId, position });
   const actor = gm.placedTokens[0];
@@ -36,6 +37,7 @@ async function fixture({
     new three.Vector3(5, 4, 11.5)
   );
   const session = gm.characterServices.combat;
+  if (physical) gm.campaignWorld.setWalkingMetric('physical');
   session.startTurn(actor);
   session.adjustMovement(actor, allowance);
   const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
@@ -57,6 +59,30 @@ function dispose({ gm, popup, canvas }) {
   canvas.remove();
   disposeConnectedTravelBoard(gm);
 }
+
+test('physical door approaches reach a supported doorstep and explain an invalid authored landing', async () => {
+  const context = await fixture({ allowance: 40 });
+  const { gm, actor, adapter, session, popup } = context;
+  try {
+    session.endCombat();
+    gm.campaignWorld.setWalkingMetric('physical');
+    gm.terrainEngine.addVolume({
+      id: 'doorstep',
+      layerId: 'stairs',
+      bounds: { min: { x: 50, y: 0, z: 50 }, max: { x: 55, y: 1, z: 55 } },
+    });
+    popup.open('building-door', { clientX: 400, clientY: 300 }, actor);
+    expect(adapter.isMovementInProgress(actor)).toBe(true);
+    finishWalking(context);
+    await popup.ready;
+    expect(actor.world).toEqual({ x: 10.5, y: 0.2, z: 10.5 });
+    expect(popup.root.hidden).toBe(false);
+    expect(popup.status.textContent).toMatch(/unsupported step or landing/i);
+    expect(popup.confirm.disabled).toBe(true);
+  } finally {
+    dispose(context);
+  }
+}, 30000);
 
 test('automatic approach stops at a physical barrier instead of walking through it', async () => {
   const context = await fixture({ allowance: 40 });
@@ -253,30 +279,34 @@ test('a distant entrance click spends only the available walking movement and st
   }
 }, 30000);
 
-test('a distant doorway click walks the real character to the entrance before offering paid Enter', async () => {
-  const context = await fixture();
-  const { gm, actor, adapter, canvas, session, popup } = context;
-  const turn = session.turn;
-  try {
-    clickFeature(canvas);
-    expect(adapter.isMovementInProgress(actor)).toBe(true);
-    expect(popup.root.hidden).toBe(true);
-    expect(actor.mapId).toBe('map-main');
-    finishWalking(context);
-    await popup.ready;
-    expect(actor.world).toEqual({ x: 10.5, y: 0, z: 10.5 });
-    expect(session.status(actor).movement.remaining).toBe(5);
-    expect(session.turn).toBe(turn);
-    expect(popup.root.hidden).toBe(false);
-    expect(popup.confirm.textContent).toBe('Enter (5 ft)');
-    expect(popup.confirm.disabled).toBe(false);
-    popup.confirm.click();
-    await popup.ready;
-    expect(actor.mapId).toBe('ground-floor');
-    expect(session.status(actor).movement.remaining).toBe(0);
-    expect(session.turn).toBe(turn);
-    expect(gm.placedTokens[0]).toBe(actor);
-  } finally {
-    dispose(context);
-  }
-}, 30000);
+test.each([false, true])(
+  'a distant doorway click offers paid Enter after a supported approach (physical=%s)',
+  async (physical) => {
+    const context = await fixture({ physical });
+    const { gm, actor, adapter, canvas, session, popup } = context;
+    const turn = session.turn;
+    try {
+      clickFeature(canvas);
+      expect(adapter.isMovementInProgress(actor)).toBe(true);
+      expect(popup.root.hidden).toBe(true);
+      expect(actor.mapId).toBe('map-main');
+      finishWalking(context);
+      await popup.ready;
+      expect(actor.world).toEqual({ x: 10.5, y: 0, z: 10.5 });
+      expect(session.status(actor).movement.remaining).toBe(5);
+      expect(session.turn).toBe(turn);
+      expect(popup.root.hidden).toBe(false);
+      expect(popup.confirm.textContent).toBe('Enter (5 ft)');
+      expect(popup.confirm.disabled).toBe(false);
+      popup.confirm.click();
+      await popup.ready;
+      expect(actor.mapId).toBe('ground-floor');
+      expect(session.status(actor).movement.remaining).toBe(0);
+      expect(session.turn).toBe(turn);
+      expect(gm.placedTokens[0]).toBe(actor);
+    } finally {
+      dispose(context);
+    }
+  },
+  30000
+);

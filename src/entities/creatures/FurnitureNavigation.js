@@ -1,18 +1,39 @@
-import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import { FURNITURE_POSES } from '../../config/FurniturePoseCatalog.js';
 
 function placedFurnitureBounds(model, floor, scale, angle) {
-  const matrix = new Matrix4().compose(
-    new Vector3(floor.x, floor.y - model.supportMinY * scale.y, floor.z),
-    new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle),
-    new Vector3(scale.x, scale.y, scale.z)
-  );
-  matrix.fromArray(new Float32Array(matrix.elements));
-  const bounds = new Box3(
-    new Vector3(model.bounds.min.x, model.bounds.min.y, model.bounds.min.z),
-    new Vector3(model.bounds.max.x, model.bounds.max.y, model.bounds.max.z)
-  ).applyMatrix4(matrix);
-  return { min: { ...bounds.min }, max: { ...bounds.max } };
+  // Match the renderer's quaternion composition and Float32 instance matrices.
+  const halfSine = Math.sin(angle / 2);
+  const twiceSine = halfSine + halfSine;
+  const cosine = 1 - halfSine * twiceSine;
+  const sine = Math.cos(angle / 2) * twiceSine;
+  const xx = Math.fround(cosine * scale.x);
+  const xz = Math.fround(sine * scale.z);
+  const zx = Math.fround(-sine * scale.x);
+  const zz = Math.fround(cosine * scale.z);
+  const yy = Math.fround(scale.y);
+  const translation = {
+    x: Math.fround(floor.x),
+    y: Math.fround(floor.y - model.supportMinY * scale.y),
+    z: Math.fround(floor.z),
+  };
+  const bounds = {
+    min: { x: Infinity, y: Infinity, z: Infinity },
+    max: { x: -Infinity, y: -Infinity, z: -Infinity },
+  };
+  for (const x of [model.bounds.min.x, model.bounds.max.x])
+    for (const y of [model.bounds.min.y, model.bounds.max.y])
+      for (const z of [model.bounds.min.z, model.bounds.max.z]) {
+        const point = {
+          x: xx * x + xz * z + translation.x,
+          y: yy * y + translation.y,
+          z: zx * x + zz * z + translation.z,
+        };
+        for (const axis of ['x', 'y', 'z']) {
+          bounds.min[axis] = Math.min(bounds.min[axis], point[axis]);
+          bounds.max[axis] = Math.max(bounds.max[axis], point[axis]);
+        }
+      }
+  return bounds;
 }
 
 export function placedFurniture(map) {

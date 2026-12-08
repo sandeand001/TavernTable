@@ -32,6 +32,30 @@
   placeable removal, dice rolls, character actions or movement.
 - **Creature token**: one logical gameplay instance with a stable ID, grid/world
   position, facing, movement settings and character-sheet tab.
+- **Physical movement (walking/flight preview)**: available movement pays fractional feet
+  along approved routes: supported natural curves when walking and measured
+  3D line segments when flying. The grid remains
+  a measurement/authoring aid, not a destination boundary. The unfilled reachable
+  area uses the same routed costs; it is render-only, not movement authority or
+  a traversal-line preview. Its worker uses an immutable terrain/topology snapshot
+  and returns only perimeter coordinates, never permissions or actor state.
+  The perimeter stays visible while its live origin and allowance update.
+  Destinations exclude each other creature's own footprint at its actual
+  fractional position: 5 by 5 feet for Medium, extending 2.5 feet from its centre.
+  Do not inflate this exclusion by the moving creature's tactical space.
+  Preserve sharp excluded corners; contour interpolation must not cut across them.
+  Perimeters reject impossible standing positions before routed-cost searches,
+  while retaining supported incremental departures from existing overlaps.
+  Physical body/scenery clearance remains separate.
+  Existing overlaps may separate incrementally without automatic relocation,
+  deeper overlap or travel through the other creature.
+  Flight contours describe the current-altitude horizontal reach and project onto
+  physical support below; clear air yields a circle, not a grid square.
+  The version-1 `walking` save/wire key is retained for compatibility and selects
+  this measurement profile for walking and flight.
+  A reserved route is not distance already travelled: combat-triggered guide
+  refreshes wait for the next frame, after the movement playback job is installed.
+  Explicit connection/climb traversal and other rule ranges remain separate migrations.
 - **Creature interaction**: a short left-click selects a creature and opens its
   radial menu; right-click also opens the menu. Left-drag turns an idle creature
   without opening a menu, while right-drag retains camera orbit.

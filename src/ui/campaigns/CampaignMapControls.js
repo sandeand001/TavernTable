@@ -72,6 +72,9 @@ export default class CampaignMapControls {
     this.pending = false;
     this.pendingViews = 0;
     this.error = null;
+    this.sites = [];
+    this._siteWorld = null;
+    this._siteSignature = null;
     this.root = document.createElement('details');
     this.root.className = 'campaign-map-controls';
     this.legend = createAccessLegend();
@@ -87,6 +90,11 @@ export default class CampaignMapControls {
         <label>Focus creature<select aria-label="Focused creature"></select></label>
         <button type="button" aria-label="Switch to DM view" title="Clear creature focus and browse freely">DM view</button>
         <button type="button" aria-label="Center selected creature">Center selected creature</button>
+        <label>Movement measurement<select aria-label="Movement measurement">
+          <option value="grid">Grid walking</option>
+          <option value="physical">Physical walking and flight (preview)</option>
+        </select></label>
+        <small class="walking-preview-note" hidden>Physical preview: approved route and stop marker; reachable-area guides are pending.</small>
         <output role="status" aria-live="polite" aria-label="Map view status"></output>
       </div>`;
     this.location = this.root.querySelector('[aria-label="Viewed location"]');
@@ -103,6 +111,8 @@ export default class CampaignMapControls {
     this.focus = this.root.querySelector('[aria-label="Focused creature"]');
     this.dmView = this.root.querySelector('[aria-label="Switch to DM view"]');
     this.center = this.root.querySelector('[aria-label="Center selected creature"]');
+    this.walking = this.root.querySelector('[aria-label="Movement measurement"]');
+    this.walkingNote = this.root.querySelector('.walking-preview-note');
     this.status = this.root.querySelector('output');
     this.location.addEventListener('change', () => {
       const site = this.sites.find((entry) => entry.id === this.location.value);
@@ -124,6 +134,9 @@ export default class CampaignMapControls {
     });
     this.center.addEventListener('click', () => {
       void this.performViewChange(() => centerSelectedCampaignCreature(gameManager));
+    });
+    this.walking.addEventListener('change', () => {
+      void this.changeWalkingMetric(this.walking.value);
     });
     this.update = (event) => {
       if (
@@ -157,8 +170,13 @@ export default class CampaignMapControls {
       this.loading.remove();
       return;
     }
-    const scene = gm.campaignWorld?.save();
-    this.sites = scene ? campaignSiteGroups(scene) : [];
+    const world = gm.campaignWorld;
+    const siteSignature = world ? JSON.stringify([world.mapRevision, world.listLocations()]) : null;
+    if (world !== this._siteWorld || siteSignature !== this._siteSignature) {
+      this.sites = world ? campaignSiteGroups(world.save()) : [];
+      this._siteWorld = world;
+      this._siteSignature = siteSignature;
+    }
     const activeLocation = gm.campaignWorld?.getLocationId(gm.campaignMapId);
     const site = this.sites.find((entry) => entry.locations.includes(activeLocation));
     const maps = site?.maps || [];
@@ -192,6 +210,15 @@ export default class CampaignMapControls {
     const unavailable = !!gm.campaignMapFailure || gm.sceneAutosave?.ready === false;
     const disabled = !!busy || unavailable;
     const playerView = isPlayerCampaignView(gm);
+    this.walking.parentElement.hidden = playerView;
+    this.walking.value = gm.campaignWorld?.getMovementRules?.().walking ?? 'grid';
+    this.walking.disabled =
+      disabled ||
+      playerView ||
+      !gm.sceneAutosave?.ready ||
+      gm.characterServices?.combat?.active ||
+      gm.placedTokens.some((token) => gm.token3DAdapter.isMovementInProgress(token));
+    this.walkingNote.hidden = playerView || this.walking.value !== 'physical';
     this.dmView.hidden = playerView;
     this.dmView.disabled = disabled || playerView;
     this.location.disabled =
@@ -225,6 +252,41 @@ export default class CampaignMapControls {
     } catch (error) {
       this.error = error;
       GameErrors.input(error, { component: 'CampaignMapControls', operation: 'locationOverview' });
+      this.render();
+    }
+  }
+
+  async changeWalkingMetric(walking) {
+    const gm = this.gameManager;
+    this.pending = true;
+    this.error = null;
+    let before = null;
+    let changed = false;
+    this.render();
+    try {
+      if (isPlayerCampaignView(gm) || !gm.campaignWorld || !gm.sceneAutosave?.ready)
+        throw new Error('Campaign saving must be ready before changing movement rules');
+      if (gm.characterServices?.combat?.active)
+        throw new Error('End combat before changing movement rules');
+      if (gm.placedTokens.some((token) => gm.token3DAdapter.isMovementInProgress(token)))
+        throw new Error('Finish movement before changing movement rules');
+      await gm.sceneAutosave.flush();
+      before = gm.campaignWorld.save();
+      gm.campaignWorld.setWalkingMetric(walking);
+      changed = true;
+      gm.sceneAutosave.changed('movement measurement rules');
+      await gm.sceneAutosave.flush();
+      gm.token3DAdapter._movementRangeDirty = true;
+    } catch (error) {
+      if (changed && before) {
+        gm.campaignWorld.acceptCheckpoint(before);
+        gm.sceneAutosave.changed('movement measurement rollback');
+        gm.token3DAdapter._movementRangeDirty = true;
+      }
+      this.error = error;
+      GameErrors.input(error, { component: 'CampaignMapControls', operation: 'walkingRules' });
+    } finally {
+      this.pending = false;
       this.render();
     }
   }

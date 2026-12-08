@@ -16,6 +16,10 @@
     "src/campaigns/PlayerCommandProtocol.js",
     "src/campaigns/PlayerPublicProtocol.js",
     "src/campaigns/CloudOwnerProtocol.js",
-    "src/campaigns/CloudProtocol.js"
+    "src/campaigns/CloudProtocol.js",
+    "src/entities/creatures/physicalMovementPath.js",
+    "src/entities/creatures/movement/physicalMovementArea.js",
+    "src/entities/creatures/movement/physicalSurfaceMovement.js",
+    "src/entities/creatures/movement/physicalFlightMovement.js"
   ]
 }

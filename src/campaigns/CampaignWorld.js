@@ -1,4 +1,5 @@
 import { validateScene, validateMapBoard, freezeSceneData } from './CampaignScene.js';
+import { validateMovementRules } from '../entities/creatures/movement/movementRules.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
@@ -123,6 +124,7 @@ export default class CampaignWorld {
     this._scene = {
       version: 3,
       ruleset: saved.ruleset,
+      ...(saved.movementRules ? { movementRules: copy(saved.movementRules) } : {}),
       maps: [
         {
           id: 'map-main',
@@ -350,6 +352,19 @@ export default class CampaignWorld {
 
   get hasFloorMaps() {
     return this._scene.maps.some((map) => map.base === 'floor');
+  }
+
+  getMovementRules() {
+    return validateMovementRules(this._scene.movementRules);
+  }
+
+  setWalkingMetric(walking) {
+    const rules = validateMovementRules({ version: 1, walking });
+    if (this._scene.combat.active)
+      throw new Error('End combat before changing the walking measurement rules');
+    const next = this.save();
+    next.movementRules = { ...rules };
+    this._commit(next);
   }
 
   acceptCheckpoint(scene) {

@@ -17,6 +17,10 @@ import {
 import * as dice from '../../../src/systems/dice/dice.js';
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import {
+  getTokenMovementSettings,
+  setTokenMovementSettings,
+} from '../../../src/entities/creatures/TokenMovement.js';
 
 let restoreFiles;
 beforeAll(() => {
@@ -67,6 +71,35 @@ async function fixture({
   session.startTurn(actor);
   return { gm, actor, adapter, library, session, observer };
 }
+
+test('a running creature retains its selected ground pace when approaching a wall climb', async () => {
+  const { gm, actor, adapter, session } = await fixture({
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  try {
+    session.endCombat();
+    gm.campaignWorld.setWalkingMetric('physical');
+    setTokenMovementSettings(actor, { mode: 'run' });
+    expect(
+      adapter.requestMoveToSurface(actor, {
+        point: { x: 11, y: 2.5, z: 5.4 },
+        normal: { x: -1, y: 0, z: 0 },
+      })
+    ).toBeTruthy();
+    expect(adapter._movementStates.get(actor).surfaceClimb.clip).toBe('run');
+    expect(getTokenMovementSettings(actor).mode).toBe('run');
+    for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+      gm.advanceFrame();
+      await Promise.resolve();
+    }
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(getTokenMovementSettings(actor).mode).toBe('run');
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
 
 test('a Small creature can visibly climb out of and back through a small upper window', async () => {
   const sceneFactory = (options) => {

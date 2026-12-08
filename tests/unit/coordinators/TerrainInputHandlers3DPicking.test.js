@@ -31,6 +31,34 @@ test('camera rotation skips terrain picking and resumes brush hover afterward', 
   expect(input.engine.moveBrushTo).toHaveBeenCalledWith(4, 5);
 });
 
+test('inactive terrain tools do not raycast ordinary pointer movement', () => {
+  const input = Object.create(TerrainInputHandlers.prototype);
+  input._available = () => true;
+  input.getGridCoordinatesFromEvent = jest.fn(() => ({ gridX: 4, gridY: 5 }));
+  input.engine = {
+    isActive: false,
+    getSelectedPlaceable: () => null,
+    clearBrushPreview: jest.fn(),
+  };
+  input.handleMouseMove({ clientX: 10, clientY: 20, buttons: 0 });
+  expect(input.getGridCoordinatesFromEvent).not.toHaveBeenCalled();
+  expect(input.engine.clearBrushPreview).toHaveBeenCalledTimes(1);
+});
+
+test('a visible selected placeable still tracks pointer movement', () => {
+  const input = Object.create(TerrainInputHandlers.prototype);
+  input._available = () => true;
+  input.getGridCoordinatesFromEvent = jest.fn(() => ({ gridX: 4, gridY: 5 }));
+  input.engine = {
+    isActive: false,
+    getSelectedPlaceable: () => 'chair',
+    isPlaceablesPanelVisible: () => true,
+    moveBrushTo: jest.fn(),
+  };
+  input.handleMouseMove({ clientX: 10, clientY: 20, buttons: 0 });
+  expect(input.engine.moveBrushTo).toHaveBeenCalledWith(4, 5);
+});
+
 describe('TerrainInputHandlers getGridCoordinatesFromEvent (3D picking)', () => {
   beforeEach(() => {
     jest.resetAllMocks();

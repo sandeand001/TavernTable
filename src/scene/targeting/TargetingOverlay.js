@@ -15,6 +15,8 @@ export default class TargetingOverlay {
     });
     scene.add(this.group);
     this.signature = '';
+    this.passiveSignature = null;
+    this.passiveBindings = [];
   }
 
   setViewTransform(transform = null) {
@@ -31,6 +33,31 @@ export default class TargetingOverlay {
   }
 
   update(board, actor, profile, selection, effects) {
+    const passiveSignature =
+      actor || profile || selection
+        ? null
+        : JSON.stringify({
+            effects,
+            tileSize: board?.tileSize,
+            tokens: board?.tokens?.map((token) => ({
+              id: token.id,
+              groundVisible: token.groundWorld !== null,
+              groundProjected: !!token.groundWorld,
+            })),
+          });
+    if (passiveSignature !== null && passiveSignature === this.passiveSignature) {
+      const tokens = new Map((board?.tokens || []).map((token) => [token.id, token]));
+      for (const binding of this.passiveBindings) {
+        const token = tokens.get(binding.tokenId);
+        const origin = binding.ground ? token.groundWorld || token.world : token.world;
+        binding.mesh.position.set(
+          origin.x + binding.offset.x,
+          origin.y + binding.offset.y,
+          origin.z + binding.offset.z
+        );
+      }
+      return;
+    }
     const signature = JSON.stringify({
       actor,
       profile,
@@ -40,8 +67,9 @@ export default class TargetingOverlay {
       cover: board?.coverKey,
     });
     if (signature === this.signature) return;
-    this.signature = signature;
     this.clear();
+    this.signature = signature;
+    this.passiveSignature = passiveSignature;
     for (const effect of effects || []) {
       if (effect.kind === 'flight' || effect.kind === 'targets') {
         const indicators = this.indicatorGroup(
@@ -49,18 +77,27 @@ export default class TargetingOverlay {
         );
         for (const token of board?.tokens || []) {
           if (effect.kind === 'flight' && token.groundWorld === null) continue;
-          if (effect.targetTokenIds.includes(token.id))
-            this.ring(
+          if (effect.targetTokenIds.includes(token.id)) {
+            const yOffset =
+              effect.kind === 'flight' && token.groundWorld ? board.tileSize * 0.015 : 0.025;
+            const mesh = this.ring(
               effect.kind === 'flight' ? token.groundWorld || token.world : token.world,
               board.tileSize * 0.52,
               effect.kind === 'flight' ? 0x67e8f9 : 0xa78bfa,
               {
                 depthTest: true,
                 group: indicators,
-                yOffset:
-                  effect.kind === 'flight' && token.groundWorld ? board.tileSize * 0.015 : 0.025,
+                yOffset,
               }
             );
+            if (passiveSignature !== null)
+              this.passiveBindings.push({
+                mesh,
+                tokenId: token.id,
+                ground: effect.kind === 'flight',
+                offset: new this.three.Vector3(0, yOffset, 0),
+              });
+          }
         }
         continue;
       }
@@ -77,7 +114,16 @@ export default class TargetingOverlay {
         if (!caster) continue;
         area = { ...area, origin: { ...caster.world } };
       }
-      this.area(area, spellColor(effect.sourceId), 0.13);
+      const mesh = this.area(area, spellColor(effect.sourceId), 0.13);
+      if (passiveSignature !== null && effect.followCaster)
+        this.passiveBindings.push({
+          mesh,
+          tokenId: effect.casterTokenId,
+          ground: false,
+          offset: mesh.position
+            .clone()
+            .sub(new this.three.Vector3(area.origin.x, area.origin.y, area.origin.z)),
+        });
     }
     if (!actor || !profile || profile.kind === 'manual') return;
     const mode = profile.modes?.find((entry) => entry.id === selection?.mode);
@@ -177,6 +223,7 @@ export default class TargetingOverlay {
     mesh.position.set(origin.x, origin.y + yOffset, origin.z);
     mesh.raycast = () => {};
     group.add(mesh);
+    return mesh;
   }
 
   area(area, color, opacity) {
@@ -275,9 +322,13 @@ export default class TargetingOverlay {
     edges.raycast = () => {};
     mesh.add(edges);
     this.group.add(mesh);
+    return mesh;
   }
 
   clear() {
+    this.signature = '';
+    this.passiveSignature = null;
+    this.passiveBindings = [];
     for (const child of [...this.group.children]) {
       child.traverse((node) => {
         node.geometry?.dispose();

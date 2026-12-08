@@ -12,8 +12,22 @@ import {
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 import { sameBunkBed } from '../../../entities/creatures/BunkOccupancy.js';
-import { furnitureTraversal } from '../../../entities/creatures/FurnitureNavigation.js';
+import {
+  furnitureAtFloor,
+  furnitureTraversal,
+} from '../../../entities/creatures/FurnitureNavigation.js';
 import { MovementRangeOverlay } from '../MovementRangeOverlay.js';
+import { createPhysicalMovementArea } from '../../../entities/creatures/movement/physicalMovementArea.js';
+import { physicalAreaSnapshot } from '../../../entities/creatures/movement/physicalAreaContext.js';
+import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
+import { PhysicalAreaWorker } from './PhysicalAreaWorker.js';
+import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import {
+  movementOccupants,
+  navigationGeometry,
+  unmeasuredMovementCells,
+} from '../../../entities/creatures/movement/surfaceGeometry.js';
+import { createPhysicalFlightRange } from '../../../entities/creatures/movement/physicalFlightMovement.js';
 import {
   FEET_PER_GRID_SQUARE,
   MAX_STEP_HEIGHT_FEET,
@@ -109,6 +123,8 @@ function getTokenMovementRange(token, allowance = null, roundingOffsetFeet = 0, 
   if (combat?.isActionBusy(token)) return null;
   if (combat?.active && combat.activeToken !== token) return null;
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
+  if (gm.terrainEngine?.geometry && movementMetricFor(gm, token) === 'physical')
+    return this.getTokenSurfaceRange(token, allowance, 0, bunk);
   if (gm.terrainEngine?.geometry.hasVolumes)
     return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet, bunk);
   const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
@@ -215,9 +231,18 @@ function refreshMovementRange() {
   if (!manager?.scene?.isScene || !manager.three || !gm.is3DModeActive?.()) return null;
   try {
     const token = this.getSelectedToken();
-    const range = gm.placedTokens.includes(token) ? this.getTokenMovementRange(token) : null;
+    const job = this._movementRoutes.get(token);
+    const range = gm.placedTokens.includes(token)
+      ? job?.physical
+        ? job.range
+        : this.getTokenMovementRange(token)
+      : null;
     this._movementRange = range;
     if (!range) {
+      this._physicalAreaState = null;
+      this._physicalAreaLastQuery = null;
+      this._physicalRangeBuild = null;
+      this._physicalAreaWorker?.cancel();
       this._movementRangeOverlay?.hide();
       return null;
     }
@@ -242,6 +267,40 @@ function refreshMovementRange() {
     const floorOffset = Number.isFinite(gridOffset)
       ? Math.max(tileSize * 0.008, gridOffset + tileSize * 0.002)
       : tileSize * 0.008;
+    if (range.distanceMetric === 'physical') {
+      if (this._physicalAreaGeometry !== gm.terrainEngine.geometry) {
+        this._physicalAreaGeometry = gm.terrainEngine.geometry;
+        this._physicalAreaGeometryEpoch = (this._physicalAreaGeometryEpoch ?? 0) + 1;
+      }
+      if (this._physicalAreaState?.token !== token) {
+        this._movementRangeOverlay.hide();
+        this._physicalRangeBuild = null;
+        this._physicalAreaLastQuery = null;
+        this._physicalAreaWorker?.cancel();
+      }
+      const departure = furnitureAtFloor(
+        gm.placeableMeshPool?.furnitureTargets?.() ?? [],
+        job?.segmentStartWorld ?? this._resolveTokenWorldPosition(token)
+      );
+      this._physicalAreaState = {
+        range,
+        token,
+        floorOffset,
+        hasCompleteOutline:
+          this._physicalAreaState?.token === token &&
+          this._physicalAreaState.hasCompleteOutline === true &&
+          this._movementRangeOverlay.mesh.visible,
+        departureKey: departure
+          ? JSON.stringify([departure.kind, departure.floor, departure.bounds])
+          : '',
+      };
+      updatePhysicalMovementArea.call(this, true);
+      return range;
+    }
+    this._physicalAreaState = null;
+    this._physicalAreaLastQuery = null;
+    this._physicalRangeBuild = null;
+    this._physicalAreaWorker?.cancel();
     this._movementRangeOverlay.update(
       range,
       gm.spatial,
@@ -254,6 +313,192 @@ function refreshMovementRange() {
     this._movementRangeOverlay?.hide();
     GameErrors.gameState(error, { component: 'TokenMovement', operation: 'refreshRange' });
     return null;
+  }
+}
+
+function updatePhysicalMovementArea(force = false) {
+  const area = this._physicalAreaState;
+  if (!area) return;
+  const { token, range } = area;
+  const gm = this.gameManager;
+  try {
+    if (this.getSelectedToken() !== token || !gm.placedTokens.includes(token)) {
+      this._physicalAreaState = null;
+      this._physicalAreaLastQuery = null;
+      this._physicalRangeBuild = null;
+      this._physicalAreaWorker?.cancel();
+      this._movementRangeOverlay?.hide();
+      return;
+    }
+    const job = this._movementRoutes.get(token);
+    const state = this._movementStates.get(token);
+    const segmentSpent =
+      job?.flight && state?.flightMotion
+        ? job.segmentCost * Math.min(state.flightMotion.elapsed / state.flightMotion.duration, 1)
+        : (state?.surfaceMotion?.spentFeet ?? 0);
+    const remaining = job?.physical
+      ? Math.max(0, job.settings.speed - job.spent - segmentSpent)
+      : range.speed;
+    this._physicalAreaRemaining = remaining;
+    if (remaining <= 1e-7) {
+      this._physicalRangeBuild = null;
+      this._movementRangeOverlay.hide();
+      return;
+    }
+    const world = this._resolveTokenWorldPosition(token);
+    const scale = FEET_PER_GRID_SQUARE / gm.spatial.tileWorldSize;
+    const query = {
+      tokenId: token.id,
+      start: { x: world.x * scale, y: world.y * scale, z: world.z * scale },
+      allowanceFeet: remaining,
+      prone: range.prone,
+      travelMode: range.travelMode ?? 'ground',
+      incomingDirection:
+        range.travelMode === 'fly'
+          ? null
+          : {
+              x: Math.cos(token.facingAngle ?? 0),
+              z: -Math.sin(token.facingAngle ?? 0),
+            },
+      occupied: movementOccupants(gm, token, (other) => this.getTokenViewPosition(other)),
+    };
+    const support = range.geometry.findSupport(query.start.x, query.start.z, {
+      belowFeet: query.start.y + 1e-6,
+      clearanceFeet: range.bodyHeightFeet,
+    });
+    if (
+      range.travelMode !== 'fly' &&
+      (!support || Math.abs(support.heightFeet - query.start.y) > 1e-5)
+    )
+      return;
+    const key = [
+      token.id,
+      query.travelMode,
+      gm.campaignMapId,
+      gm.terrainEngine.geometry.revision,
+      this._physicalAreaGeometryEpoch,
+      area.departureKey,
+      gm.characterServices?.library?.campaign?.id,
+      gm.campaignWorld?.mapRevision,
+      gm.cols,
+      gm.rows,
+      gm.spatial.tileWorldSize,
+      gm.spatial.elevationUnit,
+      gm.placeableMeshPool?._revision,
+      gm.terrainEngine.visibleLayers?.join(','),
+    ].join(':');
+    const previous = this._physicalAreaLastQuery;
+    const changed =
+      !previous ||
+      previous.key !== key ||
+      JSON.stringify(previous.query.occupied) !== JSON.stringify(query.occupied) ||
+      Math.abs((previous.query.incomingDirection?.x ?? 0) - (query.incomingDirection?.x ?? 0)) >
+        0.02 ||
+      Math.abs((previous.query.incomingDirection?.z ?? 0) - (query.incomingDirection?.z ?? 0)) >
+        0.02 ||
+      Math.abs(previous.query.allowanceFeet - remaining) > 0.02 ||
+      Math.hypot(
+        previous.query.start.x - query.start.x,
+        previous.query.start.y - query.start.y,
+        previous.query.start.z - query.start.z
+      ) > 0.02;
+    const now = performance.now();
+    if (changed && (force || !previous || now - previous.at >= 60)) {
+      if (typeof Worker === 'function') {
+        this._physicalAreaWorker ??= new PhysicalAreaWorker({
+          onResult: (positions, completedQuery, complete) => {
+            const current = this._physicalAreaState;
+            if (
+              !current ||
+              current.token.id !== completedQuery.tokenId ||
+              this._physicalAreaRemaining <= 1e-7
+            )
+              return;
+            if (!complete && current.hasCompleteOutline) return;
+            current.range.outlineSegmentsFeet = positions;
+            this._movementRangeOverlay.update(current.range, gm.spatial, null, current.floorOffset);
+            if (complete) current.hasCompleteOutline = true;
+          },
+          onError: (error) => {
+            this._movementRangeOverlay?.hide();
+            GameErrors.gameState(error, {
+              component: 'TokenMovement',
+              operation: 'physicalRangeWorker',
+              tokenId: token.id,
+            });
+          },
+        });
+        this._physicalAreaWorker.request(key, () => physicalAreaSnapshot(gm, token), query);
+        this._physicalAreaLastQuery = { key, query, at: now };
+      } else if (!this._physicalRangeBuild) {
+        const geometry = navigationGeometry(
+          gm,
+          furnitureAtFloor(
+            gm.placeableMeshPool?.furnitureTargets?.() ?? [],
+            job?.segmentStartWorld ?? world
+          ),
+          {
+            occupied: query.occupied,
+            origin: query.start,
+            blockedCells:
+              query.travelMode === 'fly'
+                ? unmeasuredMovementCells(
+                    gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId),
+                    gm.terrainManager?.placeables
+                  )
+                : [],
+          }
+        );
+        const currentRange =
+          query.travelMode === 'fly'
+            ? createPhysicalFlightRange(geometry, query.start, remaining)
+            : buildSurfaceRange({
+                geometry,
+                start: {
+                  gridX: Math.floor(query.start.x / 5),
+                  gridY: Math.floor(query.start.z / 5),
+                  xFeet: query.start.x,
+                  zFeet: query.start.z,
+                  heightFeet: query.start.y,
+                },
+                speedFeet: remaining,
+                prone: range.prone,
+                distanceMetric: 'physical',
+                bodyHeightFeet: range.bodyHeightFeet,
+                isOccupied: range.isOccupied,
+                canTraverse: range.canTraverse,
+              });
+        currentRange.visibleLayers = query.travelMode === 'fly' ? null : range.visibleLayers;
+        this._physicalRangeBuild = {
+          range: currentRange,
+          builder: createPhysicalMovementArea(currentRange, {
+            mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
+            incomingDirection: query.incomingDirection,
+          }),
+        };
+        this._physicalAreaLastQuery = { key, query, at: now };
+      }
+    }
+    const build = this._physicalRangeBuild;
+    if (!build) return;
+    const deadline = performance.now() + 4;
+    for (let count = 0; count < 256 && performance.now() < deadline; count++) {
+      const result = build.builder.next();
+      if (!result.done) continue;
+      range.outlineSegmentsFeet = result.value;
+      this._physicalRangeBuild = null;
+      this._movementRangeOverlay.update(range, this.gameManager.spatial, null, area.floorOffset);
+      area.hasCompleteOutline = true;
+      return;
+    }
+  } catch (error) {
+    this._physicalRangeBuild = null;
+    this._movementRangeOverlay?.hide();
+    GameErrors.gameState(error, {
+      component: 'TokenMovement',
+      operation: 'physicalRangeOutline',
+      tokenId: token.id,
+    });
   }
 }
 
@@ -488,7 +733,12 @@ function _requestPlannedMovement(token, destination, options = {}) {
       });
       return null;
     }
-    if (options.closest && !destination.flightApproach && !destination.bunk)
+    if (
+      options.closest &&
+      range.distanceMetric !== 'physical' &&
+      !destination.flightApproach &&
+      !destination.bunk
+    )
       destination = this._closestMovementDestination(token, destination, range);
     if (token.flightActive) return this._requestFlyingMovement(token, destination, range, options);
     if (range.layered) return this._requestSurfaceMovement(token, destination, range);
@@ -841,6 +1091,7 @@ function _updatePlannedMovements() {
     this.resyncHeights();
     this.refreshMovementRange();
   }
+  updatePhysicalMovementArea.call(this);
 }
 
 function _isPlannedLandingPositionAllowed(state, world) {
@@ -873,6 +1124,12 @@ function disposeMovementRange() {
   this._landingMovementRedirects?.clear();
   this._movementRangeOverlay?.dispose();
   this._movementRangeOverlay = null;
+  this._physicalRangeBuild = null;
+  this._physicalAreaState = null;
+  this._physicalAreaLastQuery = null;
+  this._physicalAreaGeometry = null;
+  this._physicalAreaWorker?.dispose();
+  this._physicalAreaWorker = null;
   this._movementRange = null;
   for (const token of this._movementRoutes.keys()) this._finishPlannedMovement(token, true);
   this._movementRangeSpatialKey = null;

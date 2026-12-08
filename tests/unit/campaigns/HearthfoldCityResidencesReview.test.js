@@ -19,6 +19,12 @@ import { mappedWindowView } from '../../../src/campaigns/CampaignLogicalPassages
 import { localMapSupport } from '../../../src/campaigns/PhysicalMapQueries.js';
 import { boundsIntersectSolid } from '../../../src/terrain/ConvexGeometry.js';
 import CampaignTraversalPopup from '../../../src/ui/campaigns/CampaignTraversalPopup.js';
+import {
+  getConnectionTravelOption,
+  prepareConnectionTravel,
+} from '../../../src/campaigns/CampaignTravel.js';
+import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 import { fixture } from '../../helpers/buildingDesignFixtures.js';
 
 let scene, context;
@@ -198,6 +204,7 @@ test.each([
   'playable-city-rowHouse-door',
   'playable-city-rowHouse-rear-door',
   'playable-city-merchantHouse-court-door',
+  'playable-city-merchantHouse-service-east-door',
 ])('the full creature can traverse both directions through %s', (id) => {
   const world = CampaignWorld.fromScene(scene, context);
   const passage = scene.logicalPassages.find((entry) => entry.id === id);
@@ -217,6 +224,66 @@ test.each([
     );
     expect(plan.targetMapId).toBe(passage.ends.find((other) => other.mapId !== map.id).mapId);
   }
+});
+
+test('a nearby Merchant Courtyard service-door click first reaches the actual supported step', () => {
+  const world = CampaignWorld.fromScene(scene, context);
+  const id = 'playable-city-merchantHouse-service-east-door';
+  world.setDoorState(id, { open: true });
+  const map = world.getMap(scene.view.mapId);
+  const token = {
+    id: 'doorway-walker',
+    mapId: map.id,
+    world: { x: 25.836049590476506, y: 0, z: 23.17583571808582 },
+    gridX: 25,
+    gridY: 23,
+    movementSettings: { speed: 30, mode: 'run', type: 'default' },
+  };
+  const gm = {
+    campaignWorld: world,
+    campaignMapId: map.id,
+    spatial: { tileWorldSize: map.grid.tileWorldSize, elevationUnit: 0.5 },
+    terrainEngine: {
+      geometry: world.getMapGeometry(map.id),
+      getHeightAt: (x, z) => map.terrain.heights[z][x],
+    },
+    characterServices: {
+      library: context.library,
+      combat: { active: false, pending: null, committing: null, moves: new Map() },
+    },
+    placedTokens: [token],
+    token3DAdapter: { isMovementInProgress: () => false, isWallAttached: () => false },
+  };
+  const option = getConnectionTravelOption(gm, token, id);
+  expect(option.approach).toBeDefined();
+  expect(option.approach.point.y).toBeCloseTo(1 / 9, 8);
+  const approach = planPhysicalSurfaceMovement({
+    geometry: navigationGeometry(gm),
+    start: { x: token.world.x * 5, y: token.world.y * 5, z: token.world.z * 5 },
+    goal: {
+      x: option.approach.point.x * 5,
+      y: option.approach.point.y * 5,
+      z: option.approach.point.z * 5,
+    },
+    allowanceFeet: 30,
+    mapId: map.id,
+  });
+  expect(approach.status).toBe('complete');
+  token.world = {
+    x: approach.endpoint.x / 5,
+    y: approach.endpoint.y / 5,
+    z: approach.endpoint.z / 5,
+  };
+  token.gridX = Math.floor(token.world.x);
+  token.gridY = Math.floor(token.world.z);
+  expect(getConnectionTravelOption(gm, token, id)).toMatchObject({ allowed: true, costFeet: 5 });
+  const crossing = prepareConnectionTravel(gm, token, id);
+  expect(crossing.targetMapId).not.toBe(map.id);
+  expect(
+    world.findLocalSupport(crossing.targetMapId, crossing.targetWorld, {
+      clearanceFeet: 5,
+    })
+  ).not.toBeNull();
 });
 
 test('a city window admits a Small creature but rejects a Medium creature', () => {

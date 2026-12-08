@@ -28,6 +28,27 @@ import {
 
 const EPSILON = 1e-7;
 
+export function createInitialCombatState() {
+  return {
+    actions: 1,
+    restrictedActions: 0,
+    bonusActions: 1,
+    reactions: 1,
+    attacksRemaining: 0,
+    movementSpent: 0,
+    movementBonus: 0,
+    dashes: 0,
+    attackActionTaken: false,
+    readied: false,
+    recent: [],
+    spellsCast: [],
+    customTurnUses: {},
+    actionSurgeUsed: false,
+    bonusAttacksRemaining: 0,
+    undo: [],
+  };
+}
+
 export default class CombatSession {
   constructor({
     library,
@@ -1270,26 +1291,7 @@ export default class CombatSession {
   }
 
   _state(token) {
-    if (!this.states.has(token)) {
-      this.states.set(token, {
-        actions: 1,
-        restrictedActions: 0,
-        bonusActions: 1,
-        reactions: 1,
-        attacksRemaining: 0,
-        movementSpent: 0,
-        movementBonus: 0,
-        dashes: 0,
-        attackActionTaken: false,
-        readied: false,
-        recent: [],
-        spellsCast: [],
-        customTurnUses: {},
-        actionSurgeUsed: false,
-        bonusAttacksRemaining: 0,
-        undo: [],
-      });
-    }
+    if (!this.states.has(token)) this.states.set(token, createInitialCombatState());
     return this.states.get(token);
   }
 

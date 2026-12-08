@@ -134,7 +134,20 @@ export default class CampaignTraversalPopup {
       const target = gm.spatial.worldToGrid(option.approach.point.x, option.approach.point.z);
       if (approach.actor.flightActive)
         target.elevationFeet = (option.approach.point.y * 5) / gm.spatial.tileWorldSize;
-      const receipt = await gm.playerInput.requestMove(approach.actor, target, { closest: true });
+      const physical = gm.playerInput.movementMetric?.(approach.actor) === 'physical';
+      if (physical && approach.actor.flightActive) {
+        target.wallSurface = { ...option.approach, kind: 'flight' };
+      } else if (physical) {
+        const support = gm.campaignWorld.findLocalSupport(gm.campaignMapId, option.approach.point, {
+          geometry: gm.terrainEngine.geometry,
+          clearanceFeet: 5,
+        });
+        if (!support) throw new Error('The doorway approach no longer has a supported floor');
+        target.wallSurface = { ...option.approach, kind: 'floor', surfaceId: support.id };
+      }
+      const receipt = await gm.playerInput.requestMove(approach.actor, target, {
+        closest: !physical,
+      });
       await receipt?.presentation;
       if (this.disposed || this.approach !== approach) return false;
       this.approach = null;

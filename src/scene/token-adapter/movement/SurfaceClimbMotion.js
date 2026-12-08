@@ -267,19 +267,28 @@ function beginSurfaceClimbPoint(state, job) {
         ? 'climbWall'
         : job.climbCycle?.clip ||
           (data.current === 'climbWallDown' ? 'climbWallDown' : 'climbWall');
-  const clip =
-    point.kind === 'mantle'
-      ? 'climb'
-      : point.kind === 'approach' || point.pose.kind === 'ground'
-        ? 'walk'
-        : wallClip;
+  const groundMotion = point.kind === 'approach' || point.pose.kind === 'ground';
+  const groundClip =
+    job.settings.type === 'drunk'
+      ? job.settings.mode === 'run'
+        ? 'drunkRunForward'
+        : 'drunkWalk'
+      : job.settings.mode;
+  const clip = point.kind === 'mantle' ? 'climb' : groundMotion ? groundClip : wallClip;
+  if (!data.actions[clip]) throw new Error(`The required ${clip} animation is not ready`);
   const root = data.rootMotion?.[clip === 'climbWallDown' ? 'wallDown' : 'wall'];
   const displacement =
     root && this._rootDisplacementToWorld(data.rootMotion.rootInfo, root.displacementLocal);
   const duration = this._extractClipDuration(data.actions[clip]);
   const pace =
-    clip === 'walk'
-      ? data.profile.walkSpeed
+    groundMotion && point.kind !== 'mantle'
+      ? job.settings.type === 'drunk'
+        ? job.settings.mode === 'run'
+          ? data.profile.drunkRunSpeed
+          : data.profile.drunkWalkSpeed
+        : job.settings.mode === 'run'
+          ? data.profile.runSpeed
+          : data.profile.walkSpeed
       : clip === 'climb'
         ? this.gameManager.spatial.tileWorldSize / duration
         : Math.abs(displacement?.y) / duration;
@@ -301,7 +310,7 @@ function beginSurfaceClimbPoint(state, job) {
     world.toCampaignPosition(grip.mapId, { x: 0, y: 0, z: 0 })
   );
   const angle =
-    clip === 'walk'
+    groundMotion && point.kind !== 'mantle'
       ? facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z)
       : facingAngleFromDirection(zero.x - normal.x, zero.z - normal.z);
   state.token.facingAngle = angle;
@@ -315,6 +324,7 @@ function beginSurfaceClimbPoint(state, job) {
       0.1
     ),
     clip,
+    groundMotion: groundMotion && point.kind !== 'mantle',
     clipDuration: duration,
     gripHeight: point.gripHeight ?? null,
     fromGrip: !!state.token.surfaceHold,
@@ -344,7 +354,7 @@ function beginSurfaceClimbPoint(state, job) {
     state.surfaceClimb.duration = endClock - clock;
   }
   state.phase = 'surface-climb';
-  if (clip === 'walk') {
+  if (state.surfaceClimb.groundMotion) {
     delete state.token.surfaceHold;
     this.clearOpeningHoldVisual(state.token);
     if (state.surfaceClimb.fromGrip) {
@@ -389,7 +399,7 @@ function advanceSurfaceClimb(state, delta) {
     const point = this._lerp3(motion.start, motion.target, ratio);
     this._syncTokenAndMeshWorld(state, point);
     this._applyTokenGridFromWorld(state.token, point);
-    if (motion.clip === 'walk' && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
+    if (motion.groundMotion && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
       const weight =
         motion.fromGrip && job.current.pose.kind === 'grip'
           ? 1
@@ -399,7 +409,7 @@ function advanceSurfaceClimb(state, delta) {
       this._setSurfaceGripVisualOffset(state.token, job.current.pose.grip || job.grip, weight);
       this._applyMeshWorldPosition(state.mesh, point);
       this._updateSelectionIndicatorTransform(state.token);
-    } else if (motion.clip !== 'walk') {
+    } else if (!motion.groundMotion) {
       this.syncSurfaceGripVisual(
         state.token,
         motion.clip,

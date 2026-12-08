@@ -2,6 +2,37 @@ import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 
+test('local support partitions exclude distant boundaries and update after terrain edits', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 100,
+    depthFeet: 100,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'local-wall',
+    bounds: { min: { x: 12.3, y: 0, z: 12.3 }, max: { x: 16.7, y: 5, z: 16.7 } },
+  });
+  geometry.addSolid({
+    id: 'distant-wall',
+    bounds: { min: { x: 12.8, y: 0, z: 80 }, max: { x: 17.2, y: 5, z: 90 } },
+  });
+  const bounds = { min: { x: 10, y: 0, z: 10 }, max: { x: 20, y: 5, z: 20 } };
+  const full = geometry.getPartition();
+  expect(geometry.getPartition(bounds)).toEqual({
+    x: [10, 12.3, 15, 16.7, 20],
+    z: [10, 12.3, 15, 16.7, 20],
+  });
+  expect(geometry.getPartition()).toEqual(full);
+  const clear = { min: { x: 10.1, y: 0, z: 10.1 }, max: { x: 11, y: 5, z: 11 } };
+  expect(geometry.isSpaceClear(clear)).toBe(true);
+  geometry.addSolid({
+    id: 'new-wall',
+    bounds: { min: { x: 10.2, y: 0, z: 10.2 }, max: { x: 10.4, y: 5, z: 10.4 } },
+  });
+  expect(geometry.getPartition(bounds).x).toContain(10.2);
+  expect(geometry.isSpaceClear(clear)).toBe(false);
+});
+
 test('a bridge preserves ground support below its independent upper walkable surface', () => {
   const geometry = new TerrainGeometry({
     widthFeet: 100,

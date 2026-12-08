@@ -1,6 +1,110 @@
+import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
-import { furnitureTraversal } from '../../../src/entities/creatures/FurnitureNavigation.js';
+import {
+  furnitureTraversal,
+  placedFurniture,
+} from '../../../src/entities/creatures/FurnitureNavigation.js';
+
+test.each([0, Math.PI / 2, -0.83])(
+  'furniture navigation bounds match rendered Float32 transforms (rotation=%s)',
+  (angle) => {
+    const model = {
+      modelKey: 'hearthfold-inn-bunk-bed',
+      supportMinY: -0.18,
+      bounds: { min: { x: -0.7, y: -0.25, z: -0.3 }, max: { x: 0.6, y: 1.5, z: 0.8 } },
+    };
+    const scale = { x: 0.83, y: 1.75, z: 1.33 };
+    const [target] = placedFurniture({
+      grid: { tileWorldSize: 1.75 },
+      terrain: {
+        heights: [[1.25]],
+        worldElevationUnit: 0.3,
+        sceneryVisibility: { models: [model] },
+        placeables: [
+          {
+            modelKey: model.modelKey,
+            gridX: 0,
+            gridY: 0,
+            gridOffsetX: 0.13,
+            gridOffsetY: -0.22,
+            heightOffset: 0.08,
+            angleRadians: angle,
+            persistedScale: scale,
+          },
+        ],
+      },
+    });
+    const matrix = new Matrix4().compose(
+      new Vector3(target.floor.x, target.floor.y - model.supportMinY * scale.y, target.floor.z),
+      new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), angle),
+      new Vector3(scale.x, scale.y, scale.z)
+    );
+    matrix.fromArray(new Float32Array(matrix.elements));
+    const rendered = new Box3(
+      new Vector3(model.bounds.min.x, model.bounds.min.y, model.bounds.min.z),
+      new Vector3(model.bounds.max.x, model.bounds.max.y, model.bounds.max.z)
+    ).applyMatrix4(matrix);
+    expect(target.bounds).toEqual({ min: { ...rendered.min }, max: { ...rendered.max } });
+  }
+);
+
+test('physical navigation prices a diagonal by its real length without changing legacy defaults', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 30,
+    depthFeet: 30,
+    getTerrainHeightFeet: () => 0,
+  });
+  const options = { geometry, start: { gridX: 1, gridY: 1, heightFeet: 0 }, speedFeet: 30 };
+  const physical = buildSurfaceRange({ ...options, distanceMetric: 'physical' });
+  const legacy = buildSurfaceRange(options);
+  expect(getSurfaceRoute(physical, 2, 2).at(-1).cost).toBeCloseTo(Math.hypot(5, 5), 8);
+  expect(getSurfaceRoute(legacy, 2, 2).at(-1).cost).toBe(5);
+});
+
+test('physical navigation retains a fractional allowance smaller than one grid square', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 30,
+    depthFeet: 30,
+    getTerrainHeightFeet: () => 0,
+  });
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: 1, gridY: 1, heightFeet: 0 },
+    speedFeet: 4.5,
+    distanceMetric: 'physical',
+  });
+  const route = getSurfaceRoute(range, 2, 1, { nearFeet: { x: 11.75, y: 0, z: 7.5 } });
+  expect(route).not.toBeNull();
+  expect(route.at(-1).cost).toBe(4.25);
+  expect(getSurfaceRoute(range, 2, 1, { nearFeet: { x: 12.1, y: 0, z: 7.5 } })).toBeNull();
+});
+
+test('a physical destination is connected at its exact point without an artificial grid bend', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 100,
+    depthFeet: 100,
+    getTerrainHeightFeet: () => 0,
+  });
+  const start = { gridX: 4, gridY: 4, heightFeet: 0, xFeet: 20.9, zFeet: 23.3 };
+  const goal = { x: 50.9, y: 0, z: 36.41 };
+  const range = buildSurfaceRange({
+    geometry,
+    start,
+    speedFeet: 100,
+    distanceMetric: 'physical',
+    goal,
+  });
+  const route = getSurfaceRoute(range, 10, 7, { nearFeet: goal });
+  expect(route).not.toBeNull();
+  expect(route.at(-1)).toMatchObject({ xFeet: goal.x, zFeet: goal.z });
+  expect(route.at(-1).cost).toBeCloseTo(Math.hypot(30, 13.11), 8);
+  for (const point of route) {
+    const x = point.xFeet ?? (point.gridX + 0.5) * 5;
+    const z = point.zFeet ?? (point.gridY + 0.5) * 5;
+    expect(z - start.zFeet).toBeCloseTo(((x - start.xFeet) * 13.11) / 30, 8);
+  }
+});
 
 test.each([
   [false, 5, 5],

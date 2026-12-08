@@ -588,11 +588,14 @@ export default class CampaignAutosave {
       combat: context.combat || this.combat,
     });
     if (this.sharedConflict) throw this.sharedConflict;
+    const stagedPlacements = context.combat?.scenePlacements ?? null;
     const presentations =
       this.library.store.storageInfo?.kind === 'host' ||
       this.library.store.wantsSharedPresentations?.(this.library.campaign.id) === true
         ? [
-            ...this.gameManager.token3DAdapter.getSharedPresentations(scene),
+            ...this.gameManager.token3DAdapter.getSharedPresentations(scene, {
+              placements: stagedPlacements,
+            }),
             ...this.dicePresentations.values(),
           ]
         : [];
@@ -601,6 +604,7 @@ export default class CampaignAutosave {
       capturedAt,
       scene,
       value: encodeScene(scene, { ruleset: this.library.ruleset, library: engine }),
+      ...(stagedPlacements?.size ? { stagedTokenIds: [...stagedPlacements.keys()] } : {}),
       ...(presentations.length ? { presentations } : {}),
     };
   }
@@ -616,7 +620,10 @@ export default class CampaignAutosave {
         })
       );
     this.gameManager.campaignWorld?.acceptCheckpoint(captured.scene);
-    this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations);
+    this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations, {
+      scene: captured.scene,
+      stagedTokenIds: captured.stagedTokenIds,
+    });
     for (const entry of captured.presentations || [])
       if (entry.kind === 'dice') this.dicePresentations.delete(entry.commandId);
     this.gameManager.token3DAdapter.clearSharedActorPatches?.();
