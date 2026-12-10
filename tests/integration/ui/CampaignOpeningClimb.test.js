@@ -21,6 +21,7 @@ import {
   getTokenMovementSettings,
   setTokenMovementSettings,
 } from '../../../src/entities/creatures/TokenMovement.js';
+import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
 
 let restoreFiles;
 beforeAll(() => {
@@ -70,6 +71,22 @@ async function fixture({
   const session = gm.characterServices.combat;
   session.startTurn(actor);
   return { gm, actor, adapter, library, session, observer };
+}
+
+async function finishPhysicalClimb({ gm, actor, adapter }) {
+  for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+    stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+    gm.advanceFrame();
+    await Promise.resolve();
+  }
+  expect(adapter.isMovementInProgress(actor)).toBe(false);
+}
+
+function physicalOpeningsScene(options) {
+  return {
+    ...createOpeningsTravelScene(options),
+    movementRules: { version: 1, walking: 'physical' },
+  };
 }
 
 test('a running creature retains its selected ground pace when approaching a wall climb', async () => {
@@ -895,6 +912,121 @@ test('a wall destination animates a held creature through intermediate positions
       await Promise.resolve();
     }
     expect(session.status(actor).movement.spent).toBe(25);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('physical partial wall holds retain exact costs across view restore and manual next-turn continuation', async () => {
+  const context = await fixture({ sceneFactory: physicalOpeningsScene });
+  const { gm, actor, adapter, library, session } = context;
+  try {
+    await travelCampaignConnection(gm, actor, 'high-window');
+    session.endTurn();
+    session.startTurn(actor);
+    session.adjustMovement(actor, 3.25);
+    const destination = {
+      kind: 'wall',
+      point: { x: 11, y: 3.8, z: 6.5 },
+      normal: { x: -1, y: 0, z: 0 },
+    };
+    const first = adapter.requestMoveToSurface(actor, destination);
+    expect(first?.cost).toBeCloseTo(3.25, 8);
+    await finishPhysicalClimb(context);
+    expect(actor.world.y).toBeCloseTo(3.075, 8);
+    expect(session.status(actor).movement.spent).toBeCloseTo(3.25, 8);
+    expect(session.status(actor).movement.remaining).toBe(0);
+    expect(session.moves.size).toBe(0);
+    const stopped = { ...actor.world };
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('grip');
+    await changeCampaignView(gm, { mapId: 'high-floor' });
+    await changeCampaignView(gm, { focusTokenId: actor.id });
+    for (let frame = 0; frame < 12; frame++)
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+    expect(actor.world).toEqual(stopped);
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    session.endTurn();
+    session.startTurn(actor);
+    const next = adapter.requestMoveToSurface(actor, destination);
+    expect(next?.cost).toBeCloseTo(2.75, 8);
+    await finishPhysicalClimb(context);
+    expect(actor.world.y).toBeCloseTo(2.8, 8);
+    expect(session.status(actor).movement.spent).toBeCloseTo(2.75, 8);
+    expect(session.moves.size).toBe(0);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test.each([
+  { startX: 10.7, expectedY: 0.225 },
+  { startX: 10.9, expectedY: 0.325 },
+])(
+  'physical climbing approaches an exact wall entry with a sub-five-foot allowance from $startX',
+  async ({ startX, expectedY }) => {
+    const context = await fixture({
+      mapId: 'map-main',
+      position: { x: startX, y: 0, z: 5.4 },
+      sceneFactory: physicalOpeningsScene,
+    });
+    const { gm, actor, adapter, library, session } = context;
+    const frameErrors = jest.spyOn(GameErrors, 'gameState');
+    try {
+      session.adjustMovement(actor, 3.25);
+      const first = { ...actor.world };
+      const request = adapter.requestMoveToSurface(actor, {
+        kind: 'wall',
+        point: { x: 11, y: 2.5, z: 5.4 },
+        normal: { x: -1, y: 0, z: 0 },
+      });
+      expect(request?.cost).toBeCloseTo(3.25, 8);
+      expect(request.goal.world.y).toBeCloseTo(expectedY, 8);
+      expect(actor.world).toEqual(first);
+      await finishPhysicalClimb(context);
+      expect(frameErrors).not.toHaveBeenCalled();
+      expect(actor.world.x).toBeCloseTo(10.9, 8);
+      expect(actor.world.y).toBeCloseTo(expectedY, 8);
+      expect(session.status(actor).movement.spent).toBeCloseTo(3.25, 8);
+      expect(session.moves.size).toBe(0);
+      expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('grip');
+    } finally {
+      frameErrors.mockRestore();
+      disposeConnectedTravelBoard(gm);
+    }
+  },
+  60000
+);
+
+test('physical wall redirects charge only the measured completed hold before continuing', async () => {
+  const context = await fixture({ sceneFactory: physicalOpeningsScene });
+  const { gm, actor, adapter, session } = context;
+  try {
+    await travelCampaignConnection(gm, actor, 'high-window');
+    session.endTurn();
+    session.startTurn(actor);
+    session.adjustMovement(actor, 7.25);
+    expect(
+      adapter.requestMoveToSurface(actor, {
+        kind: 'wall',
+        point: { x: 11, y: 3.8, z: 6.5 },
+        normal: { x: -1, y: 0, z: 0 },
+      })?.cost
+    ).toBeCloseTo(6, 8);
+    for (let frame = 0; frame < 6; frame++)
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+    expect(
+      adapter.requestMoveToSurface(actor, {
+        kind: 'wall',
+        point: { x: 11, y: 3.9, z: 6.5 },
+        normal: { x: -1, y: 0, z: 0 },
+      })
+    ).toMatchObject({ queued: true });
+    await finishPhysicalClimb(context);
+    expect(actor.world.y).toBeCloseTo(2.9, 8);
+    expect(session.status(actor).movement.spent).toBeCloseTo(5, 8);
+    expect(session.status(actor).movement.remaining).toBeCloseTo(2.25, 8);
+    expect(session.moves.size).toBe(0);
   } finally {
     disposeConnectedTravelBoard(gm);
   }

@@ -4,7 +4,11 @@ import {
   wallClimbStarts,
   platformClimbWalls,
 } from '../../../campaigns/CampaignSurfaceClimb.js';
-import { getSurfaceRoute, isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
+import {
+  getSurfaceRoute,
+  isFloorSurface,
+  clearFloorSegment,
+} from '../../../terrain/SurfaceNavigation.js';
 import { wallHeightAtClock, wallClockAtHeight } from './WallMovement.js';
 import { prepareSurfacePoint } from './SurfaceMotion.js';
 import {
@@ -16,6 +20,7 @@ import {
   getTokenMovementSettings,
   facingAngleFromDirection,
 } from '../../../entities/creatures/TokenMovement.js';
+import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -133,17 +138,40 @@ function approachClimbPlan(token, surface, allowance, query) {
   }
   starts.sort((a, b) => a.distance - b.distance);
   const range = this.getTokenSurfaceRange(token, allowance);
+  const physical = range.distanceMetric === 'physical';
+  const scale = 5 / gm.spatial.tileWorldSize;
   for (const entry of starts) {
     const grid = gm.spatial.worldToGrid(entry.world.x, entry.world.z);
+    const entryFeet = {
+      x: entry.world.x * scale,
+      y: entry.world.y * scale,
+      z: entry.world.z * scale,
+    };
     const route = getSurfaceRoute(range, grid.gridX, grid.gridY, {
-      heightFeet: (entry.world.y * 5) / gm.spatial.tileWorldSize,
+      heightFeet: entryFeet.y,
+      ...(physical ? { nearFeet: entryFeet } : {}),
     });
     if (!route) continue;
     for (const point of route) prepareSurfacePoint(point, gm.spatial);
     const last = route.at(-1)?.world || token.world;
     const alignment =
-      (Math.hypot(last.x - entry.world.x, last.z - entry.world.z) * 5) / gm.spatial.tileWorldSize;
-    const approachCost = Math.ceil(((route.at(-1)?.cost || 0) + alignment) / 5 - 1e-6) * 5;
+      Math.hypot(
+        last.x - entry.world.x,
+        physical ? last.y - entry.world.y : 0,
+        last.z - entry.world.z
+      ) * scale;
+    if (
+      physical &&
+      alignment > 1e-7 &&
+      !clearFloorSegment(
+        range,
+        { x: last.x * scale, y: last.y * scale, z: last.z * scale },
+        entryFeet
+      )
+    )
+      continue;
+    const measuredApproach = (route.at(-1)?.cost ?? 0) + alignment;
+    const approachCost = physical ? measuredApproach : Math.ceil(measuredApproach / 5 - 1e-6) * 5;
     if (approachCost >= allowance) continue;
     let plan;
     try {
@@ -168,13 +196,17 @@ function approachClimbPlan(token, surface, allowance, query) {
       kind: 'approach',
       pose: { kind: 'ground', world: cell.world, surfaceId: cell.surfaceId },
     }));
-    points.push({
+    const attachment = {
       world: entry.world,
       mapId: token.mapId,
       cost: approachCost,
       kind: 'approach',
       pose: { kind: 'grip', world: entry.world, grip: entry.grip },
-    });
+    };
+    // An exact approach already reaches the attachment; a second walking point has no direction.
+    if (physical && points.length && alignment <= 1e-7)
+      points[points.length - 1] = { ...points.at(-1), ...attachment };
+    else if (!physical || approachCost > 1e-7) points.push(attachment);
     for (const point of plan.points) points.push({ ...point, cost: approachCost + point.cost });
     return { ...plan, points, costFeet: approachCost + plan.costFeet };
   }
@@ -214,6 +246,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
   const job = {
     token,
     physicalClimb: true,
+    distanceMetric: movementMetricFor(gm, token),
     grip: clone(plan.grip),
     points: plan.points,
     index: 0,
@@ -455,7 +488,10 @@ function completeSurfaceClimbPoint(state) {
   }
   state.surfaceClimb = null;
   if (job.redirect) {
-    point.cost = Math.min(job.plannedCost, Math.ceil(point.cost / 5 - 1e-6) * 5);
+    point.cost = Math.min(
+      job.plannedCost,
+      job.distanceMetric === 'physical' ? point.cost : Math.ceil(point.cost / 5 - 1e-6) * 5
+    );
     job.segmentCost = point.cost - job.spent;
   }
   this._commitPlannedMovementCost(job);

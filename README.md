@@ -142,6 +142,11 @@ Restart the local host after changing server code or bundled resource manifests.
   Starting or ending combat saves the new turn context before announcing the next
   shared movement route. An immediately clicked destination waits in the normal
   movement queue while that save finishes.
+  Existing owner-side wall climbing uses fractional routed costs in this profile:
+  exact supported approaches, paid partial grips, saved manual continuation and
+  redirects retain the original allowance. Mantles reserve the complete supported
+  landing before starting. Legacy grid climbing retains its rounded costs.
+  This does not add ladder-specific holds or new player climbing commands.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing

@@ -79,6 +79,12 @@
   tread with the remaining range; further descent requires a new destination.
   Gait time and animation weight continue across physical tread checkpoints.
   Queued stair redirects retain the original walking allowance.
+  Existing owner-side physical wall climbing charges measured 3D segment distance,
+  including its climbing multiplier, without five-foot rounding. Exact ground
+  approaches and safe-hold redirects share that profile. Partial wall grips remain
+  validated saved poses and resume only on a new request. A mantle and its supported
+  landing must be affordable together. Grid climbing keeps its historical pricing;
+  ladder-specific holds and new player climbing commands are not supplied by this slice.
   Physical level-floor planning, playback and stair checkpoints share the walker's
   supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
   raised-body headroom, real walls, unsupported floor and scenery still block.

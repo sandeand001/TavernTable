@@ -2284,9 +2284,15 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       retain their own endpoint and departing-collider allowances without blocking
       other chairs in the same cell. Getting up precedes planning from the standing
       pose; nearby floor clicks do not automatically reseat.
+      Existing owner-side wall climbing now uses fractional routed costs and
+      validated partial grips in the opt-in profile, with exact ground approaches
+      and measured safe-hold redirect costs. Saved grips remain stationary until a
+      new request, including after view restore or reload; mantles require their
+      complete landing cost. Legacy grid climbing is unchanged. This bounded slice
+      does not add ladder-specific hold attachments or new player climbing commands.
       Remaining work includes the movement-rule/body-size audit, rough/difficult
       terrain costs, connection occupancy, explicit squeezing, tread guides and
-      persistent partial ladder/climb travel.
+      remaining ladder/climb integration.
 - [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
       classification and charge the affected portions of the actual routed path,
       rather than treating surface roughness or extra elevation distance as the
