@@ -346,6 +346,15 @@ export function sweptBodyCell(start, end, radius, bottom, top) {
   );
 }
 
+export function isAxisAlignedSolid(solid, epsilon = GEOMETRY_EPSILON) {
+  return (
+    !solid.planes ||
+    solid.planes.every(
+      ({ normal }) => AXES.filter((axis) => Math.abs(normal[axis]) > epsilon).length === 1
+    )
+  );
+}
+
 export function cellIntersectsSolid(cell, solid) {
   if (!cell || !boundsOverlap(cell.bounds, solid)) return false;
   for (const { normal, distance } of cell.planes) {
@@ -360,11 +369,7 @@ export function cellIntersectsSolid(cell, solid) {
       Math.abs(normal.y) < GEOMETRY_EPSILON ||
       (Math.abs(normal.x) < GEOMETRY_EPSILON && Math.abs(normal.z) < GEOMETRY_EPSILON)
   );
-  const box =
-    !solid.planes ||
-    solid.planes.every(
-      ({ normal }) => AXES.filter((axis) => Math.abs(normal[axis]) > GEOMETRY_EPSILON).length === 1
-    );
+  const box = isAxisAlignedSolid(solid);
   // Upright prisms against boxes need only their footprint edge normals and vertical overlap.
   if (upright && box) return true;
   let intersection = clipCellToBounds(cell, solid);
@@ -392,12 +397,7 @@ function sweptBoxIntersectsSolid(start, end, radiusX, radiusZ, bottom, top, soli
         cached.bounds.min[axis] === solid.min[axis] && cached.bounds.max[axis] === solid.max[axis]
     )
   ) {
-    const box =
-      !solid.planes ||
-      solid.planes.every(
-        ({ normal }) =>
-          AXES.filter((axis) => Math.abs(normal[axis]) > GEOMETRY_EPSILON).length === 1
-      );
+    const box = isAxisAlignedSolid(solid);
     const axes = [];
     if (!box) {
       const cell = solidCell(solid);

@@ -273,6 +273,24 @@ export default class CampaignAutosave {
     this._scheduleLivePublication();
   }
 
+  flushCombatTurn() {
+    if (
+      !this.ready ||
+      this.closed ||
+      typeof this.library.store?.publishLivePresentations !== 'function'
+    )
+      return null;
+    const saved = this.library.savedScene ? JSON.parse(this.library.savedScene).combat : null;
+    if (
+      saved?.active === this.combat.active &&
+      saved?.turn === this.combat.turn &&
+      saved?.activeTokenId === (this.combat.activeToken?.id ?? null)
+    )
+      return null;
+    // The queued intent has not moved; saving must not wait for that intent.
+    return this._save({ allowMovementCheckpoint: true });
+  }
+
   _scheduleLivePublication() {
     if (this.closed || this.liveTask || !this.livePresentations.length) return;
     this.liveTask = Promise.resolve()

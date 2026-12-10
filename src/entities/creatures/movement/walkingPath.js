@@ -7,6 +7,23 @@ import { createWalkingCurveGeometry } from './walkingCurve.js';
 const MAX_TURN_RATE = Math.PI * 2;
 const MAX_PROFILE_TURN = Math.PI / 90;
 
+// Finite-difference tangents amplify coordinate roundoff on microscopic clipped paths.
+class WalkingCubicCurve extends CubicBezierCurve3 {
+  getTangent(t, target = new Vector3()) {
+    const inverse = 1 - t;
+    const a = 3 * inverse * inverse,
+      b = 6 * inverse * t,
+      c = 3 * t * t;
+    const derivative = (p0, p1, p2, p3) => a * (p1 - p0) + b * (p2 - p1) + c * (p3 - p2);
+    target.set(
+      derivative(this.v0.x, this.v1.x, this.v2.x, this.v3.x),
+      derivative(this.v0.y, this.v1.y, this.v2.y, this.v3.y),
+      derivative(this.v0.z, this.v1.z, this.v2.z, this.v3.z)
+    );
+    return target.lengthSq() > 0 ? target.normalize() : super.getTangent(t, target);
+  }
+}
+
 export function createWalkingSegment(start, target, options) {
   const { speed, feetPerWorld } = options;
   if (!Number.isFinite(speed) || speed <= 0)
@@ -22,7 +39,7 @@ export function createWalkingCurve(start, target, options) {
     ...path,
     curve:
       path.curve.kind === 'cubic'
-        ? new CubicBezierCurve3(
+        ? new WalkingCubicCurve(
             vector(path.curve.from),
             vector(path.curve.control1),
             vector(path.curve.control2),
@@ -53,7 +70,7 @@ export function createApprovedWalkingSegment(
     new Vector3(point.x / feetPerWorld, point.y / feetPerWorld, point.z / feetPerWorld);
   const curve =
     physical.kind === 'cubic'
-      ? new CubicBezierCurve3(
+      ? new WalkingCubicCurve(
           vector(physical.from),
           vector(physical.control1),
           vector(physical.control2),

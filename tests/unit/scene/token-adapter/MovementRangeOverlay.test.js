@@ -224,6 +224,79 @@ describe('Terrain-aligned reachable-tile overlay', () => {
     }
   );
 
+  test.each(['surface', 'connection'])(
+    'a %s stair animation redraws the area from its next affordable supported stop',
+    async (kind) => {
+      const { adapter, token, scene, gm } = fixture(() => 0);
+      gm.terrainEngine = new TerrainEngine(25, 25);
+      gm.terrainEngine.addVolume({
+        id: 'raised-tread',
+        layerId: 'stairs',
+        bounds: { min: { x: 60, y: 0, z: 65 }, max: { x: 65, y: 1, z: 70 } },
+      });
+      gm.playerInput = { movementAllowance: () => 30, movementMetric: () => 'physical' };
+      setTokenMovementSettings(token, { speed: 30 });
+      await adapter.setSelectedToken(token);
+      for (let frame = 0; frame < 2000 && adapter._physicalRangeBuild; frame++)
+        adapter._updatePlannedMovements();
+      const overlay = scene.getObjectByName('TokenMovementRange');
+      const original = Array.from(overlay.geometry.attributes.position.array);
+      const target = { x: 12.5, y: 0.2, z: 13.5 };
+      const cost = Math.hypot(5, 1);
+      const job = {
+        physical: true,
+        layered: true,
+        connection: kind === 'connection',
+        range: adapter._movementRange,
+        settings: { speed: 30 },
+        segmentCost: cost,
+        spent: kind === 'connection' ? cost / 2 : 0,
+      };
+      adapter._movementRoutes.set(token, job);
+      adapter._movementStates.set(
+        token,
+        kind === 'surface'
+          ? {
+              phase: 'surface',
+              surfaceMotion: {
+                start: { ...token.world },
+                target,
+                spentFeet: cost / 2,
+                walking: null,
+                fall: false,
+                followSurface: false,
+              },
+            }
+          : {
+              phase: 'opening-crossing',
+              openingCrossing: {
+                physicalJob: job,
+                physicalSpent: 0,
+                index: 0,
+                phases: [{ points: [{ ...token.world }, target], costFeet: cost }],
+              },
+            }
+      );
+      token.world = { x: 12.5, y: 0.1, z: 13 };
+      token.__threeMesh.position.set(token.world.x, token.world.y, token.world.z);
+      try {
+        adapter.refreshMovementRange();
+        expect(adapter._physicalAreaRemaining).toBeCloseTo(30 - cost / 2, 8);
+        expect(adapter._physicalAreaLastQuery.query.start).toEqual({ x: 62.5, y: 1, z: 67.5 });
+        expect(adapter._physicalAreaLastQuery.query.allowanceFeet).toBeCloseTo(30 - cost, 8);
+        for (let frame = 0; frame < 2000 && adapter._physicalRangeBuild; frame++)
+          adapter._updatePlannedMovements();
+        expect(adapter._physicalRangeBuild).toBeNull();
+        expect(overlay.visible).toBe(true);
+        expect(Array.from(overlay.geometry.attributes.position.array)).not.toEqual(original);
+      } finally {
+        adapter._movementRoutes.clear();
+        adapter._movementStates.clear();
+        adapter.disposeMovementRange();
+      }
+    }
+  );
+
   test('physical flight keeps a shrinking ground-projected outline through repeated updates', async () => {
     const { adapter, token, scene, gm } = fixture(() => 0);
     gm.terrainEngine = new TerrainEngine(25, 25);

@@ -2239,7 +2239,11 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       perimeters and supplied curve playback in DM/player movement. There is no
       traversal-line overlay. Redirected live movement accepts matching durable
       checkpoints without confusing movement-ledger progress with actor/resource
-      changes. Door approaches resolve supported doorstep heights, wall approaches
+      changes.
+      New combat/free-play turn context is now saved before its first live movement
+      forecast; pending destinations remain queued rather than publishing against
+      the previous turn and conflicting with a later movement checkpoint.
+      Door approaches resolve supported doorstep heights, wall approaches
       retain the selected ground pace, and staged fall/catch saves acknowledge
       their durable movement endpoints before continuation. Nearby entrances
       approach required physical steps before crossing. The walking perimeter
@@ -2258,8 +2262,40 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       distance and clips to affordable air stops. Its current-altitude reach uses
       a worker-computed circular/obstacle-aware perimeter projected onto support
       below, while legacy campaigns retain grid flight.
-      Remaining work includes the movement-rule/body-size audit, connection occupancy,
-      explicit squeezing, tread guides and persistent partial ladder/climb travel.
+      Native straight stair routes now retain affordable intermediate treads with
+      sub-five-foot allowances and avoid zero-distance navigation aliases.
+      Supported same-map tread clicks use ordinary precise walking. Their saved
+      ground stops reopen safely and resume only on a new request.
+      Physical stair connections now plan from the current tread, spend measured
+      remaining distance and support affordable intermediate stops without the
+      legacy return-to-bottom/whole-flight confirmation. Their walking presentation
+      precedes the committed upstairs floor change. Base-floor clicks remain
+      ordinary movement; native top-tread/landing clicks complete the floor handoff
+      without requiring the legacy marker. Descent switches to the lower view at
+      its top tread and waits for another destination with the remaining range.
+      Native gait playback keeps its clock/weight across treads, and queued stair
+      redirects retain the original allowance. Native exterior entry treads expose
+      stair anchors, short risers select their tread, and preserved native walking
+      surfaces take picking priority over the door behind them.
+      Riser picking rejects out-of-board probes.
+      Physical stair and level-floor clearance now accepts supported off-centre
+      tread-edge poses without treating a legal adjacent riser as a wall;
+      real wall, ceiling and scenery blockers remain checked. Chair/bed interactions
+      retain their own endpoint and departing-collider allowances without blocking
+      other chairs in the same cell. Getting up precedes planning from the standing
+      pose; nearby floor clicks do not automatically reseat.
+      Remaining work includes the movement-rule/body-size audit, rough/difficult
+      terrain costs, connection occupancy, explicit squeezing, tread guides and
+      persistent partial ladder/climb travel.
+- [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
+      classification and charge the affected portions of the actual routed path,
+      rather than treating surface roughness or extra elevation distance as the
+      rules cost. Apply ruleset-correct interactions with crawling/prone movement,
+      climbing/swimming, squeezing, dedicated speeds and features that ignore
+      difficult terrain. Keep planner, reachable-area worker, playback/reservations
+      and host authority consistent. Verify mixed normal/difficult routes,
+      fractional affordable stops, Dash, redirects and save/reopen without changing
+      unmarked existing terrain.
 - [ ] **Whole-staircase targeting and reachable-tread guides** - Make the full
       staircase selectable from the creature's current or mid-flight position,
       not just its entrance marker. Destinations resolve to supported tread

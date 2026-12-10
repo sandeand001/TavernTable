@@ -189,6 +189,57 @@ function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
   return context;
 }
 
+function physicalStepEdge() {
+  const context = furnishedInterior([], { x: 2.5, y: 0, z: 0.5 });
+  context.gm.campaignWorld.setWalkingMetric('physical');
+  context.engine.addVolume({
+    id: 'adjacent-low-step',
+    layerId: 'stairs',
+    bounds: { min: { x: 13.1, y: 0, z: 0 }, max: { x: 18, y: 1, z: 5 } },
+  });
+  const goal = { point: { x: 2.54, y: 0, z: 0.5 }, normal: { x: 0, y: 1, z: 0 } };
+  return { ...context, goal };
+}
+
+test('physical playback keeps the planned supported foot clearance beside a legal step', () => {
+  const context = physicalStepEdge();
+  const { adapter, token, goal } = context;
+  const request = adapter.requestMoveToSurface(token, goal);
+  expect(request.goal).toBeDefined();
+  expect(request.cost).toBeCloseTo(0.2, 8);
+  finish(context);
+  expect(token.world.x).toBeCloseTo(goal.point.x, 8);
+  expect(token.world.y).toBe(0);
+  adapter.disposeMovementRange();
+});
+
+test.each(['wall', 'ceiling', 'scenery'])(
+  'physical step-edge playback still stops when a real %s appears',
+  (kind) => {
+    const context = physicalStepEdge();
+    const { adapter, token, engine, gm, goal, combat } = context;
+    expect(adapter.requestMoveToSurface(token, goal).goal).toBeDefined();
+    const bounds = {
+      min: { x: 13.02, y: kind === 'ceiling' ? 5.5 : 0, z: 1.5 },
+      max: { x: 14, y: kind === 'scenery' ? 0.5 : 8, z: 3.5 },
+    };
+    if (kind === 'scenery') {
+      const scene = gm.campaignWorld.save();
+      scene.maps.find(({ id }) => id === token.mapId).terrain.coverBounds = [
+        {
+          min: { x: bounds.min.x / 5, y: bounds.min.y / 5, z: bounds.min.z / 5 },
+          max: { x: bounds.max.x / 5, y: bounds.max.y / 5, z: bounds.max.z / 5 },
+        },
+      ];
+      gm.campaignWorld.acceptCheckpoint(scene);
+    } else engine.addVolume({ id: 'dynamic-step-edge-blocker', bounds });
+    finish(context);
+    expect(token.world.x).toBeLessThan(goal.point.x);
+    expect(combat.moves.size).toBe(0);
+    adapter.disposeMovementRange();
+  }
+);
+
 test.each([false, true])(
   'physical walking keeps its allowance even with no range guide (combat=%s)',
   (active) => {
@@ -223,6 +274,66 @@ test.each([false, true])(
     }
   }
 );
+
+test.each(['endTurn', 'endCombat'])(
+  'an exhausted physical movement residue cannot lock %s',
+  (ending) => {
+    const context = furnishedInterior([], {
+      x: 3.577779495304547,
+      y: 0,
+      z: 4.365715889244398,
+    });
+    const { adapter, token, gm, combat } = context;
+    gm.campaignWorld.setWalkingMetric('physical');
+    gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+    const spent = 30 - 5.315321516263793e-10;
+    const previous = combat.beginMovement(token, spent);
+    combat.finishMovement(previous, spent);
+    const origin = { ...token.world };
+    try {
+      expect(
+        adapter.requestMoveToSurface(token, {
+          point: { x: 7.5, y: 0, z: 3.5 },
+          normal: { x: 0, y: 1, z: 0 },
+        })
+      ).toBeNull();
+      expect(adapter.isMovementInProgress(token)).toBe(false);
+      expect(combat.moves.size).toBe(0);
+      expect(token.world).toEqual(origin);
+      expect(() => combat[ending]()).not.toThrow();
+      expect(combat.activeToken).toBeNull();
+    } finally {
+      adapter.disposeMovementRange();
+      combat.dispose();
+    }
+  }
+);
+
+test('a genuine small fractional allowance still moves and releases the active turn', () => {
+  const context = furnishedInterior([]);
+  const { adapter, token, gm, combat } = context;
+  gm.campaignWorld.setWalkingMetric('physical');
+  gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+  const spent = 30 - 0.0001;
+  const previous = combat.beginMovement(token, spent);
+  combat.finishMovement(previous, spent);
+  const origin = { ...token.world };
+  try {
+    const move = adapter.requestMoveToSurface(token, {
+      point: { x: 7.5, y: 0, z: 0.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    expect(move.cost).toBeGreaterThan(0.00009);
+    expect(move.cost).toBeLessThanOrEqual(0.0001);
+    finish(context);
+    expect(token.world.x).toBeGreaterThan(origin.x);
+    expect(combat.moves.size).toBe(0);
+    expect(() => combat.endTurn()).not.toThrow();
+  } finally {
+    adapter.disposeMovementRange();
+    combat.dispose();
+  }
+});
 
 test('physical walking spends fractional feet and retains its approved playback path', () => {
   const context = furnishedInterior([]);

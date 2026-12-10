@@ -28,6 +28,11 @@ import {
 
 const EPSILON = 1e-7;
 
+function remainingMovementFeet(total, spent) {
+  const remaining = Math.max(0, total - spent);
+  return remaining <= EPSILON ? 0 : remaining;
+}
+
 export function createInitialCombatState() {
   return {
     actions: 1,
@@ -308,7 +313,7 @@ export default class CombatSession {
         spent: state.movementSpent,
         remaining:
           isTurn && !this.library.rules.movementImpaired(character)
-            ? Math.max(0, total - state.movementSpent)
+            ? remainingMovementFeet(total, state.movementSpent)
             : 0,
       },
       busy: this.isActorBusy(token) || moving,
@@ -1045,7 +1050,10 @@ export default class CombatSession {
   freeMovementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
     const character = this._characterFor(token, characterSnapshot);
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
-    return Math.max(0, movementSpeed(character, travelMode) - this._state(token).movementSpent);
+    return remainingMovementFeet(
+      movementSpeed(character, travelMode),
+      this._state(token).movementSpent
+    );
   }
 
   completeFreeMovement(token) {

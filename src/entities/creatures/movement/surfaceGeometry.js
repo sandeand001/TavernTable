@@ -59,7 +59,13 @@ function creatureSpace(size) {
 export function navigationGeometry(
   gm,
   departingFurniture = null,
-  { immutable = false, occupied = [], origin = null, blockedCells = [] } = {}
+  {
+    immutable = false,
+    occupied = [],
+    origin = null,
+    blockedCells = [],
+    arrivingFurniture = null,
+  } = {}
 ) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
@@ -120,19 +126,23 @@ export function navigationGeometry(
       world?.getMapSnapshot?.(mapId)?.terrain.coverBounds ??
       gm.placeableMeshPool?.targetingCoverBounds?.() ??
       [];
-    const departingBounds = departingFurniture?.bounds;
-    const departureIndex = departingBounds
-      ? bounds.findIndex((bound) =>
-          ['min', 'max'].every((side) =>
-            ['x', 'y', 'z'].every(
-              (axis) => Math.abs(bound[side][axis] - departingBounds[side][axis]) < 1e-4
+    const furnitureIndex = (furniture) => {
+      const target = furniture?.bounds;
+      return target
+        ? bounds.findIndex((bound) =>
+            ['min', 'max'].every((side) =>
+              ['x', 'y', 'z'].every(
+                (axis) => Math.abs(bound[side][axis] - target[side][axis]) < 1e-4
+              )
             )
           )
-        )
-      : -1;
+        : -1;
+    };
+    const departureIndex = furnitureIndex(departingFurniture);
+    const arrivalIndex = furnitureIndex(arrivingFurniture);
     return new FootprintIndex([
       ...bounds
-        .filter((_bound, index) => index !== departureIndex)
+        .filter((_bound, index) => index !== departureIndex && index !== arrivalIndex)
         .map(({ min, max }) => ({
           min: { x: min.x / unit, y: min.y / unit, z: min.z / unit },
           max: { x: max.x / unit, y: max.y / unit, z: max.z / unit },

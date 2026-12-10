@@ -75,6 +75,34 @@ function insideOutline(outline, x, z) {
   return inside;
 }
 
+test('approved microscopic cubic timing does not amplify heading roundoff into a long movement', () => {
+  const stopState = { kind: 'ground', mapId: 'map-main', surfaceId: 'terrain' };
+  const plan = createPhysicalMovementPlan({
+    allowanceFeet: 1,
+    startState: stopState,
+    segments: [
+      {
+        kind: 'cubic',
+        from: { x: 17.888897476522736, y: 0, z: 21.82857944622199 },
+        control1: { x: 17.88889747661022, y: 0, z: 21.828579446163264 },
+        control2: { x: 17.888897476697707, y: 0, z: 21.828579446104538 },
+        to: { x: 17.888897476785193, y: 0, z: 21.82857944604581 },
+        stopState,
+      },
+    ],
+  });
+  const walking = createApprovedWalkingSegment(plan.segments[0], {
+    feetPerWorld: 5,
+    speed: 1.4285714528998554,
+  });
+  expect(walking.duration).toBeLessThan(0.01);
+  expect(walking.times.length).toBeLessThan(1000);
+  const end = sampleWalkingSegment(walking, walking.duration);
+  expect(end.world.x).toBe(plan.endpoint.x / 5);
+  expect(end.world.z).toBe(plan.endpoint.z / 5);
+  expect(end.distanceWorld).toBe(walking.length);
+});
+
 test.each([
   ['tiny', 1.25],
   ['medium', 2.5],

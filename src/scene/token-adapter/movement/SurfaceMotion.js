@@ -40,7 +40,13 @@ export function prepareSurfacePoint(cell, spatial) {
   cell.height = spatial.elevationUnit > 0 ? cell.world.y / spatial.elevationUnit : 0;
 }
 
-function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, bunk = null) {
+function getTokenSurfaceRange(
+  token,
+  allowance = null,
+  roundingOffsetFeet = 0,
+  bunk = null,
+  { arrivingFurniture = null, departingFurniture = null } = {}
+) {
   const gm = this.gameManager;
   const publicAllowance = gm.playerInput?.movementAllowance(token);
   if (gm.playerInput && publicAllowance === null) return null;
@@ -67,10 +73,9 @@ function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, b
   const occupied = movementOccupants(gm, token, (other) => this.getTokenViewPosition(other), bunk);
   const furniture = gm.placeableMeshPool?.furnitureTargets?.() ?? [];
   const range = buildSurfaceRange({
-    geometry: navigationGeometry(
-      gm,
-      furnitureAtFloor(furniture, world),
-      distanceMetric === 'physical'
+    geometry: navigationGeometry(gm, departingFurniture ?? furnitureAtFloor(furniture, world), {
+      arrivingFurniture,
+      ...(distanceMetric === 'physical'
         ? {
             occupied,
             origin: {
@@ -79,8 +84,8 @@ function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, b
               z: world.z * feetPerWorld,
             },
           }
-        : {}
-    ),
+        : {}),
+    }),
     start: {
       gridX: token.gridX,
       gridY: token.gridY,
@@ -91,8 +96,15 @@ function getTokenSurfaceRange(token, allowance = null, roundingOffsetFeet = 0, b
     speedFeet: Math.min(available, allowance ?? Infinity),
     roundingOffsetFeet: distanceMetric === 'physical' ? 0 : roundingOffsetFeet,
     distanceMetric,
+    goal:
+      distanceMetric === 'physical' && arrivingFurniture
+        ? Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, arrivingFurniture.floor[axis] * feetPerWorld])
+          )
+        : null,
     prone: getTokenConditions(token).includes('prone'),
     canTraverse: furnitureTraversal(furniture, {
+      distanceMetric,
       start: { gridX: token.gridX, gridY: token.gridY, world },
       tileWorldSize: gm.spatial.tileWorldSize,
       bunk,
@@ -400,7 +412,8 @@ function advanceSurfaceSegment(state, delta) {
         { x: world.x * scale, y: world.y * scale, z: world.z * scale },
         SURFACE_BODY_RADIUS_FEET,
         world.y * scale,
-        world.y * scale + job.range.bodyHeightFeet
+        world.y * scale + job.range.bodyHeightFeet,
+        job.range.distanceMetric === 'physical' ? world.y * scale + MAX_STEP_HEIGHT_FEET : null
       )
     )
       throw new Error('The walking route no longer has clear, supported floor space');

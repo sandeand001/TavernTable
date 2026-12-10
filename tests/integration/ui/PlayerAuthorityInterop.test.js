@@ -24,11 +24,181 @@ import { attachHostSessionUpdates } from '../../../src/ui/sessions/HostSessionUp
 import { disposeConnectedTravelBoard } from '../../helpers/connectedTravelBoard.js';
 import { validateAuthoritativeRoll } from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
 import { setTokenMovementSettings } from '../../../src/entities/creatures/TokenMovement.js';
+import { placedFurniture } from '../../../src/entities/creatures/FurnitureNavigation.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import * as dice from '../../../src/systems/dice/dice.js';
 import { installControlledFlightAnimations } from '../../helpers/controlledFlightAnimations.js';
+import { prepareHearthfoldCityResidencesLayout } from '../../../src/campaigns/HearthfoldCityResidencesReview.js';
 
 const WAIT_TIMEOUT_MS = 10000;
+
+test('the real host continues physical native stairs from a middle tread with exact partial costs', async () => {
+  const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });
+  try {
+    let saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const input = JSON.parse(saved.scene);
+    const actor = input.creatures[0];
+    const combat = input.combat;
+    input.version = 2;
+    input.creatures = [];
+    input.combat = {
+      version: 1,
+      active: false,
+      turn: 0,
+      activeTokenId: null,
+      states: [],
+      histories: [],
+      effects: [],
+    };
+    input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+    input.terrain.heights = Array.from({ length: 25 }, () => Array(25).fill(0));
+    input.terrain.geometry = { version: 1, volumes: [] };
+    const context = { ruleset: table.campaign.ruleset, library: { list: () => [] } };
+    const scene = prepareHearthfoldCityResidencesLayout(input, context);
+    scene.movementRules = { version: 1, walking: 'physical' };
+    const world = CampaignWorld.fromScene(scene, context);
+    const passage = world
+      .getLogicalPassages()
+      .find(
+        (entry) => world.getPlannedStairLayout(entry.id)?.stairProfile === 'hearthfold-straight'
+      );
+    const flight = world.getPlannedStairLayout(passage.id);
+    const map = world.getMap(flight.lowerMapId);
+    const mid = {
+      ...flight.lowerPath[7],
+      x: flight.lowerPath[7].x + 0.25,
+      z: flight.lowerPath[7].z - 0.2,
+    };
+    actor.mapId = map.id;
+    actor.gridX = Math.floor(mid.x / 5);
+    actor.gridY = Math.floor(mid.z / 5);
+    actor.pose = {
+      kind: 'ground',
+      world: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [axis, (mid[axis] * map.grid.tileWorldSize) / 5])
+      ),
+    };
+    scene.creatures.push(actor);
+    scene.combat = combat;
+    scene.combat.states.find((state) => state.tokenId === actor.id).budget.movementBonus = -26.75;
+    scene.view.mapId = map.id;
+    scene.view.focusTokenId = actor.id;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    let state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    let commands = new PlayerCommandAdapter({
+      connection: table.connection,
+      getState: () => state,
+    });
+    const partial = await commands.send('traverse', actor.id, { connectionId: passage.id });
+    validatePlayerCommandResult(partial);
+    expect(partial.receipt.costFeet).toBeGreaterThan(0);
+    expect(partial.receipt.costFeet).toBeLessThanOrEqual(3.25);
+    expect(partial.receipt.placement.mapId).toBe(map.id);
+    expect(partial.receipt.placement.pose.world.y).toBeGreaterThan(actor.pose.world.y);
+    for (const point of partial.receipt.motion.route)
+      expect(point.pose.world.y).toBeGreaterThanOrEqual(actor.pose.world.y);
+    saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const checkpoint = JSON.parse(saved.scene);
+    const movement = checkpoint.combat.states.find((entry) => entry.tokenId === actor.id);
+    movement.budget.movementBonus = movement.movementSpent;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(checkpoint),
+      },
+    ]);
+    state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    commands = new PlayerCommandAdapter({ connection: table.connection, getState: () => state });
+    const complete = await commands.send('traverse', actor.id, { connectionId: passage.id });
+    validatePlayerCommandResult(complete);
+    expect(complete.receipt.kind).toBe('traverse');
+    expect(complete.receipt.costFeet).toBeGreaterThan(0);
+    expect(complete.receipt.costFeet).toBeLessThan(20);
+    const committed = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const finished = JSON.parse(committed.scene);
+    expect(finished.creatures[0].mapId).toBe(flight.upperMapId);
+    expect(
+      finished.combat.states.find((entry) => entry.tokenId === actor.id).movementSpent
+    ).toBeCloseTo(partial.receipt.costFeet + complete.receipt.costFeet, 8);
+    let spent = partial.receipt.costFeet + complete.receipt.costFeet;
+    for (let cycle = 0; cycle < 2; cycle++) {
+      state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+      commands = new PlayerCommandAdapter({ connection: table.connection, getState: () => state });
+      const down = await commands.send('traverse', actor.id, { connectionId: passage.id });
+      validatePlayerCommandResult(down);
+      expect(down.receipt.costFeet).toBeCloseTo(2.5, 8);
+      spent += down.receipt.costFeet;
+      const staged = JSON.parse(
+        (await table.dm.connection.call('readCharacters', [table.campaign.id])).scene
+      );
+      expect(staged.creatures[0].mapId).toBe(flight.lowerMapId);
+      expect(staged.creatures[0].pose.world).toEqual(
+        Object.fromEntries(
+          ['x', 'y', 'z'].map((axis) => [
+            axis,
+            (flight.lowerPath.at(-2)[axis] * map.grid.tileWorldSize) / 5,
+          ])
+        )
+      );
+      state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+      commands = new PlayerCommandAdapter({ connection: table.connection, getState: () => state });
+      const up = await commands.send('traverse', actor.id, { connectionId: passage.id });
+      validatePlayerCommandResult(up);
+      expect(up.receipt.costFeet).toBeCloseTo(2.5, 8);
+      spent += up.receipt.costFeet;
+    }
+    const savedLanding = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const landingScene = JSON.parse(savedLanding.scene);
+    const landed = landingScene.creatures[0];
+    landed.mapId = flight.lowerMapId;
+    landed.pose = {
+      kind: 'ground',
+      world: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [
+          axis,
+          (flight.lowerPath.at(-1)[axis] * map.grid.tileWorldSize) / 5,
+        ])
+      ),
+    };
+    landed.gridX = Math.floor(landed.pose.world.x / map.grid.tileWorldSize);
+    landed.gridY = Math.floor(landed.pose.world.z / map.grid.tileWorldSize);
+    landingScene.view.mapId = landed.mapId;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: savedLanding.campaign.ruleset,
+        revision: savedLanding.sceneRevision,
+        charactersRevision: savedLanding.revision,
+        scene: JSON.stringify(landingScene),
+      },
+    ]);
+    state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    commands = new PlayerCommandAdapter({ connection: table.connection, getState: () => state });
+    const handoff = await commands.send('traverse', actor.id, { connectionId: passage.id });
+    validatePlayerCommandResult(handoff);
+    expect(handoff.receipt.costFeet).toBe(0);
+    const recovered = JSON.parse(
+      (await table.dm.connection.call('readCharacters', [table.campaign.id])).scene
+    );
+    expect(recovered.creatures[0].mapId).toBe(flight.upperMapId);
+    expect(
+      recovered.combat.states.find((entry) => entry.tokenId === actor.id).movementSpent
+    ).toBeCloseTo(spent, 8);
+  } finally {
+    await table.close();
+  }
+}, 30000);
 
 async function waitForCondition(condition, message, timeout = WAIT_TIMEOUT_MS) {
   const deadline = Date.now() + timeout;
@@ -245,6 +415,92 @@ test('an opt-in real host limits physical walking and publishes its approved tra
     await table.close();
   }
 });
+
+test('the real host reaches an offset bed around a divider within the exact physical allowance', async () => {
+  const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });
+  try {
+    const saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(saved.scene);
+    scene.version = 2;
+    scene.grid = { ...scene.grid, cols: 14, rows: 10 };
+    scene.terrain.heights = Array.from({ length: 10 }, () => Array(14).fill(0));
+    scene.terrain.geometry = {
+      version: 1,
+      volumes: [
+        {
+          id: 'room-divider',
+          operation: 'add',
+          layerId: 'ground',
+          bounds: { min: { x: 40, y: 0, z: 0 }, max: { x: 41, y: 2, z: 24 } },
+        },
+      ],
+    };
+    scene.terrain.placeables = [
+      {
+        type: 'structure',
+        modelKey: 'hearthfold-cottage-bed',
+        gridX: 10,
+        gridY: 4,
+        gridOffsetX: -0.2,
+        gridOffsetY: 0.2,
+        angleRadians: -Math.PI / 2,
+        persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+      },
+    ];
+    scene.terrain.sceneryVisibility = {
+      version: 2,
+      models: [
+        {
+          modelKey: 'hearthfold-cottage-bed',
+          supportMinY: 0,
+          bounds: {
+            min: { x: -0.2, y: 0, z: -0.4 },
+            max: { x: 0.2, y: 0.6, z: 0.4 },
+          },
+        },
+      ],
+      sightOwners: [],
+    };
+    scene.terrain.coverBounds = placedFurniture(scene).map((target) => target.bounds);
+    scene.movementRules = { version: 1, walking: 'physical' };
+    const actor = scene.creatures[0];
+    actor.gridX = 7;
+    actor.gridY = 4;
+    actor.pose = { kind: 'ground', world: { x: 7.44, y: 0, z: 4.7 } };
+    scene.combat.states.find((state) => state.tokenId === actor.id).budget.movementBonus = -13;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    const state = await table.connection.call('playerState', [{ presentationVersion: 1 }]);
+    const commands = new PlayerCommandAdapter({
+      connection: table.connection,
+      getState: () => state,
+    });
+    const result = await commands.move(actor.id, {
+      mapId: 'map-main',
+      gridX: 10,
+      gridY: 4,
+      surface: { id: 'terrain', x: 51.5, y: 0, z: 23.5 },
+    });
+    validatePlayerCommandResult(result);
+    expect(result.receipt.costFeet).toBeGreaterThan(16);
+    expect(result.receipt.costFeet).toBeLessThanOrEqual(17);
+    const committed = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    expect(JSON.parse(committed.scene).creatures[0].pose.world).toEqual({
+      x: 10.3,
+      y: 0,
+      z: 4.7,
+    });
+  } finally {
+    await table.close();
+  }
+}, 30000);
 
 test.each([
   {
@@ -1921,6 +2177,14 @@ test.each([
     activeTurn: true,
   },
   {
+    name: 'physical first move after starting combat',
+    pendingCheckpoints: true,
+    redirect: true,
+    physical: true,
+    layered: true,
+    startTurn: true,
+  },
+  {
     name: 'physical flight redirects',
     pendingCheckpoints: true,
     redirect: true,
@@ -1943,6 +2207,7 @@ test.each([
     layered = false,
     physical = false,
     activeTurn = false,
+    startTurn = false,
     flight = false,
     crossFloor = false,
   }) => {
@@ -1950,7 +2215,7 @@ test.each([
       activeTurn,
       characterUpdates: flight
         ? { speed: 100, fallTraits: { flySpeed: 100 } }
-        : activeTurn
+        : activeTurn || startTurn
           ? { speed: 100 }
           : {},
     });
@@ -2033,6 +2298,11 @@ test.each([
         });
       autosave.changed('run test');
       await autosave.flush();
+      let turnDurableBeforeLive = null;
+      if (startTurn) {
+        jest.spyOn(autosave, '_schedule').mockImplementation(() => {});
+        gm.characterServices.combat.startTurn(token);
+      }
 
       for (const [gridX, gridY] of [
         [3, 1],
@@ -2046,7 +2316,16 @@ test.each([
         }
         const initialX = gridX + (redirect ? Math.sign(gridX - token.gridX) : 0);
         const initialY = gridY + (redirect ? Math.sign(gridY - token.gridY) : 0);
-        expect(adapter.requestMoveToGrid(token, initialX, initialY)).toBeTruthy();
+        const requested = adapter.requestMoveToGrid(token, initialX, initialY);
+        expect(requested).toBeTruthy();
+        if (startTurn && turnDurableBeforeLive === null)
+          expect(requested).toMatchObject({ goal: null, queued: true });
+        if (startTurn && turnDurableBeforeLive === null) {
+          await waitForCondition(() => published > 0, 'The first combat move was not published');
+          const canonical = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+          turnDurableBeforeLive = JSON.parse(canonical.scene).combat.active;
+          await autosave._save({ allowMovementCheckpoint: true });
+        }
         for (let frame = 0; frame < 1200 && adapter.isMovementInProgress(token); frame++) {
           const previous = { ...token.world };
           if (redirect && frame === (flight ? 15 : 60))
@@ -2072,6 +2351,7 @@ test.each([
         }
         expect(adapter.isMovementInProgress(token)).toBe(false);
         await waitForCondition(() => !autosave.liveTask, 'Live run publications did not settle');
+        if (startTurn) expect(turnDurableBeforeLive).toBe(true);
         expect(failures).toEqual([]);
         if (!pendingCheckpoints) await autosave.flush();
       }

@@ -554,6 +554,16 @@ export async function movePlayerActor(
   const status = unlinked ? null : runtime.combat.status(actor);
   if (status && ((status.active && !status.isTurn) || status.busy || status.downed))
     throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
+  const furniturePoint =
+    bunk?.world ??
+    (selectedSurface
+      ? {
+          x: selectedSurface.x * unit,
+          y: selectedSurface.y * unit,
+          z: selectedSurface.z * unit,
+        }
+      : null);
+  const requestedFurniture = furnitureAtFloor(furniture, furniturePoint);
   const range = buildSurfaceRange({
     geometry: navigationGeometry(
       {
@@ -563,12 +573,15 @@ export async function movePlayerActor(
         terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
       },
       furnitureAtFloor(furniture, actor.world),
-      distanceMetric === 'physical'
-        ? {
-            occupied,
-            origin: { x: actor.world.x / unit, y: actor.world.y / unit, z: actor.world.z / unit },
-          }
-        : {}
+      {
+        arrivingFurniture: requestedFurniture,
+        ...(distanceMetric === 'physical'
+          ? {
+              occupied,
+              origin: { x: actor.world.x / unit, y: actor.world.y / unit, z: actor.world.z / unit },
+            }
+          : {}),
+      }
     ),
     start: {
       gridX: actor.gridX,
@@ -583,7 +596,14 @@ export async function movePlayerActor(
       : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
     distanceMetric,
+    goal:
+      distanceMetric === 'physical' && requestedFurniture
+        ? Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, requestedFurniture.floor[axis] / unit])
+          )
+        : null,
     canTraverse: furnitureTraversal(furniture, {
+      distanceMetric,
       start: { gridX: actor.gridX, gridY: actor.gridY, world: actor.world },
       tileWorldSize: map.grid.tileWorldSize,
       bunk,
@@ -624,16 +644,6 @@ export async function movePlayerActor(
     if (!support || Math.abs(support.heightFeet - y) > 1e-4)
       throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
   }
-  const furniturePoint =
-    bunk?.world ??
-    (selectedSurface
-      ? {
-          x: selectedSurface.x * unit,
-          y: selectedSurface.y * unit,
-          z: selectedSurface.z * unit,
-        }
-      : null);
-  const requestedFurniture = furnitureAtFloor(furniture, furniturePoint);
   const goal = closest
     ? closestMovementCandidate(
         [...range.tiles.values()].map((cell) => ({
@@ -1521,6 +1531,7 @@ export async function executePlayerCommand(
       const travelMode = actor.flightActive ? 'fly' : 'ground';
       const options = {
         travelMode,
+        prone: getTokenConditions(actor).includes('prone'),
         creatureSize: actor.creatureSize,
         action: command.payload.action,
         occupants: runtime.actors.filter((entry) => entry !== actor),

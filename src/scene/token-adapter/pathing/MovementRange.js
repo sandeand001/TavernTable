@@ -22,6 +22,7 @@ import { physicalAreaSnapshot } from '../../../entities/creatures/movement/physi
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { PhysicalAreaWorker } from './PhysicalAreaWorker.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import { travelCampaignConnection } from '../../../campaigns/SceneWorld.js';
 import {
   movementOccupants,
   navigationGeometry,
@@ -111,7 +112,13 @@ function applyMovementStyle(token) {
   }
 }
 
-function getTokenMovementRange(token, allowance = null, roundingOffsetFeet = 0, bunk = null) {
+function getTokenMovementRange(
+  token,
+  allowance = null,
+  roundingOffsetFeet = 0,
+  bunk = null,
+  furniture = {}
+) {
   if (!token || this.isMovementInProgress(token)) return null;
   if (token.openingHold || token.surfaceHold) return null;
   const gm = this.gameManager;
@@ -124,12 +131,12 @@ function getTokenMovementRange(token, allowance = null, roundingOffsetFeet = 0, 
   if (combat?.active && combat.activeToken !== token) return null;
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
   if (gm.terrainEngine?.geometry && movementMetricFor(gm, token) === 'physical')
-    return this.getTokenSurfaceRange(token, allowance, 0, bunk);
+    return this.getTokenSurfaceRange(token, allowance, 0, bunk, furniture);
   if (gm.terrainEngine?.geometry.hasVolumes)
-    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet, bunk);
+    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet, bunk, furniture);
   const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
   if (map?.grid.plannedInterior || map?.building || map?.floorContext)
-    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet, bunk);
+    return this.getTokenSurfaceRange(token, allowance, roundingOffsetFeet, bunk, furniture);
   const world = this._resolveTokenWorldPosition(token);
   const start = this._mapWorldToGrid(world) || token;
   const settings = getTokenMovementSettings(token);
@@ -282,10 +289,16 @@ function refreshMovementRange() {
         gm.placeableMeshPool?.furnitureTargets?.() ?? [],
         job?.segmentStartWorld ?? this._resolveTokenWorldPosition(token)
       );
+      const previousArea = this._physicalAreaState;
       this._physicalAreaState = {
         range,
         token,
         floorOffset,
+        job,
+        motionStartedAt:
+          job?.physical && previousArea?.job !== job
+            ? performance.now()
+            : previousArea?.motionStartedAt,
         hasCompleteOutline:
           this._physicalAreaState?.token === token &&
           this._physicalAreaState.hasCompleteOutline === true &&
@@ -362,15 +375,33 @@ function updatePhysicalMovementArea(force = false) {
             },
       occupied: movementOccupants(gm, token, (other) => this.getTokenViewPosition(other)),
     };
-    const support = range.geometry.findSupport(query.start.x, query.start.z, {
-      belowFeet: query.start.y + 1e-6,
-      clearanceFeet: range.bodyHeightFeet,
-    });
-    if (
-      range.travelMode !== 'fly' &&
-      (!support || Math.abs(support.heightFeet - query.start.y) > 1e-5)
-    )
-      return;
+    const supportedOrigin = () => {
+      const support = range.geometry.findSupport(query.start.x, query.start.z, {
+        belowFeet: query.start.y + 1e-6,
+        clearanceFeet: range.bodyHeightFeet,
+      });
+      return support && Math.abs(support.heightFeet - query.start.y) <= 1e-5;
+    };
+    if (range.travelMode !== 'fly' && !supportedOrigin()) {
+      if (!job?.physical) return;
+      const surface = state?.surfaceMotion;
+      const crossing = state?.openingCrossing;
+      const phase = crossing?.physicalJob === job ? crossing.phases[crossing.index] : null;
+      let target, spentAtStop;
+      if (surface && !surface.walking && !surface.fall && !surface.followSurface) {
+        target = surface.target;
+        spentAtStop = job.spent + job.segmentCost;
+      } else if (phase && !phase.terminal) {
+        target = phase.points.at(-1);
+        spentAtStop = crossing.physicalSpent + phase.costFeet;
+      } else return;
+      if (!target || !Number.isFinite(spentAtStop) || spentAtStop < 0)
+        throw new Error('The physical movement preview lost its measured supported stop');
+      // An interpolated riser is not a standing position; reserve the trip to the next tread.
+      query.start = { x: target.x * scale, y: target.y * scale, z: target.z * scale };
+      query.allowanceFeet = Math.max(0, job.settings.speed - spentAtStop);
+      if (!supportedOrigin()) return;
+    }
     const key = [
       token.id,
       query.travelMode,
@@ -396,7 +427,7 @@ function updatePhysicalMovementArea(force = false) {
         0.02 ||
       Math.abs((previous.query.incomingDirection?.z ?? 0) - (query.incomingDirection?.z ?? 0)) >
         0.02 ||
-      Math.abs(previous.query.allowanceFeet - remaining) > 0.02 ||
+      Math.abs(previous.query.allowanceFeet - query.allowanceFeet) > 0.02 ||
       Math.hypot(
         previous.query.start.x - query.start.x,
         previous.query.start.y - query.start.y,
@@ -405,6 +436,14 @@ function updatePhysicalMovementArea(force = false) {
     const now = performance.now();
     if (changed && (force || !previous || now - previous.at >= 60)) {
       if (typeof Worker === 'function') {
+        // Coalesce startup frames instead of rebuilding an almost unchanged idle perimeter.
+        if (
+          job?.physical &&
+          area.hasCompleteOutline &&
+          previous?.key === key &&
+          now - area.motionStartedAt < 60
+        )
+          return;
         this._physicalAreaWorker ??= new PhysicalAreaWorker({
           onResult: (positions, completedQuery, complete) => {
             const current = this._physicalAreaState;
@@ -451,7 +490,7 @@ function updatePhysicalMovementArea(force = false) {
         );
         const currentRange =
           query.travelMode === 'fly'
-            ? createPhysicalFlightRange(geometry, query.start, remaining)
+            ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet)
             : buildSurfaceRange({
                 geometry,
                 start: {
@@ -461,7 +500,7 @@ function updatePhysicalMovementArea(force = false) {
                   zFeet: query.start.z,
                   heightFeet: query.start.y,
                 },
-                speedFeet: remaining,
+                speedFeet: query.allowanceFeet,
                 prone: range.prone,
                 distanceMetric: 'physical',
                 bodyHeightFeet: range.bodyHeightFeet,
@@ -530,7 +569,7 @@ function requestMoveToSurface(token, surface, { closest = false, bunk, furniture
   return this._requestPlannedMovement(token, destination, { closest });
 }
 
-function _queueLocomotionMove(token, destination, options) {
+function _queueLocomotionMove(token, destination, options, contextReady = null) {
   if (destination.bunk) {
     destination = { ...destination, bunk: this._resolveBunkDestination(token, destination.bunk) };
     this._reserveBunkDestination(token, destination.bunk);
@@ -539,7 +578,7 @@ function _queueLocomotionMove(token, destination, options) {
   if (pending && pending.loading === token.__threeMeshPromise) {
     pending.destination = destination;
     pending.options = options;
-    return pending.promise;
+    return pending.contextReady ? { goal: null, queued: true } : pending.promise;
   }
   const gm = this.gameManager;
   const request = {
@@ -548,11 +587,12 @@ function _queueLocomotionMove(token, destination, options) {
     tokenMapId: token.mapId,
     destination,
     options,
+    contextReady,
     promise: null,
   };
   this._pendingLocomotionMoves.set(token, request);
-  request.promise = Promise.resolve(request.loading ?? token.__threeMesh)
-    .then(async (mesh) => {
+  request.promise = Promise.all([request.loading ?? token.__threeMesh, contextReady])
+    .then(async ([mesh]) => {
       if (this._pendingLocomotionMoves.get(token) !== request) return null;
       if (
         !gm.placedTokens.includes(token) ||
@@ -567,7 +607,9 @@ function _queueLocomotionMove(token, destination, options) {
       for (;;) {
         const target = [
           this._getManualAnimationState(token)?.furniturePlacement?.target,
-          this._findDestinationFurniture(token, request.destination),
+          request.destination.connectionId
+            ? null
+            : this._findDestinationFurniture(token, request.destination),
         ].find((target) => target && !this._areFurnitureTransitionsReady(token, target));
         if (!target) break;
         const metrics = await this._prepareFurniturePose(token, target.kind);
@@ -597,7 +639,13 @@ function _queueLocomotionMove(token, destination, options) {
       if (!this._pendingLocomotionMoves.has(token) && !this._movementRoutes.has(token))
         this._bunkDestinations?.delete(token);
     });
-  return request.promise;
+  return contextReady ? { goal: null, queued: true } : request.promise;
+}
+
+function requestConnectionMovement(token, connectionId) {
+  if (typeof connectionId !== 'string' || !connectionId)
+    throw new Error('Choose a valid staircase connection');
+  return this._requestPlannedMovement(token, { connectionId });
 }
 
 function _requestPlannedMovement(token, destination, options = {}) {
@@ -661,10 +709,15 @@ function _requestPlannedMovement(token, destination, options = {}) {
       return this._queueLocomotionMove(token, destination, options);
     const services = this.gameManager.characterServices;
     const furniture = this._getManualAnimationState(token)?.furniturePlacement;
-    if (furniture?.transition)
+    if (furniture?.transition) {
+      const departingFurniture =
+        furniture.transition.direction === 'exit' ? furniture.target : options.departingFurniture;
       return furniture.transition.done.then((completed) =>
-        completed ? this._requestPlannedMovement(token, destination, options) : null
+        completed
+          ? this._requestPlannedMovement(token, destination, { ...options, departingFurniture })
+          : null
       );
+    }
     if (this.isMovementInProgress(token)) {
       const queued = this._queueMovementRedirect(token, destination);
       if (queued) return queued;
@@ -684,7 +737,20 @@ function _requestPlannedMovement(token, destination, options = {}) {
         });
         return null;
       });
+    const pendingTurn = gm.sceneAutosave?.flushCombatTurn?.();
+    if (pendingTurn) return this._queueLocomotionMove(token, destination, options, pendingTurn);
     if (destination.dropHold) return this.requestSurfaceDrop(token, destination.surface);
+    if (destination.connectionId)
+      return travelCampaignConnection(this.gameManager, token, destination.connectionId, {
+        allowanceFeet: options.allowance,
+      }).catch((error) => {
+        GameErrors.input(error, {
+          component: 'TokenMovement',
+          operation: 'physicalStairMovement',
+          tokenId: token.id,
+        });
+        return null;
+      });
     const animationData = this._tokenAnimationData.get(token);
     if (destination.bunk)
       destination = { ...destination, bunk: this._resolveBunkDestination(token, destination.bunk) };
@@ -697,6 +763,45 @@ function _requestPlannedMovement(token, destination, options = {}) {
       )
     )
       return this._queueLocomotionMove(token, destination, options);
+    if (currentFurniture && movementMetricFor(this.gameManager, token) === 'physical') {
+      const gm = this.gameManager;
+      const point =
+        destination.surface?.point ??
+        destination.bunk?.world ??
+        gm.spatial.gridToWorld(
+          destination.gridX + 0.5,
+          destination.gridY + 0.5,
+          gm.getTerrainHeight(destination.gridX, destination.gridY)
+        );
+      if (!['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis])))
+        throw new Error('Choose a valid supported destination before leaving furniture');
+      const placement = this.getStablePlacement(token);
+      const mapId = token.mapId;
+      return this.leaveFurniture(token, { destination: point })
+        .then(async (completed) => {
+          if (!completed) return null;
+          const result = await this._requestPlannedMovement(token, destination, {
+            ...options,
+            departingFurniture: currentFurniture,
+          });
+          if (
+            !result &&
+            token.mapId === mapId &&
+            gm.placedTokens.includes(token) &&
+            !this.isMovementInProgress(token)
+          )
+            await this.restoreStablePlacement(token, placement);
+          return result;
+        })
+        .catch((error) => {
+          GameErrors.input(error, {
+            component: 'FurnitureMovement',
+            operation: 'leaveBeforePhysicalMove',
+            tokenId: token.id,
+          });
+          return null;
+        });
+    }
     if (animationData) {
       animationData.furnitureSyncKey = null;
       animationData.furnitureRestore = false;
@@ -724,7 +829,8 @@ function _requestPlannedMovement(token, destination, options = {}) {
       token,
       options.allowance,
       options.roundingOffsetFeet,
-      destination.bunk
+      destination.bunk,
+      { arrivingFurniture: furnitureTarget, departingFurniture: options.departingFurniture }
     );
     if (!range) {
       this._logPathing('movement:range-rejected', {
@@ -1229,6 +1335,7 @@ export function installMovementRangeMethods(prototype) {
   prototype.refreshMovementRange = refreshMovementRange;
   prototype.requestMoveToGrid = requestMoveToGrid;
   prototype.requestMoveToSurface = requestMoveToSurface;
+  prototype.requestConnectionMovement = requestConnectionMovement;
   prototype._queueLocomotionMove = _queueLocomotionMove;
   prototype._requestPlannedMovement = _requestPlannedMovement;
   prototype._getWallClimbThreshold = _getWallClimbThreshold;

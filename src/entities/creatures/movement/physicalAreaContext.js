@@ -104,6 +104,7 @@ export function createPhysicalAreaContext(snapshot) {
               distanceMetric: 'physical',
               prone,
               canTraverse: furnitureTraversal(furniture, {
+                distanceMetric: 'physical',
                 start: {
                   gridX: Math.floor(start.x / 5),
                   gridY: Math.floor(start.z / 5),

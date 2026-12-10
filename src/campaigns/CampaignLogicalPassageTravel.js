@@ -14,6 +14,12 @@ import { planMappedWindow } from './CampaignMappedWindow.js';
 import { buildingExteriorDoorLocalPoint, buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { interiorStairTravelCost } from './InteriorStairGeometry.js';
+import { createPhysicalMovementPlan } from '../entities/creatures/physicalMovementPath.js';
+import { clearFloorSegment } from '../terrain/SurfaceNavigation.js';
+import {
+  movementOccupants,
+  navigationGeometry,
+} from '../entities/creatures/movement/surfaceGeometry.js';
 import {
   interiorWallCell,
   interiorWallGridLocation,
@@ -166,6 +172,17 @@ export function logicalStairLowerEntry(map, flight, floorWorld) {
   };
 }
 
+export function isLogicalStairSupport(flight, support) {
+  return !!(
+    flight &&
+    support &&
+    ((support.layerId === 'stairs' &&
+      support.id.startsWith(`${flight.lowerAreaId}:stairs:${flight.connectionId}:`)) ||
+      (flight.stairProfile === 'hearthfold-straight' &&
+        support.id === `${flight.connectionId}-stair-landing`))
+  );
+}
+
 export function logicalStairTopEntry(map, localWorld, topFeet, floorWorld) {
   if (!point(localWorld) || !point(topFeet) || !Number.isFinite(floorWorld))
     throw new Error('A stairway top requires valid local positions');
@@ -210,7 +227,15 @@ function bodyBetween(a, b) {
   };
 }
 
-function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fromTop = false) {
+function validatePhysicalStairRoute(
+  world,
+  flight,
+  mapId,
+  options,
+  occupants,
+  fromTop = false,
+  approved = null
+) {
   const lowerMap = world.getMap(flight.lowerMapId);
   const upperMap = world.getMap(flight.upperMapId);
   const geometry =
@@ -314,7 +339,8 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
       ? options.coverBounds
       : lowerMap.terrain.coverBounds || [];
   for (const bounds of cover) obstacles.push(world.toCampaignBounds(flight.lowerMapId, bounds));
-  const points = fromTop ? [flight.lowerPath.at(-2)] : flight.lowerPath.slice(0, -1);
+  const points =
+    approved?.points ?? (fromTop ? [flight.lowerPath.at(-2)] : flight.lowerPath.slice(0, -1));
   for (let index = 0; index < points.length; index++) {
     const point = points[index];
     const previous = points[Math.max(0, index - 1)];
@@ -339,7 +365,9 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
       },
     };
     const curved = geometry.isCurvedSupport(support.id);
-    const clear = curved
+    // Match walking clearance where the foot radius straddles a tread edge.
+    const groundClearance = curved || (!!approved && Math.abs(previous.y - point.y) < EPS);
+    const clear = groundClearance
       ? geometry.isGroundSpaceClear(body, standing + MAX_STEP_HEIGHT_FEET)
       : geometry.isSpaceClear(body);
     if (
@@ -404,17 +432,19 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
     }
     if (hasBlockedCell(body, lowerBlocked)) unavailable('Scenery blocks this staircase');
   }
-  const last = flight.lowerPath.at(-2);
-  const end = flight.lowerPath.at(-1);
+  if (approved && !approved.crossesLanding) return;
+  const last = approved?.bridge?.from ?? flight.lowerPath.at(-2);
+  const end = approved?.bridge?.to ?? flight.lowerPath.at(-1);
+  const standing = floor + Math.max(last.y, end.y);
   const finalBody = {
     min: {
       x: Math.min(last.x, end.x) - 0.5,
-      y: floor + end.y + EPS,
+      y: standing + EPS,
       z: Math.min(last.z, end.z) - 0.5,
     },
     max: {
       x: Math.max(last.x, end.x) + 0.5,
-      y: floor + end.y + 5 - EPS,
+      y: standing + 5 - EPS,
       z: Math.max(last.z, end.z) + 0.5,
     },
   };
@@ -445,6 +475,219 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
     hasBlockedCell(upperFinalLocal, upperBlocked)
   )
     unavailable('A creature or obstacle blocks the upper staircase landing');
+}
+
+function planPhysicalStairPassage(
+  world,
+  passage,
+  flight,
+  mapId,
+  localWorld,
+  sourceEntry,
+  targetEntry,
+  options
+) {
+  const lower = world.getMap(flight.lowerMapId);
+  const upper = world.getMap(flight.upperMapId);
+  const source = world.getMap(mapId);
+  const lowerEntry = mapId === lower.id ? sourceEntry : targetEntry;
+  const upperEntry = mapId === upper.id ? sourceEntry : targetEntry;
+  const floor = (lowerEntry.world.y * 5) / lower.grid.tileWorldSize;
+  const path = flight.lowerPath.map((point) => ({ ...point, y: point.y + floor }));
+  const end = path.at(-1);
+  const local = (map, point) => {
+    const unit = map.grid.tileWorldSize / 5;
+    return map.id === lower.id
+      ? { x: point.x * unit, y: point.y * unit, z: point.z * unit }
+      : Object.fromEntries(
+          ['x', 'y', 'z'].map((axis) => [
+            axis,
+            upperEntry.world[axis] + (point[axis] - end[axis]) * unit,
+          ])
+        );
+  };
+  const canonical = (map, point) => {
+    const scale = 5 / map.grid.tileWorldSize;
+    return map.id === lower.id
+      ? { x: point.x * scale, y: point.y * scale, z: point.z * scale }
+      : Object.fromEntries(
+          ['x', 'y', 'z'].map((axis) => [
+            axis,
+            end[axis] + (point[axis] - upperEntry.world[axis]) * scale,
+          ])
+        );
+  };
+  const start = canonical(source, localWorld);
+  const sourceGeometry = options.geometry ?? world.getMapGeometry(mapId);
+  const standing = localMapSupport(source, sourceGeometry, localWorld, { clearanceFeet: 5 });
+  if (!standing || Math.abs(standing.heightWorld - localWorld.y) > 1e-5)
+    unavailable('Continue this staircase from a supported tread or landing');
+  let index = mapId === lower.id ? 0 : path.length - 1;
+  if (mapId === lower.id && isLogicalStairSupport(flight, standing)) {
+    const candidates = path
+      .slice(0, -1)
+      .map((point, index) => ({ point, index }))
+      .filter(({ point }) => Math.abs(point.y - start.y) < 1e-5)
+      .sort(
+        (a, b) =>
+          Math.hypot(a.point.x - start.x, a.point.z - start.z) -
+          Math.hypot(b.point.x - start.x, b.point.z - start.z)
+      );
+    if (!candidates.length) unavailable('The saved stair tread no longer belongs to this flight');
+    index = candidates[0].index;
+  } else if (
+    Math.hypot(start.x - path[index].x, start.y - path[index].y, start.z - path[index].z) >
+    5 + EPS
+  ) {
+    unavailable('Move within 5 feet of this staircase first');
+  }
+  const ascending = mapId === lower.id;
+  const remaining = ascending
+    ? path.slice(index + (index === 0 ? 0 : 1)).map((point, offset, points) => ({
+        point,
+        mapId: offset === points.length - 1 ? upper.id : lower.id,
+      }))
+    : [
+        { point: path.at(-1), mapId: upper.id },
+        { point: path.at(-2), mapId: lower.id },
+      ];
+  const segments = [];
+  let from = start;
+  let owner = mapId;
+  for (const target of remaining) {
+    if (
+      Math.hypot(target.point.x - from.x, target.point.y - from.y, target.point.z - from.z) < 1e-8
+    )
+      continue;
+    segments.push({
+      kind: 'line',
+      from,
+      to: target.point,
+      costMultiplier: options.prone ? 2 : 1,
+      stopping:
+        owner === target.mapId && Math.abs(from.y - target.point.y) < 1e-7
+          ? 'continuous'
+          : 'endpoint',
+      stopState: { kind: 'ground', mapId: target.mapId },
+    });
+    from = target.point;
+    owner = target.mapId;
+  }
+  if (!segments.length) {
+    const relative = { ...start, y: start.y - floor };
+    validatePhysicalStairRoute(world, flight, mapId, options, options.occupants ?? [], false, {
+      points: [relative],
+      crossesLanding: true,
+      bridge: { from: relative, to: relative },
+    });
+    const targetWorld = local(upper, start);
+    const support = localMapSupport(upper, world.getMapGeometry(upper.id), targetWorld, {
+      clearanceFeet: 5,
+    });
+    if (!support || Math.abs(support.heightWorld - targetWorld.y) > 1e-5)
+      unavailable('The staircase no longer has a supported upper landing');
+    return {
+      connectionId: passage.id,
+      kind: 'logical-passage',
+      partial: false,
+      targetMapId: upper.id,
+      targetWorld,
+      targetPose: { kind: 'ground', world: targetWorld, surfaceId: support.id },
+      routeFeet: [world.toCampaignPosition(mapId, localWorld)],
+      facingDelta: 0,
+      costFeet: 0,
+      travelMode: 'ground',
+    };
+  }
+  const movement = createPhysicalMovementPlan({
+    segments,
+    allowanceFeet: options.allowanceFeet ?? Number.MAX_SAFE_INTEGER,
+    startState: { kind: 'ground', mapId },
+  });
+  if (movement.status === 'blocked')
+    unavailable('No affordable supported stair stop remains with this movement');
+  const contexts = new Map();
+  const floorContext = (id, origin) => {
+    if (contexts.has(id)) return contexts.get(id);
+    const map = world.getMap(id);
+    const gm = {
+      campaignWorld: world,
+      campaignMapId: id,
+      spatial: { tileWorldSize: map.grid.tileWorldSize },
+      terrainEngine: {
+        geometry: id === mapId ? sourceGeometry : world.getMapGeometry(id),
+      },
+      placedTokens: options.occupants ?? [],
+    };
+    const occupied = movementOccupants(gm, null, (actor) =>
+      world.toMapPosition(id, world.toCampaignPosition(actor.mapId, actor.world))
+    );
+    const geometry = navigationGeometry(gm, null, { occupied, origin });
+    const context = { geometry, bodyHeightFeet: 5, distanceMetric: 'physical' };
+    contexts.set(id, context);
+    return context;
+  };
+  const lowerPoints = mapId === lower.id ? [start] : [];
+  let previousOwner = mapId;
+  let crossesLanding = false;
+  let bridge = null;
+  for (const segment of movement.segments) {
+    const id = segment.stopState.mapId;
+    if (id === lower.id) lowerPoints.push(segment.to);
+    if (id !== previousOwner) {
+      crossesLanding = true;
+      bridge = {
+        from: { ...segment.from, y: segment.from.y - floor },
+        to: { ...segment.to, y: segment.to.y - floor },
+      };
+    }
+    if (id === previousOwner && Math.abs(segment.to.y - segment.from.y) < 1e-7) {
+      const map = world.getMap(id);
+      const scale = 5 / map.grid.tileWorldSize;
+      const actual = (point) => {
+        const position = local(map, point);
+        return { x: position.x * scale, y: position.y * scale, z: position.z * scale };
+      };
+      const first = actual(segment.from);
+      if (!clearFloorSegment(floorContext(id, first), first, actual(segment.to)))
+        unavailable('The staircase approach no longer has clear supported floor');
+    }
+    previousOwner = id;
+  }
+  validatePhysicalStairRoute(world, flight, mapId, options, options.occupants ?? [], false, {
+    points: lowerPoints.map((point) => ({ ...point, y: point.y - floor })),
+    crossesLanding,
+    bridge,
+  });
+  const targetMapId = movement.stopState.mapId;
+  const targetMap = world.getMap(targetMapId);
+  const targetWorld = local(targetMap, movement.endpoint);
+  const targetGeometry = targetMapId === mapId ? sourceGeometry : world.getMapGeometry(targetMapId);
+  const support = localMapSupport(targetMap, targetGeometry, targetWorld, { clearanceFeet: 5 });
+  if (!support || Math.abs(support.heightWorld - targetWorld.y) > 1e-5)
+    unavailable('The affordable stair endpoint no longer has a supported landing');
+  const points = [movement.origin, ...movement.segments.map((segment) => segment.to)];
+  const last = movement.segments.at(-1);
+  const dx = last.to.x - last.from.x;
+  const dz = last.to.z - last.from.z;
+  return {
+    connectionId: passage.id,
+    kind: 'logical-passage',
+    connectionMotion: 'stairs',
+    physicalMovement: movement,
+    stairEntry: !ascending,
+    partial: movement.status !== 'complete',
+    targetMapId,
+    targetWorld,
+    targetPose: { kind: 'ground', world: targetWorld, surfaceId: support.id },
+    presentationWorld: local(ascending ? source : targetMap, movement.endpoint),
+    routeFeet: points.map((point) => world.toCampaignPosition(mapId, local(source, point))),
+    ...(Math.hypot(dx, dz) > 1e-8
+      ? { targetFacingAngle: facingAngleFromDirection(dx, dz) }
+      : { facingDelta: 0 }),
+    costFeet: movement.costFeet,
+    travelMode: 'ground',
+  };
 }
 
 export function logicalPassageLandingOccupied(world, support, occupants, minimumHeightFeet = null) {
@@ -562,6 +805,17 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
   if (flight?.lowerMapId === target.mapId)
     targetEntry = logicalStairLowerEntry(targetMap, flight, targetEntry.world.y);
   const flying = travelMode === 'fly';
+  if (flight && !flying && world.getMovementRules().walking === 'physical')
+    return planPhysicalStairPassage(
+      world,
+      passage,
+      flight,
+      mapId,
+      localWorld,
+      sourceEntry,
+      targetEntry,
+      options
+    );
   let fromTop = false;
   if (flight && !flying && mapId === flight.lowerMapId) {
     const top = flight.lowerPath.at(-2);

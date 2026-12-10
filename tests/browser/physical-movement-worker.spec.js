@@ -3,15 +3,39 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
 const { launchHearthfoldHost, stopFixtureHost } = require('../helpers/localHostBrowserFixtures.js');
+const { sceneState } = require('../helpers/sceneState.js');
+const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
+const {
+  prepareHearthfoldCityResidencesLayout,
+} = require('../../src/campaigns/HearthfoldCityResidencesReview.js');
 
 let host;
 let dataDirectory;
 let url;
+let nativeInterior;
 
 test.beforeAll(async () => {
   dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-outline-worker-'));
   host = launchHearthfoldHost(dataDirectory);
   url = await host.ready;
+  const scene = sceneState();
+  const terrain = new TerrainEngine(25, 25);
+  scene.version = 2;
+  scene.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  scene.terrain.heights = terrain.save().heights;
+  scene.terrain.geometry = terrain.geometry.save();
+  scene.creatures = [];
+  const residences = prepareHearthfoldCityResidencesLayout(scene, {
+    ruleset: '2014',
+    library: { list: () => [] },
+  });
+  const layout = residences.interiorLayouts.find((entry) =>
+    entry.areas.some((area) => area.areaId === 'tenement-room-1')
+  );
+  nativeInterior = {
+    scene: residences,
+    mapId: layout.areas.find((area) => area.areaId === 'tenement-room-1').mapId,
+  };
 });
 
 test.afterAll(async () => {
@@ -42,6 +66,7 @@ test('the browser outline worker starts and returns shrinking physical perimeter
         import('/src/scene/token-adapter/pathing/PhysicalAreaWorker.js'),
         import('/src/entities/creatures/movement/physicalAreaContext.js'),
         import('/src/scene/Token3DAdapter.js'),
+        import('/src/scene/picking/PickingService.js'),
       ]
     );
     const gm = {
@@ -342,4 +367,186 @@ test('the native Dash ring expands and follows actual unspent movement with a li
   expect(result.completed).toBe(true);
   expect(result.spent).toBeCloseTo(60, 8);
   expect(result.finalVisible).toBe(false);
+});
+
+test('a native indoor perimeter visibly shrinks while movement is still playing', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async ({ scene: saved, mapId }) => {
+    const [
+      three,
+      { TerrainEngine },
+      { default: CampaignWorld },
+      { Token3DAdapter },
+      { CharacterLibrary },
+      { linkTokenCharacter, setTokenMovementSettings },
+      { connectCharacterServices },
+    ] = await Promise.all([
+      import('three'),
+      import('/src/terrain/TerrainEngine.js'),
+      import('/src/campaigns/CampaignWorld.js'),
+      import('/src/scene/Token3DAdapter.js'),
+      import('/src/entities/characters/CharacterLibrary.js'),
+      import('/src/entities/creatures/TokenMovement.js'),
+      import('/src/ui/characters/characterServices.js'),
+    ]);
+    const scene = new three.Scene();
+    const renderer = new three.WebGLRenderer();
+    renderer.setSize(640, 640);
+    document.body.appendChild(renderer.domElement);
+    const camera = new three.PerspectiveCamera(45, 1, 0.1, 100);
+    camera.position.set(4, 13, 4.5);
+    camera.up.set(0, 0, -1);
+    camera.lookAt(4, 0, 4.5);
+    const mesh = new three.Group();
+    mesh.userData.__tt3DToken = true;
+    mesh.position.set(4.5, 0, 0.5);
+    scene.add(mesh);
+    const token = {
+      id: 'indoor-scout',
+      type: 'mannequin',
+      mapId,
+      gridX: 4,
+      gridY: 0,
+      facingAngle: 0,
+      world: { x: 4.5, y: 0, z: 0.5 },
+      __threeMesh: mesh,
+    };
+    setTokenMovementSettings(token, { mode: 'run', speed: 30 });
+    const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+    linkTokenCharacter(token, library, library.create('Indoor Scout'));
+    library.edit(token.characterSheetId, { speed: 30 });
+    const world = CampaignWorld.fromScene(saved, { ruleset: '2014', library: { list: () => [] } });
+    world.setWalkingMetric('physical');
+    const map = world.getMap(mapId);
+    const engine = new TerrainEngine(map.grid.cols, map.grid.rows);
+    engine.load(map.terrain);
+    engine.configureGeometryScale((map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize);
+    const gm = {
+      cols: map.grid.cols,
+      rows: map.grid.rows,
+      placedTokens: [token],
+      campaignWorld: world,
+      campaignMapId: mapId,
+      terrainEngine: engine,
+      threeSceneManager: { scene, three, camera },
+      is3DModeActive: () => true,
+      getTerrainHeight: (x, y) => engine.getHeightAt(x, y),
+      spatial: {
+        tileWorldSize: map.grid.tileWorldSize,
+        elevationUnit: map.terrain.worldElevationUnit,
+        worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+        gridToWorld: (x, z, height) => ({ x, y: height * map.terrain.worldElevationUnit, z }),
+      },
+    };
+    const adapter = new Token3DAdapter(gm);
+    gm.token3DAdapter = adapter;
+    const { combat, falling, targeting } = connectCharacterServices(gm, {
+      library,
+      catalog: { ruleset: '2014' },
+    });
+    gm.playerInput = {
+      movementAllowance: () => combat.movementAllowance(token),
+      movementMetric: () => 'physical',
+    };
+    const mixer = new three.AnimationMixer(mesh);
+    const actions = Object.fromEntries(
+      ['idle', 'walk', 'run'].map((key) => [
+        key,
+        mixer.clipAction(new three.AnimationClip(key, 1, [])),
+      ])
+    );
+    adapter._tokenAnimationData.set(token, {
+      actions,
+      mixer,
+      profile: { walkSpeed: 2, runSpeed: 4 },
+    });
+    adapter._setAnimation = () => {};
+    let running = true;
+    let began = null,
+      completedAt = null,
+      firstUsefulMs = null;
+    let previous = performance.now(),
+      appliedAllowance = 30;
+    const fingerprint = () => {
+      const overlay = scene.getObjectByName('TokenMovementRange');
+      const attribute = overlay?.geometry.attributes.position;
+      if (!overlay?.visible || !attribute) return 'hidden';
+      const bits = new Uint32Array(
+        attribute.array.buffer,
+        attribute.array.byteOffset,
+        attribute.count * 3
+      );
+      let hash = 2166136261;
+      for (const value of bits) hash = Math.imul(hash ^ value, 16777619);
+      return `${attribute.count}:${hash >>> 0}`;
+    };
+    let initial;
+    const draw = (now) => {
+      if (!running) return;
+      adapter._updateForwardMovements(Math.min((now - previous) / 1000, 0.05));
+      adapter._updatePlannedMovements();
+      previous = now;
+      renderer.render(scene, camera);
+      if (began !== null) {
+        const moving = adapter.isMovementInProgress(token);
+        if (!moving && completedAt === null) completedAt = now - began;
+        if (moving && appliedAllowance <= 29 && fingerprint() !== initial)
+          firstUsefulMs ??= now - began;
+      }
+      requestAnimationFrame(draw);
+    };
+    requestAnimationFrame(draw);
+    try {
+      combat.startTurn(token);
+      await adapter.setSelectedToken(token);
+      const deadline = performance.now() + 30000;
+      while (
+        !adapter._physicalAreaState?.hasCompleteOutline ||
+        adapter._physicalAreaWorker.active ||
+        adapter._physicalAreaWorker.pending
+      ) {
+        if (performance.now() > deadline)
+          throw new Error('The native indoor outline did not settle');
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      initial = fingerprint();
+      const worker = adapter._physicalAreaWorker;
+      const onResult = worker.onResult;
+      worker.onResult = (positions, query, complete) => {
+        const before = fingerprint();
+        onResult(positions, query, complete);
+        if (before !== fingerprint()) appliedAllowance = query.allowanceFeet;
+      };
+      began = performance.now();
+      const move = adapter.requestMoveToSurface(token, {
+        point: { x: 5.03, y: 0, z: 3.31 },
+        normal: { x: 0, y: 1, z: 0 },
+      });
+      if (!move?.goal) throw new Error('The native indoor walking route was not accepted');
+      while (completedAt === null) {
+        if (performance.now() - began > 10000) throw new Error('The indoor walk did not finish');
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      }
+      return {
+        firstUsefulMs,
+        completedAt,
+        cost: move.cost,
+        remaining: combat.movementAllowance(token),
+        world: { ...token.world },
+      };
+    } finally {
+      running = false;
+      adapter.disposeMovementRange();
+      targeting.dispose();
+      falling.dispose();
+      combat.dispose();
+      renderer.dispose();
+    }
+  }, nativeInterior);
+  expect(result.firstUsefulMs).not.toBeNull();
+  expect(result.firstUsefulMs).toBeLessThan(750);
+  expect(result.firstUsefulMs).toBeLessThan(result.completedAt);
+  expect(result.remaining).toBeCloseTo(30 - result.cost, 8);
+  expect(result.world).toEqual({ x: 5.03, y: 0, z: 3.31 });
 });

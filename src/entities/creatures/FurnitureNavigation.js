@@ -103,7 +103,7 @@ export function furnitureAtFloor(targets, point) {
 
 export function furnitureTraversal(
   targets,
-  { start, tileWorldSize: tile, elevationUnit = 0, bunk = null }
+  { start, tileWorldSize: tile, elevationUnit = 0, bunk = null, distanceMetric = 'grid' }
 ) {
   const cells = new Map();
   for (const target of targets) {
@@ -119,7 +119,11 @@ export function furnitureTraversal(
     };
   const at = (cell) =>
     (cells.get(`${cell.gridX},${cell.gridY}`) ?? []).filter(
-      (target) => Math.abs(target.floor.y - point(cell).y) <= tile * 0.05
+      (target) =>
+        Math.abs(target.floor.y - point(cell).y) <= tile * 0.05 &&
+        (distanceMetric !== 'physical' ||
+          (Math.abs(target.floor.x - point(cell).x) <= 1e-4 &&
+            Math.abs(target.floor.z - point(cell).z) <= 1e-4))
     );
   const inFront = (target, cell, entering) => {
     const world = point(cell);

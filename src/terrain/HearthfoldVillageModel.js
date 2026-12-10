@@ -138,7 +138,8 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
         const volume = add(
           `step-${door.id}-${index}`,
           [Math.min(min.x, max.x), 0, Math.min(min.z, max.z)],
-          [Math.max(min.x, max.x), max.y, Math.max(min.z, max.z)]
+          [Math.max(min.x, max.x), max.y, Math.max(min.z, max.z)],
+          { layer: 'stairs' }
         );
         volume.id =
           index === 2
@@ -242,19 +243,22 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
     add(
       'home-entry-step',
       [doorX - profile.doorWidth / 2 - 0.2, profile.floorMetres / 2, z1],
-      [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.6]
+      [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.6],
+      { layer: 'stairs' }
     ).id = `${spec.id}-porch`;
     if (feet(profile.floorMetres) > MAX_STEP_HEIGHT_FEET) {
       const landing = add(
         'entry-landing',
         [doorX - profile.doorWidth / 2 - 0.2, 0, z1 + 0.25],
-        [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.95]
+        [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.95],
+        { layer: 'stairs' }
       );
       landing.id = `${spec.id}-entrance-landing`;
       const step = add(
         'entry-approach',
         [doorX - profile.doorWidth / 2 - 0.3, 0, z1 + 0.95],
-        [doorX + profile.doorWidth / 2 + 0.3, profile.floorMetres / 2, z1 + 1.4]
+        [doorX + profile.doorWidth / 2 + 0.3, profile.floorMetres / 2, z1 + 1.4],
+        { layer: 'stairs' }
       );
       step.id = `${spec.id}-entrance-approach`;
       for (const volume of [landing, step]) {
@@ -293,7 +297,8 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
       add(
         `home-${door.id}-step`,
         [stepMin.x, stepMin.y, stepMin.z],
-        [stepMax.x, stepMax.y, stepMax.z]
+        [stepMax.x, stepMax.y, stepMax.z],
+        { layer: 'stairs' }
       ).id = `${spec.id}-porch:${door.id}`;
     }
   } else if (profile.version.includes('receiving-storehouse')) {

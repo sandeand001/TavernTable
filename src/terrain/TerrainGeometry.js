@@ -9,6 +9,7 @@ import {
   boundsOverlap,
   boundsIntersectSolid,
   clipCellToBounds,
+  isAxisAlignedSolid,
   sweptBodyIntersectsSolid,
 } from './ConvexGeometry.js';
 
@@ -377,6 +378,13 @@ export class TerrainGeometry {
     if (!Number.isFinite(belowFeet))
       throw new RangeError('Ground clearance requires a finite support limit');
     if (this.isSpaceClear(bounds)) return true;
+    // Every permitted step-up still occupies this upper-body band.
+    const bodyBandBottom = Math.max(bounds.min.y, belowFeet + 1e-7);
+    if (
+      bodyBandBottom < bounds.max.y &&
+      !this.isSpaceClear({ min: { ...bounds.min, y: bodyBandBottom }, max: bounds.max })
+    )
+      return false;
     let floor = bounds.min.y;
     const footprint = {
       min: { ...bounds.min, y: -Infinity },
@@ -389,7 +397,8 @@ export class TerrainGeometry {
         !boundsOverlap(cell.bounds, footprint)
       )
         continue;
-      const clipped = clipCellToBounds(cell, footprint);
+      // Footprint clipping preserves a box's top; sloped cells still need exact polygon clipping.
+      const clipped = isAxisAlignedSolid(cell, 0) ? cell : clipCellToBounds(cell, footprint);
       if (clipped && clipped.bounds.max.y <= belowFeet + 1e-7)
         floor = Math.max(floor, clipped.bounds.max.y);
     }
@@ -516,6 +525,14 @@ export class TerrainGeometry {
   getNavigationPoints() {
     if (!this._navigationPoints) {
       const points = [];
+      for (const volume of this._operations.values()) {
+        if (volume.operation !== 'add' || volume.layerId !== 'stairs' || volume.shape) continue;
+        const x = (volume.bounds.min.x + volume.bounds.max.x) / 2;
+        const z = (volume.bounds.min.z + volume.bounds.max.z) / 2;
+        const support = this.findSupport(x, z, { belowFeet: volume.bounds.max.y + 1e-6 });
+        if (support && Math.abs(support.heightFeet - volume.bounds.max.y) < 1e-6)
+          points.push({ x, y: support.heightFeet, z });
+      }
       for (const spec of this._structures.values()) {
         if (spec.kind !== 'wall' || !spec.wallStairs) continue;
         const layout = wallStairLayout(spec);

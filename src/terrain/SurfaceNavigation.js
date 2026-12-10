@@ -178,7 +178,7 @@ export function buildSurfaceRange({
   const horizon = (rawBudget * FEET_PER_GRID_SQUARE) / stepCost + FEET_PER_GRID_SQUARE;
   if (rawBudget > 0)
     for (const [index, point] of (geometry.getNavigationPoints?.() || []).entries()) {
-      if (!point.clearance && rawBudget < stepCost) continue;
+      if (distanceMetric !== 'physical' && !point.clearance && rawBudget < stepCost) continue;
       const gridX = Math.floor(point.x / FEET_PER_GRID_SQUARE),
         gridY = Math.floor(point.z / FEET_PER_GRID_SQUARE);
       if (gridX < 0 || gridY < 0 || gridX >= cols || gridY >= rows) continue;
@@ -294,6 +294,7 @@ export function buildSurfaceRange({
         const from = physicalPoint(parent);
         const to = { x: targetX, y: support.heightFeet, z: targetZ };
         const span = movementDistance(from, to, 'physical');
+        if (span < 1e-7) continue;
         const shortcutCost = parent.rawCost + span * (prone ? 2 : 1);
         if (
           shortcutCost < rawCost - 1e-7 &&
@@ -325,20 +326,27 @@ export function buildSurfaceRange({
           (distance < 1e-7 && Math.abs(current.heightFeet - support.heightFeet) < 1e-7))
       )
         continue;
+      const followingStairs =
+        distanceMetric === 'physical' &&
+        !curved &&
+        (current.layerId === 'stairs' || support.layerId === 'stairs');
       if (
-        !target.navKey &&
-        current.layerId === 'stairs' &&
-        current.heightFeet - support.heightFeet > MAX_STEP_HEIGHT_FEET + 1e-7
+        followingStairs ||
+        (!target.navKey &&
+          current.layerId === 'stairs' &&
+          current.heightFeet - support.heightFeet > MAX_STEP_HEIGHT_FEET + 1e-7)
       ) {
         const dxFeet = targetX - currentX;
         const dzFeet = targetZ - currentZ;
         const lengthSquared = dxFeet * dxFeet + dzFeet * dzFeet;
+        const low = Math.min(current.heightFeet, support.heightFeet);
+        const high = Math.max(current.heightFeet, support.heightFeet);
         const alongStairs = targets.some((point) => {
           if (
             !point.navKey ||
             point.support.layerId !== 'stairs' ||
-            point.support.heightFeet >= current.heightFeet - 1e-7 ||
-            point.support.heightFeet <= support.heightFeet + 1e-7 ||
+            point.support.heightFeet >= high - 1e-7 ||
+            point.support.heightFeet <= low + 1e-7 ||
             lengthSquared < 1e-7
           )
             return false;
@@ -687,7 +695,11 @@ export function clearFloorSegment(range, start, end) {
   };
   if (
     !geometry.isSpaceClear(bounds) &&
-    !geometry.isSweptSpaceClear?.(start, end, radius, start.y, start.y + height)
+    !geometry.isSweptSpaceClear?.(start, end, radius, start.y, start.y + height) &&
+    !(
+      range.distanceMetric === 'physical' &&
+      geometry.isGroundSpaceClear?.(bounds, start.y + MAX_STEP_HEIGHT_FEET)
+    )
   )
     return false;
   const partition = geometry.getPartition?.(bounds);
