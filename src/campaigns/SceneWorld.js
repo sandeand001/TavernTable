@@ -823,6 +823,21 @@ export async function travelCampaignConnection(gm, token, connectionId, options 
 
 async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   const plan = prepareConnectionTravel(gm, token, connectionId, options);
+  if (plan.outdoorAccess && plan.outdoorAccess.operation !== 'enter') {
+    const request =
+      plan.outdoorAccess.operation === 'fly'
+        ? gm.token3DAdapter.requestOutdoorWalkFlight(token, connectionId)
+        : plan.outdoorAccess.operation === 'walk'
+          ? gm.token3DAdapter.requestMoveToSurface(token, plan.outdoorAccess.surface)
+          : gm.token3DAdapter.requestClimbToSurface(token, plan.outdoorAccess.surface);
+    if (!request) throw new Error('The physical approach to the outdoor walk could not start');
+    return {
+      connectionId,
+      mapId: token.mapId,
+      costFeet: request.cost ?? plan.costFeet,
+      movementStarted: true,
+    };
+  }
   if (plan.fall) {
     gm.token3DAdapter.releaseOpeningHold(token);
     return { connectionId, mapId: token.mapId, costFeet: 0, fallStarted: true };

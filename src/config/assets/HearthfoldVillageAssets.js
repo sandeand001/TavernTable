@@ -4,6 +4,8 @@ import { HEARTHFOLD_CITY_CRAFTS } from './HearthfoldCityCraftAssets.js';
 import { HEARTHFOLD_CITY_HOSPITALITY } from './HearthfoldCityHospitalityAssets.js';
 import { HEARTHFOLD_CITY_CIVIC } from './HearthfoldCityCivicAssets.js';
 import { HEARTHFOLD_CITY_SERVICES } from './HearthfoldCityServicesAssets.js';
+import { HEARTHFOLD_CITY_DEFENCES } from './HearthfoldCityDefenceAssets.js';
+import { COMPACT_SPIRAL_STAIR } from '../terrain/TerrainConstants.js';
 
 export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   storehouse: Object.freeze({
@@ -477,6 +479,7 @@ export const HEARTHFOLD_VILLAGE_SUPPORT = Object.freeze({
   ...HEARTHFOLD_CITY_HOSPITALITY,
   ...HEARTHFOLD_CITY_CIVIC,
   ...HEARTHFOLD_CITY_SERVICES,
+  ...HEARTHFOLD_CITY_DEFENCES,
 });
 
 export const HEARTHFOLD_VILLAGE_SUPPORT_VERSIONS = Object.freeze(
@@ -520,6 +523,23 @@ export const HEARTHFOLD_CARGO_PLANKS = Object.freeze(
   Array.from({ length: 8 }, (_, row) =>
     Object.freeze([1, 2, 3, 4].map((quarters) => `hearthfold-cargo-plank-${row}-${quarters}`))
   )
+);
+
+export const HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS = Object.freeze(
+  [-0.5, 0, 0.5, 1, 1.5]
+    .flatMap((x, ix) =>
+      [-1.5, -1, -0.5, 0, 0.5].map((z, iz) => ({
+        id: `hearthfold-compact-stair-floor-${ix}-${iz}`,
+        x,
+        z,
+      }))
+    )
+    .filter(
+      ({ x, z }) =>
+        Math.hypot(x - Math.max(0, Math.min(1, x)), z - Math.max(-1, Math.min(0, z))) <
+        COMPACT_SPIRAL_STAIR.radiusFeet / 5
+    )
+    .map(Object.freeze)
 );
 
 export const HEARTHFOLD_VILLAGE_KIT = Object.freeze({
@@ -711,6 +731,28 @@ export const HEARTHFOLD_VILLAGE_ASSETS = Object.freeze(
     source(K.cargoDoor, 'HF_Mod_Wall_Timber_DoorBarn_4m_01', 'hearthfold-modular-building'),
     source(K.hoist, 'HF_Mod_Gable_HoistBeam_01', 'hearthfold-modular-building'),
     derivative(K.cargoFloor, timberFloor, cargoPlankSurface),
+    ...HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS.map(({ id, x, z }) => {
+      const radius = COMPACT_SPIRAL_STAIR.radiusFeet / 5;
+      const segments = COMPACT_SPIRAL_STAIR.openingSegments;
+      return derivative(id, timberFloor, {
+        groundOverlay: true,
+        meshCutouts: [
+          {
+            min: { x: x - radius, y: -100, z: z - radius },
+            max: { x: x + radius, y: 100, z: z + radius },
+            planes: Array.from({ length: segments }, (_, index) => {
+              const angle = ((index + 0.5) * Math.PI * 2) / segments;
+              const nx = Math.cos(angle),
+                nz = Math.sin(angle);
+              return {
+                normal: { x: nx, y: 0, z: nz },
+                distance: nx * x + nz * z + radius * Math.cos(Math.PI / segments),
+              };
+            }),
+          },
+        ],
+      });
+    }),
     ...HEARTHFOLD_CARGO_PLANKS.flatMap((keys, row) =>
       keys.map((id, width) =>
         derivative(id, timberFloor, {

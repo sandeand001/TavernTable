@@ -4212,6 +4212,266 @@
       "bytes": 622580,
       "sourceSha256": "2c019d3bf2fa4fc1a760bc9adcee0a130bdf674c59dcb87be45f8c780605b3b3",
       "sha256": "e4c50f75b588e01ee8c790a2f94623fc7876788e8bc252ffbd89f1562f47055b"
+    },
+    {
+      "assetId": "hearthfold-defences-body-corner-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_Corner_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-body-corner-01.ttasset",
+      "bytes": 762276,
+      "sourceSha256": "20c19ece65e71fe9d4920166c8a37571030d3714a142469684505dc7749e112f",
+      "sha256": "f925a7522877a2487cf2f84b81394bb4f0fd88fd15f6e9090a5c7a38fa030f25"
+    },
+    {
+      "assetId": "hearthfold-defences-body-end-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_End_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-body-end-01.ttasset",
+      "bytes": 725396,
+      "sourceSha256": "7a40bdf612f86f19759d6d211fa2c1d8ce0bf577f5c4cf112f51d5bb756eae63",
+      "sha256": "5947464f7e4cd7b79de590a7ffa259b7f881ea56a38d7c77a78eb68d1b3a5efd"
+    },
+    {
+      "assetId": "hearthfold-defences-body-straight-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_Straight_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-body-straight-01.ttasset",
+      "bytes": 741724,
+      "sourceSha256": "b6bca4b0581a68bad59c452892dabd4be3c2328e68ad63b1a15510265b0b18c1",
+      "sha256": "f159426a9ddc828d3450f891a8236fb5f09e0c258fdc39f2594681f6180b4251"
+    },
+    {
+      "assetId": "hearthfold-defences-gatehouse-main-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Gatehouse_Main_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-gatehouse-main-01.ttasset",
+      "bytes": 1756128,
+      "sourceSha256": "d8afb88f4d4608ae57f7be9fa6917d4160034527ba2c32ea4cd054b061cadcd4",
+      "sha256": "42996eec7ac39f0525ef44b00bc3ff41b590a00adb0bdca1da3b21db3b8de4c8"
+    },
+    {
+      "assetId": "hearthfold-defences-portcullis-large-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Portcullis_Large_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-portcullis-large-01.ttasset",
+      "bytes": 624492,
+      "sourceSha256": "d09713ddecb5c3db84b5ba5d7c316e2f4e62bb1733397dbd09e2194287dc7fbc",
+      "sha256": "f6d9a8d1e1429b1c9c45980d4b1339b411c0c0fa25847f466171d882e692fda0"
+    },
+    {
+      "assetId": "hearthfold-defences-stairs-wall-walk-l-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Stairs_WallWalk_L_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-stairs-wall-walk-l-01.ttasset",
+      "bytes": 744000,
+      "sourceSha256": "18f29f150ca507d55d62ce7f4672cdfc24700e75d7e3587960830698ad2865c1",
+      "sha256": "4faed0e2f4729a4d519229cf73a3510130afe0eb93470b5527a0c05a75f3ffc1"
+    },
+    {
+      "assetId": "hearthfold-defences-top-corner-outer-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Top_CornerOuter_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-top-corner-outer-01.ttasset",
+      "bytes": 735540,
+      "sourceSha256": "a865b0c9957a939ae53aa90b71f541fc6ce89bf2929ccf6fb72d90fac04201ef",
+      "sha256": "f7926c6b057af712c84d82822be9085bdf44bbde3bb9aec5315d66237f61446f"
+    },
+    {
+      "assetId": "hearthfold-defences-top-end-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Top_End_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-top-end-01.ttasset",
+      "bytes": 735296,
+      "sourceSha256": "e6894a91055fe7291dc8b112cf6c75ee63b31d59d61ed5a2ae8909d73b2df031",
+      "sha256": "ff6363534cb48b1622ddd0645385a827629538aa614946f6fe7345ca83ac7a71"
+    },
+    {
+      "assetId": "hearthfold-defences-top-straight-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Top_Straight_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-top-straight-01.ttasset",
+      "bytes": 667236,
+      "sourceSha256": "25da15f254c52acc03a835af25add93041b4f21224d63b6f2b142f1329ae054a",
+      "sha256": "c2d45a9a2b1412e5c273935eb2764871eb49df1ba4910c5b975a2a64765f8f71"
+    },
+    {
+      "assetId": "hearthfold-defences-tower-floor-square-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Floor_Square_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-tower-floor-square-01.ttasset",
+      "bytes": 579768,
+      "sourceSha256": "f7dda70c1e5838b39dffd7a54cb71b2c6fb72faacd252d0d2d0fe168d95e9916",
+      "sha256": "71a0e6c7af09d534857a8052a2a8426ac6fe97187ded8f958db2356eef5517f5"
+    },
+    {
+      "assetId": "hearthfold-defences-tower-square-base-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Base_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-tower-square-base-01.ttasset",
+      "bytes": 776492,
+      "sourceSha256": "e9787dba5cc794161cf3dc0c21c6f88f33264bb644f8d0ee8c0ef558cb5c2b37",
+      "sha256": "50ef1a685bf0a29050ec3899246272c6c0382754d63c6eb4c0939e878e00475f"
+    },
+    {
+      "assetId": "hearthfold-defences-tower-square-mid-window-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Mid_Window_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-tower-square-mid-window-01.ttasset",
+      "bytes": 793784,
+      "sourceSha256": "7fa2ce257358370ce1ccc1c99e193c029043ecef67f8526346d51f11121b2665",
+      "sha256": "6039ca6944be3123fe5ab19a36806ec1508f4a372ff24293d0681032e86f9fcb"
+    },
+    {
+      "assetId": "hearthfold-defences-tower-square-roof-pyramid-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Roof_Pyramid_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-tower-square-roof-pyramid-01.ttasset",
+      "bytes": 660056,
+      "sourceSha256": "6ba45ddb5edd80b96f284792648a2b48a5b9028157495fb7ac2f008b7d4b480f",
+      "sha256": "25a16252233b3e69cae03e256c7b19ef3347c62228fbd4aae944fb4ba4be4235"
+    },
+    {
+      "assetId": "hearthfold-defences-windlass-capstan-01",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Windlass_Capstan_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-windlass-capstan-01.ttasset",
+      "bytes": 601940,
+      "sourceSha256": "69d4d38f233997e1820578ff7598da7a7494c3870e6e38f65a56d6198724005c",
+      "sha256": "b0ea12f2575ed75f3fd6787568212b418ec0884ada7ad5d5050e8c8090402551"
+    },
+    {
+      "assetId": "hearthfold-defences-saddle-stand-01",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Saddle_Stand_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-saddle-stand-01.ttasset",
+      "bytes": 618232,
+      "sourceSha256": "77ad4ab9910fefb92465a28eb17eef1722659bab8b30502be190ca21d67e9759",
+      "sha256": "19d4676dd69a1777fd0514e00f2077a44fa14faa91fddeec90ee391fbe34f462"
+    },
+    {
+      "assetId": "hearthfold-defences-barrel-stable-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Barrel_Stable_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-barrel-stable-01.ttasset",
+      "bytes": 470356,
+      "sourceSha256": "89832b893aafd039f329fdac3f7e13a1fffbcb6c97cf5338a40dc76373e430cd",
+      "sha256": "307fb2ed796a0bee0aa173a319895b5b215ee2c2eeac4578438bc1b2cc38e4b0"
+    },
+    {
+      "assetId": "hearthfold-defences-crate-stable-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Crate_Stable_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-crate-stable-01.ttasset",
+      "bytes": 581200,
+      "sourceSha256": "bc5439f3e3e60e0db2be0301efd34b4a3abf6de75c98805274b2771750cdc2de",
+      "sha256": "790c21c921cc3f953b0b7d2c927761ba4430977601277ac79ec010a93abe6ac2"
+    },
+    {
+      "assetId": "hearthfold-defences-feed-bin-scoop-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Feed_Bin_Scoop_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-feed-bin-scoop-01.ttasset",
+      "bytes": 547688,
+      "sourceSha256": "813ec9ad18d70cd981daed11a38b3da26566ec84f9f3e51fb88f66e1faf702be",
+      "sha256": "701f88fd297f5ce1a303183bf199ce3b77d9995ebe86fb18266a0ee9dbf49346"
+    },
+    {
+      "assetId": "hearthfold-defences-fork-hay-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Fork_Hay_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-fork-hay-01.ttasset",
+      "bytes": 421040,
+      "sourceSha256": "a7cac3855037927bce4a97264e8d8118b7674e6a49514d796e3457bd5fc87a26",
+      "sha256": "bfb1bf11d9454e84940cf5da9a54524a24b61746b7ce39c438a4fca3e93c7c7f"
+    },
+    {
+      "assetId": "hearthfold-defences-stall-divider-fit-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stall_Divider_Fit_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-stall-divider-fit-01.ttasset",
+      "bytes": 523468,
+      "sourceSha256": "8a1c84968a7557a63deb07a4d9c7f341a45713291787c5f25b15fba0bcf8be41",
+      "sha256": "f22a9ac2f0028e856e938f996e5ae5e23db4983ce06567e9766341857f112c1c"
+    },
+    {
+      "assetId": "hearthfold-defences-stall-front-half-door-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stall_Front_HalfDoor_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-stall-front-half-door-01.ttasset",
+      "bytes": 622116,
+      "sourceSha256": "43d815cb787e9a0b9bf3f828ae1487b15bef78ff14279089bf42bb6e48c2458e",
+      "sha256": "c7de0a8ebe1f3b45410331928e168545fb186a011d8ed7870f1640dbcee89d52"
+    },
+    {
+      "assetId": "hearthfold-defences-stall-manger-fit-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Stall_Manger_Fit_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-stall-manger-fit-01.ttasset",
+      "bytes": 557104,
+      "sourceSha256": "707bc190420eec5c2bea9e589b0828a3a521a07238782da568700d39c01438f5",
+      "sha256": "9ad121446c1008ec330584ec6644e9d9f0db1a3956e15adee6f2f2872370a8a9"
+    },
+    {
+      "assetId": "hearthfold-defences-straw-bedding-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Straw_Bedding_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-straw-bedding-01.ttasset",
+      "bytes": 593100,
+      "sourceSha256": "97252f425eabbd6ff5531440b3516f0ecf6f53ead5c5fb718a4e1c9e9a588244",
+      "sha256": "f727351811f9fc8c498a57d4b712c156312975734fb47e2c8fce5a0b0a720984"
+    },
+    {
+      "assetId": "hearthfold-defences-tack-rack-wall-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Tack_Rack_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-tack-rack-wall-01.ttasset",
+      "bytes": 620868,
+      "sourceSha256": "f944e47bee8f8899794710212dd8295c77f444d392289ce4308c812da989186d",
+      "sha256": "f058449a1efa0ba2107a823a418a00af2a0dfc2755826c83eac1544498973bc7"
+    },
+    {
+      "assetId": "hearthfold-defences-trough-stone-base-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Trough_StoneBase_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-trough-stone-base-01.ttasset",
+      "bytes": 565560,
+      "sourceSha256": "c30add85d7da0eff3bcd858de7d95d90558b030205e92f36df96f62b3d17a2b7",
+      "sha256": "51ac0bc5eb136ffd20cfa8948b1a23b5c161d24de1e575c041c821e04475b696"
+    },
+    {
+      "assetId": "hearthfold-defences-wheelbarrow-muck-01",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Wheelbarrow_Muck_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-defences-wheelbarrow-muck-01.ttasset",
+      "bytes": 544012,
+      "sourceSha256": "4c59b8addf81dc84b901094b46919807aa265677386ec6fec30767921b8f7633",
+      "sha256": "7ef10954c96047213cf45c07c00aa353eccb7b71c53f69c957d6459da0d3a4f4"
     }
   ]
 }

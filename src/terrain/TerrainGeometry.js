@@ -3,6 +3,12 @@ import { createStructure } from './ConstructionBlueprints.js';
 import { wallStairLayout } from './WallStairs.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { FootprintIndex } from './FootprintIndex.js';
+import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
+import {
+  isHearthfoldCityWall,
+  hearthfoldWallRunLayouts,
+  hearthfoldCityWallNavigationPoints,
+} from './HearthfoldCityWalls.js';
 import {
   createBoxCell,
   subtractCell,
@@ -11,6 +17,7 @@ import {
   clipCellToBounds,
   sweptBodyCell,
   cellIntersectsSolid,
+  clipCell,
 } from './ConvexGeometry.js';
 
 function finitePoint(point) {
@@ -166,9 +173,14 @@ export class TerrainGeometry {
       throw new Error('Map volume appearance or ownership metadata is invalid');
     if (
       throughTerrain !== undefined &&
-      (throughTerrain !== true || operation !== 'subtract' || shape !== undefined || structureId)
+      (throughTerrain !== true ||
+        operation !== 'subtract' ||
+        (normalized && normalized.kind !== 'prism') ||
+        structureId)
     )
-      throw new Error('A through-terrain opening must be an unstructured rectangular cut');
+      throw new Error(
+        'A through-terrain opening must be an unstructured rectangular cut or convex prism'
+      );
     const volume = {
       id,
       layerId,
@@ -349,6 +361,38 @@ export class TerrainGeometry {
     );
   }
 
+  getSweptGroundClearance(start, end, radius, bottom, top, belowFeet) {
+    if (!Number.isFinite(belowFeet) || belowFeet < bottom)
+      throw new RangeError('Stepped swept clearance requires a finite support limit');
+    if (this.isSweptSpaceClear(start, end, radius, bottom, top)) return { bottom, top };
+    const footprint = sweptBodyCell(start, end, radius, bottom - 1, bottom + 1);
+    if (!footprint) return null;
+    const bounds = {
+      min: { ...footprint.bounds.min, y: -Infinity },
+      max: { ...footprint.bounds.max, y: Infinity },
+    };
+    const planes = footprint.planes.filter(({ normal }) => Math.abs(normal.y) < 1e-7);
+    let floor = bottom;
+    for (const cell of this._solidCellsInBounds(bounds)) {
+      if (cell.bounds.max.y <= floor || cell.bounds.min.y > belowFeet) continue;
+      let clipped = cell;
+      for (const plane of planes) {
+        clipped = clipCell(clipped, plane);
+        if (!clipped) break;
+      }
+      if (clipped && clipped.bounds.max.y <= belowFeet + 1e-7)
+        floor = Math.max(floor, clipped.bounds.max.y);
+    }
+    const raisedTop = top + floor - bottom;
+    return this.isSweptSpaceClear(start, end, radius, floor, raisedTop)
+      ? { bottom: floor, top: raisedTop }
+      : null;
+  }
+
+  isSweptGroundSpaceClear(start, end, radius, bottom, top, belowFeet) {
+    return this.getSweptGroundClearance(start, end, radius, bottom, top, belowFeet) !== null;
+  }
+
   isCurvedSupport(surfaceId) {
     let volume = this._operations.get(surfaceId);
     const carved = !volume && typeof surfaceId === 'string' && surfaceId.endsWith(':floor');
@@ -476,16 +520,25 @@ export class TerrainGeometry {
   getNavigationPoints() {
     if (!this._navigationPoints) {
       const points = [];
-      for (const spec of this._structures.values()) {
-        if (spec.kind !== 'wall' || !spec.wallStairs) continue;
-        const layout = wallStairLayout(spec);
+      const structures = [...this._structures.values()];
+      const nativeLayouts = structures.some(isHearthfoldCityWall)
+        ? hearthfoldWallRunLayouts(structures)
+        : null;
+      for (const spec of structures) {
         const c = Math.cos(spec.angleRadians),
           s = Math.sin(spec.angleRadians);
         const transform = (p) => ({
           x: spec.xFeet + p.x * c - p.z * s,
           y: spec.baseFeet + p.y,
           z: spec.zFeet + p.x * s + p.z * c,
+          ...(isHearthfoldCityWall(spec) ? { distanceCost: true } : {}),
         });
+        for (const point of getHearthfoldVillageSupport(spec)?.navigationPointsFeet ?? [])
+          points.push({ ...transform(point), clearance: true });
+        if (isHearthfoldCityWall(spec))
+          points.push(...hearthfoldCityWallNavigationPoints(spec, structures, nativeLayouts));
+        if (spec.kind !== 'wall' || !spec.wallStairs) continue;
+        const layout = wallStairLayout(spec);
         const path = [layout.entry, ...layout.path];
         points.push(transform(path[0]));
         for (let i = 1; i < path.length; i++) {

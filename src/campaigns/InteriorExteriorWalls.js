@@ -19,7 +19,12 @@ const DIRECTIONS = {
 export function createInteriorExteriorWalls(
   map,
   openings,
-  { assetPack = 'standard', wallHeightFeet: requestedHeightFeet, wallHeightZones = [] } = {}
+  {
+    assetPack = 'standard',
+    wallHeightFeet: requestedHeightFeet,
+    wallHeightZones = [],
+    parapet = false,
+  } = {}
 ) {
   const { grid, terrain } = map;
   const mask = grid.interiorMask;
@@ -28,6 +33,8 @@ export function createInteriorExteriorWalls(
     !PLANNED_INTERIOR_BIOMES.includes(terrain.biome) ||
     !Array.isArray(mask) ||
     !Array.isArray(openings) ||
+    typeof parapet !== 'boolean' ||
+    (parapet && CAVERN_BIOME_KEYS.includes(terrain.biome)) ||
     !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack)
   )
     throw new Error('Exterior walls require a planned room footprint and its openings');
@@ -114,7 +121,7 @@ export function createInteriorExteriorWalls(
   if (
     requestedHeightFeet !== undefined &&
     (!Number.isFinite(requestedHeightFeet) ||
-      requestedHeightFeet < 10 ||
+      requestedHeightFeet < (parapet ? 1 : 10) ||
       requestedHeightFeet > 100 ||
       requestedHeightFeet < tallestWindow)
   )

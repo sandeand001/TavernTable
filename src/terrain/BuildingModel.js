@@ -523,6 +523,7 @@ export function normalizeBuilding(input, spec) {
   if (building.levels) {
     const ids = new Set(),
       { length, width } = buildingDimensions(spec);
+    const sourceElevations = getHearthfoldVillageSupport(spec)?.levelElevationsFeet;
     if (
       building.version !== 3 ||
       !Array.isArray(building.levels) ||
@@ -549,6 +550,10 @@ export function normalizeBuilding(input, spec) {
             (native) =>
               native.id === level.id &&
               Math.abs(native.elevationFeet - level.elevationFeet) < EPSILON
+          ) &&
+          !sourceElevations?.some(
+            (elevation, id) =>
+              id === level.id && Math.abs(elevation - level.elevationFeet) < EPSILON
           )) ||
         level.elevationFeet - previous < 10 ||
         !Array.isArray(level.openings) ||
@@ -683,6 +688,9 @@ export function normalizeBuilding(input, spec) {
   if (building.entryDoor !== undefined) {
     const entry = building.entryDoor;
     const span = ['east', 'west'].includes(entry?.side) ? width : length;
+    const entryWallHeight =
+      getHearthfoldVillageSupport(spec)?.entryWallHeightFeet ??
+      buildingLevelHeight({ ...spec, building }, 0);
     if (
       spec.kind !== 'building' ||
       !entry ||
@@ -692,7 +700,7 @@ export function normalizeBuilding(input, spec) {
       (entry.side !== undefined && !BUILDING_SIDES.includes(entry.side)) ||
       !finite(entry.u, 0, 1) ||
       !finite(entry.widthFeet, 2.5, span - 2) ||
-      !finite(entry.heightFeet, 5, buildingLevelHeight({ ...spec, building }, 0) - 1) ||
+      !finite(entry.heightFeet, 5, entryWallHeight - 1) ||
       entry.u * span - entry.widthFeet / 2 < 1 - EPSILON ||
       entry.u * span + entry.widthFeet / 2 > span - 1 + EPSILON
     )

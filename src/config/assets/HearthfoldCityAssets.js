@@ -670,7 +670,7 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     ...definition,
     cityKind: kind,
     origin: Object.freeze({ x: 0, z: 0 }),
-    mode: definition.nativeInterior ? undefined : 'separate',
+    mode: definition.mode ?? (definition.nativeInterior ? undefined : 'separate'),
     floorMetres,
     doorU: main.u,
     ...(main.side === 'south' ? {} : { doorSide: main.side }),
@@ -690,7 +690,17 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     ),
     sourceWindows: Object.freeze(windows.map(Object.freeze)),
     sourceDoorPositions: Object.freeze(
-      Object.fromEntries(doors.map(({ id, point }) => [id, Object.freeze(point)]))
+      Object.fromEntries(
+        doors.map(({ id, point }) => [
+          id,
+          Object.freeze({
+            ...point,
+            ...(definition.doorThresholdMetres?.[id] === undefined
+              ? {}
+              : { y: definition.doorThresholdMetres[id] }),
+          }),
+        ])
+      )
     ),
     sourceDoorOutlines: Object.freeze(
       Object.fromEntries(

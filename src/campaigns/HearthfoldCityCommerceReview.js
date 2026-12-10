@@ -24,6 +24,22 @@ import { HEARTHFOLD_CITY_CRAFTS } from '../config/assets/HearthfoldCityCraftAsse
 import { HEARTHFOLD_CITY_HOSPITALITY } from '../config/assets/HearthfoldCityHospitalityAssets.js';
 import { HEARTHFOLD_CITY_CIVIC } from '../config/assets/HearthfoldCityCivicAssets.js';
 import { HEARTHFOLD_CITY_SERVICES } from '../config/assets/HearthfoldCityServicesAssets.js';
+import { HEARTHFOLD_CITY_DEFENCES } from '../config/assets/HearthfoldCityDefenceAssets.js';
+import {
+  getHearthfoldVillageSupport,
+  HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS,
+} from '../config/assets/HearthfoldVillageAssets.js';
+import { hearthfoldCityDefenceInteriorPlan } from './HearthfoldCityDefencePlans.js';
+import {
+  HEARTHFOLD_DEFENCE_FURNISHINGS,
+  HEARTHFOLD_DEFENCE_YARD_FURNISHINGS,
+  HEARTHFOLD_DEFENCE_PROGRAMMES,
+} from './HearthfoldCityDefenceFurnishings.js';
+import {
+  createHearthfoldCityWall,
+  extendHearthfoldCityWall,
+  rebuildHearthfoldCityWalls,
+} from '../terrain/HearthfoldCityWalls.js';
 import {
   HEARTHFOLD_SERVICES_FURNISHINGS,
   HEARTHFOLD_SERVICES_YARD_FURNISHINGS,
@@ -50,14 +66,21 @@ import {
 import {
   createHearthfoldVillageSupport,
   hearthfoldVillageInteriorWindows,
+  hearthfoldVillageWindowFacades,
 } from '../terrain/generation/HearthfoldVillageSupport.js';
 import {
   hearthfoldAuthoredPlacement,
   hearthfoldTimberFloorPlacements,
 } from '../terrain/generation/HearthfoldPlacements.js';
-import { HEARTHFOLD_INTERIOR_WINDOWS } from '../config/assets/HearthfoldAssets.js';
+import {
+  HEARTHFOLD_INTERIOR_WINDOWS,
+  HEARTHFOLD_COTTAGE_KIT,
+} from '../config/assets/HearthfoldAssets.js';
 import { applyHearthfoldShelfFinishes } from '../terrain/generation/HearthfoldCottage.js';
-import { getConstructionPalette } from '../config/biome/ConstructionPalettes.js';
+import {
+  getConstructionPalette,
+  getConstructionAppearance,
+} from '../config/biome/ConstructionPalettes.js';
 import {
   buildConstructionAssets,
   releaseConstructionAssets,
@@ -190,13 +213,30 @@ const PROFILES = {
   ...HEARTHFOLD_CITY_HOSPITALITY,
   ...HEARTHFOLD_CITY_CIVIC,
   ...HEARTHFOLD_CITY_SERVICES,
+  ...HEARTHFOLD_CITY_DEFENCES,
 };
+const DEFENCE_DESIGNS = Object.freeze(
+  Object.fromEntries(
+    Object.entries({
+      cityGuardhouse: { x: 70, z: 70 },
+      cityPublicStable: { x: 200, z: 70 },
+      cityGatehouse: { x: 70, z: 200 },
+    }).map(([kind, design]) => [
+      kind,
+      {
+        ...design,
+        floors: HEARTHFOLD_DEFENCE_PROGRAMMES[kind].map((floor) => floor.name),
+      },
+    ])
+  )
+);
 const FURNISHINGS = {
   ...HEARTHFOLD_COMMERCE_FURNISHINGS,
   ...HEARTHFOLD_CRAFT_FURNISHINGS,
   ...HEARTHFOLD_HOSPITALITY_FURNISHINGS,
   ...HEARTHFOLD_CIVIC_FURNISHINGS,
   ...HEARTHFOLD_SERVICES_FURNISHINGS,
+  ...HEARTHFOLD_DEFENCE_FURNISHINGS,
 };
 const YARD_FURNISHINGS = {
   ...HEARTHFOLD_COMMERCE_YARD_FURNISHINGS,
@@ -204,9 +244,11 @@ const YARD_FURNISHINGS = {
   ...HEARTHFOLD_HOSPITALITY_YARD_FURNISHINGS,
   ...HEARTHFOLD_CIVIC_YARD_FURNISHINGS,
   ...HEARTHFOLD_SERVICES_YARD_FURNISHINGS,
+  ...HEARTHFOLD_DEFENCE_YARD_FURNISHINGS,
 };
 
 export function hearthfoldCityCommerceInteriorPlan(kind) {
+  if (DEFENCE_DESIGNS[kind]) return hearthfoldCityDefenceInteriorPlan(kind);
   const profile = PROFILES[kind];
   const design =
     DESIGNS[kind] ??
@@ -387,12 +429,15 @@ function rooms(scene, map, kind, floor) {
     depth = map.building?.widthFeet ?? map.grid.rows * 5;
   const offsetX = map.building?.offsetX ?? 0,
     offsetZ = map.building?.offsetZ ?? 0;
+  const sourceCoordinates = !!DEFENCE_DESIGNS[kind];
   if (
     (kind === 'cityBakery' ||
       kind === 'cityInn' ||
       CIVIC_DESIGNS[kind] ||
-      SERVICES_DESIGNS[kind]) &&
-    floor === 0
+      SERVICES_DESIGNS[kind] ||
+      kind === 'cityGuardhouse' ||
+      kind === 'cityGatehouse') &&
+    (floor === 0 || (kind === 'cityGatehouse' && floor === 3))
   ) {
     const mask = map.terrain.geometry.volumes.find((volume) =>
       volume.id.endsWith(':outside:block')
@@ -410,11 +455,12 @@ function rooms(scene, map, kind, floor) {
       map,
       `${kind}-${floor}-${id}`,
       name,
-      offsetX + width - (x1 + x2) / 2,
-      offsetZ + depth - (z1 + z2) / 2,
+      offsetX + (sourceCoordinates ? (x1 + x2) / 2 : width - (x1 + x2) / 2),
+      offsetZ + (sourceCoordinates ? (z1 + z2) / 2 : depth - (z1 + z2) / 2),
       length,
       x1 === x2 ? Math.PI / 2 : 0,
-      door
+      door,
+      getConstructionAppearance('town', kind === 'cityGatehouse' ? (floor === 3 ? 4 : 5) : 0)
     );
   };
   const wall = (id, x1, z1, x2, z2, gap = null, name = '') => {
@@ -513,6 +559,16 @@ function rooms(scene, map, kind, floor) {
   } else if (kind === 'cityInfirmary') {
     wall('dispensary', 0, 20, 25, 20, [10, 15], 'Dispensary');
     wall('ward-treatment', 25, 20, 25, 45, [15, 20], 'Ward and treatment');
+  } else if (kind === 'cityGuardhouse' && floor === 0) {
+    wall('watch-office', 10, 25, 35, 25, [10, 15], 'Duty office and watch stair');
+  } else if (kind === 'cityGatehouse' && floor === 0) {
+    wall('west-duty', 25, 0, 25, 30, [20, 25], 'West duty room');
+    wall('east-duty', 40, 0, 40, 30, [20, 25], 'East inspection room');
+  } else if (kind === 'cityGatehouse' && floor === 3) {
+    wall('operating-west', 25, 10, 25, 25);
+    wall('operating-east', 40, 10, 40, 25);
+    wall('operating-rear', 25, 25, 40, 25);
+    wall('operating-front', 25, 10, 40, 10, [5, 10], 'Gate operating house');
   }
   if (kind === 'butcherShop') {
     for (const [id, x, y, z, w, h, d] of [
@@ -531,7 +587,7 @@ function rooms(scene, map, kind, floor) {
   }
 }
 
-function entrances(scene, ownerId, maps, spec, kind) {
+function entrances(scene, ownerId, maps, spec, kind, entryIds = null) {
   const definitions = {
     marketHall: { main: ['south', 15, 65], rear: ['north', 15, 0] },
     apothecary: { main: ['south', 15, 45], rear: ['north', 25, 0] },
@@ -562,9 +618,17 @@ function entrances(scene, ownerId, maps, spec, kind) {
       'armoury-court': ['west', 20, 45],
       'kitchen-court': ['east', 20, 20],
     },
+    cityGuardhouse: { main: ['south', 20, 50] },
+    cityGatehouse: {
+      main: ['south', 30, 40],
+      rear: ['north', 30, 0],
+      'west-wallwalk': ['west', 15, 0, 1],
+      'east-wallwalk': ['east', 15, 25, 2],
+    },
   };
   const profile = PROFILES[kind];
   for (const entry of buildingExteriorDoors(spec)) {
+    if (entryIds && !entryIds.includes(entry.id)) continue;
     let pose = definitions[kind][entry.id];
     if (!pose && kind === 'marketHall') {
       const point = profile.sourceDoorPositions[entry.id];
@@ -573,11 +637,21 @@ function entrances(scene, ownerId, maps, spec, kind) {
     }
     if (!pose)
       throw new Error('Every approved exterior opening needs a connected interior endpoint');
-    connectHearthfoldInteriorDoor(scene, ownerId, maps[entry.floor].id, spec, pose[1], pose[2], {
-      side: pose[0],
-      ...(entry.id === 'main' ? {} : { entryId: entry.id }),
-    });
-    if (kind === 'marketHall') scene.logicalPassages.at(-1).open = true;
+    connectHearthfoldInteriorDoor(
+      scene,
+      ownerId,
+      maps[pose[3] ?? entry.floor].id,
+      spec,
+      pose[1],
+      pose[2],
+      {
+        side: pose[0],
+        kind: profile.openEntrances?.includes(entry.id) ? 'outside' : 'door',
+        ...(entry.id === 'main' ? {} : { entryId: entry.id }),
+      }
+    );
+    if (kind === 'marketHall' || (kind === 'cityGatehouse' && entry.id === 'main'))
+      scene.logicalPassages.at(-1).open = true;
   }
 }
 
@@ -617,8 +691,9 @@ function prepareCityTradeLayout(input, context, options, designs, title) {
   const ownerId = initial.id;
   ensureCampaignLocations(scene);
   const owner = initial.owner;
-  owner.grid.cols = Math.max(40, owner.grid.cols);
-  owner.grid.rows = Math.max(40, owner.grid.rows);
+  const exteriorCells = designs === DEFENCE_DESIGNS ? 90 : 40;
+  owner.grid.cols = Math.max(exteriorCells, owner.grid.cols);
+  owner.grid.rows = Math.max(exteriorCells, owner.grid.rows);
   owner.terrain.heights = Array.from({ length: owner.grid.rows }, () =>
     Array(owner.grid.cols).fill(0)
   );
@@ -632,6 +707,18 @@ function prepareCityTradeLayout(input, context, options, designs, title) {
   for (const [kind, design] of Object.entries(designs)) {
     const exterior = scene.maps.find(({ id }) => id === ownerId);
     const profile = PROFILES[kind];
+    if (profile.exteriorOnly) {
+      const spec = createStructure(
+        createHearthfoldVillageSupport(kind, {
+          id: `playable-commerce-${kind}`,
+          xFeet: design.x,
+          zFeet: design.z,
+        })
+      );
+      exterior.terrain.geometry.structures.push(spec);
+      exterior.terrain.geometry.volumes.push(...structureVolumes(spec));
+      continue;
+    }
     if (profile.nativeInterior) {
       const spec = createStructure(
         createHearthfoldVillageSupport(kind, {
@@ -684,7 +771,7 @@ function prepareCityTradeLayout(input, context, options, designs, title) {
       )
     );
     for (const [floor, map] of maps.entries()) {
-      map.terrain.constructionVariant = 0;
+      map.terrain.constructionVariant = kind === 'cityGatehouse' ? 5 : 0;
       map.terrain.geometry.version = Math.max(3, map.terrain.geometry.version);
       map.terrain.geometry.structures ??= [];
       scene.connections ??= [];
@@ -729,15 +816,24 @@ function prepareCityTradeLayout(input, context, options, designs, title) {
       bindHearthfoldOutsideEntrance(scene, layout, prepared.outsideMaps[0], ownerId, passage);
     }
     scene = reconcileBuildingScene(scene, context, { ownerMapId: ownerId });
-    for (const [floor, map] of maps.entries()) {
+    for (const [areaIndex, map] of maps.entries()) {
       const inside = scene.maps.find(({ id }) => id === map.id);
-      inside.terrain.placeables = hearthfoldVillageInteriorWindows(inside, spec, floor);
+      const floor = plan.floors.findIndex((floor) => floor.id === plan.areas[areaIndex].floorId);
+      const windowOptions = DEFENCE_DESIGNS[kind] ? { areaIndex } : {};
+      inside.terrain.placeables = hearthfoldVillageInteriorWindows(
+        inside,
+        spec,
+        floor,
+        windowOptions
+      );
+      if (!hearthfoldVillageWindowFacades(spec, floor, windowOptions).length) continue;
       addHearthfoldWindows(
         scene,
         scene.maps.find(({ id }) => id === ownerId),
         inside,
         floor,
-        spec
+        spec,
+        windowOptions
       );
     }
   }
@@ -785,13 +881,191 @@ export function prepareHearthfoldCityServicesLayout(input, context, options = {}
   return prepareCityTradeLayout(input, context, options, SERVICES_DESIGNS, 'City Services');
 }
 
+export function prepareHearthfoldCityDefencesLayout(input, context, options = {}) {
+  const scene = prepareCityTradeLayout(
+    input,
+    context,
+    options,
+    DEFENCE_DESIGNS,
+    'City Watch, Stable and Defences'
+  );
+  const owner = scene.maps.find((map) => map.id === scene.view.mapId);
+  const walls = [
+    createHearthfoldCityWall({
+      id: 'city-wall-patrol-0',
+      xFeet: 200,
+      zFeet: 200,
+      bays: 4,
+      wallStairs: true,
+    }),
+  ];
+  for (const [index, degrees] of [0, 45, 17, -30].entries())
+    walls.push(
+      extendHearthfoldCityWall(walls.at(-1), {
+        id: `city-wall-patrol-${index + 1}`,
+        bays: 3,
+        turnRadians: (degrees * Math.PI) / 180,
+      })
+    );
+  const loop = [
+    createHearthfoldCityWall({ id: 'city-wall-loop-0', xFeet: 320, zFeet: 100, bays: 3 }),
+  ];
+  for (let index = 1; index < 4; index++)
+    loop.push(
+      extendHearthfoldCityWall(loop.at(-1), {
+        id: `city-wall-loop-${index}`,
+        bays: 3,
+        turnRadians: -Math.PI / 2,
+      })
+    );
+  owner.terrain.geometry = rebuildHearthfoldCityWalls({
+    ...owner.terrain.geometry,
+    structures: [...owner.terrain.geometry.structures, ...[...walls, ...loop].map(createStructure)],
+  });
+  scene.view.camera.target = {
+    x: (195 * owner.grid.tileWorldSize) / 5,
+    y: 0,
+    z: (160 * owner.grid.tileWorldSize) / 5,
+  };
+  return validateScene(scene, context);
+}
+
+function gatehouseOperatingHouseFloor(placement) {
+  const x = (placement.gridX + 0.5 + (placement.gridOffsetX ?? 0)) * 5 + 2.5;
+  const z = (placement.gridY + 0.5 + (placement.gridOffsetY ?? 0)) * 5 - 2.5;
+  return x > 25 && x < 40 && z > 10 && z < 25;
+}
+
+const GATEHOUSE_FLOOR_SKINS = new Set([
+  HEARTHFOLD_COTTAGE_KIT.floor,
+  ...HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS.map((part) => part.id),
+]);
+
+function savedGatehouseMaps(scene, { ownerMapId, structureId }) {
+  const owner = scene.maps.find((map) => map.id === ownerMapId);
+  const spec = owner?.terrain.geometry?.structures?.find((spec) => spec.id === structureId);
+  if (getHearthfoldVillageSupport(spec)?.cityKind !== 'cityGatehouse')
+    throw new Error('Choose the existing source-native city gatehouse to update');
+  const main = scene.logicalPassages.find(
+    (passage) =>
+      passage.version === 5 &&
+      passage.building.ownerMapId === ownerMapId &&
+      passage.building.structureId === structureId &&
+      (passage.building.entryId ?? 'main') === 'main'
+  );
+  const layout =
+    main &&
+    scene.interiorLayouts.find((layout) =>
+      layout.areas.some((area) => area.mapId === main.ends[1].mapId)
+    );
+  if (!layout)
+    throw new Error('The saved gatehouse must retain its original connected playing areas');
+  const maps = [0, 1, 2, 3].map((index) => {
+    const area = layout.areas.find((area) => area.areaId === `cityGatehouse-room-${index}`);
+    return area && scene.maps.find((map) => map.id === area.mapId);
+  });
+  if (maps.some((map) => !map))
+    throw new Error('The four accepted gatehouse areas must be preserved');
+  return { owner, spec, main, maps };
+}
+
+function stoneGatehouseFloor(map, index) {
+  const appearance = getConstructionAppearance('town', 5);
+  map.terrain.constructionVariant = 5;
+  map.terrain.placeables = map.terrain.placeables.filter(
+    (placement) => !GATEHOUSE_FLOOR_SKINS.has(placement.modelKey)
+  );
+  for (const wall of map.terrain.geometry.structures ?? []) {
+    if (wall.id.startsWith(`cityGatehouse-${index}-`)) wall.appearance = { ...appearance };
+  }
+  for (const volume of map.terrain.geometry.volumes) {
+    if (volume.id.startsWith(`cityGatehouse-${index}-`) && volume.operation === 'add') {
+      volume.materialColor = appearance.wallColor;
+      volume.materialStyle = appearance.wallMaterial;
+    }
+  }
+}
+
+export function updateHearthfoldCityGatehouseEntryMaterials(input, context, binding) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { maps } = savedGatehouseMaps(scene, binding);
+  stoneGatehouseFloor(maps[0], 0);
+  return validateScene(scene, context);
+}
+
+export function updateHearthfoldCityGatehouseTowerMaterials(input, context, binding) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { maps } = savedGatehouseMaps(scene, binding);
+  for (const index of [1, 2]) stoneGatehouseFloor(maps[index], index);
+  return validateScene(scene, context);
+}
+
+export function upgradeHearthfoldCityGatehouse(input, context, { ownerMapId, structureId }) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { owner, spec, main, maps } = savedGatehouseMaps(scene, { ownerMapId, structureId });
+  for (const index of [0, 1, 2]) stoneGatehouseFloor(maps[index], index);
+  if (main.kind === 'outside') {
+    main.kind = 'door';
+    main.open = true;
+    main.locked = false;
+  }
+  const raised = ['west-wallwalk', 'east-wallwalk'].filter(
+    (entryId) =>
+      !scene.logicalPassages.some(
+        (passage) =>
+          passage.version === 5 &&
+          passage.building.ownerMapId === ownerMapId &&
+          passage.building.structureId === structureId &&
+          passage.building.entryId === entryId
+      )
+  );
+  entrances(scene, ownerMapId, maps, spec, 'cityGatehouse', raised);
+  const cuts = structureVolumes(spec).filter(
+    (volume) =>
+      volume.operation === 'subtract' &&
+      ['west-wallwalk-door', 'east-wallwalk-door'].some((name) => volume.id.endsWith(name))
+  );
+  if (cuts.length !== 2)
+    throw new Error('The native wall-walk openings must have their measured physical cuts');
+  for (const cut of cuts)
+    if (!owner.terrain.geometry.volumes.some((volume) => volume.id === cut.id))
+      owner.terrain.geometry.volumes.push(cut);
+  const top = maps[3],
+    appearance = getConstructionAppearance('town', 4);
+  if (top.name === 'Gate operation and parapet patrol representation')
+    top.name = HEARTHFOLD_DEFENCE_PROGRAMMES.cityGatehouse[3].name;
+  if ((top.terrain.constructionVariant ?? 0) === 0) top.terrain.constructionVariant = 5;
+  top.terrain.placeables = top.terrain.placeables.filter(
+    (placement) =>
+      !GATEHOUSE_FLOOR_SKINS.has(placement.modelKey) || gatehouseOperatingHouseFloor(placement)
+  );
+  for (const wall of top.terrain.geometry.structures) {
+    if (wall.id.startsWith('cityGatehouse-3-operating-')) wall.appearance = { ...appearance };
+  }
+  for (const volume of top.terrain.geometry.volumes) {
+    if (volume.id.startsWith('cityGatehouse-3-operating-') && volume.operation === 'add') {
+      volume.materialColor = appearance.wallColor;
+      volume.materialStyle = appearance.wallMaterial;
+    }
+  }
+  return validateScene(scene, context);
+}
+
 export function hearthfoldCityCommercePlacements(kind, floor, map) {
   const profile = PROFILES[kind];
   const recipe = FURNISHINGS[kind]?.[floor];
   if (!profile || !Number.isInteger(floor) || !recipe || !Array.isArray(map?.terrain?.placeables))
     throw new Error('Commerce furnishings require an approved floor and map');
+  const flooring =
+    kind === 'cityGatehouse'
+      ? floor === 3
+        ? hearthfoldTimberFloorPlacements(map).filter(gatehouseOperatingHouseFloor)
+        : []
+      : !profile.nativeInterior
+        ? hearthfoldTimberFloorPlacements(map)
+        : [];
   const placements = [
-    ...(profile.nativeInterior ? [] : hearthfoldTimberFloorPlacements(map)),
+    ...flooring,
     ...map.terrain.placeables.filter(({ modelKey }) =>
       HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey)
     ),
@@ -809,7 +1083,12 @@ export function hearthfoldCityCommercePlacements(kind, floor, map) {
       )
     ),
   ];
-  return applyHearthfoldShelfFinishes(placements, map, profile.version, floor);
+  const plan =
+    DEFENCE_DESIGNS[kind] && !profile.exteriorOnly ? hearthfoldCityDefenceInteriorPlan(kind) : null;
+  const physicalFloor = plan
+    ? plan.floors.findIndex((level) => level.id === plan.areas[floor].floorId)
+    : floor;
+  return applyHearthfoldShelfFinishes(placements, map, profile.version, physicalFloor);
 }
 
 async function prepareCityTradeReview(input, context, gameManager, options, designs, layout) {
@@ -832,6 +1111,7 @@ async function prepareCityTradeReview(input, context, gameManager, options, desi
   });
   releaseConstructionAssets(construction);
   for (const [kind, design] of Object.entries(designs)) {
+    if (PROFILES[kind].exteriorOnly) continue;
     if (PROFILES[kind].nativeInterior) {
       const map = scene.maps.find(
         (map) => map.building?.structureId === `playable-commerce-${kind}`
@@ -922,6 +1202,17 @@ export function prepareHearthfoldCityServicesReview(input, context, gameManager,
     options,
     SERVICES_DESIGNS,
     prepareHearthfoldCityServicesLayout
+  );
+}
+
+export function prepareHearthfoldCityDefencesReview(input, context, gameManager, options = {}) {
+  return prepareCityTradeReview(
+    input,
+    context,
+    gameManager,
+    options,
+    DEFENCE_DESIGNS,
+    prepareHearthfoldCityDefencesLayout
   );
 }
 

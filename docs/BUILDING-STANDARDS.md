@@ -45,6 +45,9 @@ The completed catalogue receives a separate review tracked in
   activity and capacity rather than copying the exterior footprint literally.
 - Open workshops and barns retain their native footprint rather than acquiring
   expanded interiors.
+- Unenclosed city walls, wall-walks and their access stairs share the exterior's
+  physical map. Do not create a duplicate interior map for outdoor circulation.
+  Real enclosed wall chambers or passages require a separate explicit design.
 - Preserve accepted dimensions during furnishing revisions. Floor-plan changes
   require a separate design decision.
 - Massively expanded interiors must be identified, intentional exceptions.
@@ -57,6 +60,37 @@ The completed catalogue receives a separate review tracked in
 | Inn/tavern | Appropriate seating, stocked service areas and shared/private spaces |
 | Healer | Treatment capacity, supplies and clear access to beds |
 | Sacred/civic building | Gathering space, circulation and purpose-specific fixtures |
+
+### Modular outdoor walls
+
+- Compose longer walls from repeatable, unscaled bays. Match the actual source
+  pitch; do not repeat a standalone assembly's shortened ends, returned corners
+  or access stair at every join. Caps and returns belong only at exposed ends;
+  closed runs have none.
+- Keep stairs as deliberately placed access attachments. Extending a run must
+  not duplicate its stair or obstruct an existing stair landing.
+- Collinear and non-right-angle connections need real joined masonry, deck and
+  parapet geometry, not overlapping sealed ends or a rotated 90-degree corner.
+  Preserve the selected wall headings without silently forcing right angles or
+  inserting a tower at every bend.
+- Preserve a continuous five-foot patrol route, matching deck elevations,
+  collision, visibility and support through each join. If a tight bend cannot
+  meet those requirements, show the conflict explicitly rather than hiding a
+  gap, narrowing the route or allowing movement through stone.
+- Reuse shared wall construction, rotation/snapping and edit/Undo behavior, not
+  a rectangular building's interior-join mechanism. The complete wall run,
+  corners, stairs and walk remain in the same exterior physical map.
+
+The native city-wall controls are in the DM's Terrain panel under
+**Hearthfold city walls**. Place full bays or extend either endpoint with a
+relative turn in degrees; headings are not restricted to cardinal angles.
+New extensions omit stairs unless explicitly requested. Select a segment to
+edit its position/stair offset or remove it. Endpoint snapping previews the
+actual joined collision/deck geometry as a wireframe without changing saved
+terrain; Apply commits it, while Cancel or Escape discards it. Terrain
+Undo/Redo applies to committed changes. Unsupported branching, obstructed
+stairs and invalid tight or intersecting joins must report a conflict, not
+silently alter the requested layout.
 
 ## 3. Occupied, purpose-specific density
 
@@ -98,6 +132,18 @@ is necessary, but does not make a placement believable or useful.
 
 - Plan continuous five-foot circulation routes using actual model bounds.
 - Keep entrances, door swings, windows, stairs, landings and workstations usable.
+- Size spiral wells for their intended use, with normal-rise treads and a solid
+  floor-level upper landing. Align the guard opening with the actual exit route;
+  showing only three descending treads must not remove the connecting landing.
+- Lower stair entries and the first visible treads must open the ordinary
+  traversal interaction, including compact spirals. Preserve top access and
+  normal wall, furniture and creature click occlusion.
+- Clip decorative floor skins to the same actual shaft as the physical floor and
+  grid. A valid opening must not remain hidden under complete timber tiles;
+  preserve supported flooring at the corners of a round well's bounding square.
+- Authored stair and angled patrol guides must support ordinary full-size walking,
+  not only scripted crossing or collision probes. Dense physical guide points
+  charge actual travel distance rather than an extra five feet for every sample.
 - Keep the full physical door opening and both approaches clear. A clear
   centreline does not excuse shelving or furniture covering part of the doorway.
 - Loading platforms need an open cargo face. Do not put a balcony guard rail
@@ -105,6 +151,41 @@ is necessary, but does not make a placement believable or useful.
   and structural supports when adapting a source balcony for this purpose.
 - Doors between rooms already visible on the same map offer door-state controls,
   not a redundant view/travel action. Entrances to another map retain navigation.
+- Exterior-only native buildings cut away only the connected roof range above
+  the selected or focused creature. Unselected creatures and open courtyards
+  do not hide roofs. Restore the roof on deselection, departure or standing
+  on/above it; keep roof collision, support and saved geometry unchanged.
+- Native open-sided roofs must not intercept a selected ground creature's
+  ordinary walking clicks. Preserve real wall occlusion and roof selection for
+  flying, climbing and on-roof creatures; this is a picking rule, not a collision
+  exemption or a separate stable interior map.
+- A gatehouse road arch stays at road level. Raised tower openings connect to
+  their actual tower floor and wall-walk sill, not a ground-floor substitute.
+  Wall-walk entrances do not invent floating porches when no wall is attached.
+  Its road-level entry uses the exterior's stone floor and walls, including
+  authored partitions; remove obsolete timber floor skins rather than covering them.
+  Carry that stone finish through both middle tower rooms. Retain timber floor
+  skins only where intended, such as the upper wooden machinery house.
+- Distinguish an outdoor stone parapet walk from its cutaway wooden machinery
+  house. Remove obsolete interior floor skins outside that house rather than
+  layering another floor over them.
+- A native portcullis reuses saved door state, its original unscaled model and
+  measured lattice collision. Its capstan offers state controls, not travel to
+  the gateway; player commands require proximity and sight to the actual wheel.
+  DM controls retain their normal override. Occupants do not prevent lowering:
+  the DM adjudicates displacement and damage, with neither applied automatically.
+  Animate gate travel for existing outside host and player observers, preserving
+  progress across presentation rebuilds and reversals. Reopening a saved gate
+  initializes at its saved endpoint. Public clients use a separate movable
+  original, not a duplicate static pooled prop. Long snapshot/frame stalls must
+  not skip its visible travel. Collision still follows authoritative door state.
+- Clicking an outdoor wall walk offers normal supported walking, climbing or
+  clear flight with full creature clearance and movement costs, plus DM camera
+  focus. Freestanding walls remain on the actual exterior map, without an
+  invented interior. Gatehouse detail-view transfers require first reaching the
+  real exterior parapet and retain a supported return landing. Mantling its
+  higher coping must end on actual supported stone with full body clearance;
+  ordinary movement limits and partial-climb holds still apply.
 - Shelves and equipment require access from their working/front side, not merely
   an adjacent reachable cell.
 - Chairs face tables, paired benches face each other, and wall fixtures face into

@@ -8,6 +8,39 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { connectionFeatureBounds } from '../../campaigns/CampaignConnections.js';
 import { WALKABLE_RAMP_NORMAL_Y, WALKABLE_ROOF_NORMAL_Y } from '../../terrain/SurfaceNavigation.js';
+import { volumeIntervalAt } from '../../terrain/TerrainVolumeShape.js';
+
+function openRoofMovementHit(gm, hit, normal) {
+  if (!hit.point || !normal || Math.abs(normal.y) < 0.45) return false;
+  const regions = gm.threeSceneManager.scene.getObjectByName?.('ConstructionAssets')?._roofCutaways;
+  if (!regions?.length) return false;
+  const selected =
+    gm.token3DAdapter?.getSelectedToken?.() ??
+    gm.placedTokens?.find((token) => token.id === gm.campaignView?.focusTokenId);
+  if (
+    !selected ||
+    selected.flightActive ||
+    gm.token3DAdapter?.isWallAttached?.(selected) ||
+    !Number.isFinite(selected.world?.y) ||
+    (selected.mapId && selected.mapId !== gm.campaignMapId) ||
+    (hit.object.userData.campaignMapId && hit.object.userData.campaignMapId !== gm.campaignMapId)
+  )
+    return false;
+  const scale = 5 / gm.spatial.tileWorldSize;
+  const height = hit.point.y * scale,
+    feet = selected.world.y * scale;
+  return regions.some((region) =>
+    region.roofs.some(({ volume, cell }) => {
+      const interval = volumeIntervalAt(volume, cell, hit.point.x * scale, hit.point.z * scale);
+      return (
+        interval &&
+        feet < interval.bottom - 1e-5 &&
+        height >= interval.bottom - 1e-5 &&
+        height <= interval.top + 1e-5
+      );
+    })
+  );
+}
 
 export class PickingService {
   // ── Constructor ───────────────────────────────────────────────────
@@ -149,7 +182,10 @@ export class PickingService {
       this._terrainIntersections.sort((a, b) => a.distance - b.distance);
       if (this._terrainIntersections.length) {
         const firstHit = this._terrainIntersections.find(
-          (hit) => !hit.object.userData.accessIndicator && !hit.object.userData.accessHitTarget
+          (hit) =>
+            !hit.object.userData.accessIndicator &&
+            !hit.object.userData.accessHitTarget &&
+            !openRoofMovementHit(gm, hit, this._extractWorldFaceNormal(hit))
         );
         if (firstHit?.point) {
           terrainDistance = Number.isFinite(firstHit.distance) ? firstHit.distance : Infinity;
@@ -454,7 +490,11 @@ export class PickingService {
           ...(hitTargets?.visible ? hitTargets.children : []),
         ];
         for (const hit of this._raycaster.intersectObjects(targets, false)) {
-          const passage = passages.get(hit.object.userData.passageId);
+          const access = hit.object.userData.outdoorAccess;
+          const passage =
+            passages.get(hit.object.userData.passageId) ||
+            hit.object.userData.controlDoor ||
+            (access ? { id: access.id, kind: 'outdoor-access' } : null);
           if (
             passage &&
             !hiddenWindows.has(passage.id) &&
@@ -464,6 +504,7 @@ export class PickingService {
               connection: passage,
               distance: hit.distance,
               world: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+              ...(hit.object.userData.controlOnly ? { controlOnly: true } : {}),
             };
         }
       }

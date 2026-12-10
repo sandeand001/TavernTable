@@ -20,6 +20,10 @@ import { canRemainAirborne } from '../../../rules/falling.js';
 import { boundsIntersectSolid } from '../../../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 import { isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
+import {
+  planOutdoorWallAccess,
+  assertOutdoorFlightSegment,
+} from '../../../campaigns/OutdoorWallAccess.js';
 import { campaignLandingForSupport } from '../SavedPlacements.js';
 import {
   logicalPassageLandingOccupied,
@@ -562,6 +566,26 @@ function requestFlyToPoint(token, point, { closest = false } = {}) {
   );
 }
 
+function requestOutdoorWalkFlight(token, accessId) {
+  const gm = this.gameManager,
+    range = getTokenFlightRange.call(this, token);
+  const plan = planOutdoorWallAccess(gm.campaignWorld, token, accessId, {
+    geometry: gm.terrainEngine.geometry,
+    allowanceFeet: range.speed,
+    creatureSize: token.creatureSize || 'medium',
+    occupants: gm.placedTokens.filter((actor) => actor !== token),
+  });
+  if (plan.outdoorAccess.operation !== 'fly')
+    throw new Error('Choose a physical flying approach to the walk');
+  beginFlightMove.call(this, token, plan.outdoorAccess.points, range, { outdoorAccess: true });
+  return {
+    goal: plan.outdoorAccess.points.at(-1),
+    cost: plan.costFeet,
+    distance: plan.costFeet,
+    speedMode: 'fly',
+  };
+}
+
 function requestFlightApproach(token, target, range, { closest = false } = {}) {
   if (!target || !['x', 'y', 'z'].every((axis) => Number.isFinite(target[axis])))
     throw new Error('Flight approach requires a finite destination');
@@ -669,7 +693,7 @@ function requestFlyingMovement(token, destination, range, options = {}) {
   return { goal: points.at(-1), cost, distance: cost, speedMode: 'fly' };
 }
 
-function beginFlightMove(token, points, range = null) {
+function beginFlightMove(token, points, range = null, { outdoorAccess = false } = {}) {
   this.recordStablePlacement(token);
   const combat = this.gameManager.characterServices?.combat;
   const settings = {
@@ -687,6 +711,7 @@ function beginFlightMove(token, points, range = null) {
   const job = {
     token,
     flight: true,
+    outdoorAccess,
     flightSpeed: movementSpeed(flightCharacter.call(this, token), 'fly'),
     points,
     index: 0,
@@ -799,6 +824,13 @@ function advanceFlightMotion(state, delta) {
       motion.target,
       job.current.shaftSupport
     );
+  } else if (job.outdoorAccess) {
+    const gm = this.gameManager;
+    assertOutdoorFlightSegment(gm.campaignWorld, token, motion.start, motion.target, {
+      geometry: gm.terrainEngine.geometry,
+      occupants: gm.placedTokens.filter((actor) => actor !== token),
+      creatureSize: token.creatureSize || 'medium',
+    });
   } else if (
     flightCellBlocked.call(
       this,
@@ -1039,6 +1071,7 @@ export function installFlightMotionMethods(prototype) {
   prototype.getFlightCommandAvailability = getFlightCommandAvailability;
   prototype.getTokenFlightRange = getTokenFlightRange;
   prototype.requestFlyToPoint = requestFlyToPoint;
+  prototype.requestOutdoorWalkFlight = requestOutdoorWalkFlight;
   prototype.releaseOpeningHold = releaseOpeningHold;
   prototype._dropToSurfacePoint = function (state, point) {
     dropFlight.call(this, state, { point });

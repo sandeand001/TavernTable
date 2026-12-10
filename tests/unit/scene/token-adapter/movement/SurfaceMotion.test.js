@@ -20,6 +20,10 @@ import {
   createWalkingSegment,
   sampleWalkingSegment,
 } from '../../../../../src/scene/token-adapter/movement/WalkingPath.js';
+import {
+  createHearthfoldCityWall,
+  hearthfoldNativeWallStairLayout,
+} from '../../../../../src/terrain/HearthfoldCityWalls.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(async ({ expression }) => ({
@@ -570,6 +574,7 @@ test('a live creature walks the approved stair route, spends its cost and saves 
       normal: { x: 0, y: 1, z: 0 },
       surfaceId: 'bridge',
     });
+
     expect(request?.cost).toBeGreaterThan(0);
     finish(context);
     expect(token.world).toEqual({ x: 6.5, y: 1.8, z: 2.5 });
@@ -579,6 +584,64 @@ test('a live creature walks the approved stair route, spends its cost and saves 
       kind: 'ground',
       surfaceId: 'bridge',
       world: { y: 1.8 },
+    });
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test('a live normal-sized creature animates up the native outdoor flight for its physical movement cost', () => {
+  const context = fixture(),
+    { gm, token, adapter, combat } = context;
+  const engine = new TerrainEngine(80, 80);
+  engine.placeStructure(
+    createHearthfoldCityWall({ id: 'native-access', xFeet: 100, zFeet: 100, wallStairs: true })
+  );
+  gm.terrainEngine = engine;
+  gm.cols = gm.rows = 80;
+  gm.getTerrainHeight = (x, z) => engine.getHeightAt(x, z);
+  const spec = engine.geometry.getStructures()[0],
+    stair = hearthfoldNativeWallStairLayout(spec);
+  const path = [stair.entry, ...stair.path];
+  const distance = path
+    .slice(1)
+    .reduce(
+      (sum, point, index) =>
+        sum + Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(point[axis] - path[index][axis]))),
+      0
+    );
+  const budget = Math.ceil(distance / 5 - 1e-6) * 5;
+  const world = (point) => ({
+    x: (spec.xFeet + point.x) / 5,
+    y: point.y / 5,
+    z: (spec.zFeet + point.z) / 5,
+  });
+  token.world = world(stair.entry);
+  token.gridX = Math.floor(token.world.x);
+  token.gridY = Math.floor(token.world.z);
+  token.__threeMesh.position.set(token.world.x, token.world.y, token.world.z);
+  const target = world(stair.exit);
+  const support = engine.geometry.findSupport(target.x * 5, target.z * 5, {
+    belowFeet: target.y * 5 + 1e-5,
+    clearanceFeet: 5,
+  });
+  try {
+    const request = adapter.requestMoveToSurface(token, {
+      kind: 'floor',
+      point: target,
+      normal: { x: 0, y: 1, z: 0 },
+      surfaceId: support.id,
+    });
+    expect(request).toBeTruthy();
+    expect(request.cost).toBeLessThanOrEqual(budget);
+    finish(context);
+    expect(token.world.x).toBeCloseTo(target.x);
+    expect(token.world.y).toBeCloseTo(target.y);
+    expect(token.world.z).toBeCloseTo(target.z);
+    expect(combat.status(token).movement.spent).toBe(request.cost);
+    expect(adapter.getStablePlacement(token).pose).toMatchObject({
+      kind: 'ground',
+      surfaceId: support.id,
     });
   } finally {
     adapter.disposeMovementRange();

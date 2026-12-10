@@ -1,3 +1,5 @@
+import { isHearthfoldCityWall, hearthfoldNativeWallStairLayout } from './HearthfoldCityWalls.js';
+
 export const WALL_STAIR_FIELDS = [
   'wallStairs',
   'wallStairVersion',
@@ -9,6 +11,8 @@ export const WALL_STAIR_FIELDS = [
 ];
 
 export function wallStairFootprint(spec) {
+  if (isHearthfoldCityWall(spec))
+    return { mode: 'straight', lengthFeet: 8.5 / 0.3, widthFeet: 1.7 / 0.3 };
   const setting = spec.wallStairLayout ?? 'straight';
   const mode = setting === 'auto' ? (spec.heightFeet > 10 ? 'switchback' : 'straight') : setting;
   const count = Math.ceil(spec.heightFeet / 1.25);
@@ -44,6 +48,7 @@ export function validateWallStairs(spec) {
 
 export function wallStairLayout(spec) {
   validateWallStairs(spec);
+  if (isHearthfoldCityWall(spec)) return hearthfoldNativeWallStairLayout(spec);
   const footprint = wallStairFootprint(spec);
   const reverse = spec.wallStairDirection === 'reverse',
     far = spec.wallStairSide === 'far';

@@ -36,6 +36,8 @@ import {
 } from '../../src/campaigns/PlayerPublicProtocol.js';
 import { facingAngleFromDirection } from '../../src/entities/creatures/TokenMovement.js';
 import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeDiceReplay.js';
+import { createStructure, structureVolumes } from '../../src/terrain/ConstructionBlueprints.js';
+import { createHearthfoldCityWall } from '../../src/terrain/HearthfoldCityWalls.js';
 
 const root = path.resolve(__dirname, '..', '..');
 globalThis.TextDecoder ??= TextDecoder;
@@ -314,6 +316,94 @@ async function table(
     player: participant(host.url, cookie, session.body.csrf),
   };
 }
+
+test.each(['climb', 'fly'])(
+  'an authenticated player uses real %s movement onto a native exterior wall without an interior or free teleport',
+  async (mode) => {
+    let access;
+    const { campaignId, player } = await table('2024', {
+      gridSize: 20,
+      npcPosition: { gridX: 19, gridY: 19 },
+      characterUpdates: {
+        speed: 60,
+        ...(mode === 'fly' ? { fallTraits: { flySpeed: 60, hover: true } } : {}),
+      },
+      sceneTransform: (scene, library) => {
+        const spec = createStructure(
+          createHearthfoldCityWall({ id: 'outside-wall', xFeet: 32.5, zFeet: 50, bays: 2 })
+        );
+        scene.version = 2;
+        scene.terrain.geometry = {
+          version: 4,
+          volumes: structureVolumes(spec),
+          structures: [spec],
+        };
+        const saved = CampaignWorld.fromScene(scene, { ruleset: '2024', library }).save();
+        const world = CampaignWorld.fromScene(saved, { ruleset: '2024', library });
+        access = world.getOutdoorWalkAccesses('map-main')[3];
+        const point = {
+          x: access.pointFeet.x / 5,
+          y: mode === 'fly' ? 1 : 0,
+          z: (spec.zFeet - (mode === 'fly' ? 6.6 : 4.6)) / 5,
+        };
+        Object.assign(saved.creatures[0], {
+          gridX: Math.floor(point.x),
+          gridY: Math.floor(point.z),
+          pose: { kind: mode === 'fly' ? 'flight' : 'ground', world: point },
+        });
+        saved.view.camera.target = { ...point };
+        return saved;
+      },
+    });
+    const state = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    expect(state.body.error).toBeUndefined();
+    expect(state.status).toBe(200);
+    const before = state.body.result;
+    expect(() => validatePlayerState(before)).not.toThrow();
+    expect(
+      before.publicScene.assets.outdoorWalkAccesses.some((entry) => entry.id === access.id)
+    ).toBe(true);
+    const commandId = randomUUID();
+    const traverse = (connectionId) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId,
+          sceneRevision: before.sceneRevision,
+          charactersRevision: before.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'traverse',
+          payload: { connectionId },
+          view: { mapId: 'map-main', assetKey: before.publicScene.assetKey },
+        },
+      ]);
+    const denied = await traverse(`${access.id}-forged`);
+    expect(denied.status).toBe(422);
+    const moved = await traverse(access.id);
+    expect(moved.body.error).toBeUndefined();
+    expect(moved.status).toBe(200);
+    expect(() => validatePlayerCommandResult(moved.body.result)).not.toThrow();
+    const receipt = moved.body.result.receipt;
+    expect(receipt.placement).toMatchObject({ mapId: 'map-main', pose: { kind: 'ground' } });
+    expect(receipt.placement.pose.world.y * 5).toBeCloseTo(14);
+    expect(receipt.costFeet).toBeGreaterThanOrEqual(mode === 'climb' ? 28 : 9);
+    expect(receipt.costFeet).toBeLessThanOrEqual(60);
+    expect(receipt.motion.route.length).toBeGreaterThan(1);
+    expect(
+      receipt.motion.route.some(
+        (point) => point.pose.kind === (mode === 'climb' ? 'grip' : 'flight')
+      )
+    ).toBe(true);
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(canonical.maps).toHaveLength(1);
+    expect(canonical.creatures.find((actor) => actor.id === 'token-1').pose).toEqual(
+      receipt.placement.pose
+    );
+  },
+  30000
+);
 
 async function settleFallCommand(player, campaignId, initialCommand) {
   let command = initialCommand;

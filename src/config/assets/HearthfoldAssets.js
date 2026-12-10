@@ -4,6 +4,7 @@ import { HEARTHFOLD_CRAFT_ASSETS } from './HearthfoldCraftAssets.js';
 import { HEARTHFOLD_HOSPITALITY_ASSETS } from './HearthfoldHospitalityAssets.js';
 import { HEARTHFOLD_CIVIC_ASSETS } from './HearthfoldCivicAssets.js';
 import { HEARTHFOLD_SERVICES_ASSETS } from './HearthfoldServicesAssets.js';
+import { HEARTHFOLD_DEFENCE_ASSETS } from './HearthfoldDefenceAssets.js';
 import {
   HEARTHFOLD_INTERIORS_ASSETS,
   HEARTHFOLD_INTERIORS_KIT,
@@ -803,6 +804,7 @@ export const HEARTHFOLD_SCENERY_ASSETS = Object.freeze([
   ...HEARTHFOLD_HOSPITALITY_ASSETS,
   ...HEARTHFOLD_CIVIC_ASSETS,
   ...HEARTHFOLD_SERVICES_ASSETS,
+  ...HEARTHFOLD_DEFENCE_ASSETS,
   ...HEARTHFOLD_INTERIORS_ASSETS,
   ...scenery('tree', 'tree', ['forestTemperate'], 6.2, [
     ['hearthfold-oak-01', 'HF_Nat_Tree_Oak_01', 'assets/protected/hearthfold-oak-01.ttasset'],

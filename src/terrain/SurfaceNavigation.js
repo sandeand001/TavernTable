@@ -141,14 +141,15 @@ export function buildSurfaceRange({
         zFeet: point.z,
         navKey: `nav-${index}`,
         clearance: point.clearance === true,
+        ...(point.distanceCost === true ? { distanceCost: true } : {}),
       };
       if (
-        target.clearance &&
+        (target.clearance || target.distanceCost) &&
         Math.abs(point.x - startX) < 1e-7 &&
         Math.abs(point.z - startZ) < 1e-7 &&
         Math.abs(support.heightFeet - start.heightFeet) < 1e-7
       )
-        first.clearance = true;
+        Object.assign(first, { clearance: target.clearance, distanceCost: target.distanceCost });
       navigation.get(key).push(target);
     }
   while (queue.length) {
@@ -185,7 +186,14 @@ export function buildSurfaceRange({
         current.layerId !== 'stairs' &&
         support.layerId !== 'stairs' &&
         Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
-      const rawCost = current.rawCost + (clearanceStep ? distance * (prone ? 2 : 1) : stepCost);
+      const stepDistance = Math.max(distance, Math.abs(current.heightFeet - support.heightFeet));
+      const rawCost =
+        current.rawCost +
+        (target.distanceCost || current.distanceCost
+          ? stepDistance * (prone ? 2 : 1)
+          : clearanceStep
+            ? distance * (prone ? 2 : 1)
+            : stepCost);
       if (surfaceCost(rawCost, roundingOffsetFeet) > speedFeet + 1e-7) continue;
       const walkDistance =
         current.distance +
@@ -285,6 +293,17 @@ export function buildSurfaceRange({
             standingHeight,
             standingHeight + bodyHeightFeet
           )
+        ) &&
+        !(
+          (current.layerId === 'stairs' || support.layerId === 'stairs') &&
+          geometry.isSweptGroundSpaceClear?.(
+            { x: currentX, y: standingHeight, z: currentZ },
+            { x: targetX, y: standingHeight, z: targetZ },
+            radius,
+            standingHeight,
+            standingHeight + bodyHeightFeet,
+            standingHeight + MAX_STEP_HEIGHT_FEET
+          )
         )
       )
         continue;
@@ -316,6 +335,7 @@ export function buildSurfaceRange({
           zFeet: targetZ,
           navKey: target.navKey,
           clearance: target.clearance,
+          ...(target.distanceCost ? { distanceCost: true } : {}),
         });
       tiles.set(key, next);
       previous.set(key, entry.key);

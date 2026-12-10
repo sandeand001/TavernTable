@@ -13,6 +13,11 @@ import {
   validateHearthfoldBuilding,
 } from './generation/HearthfoldCottage.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
+import {
+  isHearthfoldCityWall,
+  validateHearthfoldCityWall,
+  hearthfoldCityWallVolumes,
+} from './HearthfoldCityWalls.js';
 
 export const STRUCTURE_TYPES = Object.freeze([
   { kind: 'wall', label: 'Wall', heightFeet: 10, diameterFeet: 30, lengthFeet: 30, widthFeet: 2 },
@@ -171,6 +176,7 @@ export function createStructure(input, { legacy = false } = {}) {
   if (WALL_STAIR_FIELDS.slice(1).some((key) => spec[key] !== undefined) && spec.kind !== 'wall')
     throw new Error('Wall stair settings only apply to walls');
   validateWallStairs(spec);
+  validateHearthfoldCityWall(spec);
   if (
     ['openingWidthFeet', 'openingHeightFeet', 'openingShape'].some(
       (key) => spec[key] !== undefined
@@ -242,6 +248,7 @@ export function structureRuinCuts(spec) {
 
 export function structureVolumes(input) {
   const spec = createStructure(input, { legacy: true });
+  if (isHearthfoldCityWall(spec)) return hearthfoldCityWallVolumes(spec);
   const round = isRoundStructure(spec);
   const width = round ? spec.diameterFeet : spec.lengthFeet;
   const depth = round ? spec.diameterFeet : spec.widthFeet;

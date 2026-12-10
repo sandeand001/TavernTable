@@ -8,6 +8,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
 import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
+import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
 
 export default class CampaignTraversalPopup {
   constructor({ gameManager }) {
@@ -74,12 +75,14 @@ export default class CampaignTraversalPopup {
     return this;
   }
 
-  open(connectionId, { clientX = 0, clientY = 0 } = {}, actor = null) {
+  open(connectionId, { clientX = 0, clientY = 0, controlOnly = false } = {}, actor = null) {
     this._cancelApproachOffer();
     this.hide();
     const gm = this.gameManager;
     this.actor = actor || this._actingCreature();
     this.connectionId = connectionId;
+    this.controlOnly = controlOnly;
+    this.notice = null;
     this.surfaceTarget = null;
     this.point = { clientX, clientY };
     this.error = null;
@@ -181,6 +184,8 @@ export default class CampaignTraversalPopup {
     this.actor = actor;
     this.connectionId = null;
     this.surfaceTarget = surface;
+    this.controlOnly = false;
+    this.notice = null;
     this.point = { clientX: event.clientX, clientY: event.clientY };
     this.error = null;
     this._refresh();
@@ -301,7 +306,11 @@ export default class CampaignTraversalPopup {
     this.suppressCanvasClick = true;
     event.preventDefault();
     event.stopImmediatePropagation();
-    this.open(hit.connection.id, event);
+    this.open(hit.connection.id, {
+      clientX: event.clientX,
+      clientY: event.clientY,
+      controlOnly: hit.controlOnly,
+    });
   }
 
   _connection() {
@@ -309,7 +318,15 @@ export default class CampaignTraversalPopup {
     return (
       gm.campaignWorld.getConnections().find((entry) => entry.id === this.connectionId) ||
       gm.campaignWorld
-        .getLogicalPassages?.(gm.campaignMapId)
+        .getLogicalPassages?.(this.controlOnly ? null : gm.campaignMapId)
+        .find((entry) => entry.id === this.connectionId) ||
+      (this.controlOnly
+        ? gm.playerInput?.commands
+            ?.getState?.()
+            .doors?.find((door) => door.id === this.connectionId)
+        : null) ||
+      gm.campaignWorld
+        .getOutdoorWalkAccesses?.(gm.campaignMapId)
         .find((entry) => entry.id === this.connectionId)
     );
   }
@@ -318,15 +335,16 @@ export default class CampaignTraversalPopup {
     try {
       const connection = this.surfaceTarget ? null : this._connection();
       const controlsOnly =
-        connection?.kind === 'door' &&
-        Array.isArray(connection.ends) &&
-        connection.ends.length === 2 &&
-        connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId);
+        this.controlOnly ||
+        (connection?.kind === 'door' &&
+          Array.isArray(connection.ends) &&
+          connection.ends.length === 2 &&
+          connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId));
       const actions = controlsOnly
         ? [
             {
               kind: 'door',
-              name: connection.name || 'Door',
+              name: this.controlOnly ? 'Gate capstan' : connection.name || 'Door',
               actionLabel: '',
               allowed: true,
             },
@@ -381,6 +399,7 @@ export default class CampaignTraversalPopup {
       this.confirm.disabled = controlsOnly || this.pending || !option.allowed;
       this.status.textContent =
         this.error?.message ||
+        this.notice ||
         (option.allowed
           ? ''
           : option.insufficientMovement
@@ -439,9 +458,18 @@ export default class CampaignTraversalPopup {
       ? gm.playerInput?.commands?.getState?.().doors?.find(({ id }) => id === this.connectionId)
       : null;
     const door = nearby || this._connection();
+    if (this._connection()?.door?.openPassage) return;
     if (!nearby && !['door', 'trap-door'].includes(door?.kind)) return;
+    const gate =
+      this.controlOnly ||
+      this._connection()?.door?.mechanism === 'portcullis' ||
+      door?.control?.kind === 'portcullis' ||
+      (!player && hearthfoldPortcullis(gm.campaignWorld, door));
     const actions = [
-      [door.open ? 'close' : 'open', door.open ? 'Close door' : 'Open door'],
+      [
+        door.open ? 'close' : 'open',
+        gate ? (door.open ? 'Lower gate' : 'Raise gate') : door.open ? 'Close door' : 'Open door',
+      ],
       ...(!player
         ? [
             [
@@ -465,7 +493,9 @@ export default class CampaignTraversalPopup {
         (action === 'open' && door.locked === true);
       button.title =
         player && !nearby
-          ? 'Move your active character within 5 feet of the visible door.'
+          ? gate
+            ? 'Move your active character within 5 feet of the gate capstan.'
+            : 'Move your active character within 5 feet of the visible door.'
           : action === 'open' && door.locked
             ? player
               ? 'Ask the DM to unlock this door first.'
@@ -511,6 +541,9 @@ export default class CampaignTraversalPopup {
           application.traversalPopup.open(this.connectionId, this.point, actor);
       } else {
         await changeCampaignDoor(this.gameManager, this.connectionId, change);
+        if (change.open === false && this.controlOnly)
+          this.notice =
+            'Gate lowered. The DM resolves any creatures in its path; no damage or displacement was applied.';
       }
       return true;
     } catch (error) {

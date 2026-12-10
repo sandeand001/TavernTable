@@ -407,9 +407,16 @@ export function validateScene(scene, { ruleset, library }) {
             passage.building?.ownerMapId === owner.id &&
             passage.building.structureId === spec.id
         );
-        const entrances = buildingExteriorDoors(spec);
         const primary = links.find(
           ({ building }) => building.entryId === undefined || building.entryId === 'main'
+        );
+        const profile = getHearthfoldVillageSupport(spec);
+        const legacyRoadOnly =
+          primary?.kind === 'outside' &&
+          profile?.portcullis &&
+          links.every((link) => !profile.wallWalkEntrances.includes(link.building.entryId));
+        const entrances = buildingExteriorDoors(spec).filter(
+          (entry) => !legacyRoadOnly || !profile.wallWalkEntrances.includes(entry.id)
         );
         if (
           owner.building ||
@@ -796,4 +803,7 @@ export function decodeScene(text, context) {
 }
 import { mapLocationId, validateCampaignLocations } from './CampaignLocations.js';
 import { mappedWindowConnection, validateLogicalPassages } from './CampaignLogicalPassages.js';
-import { hearthfoldVillageNativeLevels } from '../config/assets/HearthfoldVillageAssets.js';
+import {
+  hearthfoldVillageNativeLevels,
+  getHearthfoldVillageSupport,
+} from '../config/assets/HearthfoldVillageAssets.js';

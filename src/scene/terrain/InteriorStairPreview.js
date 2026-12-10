@@ -1,5 +1,5 @@
 import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
-import { INTERIOR_STAIR_RELIEF_DEPTH_FEET } from '../../campaigns/InteriorStairGeometry.js';
+import { interiorStairReliefDepthFeet } from '../../campaigns/InteriorStairGeometry.js';
 import { TerrainGeometry } from '../../terrain/TerrainGeometry.js';
 import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
 import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
@@ -91,6 +91,21 @@ export function clipInteriorStairwellFace(source, points, openings) {
   const isSide = openings.some(({ opening }) => {
     const bounds = opening.bounds;
     if (maximumY > bounds.max.y + EPS) return false;
+    if (opening.shape?.kind === 'prism')
+      return opening.shape.points.some((a, index, points) => {
+        const b = points[(index + 1) % points.length];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const length = Math.hypot(dx, dz);
+        return vertices.every((point) => {
+          const along = ((point.x - a.x) * dx + (point.z - a.z) * dz) / length;
+          return (
+            Math.abs((point.x - a.x) * dz - (point.z - a.z) * dx) <= EPS * length &&
+            along >= -EPS &&
+            along <= length + EPS
+          );
+        });
+      });
     return ['x', 'z'].some((axis) => {
       const along = axis === 'x' ? 'z' : 'x';
       return (
@@ -130,13 +145,13 @@ export function createInteriorStairReliefGeometry({
     (lowerHeight * lower.terrain.worldElevationUnit * 5) / lower.grid.tileWorldSize;
   const depth = floor - (lowerFloor + offset.y);
   if (!(depth > EPS)) throw new Error('The stairwell has invalid floor elevations');
+  const compact = flight.stairProfile === 'hearthfold-compact-spiral';
+  const physicalRelief = compact || flight.stairProfile === 'hearthfold-straight';
+  const reliefDepth = interiorStairReliefDepthFeet(flight);
   const bounds = {
     min: {
       x: opening.bounds.min.x - offset.x,
-      y:
-        flight.stairProfile === 'hearthfold-straight'
-          ? Math.max(lowerFloor, floor - offset.y - INTERIOR_STAIR_RELIEF_DEPTH_FEET)
-          : lowerFloor,
+      y: physicalRelief ? Math.max(lowerFloor, floor - offset.y - reliefDepth) : lowerFloor,
       z: opening.bounds.min.z - offset.z,
     },
     max: {
@@ -149,12 +164,25 @@ export function createInteriorStairReliefGeometry({
   const cavern = CAVERN_BIOME_KEYS.includes(map.terrain.biome);
   const appearance = cavern ? null : getConstructionAppearance(map.terrain.biome);
   const color = cavern ? cavernRockColor(map.terrain.biome) : appearance.wallColor;
+  const visibleSteps = compact
+    ? new Set(
+        flight.steps
+          .filter(({ id }) => id.startsWith('step-'))
+          .slice(-4, -1)
+          .map(({ id }) => id)
+      )
+    : null;
   const volumes = world
     .getMapGeometry(lower.id)
     .save()
     .volumes.filter(
       (volume) =>
-        volume.operation === 'add' && volume.source === 'generated' && volume.id.startsWith(prefix)
+        volume.operation === 'add' &&
+        volume.source === 'generated' &&
+        volume.id.startsWith(prefix) &&
+        (!visibleSteps ||
+          visibleSteps.has(volume.id.split(':').at(-1)) ||
+          volume.id.endsWith(':column'))
     )
     .map(
       ({ id, operation, layerId, bounds, shape, materialRole, materialColor, materialStyle }) => ({
@@ -197,10 +225,7 @@ export function createInteriorStairReliefGeometry({
     (offset.z * map.grid.tileWorldSize) / 5
   );
   const floorWorld = (floor * map.grid.tileWorldSize) / 5;
-  const reliefScale =
-    flight.stairProfile === 'hearthfold-straight'
-      ? 1
-      : Math.min(1, INTERIOR_STAIR_RELIEF_DEPTH_FEET / depth);
+  const reliefScale = physicalRelief ? 1 : Math.min(1, reliefDepth / depth);
   built.translate(0, -floorWorld, 0);
   built.scale(1, reliefScale, 1);
   built.translate(0, floorWorld, 0);

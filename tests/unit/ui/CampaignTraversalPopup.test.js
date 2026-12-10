@@ -5,9 +5,160 @@ import {
   clickFeature,
   createConnectedTravelBoard,
   disposeConnectedTravelBoard,
+  addPhysicalTerrain,
 } from '../../helpers/connectedTravelBoard.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import { createTwoFloorTravelScene } from '../../../src/campaigns/examples/ConnectedTravelExample.js';
+import { createStructure, structureVolumes } from '../../../src/terrain/ConstructionBlueprints.js';
+import { createHearthfoldCityWall } from '../../../src/terrain/HearthfoldCityWalls.js';
+import { updateLogicalPassageMarkers } from '../../../src/scene/terrain/LogicalPassageMarkers.js';
+import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
+
+function nativeWallTravelScene(args) {
+  const scene = createTwoFloorTravelScene(args);
+  const spec = createStructure(
+    createHearthfoldCityWall({
+      id: 'outside-wall',
+      xFeet: 25,
+      zFeet: 50,
+      bays: 2,
+    })
+  );
+  scene.maps[0].terrain.geometry = {
+    version: 4,
+    volumes: [...scene.maps[0].terrain.geometry.volumes, ...structureVolumes(spec)],
+    structures: [spec],
+  };
+  return scene;
+}
+
+test.each(['climb', 'fly'])(
+  'a host character physically completes a clicked exterior wall %s',
+  async (mode) => {
+    const restoreFiles = installHumanoidAssetFiles();
+    const gm = await createConnectedTravelBoard({
+      sceneFactory: (args) => {
+        const scene = nativeWallTravelScene(args),
+          point = { x: 5, y: 0, z: mode === 'fly' ? 8.68 : 9.08 };
+        Object.assign(scene.creatures[0], {
+          gridX: Math.floor(point.x),
+          gridY: Math.floor(point.z),
+          pose: { kind: 'ground', world: point },
+        });
+        return scene;
+      },
+    });
+    const actor = gm.placedTokens[0],
+      adapter = gm.token3DAdapter;
+    delete gm.__threeTestDouble;
+    adapter.releaseTokenVisual(actor);
+    await adapter.onTokenAdded(actor);
+    await actor.__threeMeshPromise;
+    await gm.characterServices.library.edit(actor.characterSheetId, {
+      speed: 60,
+      ...(mode === 'fly' ? { fallTraits: { flySpeed: 60, hover: true } } : {}),
+    });
+    const finish = async () => {
+      for (let frame = 0; frame < 1800 && adapter.isMovementInProgress(actor); frame++) {
+        stepHumanoid({ adapter, token: actor, mesh: actor.__threeMesh }, 1 / 30);
+        gm.advanceFrame();
+        await Promise.resolve();
+        if (frame % 30 === 0) await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      expect(adapter.isMovementInProgress(actor)).toBe(false);
+    };
+    if (mode === 'fly') {
+      await adapter.applyFlightCommand(actor, 'takeoff', 5);
+      await finish();
+    }
+    await adapter.setSelectedToken(actor);
+    const access = gm.campaignWorld.getOutdoorWalkAccesses('map-main')[2];
+    const target = new three.Vector3(
+      access.pointFeet.x / 5,
+      access.pointFeet.y / 5,
+      access.pointFeet.z / 5
+    );
+    const canvas = addPointerView(gm, target, target.clone().add(new three.Vector3(5, 7, -5)));
+    const removeTerrain = addPhysicalTerrain(gm);
+    updateLogicalPassageMarkers(
+      gm.threeSceneManager.scene.getObjectByName('TerrainMesh'),
+      gm,
+      three
+    );
+    gm.threeSceneManager.scene.updateMatrixWorld(true);
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    try {
+      clickFeature(canvas);
+      expect(popup.connectionId).toBe(access.id);
+      expect(popup.confirm.disabled).toBe(false);
+      popup.confirm.click();
+      await popup.ready;
+      expect(actor.world.y).toBeLessThan(target.y);
+      await finish();
+      expect(actor.mapId).toBe('map-main');
+      expect(actor.world.x).toBeCloseTo(target.x);
+      expect(actor.world.y).toBeCloseTo(target.y);
+      expect(actor.world.z).toBeCloseTo(target.z);
+      expect(actor.flightActive === true).toBe(false);
+    } finally {
+      popup.dispose();
+      removeTerrain();
+      canvas.remove();
+      disposeConnectedTravelBoard(gm);
+      restoreFiles();
+    }
+  }
+);
+
+test('a native exterior wall top accepts a real pointer click and DM focus without entering a wall or moving actors', async () => {
+  const gm = await createConnectedTravelBoard({
+    sceneFactory: nativeWallTravelScene,
+  });
+  const access = gm.campaignWorld
+    .getOutdoorWalkAccesses(gm.campaignMapId)
+    .filter((access) => access.kind === 'wall-walk')[2];
+  const target = new three.Vector3(
+    access.pointFeet.x / 5,
+    access.pointFeet.y / 5,
+    access.pointFeet.z / 5
+  );
+  const canvas = addPointerView(gm, target, target.clone().add(new three.Vector3(0, 7, -5)));
+  const removeTerrain = addPhysicalTerrain(gm);
+  updateLogicalPassageMarkers(gm.threeSceneManager.scene.getObjectByName('TerrainMesh'), gm, three);
+  const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(null);
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const before = gm.placedTokens.map((actor) => ({
+    id: actor.id,
+    mapId: actor.mapId,
+    world: { ...actor.world },
+  }));
+  gm.threeSceneManager.scene.updateMatrixWorld(true);
+  try {
+    clickFeature(canvas);
+    expect(popup.connectionId).toBe(access.id);
+    expect(popup.confirm.disabled).toBe(false);
+    expect(popup.confirm.textContent).toBe('View');
+    popup.confirm.click();
+    await popup.ready;
+    expect(gm.campaignMapId).toBe('map-main');
+    for (const axis of ['x', 'y', 'z'])
+      expect(gm.campaignView.camera.target[axis]).toBeCloseTo(target[axis]);
+    expect(
+      gm.placedTokens.map((actor) => ({
+        id: actor.id,
+        mapId: actor.mapId,
+        world: { ...actor.world },
+      }))
+    ).toEqual(before);
+  } finally {
+    popup.dispose();
+    selected.mockRestore();
+    removeTerrain();
+    canvas.remove();
+    disposeConnectedTravelBoard(gm);
+  }
+});
 
 test.each(['physical', 'logical'])(
   'the DM can view through a closed %s door without moving a creature',
@@ -310,6 +461,42 @@ test('a player door retains navigation when private endpoint metadata is absent'
     expect(popup.status.textContent).toBe('');
   } finally {
     lookup.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a remote capstan offers gate state controls without moving the character to the doorway', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.characterServices.library.flush = jest.fn(async () => {});
+  gm.characterServices.library.saveScene = jest.fn(async (capture) =>
+    capture(gm.characterServices.library)
+  );
+  gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
+  const before = gm.placedTokens.map((token) => ({
+    id: token.id,
+    mapId: token.mapId,
+    world: { ...token.world },
+  }));
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  try {
+    popup.open('building-door', { controlOnly: true });
+    expect(popup.confirm.hidden).toBe(true);
+    const lower = popup.root.querySelector('[data-door-action="close"]');
+    expect(lower.textContent).toBe('Lower gate');
+    lower.click();
+    await popup.ready;
+    expect(popup.error).toBeNull();
+    expect(popup.root.querySelector('[data-door-action="open"]').textContent).toBe('Raise gate');
+    expect(popup.status.textContent).toMatch(/DM resolves.*no damage or displacement/i);
+    expect(
+      gm.placedTokens.map((token) => ({
+        id: token.id,
+        mapId: token.mapId,
+        world: { ...token.world },
+      }))
+    ).toEqual(before);
+  } finally {
     popup.dispose();
     disposeConnectedTravelBoard(gm);
   }

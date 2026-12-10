@@ -235,7 +235,11 @@ export function validateInteriorLayout(plan, { requireComplete = true } = {}) {
         (!INTERIOR_DIRECTIONAL_CONNECTION_KINDS.includes(connection.kind) ||
           !SIDES.includes(connection.downDirection))) ||
       (connection.stairProfile !== undefined &&
-        (connection.kind !== 'stairs' || connection.stairProfile !== 'hearthfold-straight')) ||
+        !(
+          (connection.kind === 'stairs' && connection.stairProfile === 'hearthfold-straight') ||
+          (connection.kind === 'spiral-stairs' &&
+            connection.stairProfile === 'hearthfold-compact-spiral')
+        )) ||
       (connection.kind === 'portal'
         ? typeof connection.oneWay !== 'boolean'
         : connection.oneWay !== undefined) ||

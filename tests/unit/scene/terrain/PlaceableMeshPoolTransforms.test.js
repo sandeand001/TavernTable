@@ -38,6 +38,69 @@ import { mappedWindowView } from '../../../../src/campaigns/CampaignLogicalPassa
 import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
 import { buildExteriorCavernWallGeometry } from '../../../../src/scene/terrain/ExteriorCavernWallView.js';
 import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
+import { hearthfoldTimberFloorPlacements } from '../../../../src/terrain/generation/HearthfoldPlacements.js';
+import { hearthfoldCityDefenceInteriorPlan } from '../../../../src/campaigns/HearthfoldCityDefencePlans.js';
+import { interiorStairLayout } from '../../../../src/campaigns/InteriorStairGeometry.js';
+
+test('native timber skins preserve a real round stair opening and its supported bounding-square corners', () => {
+  const plan = hearthfoldCityDefenceInteriorPlan('cityGuardhouse');
+  const opening = interiorStairLayout(plan, plan.connections[0]).upperOpening;
+  const map = {
+    grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 5 }, () => Array(5).fill(0)),
+      worldElevationUnit: 0.3,
+      geometry: {
+        volumes: [
+          {
+            operation: 'subtract',
+            throughTerrain: true,
+            bounds: { min: opening.min, max: opening.max },
+            shape: opening.shape,
+          },
+        ],
+      },
+    },
+  };
+  const baseGeometry = new three.BoxGeometry(1, 0.1, 1).translate(0.5, -0.05, -0.5);
+  const original = baseGeometry.getAttribute('position').array.slice();
+  const material = new three.MeshStandardMaterial(),
+    source = new three.Group();
+  source.add(new three.Mesh(baseGeometry, material));
+  const meshes = hearthfoldTimberFloorPlacements(map).map((placement) => {
+    const prepared = createPlaceableModelGeometry(three, source, placement.modelKey);
+    const mesh = new three.Mesh(prepared.geometry, prepared.material);
+    mesh.position.set(
+      placement.gridX + 0.5 + placement.gridOffsetX,
+      placement.heightOffset,
+      placement.gridY + 0.5 + placement.gridOffsetY
+    );
+    mesh.scale.set(
+      placement.persistedScale.x,
+      placement.persistedScale.y,
+      placement.persistedScale.z
+    );
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  });
+  try {
+    const hit = (x, z) =>
+      new three.Raycaster(
+        new three.Vector3(x / 5, 1, z / 5),
+        new three.Vector3(0, -1, 0)
+      ).intersectObjects(meshes);
+    const cx = (opening.min.x + opening.max.x) / 2,
+      cz = (opening.min.z + opening.max.z) / 2;
+    expect(hit(cx, cz)).toHaveLength(0);
+    expect(hit(opening.min.x + 0.1, opening.min.z + 0.1).length).toBeGreaterThan(0);
+    expect(hit(cx + 3.1, cz).length).toBeGreaterThan(0);
+    expect(baseGeometry.getAttribute('position').array).toEqual(original);
+  } finally {
+    meshes.forEach((mesh) => mesh.geometry.dispose());
+    baseGeometry.dispose();
+    material.dispose();
+  }
+});
 
 test('material-split static furniture preserves optional water UVs and normalized colour data', () => {
   const waterGeometry = new three.PlaneGeometry(1, 1);

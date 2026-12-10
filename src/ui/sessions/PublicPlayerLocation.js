@@ -25,6 +25,7 @@ import {
   publicCavernLayout,
 } from '../../campaigns/InteriorDungeonWalls.js';
 import { CAVERN_FLOOR_LEVEL } from '../../terrain/generation/CavernInteriors.js';
+import { planOutdoorWallAccess } from '../../campaigns/OutdoorWallAccess.js';
 
 export default class PublicPlayerLocation {
   constructor(assets) {
@@ -33,6 +34,7 @@ export default class PublicPlayerLocation {
     this.connections = assets.connections;
     this.logicalPassages = assets.logicalPassages || [];
     this.doorPanels = assets.doorPanels || [];
+    this.outdoorWalkAccesses = assets.outdoorWalkAccesses || [];
     this.geometries = new Map();
     this.exteriorCavernWalls = new Map();
     this.obstacles = new Map();
@@ -43,6 +45,17 @@ export default class PublicPlayerLocation {
     const map = this.maps.get(id);
     if (!map) throw new Error('The host has not authorized this location area');
     return map;
+  }
+
+  getOutdoorWalkAccesses(mapId) {
+    this.getMap(mapId);
+    return this.outdoorWalkAccesses
+      .filter((access) => access.mapId === mapId)
+      .map((access) => ({ ...access, pointFeet: { ...access.pointFeet } }));
+  }
+
+  planOutdoorWalkAccess(id, actor, options = {}) {
+    return planOutdoorWallAccess(this, actor, id, options);
   }
 
   getMapSnapshot(id) {
@@ -208,28 +221,30 @@ export default class PublicPlayerLocation {
   getDoorRenderGroups(mapId) {
     const map = this.getMap(mapId);
     const scale = 5 / map.grid.tileWorldSize;
-    return this.doorPanels.map((door) => ({
-      id: door.id,
-      map,
-      local: door.mapIds.includes(mapId),
-      cells: door.cells.map((solid) => {
-        let cell = createBoxCell(solid);
-        for (const plane of solid.planes || []) cell = clipCell(cell, plane);
-        if (!cell) throw new Error('The public door panel has empty physical geometry');
-        const polygons = cell.faces.map((face) =>
-          face.vertices.map((point) => {
-            const local = this.toMapPosition(mapId, point);
-            return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
-          })
-        );
-        const result = createConvexCell(polygons, {
-          materialColor: 0x795438,
-          materialStyle: 'timber',
-        });
-        if (!result) throw new Error('The public door panel cannot be rendered');
-        return result;
-      }),
-    }));
+    return this.doorPanels
+      .filter((door) => door.render !== false)
+      .map((door) => ({
+        id: door.id,
+        map,
+        local: door.mapIds.includes(mapId),
+        cells: door.cells.map((solid) => {
+          let cell = createBoxCell(solid);
+          for (const plane of solid.planes || []) cell = clipCell(cell, plane);
+          if (!cell) throw new Error('The public door panel has empty physical geometry');
+          const polygons = cell.faces.map((face) =>
+            face.vertices.map((point) => {
+              const local = this.toMapPosition(mapId, point);
+              return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
+            })
+          );
+          const result = createConvexCell(polygons, {
+            materialColor: 0x795438,
+            materialStyle: 'timber',
+          });
+          if (!result) throw new Error('The public door panel cannot be rendered');
+          return result;
+        }),
+      }));
   }
 
   toCampaignBounds(id, bounds) {

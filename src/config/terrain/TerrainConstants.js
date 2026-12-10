@@ -9,6 +9,8 @@
  * Terrain system configuration
  * Controls terrain height modification behavior and limits
  */
+export const COMPACT_SPIRAL_STAIR = Object.freeze({ radiusFeet: 3, openingSegments: 32 });
+
 export const TERRAIN_CONFIG = {
   // ── Height System ─────────────────────────────────────────────
   // (expanded to +/-10 operational range)

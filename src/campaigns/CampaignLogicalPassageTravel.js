@@ -4,7 +4,10 @@ import {
   boundsIntersectSolid,
   cellIntersectsSolid,
   sweptBodyCell,
+  clipCell,
+  createConvexCell,
 } from '../terrain/ConvexGeometry.js';
+import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { movementCellBlocker } from '../terrain/PlaceableCollision.js';
 import { CAVERN_SIDES } from '../terrain/generation/CavernInteriors.js';
 import { ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
@@ -305,6 +308,9 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
   const upperObstacles = world.getObstacles({
     mapId: flight.upperMapId,
     geometry: upperGeometry,
+    ...(flight.stairProfile === 'hearthfold-compact-spiral'
+      ? { excludeMapId: flight.lowerMapId }
+      : {}),
     ...(mapId === flight.upperMapId && options.coverBounds !== undefined
       ? { coverBounds: options.coverBounds }
       : {}),
@@ -326,22 +332,36 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
     if (!support || Math.abs(support.heightFeet - height) > 1e-4)
       unavailable('The staircase no longer has a supported route');
     const standing = floor + Math.max(previous.y, point.y);
+    const compact = flight.stairProfile === 'hearthfold-compact-spiral';
+    const steppedClearance = compact
+      ? geometry.getSweptGroundClearance(
+          { ...previous, y: standing },
+          { ...point, y: standing },
+          0.5,
+          standing,
+          standing + 5,
+          standing + MAX_STEP_HEIGHT_FEET
+        )
+      : null;
+    const bodyFloor = steppedClearance?.bottom ?? standing;
     const body = {
       min: {
         x: Math.min(previous.x, point.x) - 0.5,
-        y: standing + EPS,
+        y: bodyFloor + EPS,
         z: Math.min(previous.z, point.z) - 0.5,
       },
       max: {
         x: Math.max(previous.x, point.x) + 0.5,
-        y: standing + 5 - EPS,
+        y: bodyFloor + 5 - EPS,
         z: Math.max(previous.z, point.z) + 0.5,
       },
     };
     const curved = geometry.isCurvedSupport(support.id);
-    const clear = curved
-      ? geometry.isGroundSpaceClear(body, standing + MAX_STEP_HEIGHT_FEET)
-      : geometry.isSpaceClear(body);
+    const clear = compact
+      ? steppedClearance !== null
+      : curved
+        ? geometry.isGroundSpaceClear(body, standing + MAX_STEP_HEIGHT_FEET)
+        : geometry.isSpaceClear(body);
     if (
       !clear &&
       !(
@@ -397,8 +417,49 @@ function validatePhysicalStairRoute(world, flight, mapId, options, occupants, fr
         flight.upperMapId,
         toWorld(upperScale, openingBody)
       );
-      if (upperObstacles.some((solid) => boundsIntersectSolid(campaignBody, solid, 1e-6)))
-        unavailable('An obstacle blocks the upper staircase opening');
+      let shapedBody = null;
+      if (opening.shape?.kind === 'prism') {
+        const toUpper = (point) => ({
+          x: point.x - lowerExit.x + upperExit.x,
+          y: upperLocalBody.min.y,
+          z: point.z - lowerExit.z + upperExit.z,
+        });
+        let clipped = sweptBodyCell(
+          toUpper(previous),
+          toUpper(point),
+          0.5,
+          upperLocalBody.min.y,
+          upperLocalBody.max.y
+        );
+        const shaft = volumeCell({
+          ...opening,
+          bounds: {
+            min: { ...opening.bounds.min, y: upperLocalBody.min.y },
+            max: { ...opening.bounds.max, y: upperLocalBody.max.y },
+          },
+        });
+        for (const plane of shaft.planes) {
+          if (Math.abs(plane.normal.y) > EPS) continue;
+          clipped = clipCell(clipped, plane);
+          if (!clipped) break;
+        }
+        if (clipped)
+          shapedBody = createConvexCell(
+            clipped.faces.map((face) =>
+              face.vertices.map((point) =>
+                world.toCampaignPosition(flight.upperMapId, {
+                  x: point.x * upperScale,
+                  y: point.y * upperScale,
+                  z: point.z * upperScale,
+                })
+              )
+            )
+          );
+      }
+      const obstructed = opening.shape
+        ? shapedBody && upperObstacles.some((solid) => cellIntersectsSolid(shapedBody, solid))
+        : upperObstacles.some((solid) => boundsIntersectSolid(campaignBody, solid, 1e-6));
+      if (obstructed) unavailable('An obstacle blocks the upper staircase opening');
       if (openingBody.max.y > upperFloor + EPS && hasBlockedCell(openingBody, upperBlocked))
         unavailable('Scenery blocks the upper staircase opening');
     }

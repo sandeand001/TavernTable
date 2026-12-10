@@ -13,6 +13,7 @@ import {
 import TerrainSightMask from '../terrain/TerrainSightMask.js';
 import { createWaterSurface } from '../terrain/WaterSurface.js';
 import { doorLeafCells } from '../../campaigns/CampaignDoors.js';
+import { hearthfoldPortcullisGroups } from '../../campaigns/HearthfoldGatehouse.js';
 import {
   hearthfoldSmithyReady,
   hearthfoldTownhouseStairReady,
@@ -330,7 +331,13 @@ export default class MapProjectionTerrain {
                 geometry: this.gm.terrainEngine.geometry,
               }),
             }));
-    for (const { id, map, cells, local } of groups) {
+    const nativeGates =
+      typeof this.world.getDoorRenderGroups === 'function'
+        ? []
+        : hearthfoldPortcullisGroups(this.world, this.gm.campaignMapId).filter(
+            (group) => group.render
+          );
+    for (const { id, map, cells, local } of [...groups, ...nativeGates]) {
       const full = new TerrainVolumeMeshBuilder().build({
         geometry: { hasCurves: true, getSolidCells: () => cells },
         three: this.three,

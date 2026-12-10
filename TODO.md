@@ -1102,10 +1102,254 @@ props, not just the four initial shelf finishes.
       - [x] School (implemented and visually accepted).
       - [x] Infirmary (implemented and visually accepted).
       - [x] Barracks (implemented and visually accepted).
-      - [ ] Guardhouse.
-      - [ ] Public stable.
-      - [ ] Gatehouse.
-      - [ ] City walls.
+      - [x] **City defences batch - initial full-source concepts**:
+            surveyed and fingerprinted all 1,183 static originals across twelve
+            packs and 91 original contact families, with separate native
+            gatehouse section/headroom inspection. Four distinct exteriors and
+            eight furnished playing levels provide 24 views and eight activity
+            plans using 78 unscaled originals. The guardhouse combines a native
+            square watch tower and public duty hall, with six briefing places,
+            four waiting seats and four relief berths. The native-scale public
+            stable has eight fitted stalls, a broad handling court and separate
+            supplied feed and tack/booking bays. The twin-tower gatehouse has a
+            clear road, staffed duty rooms, four relief berths and a roofed
+            operating-house representation. Its full-size capstan has a complete
+            clear operator circuit rather than an unusable exterior placement.
+            The native curtain uses a correctly facing returned corner and end
+            cap, two actual source stairs and a continuously supported, clear
+            12.5-metre by five-foot main patrol strip. All 57 measured working
+            faces, four bunk sides/ladders, wall backs, supported stock, floor/
+            ceiling fit, partitions and declared capacities pass. Five shared
+            spiral flights and both accepted legacy straight-flight displays
+            retain three descending upper treads. All 37 activity labels fit;
+            the portable board has no scripts or external requests and fits
+            desktop and 390-pixel mobile layouts. No runtime source ingestion,
+            accepted campaign changes, commit or publication was performed.
+      - [x] **City defences concept corrections - compact stairs / outdoor wall**:
+            replaces the initial generic spirals and duplicate wall-floor
+            representation above, without changing room dimensions or
+            capacities. Five six-foot round spiral wells use approximately
+            seven-inch risers, a solid floor-level top landing and a circular
+            guard open toward the actual exit. Three descending treads remain
+            visible upstairs. Real entrance/exit support, guard clearance and
+            6.5-foot stair headroom pass; both accepted straight-stair displays
+            remain unchanged.             The board retains its historical proposed geometry; the approved
+            opt-in compact profile is now integrated in the shared runtime,
+            including real circular floor openings, full-size stepping,
+            upper landings, exit-aligned guards and correct three-tread relief.
+            The city wall now has one original full exterior stair, moved clear
+            of the returned corner and joined to the actual walk. All sixteen
+            source tread contacts and the top transfer pass with no missing
+            support or body conflicts. Ground, stair and patrol walk share the
+            same outdoor scene; there is no wall interior map or enclosed room.
+            All four wall views use that one actual assembly. The continuous
+            five-foot patrol strip, all 57 working faces, four bunk sides/
+            ladders and the full-size capstan circuit pass. The revised board
+            has 24 views, seven furnished playing levels plus the outdoor wall,
+            eight plans, 77 unscaled originals and 40 fitted activity labels.
+            Desktop/mobile and script-free portable checks pass. Saved
+            campaigns, accepted buildings and runtime stair behavior are
+            untouched; no commit or push was requested.
+      - [x] **City walls - connected runs and non-right-angle junctions**:
+            user positively reviewed the revised concepts and additionally
+            requires longer joined runs and bends beyond 90 degrees. Treat
+            native full-width straight bays as the repeatable unit, not the
+            entire capped/stair-equipped demonstration. Exposed ends receive
+            caps/returns; connected ends and closed runs do not. Stairs remain
+            optional deliberately placed attachments, never duplicated simply
+            by adding a bay. Use actual source pitch and preserve proportions.
+            Non-right-angle bends need matching joint/deck/parapet geometry:
+            do not rotate a 90-degree block into a gap, overlap sealed end
+            walls, force a tower at every turn or silently snap headings to
+            right angles. Maintain a continuous five-foot route, level support,
+            collision and visibility through joins; explicitly reject a tight
+            or intersecting placement that cannot fit. Reuse shared outdoor
+            wall construction, rotation/snapping and edit/Undo behavior rather
+            than the cardinal rectangular-building interior-join path.
+            Acceptance includes multiple collinear bays, added/removed segments,
+            exposed and closed ends, representative 30/45/135-degree turns and
+            a non-snap angle, both turn directions, stair landing preservation
+            and save/reopen. All pieces share the exterior map.
+            **Implemented and locally qualified:** native body, deck and parapet
+            miters, exposed-only caps and optional single stairs pass seventeen
+            physics/topology tests, including both-direction 30/45/135-degree
+            and free 17-degree bends, full five-foot routes, closed runs,
+            obstructed access rejection, atomic edits, Undo and saved reopening.
+            Ordinary full-size movement follows the actual mitered patrol
+            centreline, including free-angle bends, rather than relying on
+            unreachable five-foot grid centres.
+            Native originals render at source scale with actual miter clipping.
+            The Terrain panel now provides real placement, free-angle extension,
+            stair edits, move/snap, immutable wireframe preview/Cancel/Escape,
+            removal and ordinary history/autosave; two UI transaction tests pass.
+            Real Chrome controls also save a 17.5-degree extension and optional
+            stair, show/cancel the immutable wireframe, remove a segment and
+            restore the exact original saved geometry with Undo.
+      - [x] **City defences batch - architecture/capacity approval**:
+            user approved proceeding, requiring working long-run and angled
+            wall abilities before the separate playable handoff. The accepted
+            proposal board remains at http://127.0.0.1:61222. Guardhouse/gatehouse playing
+            plans are explicitly expanded representations; the stable and
+            native curtain retain their actual working scale. The unenclosed
+            wall and its optional access stair remain in the exterior map.
+            The dense castle archive remains separate queued work.
+      - [x] **City defences batch - runtime integration and playable qualification**:
+            **Implemented; user visual acceptance remains pending below.**
+            Protected originals increase from 443 to 469;
+            the 77 approved originals comprise 51 reused and 26 newly protected
+            sources. Guardhouse, native eight-stall open stable, gatehouse and
+            outdoor wall networks share the existing assets/construction systems.
+            Guardhouse and gatehouse preserve four-metre source level spacing;
+            the two gate middle rooms remain separate maps at the same actual
+            elevation, not a disconnected room or invented offset floors.
+            All five compact spirals transfer both ways; normal full-size
+            movement reaches all eight original stable gates using measured
+            frame/leaf collision and source-aligned clearance guides rather than
+            whole-bay blockers or a smaller creature. Gate road entrances are
+            real open passages beneath the approved raised portcullis, not
+            additional opaque timber gates. Native raised thresholds are explicit.
+            Source floor skins now clip the actual circular shaft while retaining
+            supported corner flooring; upper views reveal the real final three
+            treads and solid landing. Dense native stair points charge physical
+            travel, not five feet per sample; a linked Medium creature animates
+            up the exterior flight, spends that cost and retains supported
+            upper-deck placement.
+            All 571 affected regressions, typed contracts, layering and changed-
+            file lint pass. Actual Chrome qualifies 29 furnished routes: all five
+            spirals both ways, ten windows, eight stalls and ground-to-end travel
+            along the complete angled patrol. All nine wall model groups load
+            original source meshes rather than procedural proxies. All 469
+            encrypted payload hashes and all 77 exact decrypted originals pass.
+            The fresh seven-map campaign at http://127.0.0.1:53610 reopens
+            exactly, and its independent portable backup validates. Earlier
+            campaigns/previews are unchanged; no commit or push was requested.
+      - [x] **City defences review - stair clicks, selected-sprite roofs and gate access**:
+            compact spirals expose their first three actual lower treads to
+            ordinary traversal picking, including shallow views, while keeping
+            top access and normal wall/furniture occlusion. Outdoor native
+            stable roofs cut away only the connected range over the selected
+            or focused sprite. The courtyard, other range and other buildings
+            remain rendered; leaving, deselecting or standing on/above the roof
+            restores it. Roof physics, instanced originals and saved geometry
+            are unchanged. Both open gate road arches already provide access:
+            click an arch and choose **View area** as a DM without a selected
+            sprite, then use the internal doors and stairs. All 87 directly
+            affected regressions pass. Actual Chrome in a separate imported
+            copy confirms all three entry tread picks, a normal bottom-tread
+            popup/upper-room transition, gate entry and selected-roof restoration.
+            The user-owned campaign is read/exported only, never regenerated
+            or reset; its latest saved state has a separate backup. User visual
+            acceptance remains pending; no commit or push was requested.
+      - [x] **City defences follow-up - raised entries, outdoor parapet and working capstan**:
+            both measured 13.9867-foot side sills now enter the matching
+            13.3333-foot tower rooms, while the road arches remain at ground.
+            Raised doors retain their wall-walk approach requirement, without
+            invented floating porches. The upper view clearly separates the
+            stone outdoor walk from the timber machinery house; obsolete wood
+            skins were removed outside it and its nine indoor tiles retained.
+            Clicking the actual capstan offers Raise/Lower gate, not map travel.
+            Saved door state drives the original unscaled portcullis and its
+            physical lattice; player commands require the actual nearby visible
+            wheel, while DM overrides remain available. Occupants do not block
+            lowering, and no automatic displacement or damage is applied.
+            Native open roofs no longer intercept normal ground movement clicks;
+            actual Chrome replays the saved Medium character into the stable
+            courtyard and stall, with real wall and roof collision preserved.
+            All 178 affected unit tests, four targeted local-server player-door
+            cases, typed contracts, layering and changed-file lint pass.
+            Browser checks include both raised-door clicks, durable wheel saves,
+            actual blocked/reopened road, native gate poses and unchanged operator.
+            The acknowledged campaign was backed up and narrowly upgraded from
+            revision 68 to 69, with character revision still 1. Actor, camera,
+            combat, ordinary connections, map identities/dimensions and other
+            buildings were preserved; exact reopen and a portable backup validate.
+            No campaign regeneration, commit or push was performed.
+      - [x] **Gate-entry stone, visible gate motion and outdoor walk access**:
+            road-entry floors, boundary walls and authored partitions now match
+            the stone exterior, without obsolete timber floor skins or changes
+            to the upper timber machinery house. Outside host and public-player
+            views animate the original unscaled gate, including continuous
+            reversal and saved initial poses; the public static duplicate is
+            removed. Long snapshot/frame stalls no longer skip visible travel.
+            City-wall clicks target the actual exterior walk, with normal
+            climbing/flying and DM focus, never a wall interior. Gatehouse access
+            requires physically reaching its parapet/coping before entering the
+            existing detailed view, with a supported return. Full body clearance,
+            movement limits and partial-climb holds remain enforced.
+            Verified real pointer-triggered host climb/flight, staged 30-foot
+            gatehouse climbs, flight, DM focus, authoritative player commands,
+            both return landings, all affected unit suites, 17 targeted server
+            integration cases, contracts, layering and changed-file lint.
+            A real authenticated outside-player browser observed both gate
+            directions with many intermediate heights and no game errors.
+            With user approval, only the existing 53610 host was restarted.
+            The material-only save advanced revision 86 to 87 with character
+            revision 1. Normal browser reopening reaches revision 89 solely
+            through existing render-pool prop/cover ordering; exact multisets,
+            actors, camera, gate state, all seven maps and furnishings remain
+            preserved. Stored reopening and the refreshed portable backup validate.
+            No campaign regeneration, commit or push; visual acceptance remains pending.
+      - [ ] **Stable access - deferred to a later task**:
+            the user explicitly requested revisiting the stable's access later.
+            Do not include stable entrance or movement changes in the current
+            gate-entry stone materials, animated portcullis and clicked
+            city-wall/gatehouse-parapet access batch.
+      - [ ] **Gatehouse follow-up - stone middle rooms and actual exterior roof trial**:
+            user reports both middle floors are still timber, no clear way off
+            the detailed top, and no surrounding view from the exposed parapet.
+            Confirmed: both middle maps retained timber variants/skins; the
+            exterior-return hotspots are invisible; the enlarged top remains a
+            separate logical location. Actual native bounds are 51.33 x 30.67 ft,
+            compared with the 65 x 30 ft enlarged playing view. Native tower
+            platforms are about 13.5 ft wide versus 25 ft in the enlarged view.
+            **User chose a separate actual-scale exterior trial before changing
+            the saved layout.** The copy at http://127.0.0.1:61727 retains the
+            original actors and enlarged top, adds a flight-enabled roof-scale
+            guide on the actual exterior, and uses a close-up camera. Normal
+            takeoff/landing and surrounding terrain rendering pass real Chrome
+            checks without game errors. The middle floors are stone in this copy.
+            New generation now uses stone throughout the enclosed gatehouse;
+            the narrow tower updater preserves all other maps, props, actors,
+            gate state and the wooden machinery house. All 44 affected review
+            tests pass, including the saved-map shape regression, plus lint,
+            contracts and layering. The existing 53610 review was not changed.
+            **2026-12-10 review:** user accepts the actual exterior rooftop's
+            usable size. Keep this direction for the final conversion; the
+            existing copy remains a scale/view trial until access is completed.
+            Remaining gatehouse work:
+            - [ ] Add a visible, physically usable rooftop entrance, preferably
+                  hatch/trapdoor access over the tower stair landing(s).
+            - [ ] Add functioning machinery/control-room doors: proposed doors
+                  on both sides plus a central door onto the broader roof area.
+                  Fit their final positions to the source model before implementation.
+            - [ ] Finish the stair/exterior exits, gate-control binding and
+                  continuous rooftop ground traversal for the outside layout.
+            - [ ] Sprite, yellow selection-ring and blue movement-line sinking
+                  into the stone is being addressed separately. Do not duplicate
+                  or bundle those elevation/rendering fixes with gatehouse access.
+            **Implementation paused at the user's request for a local commit
+            checkpoint and branch synchronization.** Commit this session's work
+            first; the user will coordinate the other session's commit before
+            the branches are combined or pushed.
+      - [ ] **Character-on-map performance / live-movement integration**:
+            strict handled-error monitoring of the copied stable walkthrough
+            exposed repeated 409 live-actor conflicts followed by 422 finish-pose
+            errors, despite all twelve ordinary movement legs arriving. This
+            may contribute to the user's FPS report; it is not claimed fixed.
+            Evidence was forwarded to the existing movement session/preview
+            on port 52804, whose newer movement changes are not integrated into
+            this defence branch. The user is coordinating any separate work;
+            do not consult other chats, duplicate it or weaken live-pose validation.
+            Outside-player gate QA also observed long public-snapshot/frame
+            stalls. Gate travel now remains visible afterward, but the underlying
+            rendering/live-movement performance issue is not claimed fixed.
+            The separate
+            stale-read/acknowledged-save false-conflict race exposed by gate
+            saves is fixed and covered by the host-update regressions.
+      - [ ] Guardhouse (implemented; saved playable review awaiting acceptance).
+      - [ ] Public stable (implemented; saved playable review awaiting acceptance).
+      - [ ] Gatehouse (implemented; saved playable review awaiting acceptance).
+      - [ ] City walls (implemented; saved playable review awaiting acceptance).
             The Village, Modular Building, Market, Furniture, Crafting and Castle
             packs provide candidate pieces and props; each type still needs a
             kit-native layout, connected interiors and physical/visibility review.

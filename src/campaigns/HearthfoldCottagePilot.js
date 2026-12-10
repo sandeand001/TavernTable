@@ -112,8 +112,10 @@ export function connectHearthfoldInteriorDoor(
   building,
   offsetFeet,
   wallFeet,
-  { entryId, side = 'south' } = {}
+  { entryId, side = 'south', kind = 'door' } = {}
 ) {
+  if (!['door', 'outside'].includes(kind))
+    throw new Error('Choose a mapped door or open building entrance');
   const entry = buildingExteriorDoor(building, entryId);
   const point = buildingLocalToFeet(building, buildingExteriorDoorLocalPoint(building, entry.id));
   const sides = ['north', 'east', 'south', 'west'];
@@ -124,9 +126,8 @@ export function connectHearthfoldInteriorDoor(
   scene.logicalPassages.push({
     version: 5,
     id: entryId ? `${building.id}-${entryId}-door` : `${building.id}-door`,
-    kind: 'door',
-    open: false,
-    locked: false,
+    kind,
+    ...(kind === 'door' ? { open: false, locked: false } : {}),
     building: { ownerMapId, structureId: building.id, ...(entryId ? { entryId } : {}) },
     ends: [
       {
@@ -296,7 +297,15 @@ function alignShowcaseEntrance(input) {
   return createStructure({ ...spec, zFeet });
 }
 
-export function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening = false) {
+export function hearthfoldInteriorPartition(
+  id,
+  x,
+  z,
+  length,
+  angleRadians = 0,
+  opening = false,
+  appearance = getConstructionAppearance('town')
+) {
   return createStructure({
     id,
     kind: 'wall',
@@ -308,7 +317,7 @@ export function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, 
     lengthFeet: length,
     widthFeet: 1,
     angleRadians,
-    appearance: getConstructionAppearance('town'),
+    appearance,
     ...(opening ? { opening: true, openingWidthFeet: 5, openingHeightFeet: 8 } : {}),
   });
 }
@@ -322,7 +331,8 @@ export function addHearthfoldInteriorPartition(
   z,
   length,
   angle = 0,
-  door = false
+  door = false,
+  appearance = getConstructionAppearance('town')
 ) {
   if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(angle))
     throw new Error('A room partition requires a positive length and a finite angle');
@@ -331,7 +341,6 @@ export function addHearthfoldInteriorPartition(
     const horizontal = Math.abs(Math.sin(angle)) < 1e-6;
     if (!horizontal && Math.abs(Math.cos(angle)) >= 1e-6)
       throw new Error('A short room partition must align with its wall');
-    const appearance = getConstructionAppearance('town');
     map.terrain.geometry.volumes.push({
       id,
       layerId: 'ground',
@@ -347,7 +356,7 @@ export function addHearthfoldInteriorPartition(
     });
     return;
   }
-  const wall = hearthfoldInteriorPartition(id, x, z, length, angle, door);
+  const wall = hearthfoldInteriorPartition(id, x, z, length, angle, door, appearance);
   map.terrain.geometry.structures.push(wall);
   map.terrain.geometry.volumes.push(...structureVolumes(wall));
   if (!door) return;
@@ -1903,7 +1912,8 @@ export function addHearthfoldWindows(
   owner,
   inside,
   floor = 0,
-  spec = owner.terrain.geometry.structures[0]
+  spec = owner.terrain.geometry.structures[0],
+  { areaIndex = null } = {}
 ) {
   const chapel =
     spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION ||
@@ -1915,7 +1925,9 @@ export function addHearthfoldWindows(
     south: { x: 0, z: 1, angle: Math.PI, opposite: 'north' },
     west: { x: -1, z: 0, angle: Math.PI / 2, opposite: 'east' },
   };
-  const parts = hearthfoldBuildingWindowFacades(spec, floor);
+  const parts = hearthfoldBuildingWindowFacades(spec, floor).filter(
+    (part) => areaIndex === null || part.areaIndex === undefined || part.areaIndex === areaIndex
+  );
   const paneKeys = new Set(
     parts.map(
       (part) =>
@@ -1973,7 +1985,7 @@ export function addHearthfoldWindows(
         y: 0,
         z: normal === 'z' ? insideWall - direction.z * 2.5 : insideAlong,
       };
-      const id = `${spec.id}:window:${floor}:${side}:${index}`;
+      const id = `${spec.id}:window:${floor}:${areaIndex === null ? '' : `${areaIndex}:`}${side}:${index}`;
       const apertureId = `${id}:aperture`;
       const nicheId = `${id}:niche`;
       const outside = {

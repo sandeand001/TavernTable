@@ -38,7 +38,7 @@ export function createHearthfoldVillageSupport(
   const levels = profile.storeys
     ? Array.from({ length: profile.storeys }, (_, id) => ({
         id,
-        elevationFeet: id * 10,
+        elevationFeet: profile.levelElevationsFeet?.[id] ?? id * 10,
         openings: [],
       }))
     : [
@@ -392,7 +392,7 @@ export function hearthfoldVillageInteriorFurniture(kind, map) {
   return placements;
 }
 
-export function hearthfoldVillageWindowFacades(spec, floor = 0) {
+export function hearthfoldVillageWindowFacades(spec, floor = 0, { areaIndex = null } = {}) {
   const profile = getHearthfoldVillageSupport(spec);
   if (
     !profile ||
@@ -403,7 +403,10 @@ export function hearthfoldVillageWindowFacades(spec, floor = 0) {
   const sideZ = Math.sqrt(2.97 ** 2 - (sideX - 2.2) ** 2);
   const definitions = profile.sourceWindows
     ? HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.filter(
-        (part) => part.profileVersion === profile.version && part.floor === floor
+        (part) =>
+          part.profileVersion === profile.version &&
+          part.floor === floor &&
+          (areaIndex === null || part.areaIndex === undefined || part.areaIndex === areaIndex)
       )
     : [
         {
@@ -489,9 +492,9 @@ export function hearthfoldVillageWindowFacades(spec, floor = 0) {
   }));
 }
 
-export function hearthfoldVillageInteriorWindows(map, spec, floor = 0) {
+export function hearthfoldVillageInteriorWindows(map, spec, floor = 0, options = {}) {
   const sourceWindows = !!getHearthfoldVillageSupport(spec)?.sourceWindows;
-  return hearthfoldVillageWindowFacades(spec, floor).map((part) => {
+  return hearthfoldVillageWindowFacades(spec, floor, options).map((part) => {
     const poses = {
       north: [part.insideAlong, part.insideWallFeet ?? 0, 0],
       south: [part.insideAlong, part.insideWallFeet ?? map.grid.rows * 5, Math.PI],

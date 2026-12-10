@@ -1,5 +1,6 @@
 import { lerpColor } from '../../utils/color/ColorUtils.js';
 import { getAssetDefinition } from '../assets/AssetCatalog.js';
+import { HEARTHFOLD_CITY_WALL_KIT } from '../assets/HearthfoldDefenceAssets.js';
 import {
   HEARTHFOLD_BUILDING_ROOFS,
   HEARTHFOLD_BUILDING_WALLS,
@@ -170,7 +171,9 @@ export function normalizeConstructionAppearance(value) {
       (key) =>
         value[key] !== undefined && getAssetDefinition(value[key])?.provenance.status !== 'reviewed'
     ) ||
-    (value.kit !== undefined && !HEARTHFOLD_BUILDING_VERSIONS.includes(value.kit)) ||
+    (value.kit !== undefined &&
+      !HEARTHFOLD_BUILDING_VERSIONS.includes(value.kit) &&
+      value.kit !== HEARTHFOLD_CITY_WALL_KIT) ||
     (value.roofModelKey !== undefined &&
       !Object.entries(HEARTHFOLD_BUILDING_WALLS).some(
         ([kind, wall]) =>

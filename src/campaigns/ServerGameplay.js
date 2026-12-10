@@ -1011,6 +1011,32 @@ async function applyPlayerFall(
   return { outcome, roll, rerollRequired: false };
 }
 
+function outdoorAccessRoute(world, plan, placement, facingAngle) {
+  let previous = plan.sourceWorld;
+  return plan.outdoorAccess.points.map((point, index, points) => {
+    if (index === points.length - 1) return copy(placement);
+    const mapId = point.mapId ?? plan.sourceMapId,
+      map = world.getMapSnapshot(mapId);
+    const dx = point.world.x - previous.x,
+      dz = point.world.z - previous.z;
+    if (Math.hypot(dx, dz) > 1e-6) facingAngle = facingAngleFromDirection(dx, dz);
+    previous = point.world;
+    return {
+      mapId,
+      gridX: Math.floor(point.world.x / map.grid.tileWorldSize),
+      gridY: Math.floor(point.world.z / map.grid.tileWorldSize),
+      facingAngle,
+      pose: point.pose
+        ? copy(point.pose)
+        : {
+            kind: 'ground',
+            world: { ...point.world },
+            ...(point.surfaceId ? { surfaceId: point.surfaceId } : {}),
+          },
+    };
+  });
+}
+
 export function playerCommandReceipt(result, previousScene, library) {
   const { type, routeFeet, ...receipt } = copy(result.receipt);
   receipt.kind = type;
@@ -1136,9 +1162,7 @@ export function playerDoorState(scene, library, ownedIds, command) {
   const door =
     world.getConnections().find((entry) => entry.id === command.doorId) ||
     (visibility.observer &&
-      world
-        .getLogicalPassages(visibility.observer.mapId)
-        .find((entry) => entry.id === command.doorId));
+      world.getLogicalPassages().find((entry) => entry.id === command.doorId));
   if (!door || !['door', 'trap-door'].includes(door.kind))
     throw gameplayError('The requested door is not available', 'door-unavailable', 403);
   if (
@@ -1297,7 +1321,10 @@ export async function executePlayerCommand(
     const logical = runtime.world
       .getLogicalPassages(actor.mapId)
       .some((entry) => entry.id === command.payload.connectionId);
-    if (!physical && !logical)
+    const outdoor = runtime.world
+      .getOutdoorWalkAccesses(actor.mapId)
+      .some((entry) => entry.id === command.payload.connectionId);
+    if (!physical && !logical && !outdoor)
       throw gameplayError('This connection is not available here', 'unreachable');
     let plan;
     try {
@@ -1312,19 +1339,21 @@ export async function executePlayerCommand(
         ...(pose.kind === 'ledge' ? { openingHold: pose.openingId } : {}),
         ...(pose.kind === 'grip' ? { surfaceGrip: pose.grip } : {}),
       };
-      plan = logical
-        ? runtime.world.planLogicalPassage(
-            command.payload.connectionId,
-            actor.mapId,
-            actor.world,
-            options
-          )
-        : runtime.world.planConnection(
-            command.payload.connectionId,
-            actor.mapId,
-            actor.world,
-            options
-          );
+      plan = outdoor
+        ? runtime.world.planOutdoorWalkAccess(command.payload.connectionId, actor, options)
+        : logical
+          ? runtime.world.planLogicalPassage(
+              command.payload.connectionId,
+              actor.mapId,
+              actor.world,
+              options
+            )
+          : runtime.world.planConnection(
+              command.payload.connectionId,
+              actor.mapId,
+              actor.world,
+              options
+            );
     } catch (error) {
       if (!(error instanceof ConnectionUnavailableError)) throw error;
       throw gameplayError(error.message, 'unreachable');
@@ -1365,13 +1394,17 @@ export async function executePlayerCommand(
         tokenId: actor.id,
         costFeet,
         routeFeet: plan.routeFeet,
-        placement: {
-          mapId: moved.mapId,
-          gridX: moved.gridX,
-          gridY: moved.gridY,
-          facingAngle: moved.facingAngle,
-          pose: moved.pose,
-        },
+        placement: sceneActorPlacement(next, moved),
+        ...(plan.outdoorAccess?.points.length
+          ? {
+              route: outdoorAccessRoute(
+                runtime.world,
+                plan,
+                sceneActorPlacement(next, moved),
+                actor.facingAngle
+              ),
+            }
+          : {}),
       },
     };
   }

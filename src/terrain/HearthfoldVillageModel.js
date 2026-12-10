@@ -206,6 +206,8 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
       }
     }
     for (const door of profile.extraDoors.filter(({ floor }) => floor > 0)) {
+      // Adjoining wall walks supply these approaches, not a floating porch.
+      if (profile.wallWalkEntrances?.includes(door.id)) continue;
       const at = profile.sourceDoorPositions[door.id];
       const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
       const sign = ['south', 'east'].includes(door.side) ? 1 : -1;

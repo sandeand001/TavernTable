@@ -103,7 +103,14 @@ export function sealPlayerAssets(assets) {
 export function validatePlayerAssets(assets) {
   if (sealedAssets.has(assets)) return assets;
   if (
-    !only(assets, ['location', 'maps', 'connections', 'doorPanels', 'logicalPassages']) ||
+    !only(assets, [
+      'location',
+      'maps',
+      'connections',
+      'doorPanels',
+      'logicalPassages',
+      'outdoorWalkAccesses',
+    ]) ||
     !only(assets.location, ['id', 'name']) ||
     !id(assets.location.id) ||
     typeof assets.location.name !== 'string' ||
@@ -158,6 +165,7 @@ export function validatePlayerAssets(assets) {
         'exteriorWallModelKey',
         'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
+        'portcullises',
       ])
     )
       invalid();
@@ -168,7 +176,9 @@ export function validatePlayerAssets(assets) {
         map.stairNavigationPoints.length > 10000 ||
         map.stairNavigationPoints.some(
           (entry) =>
-            !point(entry) ||
+            !only(entry, ['x', 'y', 'z', 'distanceCost']) ||
+            !['x', 'y', 'z'].every((axis) => Number.isFinite(entry[axis])) ||
+            (entry.distanceCost !== undefined && entry.distanceCost !== true) ||
             entry.x < 0 ||
             entry.z < 0 ||
             entry.x >= map.grid.cols * 5 ||
@@ -177,6 +187,38 @@ export function validatePlayerAssets(assets) {
         ))
     )
       invalid('The public stair navigation is invalid');
+    if (map.terrain.portcullises !== undefined) {
+      if (!Array.isArray(map.terrain.portcullises) || map.terrain.portcullises.length > 256)
+        invalid('The public portcullis models are invalid');
+      const gates = new Set();
+      for (const gate of map.terrain.portcullises) {
+        if (
+          !only(gate, [
+            'id',
+            'modelKey',
+            'positionFeet',
+            'angleRadians',
+            'scaleFeet',
+            'dropFeet',
+            'center',
+          ]) ||
+          !id(gate.id) ||
+          gates.has(gate.id) ||
+          gate.modelKey !== 'hearthfold-defences-portcullis-large-01' ||
+          !point(gate.positionFeet) ||
+          !point(gate.center) ||
+          !Number.isFinite(gate.angleRadians) ||
+          !Number.isFinite(gate.scaleFeet) ||
+          gate.scaleFeet <= 0 ||
+          gate.scaleFeet > 1000000 ||
+          !Number.isFinite(gate.dropFeet) ||
+          gate.dropFeet <= 0 ||
+          gate.dropFeet > 1000000
+        )
+          invalid('The public portcullis model is invalid');
+        gates.add(gate.id);
+      }
+    }
     const geometry = map.terrain.geometry;
     if (
       geometry &&
@@ -321,9 +363,36 @@ export function validatePlayerAssets(assets) {
         invalid();
     }
   const doorIds = new Set();
+  if (assets.outdoorWalkAccesses !== undefined) {
+    if (!Array.isArray(assets.outdoorWalkAccesses) || assets.outdoorWalkAccesses.length > 10000)
+      invalid('The public outdoor walk access is invalid');
+    const accessIds = new Set();
+    for (const access of assets.outdoorWalkAccesses) {
+      const map = maps.get(access.mapId);
+      if (
+        !only(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail']) ||
+        !id(access.id) ||
+        accessIds.has(access.id) ||
+        !map ||
+        typeof access.name !== 'string' ||
+        !['wall-walk', 'gate-parapet', 'parapet-return'].includes(access.kind) ||
+        !point(access.pointFeet) ||
+        typeof access.detail !== 'boolean' ||
+        !(access.surfaceId === null || id(access.surfaceId)) ||
+        access.pointFeet.x < 0 ||
+        access.pointFeet.z < 0 ||
+        access.pointFeet.x >= map.grid.cols * 5 ||
+        access.pointFeet.z >= map.grid.rows * 5 ||
+        Math.abs(access.pointFeet.y) > 1000000
+      )
+        invalid('The public outdoor walk access is invalid');
+      accessIds.add(access.id);
+    }
+  }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render']) ||
+      (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
       !Array.isArray(door.mapIds) ||
@@ -519,7 +588,16 @@ export function validatePlayerAssets(assets) {
       !CAVERN_SIDES.includes(passage.side) ||
       (passage.door !== undefined &&
         (passage.kind !== 'door' ||
-          !only(passage.door, ['widthFeet', 'heightFeet', 'center', 'outlineFeet']) ||
+          !only(passage.door, [
+            'widthFeet',
+            'heightFeet',
+            'center',
+            'outlineFeet',
+            'mechanism',
+            'openPassage',
+          ]) ||
+          (passage.door.openPassage !== undefined && passage.door.openPassage !== true) ||
+          (passage.door.mechanism !== undefined && passage.door.mechanism !== 'portcullis') ||
           (passage.door.outlineFeet !== undefined &&
             (!Array.isArray(passage.door.outlineFeet) ||
               passage.door.outlineFeet.length < 3 ||
@@ -1209,7 +1287,19 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       new Set(state.doors.map((door) => door?.id)).size !== state.doors.length ||
       state.doors.some(
         (door) =>
-          !only(door, ['id', 'name', 'open', 'locked']) ||
+          !only(door, ['id', 'name', 'open', 'locked', 'control']) ||
+          (door.control !== undefined &&
+            (!only(door.control, ['kind', 'mapId', 'bounds']) ||
+              door.control.kind !== 'portcullis' ||
+              !id(door.control.mapId) ||
+              !only(door.control.bounds, ['min', 'max']) ||
+              !point(door.control.bounds.min) ||
+              !point(door.control.bounds.max) ||
+              ['x', 'y', 'z'].some(
+                (axis) =>
+                  door.control.bounds.max[axis] <= door.control.bounds.min[axis] ||
+                  door.control.bounds.max[axis] - door.control.bounds.min[axis] > 100
+              ))) ||
           !id(door.id) ||
           typeof door.name !== 'string' ||
           typeof door.open !== 'boolean' ||

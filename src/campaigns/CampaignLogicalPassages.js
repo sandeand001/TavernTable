@@ -208,6 +208,10 @@ export function logicalBuildingDoorView(world, passage, mapId) {
     widthFeet: entry.widthFeet,
     heightFeet: entry.heightFeet,
     center,
+    ...(passage.kind === 'outside' ? { openPassage: true } : {}),
+    ...(passage.kind === 'door' && profile.portcullis?.entryId === entry.id
+      ? { mechanism: 'portcullis' }
+      : {}),
     ...(outlineFeet ? { outlineFeet } : {}),
   };
 }
@@ -492,7 +496,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
                   'locked',
                   ...(buildingDoor ? ['building'] : []),
                 ]
-              : ['version', 'id', 'kind', 'ends']
+              : ['version', 'id', 'kind', 'ends', ...(buildingDoor ? ['building'] : [])]
       ) ||
       ![1, 2, 3, 4, 5, 6].includes(passage.version) ||
       !identifier(passage.id) ||
@@ -580,7 +584,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (entry) => entry.id === passage.building?.structureId
       );
       if (
-        passage.kind !== 'door' ||
+        !['door', 'outside'].includes(passage.kind) ||
         !only(passage.building, ['ownerMapId', 'structureId', 'entryId']) ||
         !identifier(passage.building.ownerMapId) ||
         !identifier(passage.building.structureId) ||
@@ -604,7 +608,9 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           volume.id === (entry.id === 'main' ? `${spec.id}-porch` : `${spec.id}-porch:${entry.id}`)
       );
       const levelEntrance = spec.building.entranceStyle === 'level' && entry.floor === 0;
-      const authored = !!getHearthfoldVillageSupport(spec)?.sourceDoorPositions;
+      const profile = getHearthfoldVillageSupport(spec);
+      const authored = !!profile?.sourceDoorPositions;
+      const wallWalkEntrance = profile?.wallWalkEntrances?.includes(entry.id);
       const outside = buildingLocalToFeet(
         spec,
         buildingExteriorDoorLocalPoint(spec, entry.id, 2.5)
@@ -616,7 +622,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         !Number.isFinite(source.wallFeet) ||
         (levelEntrance
           ? porch || !Number.isFinite(ground) || Math.abs(ground - spec.baseFeet) > 1e-5
-          : !porch) ||
+          : !wallWalkEntrance && !porch) ||
         Math.abs(source.wallFeet - normal) > 1e-5 ||
         (authored
           ? source.offsetFeet !== Math.floor(along / 5) * 5

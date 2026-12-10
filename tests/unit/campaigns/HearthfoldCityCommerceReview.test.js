@@ -7,25 +7,45 @@ import {
   prepareHearthfoldCityHospitalityLayout,
   prepareHearthfoldCityCivicLayout,
   prepareHearthfoldCityServicesLayout,
+  prepareHearthfoldCityDefencesLayout,
   hearthfoldCityCommercePlacements,
+  upgradeHearthfoldCityGatehouse,
+  updateHearthfoldCityGatehouseEntryMaterials,
+  updateHearthfoldCityGatehouseTowerMaterials,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
 import { getBiomeSceneryAsset } from '../../../src/config/assets/BiomeSceneryAssets.js';
+import { getConstructionAppearance } from '../../../src/config/biome/ConstructionPalettes.js';
 import {
   logicalPassageMapEndpoint,
   logicalStairLowerEntry,
 } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
 import { boundsIntersectSolid } from '../../../src/terrain/ConvexGeometry.js';
-import { hearthfoldAuthoredPlacement } from '../../../src/terrain/generation/HearthfoldPlacements.js';
+import {
+  hearthfoldAuthoredPlacement,
+  hearthfoldTimberFloorPlacements,
+} from '../../../src/terrain/generation/HearthfoldPlacements.js';
 import { ConnectionUnavailableError } from '../../../src/campaigns/CampaignConnectionGeometry.js';
 import { fixture } from '../../helpers/buildingDesignFixtures.js';
+import { sceneState } from '../../helpers/sceneState.js';
 import { createInteriorExteriorWalls } from '../../../src/campaigns/InteriorExteriorWalls.js';
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import { validInteriorAreaShape } from '../../../src/campaigns/InteriorAreaShape.js';
-import { mappedWindowView } from '../../../src/campaigns/CampaignLogicalPassages.js';
+import {
+  mappedWindowView,
+  logicalBuildingDoorView,
+} from '../../../src/campaigns/CampaignLogicalPassages.js';
+import { hearthfoldGateControls } from '../../../src/campaigns/HearthfoldGatehouse.js';
+import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
+import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
+import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
+import { playerDoorState } from '../../../src/campaigns/ServerGameplay.js';
 import { localMapSupport } from '../../../src/campaigns/PhysicalMapQueries.js';
 import { HEARTHFOLD_CITY_CIVIC } from '../../../src/config/assets/HearthfoldCityCivicAssets.js';
 import { HEARTHFOLD_CHAPEL_KIT } from '../../../src/config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_CITY_DEFENCES } from '../../../src/config/assets/HearthfoldCityDefenceAssets.js';
+import { buildingLocalToFeet } from '../../../src/terrain/BuildingModel.js';
+import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
 let scene, context;
 beforeAll(() => {
@@ -188,6 +208,654 @@ function servicesFixture() {
   input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
   return { ...input, scene: prepareHearthfoldCityServicesLayout(input.scene, input.context) };
 }
+
+function defencesFixture() {
+  const input = fixture();
+  input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  return { ...input, scene: prepareHearthfoldCityDefencesLayout(input.scene, input.context) };
+}
+
+test('city defences preserve the approved same-height tower rooms and source levels without inventing wall interiors', () => {
+  const { scene: defences, context } = defencesFixture();
+  const gate = defences.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  expect(gate.plan.floors.map((floor) => floor.elevationFeet)).toEqual([0, 40 / 3, 80 / 3]);
+  expect(gate.plan.areas).toHaveLength(4);
+  expect(gate.plan.areas[1].floorId).toBe(gate.plan.areas[2].floorId);
+  expect(
+    gate.plan.areas.slice(1, 3).map((area) => [area.xFeet, area.widthFeet, area.depthFeet])
+  ).toEqual([
+    [0, 25, 30],
+    [40, 25, 30],
+  ]);
+  expect(defences.maps).toHaveLength(7);
+  const owner = defences.maps.find((map) => map.id === defences.view.mapId);
+  const walls = owner.terrain.geometry.structures.filter((spec) => spec.kind === 'wall');
+  expect(walls).toHaveLength(9);
+  expect(walls.filter((spec) => spec.wallStairs)).toHaveLength(1);
+  expect(defences.maps.some((map) => map.building?.structureId.startsWith('city-wall-'))).toBe(
+    false
+  );
+  const world = CampaignWorld.fromScene(defences, context);
+  for (const index of [1, 2]) {
+    const tower = world.getMap(
+      gate.areas.find((area) => area.areaId === `cityGatehouse-room-${index}`).mapId
+    );
+    const finish = getConstructionAppearance('town', tower.terrain.constructionVariant);
+    expect(finish.floorMaterial).toBe('stone');
+    expect(finish.wallMaterial).toBe('stone');
+  }
+  const entryMap = world.getMap(
+    gate.areas.find((area) => area.areaId === 'cityGatehouse-room-0').mapId
+  );
+  const entryAppearance = getConstructionAppearance('town', entryMap.terrain.constructionVariant);
+  expect(entryAppearance.floorMaterial).toBe('stone');
+  expect(entryAppearance.wallMaterial).toBe('stone');
+  expect(
+    entryMap.terrain.geometry.structures
+      .filter((wall) => wall.id.startsWith('cityGatehouse-0-'))
+      .every((wall) => wall.appearance.wallMaterial === 'stone')
+  ).toBe(true);
+  const entrances = defences.logicalPassages.filter(
+    (passage) =>
+      passage.version === 5 && passage.building.structureId === 'playable-commerce-cityGatehouse'
+  );
+  expect(entrances).toHaveLength(4);
+  const roadEntrances = entrances.filter(
+    (passage) => !passage.building.entryId || passage.building.entryId === 'rear'
+  );
+  for (const entryId of ['west-wallwalk', 'east-wallwalk']) {
+    const passage = entrances.find((passage) => passage.building.entryId === entryId);
+    const destination = world.getMap(passage.ends[1].mapId);
+    expect(destination.originFeet.y).toBeCloseTo(40 / 3);
+    expect(destination.name).toMatch(entryId === 'west-wallwalk' ? /West tower/ : /East tower/);
+    expect(passage.ends[0].heightFeet).toBeCloseTo(4.196 / 0.3);
+  }
+  for (const passage of roadEntrances) {
+    expect(passage.kind).toBe(passage.building.entryId === 'rear' ? 'outside' : 'door');
+    expect(passage.open).toBe(passage.building.entryId === 'rear' ? undefined : true);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId),
+        entry = logicalPassageMapEndpoint(world, passage, map, end);
+      const support = localMapSupport(map, world.getMapGeometry(map.id), entry.world, {
+        clearanceFeet: 5,
+      });
+      expect(support).toBeTruthy();
+      expect(
+        world.planLogicalPassage(passage.id, map.id, { ...entry.world, y: support.heightWorld })
+          .targetMapId
+      ).toBe(passage.ends.find((other) => other.mapId !== map.id).mapId);
+    }
+  }
+  const upper = gate.areas.find((area) => area.areaId === 'cityGatehouse-room-3');
+  expect(world.getExteriorInteriorWalls(upper.mapId).wallHeightFeet).toBeCloseTo(10 / 3);
+  const upperProps = hearthfoldCityCommercePlacements(
+    'cityGatehouse',
+    3,
+    world.getMap(upper.mapId)
+  );
+  expect(
+    upperProps.some(
+      (placement) =>
+        getBiomeSceneryAsset(placement.modelKey)?.source === 'HF_Cas_Windlass_Capstan_01'
+    )
+  ).toBe(true);
+  expect(upperProps.filter((part) => part.modelKey === 'hearthfold-cottage-floor')).toHaveLength(9);
+  const reopened = decodeScene(encodeScene(defences, context), context);
+  expect(reopened.interiorLayouts).toEqual(defences.interiorLayouts);
+  expect(reopened.maps.find((map) => map.id === owner.id).terrain.geometry).toEqual(
+    owner.terrain.geometry
+  );
+});
+
+test('the gate capstan controls a saved physical portcullis from its actual operating floor', () => {
+  const { scene: copy, context } = defencesFixture();
+  const layout = copy.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const top = copy.maps.find(
+    (map) => map.id === layout.areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId
+  );
+  top.terrain.placeables.push({
+    ...hearthfoldCityCommercePlacements('cityGatehouse', 3, top).find(
+      (placement) => placement.modelKey === 'hearthfold-defences-windlass-capstan-01'
+    ),
+    type: 'path',
+  });
+  const world = CampaignWorld.fromScene(copy, context);
+  const door = copy.logicalPassages.find(
+    (passage) =>
+      passage.version === 5 &&
+      passage.building.structureId === 'playable-commerce-cityGatehouse' &&
+      !passage.building.entryId
+  );
+  const [control] = hearthfoldGateControls(world, top.id);
+  expect(control).toBeDefined();
+  expect(control.door.id).toBe(door.id);
+  const point = {
+    x: (control.control.bounds.max.x + 0.5) / 5,
+    y: 0,
+    z: (control.control.bounds.min.z + control.control.bounds.max.z) / 10,
+  };
+  expect(
+    nearbyDoors(world, { mapId: top.id, world: point }).some((entry) => entry.id === door.id)
+  ).toBe(true);
+  expect(
+    nearbyDoors(world, { mapId: top.id, world: { ...point, x: point.x + 10 } }).some(
+      (entry) => entry.id === door.id
+    )
+  ).toBe(false);
+  const view = logicalBuildingDoorView(world, door, door.ends[0].mapId);
+  const z = view.center.z + 0.25 / 0.3;
+  const body = {
+    min: { x: view.center.x - 0.5, y: view.center.y + 0.001, z: z - 0.5 },
+    max: { x: view.center.x + 0.5, y: view.center.y + 5, z: z + 0.5 },
+  };
+  const blocked = () =>
+    world
+      .getObstacles({ mapId: door.ends[0].mapId })
+      .some((solid) => boundsIntersectSolid(body, solid));
+  expect(blocked()).toBe(false);
+  world.setDoorState(door.id, { open: false });
+  expect(blocked()).toBe(true);
+  for (const end of door.ends) {
+    const assets = playerRenderAssets(world, end.mapId);
+    expect(validatePlayerAssets(assets)).toBe(assets);
+    const panel = assets.doorPanels.find((panel) => panel.id === door.id);
+    expect(panel.cells.length).toBeGreaterThan(1);
+    expect(panel.render).toBe(end.mapId !== door.building.ownerMapId);
+  }
+  const restored = decodeScene(encodeScene(world.save(), context), context);
+  expect(restored.logicalPassages.find((passage) => passage.id === door.id).open).toBe(false);
+  world.setDoorState(door.id, { open: true });
+  expect(blocked()).toBe(false);
+});
+
+test('lowering the portcullis over a creature leaves displacement and damage to the DM', () => {
+  const { scene: copy, context } = defencesFixture();
+  const door = copy.logicalPassages.find(
+    (passage) =>
+      passage.version === 5 &&
+      passage.building.structureId === 'playable-commerce-cityGatehouse' &&
+      !passage.building.entryId
+  );
+  const source = CampaignWorld.fromScene(copy, context);
+  const view = logicalBuildingDoorView(source, door, door.ends[0].mapId);
+  const world = { x: view.center.x / 5, y: 0, z: (view.center.z + 0.25 / 0.3) / 5 };
+  const actor = {
+    ...sceneState().creatures[0],
+    mapId: door.ends[0].mapId,
+    gridX: Math.floor(world.x),
+    gridY: Math.floor(world.z),
+    pose: { kind: 'ground', world },
+  };
+  copy.creatures.push(actor);
+  const campaign = CampaignWorld.fromScene(copy, context);
+  const before = campaign.save().creatures;
+  expect(campaign.setDoorState(door.id, { open: false }).open).toBe(false);
+  expect(campaign.save().creatures).toEqual(before);
+  expect(decodeScene(encodeScene(campaign.save(), context), context).creatures).toEqual(before);
+});
+
+test('a player must reach the real capstan instead of opening the portcullis by hand at the road', async () => {
+  const { scene: copy, context } = defencesFixture();
+  const layout = copy.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const top = copy.maps.find(
+    (map) => map.id === layout.areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId
+  );
+  top.terrain.placeables.push({
+    ...hearthfoldCityCommercePlacements('cityGatehouse', 3, top).find(
+      (placement) => placement.modelKey === 'hearthfold-defences-windlass-capstan-01'
+    ),
+    type: 'path',
+  });
+  const world = CampaignWorld.fromScene(copy, context),
+    [control] = hearthfoldGateControls(world, top.id);
+  const characterId = await context.library.create('Gate operator');
+  const position = {
+    x: (control.control.bounds.max.x + 0.5) / 5,
+    y: 0,
+    z: (control.control.bounds.min.z + control.control.bounds.max.z) / 10,
+  };
+  const actor = {
+    ...sceneState({ characterId, name: 'Gate operator' }).creatures[0],
+    mapId: top.id,
+    gridX: Math.floor(position.x),
+    gridY: Math.floor(position.z),
+    pose: { kind: 'ground', world: position },
+  };
+  copy.creatures.push(actor);
+  const command = { observerTokenId: actor.id, doorId: control.door.id, open: false };
+  expect(playerDoorState(copy, context.library, [characterId], command).door.open).toBe(false);
+  const view = logicalBuildingDoorView(world, control.door, control.door.ends[0].mapId);
+  const road = { x: view.center.x / 5, y: 0, z: (view.center.z + 0.25 / 0.3 + 2.5) / 5 };
+  actor.mapId = control.door.ends[0].mapId;
+  actor.gridX = Math.floor(road.x);
+  actor.gridY = Math.floor(road.z);
+  actor.pose = { kind: 'ground', world: road };
+  expect(() => playerDoorState(copy, context.library, [characterId], command)).toThrow(
+    /within 5 feet/i
+  );
+});
+
+test('upgrading a handed-off gatehouse preserves its actor, camera, map identities and unrelated buildings', () => {
+  const { scene: copy, context } = defencesFixture();
+  const main = copy.logicalPassages.find(
+    (passage) =>
+      passage.version === 5 &&
+      passage.building.structureId === 'playable-commerce-cityGatehouse' &&
+      !passage.building.entryId
+  );
+  main.kind = 'outside';
+  delete main.open;
+  delete main.locked;
+  copy.logicalPassages = copy.logicalPassages.filter(
+    (passage) => !['west-wallwalk', 'east-wallwalk'].includes(passage.building?.entryId)
+  );
+  const owner = copy.maps.find((map) => map.id === main.building.ownerMapId);
+  owner.terrain.geometry.volumes = owner.terrain.geometry.volumes.filter(
+    (volume) => !volume.id.endsWith('wallwalk-door')
+  );
+  copy.creatures.push({ ...sceneState().creatures[0], mapId: owner.id });
+  const layout = copy.interiorLayouts.find((layout) =>
+    layout.areas.some((area) => area.mapId === main.ends[1].mapId)
+  );
+  const top = copy.maps.find(
+    (map) => map.id === layout.areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId
+  );
+  const oldFloors = hearthfoldTimberFloorPlacements(top),
+    floorKeys = new Set(oldFloors.map((floor) => floor.modelKey));
+  top.name = 'Gate operation and parapet patrol representation';
+  top.terrain.constructionVariant = 0;
+  top.terrain.placeables = [
+    ...top.terrain.placeables.filter((placement) => !floorKeys.has(placement.modelKey)),
+    ...oldFloors,
+  ];
+  const before = JSON.parse(JSON.stringify(copy));
+  const updated = upgradeHearthfoldCityGatehouse(copy, context, main.building);
+  expect(copy).toEqual(before);
+  expect(updated.creatures).toEqual(before.creatures);
+  expect(updated.view).toEqual(before.view);
+  expect(updated.maps.map((map) => [map.id, map.grid])).toEqual(
+    before.maps.map((map) => [map.id, map.grid])
+  );
+  expect(updated.maps.find((map) => map.id === owner.id).terrain.geometry.structures).toEqual(
+    owner.terrain.geometry.structures
+  );
+  expect(updated.logicalPassages.find((passage) => passage.id === main.id)).toMatchObject({
+    kind: 'door',
+    open: true,
+    locked: false,
+  });
+  expect(updated.logicalPassages).toHaveLength(before.logicalPassages.length + 2);
+  const upper = updated.maps.find((map) => map.id === top.id);
+  const upperFloors = upper.terrain.placeables.filter((placement) =>
+    floorKeys.has(placement.modelKey)
+  );
+  expect(upperFloors).toHaveLength(9);
+  expect(
+    upper.terrain.placeables.filter((placement) => !floorKeys.has(placement.modelKey))
+  ).toEqual(top.terrain.placeables.filter((placement) => !floorKeys.has(placement.modelKey)));
+  expect(upper.name).toBe('Outdoor parapet and gate machinery house');
+  expect(upgradeHearthfoldCityGatehouse(updated, context, main.building)).toEqual(updated);
+});
+
+test('stone-entry correction changes only road-level finishes and keeps the gate state and upper house', () => {
+  const { scene: copy, context } = defencesFixture();
+  const door = copy.logicalPassages.find(
+    (passage) =>
+      passage.version === 5 &&
+      passage.building.structureId === 'playable-commerce-cityGatehouse' &&
+      !passage.building.entryId
+  );
+  const ground = copy.maps.find((map) => map.id === door.ends[1].mapId);
+  ground.terrain.constructionVariant = 0;
+  const oldFloors = hearthfoldTimberFloorPlacements(ground),
+    floorKeys = new Set(oldFloors.map((floor) => floor.modelKey));
+  ground.terrain.placeables.push(...oldFloors);
+  door.open = false;
+  const before = JSON.parse(JSON.stringify(copy));
+  const updated = updateHearthfoldCityGatehouseEntryMaterials(copy, context, door.building);
+  expect(copy).toEqual(before);
+  for (const field of ['creatures', 'view', 'combat', 'connections', 'logicalPassages'])
+    expect(updated[field]).toEqual(before[field]);
+  for (const map of before.maps)
+    if (map.id !== ground.id)
+      expect(updated.maps.find((entry) => entry.id === map.id)).toEqual(map);
+  const entry = updated.maps.find((map) => map.id === ground.id);
+  expect(entry.terrain.placeables).toEqual(
+    ground.terrain.placeables.filter((placement) => !floorKeys.has(placement.modelKey))
+  );
+  expect(entry.terrain.geometry.volumes.map((volume) => [volume.id, volume.bounds])).toEqual(
+    ground.terrain.geometry.volumes.map((volume) => [volume.id, volume.bounds])
+  );
+  expect(getConstructionAppearance('town', entry.terrain.constructionVariant).floorMaterial).toBe(
+    'stone'
+  );
+  expect(updateHearthfoldCityGatehouseEntryMaterials(updated, context, door.building)).toEqual(
+    updated
+  );
+});
+
+test('stone tower-room correction changes both middle finishes without touching saved play or the wooden machinery house', () => {
+  const { scene: copy, context } = defencesFixture();
+  const layout = copy.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const towers = [1, 2].map((index) =>
+    copy.maps.find(
+      (map) =>
+        map.id === layout.areas.find((area) => area.areaId === `cityGatehouse-room-${index}`).mapId
+    )
+  );
+  const floorKeys = new Set();
+  for (const map of towers) {
+    map.terrain.constructionVariant = 0;
+    if (!map.terrain.geometry.structures?.length) delete map.terrain.geometry.structures;
+    const skins = hearthfoldTimberFloorPlacements(map);
+    for (const part of skins) floorKeys.add(part.modelKey);
+    map.terrain.placeables.push(...skins);
+  }
+  const before = JSON.parse(JSON.stringify(copy));
+  const binding = { ownerMapId: 'map-main', structureId: 'playable-commerce-cityGatehouse' };
+  const updated = updateHearthfoldCityGatehouseTowerMaterials(copy, context, binding);
+  expect(copy).toEqual(before);
+  for (const field of [
+    'creatures',
+    'view',
+    'combat',
+    'connections',
+    'logicalPassages',
+    'interiorLayouts',
+  ])
+    expect(updated[field]).toEqual(before[field]);
+  for (const map of before.maps) {
+    const after = updated.maps.find((other) => other.id === map.id);
+    if (!towers.some((tower) => tower.id === map.id)) {
+      expect(after).toEqual(map);
+      continue;
+    }
+    expect(getConstructionAppearance('town', after.terrain.constructionVariant).floorMaterial).toBe(
+      'stone'
+    );
+    expect(after.terrain.placeables).toEqual(
+      map.terrain.placeables.filter((part) => !floorKeys.has(part.modelKey))
+    );
+    expect(after.grid).toEqual(map.grid);
+    expect(after.terrain.geometry.volumes.map((volume) => [volume.id, volume.bounds])).toEqual(
+      map.terrain.geometry.volumes.map((volume) => [volume.id, volume.bounds])
+    );
+  }
+  expect(updateHearthfoldCityGatehouseTowerMaterials(updated, context, binding)).toEqual(updated);
+});
+
+test('outdoor wall access keeps city walls on the exterior and maps only the reached gate parapet to its existing view', () => {
+  const { scene: copy, context } = defencesFixture(),
+    world = CampaignWorld.fromScene(copy, context);
+  const owner = copy.maps.find((map) => map.id === copy.view.mapId);
+  const accesses = world.getOutdoorWalkAccesses(owner.id);
+  const walls = accesses.filter((access) => access.kind === 'wall-walk');
+  expect(walls.length).toBeGreaterThan(0);
+  expect(walls.every((access) => access.viewMapId === owner.id && !access.detail)).toBe(true);
+  for (const access of walls) {
+    const point = access.pointFeet;
+    const support = world.getMapGeometry(owner.id).findSupport(point.x, point.z, {
+      belowFeet: point.y + 1e-5,
+      clearanceFeet: 5,
+    });
+    expect(support?.heightFeet).toBeCloseTo(point.y, 5);
+  }
+  const parapets = accesses.filter((access) => access.kind === 'gate-parapet');
+  expect(parapets).toHaveLength(2);
+  const published = playerRenderAssets(world, owner.id);
+  expect(() => validatePlayerAssets(published)).not.toThrow();
+  const outside = published.maps.find((map) => map.id === owner.id);
+  expect(outside.terrain.portcullises).toHaveLength(1);
+  expect(
+    outside.terrain.placeables.some(
+      (part) => part.modelKey === 'hearthfold-defences-portcullis-large-01'
+    )
+  ).toBe(false);
+  expect(published.outdoorWalkAccesses).toHaveLength(accesses.length);
+  expect(
+    published.outdoorWalkAccesses.every(
+      (access) => !('viewMapId' in access) && !('viewPointFeet' in access)
+    )
+  ).toBe(true);
+  for (const access of parapets) {
+    expect(access.pointFeet.y).toBeCloseTo(27);
+    expect(world.getMap(access.viewMapId).originFeet.y).toBeCloseTo(80 / 3);
+    const native = world
+      .getMapGeometry(owner.id)
+      .save()
+      .volumes.filter(
+        (volume) =>
+          volume.operation === 'add' && volume.structureId === 'playable-commerce-cityGatehouse'
+      );
+    const rear = Math.max(...native.map((volume) => volume.bounds.max.z));
+    const climber = {
+      id: 'gate-climber',
+      mapId: owner.id,
+      creatureSize: 'medium',
+      world: { x: access.pointFeet.x / 5, y: 0, z: (rear + 0.6) / 5 },
+    };
+    climber.gridX = Math.floor(climber.world.x);
+    climber.gridY = Math.floor(climber.world.z);
+    const full = world.planOutdoorWalkAccess(access.id, climber, {
+      allowanceFeet: 120,
+      creatureSize: 'medium',
+    });
+    expect(full.targetMapId).toBe(owner.id);
+    expect(full.targetWorld.y * 5).toBeGreaterThanOrEqual(27);
+    expect(full.targetWorld.y * 5).toBeLessThanOrEqual(28);
+    expect(full.costFeet).toBeGreaterThanOrEqual(54);
+    const start = full.outdoorAccess.points.find(
+      (point) => point.kind === 'approach' && point.pose.kind === 'grip'
+    );
+    expect(start).toBeDefined();
+    climber.world = { ...start.world };
+    let reached = false;
+    for (let stage = 0; stage < 6 && !reached; stage++) {
+      climber.gridX = Math.floor(climber.world.x);
+      climber.gridY = Math.floor(climber.world.z);
+      const step = world.planOutdoorWalkAccess(access.id, climber, {
+        allowanceFeet: 30,
+        creatureSize: 'medium',
+        surfaceGrip: climber.surfaceHold,
+      });
+      expect(step.targetMapId).toBe(owner.id);
+      expect(step.costFeet).toBeLessThanOrEqual(30);
+      climber.world = { ...step.targetWorld };
+      if (step.targetPose.kind === 'grip') climber.surfaceHold = step.targetPose.grip;
+      else delete climber.surfaceHold;
+      reached =
+        step.targetPose.kind === 'ground' &&
+        climber.world.y * 5 >= 27 &&
+        Math.abs(climber.world.y * 5 - access.pointFeet.y) <= 1 &&
+        Math.max(
+          Math.abs(climber.world.x * 5 - access.pointFeet.x),
+          Math.abs(climber.world.z * 5 - access.pointFeet.z)
+        ) <= 5;
+    }
+    expect(reached).toBe(true);
+    const handoff = world.planOutdoorWalkAccess(access.id, climber, { allowanceFeet: 5 });
+    expect(handoff.outdoorAccess.operation).toBe('enter');
+    expect(handoff.targetMapId).toBe(access.viewMapId);
+    const flyer = {
+      ...climber,
+      flightActive: true,
+      world: { x: access.pointFeet.x / 5, y: 1, z: (rear + 2.6) / 5 },
+    };
+    const flown = world.planOutdoorWalkAccess(access.id, flyer, {
+      allowanceFeet: 60,
+      creatureSize: 'medium',
+    });
+    expect(flown.outdoorAccess.operation).toBe('fly');
+    expect(flown.targetMapId).toBe(owner.id);
+    expect(flown.targetWorld.y * 5).toBeCloseTo(27);
+    expect(flown.targetPose.kind).toBe('ground');
+    const point = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, access.pointFeet[axis] / 5])
+    );
+    const actor = {
+      id: 'reached-roof',
+      mapId: owner.id,
+      gridX: Math.floor(point.x),
+      gridY: Math.floor(point.z),
+      world: point,
+      creatureSize: 'medium',
+    };
+    const entered = world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 5 });
+    expect(entered.outdoorAccess.operation).toBe('enter');
+    expect(entered.targetMapId).toBe(access.viewMapId);
+    expect(entered.costFeet).toBe(5);
+    const returned = world
+      .getOutdoorWalkAccesses(access.viewMapId)
+      .find((entry) => entry.id === `${access.id}:return`);
+    const back = world.planOutdoorWalkAccess(
+      returned.id,
+      {
+        ...actor,
+        mapId: access.viewMapId,
+        gridX: Math.floor(returned.pointFeet.x / 5),
+        gridY: Math.floor(returned.pointFeet.z / 5),
+        world: { x: returned.pointFeet.x / 5, y: 0, z: returned.pointFeet.z / 5 },
+      },
+      { allowanceFeet: 5 }
+    );
+    expect(back.targetMapId).toBe(owner.id);
+    for (const axis of ['x', 'y', 'z']) expect(back.targetWorld[axis]).toBeCloseTo(point[axis], 6);
+    actor.world = { x: 14, y: 0, z: 46 };
+    actor.gridX = 14;
+    actor.gridY = 46;
+    expect(() => world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 0 })).toThrow();
+  }
+  expect(
+    world
+      .getOutdoorWalkAccesses(parapets[0].viewMapId)
+      .filter((access) => access.kind === 'parapet-return')
+  ).toHaveLength(2);
+  expect(world.save().maps).toEqual(copy.maps);
+});
+
+test('real wall-walk access plans normal Medium climbing and clear flying without shrinking or teleporting', () => {
+  const { scene: copy, context } = defencesFixture(),
+    world = CampaignWorld.fromScene(copy, context);
+  const owner = copy.maps.find((map) => map.id === copy.view.mapId);
+  const spec = owner.terrain.geometry.structures.find((spec) => spec.id === 'city-wall-loop-0');
+  const access = world
+    .getOutdoorWalkAccesses(owner.id)
+    .filter((access) => access.id.includes(`:${spec.id}:walk:`))[4];
+  const start = { x: access.pointFeet.x / 5, y: 0, z: (spec.zFeet - 4.6) / 5 };
+  const actor = {
+    id: 'climber',
+    mapId: owner.id,
+    world: start,
+    gridX: Math.floor(start.x),
+    gridY: Math.floor(start.z),
+    creatureSize: 'medium',
+    movementSettings: { speed: 60, mode: 'walk', type: 'default' },
+  };
+  const climb = world.planOutdoorWalkAccess(access.id, actor, {
+    allowanceFeet: 60,
+    creatureSize: 'medium',
+  });
+  expect(climb.outdoorAccess.operation).toBe('climb');
+  expect(climb.targetMapId).toBe(owner.id);
+  expect(climb.targetWorld.y * 5).toBeCloseTo(14);
+  expect(climb.costFeet).toBeGreaterThanOrEqual(28);
+  const partial = world.planOutdoorWalkAccess(access.id, actor, {
+    allowanceFeet: 30,
+    creatureSize: 'medium',
+  });
+  expect(partial.targetPose.kind).toBe('grip');
+  const held = {
+    ...actor,
+    world: { ...partial.targetWorld },
+    surfaceHold: partial.targetPose.grip,
+  };
+  held.gridX = Math.floor(held.world.x);
+  held.gridY = Math.floor(held.world.z);
+  const continued = world.planOutdoorWalkAccess(access.id, held, {
+    allowanceFeet: 30,
+    creatureSize: 'medium',
+    surfaceGrip: held.surfaceHold,
+  });
+  expect(continued.targetPose.kind).toBe('ground');
+  expect(continued.targetWorld.y * 5).toBeCloseTo(14);
+  actor.flightActive = true;
+  actor.world = { ...actor.world, z: (spec.zFeet - 6.6) / 5 };
+  actor.gridY = Math.floor(actor.world.z);
+  const flight = world.planOutdoorWalkAccess(access.id, actor, {
+    allowanceFeet: 30,
+    creatureSize: 'medium',
+  });
+  expect(flight.outdoorAccess.operation).toBe('fly');
+  expect(flight.targetWorld.y * 5).toBeCloseTo(14);
+  expect(flight.costFeet).toBeGreaterThanOrEqual(14);
+  expect(flight.costFeet).toBeLessThanOrEqual(30);
+  expect(() =>
+    world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 5, creatureSize: 'medium' })
+  ).toThrow();
+});
+
+test('all five compact city-defence spirals transfer in both directions at their full four-metre source rise', () => {
+  const { scene: defences, context } = defencesFixture(),
+    world = CampaignWorld.fromScene(defences, context);
+  const stairs = defences.logicalPassages.filter((passage) => passage.kind === 'spiral-stairs');
+  expect(stairs).toHaveLength(5);
+  for (const passage of stairs) {
+    const flight = world.getPlannedStairLayout(passage.id);
+    expect(
+      world.getMap(flight.upperMapId).originFeet.y - world.getMap(flight.lowerMapId).originFeet.y
+    ).toBeCloseTo(40 / 3);
+    for (const end of passage.ends) {
+      const map = world.getMap(end.mapId);
+      let entry = logicalPassageMapEndpoint(world, passage, map, end);
+      if (map.id === flight.lowerMapId) entry = logicalStairLowerEntry(map, flight, entry.world.y);
+      expect(world.planLogicalPassage(passage.id, map.id, entry.world).targetMapId).toBe(
+        passage.ends.find((other) => other.mapId !== map.id).mapId
+      );
+    }
+  }
+});
+
+test('all eight native stable stalls have clear body access through the original open leaves, not whole-bay colliders', () => {
+  const { scene: defences, context } = defencesFixture(),
+    world = CampaignWorld.fromScene(defences, context);
+  const owner = world.getMap(defences.view.mapId),
+    geometry = world.getMapGeometry(owner.id);
+  const spec = owner.terrain.geometry.structures.find(
+    (spec) => spec.id === 'playable-commerce-cityPublicStable'
+  );
+  const profile = HEARTHFOLD_CITY_DEFENCES.cityPublicStable;
+  expect(
+    profile.sourceModules.filter((part) => part.modelKey.includes('stall-front-half-door'))
+  ).toHaveLength(8);
+  const point = (x, z) =>
+    buildingLocalToFeet(spec, { x: (9 - x) / 0.3, y: 0, z: (10.5 - z) / 0.3 });
+  const start = point(9, 9);
+  const range = buildSurfaceRange({
+    geometry,
+    start: { gridX: Math.floor(start.x / 5), gridY: Math.floor(start.z / 5), heightFeet: 0 },
+    speedFeet: 100,
+    bodyHeightFeet: 5,
+    prone: false,
+  });
+  for (const z of [4.5, 7.5, 10.5, 13.5])
+    for (const x of [3, 15]) {
+      const target = point(x, z);
+      expect(
+        getSurfaceRoute(range, Math.floor(target.x / 5), Math.floor(target.z / 5), {
+          heightFeet: 0,
+        })
+      ).toBeTruthy();
+    }
+  expect(defences.maps.some((map) => map.building?.structureId === spec.id)).toBe(false);
+});
 
 test('barracks chests pair with bunk feet instead of obstructing the between-bed access lanes', () => {
   const { scene: services } = servicesFixture();

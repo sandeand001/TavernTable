@@ -102,6 +102,44 @@ test('the initial live connection does not abort native campaign startup or its 
   }
 });
 
+test('a snapshot read overtaken by an acknowledged local save is refreshed instead of reported as another window', async () => {
+  const { store, library, gm, autosave, services, parent, notice, close } = await fixture();
+  let releaseRead, readStarted;
+  const started = new Promise((resolve) => {
+    readStarted = resolve;
+  });
+  const held = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
+  const read = jest
+    .fn((id) => store.readCharacters(id))
+    .mockImplementationOnce(async (id) => {
+      const state = await store.readCharacters(id);
+      readStarted();
+      await held;
+      return state;
+    });
+  services.workspace.store.readCharacters = read;
+  try {
+    notice({ type: 'connected' });
+    await started;
+    gm.terrainEngine.setHeightAt(4, 4, 3);
+    await autosave.flush();
+    const acknowledged = library.sceneRevision;
+    releaseRead();
+    for (let check = 0; check < 100 && read.mock.calls.length < 2; check++)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(parent.textContent).not.toMatch(/another host window|reopen/i);
+    expect(library.sceneRevision).toBe(acknowledged);
+    expect(gm.terrainEngine.getHeightAt(4, 4)).toBe(3);
+    expect(autosave.sharedConflict).toBeFalsy();
+  } finally {
+    releaseRead();
+    close();
+  }
+});
+
 test('a late connection notice preserves an unsaved local edit when the host checkpoint is unchanged', async () => {
   const { store, campaign, library, gm, autosave, parent, notice, close } = await fixture();
   try {

@@ -477,8 +477,40 @@ export function createInteriorAreaTerrain(
           min: { ...layout.upperOpening.min, y: floor - 1 },
           max: { ...layout.upperOpening.max, y: floor + 0.1 },
         },
+        ...(layout.upperOpening.shape ? { shape: layout.upperOpening.shape } : {}),
         source: 'generated',
       });
+      if (connection.stairProfile === 'hearthfold-compact-spiral') {
+        const landing = layout.steps.filter(({ id }) => id.startsWith('step-')).at(-1);
+        const lowerExit = layout.lowerPath.at(-1);
+        const upperExit = layout.upperPath.at(-1);
+        const dx = upperExit.x - lowerExit.x;
+        const dz = upperExit.z - lowerExit.z;
+        const rise = landing.bounds.max.y;
+        geometry.addSolid({
+          id: `${area.id}:stairs:landing:${connection.id}`,
+          layerId: 'stairs',
+          bounds: {
+            min: {
+              x: landing.bounds.min.x + dx,
+              y: floor + landing.bounds.min.y - rise,
+              z: landing.bounds.min.z + dz,
+            },
+            max: { x: landing.bounds.max.x + dx, y: floor, z: landing.bounds.max.z + dz },
+          },
+          shape: {
+            kind: 'prism',
+            points: landing.shape.points.map((point) => ({
+              x: point.x + dx,
+              z: point.z + dz,
+            })),
+          },
+          materialRole: cavern ? 'rock' : 'masonry',
+          materialColor: cavern ? cavernRockColor(biomeKey) : appearance.wallColor,
+          materialStyle: cavern ? 'rock' : appearance.wallMaterial,
+          source: 'generated',
+        });
+      }
     } else {
       const material = {
         materialRole: cavern ? 'rock' : 'masonry',
@@ -555,7 +587,11 @@ export function createInteriorAreaTerrain(
           }
         }
       }
-      if (connection.downDirection !== undefined && connection.kind === 'spiral-stairs') {
+      if (
+        connection.downDirection !== undefined &&
+        connection.kind === 'spiral-stairs' &&
+        connection.stairProfile !== 'hearthfold-compact-spiral'
+      ) {
         const column = layout.steps.find(({ id }) => id === 'column').bounds;
         const center = {
           x: (column.min.x + column.max.x) / 2,
@@ -612,6 +648,37 @@ export function createInteriorAreaTerrain(
           });
         }
       }
+    }
+    const guards = layout.lowerAreaId === areaId ? layout.lowerGuards : layout.upperGuards;
+    for (const guard of guards ?? []) {
+      const timber = guard.id !== 'center-post';
+      geometry.addSolid({
+        id: `${area.id}:stairs:${connection.id}:guard:${guard.id}`,
+        layerId: 'stairs',
+        bounds: {
+          min: { ...guard.bounds.min, y: floor + guard.bounds.min.y },
+          max: { ...guard.bounds.max, y: floor + guard.bounds.max.y },
+        },
+        ...(guard.shape?.kind === 'polyhedron'
+          ? {
+              shape: {
+                ...guard.shape,
+                vertices: guard.shape.vertices.map((point) => ({
+                  ...point,
+                  y: point.y + floor,
+                })),
+              },
+            }
+          : { shape: guard.shape }),
+        materialRole: timber ? 'timber' : cavern ? 'rock' : 'masonry',
+        materialColor: timber
+          ? 0x725039
+          : cavern
+            ? cavernRockColor(biomeKey)
+            : appearance.wallColor,
+        materialStyle: timber ? 'timber' : cavern ? 'rock' : appearance.wallMaterial,
+        source: 'generated',
+      });
     }
   }
   return { ...terrain, geometry: geometry.save() };

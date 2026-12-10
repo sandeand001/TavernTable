@@ -264,6 +264,44 @@ test('grid fills and lines do not cover a physical floor opening', () => {
   }
 });
 
+test('a convex stair opening keeps the grid on its real bounding corners', () => {
+  const engine = new TerrainEngine(5, 5);
+  engine.geometry.carve({
+    id: 'round-stair-opening',
+    throughTerrain: true,
+    bounds: { min: { x: 6, y: -1, z: 6 }, max: { x: 14, y: 0.1, z: 14 } },
+    shape: {
+      kind: 'prism',
+      points: [
+        { x: 10, z: 6 },
+        { x: 14, z: 10 },
+        { x: 10, z: 14 },
+        { x: 6, z: 10 },
+      ],
+    },
+  });
+  const manager = gridManager({ cols: 5, rows: 5, heights: Array(25).fill(0) });
+  manager.gameManager.terrainEngine = engine;
+  manager._rebuildGridOverlay();
+  manager.scene.updateMatrixWorld(true);
+  const fill = manager.scene.getObjectByName('GridBaseFill');
+  const ray = (x, z) =>
+    new three.Raycaster(new three.Vector3(x, 2, z), new three.Vector3(0, -1, 0)).intersectObject(
+      fill,
+      false
+    );
+  expect(ray(2, 2)).toHaveLength(0);
+  expect(ray(1.3, 1.3).length).toBeGreaterThan(0);
+  const positions = manager.scene
+    .getObjectByName('GridLineFrame')
+    .geometry.getAttribute('position');
+  for (let index = 0; index < positions.count; index += 2) {
+    const x = (positions.getX(index) + positions.getX(index + 1)) / 2;
+    const z = (positions.getZ(index) + positions.getZ(index + 1)) / 2;
+    expect(Math.abs(x - 2) + Math.abs(z - 2)).toBeGreaterThanOrEqual(0.8 - 1e-6);
+  }
+});
+
 test('an opening below the current floor does not remove its grid', () => {
   const engine = new TerrainEngine(5, 5);
   engine.geometry.carve({

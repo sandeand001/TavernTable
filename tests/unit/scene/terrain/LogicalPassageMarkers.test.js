@@ -2,6 +2,61 @@ import * as three from 'three';
 import { updateLogicalPassageMarkers } from '../../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
 import { mappedWindowView } from '../../../../src/campaigns/CampaignLogicalPassages.js';
+import { hearthfoldCityDefenceInteriorPlan } from '../../../../src/campaigns/HearthfoldCityDefencePlans.js';
+import { interiorStairLayout } from '../../../../src/campaigns/InteriorStairGeometry.js';
+
+test('compact spiral traversal is clickable on its actual lower treads, not only the top landing', () => {
+  const plan = hearthfoldCityDefenceInteriorPlan('cityGuardhouse');
+  const flight = {
+    ...interiorStairLayout(plan, plan.connections[0]),
+    lowerMapId: 'lower',
+    upperMapId: 'upper',
+  };
+  const map = {
+    id: 'lower',
+    grid: { cols: 9, rows: 10, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 10 }, () => Array(9).fill(0)),
+      worldElevationUnit: 0.3,
+    },
+  };
+  const passage = {
+    id: 'compact',
+    kind: 'spiral-stairs',
+    direction: 'up',
+    ends: [
+      { mapId: 'lower', xFeet: 15, zFeet: 5 },
+      { mapId: 'upper', xFeet: 20, zFeet: 5 },
+    ],
+  };
+  const mesh = new three.Group();
+  updateLogicalPassageMarkers(
+    mesh,
+    {
+      campaignMapId: 'lower',
+      campaignWorld: {
+        getMap: () => map,
+        getLogicalPassages: () => [passage],
+        getPlannedStairLayout: () => flight,
+      },
+      terrainEngine: { getHeightAt: () => 0 },
+    },
+    three
+  );
+  mesh.updateMatrixWorld(true);
+  const targets = mesh.getObjectByName('LogicalPassageHitTargets').children;
+  for (const point of flight.lowerPath.filter((point) => point.y > 0).slice(0, 3)) {
+    const ray = new three.Raycaster(
+      new three.Vector3(point.x / 5, (point.y + 0.5) / 5, point.z / 5),
+      new three.Vector3(0, -1, 0)
+    );
+    expect(ray.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe(passage.id);
+    const target = new three.Vector3(point.x / 5, point.y / 5, point.z / 5);
+    const origin = target.clone().add(new three.Vector3(5, 1, 5));
+    const oblique = new three.Raycaster(origin, target.clone().sub(origin).normalize());
+    expect(oblique.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe(passage.id);
+  }
+});
 
 test.each([
   ['hearthfold-tavern-interior-window', 'north', 0],

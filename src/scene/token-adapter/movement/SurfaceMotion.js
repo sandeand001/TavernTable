@@ -102,6 +102,18 @@ export function navigationGeometry(gm, departingFurniture = null) {
     const body = world.toCampaignBounds(mapId, { min: local(bounds.min), max: local(bounds.max) });
     return !foreign.inBounds(body).some((obstacle) => boundsIntersectSolid(body, obstacle, 1e-6));
   };
+  const sweptObstaclesClear = (start, end, radius, bottom, top) => {
+    const localBody = sweptBodyCell(start, end, radius, bottom + 1e-6, top - 1e-6);
+    if (
+      cover.inBounds(localBody.bounds).some((obstacle) => cellIntersectsSolid(localBody, obstacle))
+    )
+      return false;
+    if (!world) return true;
+    const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
+    const b = world.toCampaignPosition(mapId, local({ ...end, y: top }));
+    const body = sweptBodyCell(a, b, radius, a.y + 1e-6, b.y - 1e-6);
+    return !foreign.inBounds(body.bounds).some((obstacle) => cellIntersectsSolid(body, obstacle));
+  };
   return {
     get widthFeet() {
       return gm.terrainEngine.geometry.widthFeet;
@@ -248,20 +260,25 @@ export function navigationGeometry(gm, departingFurniture = null) {
     },
     isSweptSpaceClear(start, end, radius, bottom, top) {
       refresh();
-      if (!gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top))
-        return false;
-      const localBody = sweptBodyCell(start, end, radius, bottom + 1e-6, top - 1e-6);
-      if (
-        cover
-          .inBounds(localBody.bounds)
-          .some((obstacle) => cellIntersectsSolid(localBody, obstacle))
-      )
-        return false;
-      if (!world) return true;
-      const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
-      const b = world.toCampaignPosition(mapId, local({ ...end, y: top }));
-      const body = sweptBodyCell(a, b, radius, a.y + 1e-6, b.y - 1e-6);
-      return !foreign.inBounds(body.bounds).some((obstacle) => cellIntersectsSolid(body, obstacle));
+      return (
+        gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top) &&
+        sweptObstaclesClear(start, end, radius, bottom, top)
+      );
+    },
+    isSweptGroundSpaceClear(start, end, radius, bottom, top, belowFeet) {
+      refresh();
+      const clearance = gm.terrainEngine.geometry.getSweptGroundClearance(
+        start,
+        end,
+        radius,
+        bottom,
+        top,
+        belowFeet
+      );
+      return (
+        clearance !== null &&
+        sweptObstaclesClear(start, end, radius, clearance.bottom, clearance.top)
+      );
     },
   };
 }

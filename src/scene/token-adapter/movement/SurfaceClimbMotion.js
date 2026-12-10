@@ -18,6 +18,7 @@ import {
 } from '../../../entities/creatures/TokenMovement.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
+export { approachClimbPlan as planSurfaceClimbApproach };
 
 function surfaceClimbGrip(token) {
   if (token.surfaceHold) return clone(token.surfaceHold);

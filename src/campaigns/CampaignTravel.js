@@ -19,6 +19,7 @@ import {
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
 import { windowCreatureDimensions, windowCreatureFitsSize } from './CampaignConnectionGeometry.js';
+import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 
 function denied(message, code = 'unavailable', details = {}) {
   const error = new ConnectionUnavailableError(message);
@@ -151,13 +152,18 @@ export function prepareConnectionTravel(gm, token, id, { action = 'cross' } = {}
   const logical = gm.campaignWorld
     .getLogicalPassages?.(token.mapId)
     ?.some((entry) => entry.id === id);
-  const plan = logical
-    ? gm.campaignWorld.planLogicalPassage(id, token.mapId, token.world, {
-        ...options,
-        getTerrainHeight: (x, y) => gm.terrainEngine.getHeightAt(x, y),
-        elevationUnit: gm.spatial?.elevationUnit,
-      })
-    : gm.campaignWorld.planConnection(id, token.mapId, token.world, options);
+  const outdoor = gm.campaignWorld
+    .getOutdoorWalkAccesses?.(token.mapId)
+    .some((entry) => entry.id === id);
+  const plan = outdoor
+    ? gm.campaignWorld.planOutdoorWalkAccess(id, token, options)
+    : logical
+      ? gm.campaignWorld.planLogicalPassage(id, token.mapId, token.world, {
+          ...options,
+          getTerrainHeight: (x, y) => gm.terrainEngine.getHeightAt(x, y),
+          elevationUnit: gm.spatial?.elevationUnit,
+        })
+      : gm.campaignWorld.planConnection(id, token.mapId, token.world, options);
   if (
     plan.kind === 'window' &&
     travelMode === 'ground' &&
@@ -514,7 +520,68 @@ function logicalPassageOption(gm, token, passage, action) {
   }
 }
 
+function outdoorWalkOption(gm, token, access, action) {
+  const option = {
+    kind: 'outdoor-access',
+    name: access.name,
+    targetName: access.name,
+    actionLabel: 'Climb',
+  };
+  if (!token || action === 'view') {
+    if (isPlayerCampaignView(gm))
+      return { ...option, allowed: false, reason: 'Select your active assigned creature' };
+    const map = gm.campaignWorld.getMap(access.viewMapId),
+      unit = map.grid.tileWorldSize / 5;
+    return {
+      ...option,
+      allowed: true,
+      viewOnly: true,
+      actionLabel: 'View',
+      targetMapId: access.viewMapId,
+      targetWorld: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [axis, access.viewPointFeet[axis] * unit])
+      ),
+    };
+  }
+  try {
+    assertConnectionActor(gm, token, false, access.id);
+    if (gm.playerInput && access.detail) {
+      const arrived = isOutdoorWalkReached(token, access, gm.spatial.tileWorldSize);
+      if (arrived) {
+        const remaining = gm.playerInput.movementBudget(token).remainingFeet;
+        if (remaining < 5)
+          denied('At least 5 feet of movement remains required', 'insufficient-movement');
+        return { ...option, allowed: true, actionLabel: 'Enter', costFeet: 5 };
+      }
+    }
+    const plan = prepareConnectionTravel(gm, token, access.id);
+    return {
+      ...option,
+      allowed: true,
+      costFeet: plan.costFeet,
+      actionLabel: {
+        climb: 'Climb',
+        fly: 'Fly to',
+        walk: 'Walk to',
+        enter: 'Enter',
+      }[plan.outdoorAccess.operation],
+    };
+  } catch (error) {
+    if (!(error instanceof ConnectionUnavailableError)) throw error;
+    return {
+      ...option,
+      allowed: false,
+      reason: error.message,
+      insufficientMovement: error.code === 'insufficient-movement',
+    };
+  }
+}
+
 export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = {}) {
+  const outdoor = gm.campaignWorld
+    .getOutdoorWalkAccesses?.(gm.campaignMapId)
+    .find((entry) => entry.id === id);
+  if (outdoor) return outdoorWalkOption(gm, token, outdoor, action);
   const passage = gm.campaignWorld
     .getLogicalPassages?.(gm.campaignMapId)
     ?.find((entry) => entry.id === id);
@@ -605,6 +672,12 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
 
 export function getConnectionTraversalActions(gm, token, id) {
   const actions = ['cross'];
+  if (
+    token &&
+    !isPlayerCampaignView(gm) &&
+    gm.campaignWorld.getOutdoorWalkAccesses?.(gm.campaignMapId).some((entry) => entry.id === id)
+  )
+    actions.push('view');
   const passage = gm.campaignWorld
     .getLogicalPassages?.(gm.campaignMapId)
     ?.find((entry) => entry.id === id);

@@ -21,6 +21,24 @@ function part(vertices) {
   };
 }
 
+export function interiorOpeningFootprint({ bounds, shape }) {
+  const vertices =
+    shape?.kind === 'prism'
+      ? shape.points.map(({ x, z }) => ({ x, z }))
+      : [
+          { x: bounds.min.x, z: bounds.min.z },
+          { x: bounds.max.x, z: bounds.min.z },
+          { x: bounds.max.x, z: bounds.max.z },
+          { x: bounds.min.x, z: bounds.max.z },
+        ];
+  const area = vertices.reduce((sum, point, index) => {
+    const next = vertices[(index + 1) % vertices.length];
+    return sum + point.x * next.z - next.x * point.z;
+  }, 0);
+  if (area < 0) vertices.reverse();
+  return { parts: [part(vertices)] };
+}
+
 export function clipPlannedInteriorFace(map, footprint, source, points) {
   if (map?.grid?.exteriorWalls === true) {
     if (source?.id?.endsWith(':outside:block')) return [];
@@ -169,7 +187,7 @@ function overlaps(polygon, shape) {
   );
 }
 
-export function clipInteriorFootprint(footprint, points) {
+function partitionInteriorFootprint(footprint, points) {
   const polygon = points.map((point) =>
     Array.isArray(point) ? { x: point[0], y: point[1], z: point[2] } : point
   );
@@ -178,7 +196,7 @@ export function clipInteriorFootprint(footprint, points) {
       shape.planes.every((plane) => polygon.every((point) => distance(point, plane) <= EPS))
     )
   )
-    return [polygon];
+    return { inside: [polygon], outside: [] };
   const result = [];
   let remainder = [polygon];
   for (const shape of footprint.parts) {
@@ -200,10 +218,18 @@ export function clipInteriorFootprint(footprint, points) {
     remainder = next;
     if (!remainder.length) break;
   }
-  return result;
+  return { inside: result, outside: remainder };
 }
 
-export function clipInteriorFootprintLine(footprint, first, second) {
+export function clipInteriorFootprint(footprint, points) {
+  return partitionInteriorFootprint(footprint, points).inside;
+}
+
+export function subtractInteriorFootprint(footprint, points) {
+  return partitionInteriorFootprint(footprint, points).outside;
+}
+
+function footprintLinePieces(footprint, first, second) {
   const intervals = [];
   for (const shape of footprint.parts) {
     let start = 0;
@@ -240,7 +266,22 @@ export function clipInteriorFootprintLine(footprint, first, second) {
     y: first.y + (second.y - first.y) * fraction,
     z: first.z + (second.z - first.z) * fraction,
   });
-  return merged.map(([start, end]) => [at(start), at(end)]);
+  const outside = [];
+  let cursor = 0;
+  for (const [start, end] of merged) {
+    if (start > cursor + EPS) outside.push([at(cursor), at(start)]);
+    cursor = end;
+  }
+  if (cursor < 1 - EPS) outside.push([at(cursor), at(1)]);
+  return { inside: merged.map(([start, end]) => [at(start), at(end)]), outside };
+}
+
+export function clipInteriorFootprintLine(footprint, first, second) {
+  return footprintLinePieces(footprint, first, second).inside;
+}
+
+export function subtractInteriorFootprintLine(footprint, first, second) {
+  return footprintLinePieces(footprint, first, second).outside;
 }
 import { interiorMaskRectangles } from '../../campaigns/InteriorAreaShape.js';
 import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';

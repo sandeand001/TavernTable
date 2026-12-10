@@ -3,6 +3,7 @@ import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
 import { doorLeafCells } from './CampaignDoors.js';
+import { hearthfoldPortcullisGroups, publicHearthfoldPortcullis } from './HearthfoldGatehouse.js';
 import { campaignFeetBounds } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
 import {
@@ -217,10 +218,25 @@ export function playerRenderAssets(
       const nativeBuildings = nativeInterior
         ? [nativeInterior]
         : (map.terrain.geometry?.structures || []).filter(isHearthfoldBuilding);
-      for (const building of nativeBuildings)
+      const portcullises = [];
+      for (const building of nativeBuildings) {
+        const door = world
+          .getLogicalPassages(id)
+          .find(
+            (door) =>
+              door.building?.ownerMapId === id &&
+              door.building.structureId === building.id &&
+              (door.building.entryId ?? 'main') === 'main'
+          );
+        const portcullis = door && publicHearthfoldPortcullis(world, door);
+        if (portcullis) portcullises.push(portcullis);
         terrain.placeables.push(
-          ...hearthfoldBuildingPlacements(building, map, { interior: !!nativeInterior })
+          ...hearthfoldBuildingPlacements(building, map, { interior: !!nativeInterior }).filter(
+            (part) => !portcullis || part.modelKey !== portcullis.modelKey
+          )
         );
+      }
+      if (portcullises.length) terrain.portcullises = portcullises;
       const nativeBuildingVolumeIds = physical.volumes
         .filter(
           (volume) =>
@@ -279,6 +295,17 @@ export function playerRenderAssets(
         fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
       ),
     }));
+  for (const { id, map, cells, render } of hearthfoldPortcullisGroups(world, observerMapId)) {
+    if (!ids.has(map.id)) continue;
+    doorPanels.push({
+      id,
+      mapIds: [map.id],
+      render,
+      cells: cells.map((cell) =>
+        fields(world.toCampaignSolid(map.id, cell), ['min', 'max', 'planes'])
+      ),
+    });
+  }
   for (const hatch of world.getInteriorHatches?.() || []) {
     if (hatch.open || !ids.has(hatch.mapId)) continue;
     doorPanels.push({
@@ -364,7 +391,7 @@ export function playerRenderAssets(
             ...(lowerEntry
               ? { stairEntry: { x: flight.lowerPath[0].x, z: flight.lowerPath[0].z } }
               : {}),
-            ...(top ? { stairTop: { ...top, y: top.y + floor } } : {}),
+            ...(top ? { stairTop: { x: top.x, y: top.y + floor, z: top.z } } : {}),
             ...(stairRelief ? { stairRelief } : {}),
             ...(passage.kind === 'trap-door' ? { open: passage.open } : {}),
           };
@@ -381,7 +408,9 @@ export function playerRenderAssets(
           ...(offsetFeet === undefined ? {} : { offsetFeet }),
           ...(wallFeet === undefined ? {} : { wallFeet }),
           ...(heightFeet === undefined ? {} : { heightFeet }),
-          ...(passage.kind === 'door' ? { kind: 'door', open: passage.open } : {}),
+          ...(passage.kind === 'door' || door
+            ? { kind: 'door', open: passage.kind === 'outside' || passage.open === true }
+            : {}),
           ...(door ? { door } : {}),
           ...(window ? { kind: 'window', window } : {}),
         };
@@ -405,11 +434,17 @@ export function playerRenderAssets(
     for (const end of connection.ends)
       if (ids.has(end.mapId)) logicalPassages.push(nativeWindowPassage(world, connection, end));
   }
+  const outdoorWalkAccesses = [...ids].flatMap((mapId) =>
+    (world.getOutdoorWalkAccesses?.(mapId) || []).map((access) =>
+      fields(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail'])
+    )
+  );
   return {
     location: world.listLocations().find((entry) => entry.id === locationId),
     maps,
     connections,
     doorPanels,
+    ...(outdoorWalkAccesses.length ? { outdoorWalkAccesses } : {}),
     ...(logicalPassages.length ? { logicalPassages } : {}),
   };
 }
