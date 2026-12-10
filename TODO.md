@@ -2366,6 +2366,38 @@ props, not just the four initial shelf finishes.
       gables and balcony rails, and two window models are registered but not
       used by that renderer. No whole source
       pack is enabled for generation.
+- [x] **Isolated Hearthfold character and dragon compatibility trials** -
+      Verified provisional humanoid body rigs against the shared motions without
+      changing original geometry or production appearance catalogs. Temporary
+      hand/finger limitations were accepted for these trials; further hand
+      refinement remains paused. The separate dragon viewer verifies all
+      12 original clips and a 13-clip edited variant
+      with forward flight, relaxed leg release and corrected paw/foot settling.
+      Original rig/geometry and unrelated clips are preserved. These private
+      trials are not approval to add the appearances or modified dragon to gameplay.
+- [x] **Persistent private capability and city-residences review** - Prepared
+      a saved showcase with seven creatures, prepared spell/effect demonstrations
+      and an airborne imp. Its expanded building review retains the four source
+      city residences and ten furnished interior layouts while preserving
+      user-moved actors, character records and prepared spells. Real rendering,
+      room switching, reload and persistence were verified. This is separate
+      review campaign data, not regeneration of existing user campaigns.
+- [x] **Camps, Siege and Travel v2.0 source intake and private archive** -
+      Catalogued 80 distinct static assets, 35 animated variants/75 clips,
+      160 LOD GLBs and 72 collider GLBs. All 701 supplied files, including paired
+      FBX/GLB variants, textures, Blender source and notices, were copied and
+      independently SHA-256 verified against the unchanged Downloads originals.
+      The private archive and `CATALOG.json` are under
+      `%LOCALAPPDATA%\TavernTable\asset-sources\hearthfold\camps-siege-travel\v2.0`.
+      It remains `source-only`, with runtime and production approval false.
+      No runtime registrations, maps or existing version-one Camps assets changed.
+- [ ] **Camps v2.0 building integration (deferred to the build session)** -
+      Select and review suitable models, animations, LODs and colliders from the
+      private catalog before protected runtime packaging or building integration.
+      Version two rebuilds the geometry/palette and removes the old flame clips;
+      its seven fire/smoke markers need application effects. Supplied tent
+      colliders are solid, not proof of walkable tent interiors. Preserve
+      existing model identities and saved scenes unless an upgrade is approved.
 - [x] **Reassess all asset packs and the biome matrix** - Inventory every
       unique asset in the downloaded and existing runtime packs, including
       structures, cave formations, props and equipment; account for other pack
@@ -2658,9 +2690,38 @@ do not equate passing physical tests with satisfying the artistic requirement.
 
 ## Mannequin Movement Polish
 
-Completed items have regression coverage and actual-FBX browser replays described
-in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
+Earlier movement polish has regression coverage and actual-FBX browser replays
+described in the [archived handoff](./.attic/HANDOFF.md). Newer physical-preview
+checkpoints are recorded below. Broader or unreproduced reports remain open.
 
+Movement workstream checkpoint (2026-12-10): implementation is paused for
+user-coordinated integration, not actively expanding this backlog. Verified
+implementation checkpoints are `10263bf` (walking/flight), `4c6a1e6` (movement,
+stair/furniture, synchronization and outline fixes) and `bd4dadc` (fractional
+owner-side wall-climb continuation). The last checkpoint passes 44 climb checks
+and three Chrome regressions; the preceding checkpoint passes 282 focused tests
+and three Chrome checks. Lint, checked-JavaScript contracts, layering and
+whitespace checks passed. These checks do not close the larger rollout or
+general embedded-browser performance acceptance below.
+
+- [x] **Indoor outline refresh and supported step-edge playback** - Reproduced
+      the perimeter staying unchanged until travel ended. Complete contours now
+      update during movement, and interpolated risers preview the next supported
+      stop with its unfinished cost reserved. Clearance pruning retains exact
+      contour precision: 4,000 deterministic old/new clearance cases and three
+      frozen contour buffers matched. Planning and playback share legal riser
+      foot clearance while retaining real walls, ceilings, scenery and support
+      checks. Native browser replays verify the saved indoor/stair poses.
+- [x] **Exhausted-budget phantom movement and turn/combat lock** - Floating-point
+      residue started a microscopic path with a 542-second heading schedule.
+      Remaining allowance within the existing 1e-7-foot budget tolerance is
+      exhausted without rounding the saved spent-distance ledger. Analytic cubic
+      tangents avoid numerical heading amplification. Regression tests and a
+      native copy of the captured campaign verify rejected exhausted requests,
+      a valid 0.0001-foot move, released movement tickets and actual End Turn and
+      End Combat controls. Live deployment preserved saved data and key metadata.
+      An outline hidden between turns when no creature has an active turn is
+      expected behavior, not an outstanding disappearance bug.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and
@@ -2673,17 +2734,20 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       loading, missing or stale outlines must never remove movement restrictions.
       Redirects retain one allowance and refund only the untravelled reserved tail.
       Existing campaigns opt in without changing their positions, edition or
-      character/resources. Runtime authority, input, partial-hold persistence and
-      presentation must agree before this mode is exposed.
+      character/resources. Complete the remaining runtime-authority, input,
+      partial-hold persistence and presentation work before final rollout beyond
+      the opt-in private preview.
       Development progress: the opt-in walking/flight preview now uses shared physical
       planning, fractional budgets, affordable stop points, physical reachable-area
       perimeters and supplied curve playback in DM/player movement. There is no
       traversal-line overlay. Redirected live movement accepts matching durable
       checkpoints without confusing movement-ledger progress with actor/resource
       changes.
-      New combat/free-play turn context is now saved before its first live movement
+      Combat-turn context changes are now saved before their first live movement
       forecast; pending destinations remain queued rather than publishing against
       the previous turn and conflicting with a later movement checkpoint.
+      This fixes the reproduced turn-transition race, not every independent
+      unchanged-Free-Play actor-conflict report.
       Door approaches resolve supported doorstep heights, wall approaches
       retain the selected ground pace, and staged fall/catch saves acknowledge
       their durable movement endpoints before continuation. Nearby entrances
@@ -2734,6 +2798,21 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       Remaining work includes the movement-rule/body-size audit, rough/difficult
       terrain costs, connection occupancy, explicit squeezing, tread guides and
       remaining ladder/climb integration.
+- [ ] **Movement-rule, body-size and connection audit** - Verify dedicated
+      movement speeds, modifiers and conditions across the physical profile.
+      Audit body dimensions independently of tactical occupancy, explicit
+      squeezing costs/clearance, and each connection's costs and occupied-space
+      checks. Keep owner input, player commands and host budgets consistent;
+      the checked walking/flight cases are not a completed audit of all modes.
+- [ ] **Validated partial ladder/rope holds and player climbing integration** -
+      Measure remaining travel from the current height and stop only at a
+      validated attachment or supported landing. Save the hold without replaying
+      the unfinished route, and continue only on a new request or later turn.
+      Existing wall grips require actual wall contact; do not reuse them
+      unchanged for freestanding ladders or ropes. Complete pose validation,
+      animation, map ownership, stale-geometry recovery and authoritative
+      player validation/commands. Fractional owner-side wall-grip continuation
+      is implemented; this broader ladder/player work is not.
 - [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
       classification and charge the affected portions of the actual routed path,
       rather than treating surface roughness or extra elevation distance as the
@@ -2743,15 +2822,23 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       and host authority consistent. Verify mixed normal/difficult routes,
       fractional affordable stops, Dash, redirects and save/reopen without changing
       unmarked existing terrain.
-- [ ] **Whole-staircase targeting and reachable-tread guides** - Make the full
-      staircase selectable from the creature's current or mid-flight position,
-      not just its entrance marker. Destinations resolve to supported tread
-      points with correct connected-floor ownership and upward/downward travel.
+- [ ] **Whole-staircase targeting and reachable-tread guides (partial)** -
+      Native straight-stair selection from current/mid-stair poses and top
+      tread/landing handoffs is implemented, including repeated upward/downward
+      travel. Finish the broader staircase-shape coverage and presentation.
       While a creature is selected, use thin unfilled outlines on all visible,
       authorized reachable stair treads. Keep whole-tread outlines on partly
       reachable steps, distinguish their partial state and show the selected
       destination's exact affordable endpoint without a traversal line. Verify long
       stairs, switchbacks/spirals, partial stops, manual continuation and safe save/reload.
+- [ ] **Final physical-movement rollout and embedded-browser acceptance** -
+      Finish the remaining rules, partial-traversal, guide and compatibility
+      work, then run the necessary owner/player privacy, legacy-save, persistence
+      and runtime checks. Measure matching embedded-browser frame/input behavior
+      separately from standalone Chrome and worker-contour timings. Specific
+      contour delays and the microscopic-move freeze are fixed; general
+      character-on-map FPS and full-session performance acceptance are not
+      established by those fixes. Keep existing campaigns opt-in.
 - [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
       over a ledge and standing or walking. Verify the complete visible animation
       and supported landing during ordinary and redirected movement.
@@ -2779,16 +2866,21 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       the reported climb-up value appeared too high. The user requested this
       investigation for later.
 
-**Investigation handoff** (not yet reproduced): layered `buildSurfaceRange`
-currently returns no wall ranges, and `beginSurfaceSegment` treats a large
+**Remaining investigation handoff**: the specific combat-turn durability race,
+indoor outline delay and legal-riser playback rejection are resolved above.
+Do not use that evidence or shared error wording to close the separate
+walk-off-ledge, mantle-recovery or general performance items.
+Earlier investigation noted that layered `buildSurfaceRange`
+returns no wall ranges, and `beginSurfaceSegment` treats a large
 descent as a fall without checking Walk versus Run. `FallingController.begin`
 rolls damage before the descent. Physical-grip mantles go from `climb` to
 `walk` without the separate `climbRecover` stage used by the heightfield wall
 path. `CampaignTraversalPopup` intercepts floor clicks while holding a wall;
 preserve the cross-area and damaging-gap exceptions described above. The
-preview console showed `Refresh the live actor before continuing movement`
+earlier preview console showed `Refresh the live actor before continuing movement`
 and `No supported approach and clear wall route is reachable with this
-movement`; the pasted attachment itself was not exposed to this assistant.
+movement`. Reproduce the remaining walk-off/transition case directly rather
+than treating the earlier handoff as a new verified failure of the current fixes.
 Relevant regressions are in
 [SurfaceMotion.test.js](./tests/unit/scene/token-adapter/movement/SurfaceMotion.test.js),
 [FallingController.test.js](./tests/unit/ui/FallingController.test.js),
