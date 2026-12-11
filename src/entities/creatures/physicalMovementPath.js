@@ -19,6 +19,8 @@ const CURVE_ACCURACY_FEET = 0.0001;
 const CONNECTION_TOLERANCE_FEET = 1e-8;
 const CLIP_ACCURACY_FEET = 1e-9;
 
+export { splitCubic as splitPhysicalCurve };
+
 // -- Public API --
 
 /** @param {{ segments: PhysicalSegmentInput[], allowanceFeet: number, startState: PhysicalStopState }} options */

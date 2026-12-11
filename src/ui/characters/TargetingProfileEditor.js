@@ -269,6 +269,7 @@ export default class TargetingProfileEditor {
           ignoreOriginCover: at('ignoreOriginCover').checked,
           expiry: at('expiry').value,
           followCaster: area && at('followCaster').checked,
+          difficultTerrain: area && this.base.difficultTerrain === true,
           excludeCaster: area && at('excludeCaster').checked,
           allowExclusions: area && (at('allowExclusions').checked || maxAreaTargets !== null),
           maxAreaTargets,

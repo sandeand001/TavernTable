@@ -139,6 +139,7 @@ export default class PlayerTargetingController {
       ${active.profile.requiresWilling ? '<p>The host assumes non-hostile creatures are willing; no owner or DM consent checkbox is required.</p>' : ''}
       ${['area', 'point'].includes(active.profile.kind) ? '<p>Click an authorized floor to place the destination. This is a target preview only; the host determines the affected creatures and costs.</p>' : ''}
       ${active.profile.kind === 'area' ? '<p>Area effects can reach connected rooms along straight paths through open passages. Effects can originate on visible connected-room floors; spreading around corners requires manual resolution.</p>' : ''}
+      ${active.profile.difficultTerrain ? '<p>Difficult ground costs one extra movement foot per foot on the targeted map. Cross-area terrain and other spell consequences remain manual.</p>' : ''}
       ${active.action.spellEffectId ? '<p>Move the effect to a visible floor within its allowed range. Resolve the movement path and triggered effects manually.</p>' : ''}
       <div class="targeting-targets">${actors
         .map(

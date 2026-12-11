@@ -286,6 +286,7 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       { CharacterLibrary },
       { linkTokenCharacter },
       { connectCharacterServices },
+      { validateAreaEffect },
     ] = await Promise.all([
       import('three'),
       import('/src/scene/Token3DAdapter.js'),
@@ -293,6 +294,7 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       import('/src/entities/characters/CharacterLibrary.js'),
       import('/src/entities/creatures/TokenMovement.js'),
       import('/src/ui/characters/characterServices.js'),
+      import('/src/entities/characters/combat/targetingEffects.js'),
     ]);
     const scene = new three.Scene();
     const mesh = new three.Group();
@@ -362,12 +364,47 @@ test('the native Dash ring expands and follows actual unspent movement with a li
         remaining: adapter._physicalAreaRemaining,
         forwardFeet: (maxX - token.world.x) * 5,
         visible: overlay.visible,
+        key: adapter._physicalAreaLastQuery.key,
       };
     };
     try {
       combat.startTurn(token);
       await adapter.setSelectedToken(token);
       const ordinary = await measure();
+      const terrainRevision = gm.terrainEngine.geometry.revision;
+      combat.effects = [
+        validateAreaEffect({
+          version: 1,
+          id: 'temporary-difficult-ground',
+          casterTokenId: token.id,
+          characterId: token.characterSheetId,
+          label: 'Temporary difficult ground',
+          sourceId: 'custom:terrain-fixture',
+          remainingTurns: 10,
+          expiry: 'start',
+          createdTurn: combat.turn,
+          lastTickTurn: combat.turn,
+          concentrationSpellId: null,
+          difficultTerrain: true,
+          followCaster: false,
+          exclusions: [],
+          area: {
+            shape: 'square',
+            origin: { x: 12.5, y: 0, z: 12.5 },
+            direction: { x: 1, y: 0, z: 0 },
+            size: 25,
+            width: 1,
+            height: 1,
+          },
+        }),
+      ];
+      combat._publish();
+      const rough = await measure();
+      combat.effects = [];
+      combat._publish();
+      const cleared = await measure();
+      if (gm.terrainEngine.geometry.revision !== terrainRevision)
+        throw new Error('Temporary spell coverage changed the permanent map geometry');
       await combat.useAction(token, 'dash');
       const dashed = await measure();
       const move = adapter.requestMoveToSurface(token, {
@@ -392,6 +429,8 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       }
       return {
         ordinary,
+        rough,
+        cleared,
         dashed,
         moving,
         completed: !adapter.isMovementInProgress(token),
@@ -407,6 +446,10 @@ test('the native Dash ring expands and follows actual unspent movement with a li
   });
   expect(result.ordinary.remaining).toBe(30);
   expect(Math.abs(result.ordinary.forwardFeet - 30)).toBeLessThanOrEqual(0.011);
+  expect(Math.abs(result.rough.forwardFeet - 15)).toBeLessThanOrEqual(0.011);
+  expect(result.rough.key).not.toBe(result.ordinary.key);
+  expect(Math.abs(result.cleared.forwardFeet - 30)).toBeLessThanOrEqual(0.011);
+  expect(result.cleared.key).toBe(result.ordinary.key);
   expect(result.dashed.remaining).toBe(60);
   expect(Math.abs(result.dashed.forwardFeet - 60)).toBeLessThanOrEqual(0.011);
   let previous = 60;

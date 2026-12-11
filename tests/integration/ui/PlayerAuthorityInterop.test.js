@@ -23,7 +23,10 @@ import { connectCharacterServices } from '../../../src/ui/characters/characterSe
 import { attachHostSessionUpdates } from '../../../src/ui/sessions/HostSessionUpdates.js';
 import { disposeConnectedTravelBoard } from '../../helpers/connectedTravelBoard.js';
 import { validateAuthoritativeRoll } from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
-import { setTokenMovementSettings } from '../../../src/entities/creatures/TokenMovement.js';
+import {
+  setTokenMovementSettings,
+  getMovementRoute,
+} from '../../../src/entities/creatures/TokenMovement.js';
 import { placedFurniture } from '../../../src/entities/creatures/FurnitureNavigation.js';
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
 import * as dice from '../../../src/systems/dice/dice.js';
@@ -35,8 +38,220 @@ import {
   getConnectionTraversalActions,
   getConnectionTravelOption,
 } from '../../../src/campaigns/CampaignTravel.js';
+import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import { getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
 const WAIT_TIMEOUT_MS = 10000;
+
+test('a bare painted heightfield uses the same rounded grid costs on the player and host', async () => {
+  const table = await createPlayerAuthorityTable();
+  let app;
+  try {
+    const saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const scene = JSON.parse(saved.scene);
+    scene.terrain.difficultTerrain = Array.from({ length: 5 }, (_, gridY) => ({ gridX: 2, gridY }));
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+    document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+    const gm = createCampaignBoard(null);
+    gm.token3DAdapter.attach();
+    app = await preparePlayerApplication({
+      gameManager: gm,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    const token = gm.placedTokens[0];
+    expect(gm.terrainEngine.geometry.hasVolumes).toBe(false);
+    const range = gm.token3DAdapter.getTokenMovementRange(token);
+    expect(range.distanceMetric).toBe('grid');
+    const expected = (
+      range.layered ? getSurfaceRoute(range, 2, 1) : getMovementRoute(range, 2, 1)
+    ).at(-1).cost;
+    expect(expected).toBe(10);
+    const commands = new PlayerCommandAdapter({
+      connection: table.connection,
+      getState: () => app.state,
+    });
+    const result = await commands.move(token.id, {
+      mapId: token.mapId,
+      gridX: 2,
+      gridY: 1,
+      surface: { id: 'terrain', x: 12.5, y: 0, z: 7.5 },
+    });
+    expect(result.receipt.costFeet).toBe(expected);
+  } finally {
+    if (app) await app.destroy();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 30000);
+
+test.each(['spell', 'paint-and-dash'])(
+  'real player and host agree on difficult-terrain affordable stops and reopening (%s)',
+  async (source) => {
+    const table = await createPlayerAuthorityTable({
+      characterUpdates: { classId: 'wizard', level: 3, speed: 30 },
+      spells: source === 'spell' ? ['spell:grease'] : [],
+    });
+    let app, gm;
+    const startApplication = async () => {
+      const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      gm = createCampaignBoard(null);
+      gm.token3DAdapter.attach();
+      app = await preparePlayerApplication({
+        gameManager: gm,
+        connection: table.connection,
+        identity: { role: 'player' },
+        resources: { catalog: async () => table.catalog, close() {} },
+      });
+      await app.start();
+      return gm.placedTokens[0];
+    };
+    try {
+      let saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+      const scene = JSON.parse(saved.scene);
+      scene.version = 2;
+      scene.grid = { cols: 20, rows: 5, tileWorldSize: 1 };
+      scene.terrain.heights = Array.from({ length: 5 }, () => Array(20).fill(0));
+      scene.terrain.geometry = {
+        version: 1,
+        volumes: [
+          {
+            id: 'corridor-north',
+            operation: 'add',
+            layerId: 'ground',
+            bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 100, y: 10, z: 10 } },
+          },
+          {
+            id: 'corridor-south',
+            operation: 'add',
+            layerId: 'ground',
+            bounds: { min: { x: 0, y: 0, z: 15 }, max: { x: 100, y: 10, z: 25 } },
+          },
+        ],
+      };
+      scene.terrain.difficultTerrain =
+        source === 'spell'
+          ? [{ gridX: 3, gridY: 2 }]
+          : Array.from({ length: 19 }, (_, index) => ({ gridX: index + 1, gridY: 2 }));
+      scene.movementRules = { version: 1, walking: 'physical' };
+      const actor = scene.creatures[0];
+      actor.gridX = source === 'spell' ? 1 : 0;
+      actor.gridY = 2;
+      actor.pose = { kind: 'ground', world: { x: actor.gridX + 0.5, y: 0, z: 2.5 } };
+      if (source === 'spell')
+        scene.combat.states.find(({ tokenId }) => tokenId === actor.id).budget.movementBonus =
+          -11.75;
+      await table.dm.connection.call('commitScene', [
+        table.campaign.id,
+        {
+          ruleset: saved.campaign.ruleset,
+          revision: saved.sceneRevision,
+          charactersRevision: saved.revision,
+          scene: JSON.stringify(scene),
+        },
+      ]);
+      if (source === 'spell') {
+        saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+        const library = new CampaignCharacters({ ...saved, catalog: table.catalog });
+        await table.connection.call('playerCommand', [
+          table.campaign.id,
+          {
+            version: 1,
+            commandId: crypto.randomUUID(),
+            sceneRevision: saved.sceneRevision,
+            charactersRevision: saved.revision,
+            observerTokenId: actor.id,
+            tokenId: actor.id,
+            kind: 'action.use',
+            payload: {
+              actionId: `spell:${library.get(table.characterId).spells[0].id}`,
+              choice: { slotLevel: 1 },
+              targeting: { origin: { x: 15, y: 0, z: 12.5 }, targets: [] },
+            },
+          },
+        ]);
+      }
+      let token = await startApplication();
+      const goal = { x: source === 'spell' ? 22.5 : 82.5, y: 0, z: 12.5 };
+      const clientPlan = () => {
+        const range = gm.token3DAdapter.getTokenMovementRange(token);
+        return planPhysicalSurfaceMovement({
+          geometry: range.geometry,
+          start: { x: token.world.x * 5, y: 0, z: token.world.z * 5 },
+          goal,
+          allowanceFeet: range.speed,
+          mapId: token.mapId,
+          surfaceRange: range,
+          prone: range.prone,
+          bodyHeightFeet: range.bodyHeightFeet,
+          isOccupied: range.isOccupied,
+          canTraverse: range.canTraverse,
+        });
+      };
+      if (source === 'paint-and-dash') {
+        expect(clientPlan().endpoint.x).toBeCloseTo(18.75, 7);
+        await app.input.useAction(token, 'dash');
+      } else {
+        const sources = app.state.gameplay.ownedTokens[0].difficultTerrainAreas;
+        expect(sources).toHaveLength(1);
+        expect(Object.keys(sources[0]).sort()).toEqual(['area', 'id']);
+        expect(gm.campaignWorld.getDifficultTerrainAreas(token.mapId)).toEqual(sources);
+      }
+      const plan = clientPlan();
+      const expectedCost = source === 'spell' ? 18.25 : 60;
+      expect(plan.status).toBe('partial');
+      expect(plan.costFeet).toBeCloseTo(expectedCost, 7);
+      expect(plan.endpoint.x).toBeCloseTo(source === 'spell' ? 17.875 : 33.75, 7);
+      const commands = new PlayerCommandAdapter({
+        connection: table.connection,
+        getState: () => app.state,
+      });
+      const result = await commands.move(actor.id, {
+        mapId: token.mapId,
+        gridX: Math.floor(goal.x / 5),
+        gridY: 2,
+        surface: { id: 'terrain', ...goal },
+      });
+      validatePlayerCommandResult(result);
+      expect(result.receipt.costFeet).toBeCloseTo(plan.costFeet, 7);
+      saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+      const checkpoint = JSON.parse(saved.scene);
+      const moved = checkpoint.creatures.find(({ id }) => id === actor.id);
+      expect(moved.pose.world.x * 5).toBeCloseTo(plan.endpoint.x, 7);
+      expect((checkpoint.terrain ?? checkpoint.maps[0].terrain).difficultTerrain).toEqual(
+        scene.terrain.difficultTerrain
+      );
+      expect(
+        checkpoint.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent
+      ).toBeCloseTo(expectedCost, 7);
+      await app.destroy();
+      app = null;
+      token = await startApplication();
+      expect(token.world.x * 5).toBeCloseTo(plan.endpoint.x, 7);
+      expect(app.input.movementBudget(token).remainingFeet).toBeLessThan(1e-7);
+      expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(false);
+    } finally {
+      if (app) await app.destroy();
+      await table.close();
+      document.body.replaceChildren();
+      delete document.body.dataset.sessionRole;
+    }
+  },
+  60000
+);
 
 test.each([
   [true, 30],

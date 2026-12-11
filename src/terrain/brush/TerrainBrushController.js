@@ -19,7 +19,7 @@ export class TerrainBrushController {
 
   setTool(tool) {
     this.cancelWallStroke();
-    this.tool = ['lower', 'wall'].includes(tool) ? tool : 'raise';
+    this.tool = ['lower', 'wall', 'difficult', 'clear-difficult'].includes(tool) ? tool : 'raise';
   }
 
   setWallTopLevel(value) {
@@ -93,6 +93,7 @@ export class TerrainBrushController {
   }
 
   getPreviewHeight(gridX, gridY, current = this.dataStore.get(gridX, gridY)) {
+    if (['difficult', 'clear-difficult'].includes(this.tool)) return current;
     if (this.tool === 'wall') return this.wallTopLevel;
     if (this.tool === 'lower')
       return Math.max(current - this.heightStep, TERRAIN_CONFIG.MIN_HEIGHT);

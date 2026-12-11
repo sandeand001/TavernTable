@@ -154,7 +154,12 @@ export default class CampaignWorld {
       for (const key of ['size', 'width', 'height']) area[key] *= scale;
     };
     for (const effect of this._scene.combat.effects || []) {
-      if (effect.area) scaleArea(effect.area);
+      // Campaign-targeted terrain is already in feet, even in a legacy scene.
+      if (effect.area && effect.areaSpace !== 'campaign-feet') scaleArea(effect.area);
+      if (effect.difficultTerrain) {
+        effect.areaSpace = 'campaign-feet';
+        if (!effect.followCaster) effect.mapId = 'map-main';
+      }
       if (effect.kind === 'point') effect.origin = scalePoint(effect.origin);
     }
     for (const group of this._scene.combat.histories) {
@@ -235,6 +240,17 @@ export default class CampaignWorld {
     const map = this._map(id);
     if (!this._mapSnapshots.has(map)) this._mapSnapshots.set(map, freezeSceneData(copy(map)));
     return this._mapSnapshots.get(map);
+  }
+
+  getDifficultTerrainEffects() {
+    const source = this._scene.combat.effects;
+    if (source !== this._difficultTerrainEffectsSource || !this._difficultTerrainEffects) {
+      this._difficultTerrainEffectsSource = source;
+      this._difficultTerrainEffects = freezeSceneData(
+        copy((source ?? []).filter((effect) => effect.difficultTerrain === true))
+      );
+    }
+    return this._difficultTerrainEffects;
   }
 
   getMapGeometry(id) {
@@ -734,6 +750,7 @@ export default class CampaignWorld {
       new TerrainGeometry({
         widthFeet: map.grid.cols * 5,
         depthFeet: map.grid.rows * 5,
+        difficultTerrain: map.terrain.difficultTerrain,
         getTerrainHeightFeet: (x, z) =>
           map.terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] *
           map.terrain.worldElevationUnit *

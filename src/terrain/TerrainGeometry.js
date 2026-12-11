@@ -3,6 +3,7 @@ import { createStructure } from './ConstructionBlueprints.js';
 import { wallStairLayout } from './WallStairs.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { FootprintIndex } from './FootprintIndex.js';
+import { createDifficultTerrainContext } from './DifficultTerrain.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import {
   isHearthfoldCityWall,
@@ -82,7 +83,13 @@ function volumeSnapshot(volume) {
 }
 
 export class TerrainGeometry {
-  constructor({ widthFeet, depthFeet, getTerrainHeightFeet, terrainThicknessFeet = null }) {
+  constructor({
+    widthFeet,
+    depthFeet,
+    getTerrainHeightFeet,
+    terrainThicknessFeet = null,
+    difficultTerrain = [],
+  }) {
     if (
       !(widthFeet > 0) ||
       !Number.isFinite(widthFeet) ||
@@ -99,6 +106,11 @@ export class TerrainGeometry {
       throw new RangeError('A floor slab requires a positive finite thickness');
     this.widthFeet = widthFeet;
     this.depthFeet = depthFeet;
+    this._movementTerrain = createDifficultTerrainContext({
+      widthFeet,
+      depthFeet,
+      cells: difficultTerrain,
+    });
     this._terrainThicknessFeet = terrainThicknessFeet;
     this._getTerrainHeightFeet = getTerrainHeightFeet;
     this._revision = 0;
@@ -715,6 +727,7 @@ export class TerrainGeometry {
       depthFeet: this.depthFeet,
       getTerrainHeightFeet: this._getTerrainHeightFeet,
       terrainThicknessFeet: this.terrainThicknessFeet,
+      difficultTerrain: this.difficultTerrain,
     });
     geometry.load(this.save());
     // Query forks retain immutable checkpoint heights and cells, but not editable operations.
@@ -789,6 +802,26 @@ export class TerrainGeometry {
       [...this._structures.values()].filter((spec) => spec.appearance)
     );
     this.invalidate();
+  }
+
+  get movementTerrain() {
+    return this._movementTerrain;
+  }
+
+  get difficultTerrain() {
+    return this._movementTerrain.cells;
+  }
+
+  setDifficultTerrain(cells) {
+    const next = createDifficultTerrainContext({
+      widthFeet: this.widthFeet,
+      depthFeet: this.depthFeet,
+      cells,
+    });
+    if (JSON.stringify(next.cells) === JSON.stringify(this.difficultTerrain)) return false;
+    this._movementTerrain = next;
+    this.invalidate();
+    return true;
   }
 
   _validatePosition(x, z) {

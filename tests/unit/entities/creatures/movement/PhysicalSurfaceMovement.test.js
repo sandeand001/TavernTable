@@ -320,6 +320,63 @@ test('the worker perimeter excludes continuously positioned occupied spaces', ()
       expect(insideOutline(result.value, 60.3 + dx, 50.7 + dz)).toBe(true);
 });
 
+test.each(['paint', 'spell'])(
+  'the worker perimeter pays the same difficult-terrain price as walking (%s)',
+  (source) => {
+    const engine = new TerrainEngine(20, 20);
+    const gm = {
+      cols: 20,
+      rows: 20,
+      terrainEngine: engine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    };
+    if (source === 'paint')
+      engine.geometry.setDifficultTerrain(
+        Array.from({ length: 400 }, (_, index) => ({
+          gridX: index % 20,
+          gridY: Math.floor(index / 20),
+        }))
+      );
+    else
+      gm.characterServices = {
+        combat: {
+          effects: [
+            {
+              id: 'rough-area',
+              difficultTerrain: true,
+              area: {
+                shape: 'square',
+                origin: { x: 10, y: 0, z: 10 },
+                direction: { x: 1, y: 0, z: 0 },
+                size: 20,
+                width: 1,
+                height: 1,
+              },
+            },
+          ],
+        },
+      };
+    const context = createPhysicalAreaContext(
+      physicalAreaSnapshot(gm, { mapId: 'map-main', world: { x: 10, y: 0, z: 10 } })
+    );
+    const builder = context.outline({
+      start: { x: 50, y: 0, z: 50 },
+      allowanceFeet: 10,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 1, z: 0 },
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    const xs = result.value.filter((_value, index) => index % 3 === 0);
+    expect(Math.max(...xs)).toBeCloseTo(55, 2);
+    expect(Math.min(...xs)).toBeCloseTo(45, 2);
+  }
+);
+
 test('the worker geometry context recentres and shrinks its area as fractional movement is spent', () => {
   const engine = new TerrainEngine(30, 30);
   const context = createPhysicalAreaContext(

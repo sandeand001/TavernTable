@@ -5,8 +5,10 @@ import { furnitureAtFloor, furnitureTraversal, placedFurniture } from '../Furnit
 import { navigationGeometry, unmeasuredMovementCells } from './surfaceGeometry.js';
 import { createPhysicalMovementArea } from './physicalMovementArea.js';
 import { createPhysicalFlightRange } from './physicalFlightMovement.js';
+import { movementDifficultTerrainAreas } from './movementTerrain.js';
 
 export function physicalAreaSnapshot(gm, token) {
+  const difficultTerrainAreas = movementDifficultTerrainAreas(gm);
   const scene = gm.campaignWorld?.save() ?? null;
   const terrain = gm.terrainEngine.save();
   if (scene) {
@@ -27,11 +29,13 @@ export function physicalAreaSnapshot(gm, token) {
       ...map.terrain,
       heights: terrain.heights,
       geometry: terrain.geometry,
+      difficultTerrain: terrain.difficultTerrain,
       worldElevationUnit: gm.spatial.elevationUnit,
     };
   }
   return {
     scene,
+    difficultTerrainAreas,
     mapId: gm.campaignMapId ?? token.mapId ?? 'map-main',
     terrain,
     cols: gm.cols,
@@ -62,6 +66,7 @@ export function createPhysicalAreaContext(snapshot) {
     campaignMapId: snapshot.mapId,
     spatial: { tileWorldSize: snapshot.tileWorldSize },
     terrainEngine: engine,
+    difficultTerrainAreas: snapshot.difficultTerrainAreas ?? [],
     publicPlayerPresentation: snapshot.publicPlayerPresentation,
     placeableMeshPool: { targetingCoverBounds: () => snapshot.coverBounds },
   };

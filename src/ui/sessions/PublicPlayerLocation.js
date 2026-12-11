@@ -26,6 +26,9 @@ import {
 } from '../../campaigns/InteriorDungeonWalls.js';
 import { CAVERN_FLOOR_LEVEL } from '../../terrain/generation/CavernInteriors.js';
 import { planOutdoorWallAccess } from '../../campaigns/OutdoorWallAccess.js';
+import { normalizeDifficultTerrainAreas } from '../../terrain/DifficultTerrain.js';
+
+const EMPTY_TERRAIN_AREAS = Object.freeze([]);
 
 export default class PublicPlayerLocation {
   constructor(assets) {
@@ -39,6 +42,7 @@ export default class PublicPlayerLocation {
     this.exteriorCavernWalls = new Map();
     this.obstacles = new Map();
     this.mapRevision = 0;
+    this.difficultTerrainAreas = new Map();
   }
 
   getMap(id) {
@@ -60,6 +64,19 @@ export default class PublicPlayerLocation {
 
   getMapSnapshot(id) {
     return this.getMap(id);
+  }
+
+  setDifficultTerrainAreas(entries) {
+    this.difficultTerrainAreas = new Map(
+      [...entries]
+        .filter(([id]) => this.maps.has(id))
+        .map(([id, areas]) => [id, normalizeDifficultTerrainAreas(areas)])
+    );
+  }
+
+  getDifficultTerrainAreas(id) {
+    this.getMap(id);
+    return this.difficultTerrainAreas.get(id) ?? EMPTY_TERRAIN_AREAS;
   }
 
   listMaps() {
@@ -116,6 +133,7 @@ export default class PublicPlayerLocation {
       geometry = new TerrainGeometry({
         widthFeet: map.grid.cols * 5,
         depthFeet: map.grid.rows * 5,
+        difficultTerrain: map.terrain.difficultTerrain,
         terrainThicknessFeet:
           map.floorContext?.terrainThicknessFeet ?? (map.base === 'floor' ? 0.5 : null),
         getTerrainHeightFeet: (x, z) =>

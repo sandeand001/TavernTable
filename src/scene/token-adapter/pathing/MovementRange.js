@@ -22,6 +22,8 @@ import { physicalAreaSnapshot } from '../../../entities/creatures/movement/physi
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { PhysicalAreaWorker } from './PhysicalAreaWorker.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import { createMovementTerrainResolver } from '../../../entities/creatures/movement/movementTerrain.js';
+import { difficultTerrainCellCost } from '../../../terrain/DifficultTerrain.js';
 import { travelCampaignConnection } from '../../../campaigns/SceneWorld.js';
 import {
   movementOccupants,
@@ -177,6 +179,7 @@ function getTokenMovementRange(
     if (entries.some(blocksCreatureMovement)) blocked.add(key);
   }
   return buildMovementRange({
+    movementTerrain: gm.terrainEngine?.geometry ? createMovementTerrainResolver(gm)() : null,
     cols: gm.cols,
     rows: gm.rows,
     startGridX: start.gridX,
@@ -407,6 +410,7 @@ function updatePhysicalMovementArea(force = false) {
       query.travelMode,
       gm.campaignMapId,
       gm.terrainEngine.geometry.revision,
+      range.geometry.movementTerrain?.areaKey,
       this._physicalAreaGeometryEpoch,
       area.departureKey,
       gm.characterServices?.library?.campaign?.id,
@@ -972,7 +976,15 @@ function _beginPlannedMovementSegment(token, job) {
     return this._beginPlannedMovementSegment(token, job);
   }
   if (cell.vault) {
-    job.segmentCost = 2 * FEET_PER_GRID_SQUARE + cell.vault.rise * job.range.verticalCostPerLevel;
+    const spatial = this.gameManager.spatial;
+    job.segmentCost =
+      2 * FEET_PER_GRID_SQUARE +
+      cell.vault.rise * job.range.verticalCostPerLevel +
+      difficultTerrainCellCost(
+        job.range.movementTerrain,
+        cell,
+        (cell.height * spatial.elevationUnit * FEET_PER_GRID_SQUARE) / spatial.tileWorldSize
+      );
     return this._startShortTraversal(token, cell, 'vault');
   }
   if (cell.kind === 'wall' || cell.wallExit) {
@@ -1026,9 +1038,15 @@ function _beginPlannedMovementSegment(token, job) {
         ? Math.max(MAX_LOW_LEDGE_HEIGHT_FEET, shortClimbFeet)
         : MAX_LOW_LEDGE_HEIGHT_FEET;
     if (!job.range.prone && data?.traversal && heightFeet <= shortLimit + 1e-8) {
+      const spatial = this.gameManager.spatial;
       job.segmentCost =
         FEET_PER_GRID_SQUARE +
-        (cell.height > fromHeight || job.settings.mode === 'walk' ? 2 * heightFeet : 0);
+        (cell.height > fromHeight || job.settings.mode === 'walk' ? 2 * heightFeet : 0) +
+        difficultTerrainCellCost(
+          job.range.movementTerrain,
+          cell,
+          (cell.height * spatial.elevationUnit * FEET_PER_GRID_SQUARE) / spatial.tileWorldSize
+        );
       return this._startShortTraversal(
         token,
         cell,
@@ -1090,7 +1108,9 @@ function _extendPlannedLandingGoal(state) {
       Math.abs(next.gridX - current.gridX),
       Math.abs(next.gridY - current.gridY)
     );
-    const cost = steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1);
+    const cost = job.range.movementTerrain?.active
+      ? next.cost - current.cost
+      : steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1);
     if (job.spent + job.segmentCost + cost > job.settings.speed + 1e-9) break;
     job.current = next;
     job.index++;
@@ -1266,8 +1286,21 @@ function _getFallMovementCost(job) {
     Math.abs(job.token.gridX - start.gridX),
     Math.abs(job.token.gridY - start.gridY)
   );
+  const spatial = this.gameManager.spatial;
+  const difficult =
+    steps > 0 && job.range.movementTerrain?.active
+      ? difficultTerrainCellCost(
+          job.range.movementTerrain,
+          job.token,
+          (this._getTerrainHeight(job.token.gridX, job.token.gridY) *
+            spatial.elevationUnit *
+            FEET_PER_GRID_SQUARE) /
+            spatial.tileWorldSize
+        )
+      : 0;
   return (
-    job.spent + Math.min(job.segmentCost, steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1))
+    job.spent +
+    Math.min(job.segmentCost, steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1) + difficult)
   );
 }
 

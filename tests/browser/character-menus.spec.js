@@ -102,6 +102,87 @@ async function floorPoint(page, gridX, gridY) {
   );
 }
 
+test('difficult terrain painting is visible, undoable and persistent without changing ground height', async ({
+  page,
+}) => {
+  const name = 'Difficult terrain editor';
+  await openCampaign(page, name);
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  await page.getByText('Terrain Mode', { exact: true }).click();
+  const paint = page.getByRole('button', { name: 'Paint difficult ground', exact: true });
+  await paint.click();
+  const first = await floorPoint(page, 12, 12);
+  const second = await floorPoint(page, 13, 12);
+  const savedPaint = () =>
+    page.evaluate(() => window.gameManager.terrainEngine.save().difficultTerrain ?? []);
+  const original = await page.evaluate(() => ({
+    heights: window.gameManager.terrainEngine.save().heights,
+    mesh: window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry.uuid,
+  }));
+  const pixel = async () => {
+    const image = await loadImage(await page.screenshot({ scale: 'css' }));
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(Math.floor(first.x), Math.floor(first.y), 1, 1).data);
+  };
+  await paint.hover();
+  const before = await pixel();
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(second.x, second.y, { steps: 8 });
+  expect(await savedPaint()).toEqual([]);
+  await page.mouse.up();
+  const expected = [
+    { gridX: 12, gridY: 12 },
+    { gridX: 13, gridY: 12 },
+  ];
+  await expect.poll(savedPaint).toEqual(expected);
+  await paint.hover();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry.uuid
+      )
+    )
+    .not.toBe(original.mesh);
+  await expect
+    .poll(async () => {
+      const after = await pixel();
+      return after
+        .slice(0, 3)
+        .reduce((sum, channel, index) => sum + Math.abs(channel - before[index]), 0);
+    })
+    .toBeGreaterThan(15);
+  expect(await page.evaluate(() => window.gameManager.terrainEngine.save().heights)).toEqual(
+    original.heights
+  );
+  await page.getByRole('button', { name: 'Undo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual([]);
+  await page.getByRole('button', { name: 'Redo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual(expected);
+  await page.getByRole('button', { name: 'Erase manual difficult ground', exact: true }).click();
+  await page.mouse.click(first.x, first.y);
+  await expect.poll(savedPaint).toEqual([{ gridX: 13, gridY: 12 }]);
+  await page.getByRole('button', { name: 'Undo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual(expected);
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({
+      has: page.getByRole('heading', { name, exact: true }),
+    })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  expect(await savedPaint()).toEqual(expected);
+  expect(await page.evaluate(() => window.gameManager.terrainEngine.save().heights)).toEqual(
+    original.heights
+  );
+});
+
 async function inspectAppearanceContrast(page) {
   return page.evaluate(() => {
     const styles = new Map();

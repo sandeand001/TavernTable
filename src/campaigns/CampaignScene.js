@@ -11,6 +11,7 @@ import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { validateConnections } from './CampaignConnections.js';
 import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid } from './CampaignSurfaceClimb.js';
+import { normalizeDifficultTerrain } from '../terrain/DifficultTerrain.js';
 import { validateInteriorLayouts } from './InteriorLayoutPersistence.js';
 import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
 import {
@@ -156,6 +157,11 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     if (terrain.cavern.version === 1 && !terrain.geometry) failure('cavern geometry');
   }
   const feetPerWorld = 5 / grid.tileWorldSize;
+  const difficultTerrain = normalizeDifficultTerrain(
+    terrain.difficultTerrain,
+    grid.cols,
+    grid.rows
+  );
   if (terrain.geometry !== undefined || base === 'floor') {
     if (terrain.geometry !== undefined && version !== 2) failure('geometry version');
     if (terrain.geometry === undefined && version === 2) failure('map geometry');
@@ -167,6 +173,7 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
       feetPerWorld,
       elevationUnit,
       heights: terrain.heights,
+      difficultTerrain,
       volumes: terrain.geometry,
     };
     if (previousGeometry && sameJsonValue(previousGeometry.source, source)) {
@@ -178,6 +185,7 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
         widthFeet: grid.cols * 5,
         depthFeet: grid.rows * 5,
         terrainThicknessFeet: base === 'floor' ? 0.5 : null,
+        difficultTerrain,
         getTerrainHeightFeet: (x, z) =>
           heights[Math.floor(z / 5)][Math.floor(x / 5)] * elevationUnit * feetPerWorld,
       });
@@ -776,17 +784,20 @@ export function validateScene(scene, { ruleset, library }) {
   )
     failure('focused creature map');
   restoreCombat(scene.combat, placeholders, library);
-  for (const effect of scene.combat.effects || [])
-    if (
-      effect.mapId !== undefined &&
-      (scene.version !== 3 ||
-        !scene.maps.some(
-          (map) =>
-            map.id === effect.mapId &&
-            (effect.locationId === undefined || mapLocationId(map) === effect.locationId)
-        ))
-    )
-      failure('spell effect map');
+  for (const effect of scene.combat.effects || []) {
+    if (effect.mapId === undefined) continue;
+    const validMap =
+      scene.version === 3
+        ? scene.maps.some(
+            (map) =>
+              map.id === effect.mapId &&
+              (effect.locationId === undefined || mapLocationId(map) === effect.locationId)
+          )
+        : effect.difficultTerrain === true &&
+          effect.areaSpace === 'campaign-feet' &&
+          effect.mapId === 'map-main';
+    if (!validMap) failure('spell effect map');
+  }
   if (scene.locations) {
     const locations = new Set(scene.locations.map((location) => location.id));
     for (const effect of scene.combat.effects || [])

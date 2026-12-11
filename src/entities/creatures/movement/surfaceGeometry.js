@@ -8,6 +8,7 @@ import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
 import { boundsIntersectSolid, sweptBodyIntersectsSolid } from '../../../terrain/ConvexGeometry.js';
 import { sameBunkBed } from '../BunkOccupancy.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
+import { createMovementTerrainResolver } from './movementTerrain.js';
 
 export function prepareSurfacePoint(cell, spatial) {
   const unit = spatial.tileWorldSize / FEET_PER_GRID_SQUARE;
@@ -83,6 +84,7 @@ export function navigationGeometry(
 ) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
+  const movementTerrain = createMovementTerrainResolver(gm);
   const unit = gm.spatial.tileWorldSize / 5;
   if (!Array.isArray(occupied)) throw new Error('Movement occupancy requires creature positions');
   const occupiedBounds = occupied.map((other) => {
@@ -247,6 +249,10 @@ export function navigationGeometry(
     return !foreign.inBounds(body).some((obstacle) => boundsIntersectSolid(body, obstacle, 1e-6));
   };
   return {
+    get movementTerrain() {
+      refresh();
+      return movementTerrain();
+    },
     allowPrivateFlightSupport: !!gm.publicPlayerPresentation,
     hasFlightSupport(x, z, belowFeet) {
       refresh();

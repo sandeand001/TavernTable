@@ -32,6 +32,23 @@
   placeable removal, dice rolls, character actions or movement.
 - **Creature token**: one logical gameplay instance with a stable ID, grid/world
   position, facing, movement settings and character-sheet tab.
+- **Difficult ground**: sparse `terrain.difficultTerrain` five-foot cells are
+  explicit DM paint, not inferred biome/scenery. Reviewed newly cast spell areas
+  carry `difficultTerrain: true` and remain source-owned effects, never destructive
+  map paint. Their boolean union adds one foot per ground foot, additive to
+  crawling. Physical routes split lines/cubics at price boundaries; grid routes
+  price entered cells and retain legacy wall navigation. Spell coverage is
+  restricted to its targeted map/location. Expiry, concentration, ending and Undo
+  remove only the owning source. Unreviewed/conditional effects, partial changes,
+  cross-area propagation and remaining movement-feature exceptions are manual
+  until the rules audit; ordinary flight and manual ropes are unchanged.
+  Campaign effect geometry declares `areaSpace: 'campaign-feet'`; legacy local-unit
+  effects scale once during world upgrade. Map-bound terrain effects can reference
+  only the implicit `map-main` on legacy scenes. Public owned-token state carries
+  only validated map-local `{id, area}` cost sources, not private effect records.
+  Navigation, host validation and geometry-only worker snapshots use the same
+  compiled query. Worker keys include temporary area geometry, not only permanent
+  geometry revisions. Saved paint stays outside the CSG geometry version.
 - **Physical movement (walking/flight preview)**: available movement pays fractional feet
   along approved routes: supported natural curves when walking and measured
   3D line segments when flying. The existing 1e-7-foot budget tolerance treats
@@ -1201,8 +1218,10 @@
 - **Targeting geometry**: 3D five-foot grid distance, feet/center-point area inclusion,
   and terrain/instanced-structure clear-path bounds. Full creature volumes, partial
   cover, door openings and 2014 around-corner propagation require manual confirmation.
-- **Active spell area**: a plain visual record in combat checkpoints, never renderer
-  objects or automatic damage/conditions/creature movement/visibility. Durations tick only on
+- **Active spell area**: a plain source-owned record in combat checkpoints, never renderer
+  objects or automatic damage/conditions/creature movement/visibility. Reviewed
+  difficult-terrain tags additionally supply ground costs; other areas stay visual.
+  Durations tick only on
   later matching caster-token start/end turns. Concentration replacement/ending,
   manual ending and Undo synchronize the visuals. Fixed areas can outlive token
   removal; caster-following and movable source-bound areas cannot. Until-dispelled
@@ -1286,8 +1305,8 @@
   derive effective values without overwriting base ability scores.
 - **Prepared spell**: a saved spellbook choice, separate from casting. Casting
   spends an available slot and tracks concentration. Reviewed profiles automate
-  targeting, projectile attack rolls and lingering-area visuals, not hits, saves,
-  damage/healing or mechanical timed effects.
+  targeting, projectile attack rolls, lingering-area visuals and reviewed
+  difficult-ground coverage, not hits, saves, damage/healing or other timed effects.
 - **Sheet roll**: a shared-dice request using the current derived modifier.
   Generic checks/saves and follow-up damage/healing do not cast, apply effects
   or spend another action. Declared Attack/Cast buttons use the combat ledger.

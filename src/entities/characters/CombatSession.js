@@ -1218,7 +1218,11 @@ export default class CombatSession {
     this._assertSettled();
     const effect = this.effects.find((effect) => effect.id === effectId);
     if (!effect) throw new Error('That spell effect is no longer active');
-    if (!['flight', 'targets', 'point'].includes(effect.kind) && !endConcentration) {
+    if (
+      !['flight', 'targets', 'point'].includes(effect.kind) &&
+      !effect.difficultTerrain &&
+      !endConcentration
+    ) {
       this.effects = this.effects.filter((effect) => effect.id !== effectId);
       this._publish();
       return;

@@ -27,6 +27,7 @@ import { EXOTIC_BIOME_APPEARANCES } from '../config/biome/ExoticBiomeAppearance.
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 import { DICE_MODES } from '../config/DicePreferences.js';
 import { validateAuthoritativeRoll } from '../systems/dice/AuthoritativeRollProtocol.js';
+import { normalizeDifficultTerrainAreas } from '../terrain/DifficultTerrain.js';
 
 export const PLAYER_PUBLIC_VERSION = 1;
 export const MAX_LOGICAL_GLIMPSES = 2000;
@@ -148,6 +149,7 @@ export function validatePlayerAssets(assets) {
       !['ground', 'floor'].includes(map.base) ||
       !only(map.terrain, [
         'heights',
+        'difficultTerrain',
         'biome',
         'seed',
         'constructionVariant',
@@ -1554,6 +1556,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'canUndo',
         'movement',
         'walkingMetric',
+        'difficultTerrainAreas',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1567,6 +1570,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )
       invalid();
+    if (token.difficultTerrainAreas !== undefined)
+      normalizeDifficultTerrainAreas(token.difficultTerrainAreas);
     for (const availability of Object.values(token.availability)) {
       if (
         !only(availability, ['allowed', 'code', 'reason', 'costFeet', 'visible']) ||

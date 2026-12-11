@@ -136,6 +136,7 @@ test('changing an area into token targeting converts its duration into a recipie
     lingerTurns: 10,
     durationTarget: 'targets',
     allowExclusions: false,
+    difficultTerrain: false,
   });
 });
 

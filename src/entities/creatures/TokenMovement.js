@@ -5,6 +5,7 @@ import {
   FALL_TRAITS_DEFAULTS,
 } from '../../config/TokenMovementConfig.js';
 import { pushMinCost as push, popMinCost as pop } from '../../utils/minCostQueue.js';
+import { difficultTerrainCellCost } from '../../terrain/DifficultTerrain.js';
 
 const characterLibraries = new WeakMap();
 
@@ -180,6 +181,7 @@ export function buildMovementRange({
   maxVaultHeightDifference = 0,
   prone = false,
   canTraverse = () => true,
+  movementTerrain = null,
 }) {
   if (
     !Number.isInteger(cols) ||
@@ -213,6 +215,12 @@ export function buildMovementRange({
   if (prone && wallStart) throw new Error('Stand up before requesting wall movement');
   if (prone) mode = 'run';
   const obstacles = new Set([...blocked, ...occupied]);
+  const difficultCost = (x, y, height) =>
+    difficultTerrainCellCost(
+      movementTerrain,
+      { gridX: x, gridY: y },
+      (height * elevationUnit * FEET_PER_GRID_SQUARE) / tileWorldSize
+    );
   const heights = new Map();
   const heightAt = (x, y) => {
     const key = `${x},${y}`;
@@ -362,7 +370,8 @@ export function buildMovementRange({
           mode,
           minClimbHeightDifference,
           prone
-        );
+        ) +
+        difficultCost(x, y, height);
       if (cost > speed + 1e-9) continue;
       const distance = current.distance + (diagonal ? Math.SQRT2 : 1);
       const known = tiles.get(key);
@@ -405,7 +414,11 @@ export function buildMovementRange({
           Math.abs(heightAt(x, y) - current.height) > 1e-9
         )
           continue;
-        const cost = current.cost + 2 * FEET_PER_GRID_SQUARE + rise * verticalCostPerLevel;
+        const cost =
+          current.cost +
+          2 * FEET_PER_GRID_SQUARE +
+          rise * verticalCostPerLevel +
+          difficultCost(x, y, current.height);
         if (cost > speed + 1e-9) continue;
         const distance = current.distance + 2;
         const known = tiles.get(key);
@@ -446,7 +459,8 @@ export function buildMovementRange({
       if (!canTraverse(cell, cell.height === face.low.height ? face.high : face.low)) continue;
       if (prone) continue;
       if (obstacles.has(`${face.low.gridX},${face.low.gridY}`)) continue;
-      const baseCost = cell.cost + FEET_PER_GRID_SQUARE;
+      const baseCost =
+        cell.cost + FEET_PER_GRID_SQUARE + difficultCost(cell.gridX, cell.gridY, cell.height);
       const reach = (speed - baseCost) / verticalCostPerLevel;
       if (cell.height === face.low.height) {
         addBand(
@@ -482,6 +496,7 @@ export function buildMovementRange({
   }
   return {
     startKey,
+    ...(movementTerrain?.active ? { movementTerrain, distanceMetric: 'grid' } : {}),
     prone,
     start,
     tiles,

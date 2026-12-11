@@ -854,6 +854,30 @@ Elevation colors are an editing
 aid only: turning the mode off restores the normal grid color or the selected
 biome palette while keeping the edited heights.
 
+**Difficult ground** paints explicit five-foot map cells; **Erase difficulty**
+removes those manual markings. The ochre tint follows existing terrain faces:
+it does not change heights or fill openings. Painting supports the same
+preview, cancel, Undo/Redo and automatic saving as other terrain edits.
+Appearance or biome alone never implies a movement penalty.
+
+Physical walking charges one extra movement foot for each foot actually inside
+difficult ground, including curved paths and fractional affordable stops.
+Grid movement charges the entered difficult cells and keeps existing wall routes.
+Overlapping paint and spell areas do not stack this penalty. Crawling adds its
+own cost rather than doubling the terrain penalty. Ordinary flight and the
+instant, manually charged rope policy are unchanged.
+
+New casts of Grease, Entangle, Ice Storm, Black Tentacles, Blade Barrier,
+Earthquake, Insect Plague, Sleet Storm, Spike Growth and Web automatically
+contribute their reviewed area on the **targeted map only**. Existing templates
+show the temporary area. Expiry, concentration ending/replacement, **End spell**
+and Undo remove only the appropriate spell-owned coverage, never DM paint.
+Older untagged saved visuals remain visual-only; recast or mark their ground
+explicitly. Manual erasing does not cancel an active spell's coverage.
+Cross-room/floor propagation, partial/conditional changes, nonstandard costs such
+as Plant Growth, and remaining climbing/swimming/squeezing, dedicated-speed and
+terrain-ignoring feature rules require manual adjudication pending the rules audit.
+
 Raise, Lower and Wall now preview the complete gesture without changing
 gameplay heights. Release on the board to commit it as one edit. Escape, losing
 focus, leaving the canvas, changing tools or brush size, or turning Terrain Mode
@@ -2214,9 +2238,11 @@ points rather than full creature volumes. Cover checks use terrain columns and
 transformed structure bounds, not doors/openings, partial-cover AC/save bonuses or
 other creatures as cover. Confirm boundary cases and large-creature emanation
 coverage manually. 2014 Fireball/Fog Cloud corner-spreading coverage is explicitly
-flagged for manual confirmation, not simulated propagation. Lingering areas are
-**visual only**: they do not automatically obscure vision, alter movement, deal
-damage, make saves or apply/end conditions. Spell-wall templates do not create
+flagged for manual confirmation, not simulated propagation. Most lingering areas
+are **visual only**. Reviewed difficult-terrain sources additionally affect ground
+movement on their targeted map as described under Terrain editing. Areas do not
+automatically obscure vision, deal damage, make saves or apply/end conditions.
+Spell-wall templates do not create
 terrain, collision, physical cover or openings. Summoning markers do not instantiate
 creature stat blocks or automate commands; multiple creature positions and counts
 remain manual. Later Sunbeam/Call Lightning attacks, automatic cloud drift and

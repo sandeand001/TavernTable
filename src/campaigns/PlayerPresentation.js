@@ -87,6 +87,7 @@ export function playerRenderAssets(
       const map = world.getMap(id);
       const terrain = fields(map.terrain, [
         'heights',
+        'difficultTerrain',
         'biome',
         'seed',
         'constructionVariant',

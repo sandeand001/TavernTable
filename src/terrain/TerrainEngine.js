@@ -266,6 +266,9 @@ export class TerrainEngine {
       volumes: volumes.filter((volume) => !volume.structureId || remaining.has(volume.structureId)),
       structures,
     });
+    geometry.setDifficultTerrain(
+      this.geometry.difficultTerrain.filter(({ gridX, gridY }) => gridX < cols && gridY < rows)
+    );
     this._dataStore.resize(cols, rows);
     this._geometry = geometry;
     this._visibleLayers = null;
@@ -303,7 +306,9 @@ export class TerrainEngine {
     const afterGeometry = { version: 1, volumes: [] };
     const geometryChanged = JSON.stringify(beforeGeometry) !== JSON.stringify(afterGeometry);
     const recipeChanged = this._cavern !== null || this._generationRecipe !== null;
-    if (!changes.length && !geometryChanged && !recipeChanged) return false;
+    const beforeDifficulty = this.geometry.difficultTerrain;
+    if (!changes.length && !geometryChanged && !recipeChanged && !beforeDifficulty.length)
+      return false;
     let geometry;
     let receipt;
     if (geometryChanged || recipeChanged) {
@@ -315,6 +320,7 @@ export class TerrainEngine {
       receipt = this._geometryReceipts.get(geometry);
       this._applyValidatedGeometry(geometry);
     }
+    this.geometry.setDifficultTerrain([]);
     if (changes.length)
       this._dataStore.setMany(
         changes.map(({ x, y, after }) => ({ x, y, height: after })),
@@ -331,6 +337,7 @@ export class TerrainEngine {
     this._undo.push({
       label: 'Clear map',
       changes,
+      ...(beforeDifficulty.length ? { difficulty: { before: beforeDifficulty, after: [] } } : {}),
       ...(geometry
         ? {
             geometry: { before: beforeGeometry, after: afterGeometry },
@@ -374,7 +381,7 @@ export class TerrainEngine {
   }
 
   setTool(tool) {
-    if (!['raise', 'lower', 'wall'].includes(tool)) {
+    if (!['raise', 'lower', 'wall', 'difficult', 'clear-difficult'].includes(tool)) {
       throw new RangeError(`Unknown terrain tool: ${tool}`);
     }
     this.setConstructionTool(null);
@@ -457,7 +464,11 @@ export class TerrainEngine {
   beginBrushStroke(x, y) {
     this._validatePosition(x, y);
     this.cancelBrushStroke();
-    this._stroke = { changes: new Map(), lastCell: null };
+    this._stroke = {
+      changes: new Map(),
+      lastCell: null,
+      difficulty: ['difficult', 'clear-difficult'].includes(this.tool),
+    };
     if (this.tool === 'wall') this._brush.beginWallStroke(x, y);
     return this.updateBrushStroke(x, y);
   }
@@ -472,9 +483,19 @@ export class TerrainEngine {
     for (const cell of this.getBrushFootprint(x, y)) {
       const cellKey = `${cell.x},${cell.y}`;
       const previous = this._stroke.changes.get(cellKey);
-      const before = previous?.before ?? this.getHeightAt(cell.x, cell.y);
+      const before =
+        previous?.before ??
+        (this._stroke.difficulty
+          ? this.geometry.movementTerrain.isDifficult({
+              x: (cell.x + 0.5) * 5,
+              y: 0,
+              z: (cell.y + 0.5) * 5,
+            })
+          : this.getHeightAt(cell.x, cell.y));
       const current = previous?.after ?? before;
-      const after = this._brush.getPreviewHeight(cell.x, cell.y, current);
+      const after = this._stroke.difficulty
+        ? this.tool === 'difficult'
+        : this._brush.getPreviewHeight(cell.x, cell.y, current);
       this._stroke.changes.set(cellKey, { ...cell, before, after });
       changed ||= after !== current;
     }
@@ -493,6 +514,7 @@ export class TerrainEngine {
 
   commitBrushStroke() {
     if (!this._stroke) return false;
+    const difficulty = this._stroke.difficulty;
     const changes = [...this._stroke.changes.values()].filter((cell) => cell.before !== cell.after);
     this._stroke = null;
     this._brush.cancelWallStroke();
@@ -500,6 +522,23 @@ export class TerrainEngine {
       this._editorChanged();
       this._refreshPreview();
       return false;
+    }
+    if (difficulty) {
+      const cells = new Map(
+        this.geometry.difficultTerrain.map((cell) => [`${cell.gridX},${cell.gridY}`, cell])
+      );
+      for (const { x, y, after } of changes) {
+        if (after) cells.set(`${x},${y}`, { gridX: x, gridY: y });
+        else cells.delete(`${x},${y}`);
+      }
+      this._commitDifficultTerrain(
+        [...cells.values()],
+        this.tool === 'difficult' ? 'Paint difficult ground' : 'Erase difficult ground'
+      );
+      this._emit('brushCommitted', {
+        affectedCells: changes.map(({ x, y }) => ({ x, y, height: this.getHeightAt(x, y) })),
+      });
+      return true;
     }
     const label = { raise: 'Raise terrain', lower: 'Lower terrain', wall: 'Draw terrain wall' }[
       this.tool
@@ -538,6 +577,7 @@ export class TerrainEngine {
     const geometry =
       edit.geometry && this._validatedGeometry(edit.geometry.before, edit.context?.before);
     if (geometry) this._applyValidatedGeometry(geometry);
+    if (edit.difficulty) this.geometry.setDifficultTerrain(edit.difficulty.before);
     if (edit.terrain) {
       this._cavern = edit.terrain.before.cavern;
       this._generationRecipe = edit.terrain.before.generationRecipe;
@@ -545,7 +585,7 @@ export class TerrainEngine {
     this._undo.pop();
     this._redo.push(edit);
     if (edit.geometry && !edit.changes?.length) {
-      this._changed('geometry');
+      this._changed(edit.difficulty ? 'difficultTerrain' : 'geometry');
       return true;
     }
     const changes = (edit.changes || []).map(({ x, y, before, after }) => ({
@@ -555,7 +595,7 @@ export class TerrainEngine {
       after: before,
     }));
     if (!changes.length) {
-      this._changed('terrain');
+      this._changed(edit.difficulty ? 'difficultTerrain' : 'terrain');
       return true;
     }
     return this._commitChanges(changes, edit.label, { history: false, kind: 'undo' });
@@ -568,6 +608,7 @@ export class TerrainEngine {
     const geometry =
       edit.geometry && this._validatedGeometry(edit.geometry.after, edit.context?.after);
     if (geometry) this._applyValidatedGeometry(geometry);
+    if (edit.difficulty) this.geometry.setDifficultTerrain(edit.difficulty.after);
     this._redo.pop();
     this._undo.push(edit);
     if (edit.terrain) {
@@ -575,11 +616,11 @@ export class TerrainEngine {
       this._generationRecipe = edit.terrain.after.generationRecipe;
     }
     if (edit.geometry && !edit.changes?.length) {
-      this._changed('geometry');
+      this._changed(edit.difficulty ? 'difficultTerrain' : 'geometry');
       return true;
     }
     if (!edit.changes?.length) {
-      this._changed('terrain');
+      this._changed(edit.difficulty ? 'difficultTerrain' : 'terrain');
       return true;
     }
     return this._commitChanges(edit.changes, edit.label, { history: false, kind: 'redo' });
@@ -966,6 +1007,7 @@ export class TerrainEngine {
   _validatedGeometry(snapshot, context = null) {
     const geometry = this._createGeometry(this.cols, this.rows);
     geometry.load(snapshot);
+    geometry.setDifficultTerrain(context?.clearingMap ? [] : this.geometry.difficultTerrain);
     if (geometry.hasCurves) geometry.getSolidCells();
     for (const validate of this._geometryValidators) validate(geometry, snapshot, context);
     const receipt = this._geometryParticipant?.prepare(geometry, context);
@@ -1205,6 +1247,9 @@ export class TerrainEngine {
     return {
       version: 1,
       heights: this._dataStore.base.map((row) => [...row]),
+      ...(this.geometry.difficultTerrain.length
+        ? { difficultTerrain: this.geometry.difficultTerrain.map((cell) => ({ ...cell })) }
+        : {}),
       biomeKey: this._biomeKey,
       biomeSeed: this._biomeSeed,
       elevationScale: this._elevationScale,
@@ -1228,6 +1273,7 @@ export class TerrainEngine {
     const { cols, rows } = validateHeights(state.heights);
     const geometry = this._createGeometry(cols, rows);
     if (state.geometry !== undefined) geometry.load(state.geometry);
+    geometry.setDifficultTerrain(state.difficultTerrain);
     const biomeKey = state.biomeKey ?? null;
     const biomeSeed = state.biomeSeed ?? this._biomeSeed;
     const elevationScale = state.elevationScale ?? TERRAIN_CONFIG.ELEVATION_SHADOW_OFFSET;
@@ -1449,6 +1495,17 @@ export class TerrainEngine {
     }
   }
 
+  _commitDifficultTerrain(cells, label) {
+    const before = this.geometry.difficultTerrain;
+    if (!this.geometry.setDifficultTerrain(cells)) return false;
+    this._undo.push({ label, difficulty: { before, after: this.geometry.difficultTerrain } });
+    if (this._undo.length > TERRAIN_CONFIG.HISTORY_LIMIT) this._undo.shift();
+    this._redo = [];
+    this._changed('difficultTerrain');
+    this._refreshPreview();
+    return true;
+  }
+
   _commitChanges(changes, label, { history = true, kind = 'edit' } = {}) {
     if (!changes.length) return false;
     this._dataStore.setMany(
@@ -1482,8 +1539,9 @@ export class TerrainEngine {
       ? [...this._stroke.changes.values()].map(({ x, y, before, after }) => ({
           x,
           y,
-          currentHeight: before,
-          previewHeight: after,
+          currentHeight: this._stroke.difficulty ? this.getHeightAt(x, y) : before,
+          previewHeight: this._stroke.difficulty ? this.getHeightAt(x, y) : after,
+          ...(this._stroke.difficulty ? { difficult: after } : {}),
         }))
       : (placeable ? this.getPlaceableBrushFootprint(x, y) : this.getBrushFootprint(x, y)).map(
           (cell) => {
@@ -1523,7 +1581,14 @@ export class TerrainEngine {
 
   _changed(kind, changes = []) {
     if (
-      !['geometry', 'appearance', 'visibility', 'treeDensity', 'generationSettings'].includes(kind)
+      ![
+        'geometry',
+        'appearance',
+        'visibility',
+        'treeDensity',
+        'generationSettings',
+        'difficultTerrain',
+      ].includes(kind)
     )
       this.geometry.invalidate();
     this._editorChanged();

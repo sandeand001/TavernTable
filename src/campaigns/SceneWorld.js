@@ -230,6 +230,9 @@ export function captureReadyCampaignScene(
     grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial.tileWorldSize },
     terrain: {
       heights: resolvedHeights,
+      ...(terrainState.difficultTerrain?.length
+        ? { difficultTerrain: terrainState.difficultTerrain }
+        : {}),
       ...(terrainState.cavern ? { cavern: terrainState.cavern } : {}),
       ...(terrainState.geometry ? { geometry: terrainState.geometry } : {}),
       ...(terrainState.structureGenerationEnabled === false
@@ -667,6 +670,7 @@ export async function applyMapTerrain(gm, map) {
   gm.placeableMeshPool?.clearAll();
   gm.terrainEngine.load({
     heights: terrain.heights,
+    difficultTerrain: terrain.difficultTerrain,
     biomeKey: terrain.biome,
     biomeSeed: terrain.seed,
     elevationScale: terrain.elevationScale,

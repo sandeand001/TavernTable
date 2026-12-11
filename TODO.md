@@ -2861,17 +2861,22 @@ not close the larger rollout or the current indoor timing/performance gate.
       complete landing cost. Legacy grid climbing is unchanged. The separate
       native cellar-ladder slice is checked above; other ladder attachments
       and new generic player wall-climbing commands remain open.
-      Remaining work includes the movement-rule/body-size audit, rough/difficult
-      terrain costs, connection occupancy, explicit squeezing, tread guides and
-      remaining ladder/climb integration.
+      Core rough-ground costs are implemented below. Next are climbing/falls, then the
+      movement-rule/body-size/connection audit. Retain the current ladders and
+      stairs; additional variants and guide expansion are deferred, not blockers
+      for this agreed scope.
 - [ ] **Movement-rule, body-size and connection audit** - Verify dedicated
       movement speeds, modifiers and conditions across the physical profile.
       Audit body dimensions independently of tactical occupancy, explicit
       squeezing costs/clearance, and each connection's costs and occupied-space
       checks. Keep owner input, player commands and host budgets consistent;
       the checked walking/flight cases are not a completed audit of all modes.
-- [ ] **Validated partial ladder holds and player climbing integration** -
-      Partial: native cellar-ladder grips and existing player traversal are
+      Include terrain interactions with climbing/swimming, squeezing, dedicated
+      speeds and features that ignore difficult terrain. Conditional/partial spell
+      terrain and cross-room/floor propagation remain manual in the initial pass.
+- [ ] **Deferred: additional ladder fixtures and hold coverage** -
+      The user is keeping the current ladders for now; broader fixture coverage
+      is not a current concern or rollout blocker. Native cellar-ladder grips and existing player traversal are
       implemented above. Extend the migration to other authored/generated
       ladder fixtures, including geometry/orientation and stale-
       attachment coverage. Measure remaining travel from the current height and stop only at a
@@ -2884,17 +2889,23 @@ not close the larger rollout or the current indoor timing/performance gate.
       bounded cellar-ladder slice are implemented; the wider ladder and
       generic player-climbing work is not. Rope climbing/holds are intentionally
       excluded while rope use follows the instant, manually charged policy above.
-- [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
-      classification and charge the affected portions of the actual routed path,
-      rather than treating surface roughness or extra elevation distance as the
-      rules cost. Apply ruleset-correct interactions with crawling/prone movement,
-      climbing/swimming, squeezing, dedicated speeds and features that ignore
-      difficult terrain. Keep planner, reachable-area worker, playback/reservations
-      and host authority consistent. Verify mixed normal/difficult routes,
-      fractional affordable stops, Dash, redirects and save/reopen without changing
-      unmarked existing terrain.
-- [ ] **Whole-staircase targeting and reachable-tread guides (partial)** -
-      Native straight-stair selection from current/mid-stair poses and top
+- [x] **Core rough/difficult ground costs and spell ownership** - Explicit DM
+      paint/erase persists with Undo/Redo without changing heights or filling
+      openings. Physical lines/curves pay only their difficult portions and stop
+      at fractional affordable endpoints; grid movement prices entered cells
+      without removing legacy wall routes. Crawling and difficult terrain are
+      additive, and overlapping sources do not stack the same terrain penalty.
+      Reviewed new casts of Grease, Entangle, Ice Storm, Black Tentacles, Blade
+      Barrier, Earthquake, Insect Plague, Sleet Storm, Spike Growth and Web supply
+      automatic cost coverage on the targeted map. Expiry, concentration,
+      ending and Undo preserve unrelated sources and permanent paint.
+      Shared host/player/worker costs, Dash, affordable stops, real editor pointer
+      gestures, rendered paint, holes/curved faces and save/reopen are covered.
+      Old untagged visuals are not inferred into mechanics. This completes the
+      initial ground-cost slice, not the movement-rule/feature audit above.
+- [ ] **Deferred: wider staircase targeting and tread-guide polish** -
+      The user is keeping the current stairs while rough terrain, climbing/falls
+      and rules take priority. Native straight-stair selection from current/mid-stair poses and top
       tread/landing handoffs is implemented, including repeated upward/downward
       travel. Finish the broader staircase-shape coverage and presentation.
       While a creature is selected, use thin unfilled outlines on all visible,
@@ -2903,13 +2914,15 @@ not close the larger rollout or the current indoor timing/performance gate.
       destination's exact affordable endpoint without a traversal line. Verify long
       stairs, switchbacks/spirals, partial stops, manual continuation and safe save/reload.
 - [ ] **Final physical-movement rollout and embedded-browser acceptance** -
-      Finish the remaining rules, partial-traversal, guide and compatibility
+      Finish the agreed rough-terrain, climbing/fall, rules and compatibility
       work, then run the necessary owner/player privacy, legacy-save, persistence
       and runtime checks. Measure matching embedded-browser frame/input behavior
       separately from standalone Chrome and worker-contour timings. Specific
       contour delays and the microscopic-move freeze are fixed; general
       character-on-map FPS and full-session performance acceptance are not
       established by those fixes. Keep existing campaigns opt-in.
+      Deferred ladder/stair variants and guide expansion are not prerequisites
+      for acceptance of the current agreed scope.
       Resumed-baseline check (2026-12-10): the existing 750 ms native indoor
       outline limit also fails on merged main `b582d88` (three measurements:
       846-970 ms), versus 757-910 ms on the ladder branch. Both still update

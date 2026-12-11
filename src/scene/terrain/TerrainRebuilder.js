@@ -447,6 +447,7 @@ export class TerrainRebuilder {
         : null;
     let geo = gm.terrainEngine?.geometry.hasVolumes
       ? new TerrainVolumeMeshBuilder().build({
+          movementTerrain: geometry.movementTerrain,
           geometry: cutaway
             ? cutaway.query(
                 gm.terrainEngine.geometry,
@@ -502,6 +503,7 @@ export class TerrainRebuilder {
           },
         })
       : this.builder.build({
+          movementTerrain: geometry?.movementTerrain,
           cols,
           rows,
           getHeight,

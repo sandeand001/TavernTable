@@ -29,7 +29,7 @@ const LIFETIME_FIELDS = [
   'mapId',
 ];
 
-// -- Source-owned visual areas, size changes and temporary flight --
+// -- Source-owned areas, ground costs, size changes and temporary flight --
 export function actionTargetingEffect(
   session,
   token,
@@ -47,7 +47,11 @@ export function actionTargetingEffect(
     id: sequence,
     casterTokenId: token.id,
     ...(locationId ? { locationId } : {}),
-    ...(spatial && placement?.mapId ? { mapId: placement.mapId } : {}),
+    ...(spatial &&
+    (placement?.mapId ||
+      (profile.difficultTerrain && !profile.followCaster && locationId && token.mapId))
+      ? { mapId: placement?.mapId || token.mapId }
+      : {}),
     characterId: token.characterSheetId,
     label: action.label,
     sourceId: action.spellEntryId || action.customId || action.id,
@@ -101,6 +105,12 @@ export function actionTargetingEffect(
   if (!selection?.area) return null;
   return validateAreaEffect({
     ...lifetime,
+    ...(profile.difficultTerrain
+      ? {
+          difficultTerrain: true,
+          ...(locationId ? { areaSpace: 'campaign-feet' } : {}),
+        }
+      : {}),
     area: clone(placement?.area ?? selection.area),
     followCaster: profile.followCaster,
     exclusions: [...(selection.exclusions || [])],
@@ -231,12 +241,23 @@ export function validateAreaEffect(effect) {
         !Number.isFinite(effect.area[key]) || effect.area[key] <= 0 || effect.area[key] > 100000
     ) ||
     typeof effect.followCaster !== 'boolean' ||
+    (effect.difficultTerrain !== undefined && effect.difficultTerrain !== true) ||
+    (effect.areaSpace !== undefined &&
+      (effect.areaSpace !== 'campaign-feet' || effect.difficultTerrain !== true)) ||
     (effect.followCaster && effect.mapId !== undefined) ||
     (effect.movement !== undefined && effect.followCaster) ||
     !Array.isArray(effect.exclusions) ||
     effect.exclusions.some((tokenId) => !id(tokenId)) ||
     Object.keys(effect).some(
-      (key) => ![...LIFETIME_FIELDS, 'area', 'followCaster', 'exclusions'].includes(key)
+      (key) =>
+        ![
+          ...LIFETIME_FIELDS,
+          'area',
+          'followCaster',
+          'exclusions',
+          'difficultTerrain',
+          'areaSpace',
+        ].includes(key)
     )
   )
     throw new Error('Saved spell area has invalid geometry, duration or references');

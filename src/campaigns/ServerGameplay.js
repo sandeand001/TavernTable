@@ -69,6 +69,7 @@ import {
   logicalPassageLandingOccupied,
   requiresLogicalLandingClearance,
 } from './CampaignLogicalPassageTravel.js';
+import { movementDifficultTerrainAreas } from '../entities/creatures/movement/movementTerrain.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -299,8 +300,15 @@ export function playerGameplayState(
                 : status.downed
                   ? 'downed'
                   : 'movement-unavailable';
+        const difficultTerrainAreas = movementDifficultTerrainAreas({
+          campaignWorld: runtime.world,
+          campaignMapId: actor.mapId,
+          spatial: { tileWorldSize: runtime.world.getMapSnapshot(actor.mapId).grid.tileWorldSize },
+          placedTokens: runtime.actors,
+        });
         return {
           tokenId: actor.id,
+          ...(difficultTerrainAreas.length ? { difficultTerrainAreas } : {}),
           ...(runtime.world.getMovementRules().walking === 'physical'
             ? { walkingMetric: 'physical' }
             : {}),
@@ -561,6 +569,7 @@ export async function movePlayerActor(
         campaignMapId: actor.mapId,
         spatial: { tileWorldSize: map.grid.tileWorldSize },
         terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+        placedTokens: runtime.actors,
       },
       furnitureAtFloor(furniture, actor.world),
       {

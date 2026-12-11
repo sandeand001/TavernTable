@@ -7,6 +7,7 @@ import {
 import { CharacterLibrary } from '../../../../../src/entities/characters/CharacterLibrary.js';
 import CombatSession from '../../../../../src/entities/characters/CombatSession.js';
 import { GameErrors } from '../../../../../src/utils/error/ErrorHandler.js';
+import { TerrainEngine } from '../../../../../src/terrain/TerrainEngine.js';
 
 function fixture(getHeight = () => 0) {
   const mesh = new Group();
@@ -83,6 +84,42 @@ function advanceUntil(adapter, predicate) {
   }
   expect(predicate()).toBe(true);
 }
+
+test.each([false, true])(
+  'legacy playback preserves mixed ground prices through coalescing and redirects (%s)',
+  (redirect) => {
+    localStorage.clear();
+    const { adapter, token, gm } = fixture();
+    gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+    gm.terrainEngine.geometry.setDifficultTerrain(
+      Array.from({ length: gm.rows }, (_, gridY) => ({ gridX: 4, gridY }))
+    );
+    const library = new CharacterLibrary({ ruleset: '2014', storage: localStorage, catalog: [] });
+    linkTokenCharacter(token, library, library.create('Rough-ground scout'));
+    library.edit(token.characterSheetId, { speed: 40 });
+    const combat = new CombatSession({ library });
+    gm.characterServices = { library, combat };
+    combat.startTurn(token);
+    expect(adapter.requestMoveToGrid(token, 8, 4).cost).toBe(35);
+    const original = adapter._movementRoutes.get(token);
+    if (redirect) {
+      advanceUntil(adapter, () => token.world.x > 3.6 && token.world.x < 4.4);
+      library.isSaving = true;
+      expect(adapter.requestMoveToGrid(token, 4, 6)).toBeTruthy();
+      advanceUntil(adapter, () => adapter._movementRoutes.get(token)?.redirectReady === true);
+      expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
+      expect(original.spent).toBe(15);
+      library.isSaving = false;
+    }
+    const visited = [];
+    finish(adapter, token, () => visited.push({ x: token.gridX, y: token.gridY }));
+    expect(token.world).toEqual(redirect ? { x: 4.5, y: 0, z: 6.5 } : { x: 8.5, y: 0, z: 4.5 });
+    if (redirect) expect(visited.some(({ x, y }) => y === 5 && x !== 4)).toBe(true);
+    expect(combat.status(token).movement).toMatchObject(
+      redirect ? { spent: 30, remaining: 10 } : { spent: 35, remaining: 5 }
+    );
+  }
+);
 
 test('a cold-loaded move stays queued without starting a route and uses the latest destination', async () => {
   const { adapter, token } = fixture();

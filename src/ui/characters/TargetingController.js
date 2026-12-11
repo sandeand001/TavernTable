@@ -482,6 +482,7 @@ export default class TargetingController {
           : ''
       }
       ${profile.coverageNote ? `<p>${escape(profile.coverageNote)}</p>` : ''}
+      ${profile.difficultTerrain ? '<p>Difficult ground costs one extra movement foot per foot on the targeted map. Cross-area terrain and other spell consequences remain manual.</p>' : ''}
       ${
         profile.maxAreaTargets !== null && profile.maxAreaTargets !== undefined
           ? `<p>Up to ${profile.maxAreaTargets} recipients</p>`
@@ -838,6 +839,7 @@ export default class TargetingController {
         const moveAction =
           movable && !busy && actionsByCaster.get(caster.id).has(`effect-move:${effect.id}`);
         return `<div><strong>${escape(effect.label)}</strong> <span>${duration}</span>
+          ${effect.difficultTerrain ? '<span>Difficult ground: automatic movement costs on its targeted map.</span>' : ''}
           ${recipients ? `<span>${effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
           ${
             movable
@@ -847,11 +849,13 @@ export default class TargetingController {
               : ''
           }
           ${
-            effect.concentrationSpellId || ['targets', 'point'].includes(effect.kind)
-              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
+            effect.concentrationSpellId ||
+            effect.difficultTerrain ||
+            ['targets', 'point'].includes(effect.kind)
+              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId || effect.difficultTerrain ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
               : ''
           }
-          ${!effect.kind ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}
+          ${!effect.kind && !effect.difficultTerrain ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}
         </div>`;
       })
       .join('')}`;

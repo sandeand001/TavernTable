@@ -134,6 +134,14 @@ export default class PublicPlayerRuntime {
     const changingMap = this.mapId !== mapId || gm.campaignWorld !== this.location;
     gm.campaignWorld = this.location;
     gm.campaignMapId = mapId;
+    this.location.setDifficultTerrainAreas(
+      new Map(
+        state.gameplay.ownedTokens.map(({ mapId: id, difficultTerrainAreas }) => [
+          id,
+          difficultTerrainAreas ?? [],
+        ])
+      )
+    );
     gm.campaignView = {
       mapId,
       focusTokenId: snapshot.presentation.focusTokenId,
