@@ -30,9 +30,89 @@ import * as dice from '../../../src/systems/dice/dice.js';
 import { installControlledFlightAnimations } from '../../helpers/controlledFlightAnimations.js';
 import { prepareHearthfoldCityResidencesLayout } from '../../../src/campaigns/HearthfoldCityResidencesReview.js';
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
-import { getConnectionTraversalActions } from '../../../src/campaigns/CampaignTravel.js';
+import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
+import {
+  getConnectionTraversalActions,
+  getConnectionTravelOption,
+} from '../../../src/campaigns/CampaignTravel.js';
 
 const WAIT_TIMEOUT_MS = 10000;
+
+test.each([
+  [true, 30],
+  [false, 3.25],
+])(
+  'host-approved rope transport retains manually charged movement (combat: %s)',
+  async (active, spent) => {
+    const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });
+    let app;
+    let gm;
+    const startApplication = async () => {
+      const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+      document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+      gm = createCampaignBoard(null);
+      gm.token3DAdapter.attach();
+      app = await preparePlayerApplication({
+        gameManager: gm,
+        connection: table.connection,
+        identity: { role: 'player' },
+        resources: { catalog: async () => table.catalog, close() {} },
+      });
+      await app.start();
+      return gm.placedTokens[0];
+    };
+    try {
+      let saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+      const original = JSON.parse(saved.scene);
+      const actor = original.creatures[0];
+      const scene = createRopeTravelScene({
+        ruleset: table.campaign.ruleset,
+        characters: [{ id: actor.characterId, name: actor.name }],
+      });
+      scene.combat = original.combat;
+      scene.combat.active = active;
+      scene.combat.activeTokenId = active ? actor.id : null;
+      const movement = scene.combat.states.find(({ tokenId }) => tokenId === actor.id);
+      movement.movementSpent = spent;
+      const budget = structuredClone(movement.budget);
+      await table.dm.connection.call('commitScene', [
+        table.campaign.id,
+        {
+          ruleset: saved.campaign.ruleset,
+          revision: saved.sceneRevision,
+          charactersRevision: saved.revision,
+          scene: JSON.stringify(scene),
+        },
+      ]);
+      const rope = scene.logicalPassages.find(({ kind }) => kind === 'rope');
+      for (const target of [rope.ends[1], rope.ends[0]]) {
+        const token = await startApplication();
+        expect(getConnectionTravelOption(gm, token, rope.id)).toMatchObject({
+          allowed: true,
+          costFeet: 0,
+          manualMovementCost: true,
+          actionLabel: 'Use',
+        });
+        await app.input.traverse(token, rope.id);
+        saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+        const reopened = JSON.parse(saved.scene);
+        expect(reopened.creatures[0].mapId).toBe(target.mapId);
+        expect(reopened.creatures[0].pose.kind).toBe('ground');
+        const after = reopened.combat.states.find(({ tokenId }) => tokenId === actor.id);
+        expect(after.movementSpent).toBe(spent);
+        expect(after.budget).toEqual(budget);
+        await app.destroy();
+        app = null;
+      }
+    } finally {
+      if (app) await app.destroy();
+      await table.close();
+      document.body.replaceChildren();
+      delete document.body.dataset.sessionRole;
+    }
+  },
+  60000
+);
 
 test('a real player saves and reopens a host-validated partial cellar ladder hold before continuing', async () => {
   const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });

@@ -167,14 +167,20 @@ Restart the local host after changing server code or bundled resource manifests.
   Owner and host-approved player traversal share the
   same attachment and spending checks. Finish a ladder hold before switching back
   to grid measurement. Grid ladder pricing is unchanged.
-  Other authored/generated ladder and rope fixtures, broader geometry/body-size
+  Other authored/generated ladder fixtures, broader geometry/body-size
   coverage and new generic player wall-climbing commands remain separate work.
+  Rope passages deliberately use instant, door-like transfers in both measurement
+  profiles while a dedicated rope-climbing animation is unavailable. Rope movement
+  costs must be calculated and adjusted manually: using the rope does not deduct
+  movement or restore previously spent movement. The confirmation says **manual
+  cost**, not zero-foot/free travel. Normal approach, landing and occupancy checks
+  still apply to owner and host-approved player use.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
   poses before the next live movement chunk. A nearby building entrance still
   approaches a required physical doorstep before offering the crossing.
-  Full tread guides, remaining traversal rules, other partial ladder/rope
+  Full tread guides, remaining traversal rules, other partial ladder
   attachments and the strict indoor-outline timing acceptance remain in
   [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
   remain separate migration work.
@@ -1583,7 +1589,9 @@ top-down view; doors, hatches and access points remain usable without visible
 indicators. Without a selected creature, the DM can use an
 access point to view its destination, even through a closed or locked door,
 without moving creatures or changing the door. Players still need an authorized
-character to travel. New ladders and ropes have lower-floor fixtures;
+character to travel. Ropes transfer instantly, without a climbing animation;
+calculate and adjust their movement cost manually. Rope use itself neither spends
+nor replenishes movement. New ladders and ropes have lower-floor fixtures;
 they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and

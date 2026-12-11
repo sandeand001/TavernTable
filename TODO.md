@@ -2027,7 +2027,8 @@ props, not just the four initial shelf finishes.
       shared areas and active area effects, and rejects stale confirmations.
       Building and castle exteriors are deferred while the interior workflow is
       tested.
-      Floor links use paid access points with up/down controls. New ladders and ropes
+      Floor links use access points with up/down controls; rope movement costs
+      are now handled manually as recorded below. New ladders and ropes
       have lower-floor fixtures, upper-floor openings, safe shaft landings and
       clipped two-way sight; new trap doors have guarded physical hatches and
       openings. New straight and spiral stairs and ramps have walkable surfaces,
@@ -2735,7 +2736,7 @@ not close the larger rollout or the current indoor timing/performance gate.
       player traversal commands are reused, and grid prices remain unchanged.
       Profile changes cannot abandon a ladder hold. Real-rig, real-host/player,
       encode/reopen and native Chrome cases cover this slice. Other authored/
-      generated ladder and rope fixtures and broader geometry/body-size coverage
+      generated ladder fixtures and broader geometry/body-size coverage
       remain unchecked below; this does not add generic player wall climbing.
 - [x] **Cellar descent approach, mounting contact and floor ownership** -
       Reproduced the actual mouse-driven detour and air-walking segment in an
@@ -2769,6 +2770,15 @@ not close the larger rollout or the current indoor timing/performance gate.
       foot instead of retaining the hand-to-ladder warp. Real-rig frame checks
       verify the visible upper step-out and actual toe support; the isolated
       native browser replay exercises the full climb-to-standing sequence.
+- [x] **Instant rope transfers with manual movement costs** - Checked the current
+      animation files and embedded clips; no rope-climbing animation is available.
+      Per user direction, ropes use instant door-like transport instead of a wall
+      climbing substitute or partial rope hold. Both measurement profiles show an
+      explicit manual-cost confirmation and leave movement calculations to the
+      user. Traversal neither deducts movement nor refreshes an existing Free Play
+      ledger, while normal approach, landing, occupancy and authorization checks
+      remain. Owner UI and real host/player round-trip/reopen checks cover zero
+      remaining combat movement and previously charged fractional Free Play costs.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and
@@ -2841,7 +2851,7 @@ not close the larger rollout or the current indoor timing/performance gate.
       and measured safe-hold redirect costs. Saved grips remain stationary until a
       new request, including after view restore or reload; mantles require their
       complete landing cost. Legacy grid climbing is unchanged. The separate
-      native cellar-ladder slice is checked above; other shaft/rope attachments
+      native cellar-ladder slice is checked above; other ladder attachments
       and new generic player wall-climbing commands remain open.
       Remaining work includes the movement-rule/body-size audit, rough/difficult
       terrain costs, connection occupancy, explicit squeezing, tread guides and
@@ -2852,19 +2862,20 @@ not close the larger rollout or the current indoor timing/performance gate.
       squeezing costs/clearance, and each connection's costs and occupied-space
       checks. Keep owner input, player commands and host budgets consistent;
       the checked walking/flight cases are not a completed audit of all modes.
-- [ ] **Validated partial ladder/rope holds and player climbing integration** -
+- [ ] **Validated partial ladder holds and player climbing integration** -
       Partial: native cellar-ladder grips and existing player traversal are
       implemented above. Extend the migration to other authored/generated
-      ladder and rope fixtures, including geometry/orientation and stale-
+      ladder fixtures, including geometry/orientation and stale-
       attachment coverage. Measure remaining travel from the current height and stop only at a
       validated attachment or supported landing. Save the hold without replaying
       the unfinished route, and continue only on a new request or later turn.
       Existing wall grips require actual wall contact; do not reuse them
-      unchanged for freestanding ladders or ropes. Complete pose validation,
+      unchanged for freestanding ladders. Complete pose validation,
       animation, map ownership, stale-geometry recovery and authoritative
       player validation/commands. Fractional owner-side wall grips and the
-      bounded cellar-ladder slice are implemented; the wider ladder/rope and
-      generic player-climbing work is not.
+      bounded cellar-ladder slice are implemented; the wider ladder and
+      generic player-climbing work is not. Rope climbing/holds are intentionally
+      excluded while rope use follows the instant, manually charged policy above.
 - [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
       classification and charge the affected portions of the actual routed path,
       rather than treating surface roughness or extra elevation distance as the

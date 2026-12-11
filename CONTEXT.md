@@ -112,8 +112,14 @@
   from its current height, including after reload or another turn. Existing player
   traversal uses the same host planner; public attachment validation retains the
   connection references, without weakening host checks or map-view privacy.
-  Finish the hold before selecting grid measurement. Other ladder/rope fixtures
+  Finish the hold before selecting grid measurement. Other ladder fixtures
   and new generic player wall-climbing commands are not supplied by this slice.
+  Rope passages use instant, door-like transfers until a dedicated rope-climbing
+  animation is supported. Their movement cost is deliberately manual in both
+  measurement profiles: traversal neither spends nor refreshes movement, and the
+  confirmation explicitly labels the manual cost. Preserve normal approach,
+  landing, occupancy and host-authorization checks; do not substitute a wall-climb
+  animation or invent a saved rope hold.
   Physical level-floor planning, playback and stair checkpoints share the walker's
   supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
   raised-body headroom, real walls, unsupported floor and scenery still block.
@@ -129,7 +135,7 @@
   Furniture search uses the exact selected floor anchor as its goal; do not
   reject an affordable route because a grid-centre candidate costs more.
   Standing beside a chair must not automatically reseat.
-  Other connection costs and broader ladder/rope/climb holds remain pending.
+  Other connection costs and broader ladder/climb holds remain pending.
   Explicit connection/climb traversal and other rule ranges remain separate migrations.
 - **Creature interaction**: a short left-click selects a creature and opens its
   radial menu; right-click also opens the menu. Left-drag turns an idle creature

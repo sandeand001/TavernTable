@@ -15,6 +15,42 @@ import { createHearthfoldCityWall } from '../../../src/terrain/HearthfoldCityWal
 import { updateLogicalPassageMarkers } from '../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
+import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
+
+test('rope use is instant, explicitly manual-cost, and preserves an already exhausted allowance', async () => {
+  const gm = await createConnectedTravelBoard({ sceneFactory: createRopeTravelScene });
+  const actor = gm.placedTokens[0];
+  const combat = gm.characterServices.combat;
+  const rope = gm.campaignWorld.getLogicalPassages().find(({ kind }) => kind === 'rope');
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const animated = jest.spyOn(gm.token3DAdapter, 'playConnectionRoute');
+  const climbed = jest.spyOn(gm.token3DAdapter, 'playOpeningCrossing');
+  try {
+    combat.startTurn(actor);
+    const ticket = combat.beginConnectionMovement(actor, 30);
+    combat.finishMovement(ticket, 30);
+    const movement = combat.status(actor).movement;
+    expect(movement.remaining).toBe(0);
+    popup.open(rope.id);
+    expect(popup.confirm.textContent).toBe('Use (manual cost)');
+    expect(popup.confirm.disabled).toBe(false);
+    expect(popup.status.textContent).toMatch(/tracked manually.*not deducted automatically/i);
+    popup.confirm.click();
+    await popup.ready;
+    expect(actor.mapId).toBe(rope.ends[1].mapId);
+    expect(gm.campaignMapId).toBe(actor.mapId);
+    expect(combat.status(actor).movement).toEqual(movement);
+    expect(combat.moves.size).toBe(0);
+    expect(gm.token3DAdapter.isMovementInProgress(actor)).toBe(false);
+    expect(animated).not.toHaveBeenCalled();
+    expect(climbed).not.toHaveBeenCalled();
+  } finally {
+    animated.mockRestore();
+    climbed.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
 
 test.each([
   [3.25, 3, 23],

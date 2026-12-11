@@ -234,6 +234,7 @@ function supportedGroundApproach(gm, point) {
 function logicalPassageOption(gm, token, passage, action) {
   const mapId = gm.campaignMapId;
   const portal = passage.kind === 'portal';
+  const manualMovementCost = passage.kind === 'rope';
   const source =
     (portal ? passage.ends?.[0] : passage.ends?.find((end) => end.mapId === mapId)) || passage;
   const destination = portal ? passage.ends?.[1] : passage.ends?.find((end) => end.mapId !== mapId);
@@ -248,7 +249,7 @@ function logicalPassageOption(gm, token, passage, action) {
     stairs: ['stairs', 'Use'],
     'spiral-stairs': ['spiral stairs', 'Use'],
     ladder: ['ladder', 'Climb'],
-    rope: ['rope', 'Climb'],
+    rope: ['rope', 'Use'],
     ramp: ['ramp', 'Use'],
     'trap-door': ['trap door', 'Use'],
   };
@@ -264,6 +265,7 @@ function logicalPassageOption(gm, token, passage, action) {
     kind: window ? 'window' : 'logical-passage',
     targetName: destination ? gm.campaignWorld.getMap(destination.mapId).name : 'another area',
     actionLabel: label,
+    ...(manualMovementCost ? { manualMovementCost: true } : {}),
   };
   if (!token) {
     const view = viewWithoutCreature(gm, option, destination, action);
@@ -447,18 +449,19 @@ function logicalPassageOption(gm, token, passage, action) {
     }
     if (vertical && !Number.isSafeInteger(passage.floorDistanceFeet))
       throw new Error('The floor connection movement cost is unavailable');
-    const crossing = portal
+    const crossing =
+      portal || manualMovementCost
+        ? 0
+        : fromTop
+          ? 5
+          : vertical && getTokenTravelMode(token) === 'ground' && passage.kind === 'ladder'
+            ? passage.floorDistanceFeet * 2
+            : vertical
+              ? (passage.travelCostFeet ?? passage.floorDistanceFeet)
+              : 5;
+    let baseCost = manualMovementCost
       ? 0
-      : fromTop
-        ? 5
-        : vertical &&
-            getTokenTravelMode(token) === 'ground' &&
-            ['ladder', 'rope'].includes(passage.kind)
-          ? passage.floorDistanceFeet * 2
-          : vertical
-            ? (passage.travelCostFeet ?? passage.floorDistanceFeet)
-            : 5;
-    let baseCost = crossing + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
+      : crossing + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
     let actionLabel = option.actionLabel;
     if (window && !window.exterior && !token.flightActive) {
       const rise = Math.max(0, window.sillFeet - body.height - source.heightFeet);

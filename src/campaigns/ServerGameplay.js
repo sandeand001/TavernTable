@@ -1600,7 +1600,7 @@ export async function executePlayerCommand(
     actor.mapId = moved.mapId;
     actor.world = { ...moved.pose.world };
     actor.flightActive = moved.pose.kind === 'flight';
-    runtime.combat.completeFreeMovement(actor);
+    if (costFeet > 0) runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
     followMovedCreature(next, moved);
     encodeScene(next, { ruleset: library.ruleset, library });
