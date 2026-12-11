@@ -12,6 +12,11 @@ import {
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
 import { TerrainGeometry } from './TerrainGeometry.js';
 import {
+  rebuildHearthfoldCityWalls,
+  isHearthfoldCityWall,
+  snapHearthfoldCityWall,
+} from './HearthfoldCityWalls.js';
+import {
   createStructure,
   structureVolumes,
   replaceStructureGeometry,
@@ -20,7 +25,11 @@ import {
 import { generateBiomeStructures } from './generation/BiomeStructures.js';
 import { planBiomePopulation } from './flora/BiomePopulation.js';
 import { buildingForHeight } from './BuildingModel.js';
-import { createBuildingSnapPreview, withBuildingSnapContext } from './BuildingSnaps.js';
+import {
+  createBuildingSnapPreview,
+  withBuildingSnapContext,
+  freezeConstructionPreview,
+} from './BuildingSnaps.js';
 import { normalizeCavernRecipe } from './generation/CavernInteriors.js';
 import { isAssetAllowedInBiome } from '../config/assets/BiomeAssetMatrix.js';
 import { supportsBiomeSceneryPack } from '../config/assets/BiomeSceneryAssets.js';
@@ -979,6 +988,7 @@ export class TerrainEngine {
   }
 
   _commitGeometry(after, label, context = null) {
+    after = rebuildHearthfoldCityWalls(after);
     const before = this.geometry.save();
     const geometry = this._validatedGeometry(after, context);
     const receipt = this._geometryReceipts.get(geometry);
@@ -1001,15 +1011,43 @@ export class TerrainEngine {
   }
 
   previewStructureSnap(id, changes, options = {}) {
-    const candidate = createBuildingSnapPreview(this.geometry.save(), id, changes, {
-      ...options,
-      source: 'manual',
-    });
-    const geometry = this._validatedGeometry(candidate.geometry, {
-        buildingJoins: candidate.joins,
-      }),
+    const snapshot = this.geometry.save(),
+      original = snapshot.structures?.find((spec) => spec.id === id);
+    let candidate;
+    if (isHearthfoldCityWall(original)) {
+      if (
+        !changes ||
+        typeof changes !== 'object' ||
+        Array.isArray(changes) ||
+        Object.keys(changes).some((key) => !['xFeet', 'zFeet', 'angleRadians'].includes(key))
+      )
+        throw new Error('A wall snap requires valid position or rotation changes');
+      const snapped = snapHearthfoldCityWall(
+        snapshot.structures,
+        createStructure({ ...original, ...changes, source: 'manual' }),
+        options
+      );
+      const next = replaceStructureGeometry(snapshot, snapped.structure);
+      candidate = freezeConstructionPreview({
+        ...snapped,
+        geometry: rebuildHearthfoldCityWalls(next),
+      });
+    } else
+      candidate = createBuildingSnapPreview(snapshot, id, changes, {
+        ...options,
+        source: 'manual',
+      });
+    const geometry = this._validatedGeometry(
+        candidate.geometry,
+        candidate.wallRun
+          ? null
+          : {
+              buildingJoins: candidate.joins,
+            }
+      ),
       context = this._geometryReceipts.get(geometry)?.after,
-      preview = context ? withBuildingSnapContext(candidate, context) : candidate;
+      preview =
+        context && !candidate.wallRun ? withBuildingSnapContext(candidate, context) : candidate;
     this._structureSnapPreviews.set(preview, {
       signature: JSON.stringify(this.save()),
       canceled: false,
@@ -1032,9 +1070,11 @@ export class TerrainEngine {
     if (pending.committed) throw new Error('This building snap preview was already applied');
     if (pending.signature !== JSON.stringify(this.save()))
       throw new Error('The map changed; preview the building snap again');
-    const changed = this._commitGeometry(preview.geometry, 'Join buildings', {
-      buildingJoins: preview.joins,
-    });
+    const changed = this._commitGeometry(
+      preview.geometry,
+      preview.wallRun ? 'Connect native walls' : 'Join buildings',
+      preview.wallRun ? null : { buildingJoins: preview.joins }
+    );
     pending.committed = true;
     return changed;
   }

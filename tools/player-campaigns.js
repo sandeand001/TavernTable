@@ -256,6 +256,7 @@ class PlayerCampaigns {
       { validateLivePlayerPresentation },
       { samePlacement, sceneActorPlacement },
       { coalesceLiveMovementPresentations },
+      { createInitialCombatState },
     ] = await Promise.all([
       import(
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href
@@ -266,6 +267,10 @@ class PlayerCampaigns {
       ),
       import(
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'LiveMovementPresentations.js')).href
+      ),
+      import(
+        pathToFileURL(path.join(this.root, 'src', 'entities', 'characters', 'CombatSession.js'))
+          .href
       ),
     ]);
     const presentations = coalesceLiveMovementPresentations(packet.presentations);
@@ -293,6 +298,11 @@ class PlayerCampaigns {
       const canonical = sceneActorPlacement(scene, actor);
       const combatState =
         scene.combat?.states.find(({ tokenId }) => tokenId === entry.tokenId) || null;
+      const turn = {
+        active: scene.combat.active,
+        turn: scene.combat.turn,
+        activeTokenId: scene.combat.activeTokenId,
+      };
       if (tracked?.finished && tracked.commandId === entry.commandId) throw liveActorConflict();
       // Reloads and canonical corrections can leave an abandoned provisional endpoint behind.
       if (
@@ -313,11 +323,35 @@ class PlayerCampaigns {
           delete identity.gridY;
           delete identity.facingAngle;
           delete identity.pose;
+          if (identity.movement) {
+            // Walk/Run can change during a live journey without replacing the actor.
+            identity.movement = { ...identity.movement };
+            delete identity.movement.mode;
+          }
+          return identity;
+        };
+        const combatIdentity = (value) => {
+          if (!value) {
+            const budget = createInitialCombatState();
+            delete budget.movementSpent;
+            delete budget.recent;
+            delete budget.undo;
+            return {
+              tokenId: actor.id,
+              characterId: actor.characterId,
+              budget,
+              recent: [],
+            };
+          }
+          const identity = { ...value };
+          // Safe movement checkpoints advance this ledger, not the actor's action resources.
+          delete identity.movementSpent;
           return identity;
         };
         const matchesActor =
           isDeepStrictEqual(actorIdentity(actor), actorIdentity(tracked.baseActor)) &&
-          isDeepStrictEqual(combatState, tracked.baseCombat);
+          isDeepStrictEqual(combatIdentity(combatState), combatIdentity(tracked.baseCombat)) &&
+          isDeepStrictEqual(turn, tracked.baseTurn);
         const poseShape = (pose) => {
           const shape = { ...pose };
           delete shape.world;
@@ -385,6 +419,7 @@ class PlayerCampaigns {
         commandId: entry.commandId,
         baseActor: actor,
         baseCombat: combatState,
+        baseTurn: turn,
         endpoint: entry.motion.route.at(-1),
         checkpoints: [...checkpoints, ...entry.motion.route].slice(-MAX_LIVE_CHECKPOINTS),
       });

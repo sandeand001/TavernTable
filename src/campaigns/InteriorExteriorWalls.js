@@ -19,7 +19,12 @@ const DIRECTIONS = {
 export function createInteriorExteriorWalls(
   map,
   openings,
-  { assetPack = 'standard', wallHeightFeet: requestedHeightFeet } = {}
+  {
+    assetPack = 'standard',
+    wallHeightFeet: requestedHeightFeet,
+    wallHeightZones = [],
+    parapet = false,
+  } = {}
 ) {
   const { grid, terrain } = map;
   const mask = grid.interiorMask;
@@ -28,6 +33,8 @@ export function createInteriorExteriorWalls(
     !PLANNED_INTERIOR_BIOMES.includes(terrain.biome) ||
     !Array.isArray(mask) ||
     !Array.isArray(openings) ||
+    typeof parapet !== 'boolean' ||
+    (parapet && CAVERN_BIOME_KEYS.includes(terrain.biome)) ||
     !['standard', ...Object.keys(PROTECTED_SCENERY_PACKS)].includes(assetPack)
   )
     throw new Error('Exterior walls require a planned room footprint and its openings');
@@ -44,10 +51,11 @@ export function createInteriorExteriorWalls(
     const horizontal = ['north', 'south'].includes(end.side);
     const center = end.door && (horizontal ? end.door.center.x : end.door.center.z);
     const aperture =
-      end.window ??
+      (end.window ? { ...end.window, wallFeet: end.wallFeet } : null) ??
       (end.door
         ? {
             centerFeet: center,
+            wallFeet: end.wallFeet,
             widthFeet: end.door.widthFeet,
             sillFeet: end.door.center.y,
             heightFeet: end.door.heightFeet,
@@ -61,13 +69,13 @@ export function createInteriorExteriorWalls(
               : {}),
           }
         : null);
-    const first = end.door
-      ? Math.floor((center - end.door.widthFeet / 2) / CELL_FEET)
+    const first = aperture
+      ? Math.floor((aperture.centerFeet - aperture.widthFeet / 2) / CELL_FEET)
       : horizontal
         ? x
         : z;
-    const last = end.door
-      ? Math.floor((center + end.door.widthFeet / 2 - 1e-6) / CELL_FEET)
+    const last = aperture
+      ? Math.floor((aperture.centerFeet + aperture.widthFeet / 2 - 1e-6) / CELL_FEET)
       : first;
     for (let cell = first; cell <= last; cell++) {
       const gx = horizontal ? cell : x;
@@ -113,12 +121,40 @@ export function createInteriorExteriorWalls(
   if (
     requestedHeightFeet !== undefined &&
     (!Number.isFinite(requestedHeightFeet) ||
-      requestedHeightFeet < 10 ||
+      requestedHeightFeet < (parapet ? 1 : 10) ||
       requestedHeightFeet > 100 ||
       requestedHeightFeet < tallestWindow)
   )
     throw new Error('An interior wall height must contain all of its window openings');
   const wallHeightFeet = requestedHeightFeet ?? Math.max(10, Math.ceil(tallestWindow / 10) * 10);
+  if (
+    !Array.isArray(wallHeightZones) ||
+    wallHeightZones.some(
+      (zone, index) =>
+        !zone ||
+        !['xFeet', 'zFeet', 'widthFeet', 'depthFeet', 'heightFeet'].every((key) =>
+          Number.isFinite(zone[key])
+        ) ||
+        zone.xFeet < 0 ||
+        zone.zFeet < 0 ||
+        zone.widthFeet <= 0 ||
+        zone.depthFeet <= 0 ||
+        zone.xFeet + zone.widthFeet > area.widthFeet ||
+        zone.zFeet + zone.depthFeet > area.depthFeet ||
+        zone.heightFeet < 10 ||
+        zone.heightFeet > wallHeightFeet ||
+        wallHeightZones
+          .slice(0, index)
+          .some(
+            (other) =>
+              zone.xFeet < other.xFeet + other.widthFeet &&
+              zone.xFeet + zone.widthFeet > other.xFeet &&
+              zone.zFeet < other.zFeet + other.depthFeet &&
+              zone.zFeet + zone.depthFeet > other.zFeet
+          )
+    )
+  )
+    throw new Error('Interior wall-height zones require separate valid room bounds and ceilings');
   const natural = CAVERN_BIOME_KEYS.includes(terrain.biome);
   const shapedWalls =
     !natural && terrain.geometry?.volumes.some(({ id }) => id.endsWith(':shape:wall'));
@@ -213,6 +249,16 @@ export function createInteriorExteriorWalls(
           const edge = `${x}:${z}:${side}`;
           if (shapedWalls && !openingEdges.has(edge)) continue;
           const windows = openingEdges.get(edge);
+          const zone = wallHeightZones.find(
+            (zone) =>
+              (x + 0.5) * CELL_FEET >= zone.xFeet &&
+              (x + 0.5) * CELL_FEET < zone.xFeet + zone.widthFeet &&
+              (z + 0.5) * CELL_FEET >= zone.zFeet &&
+              (z + 0.5) * CELL_FEET < zone.zFeet + zone.depthFeet
+          );
+          const heightFeet = zone?.heightFeet ?? wallHeightFeet;
+          if (windows?.some((window) => window.sillFeet + window.heightFeet > heightFeet))
+            throw new Error('An interior wall-height zone must contain its window openings');
           const segments = windows
             ? [
                 ...windows.map((window, index) => [
@@ -220,9 +266,9 @@ export function createInteriorExteriorWalls(
                   window.sillFeet,
                   index ? `between-${index}` : 'sill',
                 ]),
-                [windows.at(-1).sillFeet + windows.at(-1).heightFeet, wallHeightFeet, 'lintel'],
+                [windows.at(-1).sillFeet + windows.at(-1).heightFeet, heightFeet, 'lintel'],
               ]
-            : [[openingEdges.has(edge) ? 8 : 0, wallHeightFeet, 'wall']];
+            : [[openingEdges.has(edge) ? 8 : 0, heightFeet, 'wall']];
           const wallBounds = (bottom, top, start, finish) => {
             const min = { x: x * CELL_FEET, y: bottom, z: z * CELL_FEET };
             const max = { x: (x + 1) * CELL_FEET, y: top, z: (z + 1) * CELL_FEET };
@@ -230,6 +276,13 @@ export function createInteriorExteriorWalls(
             if (side === 'south') [min.z, max.z] = [max.z, max.z + 1];
             if (side === 'west') [min.x, max.x] = [min.x - 1, min.x];
             if (side === 'east') [min.x, max.x] = [max.x, max.x + 1];
+            const face = windows?.[0].wallFeet;
+            if (Number.isFinite(face)) {
+              const normal = ['north', 'south'].includes(side) ? 'z' : 'x';
+              const inward = ['north', 'west'].includes(side);
+              min[normal] = face - (inward ? 1 : 0);
+              max[normal] = face + (inward ? 0 : 1);
+            }
             if (['north', 'south'].includes(side)) [min.x, max.x] = [start, finish];
             else [min.z, max.z] = [start, finish];
             return { min, max };
@@ -371,6 +424,7 @@ export function createInteriorExteriorWalls(
   return {
     kind: 'grid',
     ...(requestedHeightFeet === undefined ? {} : { wallHeightFeet }),
+    ...(wallHeightZones.length ? { wallHeightZones } : {}),
     cells,
     specs,
     paddingFeet,

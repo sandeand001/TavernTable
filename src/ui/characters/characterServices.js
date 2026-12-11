@@ -89,7 +89,8 @@ export function connectCharacterServices(gameManager, services) {
   }
   combat.subscribe(() => {
     gameManager.campaignRequests?.flush();
-    gameManager.token3DAdapter?.refreshMovementRange?.();
+    // Reservations publish before their playback job is installed.
+    if (gameManager.token3DAdapter) gameManager.token3DAdapter._movementRangeDirty = true;
     window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
   });
   return connected;

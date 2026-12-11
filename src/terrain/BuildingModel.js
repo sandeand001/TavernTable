@@ -523,6 +523,7 @@ export function normalizeBuilding(input, spec) {
   if (building.levels) {
     const ids = new Set(),
       { length, width } = buildingDimensions(spec);
+    const sourceElevations = getHearthfoldVillageSupport(spec)?.levelElevationsFeet;
     if (
       building.version !== 3 ||
       !Array.isArray(building.levels) ||
@@ -549,6 +550,10 @@ export function normalizeBuilding(input, spec) {
             (native) =>
               native.id === level.id &&
               Math.abs(native.elevationFeet - level.elevationFeet) < EPSILON
+          ) &&
+          !sourceElevations?.some(
+            (elevation, id) =>
+              id === level.id && Math.abs(elevation - level.elevationFeet) < EPSILON
           )) ||
         level.elevationFeet - previous < 10 ||
         !Array.isArray(level.openings) ||
@@ -682,17 +687,22 @@ export function normalizeBuilding(input, spec) {
     );
   if (building.entryDoor !== undefined) {
     const entry = building.entryDoor;
+    const span = ['east', 'west'].includes(entry?.side) ? width : length;
+    const entryWallHeight =
+      getHearthfoldVillageSupport(spec)?.entryWallHeightFeet ??
+      buildingLevelHeight({ ...spec, building }, 0);
     if (
       spec.kind !== 'building' ||
       !entry ||
       typeof entry !== 'object' ||
       Array.isArray(entry) ||
-      Object.keys(entry).some((key) => !['u', 'widthFeet', 'heightFeet'].includes(key)) ||
+      Object.keys(entry).some((key) => !['side', 'u', 'widthFeet', 'heightFeet'].includes(key)) ||
+      (entry.side !== undefined && !BUILDING_SIDES.includes(entry.side)) ||
       !finite(entry.u, 0, 1) ||
-      !finite(entry.widthFeet, 2.5, length - 2) ||
-      !finite(entry.heightFeet, 5, buildingLevelHeight({ ...spec, building }, 0) - 1) ||
-      entry.u * length - entry.widthFeet / 2 < 1 - EPSILON ||
-      entry.u * length + entry.widthFeet / 2 > length - 1 + EPSILON
+      !finite(entry.widthFeet, 2.5, span - 2) ||
+      !finite(entry.heightFeet, 5, entryWallHeight - 1) ||
+      entry.u * span - entry.widthFeet / 2 < 1 - EPSILON ||
+      entry.u * span + entry.widthFeet / 2 > span - 1 + EPSILON
     )
       throw new Error('The building entrance must fit its ground-floor wall');
   }
@@ -888,6 +898,21 @@ function composedWindows(spec, layout) {
 export function buildingWindows(spec) {
   if (!spec.building) return [];
   const { length, width } = buildingDimensions(spec);
+  const native = getHearthfoldVillageSupport(spec);
+  if (native?.nativeInterior)
+    return native.sourceWindows.map((window, index) => ({
+      id: `native-${index}`,
+      floor: window.floor,
+      side: window.side,
+      u:
+        0.5 +
+        (window[['north', 'south'].includes(window.side) ? 'x' : 'z'] * 10) /
+          3 /
+          (['north', 'south'].includes(window.side) ? length : width),
+      widthFeet: (window.width * 10) / 3,
+      heightFeet: (window.height * 10) / 3,
+      sillFeet: (window.sill * 10) / 3 - buildingLevelElevation(spec, window.floor),
+    }));
   const windows = new Map();
   const layout = spec.building.windowLayout;
   if (spec.building.autoWindows && layout)
@@ -1021,7 +1046,9 @@ export function buildingExteriorDoorLocalPoint(spec, id = 'main', offsetFeet = 0
   if (!authored) return buildingWallPoint(spec, entry.side, entry.u, offsetFeet, elevation);
   const point = {
     x: ((authored.x - profile.origin.x) * 10) / 3,
-    y: elevation,
+    y:
+      elevation +
+      (authored.y === undefined ? 0 : ((authored.y - (profile.floorMetres ?? 0)) * 10) / 3),
     z: ((authored.z - profile.origin.z) * 10) / 3,
   };
   const axis = ['north', 'south'].includes(entry.side) ? 'z' : 'x';

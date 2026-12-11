@@ -74,12 +74,27 @@ export function resolvePlaceableAppearance(biomeKey, placement = {}) {
 
 // ── Material Ownership ────────────────────────────────────────────
 
-export function preparePlaceableMaterials(three, source, appearance = null) {
+export function preparePlaceableMaterials(three, source, appearance = null, groundOverlay = false) {
   const prepare = (original) => {
     if (!original) return original;
     const material = original.clone();
     material.onBeforeCompile = original.onBeforeCompile;
     material.customProgramCacheKey = original.customProgramCacheKey;
+    if (groundOverlay) {
+      const previousCompile = material.onBeforeCompile;
+      const previousKey = material.customProgramCacheKey.bind(material);
+      material.onBeforeCompile = function (shader, renderer) {
+        previousCompile.call(this, shader, renderer);
+        if (!shader.vertexShader.includes('#include <begin_vertex>'))
+          throw new Error('Ground cladding requires the standard model vertex surface');
+        // Keep the decorative skin clear of its support without changing saved or physical transforms.
+        shader.vertexShader = shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\ntransformed.y += 0.02;'
+        );
+      };
+      material.customProgramCacheKey = () => `${previousKey()}|ground-overlay`;
+    }
     if (!appearance) return material;
 
     material.opacity *= appearance.opacity;

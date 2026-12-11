@@ -56,7 +56,11 @@ function _queueMovementRedirect(token, destination) {
   if (!job && !['fall', 'fall-choice', 'fall-resolve', 'stand-up'].includes(state?.phase))
     return null;
   let target;
-  if (destination.surface) {
+  if (destination.connectionId !== undefined) {
+    if (typeof destination.connectionId !== 'string' || !destination.connectionId)
+      throw new Error('Choose a valid staircase connection');
+    target = { connectionId: destination.connectionId };
+  } else if (destination.surface) {
     const { point, normal } = destination.surface;
     if (
       !point ||

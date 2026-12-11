@@ -6,7 +6,9 @@ import {
   logicalVerticalDirection,
 } from '../../campaigns/CampaignLogicalPassageTravel.js';
 import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
+import { hearthfoldGateControls } from '../../campaigns/HearthfoldGatehouse.js';
 import { hasHearthfoldStraightStair } from '../../campaigns/InteriorStairGeometry.js';
+import { volumeCell } from '../../terrain/TerrainVolumeShape.js';
 import {
   logicalBuildingDoorView,
   mappedWindowView,
@@ -89,6 +91,18 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
   const previousHits = terrainMesh.getObjectByName('LogicalPassageHitTargets');
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
+  const outdoor = world?.getOutdoorWalkAccesses?.(mapId) || [];
+  const controls = isPlayerCampaignView(gm)
+    ? (gm.playerInput?.commands?.getState?.().doors || [])
+        .filter((door) => door.control?.mapId === mapId)
+        .map((door) => ({
+          door: { ...door, kind: 'door' },
+          name: door.name,
+          control: door.control,
+        }))
+    : world
+      ? hearthfoldGateControls(world, mapId)
+      : [];
   const passages = [...(world?.getLogicalPassages?.(mapId) || [])];
   for (const connection of world?.getConnections?.(mapId) || []) {
     if (
@@ -100,7 +114,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     const end = connection.ends.find((end) => end.mapId === mapId);
     if (end) passages.push(nativeWindowPassage(world, connection, end));
   }
-  if (!passages.length) {
+  if (!passages.length && !controls.length && !outdoor.length) {
     if (previous) release(previous);
     if (previousHits) release(previousHits);
     return;
@@ -190,6 +204,10 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       direction,
       position,
       stairTop: top,
+      lowerStairSteps:
+        flight?.lowerMapId === mapId && passage.kind === 'spiral-stairs'
+          ? flight.steps.filter((step) => step.id.startsWith('step-')).slice(0, 3)
+          : null,
       authoredStraightStair:
         passage.kind === 'stairs' &&
         !!top &&
@@ -210,6 +228,8 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     map.grid.rows,
     map.grid.tileWorldSize,
     entries,
+    controls,
+    outdoor,
     showIndicators,
   ]);
   if (previous?.userData.signature === signature && previousHits?.userData.signature === signature)
@@ -223,7 +243,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
   hitGroup.name = 'LogicalPassageHitTargets';
   hitGroup.userData = { signature, renderOnly: true };
   const tile = map.grid.tileWorldSize;
-  const geometry = new three.CircleGeometry(tile * 0.39, 24);
+  const geometry = entries.length ? new three.CircleGeometry(tile * 0.39, 24) : null;
   let hitGeometry;
   let stairHitGeometry;
   let passageHitGeometry;
@@ -431,6 +451,30 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         hitGroup.add(foot);
       }
     }
+    if (entry.lowerStairSteps?.length) {
+      const positions = [],
+        unit = tile / 5,
+        floor = entry.position.y / unit;
+      for (const step of entry.lowerStairSteps) {
+        const cell = volumeCell({
+          bounds: step.bounds,
+          ...(step.shape ? { shape: step.shape } : {}),
+        });
+        for (const face of cell.faces) {
+          if (!face.vertices.every((point) => Math.abs(point.y - step.bounds.max.y) < 1e-6))
+            continue;
+          for (let index = 1; index < face.vertices.length - 1; index++)
+            for (const point of [face.vertices[0], face.vertices[index], face.vertices[index + 1]])
+              positions.push(point.x * unit, (point.y + floor + 0.02) * unit, point.z * unit);
+        }
+      }
+      const geometry = new three.BufferGeometry();
+      geometry.setAttribute('position', new three.Float32BufferAttribute(positions, 3));
+      const foot = new three.Mesh(geometry, hitMaterial);
+      foot.name = `LogicalStairFootHit:${entry.id}`;
+      foot.userData = { passageId: entry.id, accessHitTarget: true };
+      hitGroup.add(foot);
+    }
     if (entry.stairTop && !entry.authoredStraightStair) {
       const top = new three.Mesh(geometry, materials.get(materialKey));
       top.name = `LogicalPassageTop:${entry.id}`;
@@ -452,7 +496,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       group.add(top);
       addHitTarget(top, `LogicalPassageTopHit:${entry.id}`, entry.id, stair);
     }
-    if (entry.kind === 'door' && entry.open !== true) {
+    if (entry.kind === 'door' && entry.open !== true && entry.door?.mechanism !== 'portcullis') {
       if (!entry.door) doorGeometry ||= new three.BoxGeometry(tile * 0.9, tile * 1.6, tile * 0.06);
       doorMaterial ||= new three.MeshLambertMaterial({ color: 0x765034 });
       const shape = entry.door ? doorGeometryFor(three, entry.door, tile, true) : doorGeometry;
@@ -503,6 +547,47 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       );
       group.add(hatch);
     }
+  }
+  for (const {
+    door,
+    name,
+    control: { bounds },
+  } of controls) {
+    const unit = tile / 5;
+    const control = new three.Mesh(
+      new three.BoxGeometry(
+        (bounds.max.x - bounds.min.x + 0.05) * unit,
+        (bounds.max.y - bounds.min.y + 0.05) * unit,
+        (bounds.max.z - bounds.min.z + 0.05) * unit
+      ),
+      hitMaterial
+    );
+    control.name = `LogicalDoorControlHit:${door.id}`;
+    control.userData = {
+      passageId: door.id,
+      accessHitTarget: true,
+      controlOnly: true,
+      controlDoor: { ...door, name },
+    };
+    control.position.set(
+      ((bounds.min.x + bounds.max.x) * unit) / 2,
+      ((bounds.min.y + bounds.max.y) * unit) / 2,
+      ((bounds.min.z + bounds.max.z) * unit) / 2
+    );
+    hitGroup.add(control);
+  }
+  for (const access of outdoor) {
+    const unit = tile / 5;
+    const surface = new three.Mesh(new three.CircleGeometry(tile * 0.48, 24), hitMaterial);
+    surface.name = `OutdoorWalkAccessHit:${access.id}`;
+    surface.userData = { passageId: access.id, accessHitTarget: true, outdoorAccess: access };
+    surface.position.set(
+      access.pointFeet.x * unit,
+      (access.pointFeet.y + 0.02) * unit,
+      access.pointFeet.z * unit
+    );
+    surface.rotation.x = -Math.PI / 2;
+    hitGroup.add(surface);
   }
   terrainMesh.add(group);
   terrainMesh.add(hitGroup);

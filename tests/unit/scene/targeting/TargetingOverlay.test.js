@@ -73,17 +73,29 @@ test('following areas move with their caster while fixed areas keep their origin
     { area, sourceId: 'spell:fog-cloud', followCaster: false },
     { area, sourceId: 'spell:spirit-guardians', followCaster: true, casterTokenId: 'caster' },
   ];
-  overlay.update(
-    { tokens: [{ id: 'caster', world: { x: 6, y: 2, z: 5 } }] },
-    null,
-    null,
-    null,
-    effects
-  );
+  const board = { tokens: [{ id: 'caster', world: { x: 6, y: 2, z: 5 } }] };
+  overlay.update(board, null, null, null, effects);
   expect(overlay.group.children.map((mesh) => mesh.position.toArray())).toEqual([
     [1, 0, 1],
     [6, 2, 5],
   ]);
+  const original = [...overlay.group.children];
+  const clear = jest.spyOn(overlay, 'clear');
+  for (let frame = 1; frame <= 120; frame++) {
+    board.tokens[0].world.x = 6 + frame / 120;
+    overlay.update(board, null, null, null, effects);
+  }
+  expect(overlay.group.children).toEqual(original);
+  expect(clear).not.toHaveBeenCalled();
+  expect(original.map((mesh) => mesh.position.toArray())).toEqual([
+    [1, 0, 1],
+    [7, 2, 5],
+  ]);
+  const dispose = jest.spyOn(original[0].geometry, 'dispose');
+  effects[0] = { ...effects[0], area: { ...area, size: 4 } };
+  overlay.update(board, null, null, null, effects);
+  expect(dispose).toHaveBeenCalledTimes(1);
+  expect(overlay.group.children[0].geometry.parameters.radius).toBe(4);
   overlay.dispose();
 });
 
@@ -128,9 +140,12 @@ test('persistent flight rings stay behind creature visuals, follow recipients an
   board.tokens[0].world = { x: 2, y: 6, z: 3 };
   overlay.update(board, null, null, null, effects);
   expect(rings()[0].position.toArray()).toEqual([2, 6.025, 3]);
+  expect(rings()[0]).toBe(original);
+  expect(disposeGeometry).not.toHaveBeenCalled();
+  expect(disposeMaterial).not.toHaveBeenCalled();
+  overlay.update(board, null, null, null, []);
   expect(disposeGeometry).toHaveBeenCalledTimes(1);
   expect(disposeMaterial).toHaveBeenCalledTimes(1);
-  overlay.update(board, null, null, null, []);
   expect(overlay.group.children).toEqual([]);
   overlay.dispose();
   expect(scene.children).toEqual([]);
@@ -208,5 +223,11 @@ test('flight indicators follow ground projections without lifting targeting prev
     overlay.group.getObjectByName('FlightEffectIndicators').getObjectsByProperty('isMesh', true)
   ).toHaveLength(0);
   expect(actor.world.y).toBe(12);
+  delete actor.groundWorld;
+  overlay.update(board, null, null, null, effects);
+  expect(flightRing().position.toArray()).toEqual([4, 12.025, 3]);
+  actor.groundWorld = { x: 4, y: 2, z: 3 };
+  overlay.update(board, null, null, null, effects);
+  expect(flightRing().position.toArray()).toEqual([4, 2.03, 3]);
   overlay.dispose();
 });

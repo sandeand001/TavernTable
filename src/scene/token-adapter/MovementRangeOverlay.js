@@ -57,8 +57,27 @@ export class MovementRangeOverlay {
   update(range, spatial, getTerrainHeight = null, floorOffset = this.tileSize * 0.008) {
     if (!Number.isFinite(floorOffset) || floorOffset < 0)
       throw new Error('Movement outline floor clearance is invalid');
-    if (range.travelMode === 'fly' && typeof getTerrainHeight !== 'function') {
+    if (
+      range.travelMode === 'fly' &&
+      range.distanceMetric !== 'physical' &&
+      typeof getTerrainHeight !== 'function'
+    ) {
       throw new Error('A ground-projected flight outline requires terrain heights');
+    }
+    if (range.distanceMetric === 'physical') {
+      const contour = range.outlineSegmentsFeet;
+      if (!contour) {
+        this.hide();
+        return;
+      }
+      if (!Array.isArray(contour) || contour.length % 6 || !contour.every(Number.isFinite))
+        throw new Error('The physical movement perimeter has invalid coordinates');
+      const unit = this.tileSize / FEET_PER_GRID_SQUARE;
+      const positions = contour.map(
+        (coordinate, index) => coordinate * unit + (index % 3 === 1 ? floorOffset : 0)
+      );
+      this._updatePositions(positions);
+      return;
     }
     const positions = [];
     const stairStep = (cell) =>
@@ -200,6 +219,10 @@ export class MovementRangeOverlay {
         }
       }
     }
+    this._updatePositions(positions);
+  }
+
+  _updatePositions(positions) {
     const geometry = new this.three.BufferGeometry();
     geometry.setAttribute('position', new this.three.Float32BufferAttribute(positions, 3));
     if (positions.length) geometry.computeBoundingSphere();
@@ -240,3 +263,4 @@ function subtractIntervals([low, high], intervals) {
   if (cursor < high - 1e-9) result.push([cursor, high]);
   return result.filter(([start, end]) => end > start + 1e-9);
 }
+import { FEET_PER_GRID_SQUARE } from '../../config/TokenMovementConfig.js';

@@ -5,6 +5,8 @@ import {
 import { TOKEN_WORLD_LOCK_PROP } from '../../config/token-adapter/MannequinConfig.js';
 import { validGripReference, isSurfaceGripValid } from '../../campaigns/CampaignSurfaceClimb.js';
 import { sameBunk, validBunk } from '../../entities/creatures/BunkOccupancy.js';
+import { physicalTrajectory } from '../../entities/creatures/movement/physicalSurfaceMovement.js';
+import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const invalidPlacement = (message) =>
@@ -482,7 +484,11 @@ function liveMovementOrigin(adapter, token, placement) {
   return origin;
 }
 
-function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId = null } = {}) {
+function publishPlannedSharedMovement(
+  token,
+  goal,
+  { kind = 'ground', surfaceId = null, travelMode = kind === 'flight' ? 'fly' : 'walk' } = {}
+) {
   if (
     !canPublishSharedMovement(this) ||
     !goal?.world ||
@@ -500,11 +506,13 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
       ...clone(saved.placement),
     });
   // Keep live lookahead within the next safe redirection point.
+  const job = this._movementRoutes.get(token);
+  const publishedSurfaceId =
+    job?.physical && !this.gameManager.terrainEngine.geometry.hasVolumes ? null : surfaceId;
   const checkpoint =
-    kind === 'ground'
+    kind === 'ground' && !job?.physical
       ? this._nextGroundMovementCheckpoint(token, origin.pose.world, { advance: true })
       : null;
-  const job = this._movementRoutes.get(token);
   const furniture = job?.furnitureArrival;
   let target = checkpoint?.flat ? checkpoint : goal;
   const terminalFurniture =
@@ -527,18 +535,41 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
     pose: {
       kind,
       world: { ...target.world },
-      ...(surfaceId ? { surfaceId } : {}),
+      ...(publishedSurfaceId ? { surfaceId: publishedSurfaceId } : {}),
       ...(terminalFurniture && job.bunkDestination ? { bunk: clone(job.bunkDestination) } : {}),
     },
+    ...(target.physicalSegment
+      ? {
+          trajectory: physicalTrajectory(
+            target.physicalSegment,
+            5 / this.gameManager.spatial.tileWorldSize
+          ),
+        }
+      : {}),
   };
   const dx = destination.pose.world.x - origin.pose.world.x;
   const dz = destination.pose.world.z - origin.pose.world.z;
-  if (Math.hypot(dx, dz) <= 1e-6 && !terminalFurniture && !job?.furnitureDeparture) return false;
+  const horizontal = Math.hypot(dx, dz) > 1e-6;
+  if (
+    !horizontal &&
+    (travelMode !== 'fly' || Math.abs(destination.pose.world.y - origin.pose.world.y) <= 1e-6) &&
+    !terminalFurniture &&
+    !job?.furnitureDeparture
+  )
+    return false;
   const walkingStart = job?.segmentStartWorld;
-  destination.facingAngle =
-    walkingStart && (terminalFurniture || job.furnitureDeparture)
-      ? facingAngleFromDirection(goal.world.x - walkingStart.x, goal.world.z - walkingStart.z)
-      : facingAngleFromDirection(dx, dz);
+  if (travelMode !== 'fly' || horizontal)
+    destination.facingAngle =
+      walkingStart && (terminalFurniture || job.furnitureDeparture)
+        ? facingAngleFromDirection(goal.world.x - walkingStart.x, goal.world.z - walkingStart.z)
+        : facingAngleFromDirection(dx, dz);
+  if (target.physicalSegment?.kind === 'cubic') {
+    const segment = target.physicalSegment;
+    destination.facingAngle = facingAngleFromDirection(
+      segment.to.x - segment.control2.x,
+      segment.to.z - segment.control2.z
+    );
+  }
   if (
     terminalFurniture &&
     samePlacement(origin, destination) &&
@@ -565,7 +596,11 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
     route.push({
       ...destination,
       ...grid,
-      pose: { kind, world: approachWorld, ...(surfaceId ? { surfaceId } : {}) },
+      pose: {
+        kind,
+        world: approachWorld,
+        ...(publishedSurfaceId ? { surfaceId: publishedSurfaceId } : {}),
+      },
     });
   }
   route.push(destination);
@@ -583,7 +618,7 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
     tokenId: token.id,
     kind: 'move',
     motion: {
-      kind: kind === 'flight' ? 'fly' : 'walk',
+      kind: travelMode,
       completed: false,
       continuing: true,
       from: clone(origin),
@@ -592,6 +627,7 @@ function publishPlannedSharedMovement(token, goal, { kind = 'ground', surfaceId 
   };
   journey.planned = true;
   journey.endpoint = clone(destination);
+  delete journey.endpoint.trajectory;
   this.gameManager.sceneAutosave.publishLivePresentation(presentation);
   return true;
 }
@@ -671,9 +707,38 @@ function publishSharedMovementFinish(token) {
   return true;
 }
 
-function getSharedPresentations(scene) {
+function getSharedPresentations(scene, { placements = null } = {}) {
   const result = [];
+  const stagedTokens = new Set();
+  for (const token of this.gameManager.placedTokens) {
+    if (!placements?.has(token.id)) continue;
+    const actor = scene.creatures.find(({ id }) => id === token.id);
+    const saved = this._savedPlacements?.get(token);
+    if (!actor || !saved) throw new Error('The staged movement has no safe actor checkpoint');
+    stagedTokens.add(token);
+    const pending = this._sharedMovementPresentations?.get(token);
+    const from = {
+      mapId: saved.mapId ?? token.mapId ?? 'map-main',
+      ...clone(saved.placement),
+    };
+    const placement = clone(sceneActorPlacement(scene, actor));
+    if (!pending && samePlacement(from, placement)) continue;
+    const captured = pending
+      ? clone(pending)
+      : {
+          commandId: this._liveMovementJourneys?.get(token)?.commandId || crypto.randomUUID(),
+          tokenId: token.id,
+          kind: 'move',
+          motion: { kind: 'fall', completed: true, from, route: [] },
+        };
+    if (!samePlacement(captured.motion.route.at(-1) ?? captured.motion.from, placement))
+      captured.motion.route.push(placement);
+    const job = this._movementRoutes.get(token);
+    captured.motion.continuing = Boolean(job && (job.index < job.points.length || job.redirect));
+    result.push(captured);
+  }
   for (const [token, pending] of this._sharedMovementPresentations || []) {
+    if (stagedTokens.has(token)) continue;
     const actor = scene.creatures.find(({ id }) => id === token.id);
     if (!actor) {
       this._sharedMovementPresentations.delete(token);
@@ -699,7 +764,10 @@ function getSharedPresentations(scene) {
   return result;
 }
 
-function acknowledgeSharedPresentations(presentations = []) {
+function acknowledgeSharedPresentations(
+  presentations = [],
+  { scene = null, stagedTokenIds = [] } = {}
+) {
   for (const [token, entry] of this._sharedVisualPresentations || [])
     if (presentations.some((captured) => captured.commandId === entry.commandId))
       this._sharedVisualPresentations.delete(token);
@@ -713,6 +781,15 @@ function acknowledgeSharedPresentations(presentations = []) {
       pending.motion.from = clone(captured.motion.route.at(-1));
     }
   }
+  for (const token of this.gameManager.placedTokens) {
+    if (!stagedTokenIds.includes(token.id)) continue;
+    const actor = scene?.creatures.find(({ id }) => id === token.id);
+    const saved = this._savedPlacements?.get(token);
+    if (!actor || !saved) throw new Error('The committed movement has no safe actor checkpoint');
+    const { mapId, ...placement } = clone(sceneActorPlacement(scene, actor));
+    this._savedPlacements.set(token, { ...saved, mapId, placement });
+    this._liveMovementJourneys?.delete(token);
+  }
 }
 
 function flightGround(adapter, token, world) {
@@ -721,8 +798,8 @@ function flightGround(adapter, token, world) {
     const support = gm.campaignWorld.findSupportBelow(
       gm.campaignWorld.toCampaignPosition(token.mapId, world),
       {
-        mapId: gm.campaignMapId,
-        geometry: gm.terrainEngine.geometry,
+        mapId: token.mapId,
+        ...(token.mapId === gm.campaignMapId ? { geometry: gm.terrainEngine.geometry } : {}),
       }
     );
     return support ? gm.campaignWorld.toMapPosition(token.mapId, support.positionFeet).y : null;
@@ -736,6 +813,13 @@ function flightGround(adapter, token, world) {
       })?.heightFeet / scale
     );
   return gm.getTerrainHeight(token.gridX, token.gridY) * gm.spatial.elevationUnit;
+}
+
+function belowFlightSupport(adapter, token, worldY, ground) {
+  const physical =
+    !!adapter.gameManager.publicPlayerPresentation ||
+    movementMetricFor(adapter.gameManager, token) === 'physical';
+  return physical ? worldY < ground - 1e-7 : worldY <= ground + 1e-7;
 }
 
 function getStablePlacement(token) {
@@ -773,7 +857,8 @@ function getStablePlacement(token) {
       const ground = flightGround(this, token, placement.pose.world);
       if (
         !(ground === null && gm.publicPlayerPresentation) &&
-        (!Number.isFinite(ground) || placement.pose.world.y <= ground + 1e-7)
+        (!Number.isFinite(ground) ||
+          belowFlightSupport(this, token, placement.pose.world.y, ground))
       )
         throw new SceneNotReadyError('Waiting for clear air above physical campaign support');
     } else {
@@ -824,7 +909,7 @@ function getStablePlacement(token) {
     if (!Number.isFinite(ground)) {
       throw new SceneNotReadyError('Waiting for clear air above a valid floor');
     }
-    if (placement.pose.world.y <= ground + 1e-7) {
+    if (belowFlightSupport(this, token, placement.pose.world.y, ground)) {
       throw new SceneNotReadyError('Waiting for the flying creature to reach clear air or land');
     }
   } else {

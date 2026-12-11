@@ -38,7 +38,7 @@ export function createHearthfoldVillageSupport(
   const levels = profile.storeys
     ? Array.from({ length: profile.storeys }, (_, id) => ({
         id,
-        elevationFeet: id * 10,
+        elevationFeet: profile.levelElevationsFeet?.[id] ?? id * 10,
         openings: [],
       }))
     : [
@@ -67,10 +67,13 @@ export function createHearthfoldVillageSupport(
       autoWindows: false,
       stairs: false,
       interiorMode: profile.mode,
-      ...(profile.mode === 'separate' && !profile.floorMetres ? { entranceStyle: 'level' } : {}),
+      ...((profile.mode === 'separate' || profile.nativeInterior) && !profile.floorMetres
+        ? { entranceStyle: 'level' }
+        : {}),
       ...(profile.doorU !== undefined
         ? {
             entryDoor: {
+              ...(profile.doorSide ? { side: profile.doorSide } : {}),
               u: profile.doorU,
               widthFeet: feet(profile.doorWidth),
               heightFeet: profile.doorHeight,
@@ -120,7 +123,11 @@ export function validateHearthfoldVillageSupport(spec) {
         building.levels[index]?.openings.length
     ) ||
     (entry
-      ? Object.entries(entry).some(([key, value]) => !near(building.entryDoor?.[key], value))
+      ? Object.entries(entry).some(([key, value]) =>
+          typeof value === 'number'
+            ? !near(building.entryDoor?.[key], value)
+            : building.entryDoor?.[key] !== value
+        )
       : building.entryDoor !== undefined)
   )
     throw new Error('The approved village-support design requires its source footprint and access');
@@ -142,6 +149,12 @@ export function hearthfoldVillageModules(spec, { interior = false, floor = 0 } =
       },
       angleRadians,
     });
+  if (interior && profile.nativeInterior) {
+    if (floor !== 0) throw new Error('This native workshop has one playing floor');
+    for (const part of profile.sourceModules)
+      if (part.layer !== 'roof') add(part.modelKey, ...part.position, part.angle, part.layer);
+    return parts;
+  }
   if (interior) {
     if (floor !== 1 || !profile.deckMetres)
       throw new Error('This design uses a purpose-made connected ground interior');
@@ -379,7 +392,7 @@ export function hearthfoldVillageInteriorFurniture(kind, map) {
   return placements;
 }
 
-export function hearthfoldVillageWindowFacades(spec, floor = 0) {
+export function hearthfoldVillageWindowFacades(spec, floor = 0, { areaIndex = null } = {}) {
   const profile = getHearthfoldVillageSupport(spec);
   if (
     !profile ||
@@ -390,7 +403,10 @@ export function hearthfoldVillageWindowFacades(spec, floor = 0) {
   const sideZ = Math.sqrt(2.97 ** 2 - (sideX - 2.2) ** 2);
   const definitions = profile.sourceWindows
     ? HEARTHFOLD_VILLAGE_WINDOW_VARIANTS.filter(
-        (part) => part.profileVersion === profile.version && part.floor === floor
+        (part) =>
+          part.profileVersion === profile.version &&
+          part.floor === floor &&
+          (areaIndex === null || part.areaIndex === undefined || part.areaIndex === areaIndex)
       )
     : [
         {
@@ -476,9 +492,9 @@ export function hearthfoldVillageWindowFacades(spec, floor = 0) {
   }));
 }
 
-export function hearthfoldVillageInteriorWindows(map, spec, floor = 0) {
+export function hearthfoldVillageInteriorWindows(map, spec, floor = 0, options = {}) {
   const sourceWindows = !!getHearthfoldVillageSupport(spec)?.sourceWindows;
-  return hearthfoldVillageWindowFacades(spec, floor).map((part) => {
+  return hearthfoldVillageWindowFacades(spec, floor, options).map((part) => {
     const poses = {
       north: [part.insideAlong, part.insideWallFeet ?? 0, 0],
       south: [part.insideAlong, part.insideWallFeet ?? map.grid.rows * 5, Math.PI],

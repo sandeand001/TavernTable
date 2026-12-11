@@ -1,12 +1,7 @@
-import {
-  openingSurfaceGrip,
-  planSurfaceClimb,
-  wallClimbStarts,
-  platformClimbWalls,
-} from '../../../campaigns/CampaignSurfaceClimb.js';
-import { getSurfaceRoute, isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
+import { openingSurfaceGrip, planSurfaceClimb } from '../../../campaigns/CampaignSurfaceClimb.js';
+import { planSurfaceClimbApproach } from '../../../campaigns/CampaignSurfaceApproach.js';
+import { isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 import { wallHeightAtClock, wallClockAtHeight } from './WallMovement.js';
-import { prepareSurfacePoint } from './SurfaceMotion.js';
 import {
   ConnectionUnavailableError,
   windowCreatureDimensions,
@@ -16,6 +11,7 @@ import {
   getTokenMovementSettings,
   facingAngleFromDirection,
 } from '../../../entities/creatures/TokenMovement.js';
+import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -75,7 +71,11 @@ function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
     };
     const plan = grip
       ? planSurfaceClimb(gm.campaignWorld, token.mapId, token.world, grip, surface, query)
-      : approachClimbPlan.call(this, token, surface, allowed, query);
+      : planSurfaceClimbApproach(gm.campaignWorld, token, surface, {
+          ...query,
+          spatial: gm.spatial,
+          range: allowed > 0 ? this.getTokenSurfaceRange(token, allowed) : null,
+        });
     return {
       allowed: true,
       plan,
@@ -95,92 +95,6 @@ function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
       insufficientMovement: error.code === 'insufficient-movement',
     };
   }
-}
-
-function approachClimbPlan(token, surface, allowance, query) {
-  const gm = this.gameManager;
-  if (allowance <= 0) {
-    const error = new ConnectionUnavailableError('No climbing movement remains');
-    error.code = 'insufficient-movement';
-    throw error;
-  }
-  const walls = isFloorSurface(surface)
-    ? platformClimbWalls(gm.campaignWorld, token.mapId, surface, query)
-    : [surface];
-  const starts = [];
-  for (const wall of walls) {
-    try {
-      starts.push(...wallClimbStarts(gm.campaignWorld, token.mapId, token.world, wall, query));
-    } catch (error) {
-      if (!(error instanceof ConnectionUnavailableError)) throw error;
-    }
-    if (isFloorSurface(surface)) {
-      const scale = 5 / gm.spatial.tileWorldSize;
-      for (const entry of starts)
-        entry.distance =
-          scale *
-          (Math.max(
-            Math.abs(entry.world.x - token.world.x),
-            Math.abs(entry.world.z - token.world.z)
-          ) +
-            2 *
-              Math.max(
-                Math.abs(surface.point.x - entry.world.x),
-                Math.abs(surface.point.z - entry.world.z)
-              ) +
-            2 * Math.abs(surface.point.y - entry.world.y));
-    }
-  }
-  starts.sort((a, b) => a.distance - b.distance);
-  const range = this.getTokenSurfaceRange(token, allowance);
-  for (const entry of starts) {
-    const grid = gm.spatial.worldToGrid(entry.world.x, entry.world.z);
-    const route = getSurfaceRoute(range, grid.gridX, grid.gridY, {
-      heightFeet: (entry.world.y * 5) / gm.spatial.tileWorldSize,
-    });
-    if (!route) continue;
-    for (const point of route) prepareSurfacePoint(point, gm.spatial);
-    const last = route.at(-1)?.world || token.world;
-    const alignment =
-      (Math.hypot(last.x - entry.world.x, last.z - entry.world.z) * 5) / gm.spatial.tileWorldSize;
-    const approachCost = Math.ceil(((route.at(-1)?.cost || 0) + alignment) / 5 - 1e-6) * 5;
-    if (approachCost >= allowance) continue;
-    let plan;
-    try {
-      plan = planSurfaceClimb(
-        gm.campaignWorld,
-        token.mapId,
-        entry.world,
-        entry.grip,
-        isFloorSurface(surface) ? surface : entry.destination,
-        {
-          ...query,
-          allowanceFeet: allowance - approachCost,
-        }
-      );
-    } catch (error) {
-      if (error instanceof ConnectionUnavailableError) continue;
-      throw error;
-    }
-    const points = route.map((cell) => ({
-      ...cell,
-      mapId: token.mapId,
-      kind: 'approach',
-      pose: { kind: 'ground', world: cell.world, surfaceId: cell.surfaceId },
-    }));
-    points.push({
-      world: entry.world,
-      mapId: token.mapId,
-      cost: approachCost,
-      kind: 'approach',
-      pose: { kind: 'grip', world: entry.world, grip: entry.grip },
-    });
-    for (const point of plan.points) points.push({ ...point, cost: approachCost + point.cost });
-    return { ...plan, points, costFeet: approachCost + plan.costFeet };
-  }
-  throw new ConnectionUnavailableError(
-    'No supported approach and clear wall route is reachable with this movement'
-  );
 }
 
 function requestSurfaceClimb(token, destination, options = {}) {
@@ -214,6 +128,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
   const job = {
     token,
     physicalClimb: true,
+    distanceMetric: movementMetricFor(gm, token),
     grip: clone(plan.grip),
     points: plan.points,
     index: 0,
@@ -267,19 +182,28 @@ function beginSurfaceClimbPoint(state, job) {
         ? 'climbWall'
         : job.climbCycle?.clip ||
           (data.current === 'climbWallDown' ? 'climbWallDown' : 'climbWall');
-  const clip =
-    point.kind === 'mantle'
-      ? 'climb'
-      : point.kind === 'approach' || point.pose.kind === 'ground'
-        ? 'walk'
-        : wallClip;
+  const groundMotion = point.kind === 'approach' || point.pose.kind === 'ground';
+  const groundClip =
+    job.settings.type === 'drunk'
+      ? job.settings.mode === 'run'
+        ? 'drunkRunForward'
+        : 'drunkWalk'
+      : job.settings.mode;
+  const clip = point.kind === 'mantle' ? 'climb' : groundMotion ? groundClip : wallClip;
+  if (!data.actions[clip]) throw new Error(`The required ${clip} animation is not ready`);
   const root = data.rootMotion?.[clip === 'climbWallDown' ? 'wallDown' : 'wall'];
   const displacement =
     root && this._rootDisplacementToWorld(data.rootMotion.rootInfo, root.displacementLocal);
   const duration = this._extractClipDuration(data.actions[clip]);
   const pace =
-    clip === 'walk'
-      ? data.profile.walkSpeed
+    groundMotion && point.kind !== 'mantle'
+      ? job.settings.type === 'drunk'
+        ? job.settings.mode === 'run'
+          ? data.profile.drunkRunSpeed
+          : data.profile.drunkWalkSpeed
+        : job.settings.mode === 'run'
+          ? data.profile.runSpeed
+          : data.profile.walkSpeed
       : clip === 'climb'
         ? this.gameManager.spatial.tileWorldSize / duration
         : Math.abs(displacement?.y) / duration;
@@ -301,7 +225,7 @@ function beginSurfaceClimbPoint(state, job) {
     world.toCampaignPosition(grip.mapId, { x: 0, y: 0, z: 0 })
   );
   const angle =
-    clip === 'walk'
+    groundMotion && point.kind !== 'mantle'
       ? facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z)
       : facingAngleFromDirection(zero.x - normal.x, zero.z - normal.z);
   state.token.facingAngle = angle;
@@ -315,6 +239,7 @@ function beginSurfaceClimbPoint(state, job) {
       0.1
     ),
     clip,
+    groundMotion: groundMotion && point.kind !== 'mantle',
     clipDuration: duration,
     gripHeight: point.gripHeight ?? null,
     fromGrip: !!state.token.surfaceHold,
@@ -344,7 +269,7 @@ function beginSurfaceClimbPoint(state, job) {
     state.surfaceClimb.duration = endClock - clock;
   }
   state.phase = 'surface-climb';
-  if (clip === 'walk') {
+  if (state.surfaceClimb.groundMotion) {
     delete state.token.surfaceHold;
     this.clearOpeningHoldVisual(state.token);
     if (state.surfaceClimb.fromGrip) {
@@ -389,7 +314,7 @@ function advanceSurfaceClimb(state, delta) {
     const point = this._lerp3(motion.start, motion.target, ratio);
     this._syncTokenAndMeshWorld(state, point);
     this._applyTokenGridFromWorld(state.token, point);
-    if (motion.clip === 'walk' && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
+    if (motion.groundMotion && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
       const weight =
         motion.fromGrip && job.current.pose.kind === 'grip'
           ? 1
@@ -399,7 +324,7 @@ function advanceSurfaceClimb(state, delta) {
       this._setSurfaceGripVisualOffset(state.token, job.current.pose.grip || job.grip, weight);
       this._applyMeshWorldPosition(state.mesh, point);
       this._updateSelectionIndicatorTransform(state.token);
-    } else if (motion.clip !== 'walk') {
+    } else if (!motion.groundMotion) {
       this.syncSurfaceGripVisual(
         state.token,
         motion.clip,
@@ -445,7 +370,10 @@ function completeSurfaceClimbPoint(state) {
   }
   state.surfaceClimb = null;
   if (job.redirect) {
-    point.cost = Math.min(job.plannedCost, Math.ceil(point.cost / 5 - 1e-6) * 5);
+    point.cost = Math.min(
+      job.plannedCost,
+      job.distanceMetric === 'physical' ? point.cost : Math.ceil(point.cost / 5 - 1e-6) * 5
+    );
     job.segmentCost = point.cost - job.spent;
   }
   this._commitPlannedMovementCost(job);

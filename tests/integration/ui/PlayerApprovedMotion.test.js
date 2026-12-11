@@ -25,6 +25,48 @@ beforeAll(() => {
 });
 afterAll(() => restoreFiles());
 
+test('approved physical walking replays the supplied curve instead of fitting a different path', async () => {
+  const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
+  try {
+    f.token.mapId = 'main';
+    f.gm.terrainEngine = new TerrainEngine(f.gm.cols, f.gm.rows);
+    const from = {
+      mapId: 'main',
+      gridX: f.token.gridX,
+      gridY: f.token.gridY,
+      facingAngle: f.token.facingAngle,
+      pose: { kind: 'ground', world: { ...f.token.world } },
+    };
+    const endpoint = { ...from.pose.world, x: from.pose.world.x + 2 };
+    const route = [
+      {
+        ...from,
+        gridX: from.gridX + 2,
+        facingAngle: Math.PI / 4,
+        pose: { kind: 'ground', world: endpoint },
+        trajectory: {
+          kind: 'cubic',
+          control1: { ...from.pose.world, x: from.pose.world.x + 0.5, z: from.pose.world.z + 0.5 },
+          control2: { ...endpoint, x: endpoint.x - 0.5, z: endpoint.z + 0.5 },
+        },
+      },
+    ];
+    const finished = f.adapter.playApprovedMovement(f.token, { from, route });
+    for (let tick = 0; tick < 4; tick++) await Promise.resolve();
+    let maximumZ = f.token.world.z;
+    for (let frame = 0; frame < 1200 && f.adapter.isMovementInProgress(f.token); frame++) {
+      f.adapter.advanceApprovedMovement(1 / 120);
+      stepHumanoid(f);
+      maximumZ = Math.max(maximumZ, f.token.world.z);
+    }
+    await finished;
+    expect(maximumZ).toBeGreaterThan(from.pose.world.z + 0.2);
+    expect(f.token.world).toEqual(endpoint);
+  } finally {
+    f.adapter.disposeMovementRange();
+  }
+});
+
 test('a resized approved sprite faces its actual segment before adopting the endpoint turn', async () => {
   const f = await createHumanoidFixture({ height: 0, animationKeys: ['idle', 'walk'] });
   try {

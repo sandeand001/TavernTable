@@ -6,6 +6,12 @@ const only = (value, keys) =>
   record(value) && Object.keys(value).every((key) => keys.includes(key));
 const increment = (value, min, max) =>
   Number.isSafeInteger(value) && value >= min && value <= max && value % CELL_FEET === 0;
+const halfCellOffset = (value, min, max) =>
+  typeof value === 'number' &&
+  Number.isSafeInteger(value * 2) &&
+  value >= min &&
+  value <= max &&
+  value % (CELL_FEET / 2) === 0;
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 export function interiorAreaParts(area) {
@@ -68,8 +74,8 @@ export function validInteriorAreaShape(area) {
       (part) =>
         !only(part, ['kind', 'xFeet', 'zFeet', 'widthFeet', 'depthFeet']) ||
         !['rectangle', 'circle'].includes(part.kind) ||
-        !increment(part.xFeet, 0, area.widthFeet - CELL_FEET) ||
-        !increment(part.zFeet, 0, area.depthFeet - CELL_FEET) ||
+        !halfCellOffset(part.xFeet, 0, area.widthFeet - CELL_FEET) ||
+        !halfCellOffset(part.zFeet, 0, area.depthFeet - CELL_FEET) ||
         !increment(part.widthFeet, CELL_FEET, area.widthFeet) ||
         !increment(part.depthFeet, CELL_FEET, area.depthFeet) ||
         part.xFeet + part.widthFeet > area.widthFeet ||

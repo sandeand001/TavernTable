@@ -103,7 +103,14 @@ export function sealPlayerAssets(assets) {
 export function validatePlayerAssets(assets) {
   if (sealedAssets.has(assets)) return assets;
   if (
-    !only(assets, ['location', 'maps', 'connections', 'doorPanels', 'logicalPassages']) ||
+    !only(assets, [
+      'location',
+      'maps',
+      'connections',
+      'doorPanels',
+      'logicalPassages',
+      'outdoorWalkAccesses',
+    ]) ||
     !only(assets.location, ['id', 'name']) ||
     !id(assets.location.id) ||
     typeof assets.location.name !== 'string' ||
@@ -158,6 +165,7 @@ export function validatePlayerAssets(assets) {
         'exteriorWallModelKey',
         'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
+        'portcullises',
       ])
     )
       invalid();
@@ -168,7 +176,9 @@ export function validatePlayerAssets(assets) {
         map.stairNavigationPoints.length > 10000 ||
         map.stairNavigationPoints.some(
           (entry) =>
-            !point(entry) ||
+            !only(entry, ['x', 'y', 'z', 'distanceCost']) ||
+            !['x', 'y', 'z'].every((axis) => Number.isFinite(entry[axis])) ||
+            (entry.distanceCost !== undefined && entry.distanceCost !== true) ||
             entry.x < 0 ||
             entry.z < 0 ||
             entry.x >= map.grid.cols * 5 ||
@@ -177,6 +187,38 @@ export function validatePlayerAssets(assets) {
         ))
     )
       invalid('The public stair navigation is invalid');
+    if (map.terrain.portcullises !== undefined) {
+      if (!Array.isArray(map.terrain.portcullises) || map.terrain.portcullises.length > 256)
+        invalid('The public portcullis models are invalid');
+      const gates = new Set();
+      for (const gate of map.terrain.portcullises) {
+        if (
+          !only(gate, [
+            'id',
+            'modelKey',
+            'positionFeet',
+            'angleRadians',
+            'scaleFeet',
+            'dropFeet',
+            'center',
+          ]) ||
+          !id(gate.id) ||
+          gates.has(gate.id) ||
+          gate.modelKey !== 'hearthfold-defences-portcullis-large-01' ||
+          !point(gate.positionFeet) ||
+          !point(gate.center) ||
+          !Number.isFinite(gate.angleRadians) ||
+          !Number.isFinite(gate.scaleFeet) ||
+          gate.scaleFeet <= 0 ||
+          gate.scaleFeet > 1000000 ||
+          !Number.isFinite(gate.dropFeet) ||
+          gate.dropFeet <= 0 ||
+          gate.dropFeet > 1000000
+        )
+          invalid('The public portcullis model is invalid');
+        gates.add(gate.id);
+      }
+    }
     const geometry = map.terrain.geometry;
     if (
       geometry &&
@@ -321,9 +363,36 @@ export function validatePlayerAssets(assets) {
         invalid();
     }
   const doorIds = new Set();
+  if (assets.outdoorWalkAccesses !== undefined) {
+    if (!Array.isArray(assets.outdoorWalkAccesses) || assets.outdoorWalkAccesses.length > 10000)
+      invalid('The public outdoor walk access is invalid');
+    const accessIds = new Set();
+    for (const access of assets.outdoorWalkAccesses) {
+      const map = maps.get(access.mapId);
+      if (
+        !only(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail']) ||
+        !id(access.id) ||
+        accessIds.has(access.id) ||
+        !map ||
+        typeof access.name !== 'string' ||
+        !['wall-walk', 'gate-parapet', 'parapet-return'].includes(access.kind) ||
+        !point(access.pointFeet) ||
+        typeof access.detail !== 'boolean' ||
+        !(access.surfaceId === null || id(access.surfaceId)) ||
+        access.pointFeet.x < 0 ||
+        access.pointFeet.z < 0 ||
+        access.pointFeet.x >= map.grid.cols * 5 ||
+        access.pointFeet.z >= map.grid.rows * 5 ||
+        Math.abs(access.pointFeet.y) > 1000000
+      )
+        invalid('The public outdoor walk access is invalid');
+      accessIds.add(access.id);
+    }
+  }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render']) ||
+      (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
       !Array.isArray(door.mapIds) ||
@@ -519,7 +588,16 @@ export function validatePlayerAssets(assets) {
       !CAVERN_SIDES.includes(passage.side) ||
       (passage.door !== undefined &&
         (passage.kind !== 'door' ||
-          !only(passage.door, ['widthFeet', 'heightFeet', 'center', 'outlineFeet']) ||
+          !only(passage.door, [
+            'widthFeet',
+            'heightFeet',
+            'center',
+            'outlineFeet',
+            'mechanism',
+            'openPassage',
+          ]) ||
+          (passage.door.openPassage !== undefined && passage.door.openPassage !== true) ||
+          (passage.door.mechanism !== undefined && passage.door.mechanism !== 'portcullis') ||
           (passage.door.outlineFeet !== undefined &&
             (!Array.isArray(passage.door.outlineFeet) ||
               passage.door.outlineFeet.length < 3 ||
@@ -657,7 +735,14 @@ export function validatePlayerAssets(assets) {
           ? passage.window.sillFeet + (passage.window.exterior ? 0 : (passage.heightFeet ?? 0))
           : null;
       const range =
-        passage.kind === 'window' ? { min: bottom, max: bottom + passage.window.heightFeet } : null;
+        passage.kind === 'window'
+          ? { min: bottom, max: bottom + passage.window.heightFeet }
+          : passage.door
+            ? {
+                min: passage.door.center.y,
+                max: passage.door.center.y + passage.door.heightFeet,
+              }
+            : null;
       if (
         ranges.some(
           (other) =>
@@ -709,6 +794,37 @@ export function validateBudget(budget) {
     invalid('The public command budget is invalid');
 }
 
+function validateMotionWaypoint(step, previous, kind, maps) {
+  if (step.trajectory === undefined) return validatePlayerPlacement(step, maps);
+  if (
+    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory']) ||
+    kind !== 'walk'
+  )
+    invalid('The physical walking waypoint is invalid');
+  const { trajectory, ...placement } = step;
+  validatePlayerPlacement(placement, maps);
+  if (
+    !only(trajectory, ['kind', 'control1', 'control2']) ||
+    !['line', 'cubic'].includes(trajectory.kind)
+  )
+    invalid('The physical walking trajectory is invalid');
+  if (trajectory.kind === 'line') {
+    if (!only(trajectory, ['kind'])) invalid('A straight trajectory cannot contain controls');
+  } else if (
+    !point(trajectory.control1) ||
+    !point(trajectory.control2) ||
+    previous.mapId !== step.mapId ||
+    previous.pose.kind !== 'ground' ||
+    step.pose.kind !== 'ground' ||
+    Math.abs(previous.pose.world.y - step.pose.world.y) > 1e-6 ||
+    [trajectory.control1, trajectory.control2].some(
+      (point) => Math.abs(point.y - step.pose.world.y) > 1e-6
+    )
+  )
+    invalid('The physical walking curve requires flat same-map controls');
+  return step;
+}
+
 export function validatePlayerMotion(motion, maps = null) {
   if (
     !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
@@ -721,7 +837,11 @@ export function validatePlayerMotion(motion, maps = null) {
   )
     invalid('The public completed motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -739,7 +859,11 @@ export function validateLivePlayerMotion(motion, maps = null) {
   )
     invalid('The public live motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -883,11 +1007,13 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
   }
   if (receipt.motion) {
     validatePlayerMotion(receipt.motion, maps);
+    const endpoint = { ...receipt.route.at(-1) };
+    delete endpoint.trajectory;
     if (
       !feet(receipt.costFeet) ||
       !receipt.budget ||
       JSON.stringify(receipt.route) !== JSON.stringify(receipt.motion.route) ||
-      JSON.stringify(receipt.placement) !== JSON.stringify(receipt.route.at(-1))
+      JSON.stringify(receipt.placement) !== JSON.stringify(endpoint)
     )
       invalid('The approved route, destination, cost and motion do not agree');
   }
@@ -1202,7 +1328,19 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       new Set(state.doors.map((door) => door?.id)).size !== state.doors.length ||
       state.doors.some(
         (door) =>
-          !only(door, ['id', 'name', 'open', 'locked']) ||
+          !only(door, ['id', 'name', 'open', 'locked', 'control']) ||
+          (door.control !== undefined &&
+            (!only(door.control, ['kind', 'mapId', 'bounds']) ||
+              door.control.kind !== 'portcullis' ||
+              !id(door.control.mapId) ||
+              !only(door.control.bounds, ['min', 'max']) ||
+              !point(door.control.bounds.min) ||
+              !point(door.control.bounds.max) ||
+              ['x', 'y', 'z'].some(
+                (axis) =>
+                  door.control.bounds.max[axis] <= door.control.bounds.min[axis] ||
+                  door.control.bounds.max[axis] - door.control.bounds.min[axis] > 100
+              ))) ||
           !id(door.id) ||
           typeof door.name !== 'string' ||
           typeof door.open !== 'boolean' ||
@@ -1401,6 +1539,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'availableActions',
         'canUndo',
         'movement',
+        'walkingMetric',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1410,7 +1549,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !Array.isArray(token.availableActions) ||
       typeof token.canUndo !== 'boolean' ||
       !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
-      !Object.values(token.movement).every(feet)
+      !Object.values(token.movement).every(feet) ||
+      (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )
       invalid();
     for (const availability of Object.values(token.availability)) {

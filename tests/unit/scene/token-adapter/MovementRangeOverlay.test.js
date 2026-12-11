@@ -1,8 +1,15 @@
 import * as three from 'three';
 import { Token3DAdapter } from '../../../../src/scene/Token3DAdapter.js';
 import { ThreeSceneManager } from '../../../../src/scene/ThreeSceneManager.js';
-import { setTokenMovementSettings } from '../../../../src/entities/creatures/TokenMovement.js';
+import {
+  linkTokenCharacter,
+  setTokenMovementSettings,
+} from '../../../../src/entities/creatures/TokenMovement.js';
+import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
+import { connectCharacterServices } from '../../../../src/ui/characters/characterServices.js';
 import { MovementRangeOverlay } from '../../../../src/scene/token-adapter/MovementRangeOverlay.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+import { PhysicalAreaWorker } from '../../../../src/scene/token-adapter/pathing/PhysicalAreaWorker.js';
 
 function fixture(getHeight = () => 2) {
   const scene = new three.Scene();
@@ -42,6 +49,301 @@ function fixture(getHeight = () => 2) {
 }
 
 describe('Terrain-aligned reachable-tile overlay', () => {
+  test('worker requests coalesce during motion and canceled selections cannot redraw an old area', () => {
+    const previousWorker = global.Worker;
+    const messages = [];
+    let worker;
+    global.Worker = class {
+      constructor() {
+        worker = this;
+      }
+      postMessage(message) {
+        messages.push(message);
+      }
+      terminate() {}
+    };
+    const onResult = jest.fn();
+    const onError = jest.fn();
+    const range = new PhysicalAreaWorker({ onResult, onError });
+    try {
+      const snapshot = jest.fn(() => ({ geometry: 'fixture' }));
+      range.request('map-1', snapshot, { allowanceFeet: 30 });
+      range.request('map-1', snapshot, { allowanceFeet: 25 });
+      range.request('map-1', snapshot, { allowanceFeet: 20 });
+      expect(messages).toHaveLength(1);
+      worker.onmessage({
+        data: {
+          id: messages[0].id,
+          contextKey: 'map-1',
+          positions: [1, 0, 1, 2, 0, 2],
+          complete: true,
+        },
+      });
+      expect(onResult).toHaveBeenCalledTimes(1);
+      expect(messages).toHaveLength(2);
+      expect(messages[1].query.allowanceFeet).toBe(20);
+      expect(snapshot).toHaveBeenCalledTimes(1);
+      range.cancel();
+      worker.onmessage({
+        data: {
+          id: messages[1].id,
+          contextKey: 'map-1',
+          positions: [1, 0, 1, 2, 0, 2],
+          complete: true,
+        },
+      });
+      expect(onResult).toHaveBeenCalledTimes(1);
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      range.dispose();
+      global.Worker = previousWorker;
+    }
+  });
+
+  test('physical selection draws an area perimeter, never a traversal line, and cancels stale builds', async () => {
+    const { adapter, token, scene, gm } = fixture(() => 0);
+    gm.terrainEngine = new TerrainEngine(25, 25);
+    gm.playerInput = {
+      movementAllowance: () => 30,
+      movementMetric: () => 'physical',
+    };
+    setTokenMovementSettings(token, { speed: 30 });
+    await adapter.setSelectedToken(token);
+    for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+      adapter._updatePlannedMovements();
+    const overlay = scene.getObjectByName('TokenMovementRange');
+    expect(adapter._physicalRangeBuild).toBeNull();
+    expect(overlay.visible).toBe(true);
+    expect(overlay.geometry.attributes.position.count).toBeGreaterThan(0);
+    expect(scene.getObjectByName('PhysicalMovementRoute')).toBeUndefined();
+    expect(scene.getObjectByName('PhysicalMovementStop')).toBeUndefined();
+    adapter._movementRoutes.set(token, { layered: true });
+    adapter.refreshMovementRange();
+    expect(overlay.visible).toBe(false);
+    adapter._movementRoutes.clear();
+    adapter.refreshMovementRange();
+    expect(adapter._physicalRangeBuild).not.toBeNull();
+    await adapter.setSelectedToken(null);
+    adapter._updatePlannedMovements();
+    expect(adapter._physicalRangeBuild).toBeNull();
+    expect(overlay.visible).toBe(false);
+    adapter.disposeMovementRange();
+  });
+
+  test('a moving physical creature keeps its perimeter visible until its allowance reaches zero', async () => {
+    const { adapter, token, scene, gm } = fixture(() => 0);
+    gm.terrainEngine = new TerrainEngine(25, 25);
+    gm.playerInput = { movementAllowance: () => 30, movementMetric: () => 'physical' };
+    setTokenMovementSettings(token, { speed: 30 });
+    await adapter.setSelectedToken(token);
+    for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+      adapter._updatePlannedMovements();
+    const overlay = scene.getObjectByName('TokenMovementRange');
+    expect(overlay.visible).toBe(true);
+    const range = adapter._movementRange;
+    const job = { physical: true, layered: true, range, settings: { speed: 30 }, spent: 5 };
+    adapter._movementRoutes.set(token, job);
+    adapter._movementStates.set(token, { phase: 'surface', surfaceMotion: { spentFeet: 5 } });
+    token.world.x += 2;
+    token.__threeMesh.position.x = token.world.x;
+    adapter.refreshMovementRange();
+    expect(overlay.visible).toBe(true);
+    for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+      adapter._updatePlannedMovements();
+    const positions = overlay.geometry.attributes.position;
+    const xs = Array.from({ length: positions.count }, (_, index) => positions.getX(index));
+    expect(Math.max(...xs) - token.world.x).toBeCloseTo(4, 2);
+    expect(adapter._physicalAreaRemaining).toBe(20);
+    job.spent = 25;
+    adapter._updatePlannedMovements();
+    expect(overlay.visible).toBe(false);
+    adapter._movementRoutes.clear();
+    adapter._movementStates.clear();
+    adapter.disposeMovementRange();
+  });
+
+  test.each([20, 60])(
+    'Dash keeps its physical area during an actual %s-foot walking route',
+    async (distance) => {
+      localStorage.clear();
+      const { adapter, token, scene, gm } = fixture(() => 0);
+      gm.terrainEngine = new TerrainEngine(25, 25);
+      token.facingAngle = 0;
+      const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+      linkTokenCharacter(token, library, library.create('Dash Scout'));
+      library.edit(token.characterSheetId, { speed: 30 });
+      const { combat } = connectCharacterServices(gm, {
+        library,
+        catalog: { ruleset: '2014' },
+      });
+      gm.playerInput = {
+        movementAllowance: () => combat.movementAllowance(token),
+        movementMetric: () => 'physical',
+      };
+      const action = { getClip: () => ({ duration: 1, tracks: [] }), isScheduled: () => false };
+      adapter._tokenAnimationData.set(token, {
+        actions: { idle: action, walk: action },
+        profile: { walkSpeed: 2 },
+      });
+      adapter._setAnimation = jest.fn();
+      try {
+        combat.startTurn(token);
+        await combat.useAction(token, 'dash');
+        expect(combat.movementAllowance(token)).toBe(60);
+        await adapter.setSelectedToken(token);
+        for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+          adapter._updatePlannedMovements();
+        const overlay = scene.getObjectByName('TokenMovementRange');
+        expect(overlay.visible).toBe(true);
+        expect(
+          adapter.requestMoveToSurface(token, {
+            point: { x: 12.5 + distance / 5, y: 0, z: 12.5 },
+            normal: { x: 0, y: 1, z: 0 },
+          }).cost
+        ).toBeCloseTo(distance, 8);
+        expect(overlay.visible).toBe(true);
+        for (let frame = 0; frame < 1000 && adapter.isMovementInProgress(token); frame++) {
+          adapter._updateForwardMovements(1 / 60);
+          adapter._updatePlannedMovements();
+          const remaining = 60 - (token.world.x - 12.5) * 5;
+          expect(adapter._physicalAreaRemaining).toBeCloseTo(Math.max(0, remaining), 5);
+          if (remaining > 1e-6) expect(overlay.visible).toBe(true);
+        }
+        expect(adapter.isMovementInProgress(token)).toBe(false);
+        for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+          adapter._updatePlannedMovements();
+        expect(combat.movementAllowance(token)).toBeCloseTo(60 - distance, 8);
+        expect(adapter._physicalAreaRemaining).toBeCloseTo(60 - distance, 8);
+        expect(overlay.visible).toBe(distance < 60);
+      } finally {
+        adapter.disposeMovementRange();
+        gm.characterServices.falling.dispose();
+        gm.characterServices.targeting.dispose();
+        combat.dispose();
+      }
+    }
+  );
+
+  test.each(['surface', 'connection'])(
+    'a %s stair animation redraws the area from its next affordable supported stop',
+    async (kind) => {
+      const { adapter, token, scene, gm } = fixture(() => 0);
+      gm.terrainEngine = new TerrainEngine(25, 25);
+      gm.terrainEngine.addVolume({
+        id: 'raised-tread',
+        layerId: 'stairs',
+        bounds: { min: { x: 60, y: 0, z: 65 }, max: { x: 65, y: 1, z: 70 } },
+      });
+      gm.playerInput = { movementAllowance: () => 30, movementMetric: () => 'physical' };
+      setTokenMovementSettings(token, { speed: 30 });
+      await adapter.setSelectedToken(token);
+      for (let frame = 0; frame < 2000 && adapter._physicalRangeBuild; frame++)
+        adapter._updatePlannedMovements();
+      const overlay = scene.getObjectByName('TokenMovementRange');
+      const original = Array.from(overlay.geometry.attributes.position.array);
+      const target = { x: 12.5, y: 0.2, z: 13.5 };
+      const cost = Math.hypot(5, 1);
+      const job = {
+        physical: true,
+        layered: true,
+        connection: kind === 'connection',
+        range: adapter._movementRange,
+        settings: { speed: 30 },
+        segmentCost: cost,
+        spent: kind === 'connection' ? cost / 2 : 0,
+      };
+      adapter._movementRoutes.set(token, job);
+      adapter._movementStates.set(
+        token,
+        kind === 'surface'
+          ? {
+              phase: 'surface',
+              surfaceMotion: {
+                start: { ...token.world },
+                target,
+                spentFeet: cost / 2,
+                walking: null,
+                fall: false,
+                followSurface: false,
+              },
+            }
+          : {
+              phase: 'opening-crossing',
+              openingCrossing: {
+                physicalJob: job,
+                physicalSpent: 0,
+                index: 0,
+                phases: [{ points: [{ ...token.world }, target], costFeet: cost }],
+              },
+            }
+      );
+      token.world = { x: 12.5, y: 0.1, z: 13 };
+      token.__threeMesh.position.set(token.world.x, token.world.y, token.world.z);
+      try {
+        adapter.refreshMovementRange();
+        expect(adapter._physicalAreaRemaining).toBeCloseTo(30 - cost / 2, 8);
+        expect(adapter._physicalAreaLastQuery.query.start).toEqual({ x: 62.5, y: 1, z: 67.5 });
+        expect(adapter._physicalAreaLastQuery.query.allowanceFeet).toBeCloseTo(30 - cost, 8);
+        for (let frame = 0; frame < 2000 && adapter._physicalRangeBuild; frame++)
+          adapter._updatePlannedMovements();
+        expect(adapter._physicalRangeBuild).toBeNull();
+        expect(overlay.visible).toBe(true);
+        expect(Array.from(overlay.geometry.attributes.position.array)).not.toEqual(original);
+      } finally {
+        adapter._movementRoutes.clear();
+        adapter._movementStates.clear();
+        adapter.disposeMovementRange();
+      }
+    }
+  );
+
+  test('physical flight keeps a shrinking ground-projected outline through repeated updates', async () => {
+    const { adapter, token, scene, gm } = fixture(() => 0);
+    gm.terrainEngine = new TerrainEngine(25, 25);
+    gm.playerInput = { movementAllowance: () => 40, movementMetric: () => 'physical' };
+    token.flightActive = true;
+    token.fallTraits = { flySpeed: 40 };
+    token.world.y = 3;
+    token.__threeMesh.position.y = 3;
+    await adapter.setSelectedToken(token);
+    for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+      adapter._updatePlannedMovements();
+    const overlay = scene.getObjectByName('TokenMovementRange');
+    expect(overlay.visible).toBe(true);
+    const range = adapter._movementRange;
+    const job = {
+      physical: true,
+      flight: true,
+      range,
+      settings: { speed: 40 },
+      spent: 5,
+      segmentCost: 5,
+    };
+    adapter._movementRoutes.set(token, job);
+    adapter._movementStates.set(token, {
+      phase: 'flight',
+      flightMotion: { elapsed: 0.5, duration: 1 },
+    });
+    token.world.x += 1.5;
+    token.__threeMesh.position.x = token.world.x;
+    adapter.refreshMovementRange();
+    for (let frame = 0; frame < 1000 && adapter._physicalRangeBuild; frame++)
+      adapter._updatePlannedMovements();
+    expect(overlay.visible).toBe(true);
+    expect(adapter._physicalAreaRemaining).toBeCloseTo(32.5, 8);
+    const positions = overlay.geometry.attributes.position;
+    const xs = Array.from({ length: positions.count }, (_, index) => positions.getX(index));
+    const ys = Array.from({ length: positions.count }, (_, index) => positions.getY(index));
+    expect(Math.max(...xs) - token.world.x).toBeCloseTo(6.5, 2);
+    expect(Math.max(...ys)).toBeLessThan(0.02);
+    job.spent = 40;
+    adapter._updatePlannedMovements();
+    expect(overlay.visible).toBe(false);
+    adapter._movementRoutes.clear();
+    adapter._movementStates.clear();
+    adapter.disposeMovementRange();
+  });
+
   test('normal exploration retains the outer reachable perimeter', async () => {
     const { adapter, token, scene, gm } = fixture();
     await adapter.setSelectedToken(token);

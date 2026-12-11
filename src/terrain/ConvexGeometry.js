@@ -12,6 +12,58 @@ const unit = (value) => {
   return { x: value.x / length, y: value.y / length, z: value.z / length };
 };
 const samePoint = (a, b) => AXES.every((axis) => Math.abs(a[axis] - b[axis]) < GEOMETRY_EPSILON);
+const solidCells = new WeakMap();
+const cellFeatures = new WeakMap();
+const sweepSolids = new WeakMap();
+
+function features(cell) {
+  if (cellFeatures.has(cell)) return cellFeatures.get(cell);
+  const vertices = [];
+  const edges = [];
+  const seen = new Set();
+  for (const face of cell.faces)
+    for (let index = 0; index < face.vertices.length; index++) {
+      const point = face.vertices[index];
+      const key = `${point.x}:${point.y}:${point.z}`;
+      if (!seen.has(key)) {
+        vertices.push(point);
+        seen.add(key);
+      }
+      const edge = minus(face.vertices[(index + 1) % face.vertices.length], point);
+      const magnitude = Math.hypot(edge.x, edge.y, edge.z);
+      if (magnitude > GEOMETRY_EPSILON) {
+        const direction = { x: edge.x / magnitude, y: edge.y / magnitude, z: edge.z / magnitude };
+        if (!edges.some((other) => Math.abs(dot(direction, other)) > 1 - 1e-10))
+          edges.push(direction);
+      }
+    }
+  const value = { vertices, edges };
+  cellFeatures.set(cell, value);
+  return value;
+}
+
+function solidCell(solid) {
+  const key = solid.planes || solid;
+  const cached = solidCells.get(key);
+  if (
+    cached &&
+    AXES.every(
+      (axis) =>
+        cached.bounds.min[axis] === solid.min[axis] && cached.bounds.max[axis] === solid.max[axis]
+    )
+  )
+    return cached.cell;
+  let cell = createBoxCell(solid);
+  for (const plane of solid.planes || []) {
+    cell = clipCell(cell, plane);
+    if (!cell) break;
+  }
+  solidCells.set(key, {
+    bounds: { min: { ...solid.min }, max: { ...solid.max } },
+    cell,
+  });
+  return cell;
+}
 
 function cleanPolygon(points) {
   const result = points.filter((point, i) => !samePoint(point, points[(i + 1) % points.length]));
@@ -242,19 +294,20 @@ export function boundsIntersectSolid(bounds, solid, epsilon = GEOMETRY_EPSILON) 
     if (high > plane.distance + GEOMETRY_EPSILON) crossing.push(plane);
   }
   if (!crossing.length) return true;
-  let intersection = createBoxCell({
-    min: Object.fromEntries(
-      AXES.map((axis) => [axis, Math.max(bounds.min[axis], solid.min[axis])])
-    ),
-    max: Object.fromEntries(
-      AXES.map((axis) => [axis, Math.min(bounds.max[axis], solid.max[axis])])
-    ),
-  });
-  for (const plane of crossing) {
-    intersection = clipCell(intersection, plane);
-    if (!intersection) return false;
-  }
-  return true;
+  const center = {
+    x: (bounds.min.x + bounds.max.x) / 2,
+    y: (bounds.min.y + bounds.max.y) / 2,
+    z: (bounds.min.z + bounds.max.z) / 2,
+  };
+  return sweptBoxIntersectsSolid(
+    center,
+    center,
+    (bounds.max.x - bounds.min.x) / 2,
+    (bounds.max.z - bounds.min.z) / 2,
+    bounds.min.y,
+    bounds.max.y,
+    solid
+  );
 }
 
 export function sweptBodyCell(start, end, radius, bottom, top) {
@@ -293,12 +346,118 @@ export function sweptBodyCell(start, end, radius, bottom, top) {
   );
 }
 
+export function isAxisAlignedSolid(solid, epsilon = GEOMETRY_EPSILON) {
+  return (
+    !solid.planes ||
+    solid.planes.every(
+      ({ normal }) => AXES.filter((axis) => Math.abs(normal[axis]) > epsilon).length === 1
+    )
+  );
+}
+
 export function cellIntersectsSolid(cell, solid) {
+  if (!cell || !boundsOverlap(cell.bounds, solid)) return false;
+  for (const { normal, distance } of cell.planes) {
+    const low = AXES.reduce(
+      (sum, axis) => sum + normal[axis] * (normal[axis] >= 0 ? solid.min[axis] : solid.max[axis]),
+      0
+    );
+    if (low >= distance - GEOMETRY_EPSILON) return false;
+  }
+  const upright = cell.planes.every(
+    ({ normal }) =>
+      Math.abs(normal.y) < GEOMETRY_EPSILON ||
+      (Math.abs(normal.x) < GEOMETRY_EPSILON && Math.abs(normal.z) < GEOMETRY_EPSILON)
+  );
+  const box = isAxisAlignedSolid(solid);
+  // Upright prisms against boxes need only their footprint edge normals and vertical overlap.
+  if (upright && box) return true;
   let intersection = clipCellToBounds(cell, solid);
   if (!intersection) return false;
   for (const plane of solid.planes || []) {
     intersection = clipCell(intersection, plane);
     if (!intersection) return false;
+  }
+  return true;
+}
+
+export function sweptBodyIntersectsSolid(start, end, radius, bottom, top, solid) {
+  return sweptBoxIntersectsSolid(start, end, radius, radius, bottom, top, solid);
+}
+
+function sweptBoxIntersectsSolid(start, end, radiusX, radiusZ, bottom, top, solid) {
+  if (top <= solid.min.y + GEOMETRY_EPSILON || bottom >= solid.max.y - GEOMETRY_EPSILON)
+    return false;
+  const key = solid.planes || solid;
+  let cached = sweepSolids.get(key);
+  if (
+    !cached ||
+    !AXES.every(
+      (axis) =>
+        cached.bounds.min[axis] === solid.min[axis] && cached.bounds.max[axis] === solid.max[axis]
+    )
+  ) {
+    const box = isAxisAlignedSolid(solid);
+    const axes = [];
+    if (!box) {
+      const cell = solidCell(solid);
+      if (!cell) return false;
+      const shape = features(cell);
+      const addAxis = (axis) => {
+        const magnitude = Math.hypot(axis.x, axis.y, axis.z);
+        if (magnitude < GEOMETRY_EPSILON) return;
+        const normal = { x: axis.x / magnitude, y: axis.y / magnitude, z: axis.z / magnitude };
+        if (axes.some((other) => Math.abs(dot(normal, other.normal)) > 1 - 1e-10)) return;
+        const projections = shape.vertices.map((point) => dot(normal, point));
+        axes.push({ normal, min: Math.min(...projections), max: Math.max(...projections) });
+      };
+      for (const { normal } of cell.planes) addAxis(normal);
+      for (const axis of AXES) {
+        const direction = { x: 0, y: 0, z: 0, [axis]: 1 };
+        addAxis(direction);
+        for (const edge of shape.edges) addAxis(cross(edge, direction));
+      }
+    }
+    cached = { box, axes, bounds: { min: { ...solid.min }, max: { ...solid.max } } };
+    sweepSolids.set(key, cached);
+  }
+  let low = 0,
+    high = 1;
+  const clip = (value, delta, min, max) => {
+    if (Math.abs(delta) < GEOMETRY_EPSILON) return value > min && value < max;
+    const a = (min - value) / delta,
+      b = (max - value) / delta;
+    low = Math.max(low, Math.min(a, b));
+    high = Math.min(high, Math.max(a, b));
+    return low < high;
+  };
+  if (cached.box) {
+    for (const axis of ['x', 'z'])
+      if (
+        !clip(
+          start[axis],
+          end[axis] - start[axis],
+          solid.min[axis] - (axis === 'x' ? radiusX : radiusZ) + GEOMETRY_EPSILON,
+          solid.max[axis] + (axis === 'x' ? radiusX : radiusZ) - GEOMETRY_EPSILON
+        )
+      )
+        return false;
+    return true;
+  }
+  const centerY = (bottom + top) / 2,
+    halfHeight = (top - bottom) / 2;
+  for (const { normal, min, max } of cached.axes) {
+    const extent =
+      Math.abs(normal.x) * radiusX + Math.abs(normal.z) * radiusZ + Math.abs(normal.y) * halfHeight;
+    if (
+      !clip(
+        normal.x * start.x + normal.y * centerY + normal.z * start.z,
+        normal.x * (end.x - start.x) + normal.z * (end.z - start.z),
+        min - extent + GEOMETRY_EPSILON,
+        max + extent - GEOMETRY_EPSILON
+      )
+    )
+      return false;
   }
   return true;
 }

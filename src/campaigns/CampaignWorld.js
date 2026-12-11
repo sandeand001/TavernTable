@@ -1,4 +1,5 @@
 import { validateScene, validateMapBoard, freezeSceneData } from './CampaignScene.js';
+import { validateMovementRules } from '../entities/creatures/movement/movementRules.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
@@ -21,6 +22,8 @@ import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
 import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
+import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
+import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
 import {
   mappedWindowConnection,
@@ -123,6 +126,7 @@ export default class CampaignWorld {
     this._scene = {
       version: 3,
       ruleset: saved.ruleset,
+      ...(saved.movementRules ? { movementRules: copy(saved.movementRules) } : {}),
       maps: [
         {
           id: 'map-main',
@@ -334,15 +338,32 @@ export default class CampaignWorld {
     const window = passages.find(
       (passage) => passage.version === 6 && passage.ends[1].mapId === mapId
     );
-    const spec =
-      window &&
-      this._map(window.building.ownerMapId).terrain.geometry.structures.find(
-        (entry) => entry.id === window.building.structureId
+    const binding =
+      window ??
+      this._scene.logicalPassages.find(
+        (passage) =>
+          passage.version === 5 &&
+          layout?.areas.some((area) => passage.ends.some((end) => end.mapId === area.mapId))
       );
+    const spec =
+      binding &&
+      this._map(binding.building.ownerMapId).terrain.geometry.structures.find(
+        (entry) => entry.id === binding.building.structureId
+      );
+    const profile = spec && getHearthfoldVillageSupport(spec);
+    const areaId = layout?.areas.find((area) => area.mapId === mapId)?.areaId;
+    const floorId = layout?.plan.areas.find((area) => area.id === areaId)?.floorId;
+    const floor =
+      window?.building.floor ?? layout?.plan.floors.findIndex((floor) => floor.id === floorId);
     const walls = createInteriorExteriorWalls(map, openings, {
       assetPack: layout?.scenery?.constructedAssetPack,
-      wallHeightFeet:
-        spec && getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[window.building.floor],
+      wallHeightFeet: profile?.interiorWallHeightFeet?.[floor],
+      parapet: profile?.interiorParapetFloors?.includes(floor) ?? false,
+      wallHeightZones: profile?.interiorWallHeightZones?.[floor]?.map((zone) => ({
+        ...zone,
+        xFeet: zone.xFeet + (map.building?.offsetX ?? 0),
+        zFeet: zone.zFeet + (map.building?.offsetZ ?? 0),
+      })),
     });
     this._exteriorCavernWalls.set(mapId, walls);
     return walls;
@@ -350,6 +371,19 @@ export default class CampaignWorld {
 
   get hasFloorMaps() {
     return this._scene.maps.some((map) => map.base === 'floor');
+  }
+
+  getMovementRules() {
+    return validateMovementRules(this._scene.movementRules);
+  }
+
+  setWalkingMetric(walking) {
+    const rules = validateMovementRules({ version: 1, walking });
+    if (this._scene.combat.active)
+      throw new Error('End combat before changing the walking measurement rules');
+    const next = this.save();
+    next.movementRules = { ...rules };
+    this._commit(next);
   }
 
   acceptCheckpoint(scene) {
@@ -395,6 +429,26 @@ export default class CampaignWorld {
 
   getInteriorLayouts() {
     return copy(this._scene.interiorLayouts || []);
+  }
+
+  getOutdoorWalkAccesses(mapId) {
+    this._map(mapId);
+    this._outdoorWalkAccesses ??= new Map();
+    const cached = this._outdoorWalkAccesses.get(mapId);
+    const geometryRevision = this.getMapGeometry(mapId).revision;
+    if (cached?.revision === this.mapRevision && cached.geometryRevision === geometryRevision)
+      return copy(cached.accesses);
+    const accesses = outdoorWallAccesses(this, mapId);
+    this._outdoorWalkAccesses.set(mapId, {
+      revision: this.mapRevision,
+      geometryRevision,
+      accesses,
+    });
+    return copy(accesses);
+  }
+
+  planOutdoorWalkAccess(id, actor, options = {}) {
+    return planOutdoorWallAccess(this, actor, id, options);
   }
 
   getPlannedShaftOpening(passageId, mapId, { geometry = null } = {}) {
@@ -542,7 +596,7 @@ export default class CampaignWorld {
       plannedHatchOccupied(this, physicalHatch, this._scene.creatures, true)
     )
       throw new Error('Move the creature off the hatch before opening it');
-    if (!open && connection.open === true) {
+    if (!open && connection.open === true && !hearthfoldPortcullis(this, connection)) {
       if (connection.feature) {
         const panels = doorLeafCells(this, connection, { open: false }).map((cell) =>
           this._campaignSolid(this._map(connection.feature.mapId), cell)
@@ -720,6 +774,8 @@ export default class CampaignWorld {
         obstacles.push(this._campaignSolid(owner, cell));
     }
     const referenceMapId = mapId ?? excludeMapId ?? this._scene.view.mapId;
+    for (const { map, cells } of hearthfoldPortcullisGroups(this, referenceMapId))
+      for (const cell of cells) obstacles.push(this._campaignSolid(map, cell));
     for (const hatch of this.getInteriorHatches({
       mapId: referenceMapId,
       geometry: mapId === referenceMapId ? activeGeometry : null,

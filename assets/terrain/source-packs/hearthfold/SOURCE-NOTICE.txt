@@ -1,6 +1,7 @@
 Hearthfold Nature & Environment, Mines, Caves & Ruins, Harbor & Coast,
 Temple, Shrine & Graveyard, Dungeon, Modular Building, Furniture & Interiors,
-Village, Crafting Stations, Market, Camps, Siege & Travel and Interiors
+Village, Crafting Stations, Market, Camps, Siege & Travel, Interiors, Loot & Items,
+Castle & Fortress and Armor & Wearables
 Creator: Bluefrost Lowpoly
 Sources:
 https://bluefrost-lowpoly.itch.io/hearthfold-nature-pack
@@ -15,9 +16,60 @@ https://bluefrost-lowpoly.itch.io/hearthfold-crafting-stations-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-market-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-camps-siege-travel-pack
 https://bluefrost-lowpoly.itch.io/hearthfold-interiors-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack
+https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack
+https://bluefrost-lowpoly.itch.io/
 
 The included Hearthfold Asset License permits use in games and apps and
 modification. It prohibits redistributing the assets as standalone files,
 asset packs, templates, or libraries, and use in AI training datasets.
 Selected models are encrypted for a private pilot; production distribution
 requires separate review of the license and delivery model.
+
+The approved city-commerce pilot adds 56 protected original selections and
+reuses 48 existing source mappings from the Market, Crafting Stations,
+Furniture & Interiors, Village, Modular Building and dedicated Interiors
+packs. Market hall, apothecary, butcher shop and city tailor compositions
+retain authored source scale, calibrated to 10/3 feet per source metre.
+ENCRYPTED-MODELS.json records each protected selection's original and
+envelope SHA-256; docs/ASSET-INVENTORY.csv identifies its runtime key.
+No raw licensed models or decryption keys are included in the pilot.
+
+The approved city-craft concepts add 54 protected originals and reuse 70
+existing source mappings for the jeweler, larger bakery, city smithy and
+city carpenter. The complete seven-pack survey contains 763 static
+originals, including 104 Loot & Items models; 17 animated loot variants
+are separately inventoried and are not selected for these static interiors.
+Jewelry, metals and workstations retain their original source proportions.
+The open smithy retains its native footprint; enclosed playing floors
+follow the approved purpose and capacity briefs. Existing campaigns are
+not regenerated. This approval is for the private playable pilot, not
+standalone asset redistribution or production packaging.
+
+The approved city-civic concepts select 104 originals from a complete nine-pack
+catalogue of 925 static models. They reuse 79 compatible mappings and add 25
+protected originals, including reuse of the established compact chapel corner
+post rather than an uncropped buttress alias. The Castle archive has 92 static originals
+and 23 separately inventoried animated variants. Only the selected static
+furnishings are registered here.
+Guildhall, town hall, courthouse and temple retain their approved purposes,
+capacities and seven playing floors. The native temple reuses the established
+managed door frame and shared controls, with measured treads and threshold.
+Original source scale, ceiling fit, wall-backed fixtures and supported stock
+remain qualification requirements. No raw licensed models, keys, new legal or
+religious simulation, or production distribution approval are included.
+
+The approved city-services concepts select 94 originals from the complete
+twelve-pack catalogue of 1,183 static models. They reuse 78 compatible runtime
+mappings and add 16 protected originals. Library, school, infirmary and barracks
+retain their approved six playing floors and original model proportions.
+The owned Hearthfold_Armor_Wearables_Pack_v1.0.zip contains 84 static originals,
+16 animated variants and 201 model files (100 GLB, 100 FBX, one Blend).
+Archive SHA-256: 581722e546e9dba36dc5155224e76ef4305387abd0e8d0a5bc6cae10d0f9f6c4
+Only static armour-display and repair props are selected; this does not add
+wearable-equipment or military-management mechanics. Camp cots, training props,
+washing and supplies join the existing Furniture, Interiors and Loot mappings.
+No raw licensed models, keys or source archives are included in the frontend.
+Existing campaigns are not regenerated and production distribution remains
+unapproved. The user accepted the separate corrected private playable review;
+publication remains a separate request.

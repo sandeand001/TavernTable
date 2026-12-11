@@ -151,6 +151,27 @@ test('a city entry landing fits the full creature footprint without intersecting
   ).toBe(true);
 });
 
+test.each(['marketHall', 'apothecary', 'butcherShop', 'cityTailor'])(
+  '%s preserves a clear level entrance without generating zero-height raised treads',
+  (kind) => {
+    const spec = make(kind);
+    const engine = new TerrainEngine(40, 40);
+    engine.placeStructure(spec);
+    expect(
+      structureVolumes(spec).some(
+        ({ id }) => id.includes('-entrance-step-') || id.includes('-porch')
+      )
+    ).toBe(false);
+    const point = buildingLocalToFeet(spec, buildingExteriorDoorLocalPoint(spec, 'main', 2.5));
+    expect(
+      engine.geometry.isSpaceClear({
+        min: { x: point.x - 0.5, y: point.y + 1e-6, z: point.z - 0.5 },
+        max: { x: point.x + 0.5, y: point.y + 5, z: point.z + 0.5 },
+      })
+    ).toBe(true);
+  }
+);
+
 test('the city tenement has supported galleries with physical railings at both exposed ends', () => {
   const spec = make('tenement');
   for (const height of [3.5, 6.5]) {

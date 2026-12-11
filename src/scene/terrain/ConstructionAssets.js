@@ -1,6 +1,7 @@
 import {
   BUILDING_SIDES,
   buildingFeetToLocal,
+  buildingExteriorDoorLocalPoint,
   buildingLevelElevation,
   buildingLevels,
   buildingLocalToFeet,
@@ -31,9 +32,10 @@ import { isHearthfoldVillageRenderedVolume } from '../../terrain/HearthfoldVilla
 import {
   HEARTHFOLD_VILLAGE_KIT,
   HEARTHFOLD_VILLAGE_SUPPORT,
+  getHearthfoldVillageSupport,
 } from '../../config/assets/HearthfoldVillageAssets.js';
 import { interiorAreaBoundary, interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
-import { structureRuinCuts } from '../../terrain/ConstructionBlueprints.js';
+import { structureRuinCuts, structureVolumes } from '../../terrain/ConstructionBlueprints.js';
 import {
   hearthfoldBuildingModules,
   isHearthfoldBuilding,
@@ -43,6 +45,13 @@ import {
   createAuthoredModelAnimation,
   createPlaceableModelGeometry,
 } from './placeableModelGeometry.js';
+import {
+  isHearthfoldCityWall,
+  hearthfoldCityWallParts,
+  hearthfoldWallRunLayouts,
+} from '../../terrain/HearthfoldCityWalls.js';
+import TerrainSightMask from './TerrainSightMask.js';
+import { volumeCell, volumeIntervalAt } from '../../terrain/TerrainVolumeShape.js';
 
 const VILLAGE_FACADE = 'source-medieval-wall-door';
 
@@ -419,6 +428,7 @@ export function clipConstructionReplacementFace({ source, points, replacements }
   const replacement = replacements?.find((entry) => entry.structureId === source.structureId);
   if (!replacement?.fullExterior) return [points];
   const spec = replacement.spec;
+  if (isHearthfoldCityWall(spec)) return source.id.includes('-native-cap-') ? [points] : [];
   if (isHearthfoldVillageRenderedVolume(spec, source.id)) return [];
   if (
     (isHearthfoldJettyBuilding(spec) ||
@@ -489,12 +499,14 @@ function instanceRepeatedMeshes(three, group) {
         }
         return id;
       });
-      const key = `${child.geometry.uuid}:${ids.join(',')}`;
+      const roofCutawayId = root.userData.roofCutawayId;
+      const key = `${child.geometry.uuid}:${ids.join(',')}:${roofCutawayId ?? ''}`;
       const bucket = buckets.get(key) ?? {
         geometry: child.geometry,
         material: child.material,
         key,
         meshes: [],
+        roofCutawayId,
       };
       bucket.meshes.push(child);
       buckets.set(key, bucket);
@@ -514,6 +526,7 @@ function instanceRepeatedMeshes(three, group) {
     instanced.userData.structureIds = bucket.meshes.map(
       (mesh) => mesh.userData.structureId ?? mesh.parent?.userData.structureId
     );
+    if (bucket.roofCutawayId) instanced.userData.roofCutawayId = bucket.roofCutawayId;
     bucket.meshes.forEach((mesh, index) => {
       instanced.setMatrixAt(index, mesh.matrixWorld);
       mesh.visible = false;
@@ -530,6 +543,8 @@ export function releaseConstructionAssets(group) {
     mixer.uncacheRoot(model);
   }
   if (group) group._constructionMotion = [];
+  if (group) group._roofCutaways = [];
+  if (group) group._portcullisAssets = [];
   group?.traverse((node) => {
     if (node.isInstancedMesh) node.dispose();
     if (node.userData.ownedConstructionGeometry) node.geometry.dispose();
@@ -537,10 +552,134 @@ export function releaseConstructionAssets(group) {
   group?.removeFromParent();
 }
 
-export function advanceConstructionAnimations(group, timestamp) {
+function outdoorRoofRegions(spec) {
+  if (!getHearthfoldVillageSupport(spec)?.exteriorOnly) return [];
+  const regions = [];
+  const overlaps = (a, b) =>
+    a.min.x <= b.max.x + 1e-6 &&
+    a.max.x >= b.min.x - 1e-6 &&
+    a.min.z <= b.max.z + 1e-6 &&
+    a.max.z >= b.min.z - 1e-6;
+  for (const volume of structureVolumes(spec).filter(
+    (volume) => volume.layerId === 'roof' && volume.operation === 'add'
+  )) {
+    const roof = { volume, cell: volumeCell(volume) };
+    const connected = regions.filter((region) =>
+      region.roofs.some((other) => overlaps(volume.bounds, other.volume.bounds))
+    );
+    if (!connected.length) regions.push({ roofs: [roof] });
+    else {
+      connected[0].roofs.push(roof, ...connected.slice(1).flatMap((region) => region.roofs));
+      for (const other of connected.slice(1)) regions.splice(regions.indexOf(other), 1);
+    }
+  }
+  return regions.map((region, index) => ({
+    ...region,
+    id: `${spec.id}:roof:${index}`,
+    objects: [],
+  }));
+}
+
+function updateOutdoorRoofCutaways(group, gm) {
+  if (!gm || !group._roofCutaways?.length) return;
+  const selected =
+    gm.token3DAdapter?.getSelectedToken?.() ??
+    gm.placedTokens?.find((token) => token.id === gm.campaignView?.focusTokenId);
+  let point = null;
+  if (selected && !gm.campaignViewBusy && !gm.campaignMapFailure) {
+    const sourceId = selected.mapId ?? gm.campaignMapId,
+      world = gm.campaignWorld;
+    if (!world || sourceId === gm.campaignMapId) point = selected.world;
+    else if (world.sharesLocation(sourceId, gm.campaignMapId))
+      point = world.toMapPosition(
+        gm.campaignMapId,
+        world.toCampaignPosition(sourceId, selected.world)
+      );
+    if (point) {
+      if (!['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis])))
+        throw new Error('Roof cutaway requires a finite selected creature position');
+      const unit = gm.spatial.tileWorldSize / 5;
+      point = { x: point.x / unit, y: point.y / unit, z: point.z / unit };
+    }
+  }
+  for (const region of group._roofCutaways) {
+    const hidden =
+      !!point &&
+      region.roofs.some(({ volume, cell }) => {
+        const interval = volumeIntervalAt(volume, cell, point.x, point.z);
+        return interval && interval.bottom > point.y + 1e-5;
+      });
+    for (const object of region.objects) object.visible = !hidden;
+  }
+}
+
+export function inheritPortcullisAnimationState(previous, next) {
+  for (const entry of next?._portcullisAssets ?? []) {
+    const prior = previous?._portcullisAssets?.find(
+      (candidate) =>
+        candidate.specId === entry.specId &&
+        candidate.entryId === entry.entryId &&
+        candidate.raisedY === entry.raisedY &&
+        candidate.drop === entry.drop &&
+        ['x', 'y', 'z'].every((axis) => candidate.center[axis] === entry.center[axis])
+    );
+    if (!prior || prior.open === undefined) continue;
+    entry.open = prior.open;
+    entry.frameTimestamp = prior.frameTimestamp;
+    entry.model.position.y = prior.model.position.y;
+    entry.motion = prior.motion ? { ...prior.motion } : null;
+  }
+}
+
+function advancePortcullis(entry, open, timestamp) {
+  // Snapshot rebuilding can block frames; do not skip the gate's visible travel afterward.
+  const delta = Math.min(100, Math.max(0, timestamp - (entry.frameTimestamp ?? timestamp)));
+  entry.frameTimestamp = timestamp;
+  const target = entry.raisedY - (open ? 0 : entry.drop);
+  if (entry.open === undefined) {
+    entry.open = open;
+    entry.model.position.y = target;
+    return;
+  }
+  if (entry.motion) {
+    entry.motion.elapsed += delta;
+    const progress = Math.min(1, entry.motion.elapsed / entry.motion.duration);
+    entry.model.position.y = entry.motion.from + (entry.motion.to - entry.motion.from) * progress;
+    if (progress === 1) entry.motion = null;
+  }
+  if (entry.open !== open) {
+    entry.open = open;
+    const duration = (Math.abs(target - entry.model.position.y) / entry.drop) * 1500;
+    if (duration < 1e-6) {
+      entry.model.position.y = target;
+      entry.motion = null;
+    } else entry.motion = { from: entry.model.position.y, to: target, elapsed: 0, duration };
+  }
+}
+
+export function advanceConstructionAnimations(group, timestamp, gameManager = null) {
   if (!Number.isFinite(timestamp))
     throw new Error('Construction animation needs a frame timestamp');
   for (const { mixer } of group?._constructionMotion ?? []) mixer.setTime(timestamp / 1000);
+  updateOutdoorRoofCutaways(group, gameManager);
+  if (group?._portcullisAssets?.length && gameManager?.campaignWorld) {
+    const doors = gameManager.campaignWorld.getLogicalPassages(gameManager.campaignMapId);
+    for (const entry of group._portcullisAssets) {
+      const door = doors.find(
+        (door) =>
+          door.kind === 'door' &&
+          typeof door.open === 'boolean' &&
+          ((entry.doorId && entry.doorId === door.id) ||
+            (door.building?.structureId === entry.specId &&
+              (door.building.entryId ?? 'main') === entry.entryId) ||
+            (door.door?.mechanism === 'portcullis' &&
+              ['x', 'y', 'z'].every(
+                (axis) => Math.abs(door.door.center[axis] - entry.center[axis]) < 1e-5
+              )))
+      );
+      if (door) advancePortcullis(entry, door.open, timestamp);
+    }
+  }
 }
 
 function animatedConstructionModel(three, source, asset, group) {
@@ -970,6 +1109,7 @@ function addWallSide({ group, three, panel, spec, side, levels, apertures, world
 
 export async function buildConstructionAssets({
   specs = [],
+  portcullises = [],
   three,
   worldUnitsPerFoot,
   visibleLayers = null,
@@ -984,13 +1124,15 @@ export async function buildConstructionAssets({
   if (!Number.isFinite(worldUnitsPerFoot) || worldUnitsPerFoot <= 0 || !modelAssetCache?.getModel) {
     if (
       strict &&
-      specs.some(
-        (spec) =>
-          isVillageExterior(spec) ||
-          isDungeonWall(spec) ||
-          isHearthfoldWall(spec) ||
-          isHearthfoldBuilding(spec)
-      )
+      (portcullises.length ||
+        specs.some(
+          (spec) =>
+            isVillageExterior(spec) ||
+            isDungeonWall(spec) ||
+            isHearthfoldWall(spec) ||
+            isHearthfoldCityWall(spec) ||
+            isHearthfoldBuilding(spec)
+        ))
     )
       throw new Error('Construction model preparation requires a model cache and a valid scale');
     return group;
@@ -999,6 +1141,7 @@ export async function buildConstructionAssets({
   const roofVisible = !visibleLayers || visibleLayers.includes('roof');
   const balconyVisible = !visibleLayers || visibleLayers.includes('balcony');
   const dungeonVisible = !visibleLayers || visibleLayers.includes('castle');
+  const publicGates = wallVisible ? portcullises : [];
   if (!wallVisible && !roofVisible && !balconyVisible && !dungeonVisible) return group;
 
   const exteriors = specs.filter(isVillageExterior);
@@ -1016,11 +1159,17 @@ export async function buildConstructionAssets({
       ({ layer }) => (layer === 'roof' ? roofVisible : wallVisible)
     ),
   }));
+  if (dungeonVisible) {
+    const layouts = hearthfoldWallRunLayouts(specs);
+    for (const spec of specs.filter(isHearthfoldCityWall))
+      nativeBuildings.push({ spec, parts: hearthfoldCityWallParts(spec, specs, layouts) });
+  }
   if (
     !exteriors.length &&
     !dungeonWalls.length &&
     !hearthfoldWalls.length &&
-    !nativeBuildings.length
+    !nativeBuildings.length &&
+    !publicGates.length
   )
     return group;
   const dungeonKeys = [...new Set(dungeonWalls.map((spec) => spec.appearance.facadeModelKey))];
@@ -1038,7 +1187,10 @@ export async function buildConstructionAssets({
     hearthfoldKeys.push(...hearthfoldWalls.map((spec) => spec.appearance.facadeModelKey));
   const uniqueHearthfoldKeys = [...new Set(hearthfoldKeys)];
   const nativeKeys = [
-    ...new Set(nativeBuildings.flatMap(({ parts }) => parts.map(({ modelKey }) => modelKey))),
+    ...new Set([
+      ...nativeBuildings.flatMap(({ parts }) => parts.map(({ modelKey }) => modelKey)),
+      ...publicGates.map((gate) => gate.modelKey),
+    ]),
   ];
   const [modules, dungeonEntries, hearthfoldEntries, nativeEntries] = await Promise.all([
     legacyExteriors.length && (wallVisible || roofVisible || balconyVisible)
@@ -1072,6 +1224,28 @@ export async function buildConstructionAssets({
   const missingNativeModels = nativeEntries.filter(([, model]) => !model).map(([key]) => key);
   if (missingNativeModels.length)
     throw new Error(`Missing construction models: ${missingNativeModels.join(', ')}`);
+  for (const gate of publicGates) {
+    const model = nativeModels.get(gate.modelKey).clone(true);
+    model.name = `ConstructionAsset:${gate.id}:${gate.modelKey}`;
+    model.userData.animatedConstruction = true;
+    model.scale.multiplyScalar(gate.scaleFeet * worldUnitsPerFoot);
+    model.rotation.y = gate.angleRadians;
+    model.position.set(
+      gate.positionFeet.x * worldUnitsPerFoot,
+      gate.positionFeet.y * worldUnitsPerFoot,
+      gate.positionFeet.z * worldUnitsPerFoot
+    );
+    (group._portcullisAssets ??= []).push({
+      model,
+      specId: gate.id,
+      entryId: 'main',
+      doorId: gate.id,
+      raisedY: model.position.y,
+      drop: gate.dropFeet * worldUnitsPerFoot,
+      center: gate.center,
+    });
+    group.add(model);
+  }
   const panel =
     modules && wallVisible ? prepareWallPanel(three, modules[VILLAGE_WALL_PANEL]) : null;
 
@@ -1180,6 +1354,8 @@ export async function buildConstructionAssets({
     });
   }
   for (const { spec, parts } of nativeBuildings) {
+    const roofRegions = outdoorRoofRegions(spec);
+    if (roofRegions.length) (group._roofCutaways ??= []).push(...roofRegions);
     for (const part of parts) {
       const source = nativeModels.get(part.modelKey);
       const asset = getBiomeSceneryAsset(part.modelKey);
@@ -1194,6 +1370,7 @@ export async function buildConstructionAssets({
       let model;
       if (asset.animationClip) model = animatedConstructionModel(three, source, asset, group);
       else if (
+        part.clipPlanes ||
         asset.meshClipY ||
         asset.meshClipPlanes ||
         asset.meshComponentBounds ||
@@ -1213,6 +1390,70 @@ export async function buildConstructionAssets({
         origin.y * worldUnitsPerFoot,
         origin.z * worldUnitsPerFoot
       );
+      if (part.clipPlanes) {
+        model.updateMatrixWorld(true);
+        const geometry = model.geometry;
+        geometry.applyMatrix4(model.matrixWorld);
+        const cosine = Math.cos(spec.angleRadians),
+          sine = Math.sin(spec.angleRadians);
+        const clipPlanes = part.clipPlanes.map((plane) => {
+          const x = plane.normal.x * cosine - plane.normal.z * sine;
+          const z = plane.normal.x * sine + plane.normal.z * cosine;
+          return {
+            normal: { x, y: 0, z },
+            distance: (plane.distance + x * spec.xFeet + z * spec.zFeet) * worldUnitsPerFoot,
+          };
+        });
+        model.geometry = new TerrainSightMask({ three, unrestricted: true }).apply(geometry, {
+          clipPlanes,
+        });
+        geometry.dispose();
+        model.position.set(0, 0, 0);
+        model.rotation.set(0, 0, 0);
+        model.scale.set(1, 1, 1);
+        if (!model.geometry.getAttribute('position').count) {
+          model.geometry.dispose();
+          continue;
+        }
+      }
+      if (part.layer === 'roof' && roofRegions.length) {
+        const center = rootBounds(three, model)
+          .getCenter(new three.Vector3())
+          .divideScalar(worldUnitsPerFoot);
+        const distance = (region) =>
+          Math.min(
+            ...region.roofs.map(
+              ({
+                volume: {
+                  bounds: { min, max },
+                },
+              }) =>
+                Math.hypot(
+                  center.x - Math.max(min.x, Math.min(max.x, center.x)),
+                  center.z - Math.max(min.z, Math.min(max.z, center.z))
+                )
+            )
+          );
+        const region = roofRegions.reduce((best, candidate) =>
+          distance(candidate) < distance(best) ? candidate : best
+        );
+        model.userData.roofCutawayId = region.id;
+      }
+      const portcullis = getHearthfoldVillageSupport(spec)?.portcullis;
+      if (portcullis?.modelKey === part.modelKey) {
+        model.userData.animatedConstruction = true;
+        (group._portcullisAssets ??= []).push({
+          model,
+          specId: spec.id,
+          entryId: portcullis.entryId,
+          raisedY: model.position.y,
+          drop: ((portcullis.raisedMetres - portcullis.closedMetres) * worldUnitsPerFoot) / 0.3,
+          center: buildingLocalToFeet(
+            spec,
+            buildingExteriorDoorLocalPoint(spec, portcullis.entryId)
+          ),
+        });
+      }
       addExteriorModule(group, model, spec, part.modelKey);
     }
     if (parts.length)
@@ -1285,5 +1526,7 @@ export async function buildConstructionAssets({
     }
   }
   instanceRepeatedMeshes(three, group);
+  for (const region of group._roofCutaways ?? [])
+    region.objects = group.children.filter((object) => object.userData.roofCutawayId === region.id);
   return group;
 }

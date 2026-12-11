@@ -54,9 +54,9 @@ function footprint(spec) {
   };
 }
 
-function freeze(value) {
+export function freezeConstructionPreview(value) {
   if (value && typeof value === 'object') {
-    Object.values(value).forEach(freeze);
+    Object.values(value).forEach(freezeConstructionPreview);
     Object.freeze(value);
   }
   return value;
@@ -144,7 +144,7 @@ export function previewBuildingSnap(
   candidates.sort((a, b) => a.distance - b.distance || a.target.id.localeCompare(b.target.id));
   const snap = candidates[0];
   if (!snap) throw new Error('No compatible building face is within snapping range');
-  return freeze({
+  return freezeConstructionPreview({
     structure: createStructure({
       ...proposed,
       [snap.axis === 'x' ? 'xFeet' : 'zFeet']:
@@ -256,7 +256,7 @@ export function buildingSnapGeometry(snapshot, preview) {
 export function createBuildingSnapPreview(snapshot, id, changes, options = {}) {
   const preview = previewBuildingSnap(snapshot.structures || [], id, changes, options);
   const plan = buildingSnapGeometry(snapshot, preview);
-  return freeze({ ...preview, geometry: plan.geometry, joins: plan.joins });
+  return freezeConstructionPreview({ ...preview, geometry: plan.geometry, joins: plan.joins });
 }
 
 export function withBuildingSnapContext(preview, context) {
@@ -266,5 +266,8 @@ export function withBuildingSnapContext(preview, context) {
     !Array.isArray(context.connections)
   )
     throw new Error('The building snap preview requires valid member-floor topology');
-  return freeze({ ...preview, buildingContext: JSON.parse(JSON.stringify(context)) });
+  return freezeConstructionPreview({
+    ...preview,
+    buildingContext: JSON.parse(JSON.stringify(context)),
+  });
 }

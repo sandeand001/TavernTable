@@ -9,6 +9,7 @@ import {
   nativePilotModelCache,
   stagePilotFurniture,
   addHearthfoldWindows,
+  bindHearthfoldOutsideEntrance,
 } from './HearthfoldCottagePilot.js';
 import { createStructure, structureVolumes } from '../terrain/ConstructionBlueprints.js';
 import {
@@ -196,19 +197,12 @@ function addGroundInterior(input, context, ownerId, kind) {
     );
   }
   const outsideId = prepared.outsideMaps[0];
-  const outside = scene.maps.find(({ id }) => id === outsideId);
-  scene.maps = scene.maps.filter(({ id }) => id !== outsideId);
-  scene.locations = scene.locations.filter(({ id }) => id !== outside.locationId);
-  const former = layout.connections[0].passageId;
-  scene.logicalPassages = scene.logicalPassages.filter(({ id }) => id !== former);
   const spec = makeBuilding(kind);
   const entry = buildingEntryDoor(spec);
   const point = buildingLocalToFeet(spec, buildingWallPoint(spec, entry.side, entry.u));
   const passageId = `${spec.id}:entry`;
-  layout.connections[0].passageId = passageId;
-  layout.outsideMaps = [ownerId];
   layout.scenery = { densityMultiplier: 0, assetPack: 'hearthfold' };
-  scene.logicalPassages.push({
+  bindHearthfoldOutsideEntrance(scene, layout, outsideId, ownerId, {
     version: 5,
     id: passageId,
     kind: 'door',

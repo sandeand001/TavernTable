@@ -1,7 +1,6 @@
-import {
-  HEARTHFOLD_INTERIOR_WINDOWS,
-  HEARTHFOLD_COTTAGE_KIT,
-} from '../../config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_COTTAGE_KIT } from '../../config/assets/HearthfoldAssets.js';
+import { HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS } from '../../config/assets/HearthfoldVillageAssets.js';
+import { COMPACT_SPIRAL_STAIR } from '../../config/terrain/TerrainConstants.js';
 
 export function hearthfoldTimberFloorPlacements(map) {
   const placements = [];
@@ -20,7 +19,8 @@ export function hearthfoldTimberFloorPlacements(map) {
       }
       if (
         openings.some(
-          ({ bounds }) =>
+          ({ bounds, shape }) =>
+            !shape &&
             bounds.min.x <= lowX + 1e-6 &&
             bounds.max.x >= lowX + 5 - 1e-6 &&
             bounds.min.z <= lowZ + 1e-6 &&
@@ -28,9 +28,43 @@ export function hearthfoldTimberFloorPlacements(map) {
         )
       )
         continue;
+      const cutouts = openings.filter(({ bounds, shape }) => {
+        if (!shape) return false;
+        const radius = COMPACT_SPIRAL_STAIR.radiusFeet;
+        if (
+          shape.kind !== 'prism' ||
+          shape.points.length !== COMPACT_SPIRAL_STAIR.openingSegments ||
+          Math.abs(bounds.max.x - bounds.min.x - radius * 2) > 1e-5 ||
+          Math.abs(bounds.max.z - bounds.min.z - radius * 2) > 1e-5
+        )
+          throw new Error('Native timber shaft skins require the approved compact circular well');
+        const cx = (bounds.min.x + bounds.max.x) / 2,
+          cz = (bounds.min.z + bounds.max.z) / 2;
+        return (
+          Math.hypot(
+            cx - Math.max(lowX, Math.min(lowX + 5, cx)),
+            cz - Math.max(lowZ, Math.min(lowZ + 5, cz))
+          ) <
+          radius - 1e-6
+        );
+      });
+      if (cutouts.length > 1)
+        throw new Error('Separate the compact stair openings across native floor tiles');
+      let modelKey = HEARTHFOLD_COTTAGE_KIT.floor;
+      if (cutouts.length) {
+        const { bounds } = cutouts[0];
+        const cx = ((bounds.min.x + bounds.max.x) / 2 - lowX) / 5;
+        const cz = ((bounds.min.z + bounds.max.z) / 2 - lowZ - 5) / 5;
+        const variant = HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS.find(
+          (part) => Math.abs(part.x - cx) < 1e-5 && Math.abs(part.z - cz) < 1e-5
+        );
+        if (!variant)
+          throw new Error('The compact well must retain its approved five-foot landing alignment');
+        modelKey = variant.id;
+      }
       const floor = hearthfoldAuthoredPlacement(
         map,
-        HEARTHFOLD_COTTAGE_KIT.floor,
+        modelKey,
         { x: x * 5, y: -0.03, z: (map.grid.rows - z) * 5 },
         0,
         'path'
@@ -57,10 +91,6 @@ export function hearthfoldAuthoredPlacement(map, modelKey, point, angleRadians, 
   };
   const x = cellAt(point.x, map.grid.cols);
   const z = cellAt(point.z, map.grid.rows);
-  if (HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey)) {
-    if (Math.abs(Math.sin(angleRadians)) < 0.5) x.offset = 0;
-    else z.offset = 0;
-  }
   const height = map.terrain.heights[z.index]?.[x.index];
   if (
     !Number.isFinite(height) ||

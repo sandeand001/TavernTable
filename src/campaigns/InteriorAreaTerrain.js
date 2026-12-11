@@ -53,7 +53,18 @@ function constructedMaskGeometry(plan, area, mask, biomeKey, seed) {
     materialStyle: appearance.wallMaterial,
     source: 'generated',
   });
-  for (const [index, rectangle] of interiorMaskRectangles(mask).entries())
+  const parts = interiorAreaParts(area);
+  const halfOffset = parts.some((part) => part.xFeet % 5 !== 0 || part.zFeet % 5 !== 0);
+  const rectangles =
+    halfOffset && parts.every((part) => part.kind === 'rectangle')
+      ? parts.map((part) => ({
+          minX: part.xFeet / 5,
+          minZ: part.zFeet / 5,
+          maxX: (part.xFeet + part.widthFeet) / 5,
+          maxZ: (part.zFeet + part.depthFeet) / 5,
+        }))
+      : interiorMaskRectangles(mask);
+  for (const [index, rectangle] of rectangles.entries())
     geometry.carve({
       id: `${area.id}:outside:floor:${index}`,
       layerId: 'ground',
@@ -103,8 +114,12 @@ function gridShapedRoutes(plan, area) {
   }));
   for (const part of interiorAreaParts(area)) {
     if (part.widthFeet !== 5 && part.depthFeet !== 5) continue;
-    for (let z = part.zFeet / 5; z < (part.zFeet + part.depthFeet) / 5; z++)
-      for (let x = part.xFeet / 5; x < (part.xFeet + part.widthFeet) / 5; x++)
+    for (let z = Math.floor(part.zFeet / 5); z < Math.ceil((part.zFeet + part.depthFeet) / 5); z++)
+      for (
+        let x = Math.floor(part.xFeet / 5);
+        x < Math.ceil((part.xFeet + part.widthFeet) / 5);
+        x++
+      )
         if (mask[z][x]) targets.push({ x, z });
   }
   for (const connection of plan.connections)
@@ -462,8 +477,40 @@ export function createInteriorAreaTerrain(
           min: { ...layout.upperOpening.min, y: floor - 1 },
           max: { ...layout.upperOpening.max, y: floor + 0.1 },
         },
+        ...(layout.upperOpening.shape ? { shape: layout.upperOpening.shape } : {}),
         source: 'generated',
       });
+      if (connection.stairProfile === 'hearthfold-compact-spiral') {
+        const landing = layout.steps.filter(({ id }) => id.startsWith('step-')).at(-1);
+        const lowerExit = layout.lowerPath.at(-1);
+        const upperExit = layout.upperPath.at(-1);
+        const dx = upperExit.x - lowerExit.x;
+        const dz = upperExit.z - lowerExit.z;
+        const rise = landing.bounds.max.y;
+        geometry.addSolid({
+          id: `${area.id}:stairs:landing:${connection.id}`,
+          layerId: 'stairs',
+          bounds: {
+            min: {
+              x: landing.bounds.min.x + dx,
+              y: floor + landing.bounds.min.y - rise,
+              z: landing.bounds.min.z + dz,
+            },
+            max: { x: landing.bounds.max.x + dx, y: floor, z: landing.bounds.max.z + dz },
+          },
+          shape: {
+            kind: 'prism',
+            points: landing.shape.points.map((point) => ({
+              x: point.x + dx,
+              z: point.z + dz,
+            })),
+          },
+          materialRole: cavern ? 'rock' : 'masonry',
+          materialColor: cavern ? cavernRockColor(biomeKey) : appearance.wallColor,
+          materialStyle: cavern ? 'rock' : appearance.wallMaterial,
+          source: 'generated',
+        });
+      }
     } else {
       const material = {
         materialRole: cavern ? 'rock' : 'masonry',
@@ -540,7 +587,11 @@ export function createInteriorAreaTerrain(
           }
         }
       }
-      if (connection.downDirection !== undefined && connection.kind === 'spiral-stairs') {
+      if (
+        connection.downDirection !== undefined &&
+        connection.kind === 'spiral-stairs' &&
+        connection.stairProfile !== 'hearthfold-compact-spiral'
+      ) {
         const column = layout.steps.find(({ id }) => id === 'column').bounds;
         const center = {
           x: (column.min.x + column.max.x) / 2,
@@ -597,6 +648,37 @@ export function createInteriorAreaTerrain(
           });
         }
       }
+    }
+    const guards = layout.lowerAreaId === areaId ? layout.lowerGuards : layout.upperGuards;
+    for (const guard of guards ?? []) {
+      const timber = guard.id !== 'center-post';
+      geometry.addSolid({
+        id: `${area.id}:stairs:${connection.id}:guard:${guard.id}`,
+        layerId: 'stairs',
+        bounds: {
+          min: { ...guard.bounds.min, y: floor + guard.bounds.min.y },
+          max: { ...guard.bounds.max, y: floor + guard.bounds.max.y },
+        },
+        ...(guard.shape?.kind === 'polyhedron'
+          ? {
+              shape: {
+                ...guard.shape,
+                vertices: guard.shape.vertices.map((point) => ({
+                  ...point,
+                  y: point.y + floor,
+                })),
+              },
+            }
+          : { shape: guard.shape }),
+        materialRole: timber ? 'timber' : cavern ? 'rock' : 'masonry',
+        materialColor: timber
+          ? 0x725039
+          : cavern
+            ? cavernRockColor(biomeKey)
+            : appearance.wallColor,
+        materialStyle: timber ? 'timber' : cavern ? 'rock' : appearance.wallMaterial,
+        source: 'generated',
+      });
     }
   }
   return { ...terrain, geometry: geometry.save() };

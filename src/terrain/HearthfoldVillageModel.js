@@ -98,7 +98,7 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
 
   if (profile.sourceVolumes) {
     for (const entry of profile.sourceVolumes) {
-      add(entry.name, entry.min, entry.max, {
+      const volume = add(entry.name, entry.min, entry.max, {
         subtract: entry.subtract,
         layer: entry.layer,
         ...(entry.shape
@@ -110,18 +110,80 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
             }
           : {}),
       });
+      if (profile.nativeInterior && entry.subtract) {
+        const contains = (at) =>
+          at &&
+          [0, 2].every(
+            (axis) => at[axis] >= entry.min[axis] - 1e-6 && at[axis] <= entry.max[axis] + 1e-6
+          );
+        const main = profile.sourceDoorPositions.main;
+        if (contains([main.x, 0, main.z]) && entry.min[1] < 0.01)
+          volume.id = `${spec.id}-entry-door`;
+        else {
+          const index = profile.sourceWindows.findIndex(
+            (window) =>
+              contains([window.x, window.sill, window.z]) &&
+              window.sill >= entry.min[1] - 1e-6 &&
+              window.sill < entry.max[1]
+          );
+          if (index >= 0) {
+            // Grips use the wall faces, not the shopfront's deeper visual reveal cut.
+            const window = profile.sourceWindows[index];
+            const normal = ['north', 'south'].includes(window.side) ? 'z' : 'x';
+            const axis = normal === 'x' ? 0 : 2;
+            const sign = ['south', 'east'].includes(window.side) ? 1 : -1;
+            const min = [...entry.min],
+              max = [...entry.max];
+            min[axis] = Math.min(
+              window[normal],
+              window[normal] - sign * profile.sourceWalls.thickness
+            );
+            max[axis] = Math.max(
+              window[normal],
+              window[normal] - sign * profile.sourceWalls.thickness
+            );
+            const reference = add(`window-reference-${index}`, min, max, { subtract: true });
+            reference.id = `${spec.id}-window-native-${index}`;
+          }
+        }
+      }
     }
     for (const door of profile.extraDoors
       ? [
-          { id: 'main', side: 'south', widthFeet: feet(profile.doorWidth), floor: 0 },
+          {
+            id: 'main',
+            side: profile.doorSide ?? 'south',
+            widthFeet: feet(profile.doorWidth),
+            floor: 0,
+          },
           ...profile.extraDoors,
         ]
       : []) {
-      if (door.floor !== 0) continue;
+      if (door.floor !== 0 || profile.floorMetres <= 0) continue;
       const at = profile.sourceDoorPositions[door.id];
       const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
       const along = normal === 'z' ? 'x' : 'z';
       const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
+      const addStep = (index, count, min, max) => {
+        const volume = add(`step-${door.id}-${index}`, min, max, { layer: 'stairs' });
+        volume.id =
+          index === count - 1
+            ? door.id === 'main'
+              ? `${spec.id}-porch`
+              : `${spec.id}-porch:${door.id}`
+            : `${spec.id}-entrance-step-${door.id}-${index}`;
+        volume.materialRole = 'masonry';
+        volume.materialColor = 0xa29c8d;
+        volume.materialStyle = 'stone';
+      };
+      const nativeSteps = profile.sourceEntranceSteps?.[door.id];
+      if (nativeSteps) {
+        if (!Array.isArray(nativeSteps) || !nativeSteps.length)
+          throw new Error('A native entrance requires its measured steps and supported threshold');
+        for (const [index, step] of nativeSteps.entries())
+          addStep(index, nativeSteps.length, step.min, step.max);
+        continue;
+      }
       for (let index = 0; index < 3; index++) {
         const depth = (3 - index) * 0.3;
         const wall = at[normal] - sign * 0.15;
@@ -135,23 +197,17 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
           [normal]: wall + sign * (depth + 0.15),
           y: (profile.floorMetres * (index + 1)) / 3,
         };
-        const volume = add(
-          `step-${door.id}-${index}`,
+        addStep(
+          index,
+          3,
           [Math.min(min.x, max.x), 0, Math.min(min.z, max.z)],
           [Math.max(min.x, max.x), max.y, Math.max(min.z, max.z)]
         );
-        volume.id =
-          index === 2
-            ? door.id === 'main'
-              ? `${spec.id}-porch`
-              : `${spec.id}-porch:${door.id}`
-            : `${spec.id}-entrance-step-${door.id}-${index}`;
-        volume.materialRole = 'masonry';
-        volume.materialColor = 0xa29c8d;
-        volume.materialStyle = 'stone';
       }
     }
     for (const door of profile.extraDoors.filter(({ floor }) => floor > 0)) {
+      // Adjoining wall walks supply these approaches, not a floating porch.
+      if (profile.wallWalkEntrances?.includes(door.id)) continue;
       const at = profile.sourceDoorPositions[door.id];
       const normal = ['north', 'south'].includes(door.side) ? 'z' : 'x';
       const sign = ['south', 'east'].includes(door.side) ? 1 : -1;
@@ -242,19 +298,22 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
     add(
       'home-entry-step',
       [doorX - profile.doorWidth / 2 - 0.2, profile.floorMetres / 2, z1],
-      [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.6]
+      [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.6],
+      { layer: 'stairs' }
     ).id = `${spec.id}-porch`;
     if (feet(profile.floorMetres) > MAX_STEP_HEIGHT_FEET) {
       const landing = add(
         'entry-landing',
         [doorX - profile.doorWidth / 2 - 0.2, 0, z1 + 0.25],
-        [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.95]
+        [doorX + profile.doorWidth / 2 + 0.2, profile.floorMetres, z1 + 0.95],
+        { layer: 'stairs' }
       );
       landing.id = `${spec.id}-entrance-landing`;
       const step = add(
         'entry-approach',
         [doorX - profile.doorWidth / 2 - 0.3, 0, z1 + 0.95],
-        [doorX + profile.doorWidth / 2 + 0.3, profile.floorMetres / 2, z1 + 1.4]
+        [doorX + profile.doorWidth / 2 + 0.3, profile.floorMetres / 2, z1 + 1.4],
+        { layer: 'stairs' }
       );
       step.id = `${spec.id}-entrance-approach`;
       for (const volume of [landing, step]) {
@@ -293,7 +352,8 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
       add(
         `home-${door.id}-step`,
         [stepMin.x, stepMin.y, stepMin.z],
-        [stepMax.x, stepMax.y, stepMax.z]
+        [stepMax.x, stepMax.y, stepMax.z],
+        { layer: 'stairs' }
       ).id = `${spec.id}-porch:${door.id}`;
     }
   } else if (profile.version.includes('receiving-storehouse')) {

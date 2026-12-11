@@ -54,6 +54,30 @@ test('public actor size accepts finite positive scaling and rejects invalid dime
   }
 });
 
+test('authorized capstan controls accept bounded public coordinates and reject private or oversized metadata', () => {
+  const state = JSON.parse(JSON.stringify(wire.observerState));
+  const mapId = state.publicScene.presentation.mapId;
+  state.doors = [
+    {
+      id: 'gate',
+      name: 'Gate capstan',
+      open: true,
+      locked: false,
+      control: {
+        kind: 'portcullis',
+        mapId,
+        bounds: { min: { x: 5, y: 0, z: 5 }, max: { x: 13, y: 6, z: 11 } },
+      },
+    },
+  ];
+  expect(validatePlayerState(state)).toBe(state);
+  state.doors[0].control.structureId = 'private-building';
+  expect(() => validatePlayerState(state)).toThrow(/door controls/i);
+  delete state.doors[0].control.structureId;
+  state.doors[0].control.bounds.max.x = 1000;
+  expect(() => validatePlayerState(state)).toThrow(/door controls/i);
+});
+
 test('adjoining-room previews reject private map metadata and malformed geometry', () => {
   const state = JSON.parse(JSON.stringify(wire.observerState));
   const encoded = (values) => Buffer.from(new Float32Array(values).buffer).toString('base64');

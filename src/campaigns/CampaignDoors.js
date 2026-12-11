@@ -4,6 +4,7 @@ import { isHearthfoldBuilding } from '../terrain/generation/HearthfoldCottage.js
 import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
 import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
+import { hearthfoldGateControls, hearthfoldPortcullis } from './HearthfoldGatehouse.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
@@ -144,6 +145,7 @@ export function nearbyDoors(world, observer, options = {}) {
   const logical = (world.getLogicalPassages?.(observer.mapId) || [])
     .filter((passage) => {
       if (!['door', 'trap-door'].includes(passage.kind)) return false;
+      if (hearthfoldPortcullis(world, passage)) return false;
       const map = world.getMapSnapshot(observer.mapId);
       const end = passage.ends?.find((entry) => entry.mapId === observer.mapId) || passage;
       if (passage.kind === 'trap-door') {
@@ -184,7 +186,33 @@ export function nearbyDoors(world, observer, options = {}) {
       return world.hasSurfaceLineOfSight(position, target, sight);
     })
     .map((passage) => ({ ...passage, name: passage.kind === 'trap-door' ? 'Trap door' : 'Door' }));
-  return [...physical, ...logical];
+  const controls = hearthfoldGateControls(world, observer.mapId)
+    .filter(({ control }) => {
+      const map = world.getMapSnapshot(observer.mapId),
+        scale = 5 / map.grid.tileWorldSize;
+      const local = {
+        x: observer.world.x * scale,
+        y: observer.world.y * scale + 4,
+        z: observer.world.z * scale,
+      };
+      const nearest = Object.fromEntries(
+        AXES.map((axis) => [
+          axis,
+          clamp(local[axis], control.bounds.min[axis], control.bounds.max[axis]),
+        ])
+      );
+      if (Math.max(...AXES.map((axis) => Math.abs(local[axis] - nearest[axis]))) > 5 + EPSILON)
+        return false;
+      const target = world.toCampaignPosition(
+        observer.mapId,
+        Object.fromEntries(AXES.map((axis) => [axis, nearest[axis] / scale]))
+      );
+      return world.hasSurfaceLineOfSight(position, target, sight);
+    })
+    .map(({ door, name, control }) => ({ ...door, name, control }));
+  return [
+    ...new Map([...physical, ...logical, ...controls].map((door) => [door.id, door])).values(),
+  ];
 }
 
 export function logicalDoorwayOccupied(world, door, creatures) {

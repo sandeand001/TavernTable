@@ -38,6 +38,7 @@ import {
 } from './ConstructionMaterials.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { isHearthfoldBuilding } from '../../terrain/generation/HearthfoldCottage.js';
+import { isHearthfoldCityWall } from '../../terrain/HearthfoldCityWalls.js';
 import { hearthfoldBuildingInteriorSpec } from '../../campaigns/HearthfoldBuildingView.js';
 import { buildConstructionDetails } from './ConstructionDetails.js';
 import { updateLogicalPassageMarkers } from './LogicalPassageMarkers.js';
@@ -49,6 +50,7 @@ import {
 import {
   buildConstructionAssets,
   advanceConstructionAnimations,
+  inheritPortcullisAnimationState,
   clipConstructionReplacementFace,
   hearthfoldChapelFloorReady,
   hearthfoldVillageDeckReady,
@@ -306,7 +308,10 @@ export class TerrainRebuilder {
       scene,
       specs,
       three: threeNs,
-      worldUnitsPerFoot: specs.length ? gm.spatial.tileWorldSize / 5 : null,
+      worldUnitsPerFoot:
+        specs.length || activeMap?.terrain.portcullises?.length
+          ? gm.spatial.tileWorldSize / 5
+          : null,
       visibleLayers: gm.terrainEngine?.visibleLayers ?? null,
       modelAssetCache: gm.modelAssetCache,
     });
@@ -785,13 +790,20 @@ export class TerrainRebuilder {
     if (details) details.material = mesh.material;
     const previousAssets = mesh.getObjectByName?.('ConstructionAssets');
     if (previousAssets !== assets) {
+      inheritPortcullisAnimationState(previousAssets, assets);
       releaseConstructionAssets(previousAssets);
       if (assets) {
         mesh.add(assets);
-        if (assets._constructionMotion?.length)
+        if (
+          assets._constructionMotion?.length ||
+          assets._roofCutaways?.length ||
+          assets._portcullisAssets?.length
+        ) {
+          advanceConstructionAnimations(assets, performance.now(), gm);
           assets._stopConstructionAnimation = gm.threeSceneManager.addAnimationCallback(
-            (timestamp) => advanceConstructionAnimations(assets, timestamp)
+            (timestamp) => advanceConstructionAnimations(assets, timestamp, gm)
           );
+        }
       }
       if (
         (nativeInterior ||
@@ -892,18 +904,22 @@ export class TerrainRebuilder {
     visibleLayers,
     modelAssetCache,
   }) {
+    const gm = this.gameManager;
+    const portcullises =
+      gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.portcullises || [];
     const candidates = specs.filter(
       (spec) =>
         isVillageExterior(spec) ||
         isDungeonWall(spec) ||
         isHearthfoldWall(spec) ||
+        isHearthfoldCityWall(spec) ||
         isHearthfoldBuilding(spec)
     );
-    if (!modelAssetCache?.getModel || !candidates.length) {
+    if (!modelAssetCache?.getModel || (!candidates.length && !portcullises.length)) {
       this._constructionAssetRequest = null;
       return null;
     }
-    const signature = JSON.stringify([candidates, worldUnitsPerFoot, visibleLayers]);
+    const signature = JSON.stringify([candidates, portcullises, worldUnitsPerFoot, visibleLayers]);
     const previous = this._constructionAssetRequest;
     if (previous?.signature === signature && previous.scene === scene) return previous.assets;
 
@@ -911,6 +927,7 @@ export class TerrainRebuilder {
     this._constructionAssetRequest = request;
     buildConstructionAssets({
       specs: candidates,
+      portcullises,
       three,
       worldUnitsPerFoot,
       visibleLayers,

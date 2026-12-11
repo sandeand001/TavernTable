@@ -21,8 +21,11 @@ import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/Surface
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 
-import { navigationGeometry } from '../../../src/scene/token-adapter/movement/SurfaceMotion.js';
-import { interiorStairLayout } from '../../../src/campaigns/InteriorStairGeometry.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
+import {
+  interiorStairLayout,
+  interiorStairTravelCost,
+} from '../../../src/campaigns/InteriorStairGeometry.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { buildExteriorCavernWallGeometry } from '../../../src/scene/terrain/ExteriorCavernWallView.js';
 import { interiorFootprint } from '../../../src/scene/terrain/InteriorFootprint.js';
@@ -2138,6 +2141,105 @@ test('independent openings cannot overlap on one floor, but a continuous shaft c
   ).not.toThrow();
 });
 
+test('the opt-in compact spiral has normal risers, a round well and a supported top exit', () => {
+  const plan = {
+    version: 1,
+    floors: [
+      { id: 'lower', elevationFeet: 0 },
+      { id: 'upper', elevationFeet: 40 / 3 },
+    ],
+    areas: [
+      { id: 'a', floorId: 'lower', xFeet: 0, zFeet: 0, widthFeet: 45, depthFeet: 50 },
+      { id: 'b', floorId: 'upper', xFeet: 10, zFeet: 0, widthFeet: 25, depthFeet: 25 },
+    ],
+    connections: [
+      {
+        id: 'compact',
+        kind: 'spiral-stairs',
+        stairProfile: 'hearthfold-compact-spiral',
+        ends: [
+          { areaId: 'a', xFeet: 15, zFeet: 5 },
+          { areaId: 'b', xFeet: 20, zFeet: 5 },
+        ],
+      },
+    ],
+  };
+  const before = JSON.parse(JSON.stringify(plan));
+  const flight = interiorStairLayout(plan, plan.connections[0]);
+  const steps = flight.steps.filter(({ id }) => id.startsWith('step-'));
+  const tops = steps.map(({ bounds }) => bounds.max.y);
+  expect(Math.max(...tops.map((top, index) => top - (tops[index - 1] ?? 0)))).toBeLessThanOrEqual(
+    2 / 3
+  );
+  expect(flight.upperOpening.max.x - flight.upperOpening.min.x).toBeCloseTo(6);
+  const lower = createInteriorAreaTerrain(plan, 'a', {
+    biomeKey: 'dungeon',
+    seed: 1,
+    connectorFixtureVersion: 4,
+  });
+  const upper = createInteriorAreaTerrain(plan, 'b', {
+    biomeKey: 'dungeon',
+    seed: 1,
+    connectorFixtureVersion: 4,
+  });
+  for (const [area, terrain, path] of [
+    [plan.areas[0], lower, flight.lowerPath.slice(1, -1)],
+    [plan.areas[1], upper, flight.upperPath.slice(-2)],
+  ]) {
+    const geometry = new TerrainGeometry({
+      widthFeet: area.widthFeet,
+      depthFeet: area.depthFeet,
+      getTerrainHeightFeet: (x, z) => terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] * 1.5,
+    });
+    geometry.load(terrain.geometry);
+    const end = area.id === 'a' ? flight.lower : flight.upper;
+    const floor = terrain.heights[end.zFeet / 5][end.xFeet / 5] * 1.5;
+    for (const point of path) {
+      const support = geometry.findSupport(point.x, point.z, {
+        belowFeet: floor + point.y + 1e-5,
+        clearanceFeet: 5,
+      });
+      expect(support?.heightFeet).toBeCloseTo(floor + point.y);
+    }
+    if (area.id === 'a') {
+      const navigation = {
+        widthFeet: area.widthFeet,
+        depthFeet: area.depthFeet,
+        findSupport: geometry.findSupport.bind(geometry),
+        isSpaceClear: geometry.isSpaceClear.bind(geometry),
+        isGroundSpaceClear: geometry.isGroundSpaceClear.bind(geometry),
+        isSweptSpaceClear: geometry.isSweptSpaceClear.bind(geometry),
+        isSweptGroundSpaceClear: geometry.isSweptGroundSpaceClear.bind(geometry),
+        isCurvedSupport: geometry.isCurvedSupport.bind(geometry),
+        getNavigationPoints: () =>
+          flight.lowerPath.slice(0, -1).map((point) => ({ ...point, y: floor + point.y })),
+      };
+      const range = buildSurfaceRange({
+        geometry: navigation,
+        start: { gridX: flight.lower.xFeet / 5, gridY: flight.lower.zFeet / 5, heightFeet: floor },
+        speedFeet: interiorStairTravelCost(flight),
+      });
+      const top = flight.lowerPath.at(-2);
+      expect(
+        getSurfaceRoute(range, Math.floor(top.x / 5), Math.floor(top.z / 5), {
+          heightFeet: floor + top.y,
+        })
+      ).not.toBeNull();
+    }
+    if (area.id === 'b') {
+      const { min, max } = flight.upperOpening;
+      const corner = geometry.findSupport(min.x + 0.1, min.z + 0.1, {
+        belowFeet: floor + 1e-5,
+      });
+      expect(corner?.heightFeet).toBeCloseTo(floor);
+      expect(
+        geometry.findSupport(min.x + 1, (min.z + max.z) / 2, { belowFeet: floor + 1e-5 })
+      ).toBeNull();
+    }
+  }
+  expect(plan).toEqual(before);
+});
+
 test.each(
   ['dungeon', 'cavern'].flatMap((biomeKey) =>
     ['stairs', 'spiral-stairs', 'ramp'].map((kind) => [biomeKey, kind])
@@ -2954,6 +3056,14 @@ test.each(['stairs', 'spiral-stairs', 'ramp'])(
       allowed: true,
       costFeet: 5,
     });
+    if (kind === 'ramp') {
+      const nearTop = points.find((point) => Math.abs(point.y - 8.75) < 1e-5);
+      actor.world = { x: nearTop.x / 5, y: nearTop.y / 5, z: nearTop.z / 5 };
+      expect(getConnectionTravelOption(gm, actor, passageId)).toMatchObject({
+        allowed: true,
+        costFeet: 10,
+      });
+    }
     const malformed = JSON.parse(JSON.stringify(assets));
     malformed.maps[0].stairNavigationPoints[0].x = -5;
     expect(() => validatePlayerAssets(malformed)).toThrow(/stair navigation/i);

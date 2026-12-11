@@ -7,12 +7,16 @@ import {
   plannedDungeonWallSpec,
   plannedDungeonShapeWallSpecs,
   advanceConstructionAnimations,
+  inheritPortcullisAnimationState,
   publicNativeBuildingModelsReady,
 } from '../../../../src/scene/terrain/ConstructionAssets.js';
 import { createDungeonAreaWalls } from '../../../../src/campaigns/InteriorDungeonWalls.js';
 import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
 import { TerrainGeometry } from '../../../../src/terrain/TerrainGeometry.js';
-import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
+import {
+  createStructure,
+  structureVolumes,
+} from '../../../../src/terrain/ConstructionBlueprints.js';
 import { buildingLocalToFeet } from '../../../../src/terrain/BuildingModel.js';
 import { getConstructionAppearance } from '../../../../src/config/biome/ConstructionPalettes.js';
 import {
@@ -24,8 +28,22 @@ import {
   createHearthfoldSmithy,
 } from '../../../../src/terrain/generation/HearthfoldCottage.js';
 import { buildConstructionDetails } from '../../../../src/scene/terrain/ConstructionDetails.js';
-import { createHearthfoldVillageSupport } from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
+import {
+  createHearthfoldVillageSupport,
+  hearthfoldVillageModules,
+} from '../../../../src/terrain/generation/HearthfoldVillageSupport.js';
 import { HEARTHFOLD_VILLAGE_SUPPORT } from '../../../../src/config/assets/HearthfoldVillageAssets.js';
+import { createHearthfoldCityWall } from '../../../../src/terrain/HearthfoldCityWalls.js';
+import { HEARTHFOLD_DEFENCE_SOURCE_MODELS } from '../../../../src/config/assets/HearthfoldDefenceAssets.js';
+import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder.js';
+import { PickingService } from '../../../../src/scene/picking/PickingService.js';
+import { volumeCell } from '../../../../src/terrain/TerrainVolumeShape.js';
+
+function constructionFrames(assets, from, to, gm) {
+  for (let timestamp = from + 16; timestamp < to; timestamp += 16)
+    advanceConstructionAnimations(assets, timestamp, gm);
+  advanceConstructionAnimations(assets, to, gm);
+}
 
 test('new native public shells replace proxy solids only after all of their source parts are ready', () => {
   const profile = HEARTHFOLD_VILLAGE_SUPPORT.windmill;
@@ -98,6 +116,450 @@ const assemble = (specs, options) =>
     ...options,
   });
 const bounds = (object) => new three.Box3().setFromObject(object, true);
+
+test('outdoor native roof ranges remain physical but do not capture ground movement clicks', () => {
+  const scene = new three.Scene(),
+    camera = new three.OrthographicCamera(-2, 2, 2, -2, 0.1, 100);
+  camera.position.set(1, 10, 1);
+  camera.lookAt(1, 0, 1);
+  camera.updateMatrixWorld(true);
+  const roof = new three.BoxGeometry(2, 0.1, 2).translate(1, 2.05, 1);
+  const floor = new three.PlaneGeometry(10, 10).rotateX(-Math.PI / 2).translate(5, 0, 5);
+  const terrain = new three.Mesh(
+    mergeGeometries([roof, floor]),
+    new three.MeshBasicMaterial({ side: three.DoubleSide })
+  );
+  terrain.name = 'TerrainMesh';
+  const assets = new three.Group();
+  assets.name = 'ConstructionAssets';
+  const volume = {
+    id: 'open-native-roof',
+    bounds: { min: { x: 0, y: 10, z: 0 }, max: { x: 10, y: 10.5, z: 10 } },
+  };
+  assets._roofCutaways = [{ roofs: [{ volume, cell: volumeCell(volume) }] }];
+  scene.add(terrain, assets);
+  scene.updateMatrixWorld(true);
+  let selected = { id: 'walker', mapId: 'outside', world: { x: 0.5, y: 0, z: 0.5 } };
+  const geometry = {
+    hasVolumes: true,
+    findSupport: (_x, _z, { belowFeet }) => ({
+      id: belowFeet > 9 ? 'roof' : 'terrain',
+      layerId: belowFeet > 9 ? 'roof' : 'ground',
+    }),
+  };
+  const gm = {
+    campaignMapId: 'outside',
+    cols: 10,
+    rows: 10,
+    is3DModeActive: () => true,
+    getTerrainHeight: () => 0,
+    spatial: {
+      tileWorldSize: 1,
+      worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+    },
+    terrainEngine: { geometry },
+    threeSceneManager: {
+      three,
+      scene,
+      camera,
+      canvas: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 200, height: 200 }) },
+    },
+    token3DAdapter: { getSelectedToken: () => selected, pickTokenByRay: () => null },
+  };
+  const picker = new PickingService({ gameManager: gm });
+  try {
+    expect(picker.pickGroundSync(100, 100).world.y).toBeCloseTo(0);
+    selected.world.y = 2.1;
+    expect(picker.pickGroundSync(100, 100).world.y).toBeCloseTo(2.1);
+    selected.world.y = 0;
+    selected.flightActive = true;
+    expect(picker.pickGroundSync(100, 100).world.y).toBeCloseTo(2.1);
+    selected.flightActive = false;
+    gm.token3DAdapter.isWallAttached = () => true;
+    expect(picker.pickGroundSync(100, 100).world.y).toBeCloseTo(2.1);
+    selected = null;
+    expect(picker.pickGroundSync(100, 100).world.y).toBeCloseTo(2.1);
+  } finally {
+    roof.dispose();
+    floor.dispose();
+    terrain.geometry.dispose();
+    terrain.material.dispose();
+  }
+});
+
+test.each(['host', 'player'])(
+  'a native portcullis visibly animates for a %s observer without scaling its frame',
+  async (observer) => {
+    const spec = createStructure(
+      createHearthfoldVillageSupport('cityGatehouse', { id: 'gate', xFeet: 70, zFeet: 70 })
+    );
+    const cache = {
+      getModel: async () =>
+        new three.Group().add(
+          new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial())
+        ),
+    };
+    const assets = await assemble([spec], { modelAssetCache: cache });
+    const definition = HEARTHFOLD_VILLAGE_SUPPORT.cityGatehouse.portcullis;
+    const model = assets.getObjectByName(`ConstructionAsset:${spec.id}:${definition.modelKey}`);
+    const raised = model.position.clone(),
+      scale = model.scale.clone();
+    const door = {
+      kind: 'door',
+      version: 5,
+      open: true,
+      building: { ownerMapId: 'outside', structureId: spec.id },
+    };
+    const published = {
+      kind: 'door',
+      open: true,
+      door: { mechanism: 'portcullis', center: assets._portcullisAssets[0].center },
+    };
+    const state = observer === 'host' ? door : published;
+    const gm = { campaignMapId: 'outside', campaignWorld: { getLogicalPassages: () => [state] } };
+    try {
+      advanceConstructionAnimations(assets, 0, gm);
+      expect(model.position.equals(raised)).toBe(true);
+      state.open = false;
+      advanceConstructionAnimations(assets, 16, gm);
+      expect(model.position.equals(raised)).toBe(true);
+      constructionFrames(assets, 16, 766, gm);
+      expect(model.position.y).toBeGreaterThan(0);
+      expect(model.position.y).toBeLessThan(raised.y);
+      constructionFrames(assets, 766, 1516, gm);
+      expect(model.position.y).toBeCloseTo(
+        raised.y - ((definition.raisedMetres - definition.closedMetres) * unit) / 0.3
+      );
+      expect(model.position.x).toBe(raised.x);
+      expect(model.position.z).toBe(raised.z);
+      expect(model.scale.equals(scale)).toBe(true);
+      state.open = true;
+      advanceConstructionAnimations(assets, 1600, gm);
+      constructionFrames(assets, 1600, 1975, gm);
+      const intermediate = model.position.y;
+      expect(intermediate).toBeGreaterThan(0);
+      expect(intermediate).toBeLessThan(raised.y);
+      state.open = false;
+      advanceConstructionAnimations(assets, 1975, gm);
+      expect(model.position.y).toBe(intermediate);
+      constructionFrames(assets, 1975, 2350, gm);
+      expect(model.position.y).toBeCloseTo(0);
+      state.open = true;
+      advanceConstructionAnimations(assets, 2400, gm);
+      constructionFrames(assets, 2400, 3900, gm);
+      expect(model.position.equals(raised)).toBe(true);
+    } finally {
+      releaseConstructionAssets(assets);
+    }
+  }
+);
+
+test('a public-only portcullis builds a separate movable original model instead of a static pooled prop', async () => {
+  const definition = HEARTHFOLD_VILLAGE_SUPPORT.cityGatehouse.portcullis;
+  const published = {
+    id: 'published-gate',
+    modelKey: definition.modelKey,
+    positionFeet: { x: 70, y: 15, z: 70 },
+    angleRadians: Math.PI / 2,
+    scaleFeet: 10 / 3,
+    dropFeet: 15,
+    center: { x: 70, y: 0, z: 70 },
+  };
+  const cache = {
+    getModel: async () =>
+      new three.Group().add(
+        new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial())
+      ),
+  };
+  const assets = await buildConstructionAssets({
+    specs: [],
+    portcullises: [published],
+    three,
+    worldUnitsPerFoot: unit,
+    modelAssetCache: cache,
+    strict: true,
+  });
+  const door = {
+    id: published.id,
+    kind: 'door',
+    open: true,
+    door: { mechanism: 'portcullis', center: published.center },
+  };
+  const gm = { campaignMapId: 'outside', campaignWorld: { getLogicalPassages: () => [door] } };
+  try {
+    expect(assets._portcullisAssets).toHaveLength(1);
+    const model = assets._portcullisAssets[0].model;
+    advanceConstructionAnimations(assets, 5000, gm);
+    expect(model.position.y).toBeCloseTo(3);
+    door.open = false;
+    advanceConstructionAnimations(assets, 5100, gm);
+    constructionFrames(assets, 5100, 5850, gm);
+    expect(model.position.y).toBeCloseTo(1.5);
+    expect(model.scale.x).toBeCloseTo(2 / 3);
+    expect(model.userData.animatedConstruction).toBe(true);
+    constructionFrames(assets, 5850, 6600, gm);
+    expect(model.position.y).toBeCloseTo(0);
+    door.open = true;
+    advanceConstructionAnimations(assets, 6700, gm);
+    advanceConstructionAnimations(assets, 16700, gm);
+    expect(model.position.y).toBeGreaterThan(0);
+    expect(model.position.y).toBeLessThan(3);
+    constructionFrames(assets, 16700, 18200, gm);
+    expect(model.position.y).toBeCloseTo(3);
+  } finally {
+    releaseConstructionAssets(assets);
+  }
+});
+
+test('a saved closed gate initializes closed and an observer rebuild preserves its moving height and remaining travel', async () => {
+  const spec = createStructure(
+    createHearthfoldVillageSupport('cityGatehouse', { id: 'gate', xFeet: 70, zFeet: 70 })
+  );
+  const cache = {
+    getModel: async () =>
+      new three.Group().add(
+        new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial())
+      ),
+  };
+  const first = await assemble([spec], { modelAssetCache: cache });
+  const second = await assemble([spec], { modelAssetCache: cache });
+  const state = { kind: 'door', open: false, building: { structureId: spec.id } };
+  const gm = { campaignMapId: 'outside', campaignWorld: { getLogicalPassages: () => [state] } };
+  try {
+    advanceConstructionAnimations(first, 10000, gm);
+    expect(first._portcullisAssets[0].model.position.y).toBeCloseTo(0);
+    expect(first._portcullisAssets[0].motion).toBeUndefined();
+    state.open = true;
+    advanceConstructionAnimations(first, 10100, gm);
+    constructionFrames(first, 10100, 10600, gm);
+    const height = first._portcullisAssets[0].model.position.y;
+    expect(height).toBeGreaterThan(0);
+    expect(height).toBeLessThan(3);
+    inheritPortcullisAnimationState(first, second);
+    advanceConstructionAnimations(second, 10600, gm);
+    expect(second._portcullisAssets[0].model.position.y).toBeCloseTo(height);
+    constructionFrames(second, 10600, 11100, gm);
+    expect(second._portcullisAssets[0].model.position.y).toBeGreaterThan(height);
+    constructionFrames(second, 11100, 11600, gm);
+    expect(second._portcullisAssets[0].model.position.y).toBeCloseTo(3);
+  } finally {
+    releaseConstructionAssets(first);
+    releaseConstructionAssets(second);
+  }
+});
+
+test.each([0, Math.PI / 2])(
+  'an outdoor native stable at rotation %s cuts only the selected or focused sprite roof range',
+  async (rotation) => {
+    const originalSpec = createStructure(
+      createHearthfoldVillageSupport('cityPublicStable', {
+        id: 'stable',
+        xFeet: 200,
+        zFeet: 70,
+      })
+    );
+    const spec = { ...originalSpec, angleRadians: originalSpec.angleRadians + rotation };
+    const other = createStructure(
+      createHearthfoldVillageSupport('cityPublicStable', {
+        id: 'other-stable',
+        xFeet: 280,
+        zFeet: 70,
+      })
+    );
+    const cache = {
+      getModel: async () =>
+        new three.Group().add(
+          new three.Mesh(new three.BoxGeometry(1, 1, 1), new three.MeshBasicMaterial())
+        ),
+    };
+    const assets = await assemble([spec, other], { modelAssetCache: cache });
+    const roofKeys = new Set(
+      hearthfoldVillageModules(spec)
+        .filter((part) => part.layer === 'roof')
+        .map((part) => part.modelKey)
+    );
+    const geometries = new Set();
+    for (const root of assets.children)
+      if (
+        root.userData.structureId === spec.id &&
+        roofKeys.has(root.name.replace(`ConstructionAsset:${spec.id}:`, ''))
+      )
+        root.traverse((child) => {
+          if (child.isMesh) geometries.add(child.geometry.uuid);
+        });
+    const belongsTo = (object, id) => {
+      if (object.userData.structureIds?.includes(id)) return true;
+      for (let root = object; root; root = root.parent)
+        if (root.userData.structureId === id) return true;
+      return false;
+    };
+    const visible = (id = null) => {
+      let count = 0;
+      assets.traverseVisible((child) => {
+        if (child.isMesh && geometries.has(child.geometry.uuid) && (!id || belongsTo(child, id)))
+          count++;
+      });
+      return count;
+    };
+    const roofs = structureVolumes(spec).filter(
+      (volume) => volume.layerId === 'roof' && volume.operation === 'add'
+    );
+    const under = (volume) => ({
+      x: ((volume.bounds.min.x + volume.bounds.max.x) * unit) / 2,
+      y: 0,
+      z: ((volume.bounds.min.z + volume.bounds.max.z) * unit) / 2,
+    });
+    const firstRange = under(roofs[0]),
+      secondRange = under(roofs.at(-1));
+    const original = visible(),
+      otherOriginal = visible(other.id),
+      sprite = { id: 'observer', mapId: 'outside', world: firstRange };
+    let selected = null;
+    const gm = {
+      campaignMapId: 'outside',
+      spatial: { tileWorldSize: 1 },
+      placedTokens: [sprite],
+      token3DAdapter: { getSelectedToken: () => selected },
+      campaignView: { focusTokenId: null },
+    };
+    try {
+      expect(original).toBeGreaterThan(0);
+      advanceConstructionAnimations(assets, 0, gm);
+      expect(visible()).toBe(original);
+      selected = sprite;
+      advanceConstructionAnimations(assets, 16, gm);
+      expect(visible()).toBeLessThan(original);
+      expect(visible(spec.id)).toBeGreaterThan(0);
+      expect(visible(other.id)).toBe(otherOriginal);
+      sprite.world = {
+        x: (firstRange.x + secondRange.x) / 2,
+        y: 0,
+        z: (firstRange.z + secondRange.z) / 2,
+      };
+      advanceConstructionAnimations(assets, 32, gm);
+      expect(visible()).toBe(original);
+      sprite.world = { ...firstRange, y: 8 };
+      advanceConstructionAnimations(assets, 48, gm);
+      expect(visible()).toBe(original);
+      sprite.world = secondRange;
+      advanceConstructionAnimations(assets, 64, gm);
+      expect(visible(spec.id)).toBeGreaterThan(0);
+      expect(visible()).toBeLessThan(original);
+      expect(visible(other.id)).toBe(otherOriginal);
+      selected = null;
+      advanceConstructionAnimations(assets, 80, gm);
+      expect(visible()).toBe(original);
+      gm.campaignView.focusTokenId = sprite.id;
+      advanceConstructionAnimations(assets, 96, gm);
+      expect(visible()).toBeLessThan(original);
+      gm.campaignView.focusTokenId = null;
+      advanceConstructionAnimations(assets, 112, gm);
+      expect(visible()).toBe(original);
+    } finally {
+      releaseConstructionAssets(assets);
+    }
+  }
+);
+
+test('the live terrain rebuilder requests native wall originals instead of leaving their procedural proxies', async () => {
+  const scene = new three.Scene();
+  const rebuilder = new TerrainRebuilder({
+    gameManager: { threeSceneManager: { scene } },
+    builder: {},
+  });
+  const ready = new Promise((resolve) => {
+    rebuilder.request = jest.fn(resolve);
+  });
+  const cache = {
+    getModel: jest.fn(async () => {
+      const model = new three.Group(),
+        mesh = new three.Mesh(new three.BoxGeometry(2, 2, 1.2), new three.MeshBasicMaterial());
+      mesh.position.y = 1;
+      model.add(mesh);
+      return model;
+    }),
+  };
+  const spec = createStructure(createHearthfoldCityWall({ id: 'live-wall', xFeet: 50, zFeet: 50 }));
+  const options = { scene, specs: [spec], three, worldUnitsPerFoot: unit, modelAssetCache: cache };
+  expect(rebuilder._prepareConstructionAssets(options)).toBeNull();
+  expect(cache.getModel).toHaveBeenCalled();
+  await ready;
+  const assets = rebuilder._prepareConstructionAssets(options);
+  expect(assets.children.some((child) => child.userData.structureId === spec.id)).toBe(true);
+  expect(
+    assets.userData.replacements.some((replacement) => replacement.structureId === spec.id)
+  ).toBe(true);
+  releaseConstructionAssets(assets);
+});
+
+test('native city-wall models retain source scale and clip their actual geometry at an angled junction', async () => {
+  const first = createStructure(createHearthfoldCityWall({ id: 'run-a', xFeet: 100, zFeet: 100 }));
+  const half = first.lengthFeet / 2,
+    angle = Math.PI / 4,
+    node = { x: 100 + half, z: 100 };
+  const second = createStructure(
+    createHearthfoldCityWall({
+      id: 'run-b',
+      xFeet: node.x + half * Math.cos(angle),
+      zFeet: node.z + half * Math.sin(angle),
+      angleRadians: angle,
+    })
+  );
+  const bodyKey = HEARTHFOLD_DEFENCE_SOURCE_MODELS.HF_Cas_Body_Straight_01;
+  const topKey = HEARTHFOLD_DEFENCE_SOURCE_MODELS.HF_Cas_Top_Straight_01;
+  const models = new Map(
+    [
+      [bodyKey, [2, 2, 1.2]],
+      [topKey, [2, 1.1, 1.2]],
+    ].map(([key, size]) => {
+      const model = new three.Group(),
+        mesh = new three.Mesh(new three.BoxGeometry(...size), new three.MeshBasicMaterial());
+      mesh.position.y = size[1] / 2;
+      model.add(mesh);
+      return [key, model];
+    })
+  );
+  const original = [...models.values()].map((model) =>
+    model.children[0].geometry.getAttribute('position').array.slice()
+  );
+  const cache = { getModel: jest.fn(async (key) => models.get(key)?.clone(true) ?? null) };
+  const assets = await assemble([first, second], { modelAssetCache: cache, strict: true });
+  assets.updateMatrixWorld(true);
+  for (const [spec, sign] of [
+    [first, 1],
+    [second, -1],
+  ]) {
+    const modules = assets.children.filter((child) =>
+      child.name.startsWith(`ConstructionAsset:${spec.id}:`)
+    );
+    expect(modules.length).toBeGreaterThan(0);
+    for (const module of modules) {
+      const positions = module.geometry.getAttribute('position');
+      for (let index = 0; index < positions.count; index++) {
+        const point = new three.Vector3()
+          .fromBufferAttribute(positions, index)
+          .applyMatrix4(module.matrixWorld);
+        const side =
+          (point.x / unit - node.x) * Math.cos(angle / 2) +
+          (point.z / unit - node.z) * Math.sin(angle / 2);
+        expect(sign * side).toBeLessThanOrEqual(1e-3);
+      }
+    }
+  }
+  [...models.values()].forEach((model, index) =>
+    expect(model.children[0].geometry.getAttribute('position').array).toEqual(original[index])
+  );
+  const points = [{ x: 1, y: 1, z: 1 }];
+  const clip = (id) =>
+    clipConstructionReplacementFace({
+      source: { id, structureId: first.id },
+      points,
+      replacements: assets.userData.replacements,
+    });
+  expect(clip(`${first.id}-native-body`)).toEqual([]);
+  expect(clip(`${first.id}-native-cap-start`)).toEqual([points]);
+  releaseConstructionAssets(assets);
+});
 
 test('native mill motion is not frozen by repeated-mesh instancing and releases its frame subscription', async () => {
   const source = new three.Group();

@@ -790,6 +790,7 @@ class PublishedMaps {
         name: connection.name,
         open: connection.open === true,
         locked: connection.locked === true,
+        ...(connection.control ? { control: connection.control } : {}),
       })),
       location: world
         .listLocations()

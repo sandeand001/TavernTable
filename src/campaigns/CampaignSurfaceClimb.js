@@ -27,7 +27,8 @@ const unavailable = (message, code = 'unavailable') => {
 };
 const lerp = (a, b, ratio) =>
   Object.fromEntries(axes.map((axis) => [axis, a[axis] + (b[axis] - a[axis]) * ratio]));
-const mapsOf = (world, mapId) => world.listLocationMaps(mapId).map(({ id }) => world.getMap(id));
+const readMap = (world, id) => world.getMapSnapshot?.(id) ?? world.getMap(id);
+const mapsOf = (world, mapId) => world.listLocationMaps(mapId).map(({ id }) => readMap(world, id));
 const dot = (a, b) => a.x * b.x + a.z * b.z;
 const horizontalNormal = (value) => {
   const magnitude = Math.hypot(value.x, value.z);
@@ -170,7 +171,7 @@ export function openingSurfaceGrip(world, mapId, position, openingId, options = 
   for (const ownerId of new Set(owners))
     for (let offsetFeet = dimensions.width / 2; offsetFeet <= 2 * Math.SQRT2; offsetFeet += 0.25) {
       const grip = gripAt(world, mapId, feet, {
-        owner: world.getMap(ownerId),
+        owner: readMap(world, ownerId),
         normal,
         offsetFeet,
         creatureSize: options.creatureSize,
@@ -256,7 +257,7 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
   const dimensions = windowCreatureDimensions(options.creatureSize);
   const radius = dimensions.width / 2;
   const viewed = options.mapId || mapId;
-  const owner = world.getMap(surface.mapId || viewed);
+  const owner = readMap(world, surface.mapId || viewed);
   const hit = world.toCampaignPosition(viewed, surface.point);
   const normalPoint = world.toCampaignPosition(viewed, {
     x: surface.point.x + surface.normal.x,
@@ -309,6 +310,7 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
       },
       attachment
     );
+    if (length(start, position) > (options.allowanceFeet ?? Infinity) + EPSILON) continue;
     const support = world.findSupportBelow(position, options);
     if (!support || support.mapId !== mapId) continue;
     position.y = support.positionFeet.y;
@@ -331,6 +333,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
   const viewed = options.mapId || mapId;
   const target = world.toCampaignPosition(viewed, surface.point);
   const candidates = [];
+  const reach = (options.allowanceFeet ?? Infinity) + height + 2 * Math.SQRT2;
   for (const owner of mapsOf(world, mapId)) {
     const localTarget = campaignToMapFeet(owner, target);
     for (const volume of geometryFor(world, options, owner.id).save().volumes) {
@@ -338,6 +341,15 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
         volume.operation !== 'add' ||
         volume.bounds.min.y > localTarget.y - height + EPSILON ||
         volume.bounds.max.y < localTarget.y - EPSILON
+      )
+        continue;
+      if (
+        Math.max(
+          volume.bounds.min.x - localTarget.x,
+          localTarget.x - volume.bounds.max.x,
+          volume.bounds.min.z - localTarget.z,
+          localTarget.z - volume.bounds.max.z
+        ) > reach
       )
         continue;
       if (['prism', 'polyhedron'].includes(volume.shape?.kind)) {
@@ -396,7 +408,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
             const outward = mapFeetToCampaign(owner, { ...contact, [thin]: contact[thin] + sign });
             const point = world.toMapPosition(viewed, physical);
             const normalPoint = world.toMapPosition(viewed, outward);
-            const scale = 5 / world.getMap(viewed).grid.tileWorldSize;
+            const scale = 5 / readMap(world, viewed).grid.tileWorldSize;
             candidates.push({
               mapId: owner.id,
               kind: 'wall',
@@ -546,13 +558,47 @@ function attachedRoute(world, mapId, start, end, attachment, options) {
 
 function raisedPlatformRoute(world, mapId, start, end, attachment, options, obstacles) {
   const { height: bodyHeight } = windowCreatureDimensions(options.creatureSize);
-  const floor = world.findSupportBelow({ ...end, y: end.y + EPSILON }, options);
-  if (!floor || floor.mapId !== mapId || Math.abs(floor.positionFeet.y - end.y) > EPSILON)
-    unavailable('This platform has no supported landing beside the climbing wall');
   const minimum = Math.max(start.y, end.y);
   const heights = [...new Set([minimum, ...obstacles.map((bounds) => bounds.max.y)])]
     .filter((height) => height >= minimum - EPSILON && height <= end.y + bodyHeight + EPSILON)
     .sort((a, b) => a - b);
+  if (end.y > start.y + EPSILON) {
+    for (const height of heights) {
+      const lip = { ...end, y: height - bodyHeight };
+      if (!validAt(world, mapId, lip, attachment, options)) continue;
+      const crest = {
+        ...end,
+        y: height,
+        x: end.x - attachment.normal.x * (attachment.offsetFeet + EPSILON * 2),
+        z: end.z - attachment.normal.z * (attachment.offsetFeet + EPSILON * 2),
+      };
+      const support = world.findSupportBelow({ ...crest, y: height + EPSILON }, options);
+      if (
+        !support ||
+        support.mapId !== mapId ||
+        Math.abs(support.positionFeet.y - height) > EPSILON
+      )
+        continue;
+      try {
+        const route = attachedRoute(world, mapId, start, lip, attachment, options);
+        route.push(
+          { point: { ...end, y: height }, kind: 'mantle', support, gripHeight: height },
+          { point: crest, kind: 'ground', support }
+        );
+        let previous = start;
+        for (const segment of route) {
+          assertBodyRoute(world, previous, segment.point, options, obstacles);
+          previous = segment.point;
+        }
+        return route;
+      } catch (error) {
+        if (!(error instanceof ConnectionUnavailableError)) throw error;
+      }
+    }
+  }
+  const floor = world.findSupportBelow({ ...end, y: end.y + EPSILON }, options);
+  if (!floor || floor.mapId !== mapId || Math.abs(floor.positionFeet.y - end.y) > EPSILON)
+    unavailable('This platform has no supported landing beside the climbing wall');
   for (const height of heights) {
     const raised = { ...end, y: height };
     if (!validAt(world, mapId, raised, attachment, options)) continue;
@@ -669,12 +715,16 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
   const allowance = options.allowanceFeet ?? Infinity;
   if ((allowance !== Infinity && !Number.isFinite(allowance)) || allowance < 0)
     throw new Error('Climbing requires a valid movement allowance');
+  const physical = world.getMovementRules().walking === 'physical';
+  const distanceBetween = (a, b) =>
+    physical ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : length(a, b);
+  const chargedCost = (cost) => (physical ? cost : Math.ceil(cost / 5 - EPSILON) * 5);
   let previous = start,
     spent = 0;
   const points = [];
   for (let routeIndex = 0; routeIndex < route.length; routeIndex++) {
     const segment = route[routeIndex];
-    const distance = length(previous, segment.point);
+    const distance = distanceBetween(previous, segment.point);
     const cost =
       segment.kind === 'climb' || segment.kind === 'mantle'
         ? distance * 2
@@ -682,8 +732,8 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
           ? distance
           : 0;
     if (segment.kind === 'mantle') {
-      const suffix = cost + length(segment.point, route[routeIndex + 1].point);
-      if (Math.ceil((spent + suffix) / 5 - EPSILON) * 5 > allowance) break;
+      const suffix = cost + distanceBetween(segment.point, route[routeIndex + 1].point);
+      if (chargedCost(spent + suffix) > allowance) break;
     }
     if (cost > 0 && spent >= allowance - EPSILON) break;
     const ratio = cost > 0 ? Math.min(1, (allowance - spent) / cost) : 1;
@@ -710,7 +760,10 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
         ...(segment.kind === 'mantle'
           ? {
               transient: true,
-              gripHeight: world.toMapPosition(mapId, target).y,
+              gripHeight: world.toMapPosition(mapId, {
+                ...target,
+                y: segment.gripHeight ?? target.y,
+              }).y,
             }
           : {}),
         ...(segment.fallFeet ? { fallFeet: segment.fallFeet } : {}),
@@ -722,7 +775,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     if (ratio < 1) break;
   }
   if (!points.length) unavailable('No climbing movement remains', 'insufficient-movement');
-  const costFeet = Math.ceil(spent / 5 - EPSILON) * 5;
+  const costFeet = chargedCost(spent);
   if (costFeet > allowance + EPSILON)
     unavailable('Not enough movement remains for this climb', 'insufficient-movement');
   points.at(-1).cost = costFeet;

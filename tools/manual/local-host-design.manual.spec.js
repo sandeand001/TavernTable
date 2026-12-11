@@ -1915,7 +1915,7 @@ test('the L-shaped tavern has a furnished, traversable separate interior for hos
         await import('/src/terrain/SurfaceNavigation.js');
       const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
       const { navigationGeometry } =
-        await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        await import('/src/entities/creatures/movement/surfaceGeometry.js');
       const door = world.getLogicalPassages(insideId).find(({ version }) => version === 5);
       const entry = logicalPassageEndpoint(map, door.ends[1]);
       const geometry = navigationGeometry({
@@ -2430,7 +2430,7 @@ test('a compact inn exterior opens into a larger furnished interior for host and
         await import('/src/terrain/SurfaceNavigation.js');
       const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
       const { navigationGeometry } =
-        await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        await import('/src/entities/creatures/movement/surfaceGeometry.js');
       const entry = logicalPassageEndpoint(
         map,
         passage.ends.find(({ mapId }) => mapId === upperId)
@@ -2879,7 +2879,7 @@ test('a larger chapel keeps its stained glass, seating and clear aisle for host 
       const characterId = await library.create('Chapel visitor');
       await library.flush();
       const { navigationGeometry } =
-        await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        await import('/src/entities/creatures/movement/surfaceGeometry.js');
       const { buildSurfaceRange, getSurfaceRoute } =
         await import('/src/terrain/SurfaceNavigation.js');
       const gridY = entry.gridY + 1;
@@ -2947,7 +2947,7 @@ test('a larger chapel keeps its stained glass, seating and clear aisle for host 
         await import('/src/terrain/SurfaceNavigation.js');
       const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
       const { navigationGeometry } =
-        await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        await import('/src/entities/creatures/movement/surfaceGeometry.js');
       const door = world.getLogicalPassages(insideId).find(({ id }) => id === doorId);
       const entry = logicalPassageEndpoint(map, door.ends[1]);
       const range = buildSurfaceRange({
@@ -3238,7 +3238,7 @@ test('a larger village shop has visible windows and a usable counter for host an
         await import('/src/terrain/SurfaceNavigation.js');
       const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
       const { navigationGeometry } =
-        await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+        await import('/src/entities/creatures/movement/surfaceGeometry.js');
       const door = world.getLogicalPassages(insideId).find(({ id }) => id === doorId);
       const entry = logicalPassageEndpoint(map, door.ends[1]);
       const range = buildSurfaceRange({
@@ -3463,7 +3463,7 @@ test('expanded compact interiors support real-model traversal and player movemen
           await import('/src/terrain/SurfaceNavigation.js');
         const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
         const { navigationGeometry } =
-          await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+          await import('/src/entities/creatures/movement/surfaceGeometry.js');
         const door = world.getLogicalPassages(insideId).find(({ id }) => id === doorId);
         const entry = logicalPassageEndpoint(map, door.ends[1]);
         const range = buildSurfaceRange({
@@ -3880,7 +3880,7 @@ test('source-backed village architecture preserves the approved forms and real n
         const { logicalPassageEndpoint } =
           await import('/src/campaigns/CampaignLogicalPassageTravel.js');
         const { navigationGeometry } =
-          await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+          await import('/src/entities/creatures/movement/surfaceGeometry.js');
         const { buildSurfaceRange, getSurfaceRoute } =
           await import('/src/terrain/SurfaceNavigation.js');
         const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
@@ -4400,7 +4400,7 @@ test('Hearthfold farm buildings have real-model access, stocked rooms and a dura
           const { ConnectionUnavailableError } =
             await import('/src/campaigns/CampaignConnectionGeometry.js');
           const { navigationGeometry } =
-            await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+            await import('/src/entities/creatures/movement/surfaceGeometry.js');
           const entrance = logical
             ? world.getLogicalPassages(map.id).find((p) => p.id === entranceId)
             : world.getConnections(map.id).find((p) => p.id === entranceId);
@@ -5142,7 +5142,7 @@ test('all Hearthfold buildings share a creature-free DM overview with viewable e
               await import('/src/terrain/SurfaceNavigation.js');
             const { boundsIntersectSolid } = await import('/src/terrain/ConvexGeometry.js');
             const { navigationGeometry } =
-              await import('/src/scene/token-adapter/movement/SurfaceMotion.js');
+              await import('/src/entities/creatures/movement/surfaceGeometry.js');
             const door = logical
               ? world.getLogicalPassages(ground.id).find(({ id }) => id === doorId)
               : world.getConnections(ground.id).find(({ id }) => id === doorId);

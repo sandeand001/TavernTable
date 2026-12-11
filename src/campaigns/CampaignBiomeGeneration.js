@@ -56,6 +56,14 @@ import {
 import { prepareHearthfoldVillageSupportReview } from './HearthfoldVillageSupportReview.js';
 import { prepareHearthfoldVillageHomesReview } from './HearthfoldVillageHomesReview.js';
 import { prepareHearthfoldCityResidencesReview } from './HearthfoldCityResidencesReview.js';
+import {
+  prepareHearthfoldCityCommerceReview,
+  prepareHearthfoldCityCraftsReview,
+  prepareHearthfoldCityHospitalityReview,
+  prepareHearthfoldCityCivicReview,
+  prepareHearthfoldCityServicesReview,
+  prepareHearthfoldCityDefencesReview,
+} from './HearthfoldCityCommerceReview.js';
 
 function generationSignature(gm) {
   return JSON.stringify({
@@ -173,6 +181,46 @@ export async function generateHearthfoldCityResidencesReview(gm) {
     gm,
     prepareHearthfoldCityResidencesReview,
     'city residences review'
+  );
+}
+
+export async function generateHearthfoldCityCommerceReview(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldCityCommerceReview, 'city commerce review');
+}
+
+export async function generateHearthfoldCityCraftsReview(gm) {
+  return generateHearthfoldPilot(gm, prepareHearthfoldCityCraftsReview, 'city crafts review');
+}
+
+export async function generateHearthfoldCityHospitalityReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityHospitalityReview,
+    'city storage and hospitality review'
+  );
+}
+
+export async function generateHearthfoldCityCivicReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityCivicReview,
+    'city civic buildings review'
+  );
+}
+
+export async function generateHearthfoldCityServicesReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityServicesReview,
+    'city library, school, infirmary and barracks review'
+  );
+}
+
+export async function generateHearthfoldCityDefencesReview(gm) {
+  return generateHearthfoldPilot(
+    gm,
+    prepareHearthfoldCityDefencesReview,
+    'city guardhouse, public stable, gatehouse and modular walls review'
   );
 }
 

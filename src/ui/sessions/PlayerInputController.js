@@ -3,6 +3,7 @@ import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
 import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
+import { SURFACE_BODY_RADIUS_FEET } from '../../terrain/SurfaceNavigation.js';
 
 const protocolKind = (action) =>
   action.flight
@@ -96,14 +97,41 @@ export default class PlayerInputController {
       throw new Error('Select the active assigned character before moving');
     if (!Number.isInteger(target?.gridX) || !Number.isInteger(target?.gridY))
       throw new Error('Choose a supported floor destination for the active assigned character');
-    const resolveClosest = closest || (target.wallSurface && target.wallSurface.kind !== 'floor');
+    const physicalFlight =
+      activeToken.flightActive && this.movementMetric(activeToken) === 'physical';
+    const point = physicalFlight ? target.wallSurface?.point : null;
+    const wall = point && !['floor', 'flight'].includes(target.wallSurface.kind);
+    if (wall && !target.wallSurface.normal)
+      throw new Error('Choose a wall with a valid flight approach direction');
+    const scale = 5 / this.gameManager.spatial.tileWorldSize;
+    const flightSurface = point
+      ? {
+          surface: {
+            id: 'flight',
+            x:
+              point.x * scale + (wall ? target.wallSurface.normal.x * SURFACE_BODY_RADIUS_FEET : 0),
+            y:
+              target.elevationFeet ??
+              (target.wallSurface.kind === 'flight' || wall
+                ? point.y * scale
+                : Math.max(point.y, activeToken.world.y) * scale),
+            z:
+              point.z * scale + (wall ? target.wallSurface.normal.z * SURFACE_BODY_RADIUS_FEET : 0),
+          },
+        }
+      : null;
+    const resolveClosest =
+      !flightSurface && (closest || (target.wallSurface && target.wallSurface.kind !== 'floor'));
     return this.commands.send('move', activeToken.id, {
       target: {
         mapId: target.wallSurface?.mapId || this.gameManager.campaignMapId,
-        gridX: target.gridX,
-        gridY: target.gridY,
+        gridX: flightSurface ? Math.floor(flightSurface.surface.x / 5) : target.gridX,
+        gridY: flightSurface ? Math.floor(flightSurface.surface.z / 5) : target.gridY,
         ...(target.bunk ? { bunk: structuredClone(target.bunk) } : {}),
-        ...(target.elevationFeet !== undefined ? { elevationFeet: target.elevationFeet } : {}),
+        ...(!flightSurface && target.elevationFeet !== undefined
+          ? { elevationFeet: target.elevationFeet }
+          : {}),
+        ...(flightSurface ?? {}),
         ...(!activeToken.flightActive && !resolveClosest && target.elevationFeet === undefined
           ? pickedGroundSurface(target.wallSurface, this.gameManager.spatial?.tileWorldSize)
           : {}),
@@ -304,6 +332,17 @@ export default class PlayerInputController {
     )
       throw new Error('The host returned an invalid movement budget');
     return { ...movement };
+  }
+
+  movementMetric(token) {
+    const owned = this.commands
+      .getState()
+      .gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id);
+    if (!owned) throw new Error('Only assigned movement rules are available to this player');
+    const metric = owned.walkingMetric ?? 'grid';
+    if (!['grid', 'physical'].includes(metric))
+      throw new Error('The host returned unsupported movement rules');
+    return metric;
   }
 
   async focus(token) {

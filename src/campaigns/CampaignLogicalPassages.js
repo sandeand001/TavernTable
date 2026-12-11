@@ -52,6 +52,8 @@ function windowFrameView(map, end, view) {
       5) /
     map.grid.tileWorldSize;
   const frame = (p) => getBiomeSceneryAsset(p.modelKey).windowFrameBoundsFeet;
+  const coordinate = (p, axis) =>
+    ((axis === 'x' ? p.gridX + (p.gridOffsetX ?? 0) : p.gridY + (p.gridOffsetY ?? 0)) + 0.5) * 5;
   const centerY = (p) => base(p) + (factor(p) * (frame(p).min.y + frame(p).max.y)) / 2;
   const candidates = map.terrain.placeables.filter(
     (p) =>
@@ -63,16 +65,20 @@ function windowFrameView(map, end, view) {
       base(p) + factor(p) * frame(p).max.y > view.sillFeet
   );
   const middle = view.sillFeet + view.heightFeet / 2;
-  const pane = candidates.sort(
-    (a, b) => Math.abs(centerY(a) - middle) - Math.abs(centerY(b) - middle)
-  )[0];
+  const pane = candidates.sort((a, b) => {
+    const firstWall = Math.abs(coordinate(a, normal) - view.faceFeet);
+    const secondWall = Math.abs(coordinate(b, normal) - view.faceFeet);
+    return near(firstWall, secondWall)
+      ? Math.abs(centerY(a) - middle) - Math.abs(centerY(b) - middle)
+      : firstWall - secondWall;
+  })[0];
   if (!pane) return view;
   const bounds = frame(pane),
     scale = factor(pane);
   const origin = {
-    x: (pane.gridX + 0.5 + (pane.gridOffsetX ?? 0)) * 5,
+    x: coordinate(pane, 'x'),
     y: base(pane),
-    z: (pane.gridY + 0.5 + (pane.gridOffsetY ?? 0)) * 5,
+    z: coordinate(pane, 'z'),
   };
   const c = Math.cos(pane.angleRadians),
     s = Math.sin(pane.angleRadians);
@@ -184,8 +190,11 @@ export function logicalBuildingDoorView(world, passage, mapId) {
           z: horizontal ? end.wallFeet : end.offsetFeet + 2.5,
         };
   let outlineFeet;
-  if (entry.id === 'main' && profile.sourceDoorOutline) {
-    const points = profile.sourceDoorOutline;
+  const sourceOutline =
+    profile.sourceDoorOutlines?.[entry.id] ??
+    (entry.id === 'main' ? profile.sourceDoorOutline : undefined);
+  if (sourceOutline) {
+    const points = sourceOutline;
     const minX = Math.min(...points.map((p) => p[0])),
       maxX = Math.max(...points.map((p) => p[0]));
     const minY = Math.min(...points.map((p) => p[1])),
@@ -199,6 +208,10 @@ export function logicalBuildingDoorView(world, passage, mapId) {
     widthFeet: entry.widthFeet,
     heightFeet: entry.heightFeet,
     center,
+    ...(passage.kind === 'outside' ? { openPassage: true } : {}),
+    ...(passage.kind === 'door' && profile.portcullis?.entryId === entry.id
+      ? { mechanism: 'portcullis' }
+      : {}),
     ...(outlineFeet ? { outlineFeet } : {}),
   };
 }
@@ -279,14 +292,23 @@ function validMappedWindowGeometry(passage, owner, inside, spec, aperture, niche
   if (
     !matchesFacade ||
     !inside.grid.exteriorWalls ||
-    !near(interiorWallGridLocation(inside.grid, room).wallFeet, room.wallFeet) ||
+    !near(
+      matchesFacade.insideWallFeet ?? interiorWallGridLocation(inside.grid, room).wallFeet,
+      room.wallFeet
+    ) ||
     !near(outside.heightFeet, spec.baseFeet) ||
     !near(window.exterior.y, outside.heightFeet) ||
     !near(window.interior.y, room.heightFeet) ||
-    window.interior[roomAlong] <
-      room.offsetFeet + (opening.max[along] - opening.min[along]) / 2 - 1e-5 ||
-    window.interior[roomAlong] >
-      room.offsetFeet + 5 - (opening.max[along] - opening.min[along]) / 2 + 1e-5 ||
+    (matchesFacade.insideAlong !== undefined
+      ? !near(window.interior[roomAlong], matchesFacade.insideAlong) ||
+        room.offsetFeet !== Math.floor(window.interior[roomAlong] / 5) * 5 ||
+        window.interior[roomAlong] - (opening.max[along] - opening.min[along]) / 2 < -1e-5 ||
+        window.interior[roomAlong] + (opening.max[along] - opening.min[along]) / 2 >
+          (roomHorizontal ? inside.grid.cols : inside.grid.rows) * 5 + 1e-5
+      : window.interior[roomAlong] <
+          room.offsetFeet + (opening.max[along] - opening.min[along]) / 2 - 1e-5 ||
+        window.interior[roomAlong] >
+          room.offsetFeet + 5 - (opening.max[along] - opening.min[along]) / 2 + 1e-5) ||
     !near(window.interior[roomNormal], room.wallFeet - roomSign * 2.5) ||
     !near(opening.min.y, elevation + window.sillFeet) ||
     !near(opening.max.y, elevation + window.sillFeet + window.heightFeet) ||
@@ -474,7 +496,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
                   'locked',
                   ...(buildingDoor ? ['building'] : []),
                 ]
-              : ['version', 'id', 'kind', 'ends']
+              : ['version', 'id', 'kind', 'ends', ...(buildingDoor ? ['building'] : [])]
       ) ||
       ![1, 2, 3, 4, 5, 6].includes(passage.version) ||
       !identifier(passage.id) ||
@@ -562,7 +584,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (entry) => entry.id === passage.building?.structureId
       );
       if (
-        passage.kind !== 'door' ||
+        !['door', 'outside'].includes(passage.kind) ||
         !only(passage.building, ['ownerMapId', 'structureId', 'entryId']) ||
         !identifier(passage.building.ownerMapId) ||
         !identifier(passage.building.structureId) ||
@@ -585,8 +607,10 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (volume) =>
           volume.id === (entry.id === 'main' ? `${spec.id}-porch` : `${spec.id}-porch:${entry.id}`)
       );
-      const levelEntrance = spec.building.entranceStyle === 'level';
-      const authored = !!getHearthfoldVillageSupport(spec)?.sourceDoorPositions;
+      const levelEntrance = spec.building.entranceStyle === 'level' && entry.floor === 0;
+      const profile = getHearthfoldVillageSupport(spec);
+      const authored = !!profile?.sourceDoorPositions;
+      const wallWalkEntrance = profile?.wallWalkEntrances?.includes(entry.id);
       const outside = buildingLocalToFeet(
         spec,
         buildingExteriorDoorLocalPoint(spec, entry.id, 2.5)
@@ -598,7 +622,7 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         !Number.isFinite(source.wallFeet) ||
         (levelEntrance
           ? porch || !Number.isFinite(ground) || Math.abs(ground - spec.baseFeet) > 1e-5
-          : !porch) ||
+          : !wallWalkEntrance && !porch) ||
         Math.abs(source.wallFeet - normal) > 1e-5 ||
         (authored
           ? source.offsetFeet !== Math.floor(along / 5) * 5
@@ -659,7 +683,8 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         passage.window.sillFeet < 0 ||
         passage.window.heightFeet <= 0 ||
         passage.window.sillFeet + passage.window.heightFeet >
-          buildingLevelHeight(spec, passage.building.floor) ||
+          (getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[passage.building.floor] ??
+            buildingLevelHeight(spec, passage.building.floor)) ||
         Math.abs(
           passage.window.facade.y -
             spec.baseFeet -

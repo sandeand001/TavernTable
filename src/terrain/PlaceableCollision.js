@@ -32,6 +32,22 @@ export function blocksCreatureMovement(placeable) {
   return !DECORATIVE_SCENERY.has(model);
 }
 
+export function movementCellBlocker(terrain) {
+  const measuredModels = new Set(
+    terrain.coverBounds?.length
+      ? (terrain.sceneryVisibility?.models ?? []).map(({ modelKey }) => modelKey)
+      : []
+  );
+  return (placeable) => {
+    const type = placeable?.placeableType ?? placeable?.type;
+    const model = placeable?.modelKey ?? placeable?.placeableId ?? placeable?.variantKey;
+    return (
+      blocksCreatureMovement(placeable) &&
+      !(['structure', 'building'].includes(type) && measuredModels.has(model))
+    );
+  };
+}
+
 export function requiresCavernRouteClearance(placeable) {
   const model = placeable?.modelKey ?? placeable?.placeableId ?? placeable?.variantKey;
   return (

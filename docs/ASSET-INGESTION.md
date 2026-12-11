@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Twelve Hearthfold packs have 251 selected encrypted models for
+local hosts. Fifteen Hearthfold packs have 443 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -29,6 +29,88 @@ envelope and adapt its geometry in memory; no separate plaintext models are
 distributed.
 Restart older local hosts to apply the source-folder restriction. Production
 delivery requires separate review of the included license and the VTT use case.
+The approved city storage/hospitality batch reuses 87 compatible source mappings
+and protects 41 missing originals from the existing seven-pack catalogue.
+Its warehouse, counting house, three-storey inn and two-height tavern use the
+shared modular composer and review/staging pipeline, with nine playing floors.
+The warehouse's open loading-platform variant removes only its front rails and
+posts through the existing component filter; the original envelope, plank faces
+and below-deck supports remain unchanged. No extra plaintext model is distributed.
+The inn has ten separately controlled guest-room doors, eight double beds and
+two single beds, a furnished middle-floor common room and separate stair columns.
+All seven newly used seat profiles use measured prepared-model contact heights
+in the existing furniture interaction catalogue.
+The tavern intentionally retains the approved orientation as drawn, rather than
+being mirrored. The user also retained six lower-roof climbing constraints: two
+counting-house upper front windows, two inn middle-floor side windows and two
+tavern upper side windows. Their visual apertures remain; roof collision and
+creature clearance are not disabled to permit climbing.
+The user accepted the separate playable walkthrough after save/reopen,
+portable-backup, interaction and player-floor qualification. This accepted
+private review does not modify existing campaigns or authorize production
+distribution. Publication remains a separate request.
+The approved civic concepts add guildhall, town hall, courthouse and temple
+through the same composer and staging pipeline. The complete nine-pack civic
+survey covers 925 static originals; 104 selected sources reuse 79 compatible
+mappings and require 25 newly protected originals. The temple reuses the
+established compact chapel corner post, including its measured collision bounds;
+the obsolete full-buttress alias is removed.
+Seven purposeful playing floors retain the approved capacities. Explicit window
+elevation bands and declared pane positions keep clerestories separate from
+lower glazing. The town hall has a 20-foot public hall and 10-foot administrative
+wing, not a phantom intermediate floor. Native side entrances retain their
+measured inset, threshold and supported steps. The temple reuses the established
+managed door frame rather than layering controls over baked closed leaves.
+The lord's chair and both pew lengths have nine-sample measured seating contacts.
+The separate civic review passes 124 available passage checks, seven isolated
+player-floor exports, all 90 window and seven same-floor room-door picks, all
+85 live seating picks and 63 intended wall mounts within 0.02 foot. No measured
+furniture, frame or approach conflicts remain. Four upper guildhall windows keep
+the actual lower assembly-roof constraint rather than weakening roof collision.
+Exact post-interaction reopen, portable backup, all 104 original/envelope
+fingerprints and 230 initially selected local tests pass, alongside lint, typed
+contracts and layering. Follow-up visual corrections pass 171 related tests with
+no skips. Shared Hearthfold timber cladding uses render-only surface separation
+and receives furnishing shadows without changing saved transforms or collision.
+Eight zoom levels on three representative interiors are checked with normal
+shadows; all 261 unobstructed temple floor samples match the native-floor
+reference. Only eight generated corner bounds were corrected in the latest
+saved civic campaign; other campaign state is preserved, with exact reopen and
+a freshly validated portable backup.
+The user accepted the corrected civic playable walkthrough. Existing campaigns
+are not regenerated and production distribution is not approved. Publication
+remains a separate request.
+The approved city-services batch adds the library, school, infirmary and barracks
+through the same composer and staging pipeline. Its complete twelve-pack survey
+covers 1,183 static originals; 94 selected sources reuse 78 compatible mappings
+and require 16 newly protected originals. The Armour archive contains 84 static
+originals, 16 separately inventoried animated variants and 201 model files.
+The full registered source catalogue now has 27 packs and 7,687 model files,
+excluding the separately counted AssetQuest entry. Only selected static display
+props are used; no character-equipment system is introduced.
+Six playing floors retain the approved capacities: 16 library readers with an
+upper archive/copying range, 24 pupils, eight ward beds plus two treatment cots,
+and 16 barracks berths with 16 mess seats. Two shared stair layouts serve only
+the declared upper ranges. Each bunk's personal chest sits at its foot facing
+the aisle, leaving side, ladder and window approaches clear.
+The treatment cot uses nine measured canvas contacts;
+the existing bunk exposes both mattress actions. Frame binding distinguishes
+parallel wall planes before elevation bands, and bunk picking selects the
+mattress nearest the actual geometry hit rather than always the lower berth.
+All 125 available passage checks, six isolated player-floor exports, 96 window
+and six same-floor door picks, and all 84 live furniture/rest picks pass.
+All 110 non-window wall mounts are within 0.02 foot of real backing, and all
+100 stock placements rest on their actual protected-model support surfaces.
+No measured furniture, frame or approach conflicts remain. One library and four
+barracks upper windows retain their actual lower-roof climbing constraints.
+The barracks drill court remains intentionally open; its dummy leaves the kitchen
+entrance clear. Exact post-interaction reopen, portable backup, all 94
+original/envelope/decrypted-original fingerprints and 229 selected local tests
+pass with no selected skips, alongside lint, typed contracts and layering.
+The user accepted the separate services playable walkthrough after the bunk-foot
+chest correction. Earlier campaigns and live previews are not regenerated or
+replaced. This private review does not authorize production distribution;
+publication remains a separate request.
 The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
 candidates, gaps and current preview status; it does not imply visual approval
 or production distribution permission.
@@ -113,6 +195,32 @@ Public `nativeBuildingVolumeIds` identifies only existing additive collision
 volumes whose visible surfaces are supplied by ready native models. It is
 validated against the delivered geometry, does not remove physics, and retains
 physical picking; it must not expose a second proxy shell or roof to players.
+
+The approved city-craft concepts add a stone jewelhouse, brick T-plan bakery,
+native-scale forge/sales compound and stepped carpenter office/workhall.
+The seven-pack source survey covers 763 static originals, with 410 candidates
+rendered and verified. Seventy compatible mappings are reused and 54 missing
+originals are protected, including original-sized Loot & Items stock. Its 104
+static originals and 17 separate animated variants are inventoried; these
+interiors use static stock, not production or economy simulation.
+The playing programmes are two 35-by-35-foot jeweler floors, one 45-by-45-foot
+T-shaped bakehouse, the smithy's actual 33 1/3-by-26 2/3-foot site, and a
+45-by-55-foot L-ground with a 25-by-25-foot upper carpenter office. Native
+smithy stock uses matching indoor/outdoor physical placements rather than an
+expanded private workshop. Half-cell shape offsets preserve the centered oven
+wing; mapped windows carve real aperture/niche clearance while retaining their
+one-foot sills. Native display-window grips reference the physical wall faces,
+not the deeper decorative reveal.
+The shared review/staging helpers serve both commerce batches. All 37 intended
+wall fixtures use measured backs. The two new stool contacts are ray-measured
+and use existing seating actions. Physical cover snapshots retain canonical
+instance transforms across cutaways and terrain resync; native floors retain
+their measured scenery visibility even without logical passages. Earlier
+accepted campaigns are not regenerated. The user accepted the separate playable
+review and requested a local commit. Its 118 focused regressions, 76 passage
+checks, six isolated player floors, measured fixture placement and exact
+save/reopen/backup checks pass. Private-pilot acceptance does not imply production
+distribution approval.
 
 The approved city residences use four distinct compositions of original Modular
 Building components, not renamed village shells: a row house, railed-gallery

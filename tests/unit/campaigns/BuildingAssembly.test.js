@@ -12,7 +12,7 @@ import {
 
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
-import { navigationGeometry } from '../../../src/scene/token-adapter/movement/SurfaceMotion.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 
 import {
   captureBuildingContext,

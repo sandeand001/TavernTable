@@ -38,6 +38,69 @@ import { mappedWindowView } from '../../../../src/campaigns/CampaignLogicalPassa
 import { createInteriorExteriorWalls } from '../../../../src/campaigns/InteriorExteriorWalls.js';
 import { buildExteriorCavernWallGeometry } from '../../../../src/scene/terrain/ExteriorCavernWallView.js';
 import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
+import { hearthfoldTimberFloorPlacements } from '../../../../src/terrain/generation/HearthfoldPlacements.js';
+import { hearthfoldCityDefenceInteriorPlan } from '../../../../src/campaigns/HearthfoldCityDefencePlans.js';
+import { interiorStairLayout } from '../../../../src/campaigns/InteriorStairGeometry.js';
+
+test('native timber skins preserve a real round stair opening and its supported bounding-square corners', () => {
+  const plan = hearthfoldCityDefenceInteriorPlan('cityGuardhouse');
+  const opening = interiorStairLayout(plan, plan.connections[0]).upperOpening;
+  const map = {
+    grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 5 }, () => Array(5).fill(0)),
+      worldElevationUnit: 0.3,
+      geometry: {
+        volumes: [
+          {
+            operation: 'subtract',
+            throughTerrain: true,
+            bounds: { min: opening.min, max: opening.max },
+            shape: opening.shape,
+          },
+        ],
+      },
+    },
+  };
+  const baseGeometry = new three.BoxGeometry(1, 0.1, 1).translate(0.5, -0.05, -0.5);
+  const original = baseGeometry.getAttribute('position').array.slice();
+  const material = new three.MeshStandardMaterial(),
+    source = new three.Group();
+  source.add(new three.Mesh(baseGeometry, material));
+  const meshes = hearthfoldTimberFloorPlacements(map).map((placement) => {
+    const prepared = createPlaceableModelGeometry(three, source, placement.modelKey);
+    const mesh = new three.Mesh(prepared.geometry, prepared.material);
+    mesh.position.set(
+      placement.gridX + 0.5 + placement.gridOffsetX,
+      placement.heightOffset,
+      placement.gridY + 0.5 + placement.gridOffsetY
+    );
+    mesh.scale.set(
+      placement.persistedScale.x,
+      placement.persistedScale.y,
+      placement.persistedScale.z
+    );
+    mesh.updateMatrixWorld(true);
+    return mesh;
+  });
+  try {
+    const hit = (x, z) =>
+      new three.Raycaster(
+        new three.Vector3(x / 5, 1, z / 5),
+        new three.Vector3(0, -1, 0)
+      ).intersectObjects(meshes);
+    const cx = (opening.min.x + opening.max.x) / 2,
+      cz = (opening.min.z + opening.max.z) / 2;
+    expect(hit(cx, cz)).toHaveLength(0);
+    expect(hit(opening.min.x + 0.1, opening.min.z + 0.1).length).toBeGreaterThan(0);
+    expect(hit(cx + 3.1, cz).length).toBeGreaterThan(0);
+    expect(baseGeometry.getAttribute('position').array).toEqual(original);
+  } finally {
+    meshes.forEach((mesh) => mesh.geometry.dispose());
+    baseGeometry.dispose();
+    material.dispose();
+  }
+});
 
 test('material-split static furniture preserves optional water UVs and normalized colour data', () => {
   const waterGeometry = new three.PlaneGeometry(1, 1);
@@ -129,6 +192,72 @@ function preparationFixture() {
 
 describe('Instanced model transforms', () => {
   const protectedTest = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE ? test : test.skip;
+
+  test('visual cutaways do not erase the physical cover snapshot of a wall fixture', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      const handle = await pool.addPlaceable(
+        {
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-table',
+          renderProfile: 'model',
+          gridX: 2,
+          gridY: 2,
+          heightOffset: 1 / 3,
+          persistedScale: { x: 4 / 3, y: 4 / 3, z: 4 / 3 },
+        },
+        { strict: true }
+      );
+      const before = pool.targetingCoverBounds();
+      await pool.resyncHeights();
+      expect(pool.targetingCoverBounds()).toEqual(before);
+      const mesh = pool._groups.get(handle.key).instancedMesh;
+      mesh.setMatrixAt(handle.index, new three.Matrix4().makeScale(0, 0, 0));
+      expect(pool.targetingCoverBounds()).toEqual(before);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
+
+  test('native building floors retain measured scenery visibility without logical passages', async () => {
+    const { gameManager, model } = preparationFixture();
+    gameManager.is3DModeActive = () => true;
+    gameManager.getTerrainHeight = () => 0;
+    gameManager.campaignMapId = 'native-floor';
+    gameManager.campaignWorld = {
+      getLogicalPassages: () => [],
+      getMap: () => ({ building: { ownerMapId: 'outside', structureId: 'workshop', floor: 0 } }),
+    };
+    const pool = new PlaceableMeshPool({ gameManager });
+    try {
+      await pool.addPlaceable(
+        {
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-table',
+          renderProfile: 'model',
+          gridX: 2,
+          gridY: 2,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        },
+        { strict: true }
+      );
+      expect(pool.snapshotVisibilityModels()).toEqual([
+        expect.objectContaining({
+          modelKey: 'hearthfold-cottage-table',
+          bounds: expect.any(Object),
+        }),
+      ]);
+    } finally {
+      pool.dispose();
+      model.geometry.dispose();
+      model.material.dispose();
+    }
+  });
 
   test('fitted village panes put the actual glazing in the opening and do not cast an opaque window shadow', async () => {
     const geometry = new BoxGeometry(0.8, 1, 0.008).translate(0, 0.735, -0.157);

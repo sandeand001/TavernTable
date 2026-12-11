@@ -4,6 +4,7 @@ import {
   HEARTHFOLD_TOWNHOUSE_VERSION,
 } from '../config/assets/HearthfoldAssets.js';
 import { FEET_PER_GRID_SQUARE } from '../config/TokenMovementConfig.js';
+import { COMPACT_SPIRAL_STAIR } from '../config/terrain/TerrainConstants.js';
 import { interiorAreaContains, interiorWallCell } from './InteriorAreaShape.js';
 
 const EPS = 1e-6;
@@ -74,6 +75,29 @@ function transformBounds(bounds, origin, anchor, turns) {
       y: bounds.max.y,
       z: Math.max(...corners.map((point) => point.z)),
     },
+  };
+}
+
+function transformPart(part, origin, anchor, turns) {
+  const point = (entry) => transformPoint(entry, origin, anchor, turns);
+  return {
+    id: part.id,
+    bounds: transformBounds(part.bounds, origin, anchor, turns),
+    ...(part.shape?.kind === 'polyhedron'
+      ? { shape: { ...part.shape, vertices: part.shape.vertices.map(point) } }
+      : part.shape?.kind === 'prism'
+        ? {
+            shape: {
+              ...part.shape,
+              points: part.shape.points.map((entry) => {
+                const transformed = point({ ...entry, y: 0 });
+                return { x: transformed.x, z: transformed.z };
+              }),
+            },
+          }
+        : part.shape
+          ? { shape: { ...part.shape } }
+          : {}),
   };
 }
 
@@ -223,6 +247,177 @@ function spiralTemplate(rise) {
   };
 }
 
+function compactSpiralTemplate(rise) {
+  const radius = COMPACT_SPIRAL_STAIR.radiusFeet;
+  const inner = 0.25;
+  const thickness = 1 / 6;
+  const count = Math.ceil(rise / (7 / 12));
+  const availableHalfTurns = Math.floor((rise * 2) / 7);
+  const halfTurns = Math.max(1, availableHalfTurns - (availableHalfTurns % 2 === 0 ? 1 : 0));
+  const start = Math.PI;
+  const top = start + halfTurns * Math.PI;
+  const landingHalfAngle = Math.PI / 8;
+  const sweep = (top - landingHalfAngle - start) / (count - 1);
+  const point = (radius, angle) => ({ x: radius * Math.cos(angle), z: radius * Math.sin(angle) });
+  const bounds = (points, bottom, height) => ({
+    min: {
+      x: Math.min(...points.map(({ x }) => x)),
+      y: bottom,
+      z: Math.min(...points.map(({ z }) => z)),
+    },
+    max: {
+      x: Math.max(...points.map(({ x }) => x)),
+      y: bottom + height,
+      z: Math.max(...points.map(({ z }) => z)),
+    },
+  });
+  const steps = [];
+  const path = [];
+  const angles = [];
+  for (let index = 0; index < count; index++) {
+    const a = index === count - 1 ? top - landingHalfAngle : start + index * sweep;
+    const b = index === count - 1 ? top + landingHalfAngle : a + sweep;
+    const segments = index === count - 1 ? 4 : Math.ceil((b - a) / (Math.PI / 16));
+    const points = [
+      point(inner, a),
+      ...Array.from({ length: segments + 1 }, (_, segment) =>
+        point(radius, a + ((b - a) * segment) / segments)
+      ),
+      point(inner, b),
+    ];
+    const height = (rise * (index + 1)) / count;
+    steps.push({
+      id: `step-${index}`,
+      bounds: bounds(points, height - thickness, thickness),
+      shape: { kind: 'prism', points },
+    });
+    path.push({ ...point(2.1, (a + b) / 2), y: height });
+    angles.push([a, b]);
+  }
+  steps.push({
+    id: 'column',
+    bounds: { min: { x: -inner, y: 0, z: -inner }, max: { x: inner, y: rise, z: inner } },
+    shape: { kind: 'cylinder', segments: 16 },
+  });
+  const post = (id, radius, angle, bottom, height, size = 0.045) => {
+    const center = point(radius, angle);
+    return {
+      id,
+      bounds: {
+        min: { x: center.x - size, y: bottom, z: center.z - size },
+        max: { x: center.x + size, y: bottom + height, z: center.z + size },
+      },
+      shape: { kind: 'cylinder', segments: 8 },
+    };
+  };
+  const beam = (id, a, b) => {
+    const length = Math.hypot(b.x - a.x, b.z - a.z);
+    if (length < EPS) throw new Error('A compact stair rail needs distinct endpoints');
+    const x = ((b.z - a.z) * 0.045) / length;
+    const z = ((a.x - b.x) * 0.045) / length;
+    const vertices = [
+      { x: a.x - x, y: a.y - 0.045, z: a.z - z },
+      { x: a.x + x, y: a.y - 0.045, z: a.z + z },
+      { x: b.x + x, y: b.y - 0.045, z: b.z + z },
+      { x: b.x - x, y: b.y - 0.045, z: b.z - z },
+      { x: a.x - x, y: a.y + 0.045, z: a.z - z },
+      { x: a.x + x, y: a.y + 0.045, z: a.z + z },
+      { x: b.x + x, y: b.y + 0.045, z: b.z + z },
+      { x: b.x - x, y: b.y + 0.045, z: b.z - z },
+    ];
+    return {
+      id,
+      bounds: bounds(vertices, Math.min(a.y, b.y) - 0.045, Math.abs(b.y - a.y) + 0.09),
+      shape: {
+        kind: 'polyhedron',
+        vertices,
+        faces: [
+          [0, 3, 2, 1],
+          [4, 5, 6, 7],
+          [0, 1, 5, 4],
+          [1, 2, 6, 5],
+          [2, 3, 7, 6],
+          [3, 0, 4, 7],
+        ],
+      },
+    };
+  };
+  const lowerGuards = [];
+  const first = angles[1][0];
+  const last = angles[count - 2][1];
+  const segments = Math.ceil((last - first) / (Math.PI / 12));
+  const railPoints = Array.from({ length: segments + 1 }, (_, index) => {
+    const ratio = index / segments;
+    return {
+      ...point(radius - 0.05, first + (last - first) * ratio),
+      y: (rise * (2 + (count - 3) * ratio)) / count + 3,
+    };
+  });
+  for (let index = 1; index < railPoints.length; index++)
+    lowerGuards.push(beam(`rail-${index}`, railPoints[index - 1], railPoints[index]));
+  for (let index = 1; index < count - 1; index += 3)
+    lowerGuards.push(
+      post(
+        `post-${index}`,
+        radius - 0.05,
+        (angles[index][0] + angles[index][1]) / 2,
+        steps[index].bounds.max.y,
+        3
+      )
+    );
+  const upperGuards = [];
+  const upperStart = top + landingHalfAngle;
+  const upperEnd = top + Math.PI * 2 - landingHalfAngle;
+  const upperSegments = 21;
+  for (let index = 0; index < upperSegments; index++)
+    upperGuards.push(
+      beam(
+        `rail-${index}`,
+        {
+          ...point(radius + 0.08, upperStart + ((upperEnd - upperStart) * index) / upperSegments),
+          y: 3,
+        },
+        {
+          ...point(
+            radius + 0.08,
+            upperStart + ((upperEnd - upperStart) * (index + 1)) / upperSegments
+          ),
+          y: 3,
+        }
+      )
+    );
+  for (let index = 0; index <= 8; index++)
+    upperGuards.push(
+      post(`post-${index}`, radius + 0.08, upperStart + ((upperEnd - upperStart) * index) / 8, 0, 3)
+    );
+  upperGuards.push(post('center-post', 0, 0, 0, 3, inner));
+  const opening = Array.from({ length: COMPACT_SPIRAL_STAIR.openingSegments }, (_, index) =>
+    point(radius, (index * Math.PI * 2) / COMPACT_SPIRAL_STAIR.openingSegments)
+  );
+  // Keep the compact foot reachable from the five-foot landing grid.
+  path.unshift({ ...point(4, start), y: 0 });
+  return {
+    entry: { ...point(7.5, start), y: 0 },
+    exit: { ...point(7.5, top), y: 0 },
+    hole: {
+      min: { x: -radius, y: -1000, z: -radius },
+      max: { x: radius, y: 1000, z: radius },
+      shape: { kind: 'prism', points: opening },
+    },
+    path,
+    steps,
+    lowerGuards,
+    upperGuards,
+  };
+}
+
+export function interiorStairReliefDepthFeet(layout) {
+  if (layout.stairProfile !== 'hearthfold-compact-spiral') return INTERIOR_STAIR_RELIEF_DEPTH_FEET;
+  const steps = layout.steps.filter(({ id }) => id.startsWith('step-'));
+  const rise = steps.at(-1).bounds.max.y;
+  return rise - Math.min(...steps.slice(-4, -1).map(({ bounds }) => bounds.min.y));
+}
+
 function hearthfoldStraightTemplate(rise) {
   if (rise !== 10) throw new Error('The Hearthfold interior stair requires a ten-foot rise');
   const stairs = buildingStairs(
@@ -266,11 +461,13 @@ function findInteriorStairLayouts(plan, connection) {
   const template =
     connection.stairProfile === 'hearthfold-straight'
       ? hearthfoldStraightTemplate(rise)
-      : connection.kind === 'ramp'
-        ? rampTemplate(rise)
-        : connection.kind === 'spiral-stairs'
-          ? spiralTemplate(rise)
-          : buildingStairs({ kind: 'building', lengthFeet: 20, widthFeet: 15 }, templateRise);
+      : connection.stairProfile === 'hearthfold-compact-spiral'
+        ? compactSpiralTemplate(rise)
+        : connection.kind === 'ramp'
+          ? rampTemplate(rise)
+          : connection.kind === 'spiral-stairs'
+            ? spiralTemplate(rise)
+            : buildingStairs({ kind: 'building', lengthFeet: 20, widthFeet: 15 }, templateRise);
   if (connection.kind === 'stairs' && templateRise !== rise) {
     const scale = rise / templateRise;
     for (const step of template.steps) {
@@ -296,38 +493,27 @@ function findInteriorStairLayouts(plan, connection) {
       directions[(baseDirection + turns) % 4] !== connection.downDirection
     )
       continue;
-    const steps = template.steps.map((step) => ({
-      id: step.id,
-      bounds: transformBounds(step.bounds, lowerOrigin, lowerAnchor, turns),
-      ...(step.shape?.kind === 'polyhedron'
-        ? {
-            shape: {
-              ...step.shape,
-              vertices: step.shape.vertices.map((point) =>
-                transformPoint(point, lowerOrigin, lowerAnchor, turns)
-              ),
-            },
-          }
-        : step.shape?.kind === 'prism'
-          ? {
-              shape: {
-                ...step.shape,
-                points: step.shape.points.map((point) => {
-                  const transformed = transformPoint(
-                    { ...point, y: 0 },
-                    lowerOrigin,
-                    lowerAnchor,
-                    turns
-                  );
-                  return { x: transformed.x, z: transformed.z };
-                }),
-              },
-            }
-          : {}),
-    }));
-    const upperOpening = transformBounds(template.hole, upperOrigin, template.exit, turns);
+    const steps = template.steps.map((step) =>
+      transformPart(step, lowerOrigin, lowerAnchor, turns)
+    );
+    const opening = transformPart(
+      { id: 'opening', bounds: template.hole, shape: template.hole.shape },
+      upperOrigin,
+      template.exit,
+      turns
+    );
+    const upperOpening = { ...opening.bounds, ...(opening.shape ? { shape: opening.shape } : {}) };
+    const lowerGuards = template.lowerGuards?.map((part) =>
+      transformPart(part, lowerOrigin, lowerAnchor, turns)
+    );
+    const upperGuards = template.upperGuards?.map((part) =>
+      transformPart(part, upperOrigin, template.exit, turns)
+    );
     const lowerPath = [template.entry, ...template.path, { ...template.exit, y: rise }].map(
-      (point) => transformPoint(point, lowerOrigin, lowerAnchor, turns)
+      (point) => ({
+        ...transformPoint(point, lowerOrigin, lowerAnchor, turns),
+        ...(connection.stairProfile === 'hearthfold-compact-spiral' ? { distanceCost: true } : {}),
+      })
     );
     const upperPath = [
       ...template.path.map((point) => ({ ...point, y: point.y - rise })),
@@ -348,7 +534,9 @@ function findInteriorStairLayouts(plan, connection) {
       steps.some((step) => lowerReserved.some((bounds) => overlaps(step.bounds, bounds))) ||
       !inside(upperArea, upperOpening) ||
       !insidePath(upperArea, upperPath) ||
-      upperReserved.some((bounds) => overlaps(upperOpening, bounds))
+      upperReserved.some((bounds) => overlaps(upperOpening, bounds)) ||
+      lowerGuards?.some((part) => !inside(lowerArea, part.bounds)) ||
+      upperGuards?.some((part) => !inside(upperArea, part.bounds))
     )
       continue;
     const layout = {
@@ -362,6 +550,7 @@ function findInteriorStairLayouts(plan, connection) {
       upperOpening,
       lowerPath,
       upperPath,
+      ...(lowerGuards ? { lowerGuards, upperGuards } : {}),
     };
     layouts.push(layout);
   }
