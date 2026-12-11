@@ -79,7 +79,9 @@ async function start(extraArgs = [], extraEnv = {}) {
       }
     });
   });
-  const key = (await fs.readFile(path.join(folder, 'host-access-key'), 'utf8')).trim();
+  const key = extraArgs.includes('--dev')
+    ? undefined
+    : (await fs.readFile(path.join(folder, 'host-access-key'), 'utf8')).trim();
   const login = await fetch(url + '/api/session/host', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -123,6 +125,64 @@ beforeEach(async () => {
 afterEach(async () => {
   await Promise.all([...processes].map(terminate));
   await fs.rm(folder, { recursive: true, force: true });
+});
+
+test('development startup needs no host key while retaining session, CSRF and player boundaries', async () => {
+  const host = await start(['--dev']);
+  await expect(fs.access(path.join(folder, 'host-access-key'))).rejects.toMatchObject({
+    code: 'ENOENT',
+  });
+  const missing = await fetch(host.url + '/api/session');
+  expect(missing.status).toBe(401);
+  expect(await missing.json()).toMatchObject({ code: 'local-development' });
+  expect(host.host.identity.role).toBe('dm');
+  expect((await host.request('list', [], { Cookie: '' })).status).toBe(401);
+  expect((await host.request('list', [], { 'X-TavernTable-Host': '' })).status).toBe(403);
+  for (const header of ['Forwarded', 'X-Forwarded-For', 'X-Forwarded-Host', 'X-Forwarded-Proto']) {
+    const forwarded = await fetch(host.url + '/api/session/host', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', [header]: 'synthetic-proxy' },
+      body: '{}',
+    });
+    expect(forwarded.status).toBe(403);
+  }
+  const crossOrigin = await fetch(host.url + '/api/session/host', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://unrelated.invalid' },
+    body: '{}',
+  });
+  expect(crossOrigin.status).toBe(403);
+  const campaign = (await host.request('create', [{ name: 'Development', ruleset: '2014' }]))
+    .result;
+  const invitation = (await host.request('createInvite', [campaign.id, { name: 'Local player' }]))
+    .result;
+  const joined = await fetch(host.url + '/api/session/join', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ invite: invitation.invite }),
+  });
+  expect(joined.status).toBe(200);
+  const player = await joined.json();
+  const playerCookie = joined.headers.get('set-cookie').split(';')[0];
+  const identity = await fetch(host.url + '/api/session', { headers: { Cookie: playerCookie } });
+  expect(await identity.json()).toMatchObject({ role: 'player' });
+  expect(
+    (
+      await host.request('list', [], {
+        Cookie: playerCookie,
+        'X-TavernTable-Host': player.csrf,
+      })
+    ).status
+  ).toBe(403);
+});
+
+test.each([
+  [['--public-origin', 'https://table.example.invalid'], {}],
+  [[], { NODE_ENV: 'production' }],
+])('development startup rejects public or production configuration (%j)', async (args, env) => {
+  await expect(start(['--dev', ...args], env)).rejects.toThrow(
+    /development.*production or a public origin/i
+  );
 });
 
 test('account appearance saves user-chosen colors with sign-in and CSRF, surviving a new host process', async () => {

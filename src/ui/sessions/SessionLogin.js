@@ -6,25 +6,31 @@ export async function ensureSession({
   baseURL = globalThis.location.href,
 } = {}) {
   const endpoint = (suffix = '') => new URL(`api/session${suffix}`, baseURL).href;
+  const signIn = (suffix, credentials) =>
+    sessionJSON(fetch, endpoint(suffix), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials),
+    });
+  let localDevelopment = false;
   try {
     return await sessionJSON(fetch, endpoint());
   } catch (error) {
     if (error.status !== 401) throw error;
+    localDevelopment = error.code === 'local-development';
   }
   const invitation = new URLSearchParams(globalThis.location.hash.slice(1)).get('invite');
   if (invitation) {
     try {
-      const identity = await sessionJSON(fetch, endpoint('/join'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invite: invitation }),
-      });
+      const identity = await signIn('/join', { invite: invitation });
       history.replaceState(null, '', location.pathname + location.search);
       return identity;
     } catch (error) {
       GameErrors.input(error, { component: 'SessionLogin', operation: 'joinInvitation' });
     }
   }
+  if (localDevelopment && !invitation && !new URL(baseURL).pathname.endsWith('/player.html'))
+    return signIn('/host', {});
   return new Promise((resolve) => {
     const previousFocus = document.activeElement;
     const previousInert = new Map(
@@ -41,16 +47,19 @@ export async function ensureSession({
       <p>The host controls the campaign. Players join with their own private invitation.</p>
       <output role="status" aria-label="Session sign-in status"></output>
       <form data-host-login><h2>DM / host</h2>
-        <p>Use the private host access key in the host data directory. Do not share it with players.</p>
-        <label>Host access key<input type="password" autocomplete="current-password" aria-label="Host access key" required></label>
-        <button type="submit">Sign in as host</button>
+        ${
+          localDevelopment
+            ? '<p>Local development does not require a host access key.</p>'
+            : '<p>Use the private host access key in the host data directory. Do not share it with players.</p><label>Host access key<input type="password" autocomplete="current-password" aria-label="Host access key" required></label>'
+        }
+        <button type="submit">${localDevelopment ? 'Open local DM workspace' : 'Sign in as host'}</button>
       </form>
       <form data-player-login><h2>Player</h2>
         <label>Private invitation<input type="password" autocomplete="off" aria-label="Private invitation" required></label>
         <button type="submit">Join as player</button>
       </form></div>`;
     document.body.append(root);
-    root.querySelector('input').focus();
+    root.querySelector('input,button').focus();
     let pending = false;
     for (const form of root.querySelectorAll('form')) {
       form.addEventListener('submit', async (event) => {
@@ -62,16 +71,15 @@ export async function ensureSession({
         status.textContent = 'Signing in...';
         const host = form.hasAttribute('data-host-login');
         const input = form.querySelector('input');
-        let value = input.value.trim();
+        let value = input?.value.trim() ?? '';
         if (!host && value.includes('#'))
           value = new URLSearchParams(value.split('#')[1]).get('invite') || '';
         try {
-          const identity = await sessionJSON(fetch, endpoint(host ? '/host' : '/join'), {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(host ? { key: value } : { invite: value }),
-          });
-          input.value = '';
+          const identity = await signIn(
+            host ? '/host' : '/join',
+            host ? (localDevelopment ? {} : { key: value }) : { invite: value }
+          );
+          if (input) input.value = '';
           for (const [element, inert] of previousInert) element.inert = inert;
           root.remove();
           previousFocus?.focus?.();
