@@ -7,6 +7,7 @@ import { visiblePlayerMapIds } from '../../../src/campaigns/CreatureVisibility.j
 import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
+import { windowCreatureDimensions } from '../../../src/campaigns/CampaignConnectionGeometry.js';
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 
 function fixture() {
@@ -67,6 +68,51 @@ function ladderFixture() {
   const start = world.getCreature('token-1').pose.world;
   return { world, ladder, start, context };
 }
+
+test('cellar ladder authoring puts the upper landing beyond the ladder, not across the opening', () => {
+  const { world, ladder } = ladderFixture();
+  const geometry = world.getMapGeometry(ladder.feature.mapId);
+  const opening = geometry.getVolume(ladder.feature.volumeIds[0]).bounds;
+  const end = ladder.ends[1];
+  const map = world.getMap(end.mapId);
+  const landing = world.toCampaignPosition(
+    end.mapId,
+    Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, (end.positionFeet[axis] * map.grid.tileWorldSize) / 5])
+    )
+  );
+  expect(landing.x).toBeGreaterThan(opening.max.x);
+});
+
+test('a saved opposite-side marker cannot send a physical dismount across the hatch', () => {
+  const { world, ladder, start, context } = ladderFixture();
+  const scene = world.save();
+  const saved = scene.connections.find(({ id }) => id === ladder.id);
+  saved.ends[1].positionFeet.x = 7.5;
+  const reopened = CampaignWorld.fromScene(scene, context);
+  const plan = reopened.planConnection(ladder.id, ladder.ends[0].mapId, start, {
+    allowanceFeet: 30,
+  });
+  const endpoint = reopened.toCampaignPosition(plan.targetMapId, plan.targetWorld);
+  const opening = reopened
+    .getMapGeometry(ladder.feature.mapId)
+    .getVolume(ladder.feature.volumeIds[0]).bounds;
+  expect(endpoint.x).toBeGreaterThan(opening.max.x);
+  const { width, height } = windowCreatureDimensions();
+  for (const x of [-width / 2, width / 2])
+    for (const z of [-width / 2, width / 2]) {
+      const local = reopened.toMapPosition(plan.targetMapId, {
+        ...endpoint,
+        x: endpoint.x + x,
+        z: endpoint.z + z,
+      });
+      const support = reopened.findLocalSupport(plan.targetMapId, local, { clearanceFeet: height });
+      expect(support?.heightWorld).toBeCloseTo(local.y, 7);
+    }
+  for (const point of plan.routeFeet)
+    if (Math.abs(point.y - ladder.pathFeet[0].y) < 1e-6)
+      expect(point.x).toBeGreaterThanOrEqual(ladder.pathFeet[0].x);
+});
 
 test('a physical cellar ladder saves an affordable grip and continues without replaying the climb', () => {
   const { world, ladder, start, context } = ladderFixture();
@@ -171,7 +217,7 @@ test('a short descending allowance stops on supported ground before the ladder o
 test('the unsupported upper ladder mount is priced as climbing rather than walking', () => {
   const { world, ladder, start } = ladderFixture();
   const plan = world.planConnection(ladder.id, ladder.ends[0].mapId, start);
-  expect(plan.costFeet).toBeCloseTo(27.5, 6);
+  expect(plan.costFeet).toBeCloseTo(26, 6);
 });
 
 test('cellar descent does not treat an exterior excavation pose as the upper entrance', () => {

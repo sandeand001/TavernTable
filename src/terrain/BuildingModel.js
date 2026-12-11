@@ -1878,7 +1878,7 @@ export function cellarAccessLayout(spec) {
     return {
       riseFeet: rise,
       entry: { x, y: 0, z },
-      exit: { x: x - 5, y: 0, z },
+      exit: { x: x + 5, y: 0, z },
       path: [{ x, y: rise, z }],
       hole: { min: { x: x - 2.5, y: -1000, z: z - 2.5 }, max: { x: x + 2.5, y: 1000, z: z + 2.5 } },
       steps: [],

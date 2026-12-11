@@ -138,7 +138,7 @@ test('a real rig saves an exhausted partial ladder hold and waits for manual nex
     expect(actions.map(({ action }) => action)).toEqual(['up', 'down']);
     expect(actions.every(({ allowed }) => allowed)).toBe(true);
     const continued = await travelCampaignConnection(gm, actor, ladder.id, { action: 'up' });
-    expect(continued.costFeet + first.costFeet).toBeCloseTo(27.5, 6);
+    expect(continued.costFeet + first.costFeet).toBeCloseTo(26, 6);
     expect(actor.mapId).toBe(ladder.ends[1].mapId);
     expect(adapter.getStablePlacement(actor).pose.kind).toBe('ground');
     expect(session.moves.size).toBe(0);
@@ -153,8 +153,8 @@ test.each([
   ['north', { x: 2.5, y: 0, z: 1.7 }],
   ['south', { x: 2.5, y: 0, z: 3.3 }],
 ])(
-  'cellar descent accepts the clear %s hatch approach without circling to a fixed entrance',
-  async (_, position) => {
+  'cellar descent uses the ladder-side rim from a %s hatch approach',
+  async (side, position) => {
     const { gm, actor, session } = await fixture({
       sceneFactory: createCellarLadderScene,
       mapId: 'map-main',
@@ -164,8 +164,17 @@ test.each([
       session.adjustMovement(actor, 30);
       const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
       const option = getConnectionTravelOption(gm, actor, ladder.id);
-      expect(option.allowed).toBe(true);
-      expect(option.approach).toBeUndefined();
+      if (side === 'east') {
+        expect(option.allowed).toBe(true);
+      } else {
+        expect(option.allowed).toBe(false);
+        expect(option.approach).toBeDefined();
+        const target = gm.campaignWorld.toCampaignPosition(actor.mapId, option.approach.point);
+        const opening = gm.campaignWorld
+          .getMapGeometry(ladder.feature.mapId)
+          .getVolume(ladder.feature.volumeIds[0]).bounds;
+        expect(target.x).toBeGreaterThan(opening.max.x);
+      }
     } finally {
       disposeConnectedTravelBoard(gm);
     }
@@ -173,11 +182,53 @@ test.each([
   60000
 );
 
+test('the opposite-side ladder approach really walks around the opening rather than over it', async () => {
+  const context = await fixture({
+    sceneFactory: createCellarLadderScene,
+    mapId: 'map-main',
+    position: { x: 1.5, y: 0, z: 2.5 },
+  });
+  const { gm, actor, adapter, session } = context;
+  try {
+    session.adjustMovement(actor, 30);
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const opening = gm.campaignWorld
+      .getMapGeometry(ladder.feature.mapId)
+      .getVolume(ladder.feature.volumeIds[0]).bounds;
+    const option = getConnectionTravelOption(gm, actor, ladder.id);
+    expect(option.approach).toBeDefined();
+    expect(adapter.requestMoveToSurface(actor, option.approach, { closest: true })).toBeTruthy();
+    let frames = 0;
+    for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: actor.__threeMesh }, 1 / 60);
+      gm.advanceFrame();
+      await Promise.resolve();
+      const point = gm.campaignWorld.toCampaignPosition(actor.mapId, actor.world);
+      expect(
+        point.x <= opening.min.x ||
+          point.x >= opening.max.x ||
+          point.z <= opening.min.z ||
+          point.z >= opening.max.z
+      ).toBe(true);
+      expect(point.y).toBeCloseTo(0, 6);
+      frames++;
+    }
+    expect(frames).toBeGreaterThan(0);
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(gm.campaignWorld.toCampaignPosition(actor.mapId, actor.world).x).toBeGreaterThan(
+      opening.max.x
+    );
+    expect(getConnectionTravelOption(gm, actor, ladder.id).allowed).toBe(true);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
 test('cellar descent keeps the rig on the rails and hands control to the lower-room view at a partial stop', async () => {
   const { gm, actor, adapter, session } = await fixture({
     sceneFactory: createCellarLadderScene,
     mapId: 'map-main',
-    position: { x: 1.5, y: 0, z: 2.5 },
+    position: { x: 3.3, y: 0, z: 2.5 },
   });
   try {
     const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');

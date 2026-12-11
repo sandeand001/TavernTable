@@ -135,7 +135,7 @@ test('a real player saves and reopens a host-validated partial cellar ladder hol
     expect(complete.creatures[0].pose.kind).toBe('ground');
     expect(
       complete.combat.states.find((state) => state.tokenId === actor.id).movementSpent
-    ).toBeCloseTo(27.5, 6);
+    ).toBeCloseTo(26, 6);
     const currentBudget = complete.combat.states.find((state) => state.tokenId === actor.id);
     currentBudget.budget.movementBonus = currentBudget.movementSpent + 17 - 30;
     await table.dm.connection.call('commitScene', [

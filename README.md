@@ -150,8 +150,11 @@ Restart the local host after changing server code or bundled resource manifests.
   fractional supported approaches and the existing climbing multiplier. Affordable
   partial climbs save a real rail-backed grip, not a fictional wall attachment;
   select the ladder's **Climb up** or **Climb down** control to continue, including
-  after reopening or starting another turn. Descending uses the nearby supported
-  hatch edge rather than a fixed entrance on the opposite side. Unsupported upper
+  after reopening or starting another turn. Approaches walk around the opening
+  to the supported rim on the actual ladder side; proximity to another side of
+  the hole is not permission to cross it. Dismounting uses that same ladder-side
+  floor, including in saves with an old opposite-side exit marker. The landing
+  must support the creature's full physical footprint and clearance. Unsupported upper
   entry/exit portions use mounting/dismounting animation and climbing costs, not
   walking over empty space; they cannot become partial stops. The climbing visual
   keeps a supporting hand at the ladder face. A partial descending hold belongs

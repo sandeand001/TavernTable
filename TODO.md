@@ -2750,6 +2750,16 @@ not close the larger rollout or the current indoor timing/performance gate.
       of its overlapping exterior excavation proxy. Bidirectional real-rig,
       host/player, support/price and native mouse-replay checks cover these
       failures without changing legacy grid costs or saved grip references.
+- [x] **Correct the actual ladder-side approach and dismount route** - The first
+      descent correction still allowed transverse routes over the hatch by
+      calling them mounting, and authored the exit opposite the rails. New
+      regressions reject both mistakes. Authoring now places the exit beyond
+      the ladder, while physical planning derives a full-footprint supported
+      landing from the actual rails even for saves retaining the old marker.
+      Opposite-side approaches walk on floor around the opening before mounting;
+      dismounts finish on the same supported ladder side, not across the hatch.
+      Real-rig walking samples and native mouse-driven approach/dismount replays
+      verify the actual coordinates, not just animation or segment labels.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and

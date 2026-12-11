@@ -88,8 +88,12 @@
   and `targetEnd`, backed by enabled connection geometry, actual rail contact and
   body clearance. Ground approaches and remaining climbing distances stay
   fractional; unsupported upper entry/exit portions cannot be saved as stops.
-  Clear hatch-side approaches use their nearby supported rim, not an arbitrary
-  fixed landing anchor. The unsupported connection between the rim and the
+  Ground approaches follow supported floor around the opening to the actual
+  ladder-side rim. They must not mount from whichever hatch side is closest to
+  the creature. The same rail-derived, full-footprint supported rim is the
+  dismount destination; saved opposite-side markers do not override the geometry.
+  Newly authored cellar ladders put their upper exit beyond the rails as well.
+  The unsupported connection between this ladder-side rim and the
   rail-backed hold is mounting/climbing, including its lateral cost, never a
   walking segment. Ladder-specific visual alignment keeps the supporting hand
   at the physical climbing face without changing movement authority or saved
