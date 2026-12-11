@@ -3056,6 +3056,14 @@ test.each(['stairs', 'spiral-stairs', 'ramp'])(
       allowed: true,
       costFeet: 5,
     });
+    if (kind === 'ramp') {
+      const nearTop = points.find((point) => Math.abs(point.y - 8.75) < 1e-5);
+      actor.world = { x: nearTop.x / 5, y: nearTop.y / 5, z: nearTop.z / 5 };
+      expect(getConnectionTravelOption(gm, actor, passageId)).toMatchObject({
+        allowed: true,
+        costFeet: 10,
+      });
+    }
     const malformed = JSON.parse(JSON.stringify(assets));
     malformed.maps[0].stairNavigationPoints[0].x = -5;
     expect(() => validatePlayerAssets(malformed)).toThrow(/stair navigation/i);

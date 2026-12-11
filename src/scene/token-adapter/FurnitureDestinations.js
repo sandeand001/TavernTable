@@ -13,7 +13,7 @@ function getBunkAvailability(token, bunk) {
   return availableBunks(occupants, bunk, token.id);
 }
 
-function _findDestinationFurniture(token, destination) {
+function _findDestinationFurniture(token, destination, { exact = false } = {}) {
   if (token.flightActive) return null;
   const gm = this.gameManager;
   const point = destination.wallSurface?.point ?? destination.surface?.point;
@@ -23,7 +23,7 @@ function _findDestinationFurniture(token, destination) {
   )
     return null;
   const cell = point ? gm.spatial.worldToGrid(point.x, point.z) : destination;
-  const physical = movementMetricFor(gm, token) === 'physical';
+  const exactPoint = exact || movementMetricFor(gm, token) === 'physical';
   const candidates =
     gm.placeableMeshPool?.furnitureTargets?.().filter((target) => {
       const grid = gm.spatial.worldToGrid(target.floor.x, target.floor.z);
@@ -31,7 +31,7 @@ function _findDestinationFurniture(token, destination) {
         grid.gridX === cell.gridX &&
         grid.gridY === cell.gridY &&
         (!destination.furnitureId || destination.furnitureId === target.bedId) &&
-        (!physical ||
+        (!exactPoint ||
           destination.furnitureId ||
           destination.bunk ||
           (point &&

@@ -2397,6 +2397,8 @@ clearance as ordinary walking. This does not bypass walls, low ceilings,
 unsupported floor or furniture.
 Both movement modes descend through supported stair treads rather than offering
 a fall off an exposed stair edge. Deliberate drops from ordinary ledges are unchanged.
+Grid-mode ramp transfers include the final supported approach in their normal
+traversal cost, without requiring a separate move to the exact ramp endpoint.
 Other connection costs, ladder/climb holds and distinct whole-tread/partial-tread
 guides remain separate migration work.
 If a creature's locomotion animations are still loading, its requested move waits

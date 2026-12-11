@@ -100,10 +100,14 @@ function furniturePlan(adapter, token, motion) {
         world: mapPoint(adapter, endpoint.pose.bunk.world, endpoint.mapId, mapId),
       }
     : null;
-  const target = adapter._findDestinationFurniture(token, {
-    surface: { point, normal: { x: 0, y: 1, z: 0 } },
-    ...(bunk ? { bunk } : {}),
-  });
+  const target = adapter._findDestinationFurniture(
+    token,
+    {
+      surface: { point, normal: { x: 0, y: 1, z: 0 } },
+      ...(bunk ? { bunk } : {}),
+    },
+    { exact: true }
+  );
   if (!target) return null;
   return (async () => {
     const metrics = await adapter._prepareFurniturePose(token, target.kind);

@@ -116,7 +116,7 @@ test('instanced structure cover uses actual rotation, scale and parent-world tra
   gm.threeSceneManager = { scene: new Scene() };
   const model = new Mesh(new BoxGeometry(2, 2, 2), new MeshStandardMaterial());
   gm.modelAssetCache = { getModel: async () => model };
-  const pool = new PlaceableMeshPool({ gameManager: gm });
+  const pool = new PlaceableMeshPool({ gameManager: gm, publishMetrics: false });
   try {
     const handle = await pool.addPlaceable({
       type: 'structure',
@@ -126,13 +126,16 @@ test('instanced structure cover uses actual rotation, scale and parent-world tra
     });
     await pool.addPlaceable({ type: 'plant', modelKey: 'fixture-tree', gridX: 0, gridY: 0 });
     const mesh = pool._groups.get(handle.key).instancedMesh;
-    mesh.setMatrixAt(
-      handle.index,
-      new Matrix4().compose(
-        new Vector3(4.5, 1, 2.5),
-        new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 4),
-        new Vector3(1, 1, 1)
-      )
+    const matrix = new Matrix4().compose(
+      new Vector3(4.5, 1, 2.5),
+      new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 4),
+      new Vector3(1, 1, 1)
+    );
+    mesh.geometry.computeBoundingBox();
+    pool.setProjectionMatrix(
+      handle,
+      matrix,
+      mesh.geometry.boundingBox.clone().applyMatrix4(matrix)
     );
     mesh.position.x = 1;
     const bounds = pool.targetingCoverBounds();

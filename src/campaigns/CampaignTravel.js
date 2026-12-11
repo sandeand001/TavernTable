@@ -406,7 +406,10 @@ function logicalPassageOption(gm, token, passage, action) {
     }
     if (
       distance > 5 + 1e-6 ||
-      (!token.flightActive && !window && Math.abs(token.world.y - entry.y) * scale > 1e-5)
+      (!token.flightActive &&
+        !window &&
+        !fromTop &&
+        Math.abs(token.world.y - entry.y) * scale > 1e-5)
     )
       return {
         ...option,
