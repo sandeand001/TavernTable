@@ -20,6 +20,8 @@ import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
 import { windowCreatureDimensions, windowCreatureFitsSize } from './CampaignConnectionGeometry.js';
 import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
+import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { movementMetricFor } from '../entities/creatures/movement/movementRules.js';
 
 function denied(message, code = 'unavailable', details = {}) {
   const error = new ConnectionUnavailableError(message);
@@ -116,13 +118,19 @@ function assertConnectionActor(gm, token, stationary = true, openingId = null) {
 }
 
 export function connectionTravelCost(plan, token) {
+  if (plan.physicalMovement) return plan.costFeet;
   return (
     plan.costFeet *
     (getTokenTravelMode(token) === 'ground' && getTokenConditions(token).includes('prone') ? 2 : 1)
   );
 }
 
-export function prepareConnectionTravel(gm, token, id, { action = 'cross' } = {}) {
+export function prepareConnectionTravel(
+  gm,
+  token,
+  id,
+  { action = 'cross', allowanceFeet = null } = {}
+) {
   const session = assertConnectionActor(gm, token, true, id);
   const travelMode = getTokenTravelMode(token);
   let allowance =
@@ -136,6 +144,11 @@ export function prepareConnectionTravel(gm, token, id, { action = 'cross' } = {}
       ? session.movementAllowance(token, travelMode)
       : session.freeMovementAllowance(token, travelMode);
   }
+  if (allowanceFeet !== null) {
+    if (!Number.isFinite(allowanceFeet) || allowanceFeet < 0)
+      throw new Error('Connection movement requires a finite, non-negative allowance');
+    allowance = Math.min(allowance, allowanceFeet);
+  }
   const options = {
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
@@ -144,6 +157,7 @@ export function prepareConnectionTravel(gm, token, id, { action = 'cross' } = {}
     sourcePlaceables: gm.terrainManager?.placeables ?? null,
     occupants: gm.placedTokens.filter((actor) => actor !== token),
     travelMode,
+    prone: getTokenConditions(token).includes('prone'),
     action,
     openingHold: token.openingHold?.openingId,
     surfaceGrip: token.surfaceHold,
@@ -201,6 +215,19 @@ function actionLabel(connection, token, mapId, action) {
       : connection.kind === 'opening'
         ? 'Go through'
         : 'Enter';
+}
+
+function supportedGroundApproach(gm, point) {
+  const mapId = gm.campaignMapId;
+  const unit = gm.campaignWorld.getMap(mapId).grid.tileWorldSize / 5;
+  const support = gm.campaignWorld.findLocalSupport(
+    mapId,
+    { ...point, y: point.y + MAX_STEP_HEIGHT_FEET * unit },
+    { geometry: gm.terrainEngine.geometry, clearanceFeet: 5 }
+  );
+  if (!support)
+    throw new ConnectionUnavailableError('The entrance has no clear supported approach');
+  return { ...point, y: support.heightWorld };
 }
 
 function logicalPassageOption(gm, token, passage, action) {
@@ -288,6 +315,16 @@ function logicalPassageOption(gm, token, passage, action) {
       };
     }
     if (action !== 'cross') denied('This passage supports only crossing');
+    if (
+      ['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) &&
+      !token.flightActive &&
+      movementMetricFor(gm, token) === 'physical'
+    ) {
+      if (gm.playerInput)
+        return { ...option, allowed: true, hostValidated: true, actionLabel: 'Walk stairs' };
+      const plan = prepareConnectionTravel(gm, token, passage.id, { action });
+      return { ...option, allowed: true, costFeet: plan.costFeet, actionLabel: 'Walk stairs' };
+    }
     const map = gm.campaignWorld.getMap(mapId);
     const body = window ? windowCreatureDimensions(token.creatureSize) : null;
     if (
@@ -328,6 +365,7 @@ function logicalPassageOption(gm, token, passage, action) {
     const fromTop = !!topEntry;
     if (topEntry) entry = topEntry.world;
     if (token.flightActive) entry.y = token.world.y;
+    else if (!window) entry = supportedGroundApproach(gm, entry);
     const scale = 5 / map.grid.tileWorldSize;
     const axes =
       source.heightFeet !== undefined && !token.flightActive ? ['x', 'z'] : ['x', 'y', 'z'];
@@ -366,7 +404,10 @@ function logicalPassageOption(gm, token, passage, action) {
         }
       }
     }
-    if (distance > 5 + 1e-6)
+    if (
+      distance > 5 + 1e-6 ||
+      (!token.flightActive && !window && Math.abs(token.world.y - entry.y) * scale > 1e-5)
+    )
       return {
         ...option,
         allowed: false,
@@ -601,7 +642,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
   try {
     assertConnectionActor(gm, token, false, id);
     if (connection.enabled === false) denied('This connection is unavailable');
-    const approachPoint = token.flightActive
+    let approachPoint = token.flightActive
       ? connectionFlightEntry(gm.campaignWorld, connection, source.mapId, token.world, {
           mapId: gm.campaignMapId,
           geometry: gm.terrainEngine.geometry,
@@ -612,6 +653,8 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
           geometry: gm.terrainEngine.geometry,
           creatureSize: token.creatureSize || 'medium',
         });
+    if (!token.flightActive && connection.kind !== 'window')
+      approachPoint = supportedGroundApproach(gm, approachPoint);
     if (
       !token.openingHold &&
       !token.surfaceHold &&
@@ -622,7 +665,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
         creatureSize: token.creatureSize || 'medium',
       }) >
         5 + 1e-6 ||
-        (token.flightActive && Math.abs(approachPoint.y - token.world.y) > 1e-6))
+        Math.abs(approachPoint.y - token.world.y) > 1e-6)
     ) {
       return {
         ...option,

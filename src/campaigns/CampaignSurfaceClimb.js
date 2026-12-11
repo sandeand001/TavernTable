@@ -715,12 +715,16 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
   const allowance = options.allowanceFeet ?? Infinity;
   if ((allowance !== Infinity && !Number.isFinite(allowance)) || allowance < 0)
     throw new Error('Climbing requires a valid movement allowance');
+  const physical = world.getMovementRules().walking === 'physical';
+  const distanceBetween = (a, b) =>
+    physical ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : length(a, b);
+  const chargedCost = (cost) => (physical ? cost : Math.ceil(cost / 5 - EPSILON) * 5);
   let previous = start,
     spent = 0;
   const points = [];
   for (let routeIndex = 0; routeIndex < route.length; routeIndex++) {
     const segment = route[routeIndex];
-    const distance = length(previous, segment.point);
+    const distance = distanceBetween(previous, segment.point);
     const cost =
       segment.kind === 'climb' || segment.kind === 'mantle'
         ? distance * 2
@@ -728,8 +732,8 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
           ? distance
           : 0;
     if (segment.kind === 'mantle') {
-      const suffix = cost + length(segment.point, route[routeIndex + 1].point);
-      if (Math.ceil((spent + suffix) / 5 - EPSILON) * 5 > allowance) break;
+      const suffix = cost + distanceBetween(segment.point, route[routeIndex + 1].point);
+      if (chargedCost(spent + suffix) > allowance) break;
     }
     if (cost > 0 && spent >= allowance - EPSILON) break;
     const ratio = cost > 0 ? Math.min(1, (allowance - spent) / cost) : 1;
@@ -771,7 +775,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     if (ratio < 1) break;
   }
   if (!points.length) unavailable('No climbing movement remains', 'insufficient-movement');
-  const costFeet = Math.ceil(spent / 5 - EPSILON) * 5;
+  const costFeet = chargedCost(spent);
   if (costFeet > allowance + EPSILON)
     unavailable('Not enough movement remains for this climb', 'insufficient-movement');
   points.at(-1).cost = costFeet;

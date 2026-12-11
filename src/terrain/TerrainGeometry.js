@@ -16,8 +16,9 @@ import {
   boundsIntersectSolid,
   clipCellToBounds,
   sweptBodyCell,
-  cellIntersectsSolid,
   clipCell,
+  isAxisAlignedSolid,
+  sweptBodyIntersectsSolid,
 } from './ConvexGeometry.js';
 
 function finitePoint(point) {
@@ -108,6 +109,7 @@ export class TerrainGeometry {
     this._solidCells = null;
     this._volumeIndex = null;
     this._solidCellIndex = null;
+    this._hasCurves = null;
   }
 
   addSolid(solid) {
@@ -316,7 +318,7 @@ export class TerrainGeometry {
           boundsIntersectSolid(bounds, { ...cell.bounds, planes: cell.planes })
       );
     }
-    const axes = this.getPartition();
+    const axes = this.getPartition(bounds);
     const samples = (cuts, min, max) => {
       const sorted = [min, ...cuts.filter((cut) => cut > min && cut < max), max];
       return sorted.slice(1).map((value, index) => (sorted[index] + value) / 2);
@@ -345,19 +347,32 @@ export class TerrainGeometry {
       top <= bottom
     )
       throw new RangeError('Swept clearance requires finite endpoints and valid body dimensions');
-    const body = sweptBodyCell(start, end, radius, bottom + 1e-6, top - 1e-6);
+    const bounds = {
+      min: {
+        x: Math.min(start.x, end.x) - radius,
+        y: bottom + 1e-6,
+        z: Math.min(start.z, end.z) - radius,
+      },
+      max: {
+        x: Math.max(start.x, end.x) + radius,
+        y: top - 1e-6,
+        z: Math.max(start.z, end.z) + radius,
+      },
+    };
     if (
-      !body ||
-      body.bounds.min.x < 0 ||
-      body.bounds.min.z < 0 ||
-      body.bounds.max.x > this.widthFeet ||
-      body.bounds.max.z > this.depthFeet
+      bounds.min.x < 0 ||
+      bounds.min.z < 0 ||
+      bounds.max.x > this.widthFeet ||
+      bounds.max.z > this.depthFeet
     )
       return false;
-    return !this._solidCellsInBounds(body.bounds, Math.min(-1000000, bottom - 5)).some(
+    return !this._solidCellsInBounds(bounds, Math.min(-1000000, bottom - 5)).some(
       (cell) =>
-        boundsOverlap(body.bounds, cell.bounds) &&
-        cellIntersectsSolid(body, { ...cell.bounds, planes: cell.planes })
+        boundsOverlap(bounds, cell.bounds) &&
+        sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, {
+          ...cell.bounds,
+          planes: cell.planes,
+        })
     );
   }
 
@@ -408,6 +423,13 @@ export class TerrainGeometry {
     if (!Number.isFinite(belowFeet))
       throw new RangeError('Ground clearance requires a finite support limit');
     if (this.isSpaceClear(bounds)) return true;
+    // Every permitted step-up still occupies this upper-body band.
+    const bodyBandBottom = Math.max(bounds.min.y, belowFeet + 1e-7);
+    if (
+      bodyBandBottom < bounds.max.y &&
+      !this.isSpaceClear({ min: { ...bounds.min, y: bodyBandBottom }, max: bounds.max })
+    )
+      return false;
     let floor = bounds.min.y;
     const footprint = {
       min: { ...bounds.min, y: -Infinity },
@@ -420,7 +442,8 @@ export class TerrainGeometry {
         !boundsOverlap(cell.bounds, footprint)
       )
         continue;
-      const clipped = clipCellToBounds(cell, footprint);
+      // Footprint clipping preserves a box's top; sloped cells still need exact polygon clipping.
+      const clipped = isAxisAlignedSolid(cell, 0) ? cell : clipCellToBounds(cell, footprint);
       if (clipped && clipped.bounds.max.y <= belowFeet + 1e-7)
         floor = Math.max(floor, clipped.bounds.max.y);
     }
@@ -431,7 +454,32 @@ export class TerrainGeometry {
     });
   }
 
-  getPartition() {
+  getPartition(bounds = null) {
+    if (bounds !== null) {
+      if (
+        !['x', 'z'].every(
+          (axis) =>
+            Number.isFinite(bounds?.min?.[axis]) &&
+            Number.isFinite(bounds?.max?.[axis]) &&
+            bounds.min[axis] <= bounds.max[axis]
+        )
+      )
+        throw new RangeError('A local terrain partition requires finite ordered footprint bounds');
+      const x = new Set([bounds.min.x, bounds.max.x]);
+      const z = new Set([bounds.min.z, bounds.max.z]);
+      for (let cut = (Math.floor(bounds.min.x / 5) + 1) * 5; cut < bounds.max.x; cut += 5)
+        x.add(cut);
+      for (let cut = (Math.floor(bounds.min.z / 5) + 1) * 5; cut < bounds.max.z; cut += 5)
+        z.add(cut);
+      this._volumeIndex ??= new FootprintIndex(this._operations.values());
+      for (const volume of this._volumeIndex.inBounds(bounds)) {
+        for (const cut of [volume.bounds.min.x, volume.bounds.max.x])
+          if (cut > bounds.min.x && cut < bounds.max.x) x.add(cut);
+        for (const cut of [volume.bounds.min.z, volume.bounds.max.z])
+          if (cut > bounds.min.z && cut < bounds.max.z) z.add(cut);
+      }
+      return { x: [...x].sort((a, b) => a - b), z: [...z].sort((a, b) => a - b) };
+    }
     const x = terrainCuts(this.widthFeet);
     const z = terrainCuts(this.depthFeet);
     for (const { bounds } of this._operations.values()) {
@@ -448,7 +496,8 @@ export class TerrainGeometry {
   }
 
   get hasCurves() {
-    return [...this._operations.values()].some((volume) => volume.shape);
+    this._hasCurves ??= [...this._operations.values()].some((volume) => volume.shape);
+    return this._hasCurves;
   }
 
   getStructures() {
@@ -508,6 +557,7 @@ export class TerrainGeometry {
     this._navigationPoints = null;
     this._volumeIndex = null;
     this._solidCellIndex = null;
+    this._hasCurves = null;
   }
 
   _solidCellsInBounds(bounds, floorFeet = -1000000) {
@@ -520,6 +570,14 @@ export class TerrainGeometry {
   getNavigationPoints() {
     if (!this._navigationPoints) {
       const points = [];
+      for (const volume of this._operations.values()) {
+        if (volume.operation !== 'add' || volume.layerId !== 'stairs' || volume.shape) continue;
+        const x = (volume.bounds.min.x + volume.bounds.max.x) / 2;
+        const z = (volume.bounds.min.z + volume.bounds.max.z) / 2;
+        const support = this.findSupport(x, z, { belowFeet: volume.bounds.max.y + 1e-6 });
+        if (support && Math.abs(support.heightFeet - volume.bounds.max.y) < 1e-6)
+          points.push({ x, y: support.heightFeet, z });
+      }
       const structures = [...this._structures.values()];
       const nativeLayouts = structures.some(isHearthfoldCityWall)
         ? hearthfoldWallRunLayouts(structures)

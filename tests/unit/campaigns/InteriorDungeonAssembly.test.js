@@ -21,7 +21,7 @@ import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/Surface
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 
-import { navigationGeometry } from '../../../src/scene/token-adapter/movement/SurfaceMotion.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 import {
   interiorStairLayout,
   interiorStairTravelCost,

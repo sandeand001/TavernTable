@@ -7,8 +7,13 @@ import {
 import { FALL_GRAVITY_FEET_PER_SECOND_SQUARED } from '../../../config/token-adapter/MannequinConfig.js';
 import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
-import { navigationGeometry } from './SurfaceMotion.js';
-import { createWalkingSegment, sampleWalkingSegment } from './WalkingPath.js';
+import { navigationGeometry } from '../../../entities/creatures/movement/surfaceGeometry.js';
+import {
+  createWalkingSegment,
+  sampleWalkingSegment,
+  createApprovedWalkingSegment,
+} from '../../../entities/creatures/movement/walkingPath.js';
+import { createPhysicalMovementPlan } from '../../../entities/creatures/physicalMovementPath.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const CONTINUATION_GRACE_SECONDS = 0.5;
@@ -174,12 +179,60 @@ function beginSegment(adapter, job) {
     adapter.gameManager.terrainEngine &&
     (!world || token.mapId === adapter.gameManager.campaignMapId);
   job.walkingSegment = walking
-    ? createWalkingSegment(start, endpoint, {
-        geometry: (job.walkingGeometry ??= navigationGeometry(adapter.gameManager)),
-        feetPerWorld: FEET_PER_GRID_SQUARE / adapter.gameManager.spatial.tileWorldSize,
-        speed,
-        incomingDirection: job.walkingDirection,
-      })
+    ? target.trajectory
+      ? createApprovedWalkingSegment(
+          createPhysicalMovementPlan({
+            segments: [
+              {
+                kind: target.trajectory.kind,
+                from: {
+                  x: (start.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  y: (start.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  z: (start.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                },
+                to: {
+                  x: (endpoint.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  y: (endpoint.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  z: (endpoint.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                },
+                ...(target.trajectory.kind === 'cubic'
+                  ? Object.fromEntries(
+                      ['control1', 'control2'].map((key) => {
+                        const control = mapPoint(
+                          adapter,
+                          target.trajectory[key],
+                          target.mapId,
+                          token.mapId
+                        );
+                        return [
+                          key,
+                          {
+                            x: (control.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                            y: (control.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                            z: (control.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                          },
+                        ];
+                      })
+                    )
+                  : {}),
+                stopState: { kind: 'ground', mapId: token.mapId },
+              },
+            ],
+            allowanceFeet: Number.MAX_SAFE_INTEGER,
+            startState: { kind: 'ground', mapId: token.mapId },
+          }).segments[0],
+          {
+            feetPerWorld: 5 / adapter.gameManager.spatial.tileWorldSize,
+            speed,
+            incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
+          }
+        )
+      : createWalkingSegment(start, endpoint, {
+          geometry: (job.walkingGeometry ??= navigationGeometry(adapter.gameManager)),
+          feetPerWorld: FEET_PER_GRID_SQUARE / adapter.gameManager.spatial.tileWorldSize,
+          speed,
+          incomingDirection: job.walkingDirection,
+        })
     : null;
   job.walkingDirection = job.walkingSegment?.direction ?? null;
   job.walkingFacingOffset = direction < 0 ? Math.PI : 0;

@@ -95,6 +95,67 @@ Restart the local host after changing server code or bundled resource manifests.
   fit, the sprite pivots in place before following the tight straight route.
   Stairs, climbing and falling keep
   their existing traversal.
+- **Continuous physical movement (walking/flight preview)**: shared
+  [physical path costing](./src/entities/creatures/physicalMovementPath.js) measures
+  approved line/cubic paths in feet, retains fractional rule costs and limits
+  travel to safe affordable endpoints. Remaining allowance within the existing
+  numerical budget tolerance is exhausted, not a new microscopic move; saved
+  spent distance is not rounded. Cubic heading timing uses analytic tangents
+  so tiny approved paths cannot amplify roundoff into prolonged animation waits.
+  Physical surface planning reuses actual
+  support, obstacle clearance and the shared natural walking curves. A stair
+  transition can be endpoint-only while a supported tread or validated grip can
+  permit an intermediate stop. In **Maps & focus**, choose **Physical walking
+  and flight (preview)** while out of combat and with movement settled. The choice is saved
+  with the campaign; older campaigns retain grid movement until explicitly changed.
+  DM movement and host-approved player routes use the same physical plan, and
+  received curve trajectories are replayed rather than fitted again. Selection
+  displays an unfilled reachable-area perimeter using actual routed distance,
+  including obstacle circumvention, rather than whole-cell bounds or a traversal
+  line. A render worker progressively builds the perimeter without blocking
+  animation. It remains visible and recentres/shrinks while movement consumes
+  fractional movement, disappearing when the allowance reaches zero. Free Play
+  retains its existing allowance refresh after a completed journey. Perimeters
+  between unstoppable tread checkpoints preview the next supported stop, reserving
+  the unfinished step's cost rather than freezing at an unsupported animated pose.
+  Complete indoor contours update during playback; startup frames are coalesced
+  and impossible body-clearance retries are pruned without reducing contour precision.
+  Perimeters never grant movement; environments without workers use the same frame-sliced
+  calculation. The worker's geometry dependencies are renderer-free and require
+  no page import map. An isolated Chrome regression checks worker startup and
+  shrinking/nonempty-to-zero perimeter results, including an actual rendered
+  indoor change before movement finishes.
+  Physical movement excludes each other creature's own footprint at its actual
+  fractional position: a Medium blocker excludes 5 by 5 feet, extending 2.5 feet
+  from its centre, without extra moving-creature tactical padding. Physical
+  body/scenery clearance stays separate. The controller, host and worker use
+  the same swept-space queries.
+  Existing overlapping placements are not relocated: short separating moves are
+  allowed, but moving deeper into or through another creature is not.
+  Flight uses precise destinations and fractional 3D routed distance, with
+  affordable mid-air stops instead of grid-centre snapping or five-foot diagonal
+  pricing. Its current-altitude horizontal reach is circular in clear air and
+  follows actual obstacle circumvention. The thin guide remains projected onto
+  physical support below, without changing flight speed or elevation controls.
+  Live checkpoints retain movement-ledger progress without treating it as an
+  action-resource or turn change.
+  Starting or ending combat saves the new turn context before announcing the next
+  shared movement route. An immediately clicked destination waits in the normal
+  movement queue while that save finishes.
+  Existing owner-side wall climbing uses fractional routed costs in this profile:
+  exact supported approaches, paid partial grips, saved manual continuation and
+  redirects retain the original allowance. Mantles reserve the complete supported
+  landing before starting. Legacy grid climbing retains its rounded costs.
+  This does not add ladder-specific holds or new player climbing commands.
+  Door approaches use the actual supported doorstep height, and ground approaches
+  to wall climbs retain the selected
+  Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
+  poses before the next live movement chunk. A nearby building entrance still
+  approaches a required physical doorstep before offering the crossing.
+  Full tread guides, remaining traversal rules and persistent partial
+  ladder/climb traversal remain in
+  [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
+  remain separate migration work.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**
   and **NPCs** sections, with Friendly/Neutral/Hostile NPC disclosures. Groups
   start expanded and keep their open/closed state during roster refreshes and
@@ -1614,10 +1675,17 @@ Different bunk assignments allow two resting creatures to use the bed's grid
 cell; ordinary movement still respects other occupants. The selected mattress
 is saved with each creature and restored without replaying its entry animation.
 
-Furniture cells are interaction endpoints, not shortcuts through furniture;
-other structure blockers are unchanged.
+Furniture is an interaction endpoint, not a shortcut through other furniture;
+other structure blockers are unchanged. In the physical movement preview, target
+the actual furniture rather than its whole grid cell. Nearby floor stops remain
+ordinary walking destinations, even when two chairs share a grid cell.
 Walking finishes at a supported, clear standing approach; the saved resting pose
 uses the chair, bed or selected bunk's registered floor anchor.
+Getting up completes before the next route is planned from the standing position;
+it does not automatically reseat a creature still in the same grid cell.
+Physical furniture routes target the exact floor anchor, without requiring enough
+movement to reach a more distant grid centre. A rejected departure preserves the
+saved resting pose.
 Normal route reachability, occupied cells and movement allowances still apply.
 Furniture entry/exit remains visual only: no rest, healing, Prone condition,
 extra movement cost or new traversal ability. Clips load on first use; movement
@@ -2306,6 +2374,31 @@ Speed changes refresh the idle range and apply to the next accepted move.
 Pace/style can update during movement without retargeting the committed route.
 Free play uses a per-move allowance; manual combat shares one remaining allowance
 across committed moves. Run is not Dash.
+In the physical preview, the guide retains unspent Dash movement while a route is
+reserved and shrinks only as the creature actually travels. Combat changes refresh
+it on the next scene frame, not during the intermediate reservation.
+Base-floor and intermediate-tread clicks use precise walking instead of the
+whole-stair connection popup. Selecting the highest native tread or its landing
+completes the upstairs handoff; it does not depend on the old entrance marker.
+Starting down switches to the lower view, places the creature on the top supported
+tread and shows the remaining blue range. Choose a destination to descend further.
+Short allowances retain affordable intermediate
+tread stops; these save as ordinary supported ground positions and continue only
+after a new destination request. Selecting a physical stair connection from a
+middle tread measures only the remaining route, without returning to the foot
+or asking for the legacy whole-flight cost. Its affordable prefix walks normally
+and commits the upstairs floor after arrival. Walking/running keeps one continuous
+animation cycle across the tread checkpoints, and redirects into a stair handoff
+keep the original movement allowance. Exterior entry treads remain
+selectable with a closed door, and clicking a short riser targets the tread above
+it rather than starting a climb.
+Off-centre tread stops and stair-foot approaches use the same step-edge foot
+clearance as ordinary walking. This does not bypass walls, low ceilings,
+unsupported floor or furniture.
+Both movement modes descend through supported stair treads rather than offering
+a fall off an exposed stair edge. Deliberate drops from ordinary ledges are unchanged.
+Other connection costs, ladder/climb holds and distinct whole-tread/partial-tread
+guides remain separate migration work.
 If a creature's locomotion animations are still loading, its requested move waits
 for them; a newer destination replaces the pending one. The move is rechecked
 before starting, and a loading failure is reported rather than sliding the model.
@@ -2337,8 +2430,9 @@ disabled. Lowering exactly to terrain lands safely; choices below the surface
 are unavailable. The radial status shows height above ground, flying speed and
 the remaining flying allowance.
 
-Click-to-move retains absolute altitude over lower terrain, with the same
-five-foot horizontal/diagonal costs. Flying and ground movement share distance
+Click-to-move retains absolute altitude over lower terrain. Legacy grid movement
+uses five-foot horizontal/diagonal costs; the opt-in physical preview measures
+the approved 3D route and accepts fractional destinations. Flying and ground movement share distance
 already spent during a combat turn; changing travel mode never refills it.
 Dash increases each mode's own allowance. Free play retains its per-move policy.
 Other creatures block overlapping vertical space; unmeasured solid placeables
@@ -2381,7 +2475,7 @@ ground Walk/Run pace, with the existing minimum waypoint duration retained for
 smooth short moves. This visual rate does not change movement allowances, costs,
 animation playback timing or the gravity-driven Drop trajectory.
 
-Select a creature to outline the perimeter of its reachable area, without filling
+In legacy grid campaigns, select a creature to outline its reachable area, without filling
 the tiles. Excluded holes receive their own boundary, and the outline follows
 terrain height and reachable sections of sheer walls. Each straight or diagonal
 step costs **5 feet**, so 50 feet permits ten flat-ground steps. Routes account
@@ -2391,7 +2485,8 @@ occupied space, so a reachable square behind it does not require an extra
 five-foot detour. Two occupied side cells still prevent squeezing between
 creatures. Solid plant/structure corners and cliff corners remain blocked;
 cliffs require a face-on approach. Flight uses the same distinction at the
-creatures' actual overlapping altitude.
+creatures' actual overlapping altitude. The opt-in physical preview instead uses
+the routed-distance contours described above, not cell-priced steps.
 
 **Facing:** left-click and drag directly on an idle creature to turn it to one of
 eight grid-relative directions. The heading follows the drag in both perspective

@@ -236,7 +236,12 @@ async function executePlayAction(context, actionId, choice) {
         );
         if (visual) {
           await token.__threeMeshPromise;
-          await adapter.playTokenAction(token, visual.actionId);
+          const availability = adapter.getManualActionAvailability?.(token, visual.actionId);
+          if (availability && !availability.allowed) {
+            visualWarning = ` Animation unavailable: ${availability.reason}`;
+          } else {
+            await adapter.playTokenAction(token, visual.actionId);
+          }
         }
       } catch (error) {
         visualWarning = ` Animation unavailable: ${error.message}`;

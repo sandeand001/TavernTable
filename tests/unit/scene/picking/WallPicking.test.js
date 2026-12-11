@@ -5,6 +5,8 @@ import { TerrainMeshBuilder } from '../../../../src/scene/terrain/TerrainMeshBui
 import { updateLogicalPassageMarkers } from '../../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { createStructure } from '../../../../src/terrain/ConstructionBlueprints.js';
 import { PlaceableMeshPool } from '../../../../src/scene/terrain/PlaceableMeshPool.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+import { GameErrors } from '../../../../src/utils/error/ErrorHandler.js';
 
 describe('Actual terrain-face wall picking', () => {
   let scene;
@@ -69,6 +71,141 @@ describe('Actual terrain-face wall picking', () => {
     expect(picking.pickGroundSync(100, 100).surface.point.y).toBeCloseTo(6);
     expect(hit.surface.point.y).toBe(4);
   });
+
+  test.each([
+    ['physical', 'stairs', 'floor'],
+    ['grid', 'stairs', 'wall'],
+    ['physical', 'ground', 'wall'],
+  ])('a %s hit on a %s riser resolves to %s', (metric, layerId, kind) => {
+    const terrain = scene.getObjectByName('TerrainMesh');
+    terrain.geometry.dispose();
+    terrain.geometry = new three.BoxGeometry(1, 0.2, 1);
+    terrain.position.set(1.5, 0.1, 0.5);
+    gm.getTerrainHeight = () => 0;
+    gm.terrainEngine = {
+      geometry: {
+        hasVolumes: true,
+        widthFeet: 10,
+        depthFeet: 5,
+        findSupport: () => ({ id: 'entry-tread', layerId, heightFeet: 1 }),
+      },
+    };
+    gm.playerInput = { movementMetric: () => metric };
+    gm.token3DAdapter = {
+      getSelectedToken: () => ({ id: 'walker', owned: true }),
+      pickTokenByRay: () => null,
+    };
+    camera.position.set(-2, 0.1, 0.5);
+    camera.lookAt(1, 0.1, 0.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    const hit = picking.pickGroundSync(100, 100);
+    expect(hit.surface.kind).toBe(kind);
+    if (kind === 'floor') {
+      expect(hit.surface.surfaceId).toBe('entry-tread');
+      expect(hit.surface.point.y).toBeCloseTo(0.2, 6);
+      expect(hit.surface.normal).toEqual({ x: 0, y: 1, z: 0 });
+    } else expect(hit.surface.point.y).toBeCloseTo(0.1, 6);
+  });
+
+  test('physical riser probing does not query projected walls outside the active board', () => {
+    const terrain = scene.getObjectByName('TerrainMesh');
+    terrain.position.x = -0.5;
+    const engine = new TerrainEngine(2, 1);
+    engine.addVolume({
+      id: 'local-support',
+      bounds: { min: { x: 5, y: 0, z: 0 }, max: { x: 10, y: 1, z: 5 } },
+    });
+    gm.terrainEngine = engine;
+    gm.playerInput = { movementMetric: () => 'physical' };
+    gm.token3DAdapter = {
+      getSelectedToken: () => ({ id: 'walker', owned: true }),
+      pickTokenByRay: () => null,
+    };
+    camera.lookAt(-1, 4, 0.5);
+    camera.updateMatrixWorld(true);
+    scene.updateMatrixWorld(true);
+    const report = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+    try {
+      const hit = picking.pickGroundSync(100, 100);
+      expect(hit.surface.kind).toBe('wall');
+      expect(hit.surface.point.x).toBe(-1);
+      expect(report).not.toHaveBeenCalled();
+    } finally {
+      report.mockRestore();
+    }
+  });
+
+  test.each(['top', 'riser'])(
+    'a preserved native entry %s takes priority over the closed doorway behind it',
+    (face) => {
+      const old = scene.getObjectByName('TerrainMesh');
+      old.geometry.dispose();
+      old.material.dispose();
+      old.removeFromParent();
+      const terrain = new three.Group();
+      terrain.name = 'TerrainMesh';
+      const ground = new three.Mesh(new three.PlaneGeometry(6, 6), new three.MeshBasicMaterial());
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.set(3, 0, 3);
+      terrain.add(ground);
+      const step = new three.Mesh(
+        new three.BoxGeometry(0.8, 1 / 3, 0.8),
+        new three.MeshBasicMaterial()
+      );
+      step.name = 'HearthfoldNativeBuildingSurfaces';
+      step.position.set(0.5, 1 / 6, 0.5);
+      step.visible = false;
+      terrain.add(step);
+      scene.add(terrain);
+      const door = { id: 'closed-entry', kind: 'door', feature: { mapId: 'main', volumeIds: [] } };
+      const map = { grid: { tileWorldSize: 1 } };
+      gm.cols = gm.rows = 6;
+      gm.getTerrainHeight = () => 0;
+      gm.campaignMapId = 'main';
+      gm.campaignWorld = {
+        getConnections: () => [door],
+        getLogicalPassages: () => [],
+        getMapSnapshot: () => map,
+        toCampaignPosition: (_id, point) =>
+          Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, point[axis] * 5])),
+      };
+      gm.terrainEngine = {
+        geometry: {
+          hasVolumes: true,
+          widthFeet: 30,
+          depthFeet: 30,
+          findSupport: () => ({ id: 'entry-tread', layerId: 'stairs', heightFeet: 5 / 3 }),
+        },
+      };
+      gm.playerInput = { movementMetric: () => 'physical' };
+      gm.token3DAdapter = {
+        getSelectedToken: () => ({ id: 'walker', mapId: 'main', owned: true }),
+        pickTokenByRay: () => null,
+      };
+      const doors = new three.Group();
+      doors.name = 'MapDoors';
+      const panel = new three.Mesh(
+        new three.BoxGeometry(0.05, 2, 0.8),
+        new three.MeshBasicMaterial()
+      );
+      panel.userData.connectionId = door.id;
+      panel.position.set(0.9, 1, 0.5);
+      doors.add(panel);
+      scene.add(doors);
+      camera.position.set(-2, face === 'top' ? 3 : 0.15, 0.5);
+      camera.lookAt(face === 'top' ? 0.6 : 0.1, face === 'top' ? 1 / 3 : 0.15, 0.5);
+      camera.updateMatrixWorld(true);
+      scene.updateMatrixWorld(true);
+      expect(picking.pickGroundSync(100, 100).surface.point.y).toBeCloseTo(1 / 3, 6);
+      step.removeFromParent();
+      scene.updateMatrixWorld(true);
+      expect(picking.pickConnectionSync(100, 100)?.connection.id).toBe(door.id);
+      terrain.add(step);
+      scene.updateMatrixWorld(true);
+      expect(picking.pickConnectionSync(100, 100)).toBeNull();
+    }
+  );
 
   test('an oversized invisible creature collider does not block a reachable wall click', () => {
     const mesh = new three.Group();

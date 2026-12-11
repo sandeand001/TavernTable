@@ -857,6 +857,9 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     return { connectionId, mapId: token.mapId, costFeet: movement.cost, movementStarted: true };
   }
   const session = gm.characterServices.combat;
+  const presentationRange = plan.physicalMovement
+    ? gm.token3DAdapter.getTokenMovementRange(token)
+    : null;
   const ticket = token.characterSheetId
     ? session.beginConnectionMovement(token, plan.costFeet, plan.travelMode)
     : null;
@@ -873,6 +876,14 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     before = await captureCampaignScene(gm, gm.characterServices.library, {});
     gm.campaignWorld.acceptCheckpoint(before);
     gm.campaignView.setCamera(before.view.camera);
+    if (plan.physicalMovement && !plan.stairEntry && follows) {
+      const original = before.creatures.find((entry) => entry.id === token.id);
+      gm.campaignTraversalAnimating = true;
+      notifyCampaignViewState(gm);
+      await gm.token3DAdapter.playConnectionRoute(token, plan, original, {
+        range: presentationRange,
+      });
+    }
     const next = gm.campaignWorld.save();
     const moved = next.creatures.find((actor) => actor.id === token.id);
     const target = gm.campaignWorld.getMap(plan.targetMapId);
@@ -914,7 +925,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       notifyCampaignViewState(gm);
       await animation;
       await gm.token3DAdapter.restoreStablePlacement(token, moved);
-    } else if (plan.connectionMotion && follows) {
+    } else if (plan.connectionMotion && (!plan.physicalMovement || plan.stairEntry) && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       const animation = gm.token3DAdapter.playConnectionRoute(token, plan, original);
       gm.campaignTraversalAnimating = true;

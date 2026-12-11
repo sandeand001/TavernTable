@@ -7,7 +7,7 @@ import { linkTokenCharacter } from '../../../../../src/entities/creatures/TokenM
 import FallingController from '../../../../../src/ui/characters/FallingController.js';
 import { getTokenCharacter } from '../../../../../src/ui/characters/characterServices.js';
 import { rollDiceExpression } from '../../../../../src/systems/dice/dice.js';
-import { navigationGeometry } from '../../../../../src/scene/token-adapter/movement/SurfaceMotion.js';
+import { navigationGeometry } from '../../../../../src/entities/creatures/movement/surfaceGeometry.js';
 import {
   buildSurfaceRange,
   getSurfaceRoute,
@@ -19,11 +19,12 @@ import { boundsIntersectSolid } from '../../../../../src/terrain/ConvexGeometry.
 import {
   createWalkingSegment,
   sampleWalkingSegment,
-} from '../../../../../src/scene/token-adapter/movement/WalkingPath.js';
+} from '../../../../../src/entities/creatures/movement/walkingPath.js';
 import {
   createHearthfoldCityWall,
   hearthfoldNativeWallStairLayout,
 } from '../../../../../src/terrain/HearthfoldCityWalls.js';
+import { createPhysicalSurfaceReachability } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(async ({ expression }) => ({
@@ -105,6 +106,59 @@ function finish({ token, adapter }, observe = () => {}) {
   expect(adapter.isMovementInProgress(token)).toBe(false);
 }
 
+test.each(['medium', 'large'])(
+  'physical adapter ranges keep a Medium blocker at five feet for a %s mover',
+  (creatureSize) => {
+    const { gm, token, adapter } = fixture();
+    token.creatureSize = creatureSize;
+    token.gridX = 1;
+    token.world = { x: 1.05, y: 0, z: 0.5 };
+    token.__threeMesh.position.set(1.05, 0, 0.5);
+    const other = {
+      id: 'token-2',
+      type: token.type,
+      creatureSize: 'medium',
+      gridX: 1,
+      gridY: 0,
+      world: { x: 1.6, y: 0, z: 0.5 },
+    };
+    gm.placedTokens.push(other);
+    gm.playerInput = { movementAllowance: () => 30, movementMetric: () => 'physical' };
+    try {
+      const range = adapter.getTokenMovementRange(token);
+      const field = createPhysicalSurfaceReachability(range, { mapId: 'map-main' });
+      expect(field.contains({ x: 5.5, y: 0, z: 3.5 })).toBe(true);
+      expect(field.contains({ x: 5.501, y: 0, z: 2.5 })).toBe(false);
+      delete gm.playerInput;
+      const gridRange = adapter.getTokenMovementRange(token);
+      expect(gridRange.distanceMetric).toBe('grid');
+      expect(getSurfaceRoute(gridRange, 1, 0, { nearFeet: { x: 5.5, y: 0, z: 3.5 } })).toBeNull();
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test('navigation reuses unchanged partition cuts but refreshes them after geometry edits', () => {
+  const context = fixture();
+  const geometry = navigationGeometry(context.gm);
+  const cuts = jest.spyOn(context.engine.geometry, 'getPartition');
+  const first = geometry.getPartition();
+  expect(geometry.getPartition()).toBe(first);
+  expect(cuts).toHaveBeenCalledTimes(1);
+  context.engine.addVolume({
+    id: 'new-partition',
+    bounds: { min: { x: 1.23, y: 0, z: 1.23 }, max: { x: 2.34, y: 5, z: 2.34 } },
+  });
+  const revisedCuts = jest.spyOn(context.engine.geometry, 'getPartition');
+  const updated = geometry.getPartition();
+  expect(updated.x).toContain(1.23);
+  expect(updated).not.toBe(first);
+  expect(cuts).toHaveBeenCalledTimes(1);
+  expect(revisedCuts).toHaveBeenCalledTimes(1);
+  context.adapter.disposeMovementRange();
+});
+
 function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
   const context = fixture();
   const { gm, engine, token } = context;
@@ -138,6 +192,208 @@ function furnishedInterior(coverBounds, start = { x: 0.5, y: 0, z: 0.5 }) {
   expect(engine.geometry.hasVolumes).toBe(false);
   return context;
 }
+
+function physicalStepEdge() {
+  const context = furnishedInterior([], { x: 2.5, y: 0, z: 0.5 });
+  context.gm.campaignWorld.setWalkingMetric('physical');
+  context.engine.addVolume({
+    id: 'adjacent-low-step',
+    layerId: 'stairs',
+    bounds: { min: { x: 13.1, y: 0, z: 0 }, max: { x: 18, y: 1, z: 5 } },
+  });
+  const goal = { point: { x: 2.54, y: 0, z: 0.5 }, normal: { x: 0, y: 1, z: 0 } };
+  return { ...context, goal };
+}
+
+test('physical playback keeps the planned supported foot clearance beside a legal step', () => {
+  const context = physicalStepEdge();
+  const { adapter, token, goal } = context;
+  const request = adapter.requestMoveToSurface(token, goal);
+  expect(request.goal).toBeDefined();
+  expect(request.cost).toBeCloseTo(0.2, 8);
+  finish(context);
+  expect(token.world.x).toBeCloseTo(goal.point.x, 8);
+  expect(token.world.y).toBe(0);
+  adapter.disposeMovementRange();
+});
+
+test.each(['wall', 'ceiling', 'scenery'])(
+  'physical step-edge playback still stops when a real %s appears',
+  (kind) => {
+    const context = physicalStepEdge();
+    const { adapter, token, engine, gm, goal, combat } = context;
+    expect(adapter.requestMoveToSurface(token, goal).goal).toBeDefined();
+    const bounds = {
+      min: { x: 13.02, y: kind === 'ceiling' ? 5.5 : 0, z: 1.5 },
+      max: { x: 14, y: kind === 'scenery' ? 0.5 : 8, z: 3.5 },
+    };
+    if (kind === 'scenery') {
+      const scene = gm.campaignWorld.save();
+      scene.maps.find(({ id }) => id === token.mapId).terrain.coverBounds = [
+        {
+          min: { x: bounds.min.x / 5, y: bounds.min.y / 5, z: bounds.min.z / 5 },
+          max: { x: bounds.max.x / 5, y: bounds.max.y / 5, z: bounds.max.z / 5 },
+        },
+      ];
+      gm.campaignWorld.acceptCheckpoint(scene);
+    } else engine.addVolume({ id: 'dynamic-step-edge-blocker', bounds });
+    finish(context);
+    expect(token.world.x).toBeLessThan(goal.point.x);
+    expect(combat.moves.size).toBe(0);
+    adapter.disposeMovementRange();
+  }
+);
+
+test.each([false, true])(
+  'physical walking keeps its allowance even with no range guide (combat=%s)',
+  (active) => {
+    const context = furnishedInterior([]);
+    const { adapter, token, combat, gm } = context;
+    gm.campaignWorld.setWalkingMetric('physical');
+    gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+    if (!active) combat.endCombat();
+    adapter._movementRange = null;
+    try {
+      const result = adapter.requestMoveToSurface(token, {
+        point: { x: 8.5, y: 0, z: 0.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      });
+      expect(result).toBeTruthy();
+      expect(result.cost).toBeLessThanOrEqual(30);
+      expect(result.cost).toBeGreaterThan(29.999);
+      finish(context);
+      expect(token.world.x).toBeCloseTo(6.5, 6);
+      expect(token.world.z).toBeCloseTo(0.5, 6);
+      if (active) {
+        expect(combat.status(token).movement.spent).toBeCloseTo(30, 6);
+        expect(
+          adapter.requestMoveToSurface(token, {
+            point: { x: 8.5, y: 0, z: 0.5 },
+            normal: { x: 0, y: 1, z: 0 },
+          })
+        ).toBeNull();
+      } else expect(combat.freeMovementAllowance(token)).toBe(30);
+    } finally {
+      adapter.disposeMovementRange();
+    }
+  }
+);
+
+test.each(['endTurn', 'endCombat'])(
+  'an exhausted physical movement residue cannot lock %s',
+  (ending) => {
+    const context = furnishedInterior([], {
+      x: 3.577779495304547,
+      y: 0,
+      z: 4.365715889244398,
+    });
+    const { adapter, token, gm, combat } = context;
+    gm.campaignWorld.setWalkingMetric('physical');
+    gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+    const spent = 30 - 5.315321516263793e-10;
+    const previous = combat.beginMovement(token, spent);
+    combat.finishMovement(previous, spent);
+    const origin = { ...token.world };
+    try {
+      expect(
+        adapter.requestMoveToSurface(token, {
+          point: { x: 7.5, y: 0, z: 3.5 },
+          normal: { x: 0, y: 1, z: 0 },
+        })
+      ).toBeNull();
+      expect(adapter.isMovementInProgress(token)).toBe(false);
+      expect(combat.moves.size).toBe(0);
+      expect(token.world).toEqual(origin);
+      expect(() => combat[ending]()).not.toThrow();
+      expect(combat.activeToken).toBeNull();
+    } finally {
+      adapter.disposeMovementRange();
+      combat.dispose();
+    }
+  }
+);
+
+test('a genuine small fractional allowance still moves and releases the active turn', () => {
+  const context = furnishedInterior([]);
+  const { adapter, token, gm, combat } = context;
+  gm.campaignWorld.setWalkingMetric('physical');
+  gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+  const spent = 30 - 0.0001;
+  const previous = combat.beginMovement(token, spent);
+  combat.finishMovement(previous, spent);
+  const origin = { ...token.world };
+  try {
+    const move = adapter.requestMoveToSurface(token, {
+      point: { x: 7.5, y: 0, z: 0.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    expect(move.cost).toBeGreaterThan(0.00009);
+    expect(move.cost).toBeLessThanOrEqual(0.0001);
+    finish(context);
+    expect(token.world.x).toBeGreaterThan(origin.x);
+    expect(combat.moves.size).toBe(0);
+    expect(() => combat.endTurn()).not.toThrow();
+  } finally {
+    adapter.disposeMovementRange();
+    combat.dispose();
+  }
+});
+
+test('physical walking spends fractional feet and retains its approved playback path', () => {
+  const context = furnishedInterior([]);
+  const { adapter, token, gm, combat } = context;
+  gm.campaignWorld.setWalkingMetric('physical');
+  gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+  try {
+    const result = adapter.requestMoveToSurface(token, {
+      point: { x: 1.525, y: 0, z: 0.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    expect(result.cost).toBeCloseTo(5.125, 8);
+    expect(adapter._movementRoutes.get(token).points[0].physicalSegment).toBeDefined();
+    finish(context);
+    expect(token.world.x).toBeCloseTo(1.525, 8);
+    expect(combat.status(token).movement.spent).toBeCloseTo(5.125, 8);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each([false, true])('physical redirects retain one allowance (combat=%s)', (active) => {
+  const context = furnishedInterior([]);
+  const { adapter, token, combat, gm } = context;
+  gm.campaignWorld.setWalkingMetric('physical');
+  gm.characterServices.library.edit(token.characterSheetId, { speed: 30 });
+  if (!active) combat.endCombat();
+  try {
+    adapter.requestMoveToSurface(token, {
+      point: { x: 8.5, y: 0, z: 0.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    expect(
+      adapter.requestMoveToSurface(token, {
+        point: { x: 8.5, y: 0, z: 4.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      })
+    ).toMatchObject({ queued: true });
+    let previous = { ...token.world };
+    let travelled = 0;
+    finish(context, () => {
+      travelled +=
+        Math.hypot(
+          token.world.x - previous.x,
+          token.world.y - previous.y,
+          token.world.z - previous.z
+        ) * 5;
+      previous = { ...token.world };
+    });
+    expect(travelled).toBeLessThanOrEqual(30.001);
+    expect(travelled).toBeGreaterThan(29.9);
+    if (active) expect(combat.status(token).movement.spent).toBeCloseTo(30, 4);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
 
 test('a resting creature can leave its own chair without ignoring another furniture collider', () => {
   const own = { min: { x: 1.1, y: 0, z: 1.1 }, max: { x: 1.3, y: 0.6, z: 1.3 } };

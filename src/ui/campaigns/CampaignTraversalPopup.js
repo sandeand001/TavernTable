@@ -9,6 +9,8 @@ import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
 import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
 import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
+import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
+import { isLogicalStairSupport } from '../../campaigns/CampaignLogicalPassageTravel.js';
 
 export default class CampaignTraversalPopup {
   constructor({ gameManager }) {
@@ -86,8 +88,19 @@ export default class CampaignTraversalPopup {
     this.surfaceTarget = null;
     this.point = { clientX, clientY };
     this.error = null;
-    const option = this._refresh();
     const connection = this._connection();
+    const physicalStairs = !!(
+      this.actor &&
+      !this.actor.flightActive &&
+      (!gm.playerInput || this.actor.owned === true) &&
+      ['stairs', 'spiral-stairs', 'ramp'].includes(connection?.kind) &&
+      movementMetricFor(gm, this.actor) === 'physical'
+    );
+    if (physicalStairs) {
+      this.ready = this._walkPhysicalStairs();
+      return;
+    }
+    const option = this._refresh();
     if (
       option?.approach &&
       !(['door', 'trap-door'].includes(connection?.kind) && connection.open !== true)
@@ -120,6 +133,26 @@ export default class CampaignTraversalPopup {
     this.cancel.focus({ preventScroll: true });
   }
 
+  async _walkPhysicalStairs() {
+    if (this.pending) return false;
+    this.pending = true;
+    try {
+      return await (this.gameManager.playerInput
+        ? travelCampaignConnection(this.gameManager, this.actor, this.connectionId)
+        : this.gameManager.token3DAdapter.requestConnectionMovement(this.actor, this.connectionId));
+    } catch (error) {
+      this.error = error;
+      GameErrors.input(error, {
+        component: 'CampaignTraversalPopup',
+        operation: 'physicalStairs',
+        tokenId: this.actor.id,
+      });
+      return false;
+    } finally {
+      this.pending = false;
+    }
+  }
+
   async _approachPlayer(option) {
     const gm = this.gameManager;
     const state = gm.playerInput.commands.getState();
@@ -137,7 +170,20 @@ export default class CampaignTraversalPopup {
       const target = gm.spatial.worldToGrid(option.approach.point.x, option.approach.point.z);
       if (approach.actor.flightActive)
         target.elevationFeet = (option.approach.point.y * 5) / gm.spatial.tileWorldSize;
-      const receipt = await gm.playerInput.requestMove(approach.actor, target, { closest: true });
+      const physical = gm.playerInput.movementMetric?.(approach.actor) === 'physical';
+      if (physical && approach.actor.flightActive) {
+        target.wallSurface = { ...option.approach, kind: 'flight' };
+      } else if (physical) {
+        const support = gm.campaignWorld.findLocalSupport(gm.campaignMapId, option.approach.point, {
+          geometry: gm.terrainEngine.geometry,
+          clearanceFeet: 5,
+        });
+        if (!support) throw new Error('The doorway approach no longer has a supported floor');
+        target.wallSurface = { ...option.approach, kind: 'floor', surfaceId: support.id };
+      }
+      const receipt = await gm.playerInput.requestMove(approach.actor, target, {
+        closest: !physical,
+      });
       await receipt?.presentation;
       if (this.disposed || this.approach !== approach) return false;
       this.approach = null;
@@ -278,6 +324,7 @@ export default class CampaignTraversalPopup {
     this.hide();
     if (
       !onCanvas ||
+      this.pending ||
       cameraGesture ||
       gm.campaignViewBusy ||
       gm.campaignMapFailure ||
@@ -288,20 +335,60 @@ export default class CampaignTraversalPopup {
       gm.selectedTokenType === 'remove'
     )
       return;
-    const hit = gm.pickingService?.pickConnectionSync(event.clientX, event.clientY);
-    if (!hit) {
+    let hit = gm.pickingService?.pickConnectionSync(event.clientX, event.clientY);
+    if (!hit || ['stairs', 'spiral-stairs', 'ramp'].includes(hit.connection.kind)) {
       const actor = this._actingCreature();
-      if (!actor || (!actor.openingHold && !actor.surfaceHold)) return;
-      const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
-      if (!ground || ground.token) return;
-      const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
-      const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
-      if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
-      this.suppressCanvasClick = true;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.openSurface(surface, event, actor);
-      return;
+      if (
+        actor &&
+        !actor.flightActive &&
+        (!gm.playerInput || actor.owned === true) &&
+        movementMetricFor(gm, actor) === 'physical'
+      ) {
+        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
+        const surface = ground?.surface;
+        const point = surface?.point;
+        if (
+          !ground?.token &&
+          point &&
+          (surface.mapId ?? gm.campaignMapId) === actor.mapId &&
+          isFloorSurface(surface)
+        ) {
+          const scale = 5 / gm.spatial.tileWorldSize;
+          const support = gm.terrainEngine.geometry.findSupport(point.x * scale, point.z * scale, {
+            belowFeet: point.y * scale + 1e-6,
+            clearanceFeet: 5,
+          });
+          if (support && Math.abs(support.heightFeet - point.y * scale) < 1e-5) {
+            const top = gm.campaignWorld.getLogicalPassages(actor.mapId).find((passage) => {
+              const flight = gm.campaignWorld.getPlannedStairLayout?.(passage.id);
+              if (flight?.lowerMapId !== actor.mapId || !isLogicalStairSupport(flight, support))
+                return false;
+              const floor =
+                gm.terrainEngine.getHeightAt(flight.lower.xFeet / 5, flight.lower.zFeet / 5) *
+                gm.spatial.elevationUnit *
+                scale;
+              return Math.abs(point.y * scale - flight.lowerPath.at(-2).y - floor) < 1e-5;
+            });
+            if (top) {
+              hit = { connection: top };
+            } else if (hit) return;
+          }
+        }
+      }
+      if (!hit) {
+        const actor = this._actingCreature();
+        if (!actor || (!actor.openingHold && !actor.surfaceHold)) return;
+        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
+        if (!ground || ground.token) return;
+        const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
+        const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
+        if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
+        this.suppressCanvasClick = true;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.openSurface(surface, event, actor);
+        return;
+      }
     }
     this.suppressCanvasClick = true;
     event.preventDefault();

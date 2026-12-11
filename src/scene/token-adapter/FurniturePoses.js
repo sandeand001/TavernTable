@@ -3,6 +3,7 @@ import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { sameBunk } from '../../entities/creatures/BunkOccupancy.js';
 import { rotateClipHeading } from './HumanoidRig.js';
+import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 
 // ── Arrival Detection ────────────────────────────────────────────
 
@@ -105,6 +106,9 @@ function syncFurniturePoses() {
         : token.bunk;
     const tile = this.gameManager.spatial.tileWorldSize;
     const cell = this.gameManager.spatial.worldToGrid(world.x, world.z);
+    const physical =
+      (!this.gameManager.playerInput || token.owned === true) &&
+      movementMetricFor(this.gameManager, token) === 'physical';
     const target = pool
       .furnitureTargets()
       .filter((entry) => {
@@ -113,6 +117,9 @@ function syncFurniturePoses() {
           grid.gridX === cell.gridX &&
           grid.gridY === cell.gridY &&
           Math.abs(entry.floor.y - world.y) <= tile * 0.05 &&
+          (!physical ||
+            (Math.abs(entry.floor.x - world.x) <= 1e-4 &&
+              Math.abs(entry.floor.z - world.z) <= 1e-4)) &&
           (!entry.bunk || (assignedBunk && sameBunk(assignedBunk, entry.bunk)))
         );
       })

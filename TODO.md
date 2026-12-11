@@ -2661,6 +2661,97 @@ do not equate passing physical tests with satisfying the artistic requirement.
 Completed items have regression coverage and actual-FBX browser replays described
 in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
 
+- [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
+      fractional physical distance along the approved natural route, including
+      bends and 3D travel. Keep the five-foot grid for measurements, authoring and
+      indexing, not destinations or movement angles. Retain rule-sized occupied
+      spaces, separate physical body clearance, explicit squeezing and D&D costs.
+      A distant destination advances only to the furthest affordable safe point.
+      Supported stair stops and validated ladder/climb holds continue manually
+      across turns; saved poses never automatically replay an unfinished journey.
+      Reproduce the reported range-limit bypass in both Free Play and combat;
+      loading, missing or stale outlines must never remove movement restrictions.
+      Redirects retain one allowance and refund only the untravelled reserved tail.
+      Existing campaigns opt in without changing their positions, edition or
+      character/resources. Runtime authority, input, partial-hold persistence and
+      presentation must agree before this mode is exposed.
+      Development progress: the opt-in walking/flight preview now uses shared physical
+      planning, fractional budgets, affordable stop points, physical reachable-area
+      perimeters and supplied curve playback in DM/player movement. There is no
+      traversal-line overlay. Redirected live movement accepts matching durable
+      checkpoints without confusing movement-ledger progress with actor/resource
+      changes.
+      New combat/free-play turn context is now saved before its first live movement
+      forecast; pending destinations remain queued rather than publishing against
+      the previous turn and conflicting with a later movement checkpoint.
+      Door approaches resolve supported doorstep heights, wall approaches
+      retain the selected ground pace, and staged fall/catch saves acknowledge
+      their durable movement endpoints before continuation. Nearby entrances
+      approach required physical steps before crossing. The walking perimeter
+      remains drawn while a render worker updates its live origin and remaining
+      fractional budget; it hides at zero rather than at movement start.
+      Physical walking now shares continuously positioned rule-sized creature
+      spaces across local routing, host authority and worker perimeters.
+      Medium blockers exclude their own 5 by 5 feet, not an enlarged 10 by 10
+      centre-exclusion zone; do not add the moving creature's tactical footprint.
+      Contours retain the occupied square's corners instead of drawing across
+      blocked space. Dash reservations refresh on the next scene frame so the
+      guide does not mistake an approved route for distance already travelled.
+      Already-overlapping saved placements can separate incrementally without
+      relocation, deeper overlap or moving through another creature.
+      Flight now accepts precise destinations, measures fractional 3D routed
+      distance and clips to affordable air stops. Its current-altitude reach uses
+      a worker-computed circular/obstacle-aware perimeter projected onto support
+      below, while legacy campaigns retain grid flight.
+      Native straight stair routes now retain affordable intermediate treads with
+      sub-five-foot allowances and avoid zero-distance navigation aliases.
+      Supported same-map tread clicks use ordinary precise walking. Their saved
+      ground stops reopen safely and resume only on a new request.
+      Physical stair connections now plan from the current tread, spend measured
+      remaining distance and support affordable intermediate stops without the
+      legacy return-to-bottom/whole-flight confirmation. Their walking presentation
+      precedes the committed upstairs floor change. Base-floor clicks remain
+      ordinary movement; native top-tread/landing clicks complete the floor handoff
+      without requiring the legacy marker. Descent switches to the lower view at
+      its top tread and waits for another destination with the remaining range.
+      Native gait playback keeps its clock/weight across treads, and queued stair
+      redirects retain the original allowance. Native exterior entry treads expose
+      stair anchors, short risers select their tread, and preserved native walking
+      surfaces take picking priority over the door behind them.
+      Riser picking rejects out-of-board probes.
+      Physical stair and level-floor clearance now accepts supported off-centre
+      tread-edge poses without treating a legal adjacent riser as a wall;
+      real wall, ceiling and scenery blockers remain checked. Chair/bed interactions
+      retain their own endpoint and departing-collider allowances without blocking
+      other chairs in the same cell. Getting up precedes planning from the standing
+      pose; nearby floor clicks do not automatically reseat.
+      Existing owner-side wall climbing now uses fractional routed costs and
+      validated partial grips in the opt-in profile, with exact ground approaches
+      and measured safe-hold redirect costs. Saved grips remain stationary until a
+      new request, including after view restore or reload; mantles require their
+      complete landing cost. Legacy grid climbing is unchanged. This bounded slice
+      does not add ladder-specific hold attachments or new player climbing commands.
+      Remaining work includes the movement-rule/body-size audit, rough/difficult
+      terrain costs, connection occupancy, explicit squeezing, tread guides and
+      remaining ladder/climb integration.
+- [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
+      classification and charge the affected portions of the actual routed path,
+      rather than treating surface roughness or extra elevation distance as the
+      rules cost. Apply ruleset-correct interactions with crawling/prone movement,
+      climbing/swimming, squeezing, dedicated speeds and features that ignore
+      difficult terrain. Keep planner, reachable-area worker, playback/reservations
+      and host authority consistent. Verify mixed normal/difficult routes,
+      fractional affordable stops, Dash, redirects and save/reopen without changing
+      unmarked existing terrain.
+- [ ] **Whole-staircase targeting and reachable-tread guides** - Make the full
+      staircase selectable from the creature's current or mid-flight position,
+      not just its entrance marker. Destinations resolve to supported tread
+      points with correct connected-floor ownership and upward/downward travel.
+      While a creature is selected, use thin unfilled outlines on all visible,
+      authorized reachable stair treads. Keep whole-tread outlines on partly
+      reachable steps, distinguish their partial state and show the selected
+      destination's exact affordable endpoint without a traversal line. Verify long
+      stairs, switchbacks/spirals, partial stops, manual continuation and safe save/reload.
 - [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
       over a ledge and standing or walking. Verify the complete visible animation
       and supported landing during ordinary and redirected movement.
@@ -3159,6 +3250,21 @@ and the Hearthfold cave cases in
       features, two-weapon fighting, rituals and conditional spell/ability effects.
 - [ ] **Targeting and automatic effect application** - Later stage; keep hit/save
       confirmation and damage/healing/effects manual during the initial combat pass.
+- [ ] **Continuous-distance rules after the movement migration** - Reuse the
+      physical measurement foundation without treating every range as a routed
+      creature journey.
+  - [ ] Migrate melee/Touch, normal/long and thrown attacks, spell ranges and
+        elevation; explicitly review centre versus occupied-space edge semantics.
+  - [ ] Review spheres/circles, cones, lines, cubes/cylinders/walls and aura
+        inclusion without cell-boundary assumptions; preserve manual resolution.
+  - [ ] Apply reviewed physical range/obstruction rules to movable spell effects
+        while preserving action costs, duration, concentration, history and Undo.
+  - [ ] Audit teleportation and forced-movement destination rules without charging
+        ordinary voluntary walking costs or ignoring profile-specific exceptions.
+  - [ ] Audit reach-dependent doors/windows/furniture, opportunity attacks,
+        grapples, cover and other implemented distance checks.
+  - [ ] Version saved profiles, public projections and validation consistently,
+        preserving opt-in legacy campaigns and preview/authority agreement.
 - [ ] **Initiative/encounter ordering** - Later than the manual-turn combat pass.
 
 ---

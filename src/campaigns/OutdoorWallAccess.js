@@ -13,11 +13,11 @@ import {
   ConnectionUnavailableError,
 } from './CampaignConnectionGeometry.js';
 import { planSurfaceClimb, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
-import { planSurfaceClimbApproach } from '../scene/token-adapter/movement/SurfaceClimbMotion.js';
+import { planSurfaceClimbApproach } from './CampaignSurfaceApproach.js';
 import {
   navigationGeometry,
   prepareSurfacePoint,
-} from '../scene/token-adapter/movement/SurfaceMotion.js';
+} from '../entities/creatures/movement/surfaceGeometry.js';
 import {
   getTokenConditions,
   facingAngleFromDirection,
@@ -449,13 +449,7 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
       if (getTokenConditions(actor).includes('prone')) unavailable('Stand up before climbing');
       plan = grip
         ? planSurfaceClimb(world, actor.mapId, actor.world, grip, surface, query)
-        : planSurfaceClimbApproach.call(
-            { gameManager: gm, getTokenSurfaceRange: () => range },
-            actor,
-            surface,
-            allowance,
-            query
-          );
+        : planSurfaceClimbApproach(world, actor, surface, { ...query, spatial: gm.spatial, range });
       if (plan.gapFalls?.length)
         unavailable('This access needs a separate confirmed wall-gap climb');
       operation = 'climb';

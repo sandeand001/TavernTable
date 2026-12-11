@@ -18,6 +18,7 @@ import {
 import classic from '../../../../../assets/data/resources/srd-2014-5.1-seed.1.json';
 import revised from '../../../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 import { installControlledFlightAnimations } from '../../../../helpers/controlledFlightAnimations.js';
+import { TerrainEngine } from '../../../../../src/terrain/TerrainEngine.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(),
@@ -156,6 +157,110 @@ beforeEach(() => {
     total: expression === '0' ? 0 : 7,
     text: expression === '0' ? '0' : '2d6 [3, 4] = 7',
   }));
+});
+
+test('physical flight charges exact diagonals and clips precise destinations to its remaining allowance', async () => {
+  const context = fixture();
+  const { gm, adapter, token, combat } = context;
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.playerInput = {
+    movementMetric: () => 'physical',
+    movementAllowance: () => combat.movementAllowance(token, token.flightActive ? 'fly' : 'ground'),
+  };
+  await adapter.applyFlightCommand(token, 'takeoff');
+  await finish(context);
+  expect(adapter.getTokenMovementRange(token).distanceMetric).toBe('physical');
+  const first = adapter.requestMoveToSurface(token, {
+    point: { x: 5.5, y: 0, z: 6.5 },
+    normal: { x: 0, y: 1, z: 0 },
+    kind: 'floor',
+    surfaceId: 'terrain',
+  });
+  expect(first.cost).toBeCloseTo(25, 8);
+  await finish(context);
+  expect(token.world).toEqual({ x: 5.5, y: 1, z: 6.5 });
+  expect(combat.status(token, 'fly').movement.spent).toBeCloseTo(30, 8);
+  const origin = { ...token.world };
+  const second = adapter.requestMoveToSurface(token, {
+    point: { x: 13.8, y: 0, z: 7 },
+    normal: { x: 0, y: 1, z: 0 },
+    kind: 'floor',
+    surfaceId: 'terrain',
+  });
+  expect(second.cost).toBeCloseTo(30, 7);
+  await finish(context);
+  expect(Math.hypot(token.world.x - origin.x, token.world.z - origin.z) * 5).toBeCloseTo(30, 7);
+  expect(combat.status(token, 'fly').movement.remaining).toBeCloseTo(0, 7);
+  adapter.disposeMovementRange();
+});
+
+test('physical flight can finish safely inside a partially blocked grid cell', async () => {
+  const context = fixture();
+  const { gm, adapter, token, combat } = context;
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.terrainEngine.addVolume({
+    id: 'precise-flight-wall',
+    bounds: { min: { x: 48, y: 0, z: 10 }, max: { x: 49, y: 25, z: 15 } },
+  });
+  gm.playerInput = {
+    movementMetric: () => 'physical',
+    movementAllowance: () => combat.movementAllowance(token, token.flightActive ? 'fly' : 'ground'),
+  };
+  await adapter.applyFlightCommand(token, 'takeoff');
+  await finish(context);
+  const move = adapter.requestMoveToSurface(token, {
+    point: { x: 9.3, y: 0, z: 2.5 },
+    normal: { x: 0, y: 1, z: 0 },
+    kind: 'floor',
+    surfaceId: 'terrain',
+  });
+  expect(move.cost).toBeCloseTo(34, 7);
+  await finish(context);
+  expect(token.world.x).toBeCloseTo(9.3, 8);
+  expect(token.world.y).toBe(1);
+  expect(adapter.getStablePlacement(token).pose.kind).toBe('flight');
+  adapter.disposeMovementRange();
+});
+
+test('physical flight can skim a support without landing before the requested endpoint', async () => {
+  const context = fixture();
+  const { gm, adapter, token, combat } = context;
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.terrainEngine.addVolume({
+    id: 'raised-platform',
+    bounds: { min: { x: 20, y: 0, z: 10 }, max: { x: 25, y: 5, z: 15 } },
+  });
+  gm.playerInput = {
+    movementMetric: () => 'physical',
+    movementAllowance: () => combat.movementAllowance(token, token.flightActive ? 'fly' : 'ground'),
+  };
+  await adapter.applyFlightCommand(token, 'takeoff');
+  await finish(context);
+  expect(
+    adapter.requestMoveToSurface(token, {
+      point: { x: 6.5, y: 0, z: 2.5 },
+      normal: { x: 0, y: 1, z: 0 },
+      kind: 'floor',
+      surfaceId: 'terrain',
+    }).cost
+  ).toBeCloseTo(20, 8);
+  await finish(context, () => {
+    expect(adapter.getStablePlacement(token).pose.kind).toBe('flight');
+  });
+  expect(token.flightActive).toBe(true);
+  expect(token.world.x).toBeCloseTo(6.5, 8);
+  expect(
+    adapter.requestMoveToSurface(token, {
+      point: { x: 4.5, y: 1, z: 2.5 },
+      normal: { x: 0, y: 1, z: 0 },
+      kind: 'floor',
+      surfaceId: 'raised-platform',
+    }).cost
+  ).toBeCloseTo(10, 8);
+  await finish(context);
+  expect(token.flightActive).toBeUndefined();
+  expect(adapter.getStablePlacement(token).pose.kind).toBe('ground');
+  adapter.disposeMovementRange();
 });
 
 test.each(['2014', '2024'])(

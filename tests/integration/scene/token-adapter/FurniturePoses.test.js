@@ -9,6 +9,7 @@ import {
   installHumanoidAssetFiles,
   stepHumanoid,
 } from '../../../helpers/humanoid-fixture.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 
 let restoreFiles;
 const fixtures = [];
@@ -137,6 +138,120 @@ async function arrive(f) {
   const result = await settle(f, f.adapter.requestMoveToGrid(f.token, 7, 4));
   expect(result).toBeTruthy();
 }
+
+test.each(['sit', 'sleep'])(
+  'physical movement reaches a measured %s target without treating its collider as an unrelated obstacle',
+  async (kind) => {
+    const f = await fixture(kind);
+    f.target.bedId = f.target.id;
+    f.target.bounds = {
+      min: { x: 7.05, y: 0, z: 4.4 },
+      max: { x: 7.55, y: 0.8, z: 5 },
+    };
+    f.gm.terrainEngine = new TerrainEngine(f.gm.cols, f.gm.rows);
+    let allowance = 200;
+    f.gm.playerInput = { movementMetric: () => 'physical', movementAllowance: () => allowance };
+    f.token.owned = true;
+    const neighbor = {
+      ...f.target,
+      id: 'other-chair',
+      bedId: 'other-chair',
+      floor: { x: 7.3, y: 0, z: 4.2 },
+      point: { x: 7.3, y: 0.32, z: 4.2 },
+      heading: -Math.PI / 2,
+      bounds: {
+        min: { x: 7.05, y: 0, z: 4 },
+        max: { x: 7.55, y: 0.8, z: 4.3 },
+      },
+    };
+    const targets = kind === 'sit' ? [f.target, neighbor] : [f.target];
+    f.pool.furnitureTargets.mockReturnValue(targets);
+    f.pool.targetingCoverBounds = () => targets.map((target) => target.bounds);
+    const result = await settle(
+      f,
+      f.adapter.requestMoveToSurface(
+        f.token,
+        { point: { ...f.target.floor }, normal: { x: 0, y: 1, z: 0 } },
+        { furnitureId: f.target.bedId }
+      )
+    );
+    expect(result).toBeTruthy();
+    const placement = f.adapter._getManualAnimationState(f.token).furniturePlacement;
+    expect(placement.target.id).toBe(f.target.id);
+    expect(placement.target.kind).toBe(kind);
+    expect(f.adapter.isMovementInProgress(f.token)).toBe(false);
+    if (kind === 'sit') {
+      const floorStop = {
+        point: { x: 7.8, y: 0, z: 4.8 },
+        normal: { x: 0, y: 1, z: 0 },
+      };
+      allowance = 0;
+      const rejected = await settle(f, f.adapter.requestMoveToSurface(f.token, floorStop));
+      expect(rejected).toBeNull();
+      expect(f.token.world).toEqual(f.target.floor);
+      expect(f.adapter._getManualAnimationState(f.token)?.furniturePlacement.target.id).toBe(
+        f.target.id
+      );
+      allowance = 200;
+      expect(f.adapter._findDestinationFurniture(f.token, { surface: floorStop })).toBeUndefined();
+      const leaving = await settle(f, f.adapter.requestMoveToSurface(f.token, floorStop));
+      expect(leaving).toBeTruthy();
+      expect(f.adapter._getManualAnimationState(f.token)?.furniturePlacement).toBeFalsy();
+      expect(f.token.world.x).toBeCloseTo(floorStop.point.x, 6);
+      expect(f.token.world.z).toBeCloseTo(floorStop.point.z, 6);
+      await settle(
+        f,
+        f.adapter.requestMoveToSurface(
+          f.token,
+          { point: { ...f.target.floor }, normal: { x: 0, y: 1, z: 0 } },
+          { furnitureId: f.target.bedId }
+        )
+      );
+      expect(f.adapter._getManualAnimationState(f.token)?.furniturePlacement.target.kind).toBe(
+        'sit'
+      );
+      const bed = {
+        ...f.target,
+        id: 'second-bed',
+        bedId: 'second-bed',
+        kind: 'sleep',
+        modelKey: 'hearthfold-cottage-bed',
+        floor: { x: 10.3, y: 0, z: 4.7 },
+        point: { x: 10.3, y: 0.32, z: 4.7 },
+        halfWidth: 0.36,
+        headPoint: { x: 10.8, y: 0.32, z: 4.7 },
+        seats: [
+          { point: { x: 10.3, y: 0.32, z: 4.43 }, heading: Math.PI },
+          { point: { x: 10.3, y: 0.32, z: 4.97 }, heading: 0 },
+        ],
+        bounds: {
+          min: { x: 10.05, y: 0, z: 4.4 },
+          max: { x: 10.55, y: 0.8, z: 5 },
+        },
+      };
+      targets.push(bed);
+      f.pool._revision++;
+      f.gm.terrainEngine.addVolume({
+        id: 'room-divider',
+        bounds: { min: { x: 40, y: 0, z: 0 }, max: { x: 41, y: 10, z: 24 } },
+      });
+      allowance = 17;
+      const transfer = await settle(
+        f,
+        f.adapter.requestMoveToSurface(
+          f.token,
+          { point: { ...bed.floor }, normal: { x: 0, y: 1, z: 0 } },
+          { furnitureId: bed.bedId }
+        )
+      );
+      expect(transfer).toBeTruthy();
+      expect(f.adapter._getManualAnimationState(f.token)?.furniturePlacement.target.id).toBe(
+        bed.id
+      );
+      expect(f.token.world).toEqual(bed.floor);
+    }
+  }
+);
 
 async function bunkFixture() {
   const f = await fixture('sleep');

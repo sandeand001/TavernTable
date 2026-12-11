@@ -7,7 +7,13 @@
 
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { connectionFeatureBounds } from '../../campaigns/CampaignConnections.js';
-import { WALKABLE_RAMP_NORMAL_Y, WALKABLE_ROOF_NORMAL_Y } from '../../terrain/SurfaceNavigation.js';
+import {
+  SURFACE_BODY_RADIUS_FEET,
+  WALKABLE_RAMP_NORMAL_Y,
+  WALKABLE_ROOF_NORMAL_Y,
+} from '../../terrain/SurfaceNavigation.js';
+import { MAX_STEP_HEIGHT_FEET } from '../../config/TokenMovementConfig.js';
+import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { volumeIntervalAt } from '../../terrain/TerrainVolumeShape.js';
 
 function openRoofMovementHit(gm, hit, normal) {
@@ -41,7 +47,6 @@ function openRoofMovementHit(gm, hit, normal) {
     })
   );
 }
-
 export class PickingService {
   // ── Constructor ───────────────────────────────────────────────────
 
@@ -194,7 +199,18 @@ export class PickingService {
           worldY = this._hitPoint.y;
           worldZ = this._hitPoint.z;
           const wallNormal = this._extractWorldFaceNormal(firstHit);
-          if (wallNormal && Math.abs(wallNormal.y) < 0.45) {
+          const stair =
+            wallNormal &&
+            Math.abs(wallNormal.y) < 0.45 &&
+            this._stairSurfaceFromRiser(
+              { x: worldX, y: worldY, z: worldZ },
+              wallNormal,
+              firstHit.object.userData.campaignMapId || gm.campaignMapId
+            );
+          if (stair) {
+            surface = stair;
+            ({ x: worldX, y: worldY, z: worldZ } = stair.point);
+          } else if (wallNormal && Math.abs(wallNormal.y) < 0.45) {
             const sideHeight = (direction) => {
               const offset = safeTileSize * 1e-4 * direction;
               const grid = gm.spatial?.worldToGrid?.(
@@ -585,7 +601,20 @@ export class PickingService {
         }
       });
       const terrainHit = this._raycaster.intersectObjects(occluders, false)[0];
-      return terrainHit && terrainHit.distance < closest.distance - epsilon ? null : closest;
+      const stepSurfaces = ['HearthfoldNativeBuildingSurfaces', 'HearthfoldTownhouseStairSurfaces']
+        .map((name) => gm.threeSceneManager.scene.getObjectByName(name))
+        .filter(Boolean);
+      const stepHit = this._raycaster.intersectObjects(stepSurfaces, false).find((hit) => {
+        const normal = this._extractWorldFaceNormal(hit);
+        return (
+          normal?.y > 0.9 ||
+          (normal &&
+            Math.abs(normal.y) < 0.45 &&
+            this._stairSurfaceFromRiser(hit.point, normal, gm.campaignMapId))
+        );
+      });
+      const obstruction = Math.min(terrainHit?.distance ?? Infinity, stepHit?.distance ?? Infinity);
+      return obstruction < closest.distance - epsilon ? null : closest;
     } catch (error) {
       GameErrors.input(error, {
         component: 'PickingService',
@@ -595,6 +624,62 @@ export class PickingService {
       });
       return null;
     }
+  }
+
+  _stairSurfaceFromRiser(point, normal, mapId) {
+    const gm = this.gameManager;
+    const actor = gm.token3DAdapter?.getSelectedToken?.();
+    const geometry = gm.terrainEngine?.geometry;
+    if (
+      !actor ||
+      actor.flightActive ||
+      (gm.playerInput && actor.owned !== true) ||
+      mapId !== gm.campaignMapId ||
+      !geometry?.hasVolumes ||
+      movementMetricFor(gm, actor) !== 'physical'
+    )
+      return null;
+    const tile = gm.spatial.tileWorldSize;
+    const scale = 5 / tile;
+    const near = {
+      x: point.x - normal.x * tile * 1e-4,
+      z: point.z - normal.z * tile * 1e-4,
+    };
+    const withinBoard = (position) =>
+      position.x * scale >= 0 &&
+      position.z * scale >= 0 &&
+      position.x * scale < geometry.widthFeet &&
+      position.z * scale < geometry.depthFeet;
+    if (!withinBoard(near)) return null;
+    const support = geometry.findSupport(near.x * scale, near.z * scale, {
+      belowFeet: point.y * scale + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: 5,
+    });
+    if (
+      support?.layerId !== 'stairs' ||
+      support.heightFeet < point.y * scale - 1e-6 ||
+      support.heightFeet - point.y * scale > MAX_STEP_HEIGHT_FEET + 1e-6
+    )
+      return null;
+    const inset = SURFACE_BODY_RADIUS_FEET / scale;
+    const inside = { x: point.x - normal.x * inset, z: point.z - normal.z * inset };
+    const stance = withinBoard(inside)
+      ? geometry.findSupport(inside.x * scale, inside.z * scale, {
+          belowFeet: support.heightFeet + 1e-6,
+          clearanceFeet: 5,
+        })
+      : null;
+    const target =
+      stance?.id === support.id && Math.abs(stance.heightFeet - support.heightFeet) < 1e-6
+        ? inside
+        : near;
+    return {
+      kind: 'floor',
+      mapId,
+      surfaceId: support.id,
+      point: { x: target.x, y: support.heightFeet / scale, z: target.z },
+      normal: { x: 0, y: 1, z: 0 },
+    };
   }
 
   registerLayer(fn) {

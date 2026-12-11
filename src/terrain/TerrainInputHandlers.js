@@ -125,6 +125,16 @@ export class TerrainInputHandlers {
         this.cancelStroke();
         return;
       }
+      const selected = e.getSelectedPlaceable();
+      if (
+        !e.isActive &&
+        !e.hasPendingStroke &&
+        !this._placeableStroke &&
+        (!selected || !e.isPlaceablesPanelVisible())
+      ) {
+        e.clearBrushPreview();
+        return;
+      }
       const cell = this.getGridCoordinatesFromEvent(event);
       if (!cell) {
         e.clearBrushPreview();
@@ -136,7 +146,6 @@ export class TerrainInputHandlers {
         else e.updateBrushStroke(cell.gridX, cell.gridY);
         return;
       }
-      const selected = e.getSelectedPlaceable();
       if (this._placeableStroke) {
         if (!(event.buttons & 1) || selected !== this._placeableStroke.id) {
           this._placeableStroke = null;
