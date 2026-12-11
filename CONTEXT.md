@@ -158,7 +158,11 @@
   sessions require same-origin cookie identity and a session-specific CSRF
   credential for writes. Players receive assigned sheets, authorized location
   views and host-validated gameplay/nearby-door commands, never arbitrary scene writes.
-  Reload and sign in again after a host restart. Runtime authority is host or
+  Standard development commands enable direct-loopback-only `--dev`: the DM
+  workspace opens without creating or asking for a host key. Public origins and
+  production cannot enable that mode; hosted Firebase authentication is unchanged.
+  Reload after a host restart; development reconnects automatically, while secured
+  hosts require sign-in again. Runtime authority is host or
   explicit cloud storage, never browser-only campaigns or automatic IndexedDB
   fallback. Tests inject lightweight stores through the workspace constructor;
   browser catalogs, artwork and private participant caches remain separate.

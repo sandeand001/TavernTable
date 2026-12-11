@@ -14,9 +14,9 @@ const denied = (message = 'This operation requires the DM') =>
 
 class SessionAuthority {
   constructor({ filename, hostKey, now = Date.now, sessionTtlMs = 43200000 }) {
-    if (typeof hostKey !== 'string' || hostKey.length < 16)
+    if (hostKey !== null && (typeof hostKey !== 'string' || hostKey.length < 16))
       throw new Error('The host access key is invalid');
-    this.hostHash = Buffer.from(digest(hostKey), 'hex');
+    this.hostHash = hostKey === null ? null : Buffer.from(digest(hostKey), 'hex');
     this.now = now;
     this.sessionTtlMs = sessionTtlMs;
     this.sessions = new Map();
@@ -90,9 +90,10 @@ class SessionAuthority {
 
   signInHost(key) {
     if (
-      typeof key !== 'string' ||
-      key.length > 512 ||
-      !timingSafeEqual(this.hostHash, Buffer.from(digest(key), 'hex'))
+      this.hostHash !== null &&
+      (typeof key !== 'string' ||
+        key.length > 512 ||
+        !timingSafeEqual(this.hostHash, Buffer.from(digest(key), 'hex')))
     )
       throw Object.assign(new Error('The host access key is incorrect'), { status: 401 });
     return this._issue('dm');
