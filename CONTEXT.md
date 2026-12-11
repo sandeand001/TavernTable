@@ -97,7 +97,13 @@
   rail-backed hold is mounting/climbing, including its lateral cost, never a
   walking segment. Ladder-specific visual alignment keeps the supporting hand
   at the physical climbing face without changing movement authority or saved
-  world coordinates. A partial descending grip is owned by the lower room;
+  world coordinates. Ascent presents the upper floor at the top of the shaft
+  before the lateral step-out, continuing the same authored mounting clip in
+  destination coordinates. Recovery anchors an actually supported foot and
+  releases ladder-hand alignment. These presentation stages share one atomic
+  travel transaction and movement charge. Ladder labels alone round to the
+  nearest whole foot; plans, eligibility and saved spending stay fractional.
+  A partial descending grip is owned by the lower room;
   its view/focus and up/down controls remain available there.
   When an exterior cellar excavation proxy and its authored interior floor
   describe the same physical landing, the interior owns that landing. Ordinary

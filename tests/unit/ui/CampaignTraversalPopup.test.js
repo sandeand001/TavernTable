@@ -14,6 +14,49 @@ import { createStructure, structureVolumes } from '../../../src/terrain/Construc
 import { createHearthfoldCityWall } from '../../../src/terrain/HearthfoldCityWalls.js';
 import { updateLogicalPassageMarkers } from '../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
+import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
+
+test.each([
+  [3.25, 3, 23],
+  [3.5, 4, 23],
+  [3.75, 4, 22],
+])(
+  'ladder labels round %s feet without rounding the actual movement',
+  async (allowance, shown, up) => {
+    const gm = await createConnectedTravelBoard({ sceneFactory: createCellarLadderScene });
+    const actor = gm.placedTokens[0];
+    const combat = gm.characterServices.combat;
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    try {
+      combat.startTurn(actor);
+      combat.adjustMovement(actor, allowance);
+      const option = getConnectionTravelOption(gm, actor, ladder.id);
+      expect(option.costFeet).toBeCloseTo(allowance, 8);
+      popup.open(ladder.id);
+      expect(popup.confirm.textContent).toBe(`Use ladder (${shown} ft)`);
+      const partial = gm.campaignWorld.planConnection(ladder.id, actor.mapId, actor.world, {
+        allowanceFeet: allowance,
+      });
+      actor.world = { ...partial.targetWorld };
+      actor.surfaceHold = partial.targetPose.grip;
+      combat.adjustMovement(actor, 30);
+      popup.open(ladder.id);
+      expect(popup.confirm.textContent).toBe(`Climb up (${up} ft)`);
+      expect(popup.extra.querySelector('[data-travel-action="down"]').textContent).toBe(
+        `Climb down (${shown} ft)`
+      );
+      expect(
+        getConnectionTravelOption(gm, actor, ladder.id, { action: 'down' }).costFeet
+      ).toBeCloseTo(allowance, 8);
+      expect(combat.status(actor).movement.spent).toBe(0);
+      expect(combat.status(actor).movement.remaining).toBe(30);
+    } finally {
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
 
 function nativeWallTravelScene(args) {
   const scene = createTwoFloorTravelScene(args);

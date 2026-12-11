@@ -2760,6 +2760,15 @@ not close the larger rollout or the current indoor timing/performance gate.
       dismounts finish on the same supported ladder side, not across the hatch.
       Real-rig walking samples and native mouse-driven approach/dismount replays
       verify the actual coordinates, not just animation or segment labels.
+- [x] **Ladder distance labels and visible ascent landing** - Ladder action
+      buttons display nearest-whole-foot distances without changing fractional
+      plans, eligibility or spending. Rendered before/after review reproduced
+      feet over the hatch during recovery and an upper floor shown only after
+      standing. Ascent now changes view at the top of the shaft, continues its
+      mounting pose in destination coordinates and plants a supported recovery
+      foot instead of retaining the hand-to-ladder warp. Real-rig frame checks
+      verify the visible upper step-out and actual toe support; the isolated
+      native browser replay exercises the full climb-to-standing sequence.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and

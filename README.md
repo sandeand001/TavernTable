@@ -157,7 +157,12 @@ Restart the local host after changing server code or bundled resource manifests.
   must support the creature's full physical footprint and clearance. Unsupported upper
   entry/exit portions use mounting/dismounting animation and climbing costs, not
   walking over empty space; they cannot become partial stops. The climbing visual
-  keeps a supporting hand at the ladder face. A partial descending hold belongs
+  keeps a supporting hand at the ladder face while climbing. Ascent changes to
+  the upper-floor view at the top of the shaft, before stepping out; recovery
+  plants a supported foot on that floor instead of pulling the creature back
+  over the opening. Ladder action labels round distances to the nearest whole
+  foot for display only; routed costs and saved spending remain fractional.
+  A partial descending hold belongs
   to the lower room, so the focused view and continuation controls follow it.
   Owner and host-approved player traversal share the
   same attachment and spending checks. Finish a ladder hold before switching back

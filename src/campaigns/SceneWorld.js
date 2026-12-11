@@ -870,6 +870,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   const follows = viewFollowsCreature(gm, token, selected);
   const changesMap = follows && plan.targetMapId !== gm.campaignMapId;
   let before = null;
+  let ladderLanding = null;
   let committed = false;
   gm.campaignViewBusy = true;
   gm.campaignTravel = { token, ticket, cost: plan.costFeet, free: plan.free, arrived: false };
@@ -883,9 +884,11 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       gm.campaignTraversalAnimating = true;
       notifyCampaignViewState(gm);
-      await gm.token3DAdapter.playConnectionRoute(token, plan, original, {
+      const presentation = await gm.token3DAdapter.playConnectionRoute(token, plan, original, {
         range: presentationRange,
+        deferLadderLanding: changesMap,
       });
+      ladderLanding = presentation?.ladderLanding;
     }
     const next = gm.campaignWorld.save();
     const moved = next.creatures.find((actor) => actor.id === token.id);
@@ -921,7 +924,10 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       });
       gm.threeSceneManager.restoreView(camera);
     } else await gm.token3DAdapter.restoreStablePlacement(token, moved);
-    if (plan.openingCrossing && follows) {
+    if (ladderLanding && follows) {
+      await gm.token3DAdapter.playConnectionRoute(token, plan, null, { ladderLanding });
+      await gm.token3DAdapter.restoreStablePlacement(token, moved);
+    } else if (plan.openingCrossing && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       const animation = gm.token3DAdapter.playOpeningCrossing(token, plan, original);
       gm.campaignTraversalAnimating = true;

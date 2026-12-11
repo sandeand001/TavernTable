@@ -147,6 +147,84 @@ test('a real rig saves an exhausted partial ladder hold and waits for manual nex
   }
 }, 60000);
 
+test('ladder ascent recovery is visibly planted on the destination floor', async () => {
+  const { gm, actor, adapter, session } = await fixture({
+    sceneFactory: createCellarLadderScene,
+    position: null,
+  });
+  try {
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const upperId = ladder.ends[1].mapId;
+    const upperMap = gm.campaignWorld.getMap(upperId);
+    const floor = gm.campaignWorld.toCampaignPosition(upperId, { x: 0, y: 0, z: 0 }).y;
+    let recoveries = 0;
+    let upperMounts = 0;
+    await travelCampaignConnection(gm, actor, ladder.id, {}, () => {
+      const state = adapter._movementStates.get(actor);
+      const phase = state?.openingCrossing?.phases[state.openingCrossing.index];
+      const position = gm.campaignWorld.toCampaignPosition(actor.mapId, actor.world);
+      if (phase?.key === 'climbShort' && Math.abs(position.y - floor) < 1e-5) {
+        upperMounts++;
+        expect(gm.campaignMapId).toBe(upperId);
+      }
+      if (phase?.key !== 'recoverShort' || phase.terminal) return;
+      recoveries++;
+      expect(gm.campaignMapId).toBe(upperId);
+      const planted = adapter._rootBones.get(actor)[0].footBones.some((bone) => {
+        const view = bone.getWorldPosition(new Vector3());
+        const point = gm.campaignWorld.toCampaignPosition(gm.campaignMapId, view);
+        const local = gm.campaignWorld.toMapPosition(upperId, { ...point, y: floor });
+        const support = gm.campaignWorld.findLocalSupport(upperId, local);
+        return (
+          support &&
+          Math.abs(support.heightWorld - local.y) < 1e-5 &&
+          Math.abs(point.y - floor) < upperMap.grid.tileWorldSize * 0.04
+        );
+      });
+      expect(upperMounts).toBeGreaterThan(5);
+      expect(planted).toBe(true);
+    });
+    expect(recoveries).toBeGreaterThan(5);
+    expect(session.status(actor).movement.spent).toBeCloseTo(26, 6);
+    expect(session.moves.size).toBe(0);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('a failed upper ladder landing restores the source pose and refunds its movement', async () => {
+  const { gm, actor, adapter, session } = await fixture({
+    sceneFactory: createCellarLadderScene,
+    position: null,
+  });
+  const before = adapter.getStablePlacement(actor);
+  const sourceMapId = actor.mapId;
+  const present = adapter.playConnectionRoute.bind(adapter);
+  const failure = new Error('Upper ladder presentation failed');
+  const presentation = jest
+    .spyOn(adapter, 'playConnectionRoute')
+    .mockImplementation((token, plan, source, options) => {
+      if (options?.ladderLanding) throw failure;
+      return present(token, plan, source, options);
+    });
+  try {
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    await expect(travelCampaignConnection(gm, actor, ladder.id)).rejects.toBe(failure);
+    expect(adapter.getStablePlacement(actor)).toEqual(before);
+    expect(gm.campaignMapId).toBe(sourceMapId);
+    expect(gm.campaignViewBusy).toBe(false);
+    expect(session.status(actor).movement.spent).toBe(0);
+    expect(session.moves.size).toBe(0);
+    presentation.mockRestore();
+    await travelCampaignConnection(gm, actor, ladder.id);
+    expect(actor.mapId).toBe(ladder.ends[1].mapId);
+    expect(session.status(actor).movement.spent).toBeCloseTo(26, 6);
+  } finally {
+    presentation.mockRestore();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
 test.each([
   ['west', { x: 1.5, y: 0, z: 2.5 }],
   ['east', { x: 3.3, y: 0, z: 2.5 }],

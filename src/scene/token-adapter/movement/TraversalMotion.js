@@ -5,7 +5,7 @@ import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 const EPSILON = 1e-8;
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (value) => Math.min(1, Math.max(0, value));
-export { at as sampleTraversalMotion };
+export { at as sampleTraversalMotion, plantedRecoveryFoot };
 
 function sampleClip(template, clip, rootInfo, three) {
   const rig = cloneHumanoidRig(template, three);

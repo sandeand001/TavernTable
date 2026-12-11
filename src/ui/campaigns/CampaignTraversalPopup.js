@@ -440,12 +440,13 @@ export default class CampaignTraversalPopup {
           ? this._surfaceActions()
           : getConnectionTraversalActions(this.gameManager, this.actor, this.connectionId);
       const option = actions[0];
+      const displayedFeet = (feet) => (connection?.kind === 'ladder' ? Math.round(feet) : feet);
       this.extra.replaceChildren();
       for (const extra of actions.slice(1)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.travelAction = extra.action;
-        button.textContent = `${extra.actionLabel}${extra.costFeet !== undefined ? ` (${extra.costFeet} ft)` : ''}`;
+        button.textContent = `${extra.actionLabel}${extra.costFeet !== undefined ? ` (${displayedFeet(extra.costFeet)} ft)` : ''}`;
         button.disabled = this.pending || !extra.allowed;
         button.title = extra.reason || '';
         button.addEventListener('click', () => {
@@ -481,7 +482,7 @@ export default class CampaignTraversalPopup {
                 : option.kind === 'ladder'
                   ? 'Use ladder?'
                   : `${label} ${option.name}?`;
-      this.confirm.textContent = `${label}${option.costFeet !== undefined ? ` (${option.costFeet} ft)` : ''}`;
+      this.confirm.textContent = `${label}${option.costFeet !== undefined ? ` (${displayedFeet(option.costFeet)} ft)` : ''}`;
       this.confirm.hidden = controlsOnly;
       this.confirm.disabled = controlsOnly || this.pending || !option.allowed;
       this.status.textContent =

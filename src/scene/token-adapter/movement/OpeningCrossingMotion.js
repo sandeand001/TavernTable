@@ -1,4 +1,4 @@
-import { sampleTraversalMotion } from './TraversalMotion.js';
+import { plantedRecoveryFoot, sampleTraversalMotion } from './TraversalMotion.js';
 import {
   facingAngleFromDirection,
   getTokenConditions,
@@ -95,7 +95,7 @@ function playOpeningCrossing(token, plan, source) {
 function playConnectionRoute(token, plan, source, options = {}) {
   if (plan.physicalMovement && plan.connectionMotion === 'stairs')
     return playPhysicalStairRoute.call(this, token, plan, options);
-  if (plan.ladderModes) return playPhysicalLadderRoute.call(this, token, plan);
+  if (plan.ladderModes) return playPhysicalLadderRoute.call(this, token, plan, options);
   const gm = this.gameManager,
     data = this._tokenAnimationData.get(token);
   if (
@@ -149,17 +149,44 @@ function playConnectionRoute(token, plan, source, options = {}) {
   return startConnectionPresentation.call(this, token, plan, start, end, phases, held, end.y);
 }
 
-function playPhysicalLadderRoute(token, plan) {
+function ladderLandingFoot(adapter, token, plan, point, facing, motion) {
+  const gm = adapter.gameManager;
+  const preferred = plantedRecoveryFoot(motion, gm.spatial.tileWorldSize);
+  for (const index of [preferred, 1 - preferred]) {
+    const foot = motion.samples.at(-1).feet[index];
+    if (foot.y > gm.spatial.tileWorldSize * 0.03) continue;
+    const anchorFeet = gm.campaignWorld.toCampaignPosition(token.mapId, {
+      x: point.x + Math.cos(facing) * foot.z + Math.sin(facing) * foot.x,
+      y: point.y,
+      z: point.z + Math.sin(facing) * foot.z - Math.cos(facing) * foot.x,
+    });
+    const target = gm.campaignWorld.toMapPosition(plan.targetMapId, anchorFeet);
+    const support = gm.campaignWorld.findLocalSupport(plan.targetMapId, target);
+    if (support && Math.abs(support.heightWorld - target.y) < EPSILON)
+      return { footName: index === 0 ? 'LeftToeBase' : 'RightToeBase', anchorFeet };
+  }
+  throw new Error('The ladder recovery has no supported landing foot');
+}
+
+function playPhysicalLadderRoute(
+  token,
+  plan,
+  { deferLadderLanding = false, ladderLanding = null } = {}
+) {
   const gm = this.gameManager;
   const data = this._tokenAnimationData.get(token);
   for (const key of ['walk', 'climbWall', 'climbWallDown', 'climbShort', 'recoverShort'])
     if (!data?.actions[key])
       throw new Error('Wait for the ladder mounting and climbing animations');
-  const points = plan.routeFeet.map((point) => gm.campaignWorld.toMapPosition(token.mapId, point));
+  const points = ladderLanding
+    ? ladderLanding.mount.pointsFeet.map((point) =>
+        gm.campaignWorld.toMapPosition(token.mapId, point)
+      )
+    : plan.routeFeet.map((point) => gm.campaignWorld.toMapPosition(token.mapId, point));
   const phases = [];
-  const facing = plan.presentationFacingAngle;
+  const facing = ladderLanding ? plan.targetFacingAngle : plan.presentationFacingAngle;
   const contact = gm.campaignWorld.toMapPosition(token.mapId, plan.ladderVisual.pointFeet);
-  const recovering = (point, down, toward) => {
+  const recovering = (point, down, toward, landing = null) => {
     const duration = this._extractClipDuration(data.actions.recoverShort);
     phases.push({
       key: 'recoverShort',
@@ -168,11 +195,29 @@ function playPhysicalLadderRoute(token, plan) {
       end: down ? 0 : duration,
       duration,
       endFacing: toward,
-      ladderContact: true,
-      contactBlend: down ? 'in' : 'out',
+      ...(landing
+        ? { ladderLanding: landing }
+        : { ladderContact: true, contactBlend: down ? 'in' : 'out' }),
     });
   };
-  for (let index = 0; index < plan.ladderModes.length;) {
+  let deferredLanding = null;
+  if (ladderLanding) {
+    const duration = this._extractClipDuration(data.actions.climbShort);
+    phases.push({
+      key: 'climbShort',
+      points,
+      begin: ladderLanding.mount.begin,
+      end: duration,
+      duration: duration - ladderLanding.mount.begin,
+      facing,
+      endFacing: facing,
+      ladderContact: true,
+      ladderLanding,
+      landingStart: 0,
+    });
+    recovering(points.at(-1), false, facing, ladderLanding);
+  }
+  for (let index = 0; !ladderLanding && index < plan.ladderModes.length;) {
     const mode = plan.ladderModes[index];
     let end = index + 1;
     while (plan.ladderModes[end] === mode) end++;
@@ -182,19 +227,58 @@ function playPhysicalLadderRoute(token, plan) {
     if (mode === 'mount') {
       const down = to.y < from.y;
       const toward = facingAngleFromDirection(contact.x - from.x, contact.z - from.z);
+      const landing =
+        !down && plan.targetPose.kind === 'ground'
+          ? ladderLandingFoot(this, token, plan, to, facing, data.traversal.motions.recoverShort)
+          : null;
       if (down) recovering(from, true, toward);
       const duration = this._extractClipDuration(data.actions.climbShort);
+      let mountPath = path;
+      let finish = duration;
+      let landingStart = 0;
+      if (landing) {
+        const floorIndex = path.findIndex((point) => Math.abs(point.y - to.y) < EPSILON);
+        const length = path
+          .slice(1)
+          .reduce((total, point, offset) => total + distance(path[offset], point), 0);
+        const beforeFloor = path
+          .slice(1, floorIndex + 1)
+          .reduce((total, point, offset) => total + distance(path[offset], point), 0);
+        landingStart = beforeFloor / length;
+        if (deferLadderLanding) {
+          const climb = data.traversal.motions.climbShort;
+          const first = climb.samples[0].footY;
+          const height = first + (climb.samples.at(-1).footY - first) * landingStart;
+          const sample = climb.samples.find((entry) => entry.footY >= height);
+          if (!sample || floorIndex <= 0 || floorIndex >= path.length - 1)
+            throw new Error('The ladder mount has no valid upper-floor handoff');
+          finish = sample.time;
+          mountPath = path.slice(0, floorIndex + 1);
+          deferredLanding = {
+            ...landing,
+            mount: {
+              begin: finish,
+              pointsFeet: path
+                .slice(floorIndex)
+                .map((point) => gm.campaignWorld.toCampaignPosition(token.mapId, point)),
+            },
+          };
+        }
+      }
       phases.push({
         key: 'climbShort',
-        points: path,
+        points: mountPath,
         begin: down ? duration : 0,
-        end: down ? 0 : duration,
-        duration,
+        end: down ? 0 : finish,
+        duration: down ? duration : finish,
         facing: down ? toward : facing,
         endFacing: facing,
         ladderContact: true,
+        ...(landing && !deferredLanding ? { ladderLanding: landing, landingStart } : {}),
       });
-      if (!down) recovering(to, false, facing);
+      if (!down) {
+        if (!deferredLanding) recovering(to, false, facing, landing);
+      }
     } else {
       const key = mode === 'walk' ? 'walk' : to.y < from.y ? 'climbWallDown' : 'climbWall';
       const duration = this._extractClipDuration(data.actions[key]);
@@ -218,17 +302,33 @@ function playPhysicalLadderRoute(token, plan) {
     }
     index = end;
   }
-  const held = plan.targetPose.kind === 'grip';
-  const end = plan.presentationWorld;
-  phases.push({
-    key: held ? phases.at(-1).key : 'idle',
-    points: [end],
-    begin: 0,
-    end: 0,
-    duration: 0.18,
-    terminal: true,
-  });
-  return startConnectionPresentation.call(this, token, plan, points[0], end, phases, held, end.y);
+  const held = !ladderLanding && plan.targetPose.kind === 'grip';
+  const end = deferredLanding
+    ? phases.at(-1).points.at(-1)
+    : ladderLanding
+      ? plan.targetWorld
+      : plan.presentationWorld;
+  if (!deferredLanding)
+    phases.push({
+      key: held ? phases.at(-1).key : 'idle',
+      points: [end],
+      begin: 0,
+      end: 0,
+      duration: 0.18,
+      terminal: true,
+    });
+  return startConnectionPresentation
+    .call(
+      this,
+      token,
+      ladderLanding ? { ...plan, presentationFacingAngle: facing } : plan,
+      points[0],
+      end,
+      phases,
+      held,
+      end.y
+    )
+    .then(() => (deferredLanding ? { ladderLanding: deferredLanding } : undefined));
 }
 
 function playPhysicalStairRoute(token, plan, { range = null } = {}) {
@@ -444,6 +544,13 @@ function advanceOpeningCrossing(state, delta) {
       const weight =
         phase.contactBlend === 'in' ? progress : phase.contactBlend === 'out' ? 1 - progress : 1;
       this._alignLadderVisual(token, motion.plan.ladderVisual, null, weight);
+    }
+    if (phase.ladderLanding) {
+      let weight = 1;
+      if (phase.key === 'climbShort') {
+        weight = clamp((pathProgress - phase.landingStart) / (1 - phase.landingStart));
+      }
+      this._alignLadderLandingVisual(token, phase.ladderLanding, weight);
     }
     if (progress < 1) return;
     motion.physicalSpent += phase.costFeet ?? 0;
