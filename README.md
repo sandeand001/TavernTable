@@ -39,10 +39,18 @@ Run the focused real-browser smoke test with `npm run test:browser`. It starts
 an isolated loopback host, uses the installed Chrome channel, and leaves the
 normal campaign data untouched.
 
-Sign in as the DM with the private key in the host's `host-access-key` file.
-The terminal prints that file's location; on Windows the default is
-`%LOCALAPPDATA%\TavernTable\host-access-key`. Do not send this key to players.
-Players use their own invitation links instead.
+Development commands open the DM workspace automatically, without creating or
+requesting a host access key. Player invitation links still open player sessions.
+Session cookies, CSRF checks and player permissions remain enforced.
+For an ad-hoc development port, use
+`node tools/local-host.js --dev --port 3005`.
+Keyless development accepts only direct loopback access and cannot be combined
+with a public origin or `NODE_ENV=production`. Hosted Firebase sign-in is unchanged.
+
+Standalone/shared hosts started without `--dev` retain host-key sign-in.
+Their terminal prints the private `host-access-key` file's location; on Windows
+the default is `%LOCALAPPDATA%\TavernTable\host-access-key`.
+Do not send this key to players; they use their invitation links instead.
 
 There is no application build step. The Node host serves the application and
 acknowledges campaign saves only after committing them to disk. Open the app
@@ -368,8 +376,9 @@ Use **JSON backups** in the campaign picker or above an open board to:
 Snapshots include saved characters, source pins, layouts, resources, terrain,
 creatures and committed combat/history. They do not include bundled catalogs,
 host credentials, player invitation secrets or access assignments. Those access
-records are durable separately in `access.sqlite`; the host key is a separate
-private file. Protect the entire host data directory when making a whole-host
+records are durable separately in `access.sqlite`; secured hosts keep their host
+key in a separate private file, while keyless development does not need one.
+Protect the entire host data directory when making a whole-host
 backup, and stop the host before copying its SQLite files.
 
 The primary SQLite save and a JSON snapshot are separate acknowledgments.
@@ -619,7 +628,8 @@ node tools/local-host.js --port 3000 --public-origin https://table.example.com
 
 `TAVERNTABLE_PUBLIC_ORIGIN` provides the same setting. The proxy must preserve the
 public Host header and set `X-Forwarded-Proto: https`; proxy requests without the
-configured HTTPS origin are rejected. The actual Node listener stays bound to
+configured HTTPS origin are rejected. Do not use the development commands or
+`--dev` for this shared host. The actual Node listener stays bound to
 loopback. Player cookies are HttpOnly/SameSite and Secure for the public origin;
 host administration sign-in is allowed only directly on the host computer.
 Private invitation secrets use URL fragments and are removed from the address

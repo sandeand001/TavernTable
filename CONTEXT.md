@@ -88,7 +88,11 @@
   sessions require same-origin cookie identity and a session-specific CSRF
   credential for writes. Players receive assigned sheets, authorized location
   views and host-validated gameplay/nearby-door commands, never arbitrary scene writes.
-  Reload and sign in again after a host restart. Browser-only storage remains
+  Standard development commands enable direct-loopback-only `--dev`: the DM
+  workspace opens without creating or asking for a host key. Public origins and
+  production cannot enable that mode; hosted Firebase authentication is unchanged.
+  Reload after a host restart; development reconnects automatically, while secured
+  hosts require sign-in again. Browser-only storage remains
   explicit for tests and migration, with non-destructive Copy to host and JSON
   backup import/export. Agent-created browser tabs may have in-memory storage;
   flushing such a profile does not make it survive an editor restart.

@@ -2712,6 +2712,13 @@ flight rather than an unrestricted scene-save API. Remaining regressions,
 broader combat/visibility acceptance and end-to-end internet deployment are
 tracked below; this is not a claim of production readiness.
 
+- [x] **Keyless local development startup** - Open the local DM
+      workspace without a host access key through the standard development
+      commands. Keep keyless mode restricted to direct loopback development;
+      preserve hosted authentication, player invitations, session cookies and CSRF.
+      Verified 36 focused tests, lint, layering, type contracts and fresh browser
+      startup directly into the campaign picker without a host-key prompt.
+
 - [x] **Resolve cloud observer-subscription test timeouts** - The two
       [participant projection regressions](./tests/cloud/ParticipantProjection.test.js)
       used incomplete synthetic campaign heads after checkpoint validation was
