@@ -2694,15 +2694,16 @@ Earlier movement polish has regression coverage and actual-FBX browser replays
 described in the [archived handoff](./.attic/HANDOFF.md). Newer physical-preview
 checkpoints are recorded below. Broader or unreproduced reports remain open.
 
-Movement workstream checkpoint (2026-12-10): implementation is paused for
-user-coordinated integration, not actively expanding this backlog. Verified
+Movement workstream checkpoint (2026-12-10): resumed after user-coordinated
+integration, from fetched merged main `b582d88` (PR #32). The omitted TODO-only
+checkpoint is preserved separately; no unrelated dirty checkout or host changed.
+Earlier verified
 implementation checkpoints are `10263bf` (walking/flight), `4c6a1e6` (movement,
 stair/furniture, synchronization and outline fixes) and `bd4dadc` (fractional
-owner-side wall-climb continuation). The last checkpoint passes 44 climb checks
-and three Chrome regressions; the preceding checkpoint passes 282 focused tests
-and three Chrome checks. Lint, checked-JavaScript contracts, layering and
-whitespace checks passed. These checks do not close the larger rollout or
-general embedded-browser performance acceptance below.
+owner-side wall-climb continuation). Before merging, those last two checkpoints
+passed 44 climb checks and 282 focused tests respectively, plus three Chrome
+checks each. The new cellar-ladder slice is recorded below. Historical passes do
+not close the larger rollout or the current indoor timing/performance gate.
 
 - [x] **Indoor outline refresh and supported step-edge playback** - Reproduced
       the perimeter staying unchanged until travel ended. Complete contours now
@@ -2712,6 +2713,8 @@ general embedded-browser performance acceptance below.
       frozen contour buffers matched. Planning and playback share legal riser
       foot clearance while retaining real walls, ceilings, scenery and support
       checks. Native browser replays verify the saved indoor/stair poses.
+      During-movement correctness remains implemented; the strict freshness
+      timing limit needs further profiling as recorded in final acceptance below.
 - [x] **Exhausted-budget phantom movement and turn/combat lock** - Floating-point
       residue started a microscopic path with a 542-second heading schedule.
       Remaining allowance within the existing 1e-7-foot budget tolerance is
@@ -2722,6 +2725,18 @@ general embedded-browser performance acceptance below.
       End Combat controls. Live deployment preserved saved data and key metadata.
       An outline hidden between turns when no creature has an active turn is
       expected behavior, not an outstanding disappearance bug.
+- [x] **Fractional native cellar-ladder holds (bounded slice)** - Shared owner
+      and host/player traversal measures the supported approach and remaining
+      3D climb without five-foot rounding, retaining the existing climb
+      multiplier. Partial stops require actual rail contact, a live enabled
+      connection reference and body clearance; unsupported upper entry/exit
+      portions cannot strand the creature. Saved grips remain stationary until
+      explicit up/down input, including after reload or a later turn. Existing
+      player traversal commands are reused, and grid prices remain unchanged.
+      Profile changes cannot abandon a ladder hold. Real-rig, real-host/player,
+      encode/reopen and native Chrome cases cover this slice. Other authored/
+      generated ladder and rope fixtures and broader geometry/body-size coverage
+      remain unchecked below; this does not add generic player wall climbing.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and
@@ -2793,8 +2808,9 @@ general embedded-browser performance acceptance below.
       validated partial grips in the opt-in profile, with exact ground approaches
       and measured safe-hold redirect costs. Saved grips remain stationary until a
       new request, including after view restore or reload; mantles require their
-      complete landing cost. Legacy grid climbing is unchanged. This bounded slice
-      does not add ladder-specific hold attachments or new player climbing commands.
+      complete landing cost. Legacy grid climbing is unchanged. The separate
+      native cellar-ladder slice is checked above; other shaft/rope attachments
+      and new generic player wall-climbing commands remain open.
       Remaining work includes the movement-rule/body-size audit, rough/difficult
       terrain costs, connection occupancy, explicit squeezing, tread guides and
       remaining ladder/climb integration.
@@ -2805,14 +2821,18 @@ general embedded-browser performance acceptance below.
       checks. Keep owner input, player commands and host budgets consistent;
       the checked walking/flight cases are not a completed audit of all modes.
 - [ ] **Validated partial ladder/rope holds and player climbing integration** -
-      Measure remaining travel from the current height and stop only at a
+      Partial: native cellar-ladder grips and existing player traversal are
+      implemented above. Extend the migration to other authored/generated
+      ladder and rope fixtures, including geometry/orientation and stale-
+      attachment coverage. Measure remaining travel from the current height and stop only at a
       validated attachment or supported landing. Save the hold without replaying
       the unfinished route, and continue only on a new request or later turn.
       Existing wall grips require actual wall contact; do not reuse them
       unchanged for freestanding ladders or ropes. Complete pose validation,
       animation, map ownership, stale-geometry recovery and authoritative
-      player validation/commands. Fractional owner-side wall-grip continuation
-      is implemented; this broader ladder/player work is not.
+      player validation/commands. Fractional owner-side wall grips and the
+      bounded cellar-ladder slice are implemented; the wider ladder/rope and
+      generic player-climbing work is not.
 - [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
       classification and charge the affected portions of the actual routed path,
       rather than treating surface roughness or extra elevation distance as the
@@ -2839,6 +2859,12 @@ general embedded-browser performance acceptance below.
       contour delays and the microscopic-move freeze are fixed; general
       character-on-map FPS and full-session performance acceptance are not
       established by those fixes. Keep existing campaigns opt-in.
+      Resumed-baseline check (2026-12-10): the existing 750 ms native indoor
+      outline limit also fails on merged main `b582d88` (three measurements:
+      846-970 ms), versus 757-910 ms on the ladder branch. Both still update
+      during the approximately 1.23-second move. Keep the timing gate open for
+      focused profiling; its threshold and completeness/precision requirements
+      have not been relaxed.
 - [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
       over a ledge and standing or walking. Verify the complete visible animation
       and supported landing during ordinary and redirected movement.

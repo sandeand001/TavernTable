@@ -93,7 +93,8 @@ function playOpeningCrossing(token, plan, source) {
 }
 
 function playConnectionRoute(token, plan, source, options = {}) {
-  if (plan.physicalMovement) return playPhysicalStairRoute.call(this, token, plan, options);
+  if (plan.physicalMovement && plan.connectionMotion === 'stairs')
+    return playPhysicalStairRoute.call(this, token, plan, options);
   const gm = this.gameManager,
     data = this._tokenAnimationData.get(token);
   if (
@@ -110,11 +111,13 @@ function playConnectionRoute(token, plan, source, options = {}) {
     token.mapId,
     gm.campaignWorld.toCampaignPosition(source.mapId, source.pose.world)
   );
+  const end = plan.presentationWorld ?? plan.targetWorld;
+  const held = plan.targetPose?.kind === 'grip';
   const phases = [];
   for (let i = 1; i < points.length; i++) {
     const from = points[i - 1],
       to = points[i],
-      vertical = Math.abs(to.y - from.y) > EPSILON;
+      vertical = plan.climbSegments?.[i - 1] ?? Math.abs(to.y - from.y) > EPSILON;
     const key = vertical ? (to.y > from.y ? 'climbWall' : 'climbWallDown') : 'walk';
     const duration = this._extractClipDuration(data.actions[key]);
     const root = data.rootMotion[key === 'climbWallDown' ? 'wallDown' : 'wall'];
@@ -126,7 +129,7 @@ function playConnectionRoute(token, plan, source, options = {}) {
       key,
       points: [from, to],
       facing: vertical
-        ? plan.targetFacingAngle
+        ? (plan.presentationFacingAngle ?? plan.targetFacingAngle)
         : facingAngleFromDirection(to.x - from.x, to.z - from.z),
       begin: 0,
       end: duration,
@@ -135,23 +138,14 @@ function playConnectionRoute(token, plan, source, options = {}) {
     });
   }
   phases.push({
-    key: 'idle',
-    points: [plan.targetWorld],
+    key: held ? phases.at(-1).key : 'idle',
+    points: [end],
     begin: 0,
     end: 0,
     duration: 0.18,
     terminal: true,
   });
-  return startConnectionPresentation.call(
-    this,
-    token,
-    plan,
-    start,
-    plan.targetWorld,
-    phases,
-    false,
-    plan.targetWorld.y
-  );
+  return startConnectionPresentation.call(this, token, plan, start, end, phases, held, end.y);
 }
 
 function playPhysicalStairRoute(token, plan, { range = null } = {}) {
@@ -229,7 +223,10 @@ function startConnectionPresentation(token, plan, start, end, phases, held, lipY
   this.clearOpeningHoldVisual(token);
   delete token.openingHold;
   delete token.surfaceHold;
-  this._applyOrientationImmediate(token, plan.targetFacingAngle ?? token.facingAngle);
+  this._applyOrientationImmediate(
+    token,
+    plan.presentationFacingAngle ?? plan.targetFacingAngle ?? token.facingAngle
+  );
   this._lockTokenWorldAuthority(state);
   this._setSelectionIndicatorSuppressed(state, true);
   state.phase = 'opening-crossing';
@@ -289,7 +286,10 @@ function advanceOpeningCrossing(state, delta) {
         this._applyOrientationImmediate(token, phase.facing);
       }
       motion.clip = phase.key;
-      if (phase.key === 'ledgeHang') {
+      if (phase.terminal && motion.held && motion.plan.targetPose?.kind === 'grip') {
+        token.surfaceHold = JSON.parse(JSON.stringify(motion.plan.targetPose.grip));
+        this.syncSurfaceGripVisual(token, phase.key, 0);
+      } else if (phase.key === 'ledgeHang') {
         token.surfaceHold = this.gameManager.campaignWorld.openingSurfaceGrip(
           token.mapId,
           motion.end,

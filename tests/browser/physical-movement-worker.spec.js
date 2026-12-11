@@ -4,6 +4,7 @@ const path = require('node:path');
 const { test, expect } = require('@playwright/test');
 const { launchHearthfoldHost, stopFixtureHost } = require('../helpers/localHostBrowserFixtures.js');
 const { sceneState } = require('../helpers/sceneState.js');
+const { createCellarLadderScene } = require('../helpers/cellarLadderScene.js');
 const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
 const {
   prepareHearthfoldCityResidencesLayout,
@@ -13,6 +14,7 @@ let host;
 let dataDirectory;
 let url;
 let nativeInterior;
+let nativeLadder;
 
 test.beforeAll(async () => {
   dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-outline-worker-'));
@@ -36,6 +38,7 @@ test.beforeAll(async () => {
     scene: residences,
     mapId: layout.areas.find((area) => area.areaId === 'tenement-room-1').mapId,
   };
+  nativeLadder = createCellarLadderScene();
 });
 
 test.afterAll(async () => {
@@ -54,6 +57,56 @@ test.beforeEach(async ({ page }) => {
     })
   );
   await page.goto(`${url}/__physical_outline_test__`);
+});
+
+test('native browser ladder modules preserve a fractional attachment across save and continuation', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async (scene) => {
+    const [{ default: CampaignWorld }, { encodeScene, decodeScene }] = await Promise.all([
+      import('/src/campaigns/CampaignWorld.js'),
+      import('/src/campaigns/CampaignScene.js'),
+    ]);
+    const context = { ruleset: '2014', library: { list: () => [] } };
+    const world = CampaignWorld.fromScene(scene, context);
+    const actor = world.getCreature('token-1');
+    const ladder = world.getConnections().find(({ kind }) => kind === 'ladder');
+    const partial = world.planConnection(ladder.id, actor.mapId, actor.pose.world, {
+      allowanceFeet: 3.25,
+    });
+    const checkpoint = world.save();
+    Object.assign(checkpoint.creatures[0], {
+      facingAngle: partial.targetFacingAngle,
+      pose: partial.targetPose,
+    });
+    const reopened = CampaignWorld.fromScene(
+      decodeScene(encodeScene(checkpoint, context), context),
+      context
+    );
+    const saved = reopened.getCreature(actor.id);
+    const continued = reopened.planConnection(ladder.id, saved.mapId, saved.pose.world, {
+      surfaceGrip: saved.pose.grip,
+      allowanceFeet: 30,
+    });
+    return {
+      firstCost: partial.costFeet,
+      firstMapId: partial.targetMapId,
+      sourceMapId: actor.mapId,
+      poseKind: saved.pose.kind,
+      continuedCost: continued.costFeet,
+      landingKind: continued.targetPose.kind,
+      landingMapId: continued.targetMapId,
+      upperMapId: ladder.ends[1].mapId,
+      validGrip: reopened.isSurfaceGripValid(saved.mapId, saved.pose.world, saved.pose.grip),
+    };
+  }, nativeLadder);
+  expect(result.firstCost).toBeCloseTo(3.25, 8);
+  expect(result.firstMapId).toBe(result.sourceMapId);
+  expect(result.poseKind).toBe('grip');
+  expect(result.validGrip).toBe(true);
+  expect(result.firstCost + result.continuedCost).toBeCloseTo(25, 8);
+  expect(result.landingKind).toBe('ground');
+  expect(result.landingMapId).toBe(result.upperMapId);
 });
 
 test('the browser outline worker starts and returns shrinking physical perimeters', async ({

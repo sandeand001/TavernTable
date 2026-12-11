@@ -16,6 +16,7 @@ import {
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { isFloorSurface } from '../terrain/SurfaceNavigation.js';
 import { mapLocationId } from './CampaignLocations.js';
+import { ladderGripMatches, validLadderGripReference } from './CampaignLadderClimb.js';
 
 const EPSILON = 1e-5;
 const axes = ['x', 'y', 'z'];
@@ -55,7 +56,10 @@ export function validGripReference(grip) {
       (axis) => Number.isFinite(grip.pointFeet?.[axis]) && Number.isFinite(grip.normal?.[axis])
     ) &&
     grip.normal.y === 0 &&
-    Math.abs(Math.hypot(grip.normal.x, grip.normal.z) - 1) < EPSILON
+    Math.abs(Math.hypot(grip.normal.x, grip.normal.z) - 1) < EPSILON &&
+    (grip.connectionId === undefined
+      ? grip.targetEnd === undefined
+      : validLadderGripReference(grip))
   );
 }
 
@@ -82,10 +86,15 @@ function frame(maps, grip, creatureSize) {
   };
 }
 
-export function isSurfaceGripValid(maps, creature, geometryForMap) {
+export function isSurfaceGripValid(maps, creature, geometryForMap, connections = []) {
   const dimensions = windowCreatureDimensions(creature.creatureSize);
   const radius = dimensions.width / 2;
   const grip = creature.pose?.grip;
+  if (
+    grip?.connectionId !== undefined &&
+    !ladderGripMatches(maps, creature, connections, geometryForMap)
+  )
+    return false;
   const map = maps.find((entry) => entry.id === creature.mapId);
   if (!map) return false;
   const locationId = mapLocationId(map);
@@ -634,6 +643,8 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     throw new Error('Climbing requires a finite floor or wall intersection');
   if (!validGripReference(grip))
     throw new Error('Physical climbing requires a valid wall attachment');
+  if (grip.connectionId !== undefined)
+    unavailable('Use the ladder up or down controls before climbing another surface');
   const attachment = frame(mapsOf(world, mapId), grip, options.creatureSize);
   if (!attachment) throw new Error('The climbing wall no longer exists');
   const start = world.toCampaignPosition(mapId, startWorld);

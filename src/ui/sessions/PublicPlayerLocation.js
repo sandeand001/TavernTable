@@ -437,7 +437,8 @@ export default class PublicPlayerLocation {
     return isSurfaceGripValid(
       [...this.maps.values()],
       { mapId: id, creatureSize, pose: { kind: 'grip', world: point, grip } },
-      (source) => (source === mapId && geometry ? geometry : this.getMapGeometry(source))
+      (source) => (source === mapId && geometry ? geometry : this.getMapGeometry(source)),
+      this.connections
     );
   }
 

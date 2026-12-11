@@ -83,8 +83,17 @@
   including its climbing multiplier, without five-foot rounding. Exact ground
   approaches and safe-hold redirects share that profile. Partial wall grips remain
   validated saved poses and resume only on a new request. A mantle and its supported
-  landing must be affordable together. Grid climbing keeps its historical pricing;
-  ladder-specific holds and new player climbing commands are not supplied by this slice.
+  landing must be affordable together. Grid climbing keeps its historical pricing.
+  Native cellar ladders use a distinct validated grip reference with `connectionId`
+  and `targetEnd`, backed by enabled connection geometry, actual rail contact and
+  body clearance. Ground approaches and remaining climbing distances stay
+  fractional; unsupported upper entry/exit portions cannot be saved as stops.
+  A saved ladder grip never replays a route: explicit up/down traversal continues
+  from its current height, including after reload or another turn. Existing player
+  traversal uses the same host planner; public attachment validation retains the
+  connection references, without weakening host checks or map-view privacy.
+  Finish the hold before selecting grid measurement. Other ladder/rope fixtures
+  and new generic player wall-climbing commands are not supplied by this slice.
   Physical level-floor planning, playback and stair checkpoints share the walker's
   supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
   raised-body headroom, real walls, unsupported floor and scenery still block.
@@ -100,7 +109,7 @@
   Furniture search uses the exact selected floor anchor as its goal; do not
   reject an affordable route because a grid-centre candidate costs more.
   Standing beside a chair must not automatically reseat.
-  Other connection costs and ladder/climb holds remain pending.
+  Other connection costs and broader ladder/rope/climb holds remain pending.
   Explicit connection/climb traversal and other rule ranges remain separate migrations.
 - **Creature interaction**: a short left-click selects a creature and opens its
   radial menu; right-click also opens the menu. Left-drag turns an idle creature

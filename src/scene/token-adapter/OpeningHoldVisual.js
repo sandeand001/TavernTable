@@ -136,7 +136,17 @@ function poseGrip(token, clip, time, gripHeight = null, fadeSeconds = 0) {
   const handY =
     [...hands.values()].reduce((total, bone) => total + bone.getWorldPosition(position).y, 0) /
     hands.size;
-  // The saved feet proxy sits five feet below the physical grip.
+  if (gripHeight === null && token.surfaceHold?.connectionId && gm.campaignWorld) {
+    const grip = token.surfaceHold;
+    const unit = gm.campaignWorld.getMap(grip.mapId).grid.tileWorldSize / 5;
+    const local = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, grip.pointFeet[axis] * unit])
+    );
+    gripHeight = gm.campaignWorld.toMapPosition(
+      token.mapId,
+      gm.campaignWorld.toCampaignPosition(grip.mapId, local)
+    ).y;
+  }
   const weight = Math.max(0, Math.min(1, data.actions[clip].getEffectiveWeight()));
   mesh.userData.__ttOpeningGripOffset =
     ((gripHeight ?? point.y + gm.spatial.tileWorldSize) - handY) *

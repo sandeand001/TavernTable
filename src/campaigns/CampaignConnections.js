@@ -14,6 +14,7 @@ import { planWindowClimb } from './CampaignOpeningClimb.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { buildingLevels } from '../terrain/BuildingModel.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import { planPhysicalLadder } from './CampaignLadderClimb.js';
 
 export {
   ConnectionUnavailableError,
@@ -329,8 +330,9 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     throw new Error('Connection travel requires a ground or flying movement mode');
   const flying = options.travelMode === 'fly';
   const ladder = connection.kind === 'ladder';
+  const physicalLadderMode = ladder && !flying && world.getMovementRules().walking === 'physical';
   const dimensions =
-    connection.kind === 'window'
+    connection.kind === 'window' || physicalLadderMode
       ? windowCreatureDimensions(options.creatureSize)
       : { height: 5, width: 1 };
   if (connection.enabled === false) unavailable('This connection is unavailable');
@@ -350,6 +352,9 @@ export function planConnection(world, connection, mapId, localWorld, options = {
   }
   if (connection.kind === 'window' && !flying)
     return planWindowClimb(world, connection, mapId, localWorld, options);
+  const physicalLadder = physicalLadderMode
+    ? planPhysicalLadder(world, connection, mapId, localWorld, options)
+    : null;
   const index = connectionEndpointIndex(world, connection, mapId, localWorld);
   let entry = endpoint(world, connection.ends[index]);
   let exit = endpoint(world, connection.ends[1 - index]);
@@ -382,7 +387,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     if (Math.abs(entry.y - start.y) > EPSILON)
       unavailable('Fly into the clear opening elevation before crossing');
   }
-  if (distance(start, entry) > 5 + EPSILON)
+  if (!physicalLadder && distance(start, entry) > 5 + EPSILON)
     unavailable('Move within 5 feet of this entrance first');
   if (
     flying &&
@@ -398,10 +403,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     ...position,
     y: connection.kind === 'stairs' || ladder ? position.y + start.y - entry.y : start.y,
   });
-  const routeFeet = [
-    start,
-    ...[entry, ...middle, exit].map((position) => (flying ? flightPoint(position) : position)),
-  ].filter((value, i, all) => i === 0 || distance(value, all[i - 1]) > EPSILON);
+  const routeFeet =
+    physicalLadder?.routeFeet ??
+    [
+      start,
+      ...[entry, ...middle, exit].map((position) => (flying ? flightPoint(position) : position)),
+    ].filter((value, i, all) => i === 0 || distance(value, all[i - 1]) > EPSILON);
   const obstacles = world.getObstacles(options);
   const occupants = (options.occupants || [])
     .filter((actor) => world.sharesLocation(actor.mapId, mapId))
@@ -469,10 +476,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
           2 * Math.abs(previous.y - current.y)
         : distance(previous, current);
   }
-  const targetMapId = connection.ends[1 - index].mapId;
-  const targetWorld = world.toMapPosition(targetMapId, flying ? flightPoint(exit) : exit);
+  const targetMapId = physicalLadder?.targetMapId ?? connection.ends[1 - index].mapId;
+  const targetWorld =
+    physicalLadder?.targetWorld ??
+    world.toMapPosition(targetMapId, flying ? flightPoint(exit) : exit);
   let ladderFacing = null;
-  if (ladder) {
+  if (ladder && !physicalLadder) {
     const height = Math.max(...featureBounds.map((bounds) => bounds.max.y - bounds.min.y));
     const rails = featureBounds.filter((bounds) => bounds.max.y - bounds.min.y >= height - EPSILON);
     const column = connection.pathFeet[0];
@@ -484,11 +493,12 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     const origin = world.toMapPosition(targetMapId, { ...column, y: exit.y });
     ladderFacing = facingAngleFromDirection(ahead.x - origin.x, ahead.z - origin.z);
   }
-  if (!flying) {
+  if (!flying && physicalLadder?.targetPose.kind !== 'grip') {
     const support = world.findLocalSupport(targetMapId, targetWorld, { clearanceFeet: 5 });
     if (!support || Math.abs(support.heightWorld - targetWorld.y) > EPSILON)
       unavailable('The destination grid has no safe landing');
   }
+  if (physicalLadder) return physicalLadder;
   return {
     connectionId: connection.id,
     kind: connection.kind,

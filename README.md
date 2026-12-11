@@ -146,14 +146,23 @@ Restart the local host after changing server code or bundled resource manifests.
   exact supported approaches, paid partial grips, saved manual continuation and
   redirects retain the original allowance. Mantles reserve the complete supported
   landing before starting. Legacy grid climbing retains its rounded costs.
-  This does not add ladder-specific holds or new player climbing commands.
+  Native cellar-ladder connections also measure their remaining route, including
+  fractional supported approaches and the existing climbing multiplier. Affordable
+  partial climbs save a real rail-backed grip, not a fictional wall attachment;
+  select the ladder's **Climb up** or **Climb down** control to continue, including
+  after reopening or starting another turn. Unsupported upper entry/exit portions
+  cannot become partial stops. Owner and host-approved player traversal share the
+  same attachment and spending checks. Finish a ladder hold before switching back
+  to grid measurement. Grid ladder pricing is unchanged.
+  Other authored/generated ladder and rope fixtures, broader geometry/body-size
+  coverage and new generic player wall-climbing commands remain separate work.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
   poses before the next live movement chunk. A nearby building entrance still
   approaches a required physical doorstep before offering the crossing.
-  Full tread guides, remaining traversal rules and persistent partial
-  ladder/climb traversal remain in
+  Full tread guides, remaining traversal rules, other partial ladder/rope
+  attachments and the strict indoor-outline timing acceptance remain in
   [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
   remain separate migration work.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**

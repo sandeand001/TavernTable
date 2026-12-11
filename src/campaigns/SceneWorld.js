@@ -860,6 +860,9 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   const presentationRange = plan.physicalMovement
     ? gm.token3DAdapter.getTokenMovementRange(token)
     : null;
+  const presentBeforeTransfer =
+    (plan.physicalMovement && !plan.stairEntry) ||
+    (plan.connectionMotion === 'ladder' && plan.distanceMetric === 'physical');
   const ticket = token.characterSheetId
     ? session.beginConnectionMovement(token, plan.costFeet, plan.travelMode)
     : null;
@@ -876,7 +879,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     before = await captureCampaignScene(gm, gm.characterServices.library, {});
     gm.campaignWorld.acceptCheckpoint(before);
     gm.campaignView.setCamera(before.view.camera);
-    if (plan.physicalMovement && !plan.stairEntry && follows) {
+    if (presentBeforeTransfer && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       gm.campaignTraversalAnimating = true;
       notifyCampaignViewState(gm);
@@ -925,7 +928,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       notifyCampaignViewState(gm);
       await animation;
       await gm.token3DAdapter.restoreStablePlacement(token, moved);
-    } else if (plan.connectionMotion && (!plan.physicalMovement || plan.stairEntry) && follows) {
+    } else if (plan.connectionMotion && !presentBeforeTransfer && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       const animation = gm.token3DAdapter.playConnectionRoute(token, plan, original);
       gm.campaignTraversalAnimating = true;

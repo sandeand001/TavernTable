@@ -3,7 +3,7 @@ import {
   facingAngleFromDirection,
 } from '../../entities/creatures/TokenMovement.js';
 import { TOKEN_WORLD_LOCK_PROP } from '../../config/token-adapter/MannequinConfig.js';
-import { validGripReference, isSurfaceGripValid } from '../../campaigns/CampaignSurfaceClimb.js';
+import { validGripReference } from '../../campaigns/CampaignSurfaceClimb.js';
 import { sameBunk, validBunk } from '../../entities/creatures/BunkOccupancy.js';
 import { physicalTrajectory } from '../../entities/creatures/movement/physicalSurfaceMovement.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
@@ -980,15 +980,11 @@ function assertSurfaceGrip(adapter, token, placement) {
   const world = gm.campaignWorld;
   if (
     !world ||
-    !isSurfaceGripValid(
-      world.listLocationMaps(token.mapId).map(({ id }) => world.getMap(id)),
-      {
-        mapId: token.mapId,
-        creatureSize: token.creatureSize || 'medium',
-        pose: placement.pose,
-      },
-      (id) => (id === gm.campaignMapId ? gm.terrainEngine.geometry : world.getMapGeometry(id))
-    )
+    !world.isSurfaceGripValid(token.mapId, placement.pose.world, placement.pose.grip, {
+      mapId: gm.campaignMapId,
+      geometry: gm.terrainEngine.geometry,
+      creatureSize: token.creatureSize || 'medium',
+    })
   )
     throw new SceneNotReadyError('The creature needs a valid physical wall grip before saving');
 }

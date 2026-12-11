@@ -118,7 +118,7 @@ function assertConnectionActor(gm, token, stationary = true, openingId = null) {
 }
 
 export function connectionTravelCost(plan, token) {
-  if (plan.physicalMovement) return plan.costFeet;
+  if (plan.physicalMovement || plan.distanceMetric === 'physical') return plan.costFeet;
   return (
     plan.costFeet *
     (getTokenTravelMode(token) === 'ground' && getTokenConditions(token).includes('prone') ? 2 : 1)
@@ -203,6 +203,7 @@ export function prepareConnectionTravel(
 }
 
 function actionLabel(connection, token, mapId, action) {
+  if (action === 'up') return 'Climb up';
   if (action === 'down') return 'Climb down';
   if (action === 'drop') return 'Let go';
   if (token?.flightActive) return 'Fly through';
@@ -645,6 +646,8 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
   try {
     assertConnectionActor(gm, token, false, id);
     if (connection.enabled === false) denied('This connection is unavailable');
+    if (gm.playerInput && connection.kind === 'ladder')
+      return { ...option, allowed: true, hostValidated: true };
     let approachPoint = token.flightActive
       ? connectionFlightEntry(gm.campaignWorld, connection, source.mapId, token.world, {
           mapId: gm.campaignMapId,
@@ -717,7 +720,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
 }
 
 export function getConnectionTraversalActions(gm, token, id) {
-  const actions = ['cross'];
+  const actions = token?.surfaceHold?.connectionId === id ? ['up', 'down'] : ['cross'];
   if (
     token &&
     !isPlayerCampaignView(gm) &&

@@ -590,7 +590,12 @@ export function validateScene(scene, { ruleset, library }) {
     if (
       creature.pose.kind === 'grip' &&
       (scene.version !== 3 ||
-        !isSurfaceGripValid(scene.maps, creature, (id) => boards.get(id)?.geometry))
+        !isSurfaceGripValid(
+          scene.maps,
+          creature,
+          (id) => boards.get(id)?.geometry,
+          scene.connections || []
+        ))
     )
       failure('physical wall grip attachment');
     if (

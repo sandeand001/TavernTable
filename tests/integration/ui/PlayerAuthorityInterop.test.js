@@ -29,8 +29,122 @@ import { createOpeningsTravelScene } from '../../../src/campaigns/examples/Conne
 import * as dice from '../../../src/systems/dice/dice.js';
 import { installControlledFlightAnimations } from '../../helpers/controlledFlightAnimations.js';
 import { prepareHearthfoldCityResidencesLayout } from '../../../src/campaigns/HearthfoldCityResidencesReview.js';
+import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
+import { getConnectionTraversalActions } from '../../../src/campaigns/CampaignTravel.js';
 
 const WAIT_TIMEOUT_MS = 10000;
+
+test('a real player saves and reopens a host-validated partial cellar ladder hold before continuing', async () => {
+  const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });
+  const restoreFiles = installHumanoidAssetFiles();
+  let app;
+  let gm;
+  let milliseconds = 0;
+  const clock = jest.spyOn(performance, 'now').mockImplementation(() => milliseconds);
+  const startApplication = async () => {
+    const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');
+    document.body.innerHTML = new DOMParser().parseFromString(html, 'text/html').body.innerHTML;
+    gm = createCampaignBoard(null);
+    delete gm.__threeTestDouble;
+    gm.token3DAdapter.attach();
+    app = await preparePlayerApplication({
+      gameManager: gm,
+      connection: table.connection,
+      identity: { role: 'player' },
+      resources: { catalog: async () => table.catalog, close() {} },
+    });
+    await app.start();
+    gm.advanceFrame();
+    return gm.placedTokens[0];
+  };
+  const finish = async (token, operation) => {
+    await waitForCondition(
+      () => gm.token3DAdapter.isMovementInProgress(token),
+      'The player ladder animation did not start'
+    );
+    for (let frame = 0; frame < 1800 && gm.token3DAdapter.isMovementInProgress(token); frame++) {
+      milliseconds += 1000 / 120;
+      gm.advanceFrame();
+      await Promise.resolve();
+    }
+    await operation;
+  };
+  try {
+    let saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const original = JSON.parse(saved.scene);
+    const actor = original.creatures[0];
+    const scene = createCellarLadderScene({
+      ruleset: table.campaign.ruleset,
+      characters: [{ id: actor.characterId, name: actor.name }],
+    });
+    scene.combat = original.combat;
+    scene.combat.states.find((state) => state.tokenId === actor.id).budget.movementBonus = -26.75;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(scene),
+      },
+    ]);
+    const ladder = scene.connections.find(({ kind }) => kind === 'ladder');
+    let token = await startApplication();
+    await finish(token, app.input.traverse(token, ladder.id));
+    expect(app.input.movementBudget(token).remainingFeet).toBe(0);
+    saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const checkpoint = JSON.parse(saved.scene);
+    const held = checkpoint.creatures.find((entry) => entry.id === actor.id);
+    expect(held.pose).toMatchObject({
+      kind: 'grip',
+      grip: { connectionId: ladder.id, targetEnd: 1 },
+    });
+    const budget = checkpoint.combat.states.find((state) => state.tokenId === actor.id);
+    expect(budget.movementSpent).toBeCloseTo(3.25, 8);
+    await app.destroy();
+    app = null;
+    token = await startApplication();
+    expect(gm.token3DAdapter.getStablePlacement(token).pose).toEqual(held.pose);
+    expect(gm.token3DAdapter.isMovementInProgress(token)).toBe(false);
+    budget.budget.movementBonus = budget.movementSpent;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(checkpoint),
+      },
+    ]);
+    await app.refresh();
+    expect(
+      getConnectionTraversalActions(gm, token, ladder.id).map(({ action, allowed }) => ({
+        action,
+        allowed,
+      }))
+    ).toEqual([
+      { action: 'up', allowed: true },
+      { action: 'down', allowed: true },
+    ]);
+    const sourceAssetKey = app.state.publicScene.assetKey;
+    await app.input.traverse(token, ladder.id, { action: 'up' });
+    expect(app.state.publicScene.assetKey).not.toBe(sourceAssetKey);
+    saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const complete = JSON.parse(saved.scene);
+    expect(complete.creatures[0].mapId).toBe(ladder.ends[1].mapId);
+    expect(complete.creatures[0].pose.kind).toBe('ground');
+    expect(
+      complete.combat.states.find((state) => state.tokenId === actor.id).movementSpent
+    ).toBeCloseTo(25, 8);
+  } finally {
+    if (app) await app.destroy();
+    clock.mockRestore();
+    restoreFiles();
+    await table.close();
+    document.body.replaceChildren();
+    delete document.body.dataset.sessionRole;
+  }
+}, 60000);
 
 test('the real host continues physical native stairs from a middle tread with exact partial costs', async () => {
   const table = await createPlayerAuthorityTable({ characterUpdates: { speed: 30 } });

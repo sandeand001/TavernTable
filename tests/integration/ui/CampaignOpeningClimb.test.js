@@ -1,5 +1,9 @@
 import { createOpeningsTravelScene } from '../../../src/campaigns/examples/ConnectedOpeningsExample.js';
-import { captureCampaignScene, changeCampaignView } from '../../../src/campaigns/SceneWorld.js';
+import {
+  captureCampaignScene,
+  changeCampaignView,
+  restoreCampaignScene,
+} from '../../../src/campaigns/SceneWorld.js';
 import {
   addPointerView,
   addPhysicalTerrain,
@@ -16,7 +20,11 @@ import {
 } from '../../helpers/humanoid-fixture.js';
 import * as dice from '../../../src/systems/dice/dice.js';
 import { InteractionManager } from '../../../src/managers/InteractionManager.js';
-import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import {
+  getConnectionTravelOption,
+  getConnectionTraversalActions,
+} from '../../../src/campaigns/CampaignTravel.js';
+import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 import {
   getTokenMovementSettings,
   setTokenMovementSettings,
@@ -88,6 +96,55 @@ function physicalOpeningsScene(options) {
     movementRules: { version: 1, walking: 'physical' },
   };
 }
+
+test('a real rig saves an exhausted partial ladder hold and waits for manual next-turn continuation', async () => {
+  const context = await fixture({ sceneFactory: createCellarLadderScene, position: null });
+  const { gm, adapter, session, library } = context;
+  let actor = context.actor;
+  try {
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const start = { ...actor.world };
+    const sourceMapId = actor.mapId;
+    session.adjustMovement(actor, 3.25);
+    let movingFrames = 0;
+    const first = await travelCampaignConnection(gm, actor, ladder.id, {}, () => {
+      if (gm.campaignTraversalAnimating && actor.world.y > start.y + 1e-8) {
+        movingFrames++;
+        expect(gm.campaignMapId).toBe(sourceMapId);
+      }
+    });
+    expect(movingFrames).toBeGreaterThan(0);
+    expect(first.costFeet).toBeCloseTo(3.25, 8);
+    expect((actor.world.y - start.y) * 5).toBeCloseTo(1.625, 8);
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(session.status(actor).movement.remaining).toBe(0);
+    expect(session.moves.size).toBe(0);
+    const saved = await captureCampaignScene(gm, library, { combat: session });
+    expect(saved.creatures[0].pose.grip.connectionId).toBe(ladder.id);
+    await restoreCampaignScene(gm, saved, library, session);
+    actor = gm.placedTokens[0];
+    expect(adapter.getStablePlacement(actor).pose).toEqual(saved.creatures[0].pose);
+    for (let frame = 0; frame < 10; frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: actor.__threeMesh }, 1 / 60);
+      gm.advanceFrame();
+    }
+    expect(actor.world).toEqual(saved.creatures[0].pose.world);
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    session.endTurn();
+    session.startTurn(actor);
+    const actions = getConnectionTraversalActions(gm, actor, ladder.id);
+    expect(actions.map(({ action }) => action)).toEqual(['up', 'down']);
+    expect(actions.every(({ allowed }) => allowed)).toBe(true);
+    const continued = await travelCampaignConnection(gm, actor, ladder.id, { action: 'up' });
+    expect(continued.costFeet + first.costFeet).toBeCloseTo(25, 8);
+    expect(actor.mapId).toBe(ladder.ends[1].mapId);
+    expect(adapter.getStablePlacement(actor).pose.kind).toBe('ground');
+    expect(session.moves.size).toBe(0);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
 
 test('a running creature retains its selected ground pace when approaching a wall climb', async () => {
   const { gm, actor, adapter, session } = await fixture({

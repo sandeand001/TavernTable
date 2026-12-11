@@ -7,6 +7,7 @@ import { visiblePlayerMapIds } from '../../../src/campaigns/CreatureVisibility.j
 import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
+import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 
 function fixture() {
   localStorage.clear();
@@ -56,6 +57,168 @@ function fixture() {
   };
   return { world, door, context };
 }
+
+function ladderFixture() {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const world = CampaignWorld.fromScene(createCellarLadderScene(), context);
+  const ladder = world.getConnections().find(({ kind }) => kind === 'ladder');
+  const start = world.getCreature('token-1').pose.world;
+  return { world, ladder, start, context };
+}
+
+test('a physical cellar ladder saves an affordable grip and continues without replaying the climb', () => {
+  const { world, ladder, start, context } = ladderFixture();
+  const sourceMapId = ladder.ends[0].mapId;
+  const full = world.planConnection(ladder.id, sourceMapId, start);
+  const partial = world.planConnection(ladder.id, sourceMapId, start, { allowanceFeet: 3.25 });
+  expect(partial).toMatchObject({
+    partial: true,
+    costFeet: 3.25,
+    targetMapId: sourceMapId,
+    targetPose: { kind: 'grip', grip: { connectionId: ladder.id, targetEnd: 1 } },
+  });
+  expect((partial.targetWorld.y - start.y) * 5).toBeCloseTo(1.625, 8);
+  const scene = world.save();
+  const actor = scene.creatures[0];
+  const map = world.getMap(sourceMapId);
+  Object.assign(actor, {
+    mapId: sourceMapId,
+    gridX: Math.floor(partial.targetWorld.x / map.grid.tileWorldSize),
+    gridY: Math.floor(partial.targetWorld.z / map.grid.tileWorldSize),
+    facingAngle: partial.targetFacingAngle,
+    pose: partial.targetPose,
+  });
+  const reopened = CampaignWorld.fromScene(
+    decodeScene(encodeScene(scene, context), context),
+    context
+  );
+  const saved = reopened.getCreature(actor.id);
+  expect(saved.pose).toEqual(partial.targetPose);
+  const continued = reopened.planConnection(ladder.id, saved.mapId, saved.pose.world, {
+    surfaceGrip: saved.pose.grip,
+    allowanceFeet: 30,
+  });
+  expect(continued.partial).toBe(false);
+  expect(continued.targetMapId).toBe(ladder.ends[1].mapId);
+  expect(continued.costFeet + partial.costFeet).toBeCloseTo(full.costFeet, 8);
+  const origin = reopened.toCampaignPosition(saved.mapId, saved.pose.world);
+  expect(continued.routeFeet.every((point) => point.y >= origin.y - 1e-8)).toBe(true);
+});
+
+test('a physical ladder measures fractional approaches and can return from a saved hold', () => {
+  const { world, ladder, start } = ladderFixture();
+  const sourceMapId = ladder.ends[0].mapId;
+  const approach = { ...start, x: start.x - 0.05 };
+  const partial = world.planConnection(ladder.id, sourceMapId, approach, {
+    allowanceFeet: 3.25,
+  });
+  expect(partial.costFeet).toBeCloseTo(3.25, 8);
+  expect((partial.targetWorld.y - start.y) * 5).toBeCloseTo(1.5, 8);
+  const down = world.planConnection(ladder.id, sourceMapId, partial.targetWorld, {
+    surfaceGrip: partial.targetPose.grip,
+    action: 'down',
+    allowanceFeet: 30,
+  });
+  expect(down).toMatchObject({
+    partial: false,
+    targetMapId: sourceMapId,
+    targetPose: { kind: 'ground' },
+  });
+  expect(down.targetWorld).toEqual(start);
+  expect(down.costFeet).toBeCloseTo(3, 8);
+});
+
+test('a short physical ladder approach stops on supported ground before attaching', () => {
+  const { world, ladder, start } = ladderFixture();
+  const from = { ...start, x: start.x - 0.05 };
+  const partial = world.planConnection(ladder.id, ladder.ends[0].mapId, from, {
+    allowanceFeet: 0.1,
+  });
+  expect(partial).toMatchObject({
+    partial: true,
+    targetMapId: ladder.ends[0].mapId,
+    targetPose: { kind: 'ground' },
+  });
+  expect(partial.costFeet).toBeCloseTo(0.1, 8);
+  expect(partial.targetWorld.x).toBeCloseTo(from.x + 0.02, 8);
+  expect(partial.targetWorld.y).toBe(start.y);
+});
+
+test('a short descending allowance cannot strand a creature over a ladder opening', () => {
+  const { world, ladder } = ladderFixture();
+  const sourceMapId = ladder.ends[1].mapId;
+  const map = world.getMap(sourceMapId);
+  const start = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [
+      axis,
+      (ladder.ends[1].positionFeet[axis] * map.grid.tileWorldSize) / 5,
+    ])
+  );
+  const before = world.save();
+  expect(() =>
+    world.planConnection(ladder.id, sourceMapId, start, { allowanceFeet: 3.25 })
+  ).toThrow(/affordable.*(grip|hold)|movement.*(grip|hold)/i);
+  expect(world.save()).toEqual(before);
+});
+
+test('an unfinished ladder climb stops at real rails until the complete upper landing is affordable', () => {
+  const { world, ladder, start } = ladderFixture();
+  const mapId = ladder.ends[0].mapId;
+  const full = world.planConnection(ladder.id, mapId, start);
+  const partial = world.planConnection(ladder.id, mapId, start, { allowanceFeet: 20 });
+  expect(partial.partial).toBe(true);
+  expect(partial.costFeet).toBeLessThan(20);
+  expect(world.isSurfaceGripValid(mapId, partial.targetWorld, partial.targetPose.grip)).toBe(true);
+  expect(() =>
+    world.planConnection(ladder.id, mapId, partial.targetWorld, {
+      surfaceGrip: partial.targetPose.grip,
+      allowanceFeet: 1,
+    })
+  ).toThrow(/affordable.*(grip|hold)|movement.*(grip|hold)/i);
+  const landed = world.planConnection(ladder.id, mapId, partial.targetWorld, {
+    surfaceGrip: partial.targetPose.grip,
+    allowanceFeet: full.costFeet - partial.costFeet,
+  });
+  expect(landed.partial).toBe(false);
+  expect(landed.targetPose.kind).toBe('ground');
+  expect(landed.costFeet + partial.costFeet).toBeCloseTo(full.costFeet, 8);
+});
+
+test.each(['missing', 'disabled'])(
+  'a saved ladder hold rejects a %s connection even if solid rails remain',
+  (change) => {
+    const { world, ladder, start, context } = ladderFixture();
+    const partial = world.planConnection(ladder.id, ladder.ends[0].mapId, start, {
+      allowanceFeet: 3.25,
+    });
+    const scene = world.save();
+    const actor = scene.creatures[0];
+    actor.pose = JSON.parse(JSON.stringify(partial.targetPose));
+    if (change === 'missing') actor.pose.grip.connectionId = 'removed-ladder';
+    else scene.connections.find(({ id }) => id === ladder.id).enabled = false;
+    expect(() => encodeScene(scene, context)).toThrow(/grip|attachment/i);
+  }
+);
+
+test('grid ladder pricing stays unchanged and changing profile cannot abandon a physical hold', () => {
+  const { world, ladder, start, context } = ladderFixture();
+  const legacyScene = world.save();
+  delete legacyScene.movementRules;
+  const legacy = CampaignWorld.fromScene(legacyScene, context);
+  expect(
+    legacy.planConnection(ladder.id, ladder.ends[0].mapId, { ...start, x: start.x - 0.05 }).costFeet
+  ).toBe(30);
+  const partial = world.planConnection(ladder.id, ladder.ends[0].mapId, start, {
+    allowanceFeet: 3.25,
+  });
+  const held = world.save();
+  held.creatures[0].pose = partial.targetPose;
+  world.acceptCheckpoint(held);
+  expect(() => world.setWalkingMetric('grid')).toThrow(/finish.*ladder hold/i);
+  expect(world.getMovementRules().walking).toBe('physical');
+});
 
 test('doors default to closed and block both sight and physical travel', () => {
   const { world, door } = fixture();

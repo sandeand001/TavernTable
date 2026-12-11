@@ -381,6 +381,11 @@ export default class CampaignWorld {
     const rules = validateMovementRules({ version: 1, walking });
     if (this._scene.combat.active)
       throw new Error('End combat before changing the walking measurement rules');
+    if (
+      walking !== 'physical' &&
+      this._scene.creatures.some((creature) => creature.pose.grip?.connectionId)
+    )
+      throw new Error('Finish the ladder hold before changing the walking measurement rules');
     const next = this.save();
     next.movementRules = { ...rules };
     this._commit(next);
@@ -1037,7 +1042,8 @@ export default class CampaignWorld {
         creatureSize,
         pose: { kind: 'grip', world: localWorld, grip },
       },
-      (id) => (id === activeMapId && geometry ? geometry : this._geometry(id))
+      (id) => (id === activeMapId && geometry ? geometry : this._geometry(id)),
+      this._scene.connections || []
     );
   }
 
