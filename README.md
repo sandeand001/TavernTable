@@ -183,6 +183,10 @@ Restart the local host after changing server code or bundled resource manifests.
   movement or restore previously spent movement. The confirmation says **manual
   cost**, not zero-foot/free travel. Normal approach, landing and occupancy checks
   still apply to owner and host-approved player use.
+  Click the visible rope itself or the ground at its base; from the upper floor,
+  click its shaft opening. These targets do not require top-down access markers
+  and remain usable with no movement remaining. Walls and creatures still occlude
+  interaction.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing

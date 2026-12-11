@@ -341,6 +341,15 @@ export function playerRenderAssets(
           const direction = logicalVerticalDirection(elevations[index], elevations[1 - index]);
           const opening =
             direction === 'down' ? world.getPlannedShaftOpening?.(passage.id, mapId) : null;
+          const ropeVolumeId =
+            passage.kind === 'rope' ? world.getPlannedRopeVolumeId?.(passage.id, mapId) : null;
+          const ropeVolume =
+            ropeVolumeId &&
+            maps
+              .find(({ id }) => id === mapId)
+              ?.terrain.geometry?.volumes.find(
+                (volume) => volume.id === ropeVolumeId && volume.operation === 'add'
+              );
           const flight = world.getPlannedStairLayout?.(passage.id);
           const top = flight?.lowerMapId === mapId ? flight.lowerPath.at(-2) : null;
           const lowerEntry =
@@ -387,6 +396,7 @@ export function playerRenderAssets(
             floorDistanceFeet,
             ...(direction ? { direction } : {}),
             ...(opening ? { openingId: opening.id } : {}),
+            ...(ropeVolume ? { ropeVolumeId: ropeVolume.id } : {}),
             ...(flight ? { travelCostFeet: interiorStairTravelCost(flight) } : {}),
             ...(lowerEntry
               ? { stairEntry: { x: flight.lowerPath[0].x, z: flight.lowerPath[0].z } }

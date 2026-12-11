@@ -158,6 +158,16 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         geometry: gm.terrainEngine?.geometry,
       })?.id;
     const shaft = ['ladder', 'rope', 'trap-door'].includes(passage.kind);
+    const ropeVolumeId =
+      passage.kind === 'rope'
+        ? (passage.ropeVolumeId ??
+          world.getPlannedRopeVolumeId?.(passage.id, mapId, {
+            geometry: gm.terrainEngine?.geometry,
+          }))
+        : null;
+    const ropeVolume =
+      ropeVolumeId &&
+      volumes.find((volume) => volume.id === ropeVolumeId && volume.operation === 'add');
     const flight = world.getPlannedStairLayout?.(passage.id);
     if (flight?.lowerMapId === mapId)
       position = logicalStairLowerEntry(map, flight, position.y).world;
@@ -220,6 +230,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
           top
         ),
       opening: opening ? opening.bounds : null,
+      ropeBounds: ropeVolume ? ropeVolume.bounds : null,
     };
   });
   const showIndicators = !isPlayerCampaignView(gm) && gm.threeSceneManager?._topDownView === true;
@@ -254,14 +265,14 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     depthWrite: false,
     colorWrite: false,
   });
-  const addHitTarget = (marker, name, id, stair) => {
+  const addHitTarget = (marker, name, id, stair, position = marker.position) => {
     const shape = stair
       ? (stairHitGeometry ||= new three.CircleGeometry(tile * 0.48, 24))
       : (hitGeometry ||= new three.CircleGeometry(tile * 0.39 * 0.55, 24));
     const hit = new three.Mesh(shape, hitMaterial);
     hit.name = name;
     hit.userData = { passageId: id, accessHitTarget: true };
-    hit.position.copy(marker.position);
+    hit.position.copy(position);
     hit.rotation.copy(marker.rotation);
     hitGroup.add(hit);
   };
@@ -325,7 +336,34 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     group.add(marker);
     const stair = ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
     addHitTarget(marker, `LogicalPassageHit:${entry.id}`, entry.id, stair);
-    if (stair && entry.opening) {
+    if (entry.ropeBounds) {
+      const { min, max } = entry.ropeBounds;
+      const unit = tile / 5;
+      const body = new three.Mesh(
+        new three.BoxGeometry(
+          Math.max((max.x - min.x) * unit, tile * 0.1),
+          (max.y - min.y) * unit,
+          Math.max((max.z - min.z) * unit, tile * 0.1)
+        ),
+        hitMaterial
+      );
+      body.name = `LogicalRopeBodyHit:${entry.id}`;
+      body.userData = { passageId: entry.id, accessHitTarget: true };
+      body.position.set(
+        ((min.x + max.x) * unit) / 2,
+        ((min.y + max.y) * unit) / 2,
+        ((min.z + max.z) * unit) / 2
+      );
+      hitGroup.add(body);
+      addHitTarget(
+        marker,
+        `LogicalRopeFootHit:${entry.id}`,
+        entry.id,
+        false,
+        new three.Vector3(body.position.x, min.y * unit + tile * 0.03, body.position.z)
+      );
+    }
+    if ((stair || entry.kind === 'rope') && entry.opening) {
       const bounds = entry.opening;
       const target = new three.Mesh(
         new three.PlaneGeometry(
@@ -334,7 +372,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         ),
         hitMaterial
       );
-      target.name = `LogicalStairwellHit:${entry.id}`;
+      target.name = stair ? `LogicalStairwellHit:${entry.id}` : `LogicalRopeOpeningHit:${entry.id}`;
       target.userData = { passageId: entry.id, accessHitTarget: true };
       target.rotation.x = -Math.PI / 2;
       target.position.set(

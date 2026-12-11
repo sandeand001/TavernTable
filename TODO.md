@@ -2779,6 +2779,14 @@ not close the larger rollout or the current indoor timing/performance gate.
       ledger, while normal approach, landing, occupancy and authorization checks
       remain. Owner UI and real host/player round-trip/reopen checks cover zero
       remaining combat movement and previously charged fractional Free Play costs.
+- [x] **Physical rope and ground-base clicking** - Reproduced misses on the rope
+      model and ground beneath it; the previous check exercised only the abstract
+      access disc. Bind interaction to the actual fixture body and base, plus
+      the upper shaft opening. Owner/player targets share exact local fixture
+      references without exposing another floor, retain wall/actor occlusion
+      and work with exhausted movement. Actual pointer regressions and a native
+      keyless-dev browser round trip verify physical rope/base clicks without
+      changing manual costs or replenishing the movement ledger.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and

@@ -456,6 +456,21 @@ export default class CampaignWorld {
     return planOutdoorWallAccess(this, actor, id, options);
   }
 
+  getPlannedRopeVolumeId(passageId, mapId, { geometry = null } = {}) {
+    this._map(mapId);
+    for (const layout of this._scene.interiorLayouts || []) {
+      const mapping = layout.connections.find((entry) => entry.passageId === passageId);
+      const area = layout.areas.find((entry) => entry.mapId === mapId);
+      if (!mapping || !area) continue;
+      const connection = layout.plan.connections.find((entry) => entry.id === mapping.connectionId);
+      if (connection?.kind !== 'rope' || !connection.ends.some((end) => end.areaId === area.areaId))
+        return null;
+      const id = `${area.areaId}:shaft:rope:${connection.id}:rope`;
+      return (geometry ?? this._geometry(mapId)).getVolume(id)?.operation === 'add' ? id : null;
+    }
+    return null;
+  }
+
   getPlannedShaftOpening(passageId, mapId, { geometry = null } = {}) {
     this._map(mapId);
     for (const layout of this._scene.interiorLayouts || []) {

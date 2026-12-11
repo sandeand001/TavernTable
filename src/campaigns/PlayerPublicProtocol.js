@@ -503,6 +503,7 @@ export function validatePlayerAssets(assets) {
           'open',
           'direction',
           'openingId',
+          'ropeVolumeId',
           'travelCostFeet',
           'stairEntry',
           'stairTop',
@@ -523,6 +524,19 @@ export function validatePlayerAssets(assets) {
         passage.floorDistanceFeet < 5 ||
         passage.floorDistanceFeet % 5 !== 0 ||
         (passage.direction !== undefined && !['up', 'down'].includes(passage.direction)) ||
+        (passage.ropeVolumeId !== undefined &&
+          (passage.kind !== 'rope' ||
+            passage.direction !== 'up' ||
+            !id(passage.ropeVolumeId) ||
+            !map.terrain.geometry?.volumes.some(
+              (volume) =>
+                volume.id === passage.ropeVolumeId &&
+                volume.operation === 'add' &&
+                volume.bounds.min.x >= passage.xFeet &&
+                volume.bounds.min.z >= passage.zFeet &&
+                volume.bounds.max.x <= passage.xFeet + 5 &&
+                volume.bounds.max.z <= passage.zFeet + 5
+            ))) ||
         (passage.travelCostFeet !== undefined &&
           (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
             !Number.isSafeInteger(passage.travelCostFeet) ||

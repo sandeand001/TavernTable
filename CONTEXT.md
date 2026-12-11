@@ -120,6 +120,11 @@
   confirmation explicitly labels the manual cost. Preserve normal approach,
   landing, occupancy and host-authorization checks; do not substitute a wall-climb
   animation or invent a saved rope hold.
+  Rope interaction targets the actual fixture body, its ground base and the
+  upper shaft opening, not only the abstract floor access marker. Public assets
+  may include `ropeVolumeId` only for an existing additive volume in that same
+  authorized map and access cell; never publish the other floor's binding.
+  Hit targets remain render-only and retain terrain and creature occlusion.
   Physical level-floor planning, playback and stair checkpoints share the walker's
   supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
   raised-body headroom, real walls, unsupported floor and scenery still block.

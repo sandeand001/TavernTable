@@ -17,6 +17,99 @@ import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
 
+test.each(['rope body', 'ground beneath the rope', 'upper rope opening'])(
+  'clicking the %s opens manual rope use with no movement remaining',
+  async (where) => {
+    const gm = await createConnectedTravelBoard({
+      sceneFactory: (options) => {
+        const scene = createRopeTravelScene(options);
+        const rope = scene.logicalPassages.find(({ kind }) => kind === 'rope');
+        const mapId = rope.ends[where === 'upper rope opening' ? 1 : 0].mapId;
+        Object.assign(scene.creatures[0], {
+          mapId,
+          gridX: 2,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 2.1, y: 0, z: 1.5 } },
+        });
+        scene.view.mapId = mapId;
+        return scene;
+      },
+    });
+    const actor = gm.placedTokens[0];
+    const combat = gm.characterServices.combat;
+    combat.startTurn(actor);
+    const ticket = combat.beginConnectionMovement(actor, 30);
+    combat.finishMovement(ticket, 30);
+    const rope = gm.campaignWorld.getLogicalPassages().find(({ kind }) => kind === 'rope');
+    const upper = where === 'upper rope opening';
+    const volume = gm.terrainEngine.geometry
+      .save()
+      .volumes.find(({ id, operation, throughTerrain }) =>
+        upper
+          ? throughTerrain && id.includes(':shaft:opening:')
+          : operation === 'add' && id.includes(':shaft:rope:')
+      );
+    const unit = gm.spatial.tileWorldSize / 5;
+    const target = upper
+      ? new three.Vector3(
+          (volume.bounds.min.x + 0.5) * unit,
+          (volume.bounds.max.y + 0.05) * unit,
+          (volume.bounds.min.z + 0.05) * unit
+        )
+      : new three.Vector3(
+          ((volume.bounds.min.x + volume.bounds.max.x) * unit) / 2 +
+            (where === 'rope body' ? 0 : 0.07),
+          (where === 'rope body'
+            ? (volume.bounds.min.y + volume.bounds.max.y) / 2
+            : volume.bounds.min.y + 0.025) * unit,
+          ((volume.bounds.min.z + volume.bounds.max.z) * unit) / 2
+        );
+    const canvas = addPointerView(gm, target, target.clone().add(new three.Vector3(0, 7, 3)));
+    const removeTerrain = addPhysicalTerrain(gm);
+    updateLogicalPassageMarkers(
+      gm.threeSceneManager.scene.getObjectByName('TerrainMesh'),
+      gm,
+      three
+    );
+    gm.threeSceneManager.scene.updateMatrixWorld(true);
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const before = { ...actor.world };
+    try {
+      const picked = gm.pickingService.pickConnectionSync(400, 300);
+      expect(picked?.connection.id).toBe(rope.id);
+      clickFeature(canvas);
+      expect(popup.root.hidden).toBe(false);
+      expect(popup.connectionId).toBe(rope.id);
+      expect(popup.confirm.textContent).toBe('Use (manual cost)');
+      expect(popup.confirm.disabled).toBe(false);
+      expect(actor.world).toEqual(before);
+      expect(combat.status(actor).movement.spent).toBe(30);
+      if (where === 'rope body') {
+        const wall = new three.Mesh(
+          new three.BoxGeometry(0.5, 1, 0.4),
+          new three.MeshBasicMaterial()
+        );
+        wall.name = 'MapInteriorWalls';
+        wall.position.copy(target).add(new three.Vector3(0, 1.4, 0.6));
+        gm.threeSceneManager.scene.add(wall);
+        wall.updateMatrixWorld(true);
+        try {
+          expect(gm.pickingService.pickConnectionSync(400, 300)).toBeNull();
+        } finally {
+          wall.removeFromParent();
+          wall.geometry.dispose();
+          wall.material.dispose();
+        }
+      }
+    } finally {
+      popup.dispose();
+      removeTerrain();
+      canvas.remove();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
 test('rope use is instant, explicitly manual-cost, and preserves an already exhausted allowance', async () => {
   const gm = await createConnectedTravelBoard({ sceneFactory: createRopeTravelScene });
   const actor = gm.placedTokens[0];
