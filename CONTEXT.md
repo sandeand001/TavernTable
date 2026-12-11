@@ -88,6 +88,16 @@
   and `targetEnd`, backed by enabled connection geometry, actual rail contact and
   body clearance. Ground approaches and remaining climbing distances stay
   fractional; unsupported upper entry/exit portions cannot be saved as stops.
+  Clear hatch-side approaches use their nearby supported rim, not an arbitrary
+  fixed landing anchor. The unsupported connection between the rim and the
+  rail-backed hold is mounting/climbing, including its lateral cost, never a
+  walking segment. Ladder-specific visual alignment keeps the supporting hand
+  at the physical climbing face without changing movement authority or saved
+  world coordinates. A partial descending grip is owned by the lower room;
+  its view/focus and up/down controls remain available there.
+  When an exterior cellar excavation proxy and its authored interior floor
+  describe the same physical landing, the interior owns that landing. Ordinary
+  same-height support retains its existing current-map preference.
   A saved ladder grip never replays a route: explicit up/down traversal continues
   from its current height, including after reload or another turn. Existing player
   traversal uses the same host planner; public attachment validation retains the

@@ -146,7 +146,7 @@ test('a short physical ladder approach stops on supported ground before attachin
   expect(partial.targetWorld.y).toBe(start.y);
 });
 
-test('a short descending allowance cannot strand a creature over a ladder opening', () => {
+test('a short descending allowance stops on supported ground before the ladder opening', () => {
   const { world, ladder } = ladderFixture();
   const sourceMapId = ladder.ends[1].mapId;
   const map = world.getMap(sourceMapId);
@@ -157,10 +157,92 @@ test('a short descending allowance cannot strand a creature over a ladder openin
     ])
   );
   const before = world.save();
-  expect(() =>
-    world.planConnection(ladder.id, sourceMapId, start, { allowanceFeet: 3.25 })
-  ).toThrow(/affordable.*(grip|hold)|movement.*(grip|hold)/i);
+  const approach = world.planConnection(ladder.id, sourceMapId, start, { allowanceFeet: 3.25 });
+  expect(approach.partial).toBe(true);
+  expect(approach.targetPose.kind).toBe('ground');
+  expect(approach.costFeet).toBeLessThanOrEqual(3.25);
+  expect(world.findLocalSupport(sourceMapId, approach.targetWorld).heightWorld).toBeCloseTo(
+    approach.targetWorld.y,
+    8
+  );
   expect(world.save()).toEqual(before);
+});
+
+test('the unsupported upper ladder mount is priced as climbing rather than walking', () => {
+  const { world, ladder, start } = ladderFixture();
+  const plan = world.planConnection(ladder.id, ladder.ends[0].mapId, start);
+  expect(plan.costFeet).toBeCloseTo(27.5, 6);
+});
+
+test('cellar descent does not treat an exterior excavation pose as the upper entrance', () => {
+  const { world, ladder } = ladderFixture();
+  const mapId = ladder.ends[1].mapId;
+  const position = world.toMapPosition(mapId, {
+    ...ladder.pathFeet[0],
+    y: world.toCampaignPosition(ladder.ends[0].mapId, world.getCreature('token-1').pose.world).y,
+  });
+  expect(() => world.planConnection(ladder.id, mapId, position, { allowanceFeet: 30 })).toThrow(
+    /supported upper landing/i
+  );
+});
+
+test('cellar descent never labels unsupported shaft travel as walking', () => {
+  const { world, ladder } = ladderFixture();
+  const mapId = ladder.ends[1].mapId;
+  const map = world.getMap(mapId);
+  const start = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [
+      axis,
+      (ladder.ends[1].positionFeet[axis] * map.grid.tileWorldSize) / 5,
+    ])
+  );
+  const plan = world.planConnection(ladder.id, mapId, start, { allowanceFeet: 30 });
+  const unsupported = [];
+  for (let index = 1; index < plan.routeFeet.length; index++) {
+    if (plan.climbSegments[index - 1]) continue;
+    const from = plan.routeFeet[index - 1];
+    const to = plan.routeFeet[index];
+    for (let sample = 0; sample <= 10; sample++) {
+      const point = Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [axis, from[axis] + ((to[axis] - from[axis]) * sample) / 10])
+      );
+      const local = world.toMapPosition(mapId, point);
+      const support = world.findLocalSupport(mapId, local, { clearanceFeet: 5 });
+      if (!support || Math.abs(support.heightWorld - local.y) > 1e-5) unsupported.push(point);
+    }
+  }
+  expect(unsupported).toEqual([]);
+});
+
+test('cellar descent owns a partial below-floor hold in the lower room, not the surface view', () => {
+  const { world, ladder } = ladderFixture();
+  const mapId = ladder.ends[1].mapId;
+  const map = world.getMap(mapId);
+  const start = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [
+      axis,
+      (ladder.ends[1].positionFeet[axis] * map.grid.tileWorldSize) / 5,
+    ])
+  );
+  const plan = world.planConnection(ladder.id, mapId, start, { allowanceFeet: 17 });
+  expect(plan.partial).toBe(true);
+  expect(plan.targetPose.kind).toBe('grip');
+  expect(plan.targetMapId).toBe(ladder.ends[0].mapId);
+  expect(world.isSurfaceGripValid(plan.targetMapId, plan.targetWorld, plan.targetPose.grip)).toBe(
+    true
+  );
+});
+
+test('cellar descent through the hatch resolves the actual interior floor rather than its excavation proxy', () => {
+  const { world, ladder } = ladderFixture();
+  const top = ladder.pathFeet[0];
+  const landing = world.findSupportBelow(
+    { ...top, y: top.y + 1 },
+    {
+      mapId: ladder.ends[1].mapId,
+    }
+  );
+  expect(landing.mapId).toBe(ladder.ends[0].mapId);
 });
 
 test('an unfinished ladder climb stops at real rails until the complete upper landing is affordable', () => {

@@ -104,7 +104,7 @@ test('native browser ladder modules preserve a fractional attachment across save
   expect(result.firstMapId).toBe(result.sourceMapId);
   expect(result.poseKind).toBe('grip');
   expect(result.validGrip).toBe(true);
-  expect(result.firstCost + result.continuedCost).toBeCloseTo(25, 8);
+  expect(result.firstCost + result.continuedCost).toBeCloseTo(27.5, 6);
   expect(result.landingKind).toBe('ground');
   expect(result.landingMapId).toBe(result.upperMapId);
 });

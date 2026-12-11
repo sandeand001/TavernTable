@@ -10,28 +10,39 @@ import {
 import { createPhysicalMovementPlan } from '../entities/creatures/physicalMovementPath.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
 import { clearFloorSegment } from '../terrain/SurfaceNavigation.js';
+import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 
 const EPS = 1e-7;
 const axes = ['x', 'y', 'z'];
 const distance = (a, b) => Math.hypot(...axes.map((axis) => b[axis] - a[axis]));
 const identifier = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
-const unavailable = (message) => {
-  throw new ConnectionUnavailableError(message);
+const unavailable = (message, details = {}) => {
+  throw Object.assign(new ConnectionUnavailableError(message), details);
 };
 const compact = (points) =>
   points.filter((point, index) => !index || distance(point, points[index - 1]) > EPS);
 const onColumn = (point, frame) =>
   Math.hypot(point.x - frame.bottom.x, point.z - frame.bottom.z) <= EPS;
-const climbingSegment = (a, b, frame) =>
-  Math.abs(b.y - a.y) > EPS && onColumn(a, frame) && onColumn(b, frame);
+const segmentMode = (a, b, frame) => {
+  if (Math.abs(b.y - a.y) > EPS && onColumn(a, frame) && onColumn(b, frame))
+    return Math.max(a.y, b.y) > frame.mountY + EPS ? 'mount' : 'climb';
+  if (
+    Math.abs(a.y - frame.top.y) <= EPS &&
+    Math.abs(b.y - frame.top.y) <= EPS &&
+    (!upperFloorAt(frame, a) || !upperFloorAt(frame, b))
+  )
+    return 'mount';
+  return 'walk';
+};
 const routeCost = (points, frame) =>
   points
     .slice(1)
     .reduce(
       (total, point, index) =>
         total +
-        distance(points[index], point) * (climbingSegment(points[index], point, frame) ? 2 : 1),
+        distance(points[index], point) *
+          (segmentMode(points[index], point, frame) === 'walk' ? 1 : 2),
       0
     );
 
@@ -50,14 +61,14 @@ function ladderFrame(maps, connection, geometryForMap) {
   const route = compact([ends[0], ...connection.pathFeet, ends[1]]);
   const vertical = route
     .slice(1)
-    .map((to, index) => ({ from: route[index], to, index }))
+    .map((to, index) => ({ from: route[index], to }))
     .filter(({ from, to }) => Math.abs(to.y - from.y) > EPS);
   if (
     vertical.length !== 1 ||
     Math.hypot(vertical[0].to.x - vertical[0].from.x, vertical[0].to.z - vertical[0].from.z) > EPS
   )
     return null;
-  const { from, to, index } = vertical[0];
+  const { from, to } = vertical[0];
   const lowerEnd = ends[0].y < ends[1].y ? 0 : 1;
   const bottom = from.y < to.y ? from : to;
   const top = from.y < to.y ? to : from;
@@ -72,7 +83,105 @@ function ladderFrame(maps, connection, geometryForMap) {
         volume.bounds.max.y - volume.bounds.min.y >= top.y - bottom.y - EPS
     );
   if (!rails.length) return null;
-  return { owner, geometry, rails, route, index, lowerEnd, bottom, top };
+  const upperMap = maps.find(({ id }) => id === connection.ends[1 - lowerEnd].mapId);
+  return {
+    owner,
+    geometry,
+    rails,
+    route,
+    lowerEnd,
+    bottom,
+    top,
+    upperMap,
+    upperGeometry: geometryForMap(upperMap.id),
+  };
+}
+
+function upperFloorAt(frame, point) {
+  if (Math.abs(point.y - frame.top.y) > 1e-5) return false;
+  const local = campaignToMapFeet(frame.upperMap, point);
+  const support = frame.upperGeometry.findSupport(local.x, local.z, {
+    belowFeet: local.y + EPS,
+    clearanceFeet: 5,
+  });
+  return !!support && Math.abs(support.heightFeet - local.y) <= 1e-5;
+}
+
+function upperMountEdge(frame, landing, creatureSize) {
+  const context = {
+    geometry: frame.upperGeometry,
+    bodyHeightFeet: windowCreatureDimensions(creatureSize).height,
+    distanceMetric: 'physical',
+  };
+  const start = campaignToMapFeet(frame.upperMap, landing);
+  let low = 0;
+  let high = 1;
+  for (let attempt = 0; attempt < 36; attempt++) {
+    const ratio = (low + high) / 2;
+    const point = Object.fromEntries(
+      axes.map((axis) => [axis, landing[axis] + (frame.top[axis] - landing[axis]) * ratio])
+    );
+    if (clearFloorSegment(context, start, campaignToMapFeet(frame.upperMap, point))) low = ratio;
+    else high = ratio;
+  }
+  return Object.fromEntries(
+    axes.map((axis) => [axis, landing[axis] + (frame.top[axis] - landing[axis]) * low])
+  );
+}
+
+function visualContact(frame) {
+  const centre = Object.fromEntries(
+    ['x', 'z'].map((axis) => [
+      axis,
+      frame.rails.reduce(
+        (total, rail) => total + (rail.bounds.min[axis] + rail.bounds.max[axis]) / 2,
+        0
+      ) / frame.rails.length,
+    ])
+  );
+  const column = campaignToMapFeet(frame.owner, frame.bottom);
+  const length = Math.hypot(column.x - centre.x, column.z - centre.z);
+  if (length <= EPS) unavailable('The ladder needs an unambiguous physical climbing face');
+  const normal = { x: (column.x - centre.x) / length, y: 0, z: (column.z - centre.z) / length };
+  const front = Math.max(
+    ...frame.rails.flatMap((rail) =>
+      volumeCell(rail).faces.flatMap((face) =>
+        face.vertices.map((point) => point.x * normal.x + point.z * normal.z)
+      )
+    )
+  );
+  const offset = front - centre.x * normal.x - centre.z * normal.z;
+  const local = {
+    x: centre.x + normal.x * offset,
+    y: 0,
+    z: centre.z + normal.z * offset,
+  };
+  const pointFeet = mapFeetToCampaign(frame.owner, local);
+  const outward = mapFeetToCampaign(frame.owner, {
+    ...local,
+    x: local.x + normal.x,
+    z: local.z + normal.z,
+  });
+  return {
+    pointFeet,
+    normal: { x: outward.x - pointFeet.x, y: 0, z: outward.z - pointFeet.z },
+    topFeet: frame.owner.originFeet.y + Math.max(...frame.rails.map((rail) => rail.bounds.max.y)),
+    bottomFeet:
+      frame.owner.originFeet.y + Math.min(...frame.rails.map((rail) => rail.bounds.min.y)),
+  };
+}
+
+export function ladderVisualContact(world, connectionId, options = {}) {
+  const connection = world.getConnections().find(({ id }) => id === connectionId);
+  if (!connection) unavailable('The held ladder no longer exists');
+  const maps = world
+    .listLocationMaps(connection.feature.mapId)
+    .map(({ id }) => world.getMapSnapshot(id));
+  const frame = ladderFrame(maps, connection, (id) =>
+    id === options.mapId && options.geometry ? options.geometry : world.getMapGeometry(id)
+  );
+  if (!frame) unavailable('The held ladder no longer has physical rails');
+  return visualContact(frame);
 }
 
 function gripCandidates(frame, creatureSize) {
@@ -157,10 +266,38 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
           : 1 - sourceEnd;
   if (!held && targetEnd === sourceEnd)
     unavailable('The creature is already on this ladder landing');
-  const ordered = targetEnd === 1 ? frame.route : [...frame.route].reverse();
-  const entry = ordered[0];
-  if (!held && distance(start, entry) > 5 + EPS)
-    unavailable('Move within 5 feet of this ladder entrance first');
+  const ascending = targetEnd !== frame.lowerEnd;
+  const candidates = gripCandidates(frame, options.creatureSize);
+  if (!candidates.length) unavailable('This ladder has no clear rail-backed mount or hold');
+  frame.mountY = Math.max(...candidates.map((candidate) => candidate.max));
+  const mount = { ...frame.top, y: frame.mountY };
+  let upperLanding = frame.route[frame.lowerEnd === 0 ? frame.route.length - 1 : 0];
+  if (!held && !ascending) {
+    const gap = Math.hypot(start.x - frame.top.x, start.z - frame.top.z);
+    if (gap > 5 + EPS) {
+      const approach = {
+        x: frame.top.x + ((start.x - frame.top.x) * 5) / gap,
+        y: frame.top.y,
+        z: frame.top.z + ((start.z - frame.top.z) * 5) / gap,
+      };
+      if (!upperFloorAt(frame, approach))
+        unavailable('The ladder has no supported approach from this side');
+      unavailable('Approach the ladder opening first', {
+        approach: { point: world.toMapPosition(mapId, approach), normal: { x: 0, y: 1, z: 0 } },
+      });
+    }
+    if (!upperFloorAt(frame, start))
+      unavailable('The ladder entrance requires a supported upper landing');
+    upperLanding = start;
+  }
+  const edge = upperMountEdge(frame, upperLanding, options.creatureSize);
+  const canonical = compact([frame.bottom, mount, frame.top, edge, upperLanding]);
+  const ordered = ascending ? canonical : [...canonical].reverse();
+  const entry = ascending ? frame.bottom : upperLanding;
+  if (!held && ascending && distance(start, entry) > 5 + EPS)
+    unavailable('Move within 5 feet of this ladder entrance first', {
+      approach: { point: world.toMapPosition(mapId, entry), normal: { x: 0, y: 1, z: 0 } },
+    });
   if (!held) {
     const map = maps.find(({ id }) => id === mapId);
     const geometry =
@@ -178,10 +315,9 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
     )
       unavailable('The ladder approach no longer has clear supported floor');
   }
-  const suffix =
-    targetEnd === 1
-      ? frame.route.slice(frame.index + 1)
-      : frame.route.slice(0, frame.index + 1).reverse();
+  const suffix = ascending
+    ? [mount, frame.top, edge, upperLanding].filter((point) => point.y >= start.y - EPS)
+    : [frame.bottom];
   let routeFeet = compact(held ? [start, ...suffix] : [start, ...ordered]);
   const allowance = options.allowanceFeet ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isFinite(allowance) || allowance < 0)
@@ -190,28 +326,28 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
     unavailable('No affordable supported ladder grip or landing fits this movement');
   const partial = routeCost(routeFeet, frame) > allowance;
   let grip = null;
-  const approachOnly = partial && !held && distance(start, entry) > allowance;
+  const groundPrefix = held ? [start] : compact([start, ascending ? frame.bottom : edge]);
+  const mountPrefix =
+    held || ascending ? groundPrefix : compact([...groundPrefix, frame.top, mount]);
+  const prefixCost = routeCost(mountPrefix, frame);
+  const approachOnly = partial && !held && prefixCost > allowance;
   if (approachOnly) {
+    if (groundPrefix.length < 2)
+      unavailable('No affordable supported ladder grip or landing fits this movement');
     const movement = createPhysicalMovementPlan({
-      segments: [
-        {
-          kind: 'line',
-          from: start,
-          to: entry,
-          stopState: { kind: 'ground', mapId },
-        },
-      ],
+      segments: groundPrefix.slice(1).map((to, index) => ({
+        kind: 'line',
+        from: groundPrefix[index],
+        to,
+        stopState: { kind: 'ground', mapId },
+      })),
       allowanceFeet: allowance,
       startState: { kind: 'ground', mapId },
     });
-    routeFeet = [movement.origin, movement.endpoint];
+    routeFeet = [movement.origin, ...movement.segments.map((segment) => segment.to)];
   } else if (partial) {
-    const ascending = targetEnd !== frame.lowerEnd;
-    const candidates = gripCandidates(frame, options.creatureSize);
-    const columnEntry = ascending ? frame.bottom : frame.top;
-    const prefix = held ? [start] : compact([start, ...ordered.slice(0, ascending ? 1 : -1)]);
-    const prefixCost = routeCost(prefix, frame);
-    const origin = held ? start : columnEntry;
+    const prefix = mountPrefix;
+    const origin = held ? start : ascending ? frame.bottom : mount;
     const remaining = Math.max(0, allowance - prefixCost);
     const goal = origin.y + (ascending ? 1 : -1) * (remaining / 2);
     const stops = candidates
@@ -259,7 +395,11 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
     };
   }
   const endpoint = routeFeet.at(-1);
-  const targetMapId = partial ? mapId : connection.ends[targetEnd].mapId;
+  const targetMapId = grip
+    ? connection.ends[frame.lowerEnd].mapId
+    : partial
+      ? mapId
+      : connection.ends[targetEnd].mapId;
   const targetWorld = world.toMapPosition(targetMapId, endpoint);
   const targetPose = grip
     ? { kind: 'grip', world: targetWorld, grip }
@@ -284,6 +424,7 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
     kind: 'ladder',
     connectionMotion: 'ladder',
     distanceMetric: 'physical',
+    ...(approachOnly ? { actionLabel: 'Approach ladder' } : {}),
     partial,
     targetMapId,
     targetWorld,
@@ -291,10 +432,14 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
     presentationWorld: world.toMapPosition(mapId, endpoint),
     targetFacingAngle: facingOnMap(targetMapId),
     presentationFacingAngle: facingOnMap(mapId),
+    ladderVisual: visualContact(frame),
     routeFeet,
+    ladderModes: routeFeet
+      .slice(1)
+      .map((point, index) => segmentMode(routeFeet[index], point, frame)),
     climbSegments: routeFeet
       .slice(1)
-      .map((point, index) => climbingSegment(routeFeet[index], point, frame)),
+      .map((point, index) => segmentMode(routeFeet[index], point, frame) !== 'walk'),
     costFeet: routeCost(routeFeet, frame),
     travelMode: 'ground',
   };

@@ -14,6 +14,7 @@ import {
   createApprovedWalkingSegment,
 } from '../../../entities/creatures/movement/walkingPath.js';
 import { createPhysicalMovementPlan } from '../../../entities/creatures/physicalMovementPath.js';
+import { ladderVisualContact } from '../../../campaigns/CampaignLadderClimb.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const CONTINUATION_GRACE_SECONDS = 0.5;
@@ -159,6 +160,18 @@ function beginSegment(adapter, job) {
     (['wall', 'ledge', 'grip'].includes(job.sourceKind) ||
       ['wall', 'ledge', 'grip'].includes(target.pose.kind) ||
       (job.kind === 'traverse' && Math.abs(dy) > 1e-6));
+  const grip =
+    target.pose.kind === 'grip'
+      ? target.pose.grip
+      : job.sourcePose.kind === 'grip'
+        ? job.sourcePose.grip
+        : null;
+  job.ladderVisual = grip?.connectionId
+    ? ladderVisualContact(world, grip.connectionId, {
+        mapId: adapter.gameManager.campaignMapId,
+        geometry: adapter.gameManager.terrainEngine.geometry,
+      })
+    : null;
   const key = job.falling
     ? 'fallLoop'
     : flying
@@ -658,6 +671,11 @@ function advanceApprovedMovement(delta) {
           this._setSurfaceGripVisualOffset(token, toGrip || fromGrip, weight);
           this._applyMeshWorldPosition(job.state.mesh, position);
           this._updateSelectionIndicatorTransform(token);
+        }
+        if (job.ladderVisual) {
+          this._neutralizeRootMotion(token);
+          token.__threeMesh.updateMatrixWorld(true);
+          this._alignLadderVisual(token, job.ladderVisual);
         }
         if (progress < 1) break;
         const furniture = job.furnitureApproaches?.get(job.index);

@@ -150,8 +150,13 @@ Restart the local host after changing server code or bundled resource manifests.
   fractional supported approaches and the existing climbing multiplier. Affordable
   partial climbs save a real rail-backed grip, not a fictional wall attachment;
   select the ladder's **Climb up** or **Climb down** control to continue, including
-  after reopening or starting another turn. Unsupported upper entry/exit portions
-  cannot become partial stops. Owner and host-approved player traversal share the
+  after reopening or starting another turn. Descending uses the nearby supported
+  hatch edge rather than a fixed entrance on the opposite side. Unsupported upper
+  entry/exit portions use mounting/dismounting animation and climbing costs, not
+  walking over empty space; they cannot become partial stops. The climbing visual
+  keeps a supporting hand at the ladder face. A partial descending hold belongs
+  to the lower room, so the focused view and continuation controls follow it.
+  Owner and host-approved player traversal share the
   same attachment and spending checks. Finish a ladder hold before switching back
   to grid measurement. Grid ladder pricing is unchanged.
   Other authored/generated ladder and rope fixtures, broader geometry/body-size

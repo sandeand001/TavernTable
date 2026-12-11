@@ -135,7 +135,30 @@ test('a real player saves and reopens a host-validated partial cellar ladder hol
     expect(complete.creatures[0].pose.kind).toBe('ground');
     expect(
       complete.combat.states.find((state) => state.tokenId === actor.id).movementSpent
-    ).toBeCloseTo(25, 8);
+    ).toBeCloseTo(27.5, 6);
+    const currentBudget = complete.combat.states.find((state) => state.tokenId === actor.id);
+    currentBudget.budget.movementBonus = currentBudget.movementSpent + 17 - 30;
+    await table.dm.connection.call('commitScene', [
+      table.campaign.id,
+      {
+        ruleset: saved.campaign.ruleset,
+        revision: saved.sceneRevision,
+        charactersRevision: saved.revision,
+        scene: JSON.stringify(complete),
+      },
+    ]);
+    await app.refresh();
+    token = gm.placedTokens.find(({ id }) => id === actor.id);
+    await app.input.traverse(token, ladder.id, { action: 'down' });
+    expect(gm.campaignMapId).toBe(ladder.ends[0].mapId);
+    token = gm.placedTokens.find(({ id }) => id === actor.id);
+    expect(app.input.movementBudget(token).remainingFeet).toBe(0);
+    expect(gm.token3DAdapter.getStablePlacement(token).pose.kind).toBe('grip');
+    saved = await table.dm.connection.call('readCharacters', [table.campaign.id]);
+    const descending = JSON.parse(saved.scene);
+    const descendingActor = descending.creatures.find((entry) => entry.id === actor.id);
+    expect(descendingActor.mapId).toBe(ladder.ends[0].mapId);
+    expect(descendingActor.pose.grip.targetEnd).toBe(0);
   } finally {
     if (app) await app.destroy();
     clock.mockRestore();

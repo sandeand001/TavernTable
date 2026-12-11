@@ -8,6 +8,10 @@ import { clipCell, pointInsideSolid, segmentIntersectsSolid } from '../terrain/C
 const finitePoint = (point) =>
   point && ['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis]));
 const exteriorObstacleCache = new WeakMap();
+const interiorOwnsExcavation = (interior, owner, surfaceId) =>
+  !!interior?.building &&
+  interior.building.ownerMapId === owner?.id &&
+  surfaceId === `${interior.building.structureId}-excavation:floor`;
 
 export function mapSolidToCampaign(map, cell) {
   const bounds = campaignFeetBounds(map, cell.bounds);
@@ -185,6 +189,7 @@ export function supportBelowMaps(
   if (activeGeometry && mapId === null)
     throw new Error('Live support geometry requires its owning map');
   let best = null;
+  let bestMap = null;
   let priority = -1;
   for (const map of maps) {
     const local = campaignToLocalWorld(map, point);
@@ -202,10 +207,13 @@ export function supportBelowMaps(
     if (!support) continue;
     const height = map.originFeet.y + support.heightFeet;
     const rank = (map.id === mapId ? 2 : 0) + (map.base === 'floor' ? 1 : 0);
+    const sameHeight = best && Math.abs(height - best.positionFeet.y) <= 1e-6;
     if (
       best &&
       (height < best.positionFeet.y - 1e-6 ||
-        (Math.abs(height - best.positionFeet.y) <= 1e-6 && rank <= priority))
+        (sameHeight &&
+          (interiorOwnsExcavation(bestMap, map, support.id) ||
+            (!interiorOwnsExcavation(map, bestMap, best.surfaceId) && rank <= priority))))
     )
       continue;
     const positionFeet = { x: point.x, y: height, z: point.z };
@@ -217,6 +225,7 @@ export function supportBelowMaps(
       world: campaignToLocalWorld(map, positionFeet),
     };
     priority = rank;
+    bestMap = map;
   }
   return best;
 }

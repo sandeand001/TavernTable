@@ -2737,6 +2737,19 @@ not close the larger rollout or the current indoor timing/performance gate.
       encode/reopen and native Chrome cases cover this slice. Other authored/
       generated ladder and rope fixtures and broader geometry/body-size coverage
       remain unchecked below; this does not add generic player wall climbing.
+- [x] **Cellar descent approach, mounting contact and floor ownership** -
+      Reproduced the actual mouse-driven detour and air-walking segment in an
+      isolated copy, and captured the stranded creature on the cellar floor
+      while still assigned to the surface map. Clear hatch-side approaches no
+      longer circle to a fixed entrance. Only supported approach portions walk;
+      the unsupported rim/ladder connection uses authored mount/dismount clips,
+      the climbing multiplier and ladder-specific hand-to-face alignment.
+      Partial descending grips belong to the lower room and retain selection,
+      camera focus and manual up/down continuation after another turn. Falling
+      through the physical hatch resolves the authored interior floor instead
+      of its overlapping exterior excavation proxy. Bidirectional real-rig,
+      host/player, support/price and native mouse-replay checks cover these
+      failures without changing legacy grid costs or saved grip references.
 - [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and

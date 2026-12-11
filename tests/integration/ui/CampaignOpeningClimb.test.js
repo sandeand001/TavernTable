@@ -30,6 +30,7 @@ import {
   setTokenMovementSettings,
 } from '../../../src/entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import { Vector3 } from 'three';
 
 let restoreFiles;
 beforeAll(() => {
@@ -137,8 +138,95 @@ test('a real rig saves an exhausted partial ladder hold and waits for manual nex
     expect(actions.map(({ action }) => action)).toEqual(['up', 'down']);
     expect(actions.every(({ allowed }) => allowed)).toBe(true);
     const continued = await travelCampaignConnection(gm, actor, ladder.id, { action: 'up' });
-    expect(continued.costFeet + first.costFeet).toBeCloseTo(25, 8);
+    expect(continued.costFeet + first.costFeet).toBeCloseTo(27.5, 6);
     expect(actor.mapId).toBe(ladder.ends[1].mapId);
+    expect(adapter.getStablePlacement(actor).pose.kind).toBe('ground');
+    expect(session.moves.size).toBe(0);
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test.each([
+  ['west', { x: 1.5, y: 0, z: 2.5 }],
+  ['east', { x: 3.3, y: 0, z: 2.5 }],
+  ['north', { x: 2.5, y: 0, z: 1.7 }],
+  ['south', { x: 2.5, y: 0, z: 3.3 }],
+])(
+  'cellar descent accepts the clear %s hatch approach without circling to a fixed entrance',
+  async (_, position) => {
+    const { gm, actor, session } = await fixture({
+      sceneFactory: createCellarLadderScene,
+      mapId: 'map-main',
+      position,
+    });
+    try {
+      session.adjustMovement(actor, 30);
+      const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+      const option = getConnectionTravelOption(gm, actor, ladder.id);
+      expect(option.allowed).toBe(true);
+      expect(option.approach).toBeUndefined();
+    } finally {
+      disposeConnectedTravelBoard(gm);
+    }
+  },
+  60000
+);
+
+test('cellar descent keeps the rig on the rails and hands control to the lower-room view at a partial stop', async () => {
+  const { gm, actor, adapter, session } = await fixture({
+    sceneFactory: createCellarLadderScene,
+    mapId: 'map-main',
+    position: { x: 1.5, y: 0, z: 2.5 },
+  });
+  try {
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const geometry = gm.campaignWorld.getMapGeometry(ladder.feature.mapId);
+    const rails = ladder.feature.volumeIds
+      .map((id) => geometry.getVolume(id))
+      .filter((volume) => volume.operation === 'add');
+    const scale = gm.spatial.tileWorldSize / 5;
+    const plane = Math.min(...rails.map((rail) => rail.bounds.min.x)) * scale;
+    const top = Math.max(...rails.map((rail) => rail.bounds.max.y)) * scale;
+    const hands = new Map();
+    adapter._rootBones.get(actor)[0].bone.traverse((node) => {
+      if (node.isBone && /(LeftHand|RightHand)$/.test(node.name) && !hands.has(node.name))
+        hands.set(node.name, node);
+    });
+    let frames = 0,
+      maximumSupportingGap = 0,
+      maximumAbove = 0;
+    session.adjustMovement(actor, 17);
+    await travelCampaignConnection(gm, actor, ladder.id, {}, () => {
+      const state = adapter._movementStates.get(actor);
+      const phase = state?.openingCrossing?.phases[state.openingCrossing.index];
+      if (phase?.key !== 'climbWallDown' || phase.terminal) return;
+      frames++;
+      let supportingGap = Infinity;
+      for (const hand of hands.values()) {
+        const point = hand.getWorldPosition(new Vector3());
+        supportingGap = Math.min(supportingGap, Math.abs(point.x - plane) / scale);
+        expect((point.x - plane) / scale).toBeLessThan(0.01);
+        maximumAbove = Math.max(maximumAbove, (point.y - top) / scale);
+      }
+      maximumSupportingGap = Math.max(maximumSupportingGap, supportingGap);
+    });
+    expect(frames).toBeGreaterThan(5);
+    expect(maximumSupportingGap).toBeLessThan(0.05);
+    expect(maximumAbove).toBeLessThan(0.05);
+    expect(actor.mapId).toBe(ladder.ends[0].mapId);
+    expect(gm.campaignMapId).toBe(actor.mapId);
+    expect(adapter.getSelectedToken()).toBe(actor);
+    expect(adapter.getStablePlacement(actor).pose.kind).toBe('grip');
+    expect(session.status(actor).movement.remaining).toBe(0);
+    expect(session.moves.size).toBe(0);
+    session.endTurn();
+    session.startTurn(actor);
+    expect(
+      getConnectionTraversalActions(gm, actor, ladder.id).find(({ action }) => action === 'down')
+        .allowed
+    ).toBe(true);
+    await travelCampaignConnection(gm, actor, ladder.id, { action: 'down' });
     expect(adapter.getStablePlacement(actor).pose.kind).toBe('ground');
     expect(session.moves.size).toBe(0);
   } finally {

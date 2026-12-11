@@ -648,6 +648,20 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
     if (connection.enabled === false) denied('This connection is unavailable');
     if (gm.playerInput && connection.kind === 'ladder')
       return { ...option, allowed: true, hostValidated: true };
+    if (
+      connection.kind === 'ladder' &&
+      !token.flightActive &&
+      movementMetricFor(gm, token) === 'physical'
+    ) {
+      const plan = prepareConnectionTravel(gm, token, connection.id, { action });
+      return {
+        ...option,
+        allowed: true,
+        costFeet: plan.costFeet,
+        actionLabel: plan.actionLabel || option.actionLabel,
+        targetName: gm.campaignWorld.getMap(plan.targetMapId).name,
+      };
+    }
     let approachPoint = token.flightActive
       ? connectionFlightEntry(gm.campaignWorld, connection, source.mapId, token.world, {
           mapId: gm.campaignMapId,
@@ -715,6 +729,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
       reason: error.message,
       insufficientMovement: error.code === 'insufficient-movement',
       ...(Number.isFinite(error.costFeet) ? { costFeet: error.costFeet } : {}),
+      ...(error.approach ? { approach: error.approach } : {}),
     };
   }
 }
