@@ -205,6 +205,66 @@ function physicalStepEdge() {
   return { ...context, goal };
 }
 
+test.each([
+  ['tiny', 0.3, true],
+  ['tiny', 0.2, false],
+  ['small', 0.6, true],
+  ['medium', 1.2, true],
+  ['large', 1.9, false],
+  ['large', 2.1, true],
+])('physical walking uses the %s body through a %s-foot gap', (size, gap, allowed) => {
+  const context = furnishedInterior([], { x: 1.5, y: 0, z: 1.5 });
+  const { gm, engine, token, adapter } = context;
+  gm.campaignWorld.setWalkingMetric('physical');
+  token.creatureSize = size;
+  for (const [minZ, maxZ] of [
+    [0, 7.5 - gap / 2],
+    [7.5 + gap / 2, 25],
+  ])
+    engine.addVolume({
+      id: `body-gap-${minZ}`,
+      bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 20, z: maxZ } },
+    });
+  try {
+    const range = adapter.getTokenMovementRange(token);
+    const field = createPhysicalSurfaceReachability(range, { mapId: 'map-main' });
+    expect(field.contains({ x: 42.5, y: 0, z: 7.5 })).toBe(allowed);
+    if (allowed) {
+      const point = { x: 8.5, y: 0, z: 1.5 };
+      expect(
+        adapter.requestMoveToSurface(token, { point, normal: { x: 0, y: 1, z: 0 } }).goal
+      ).toBeDefined();
+      finish(context);
+      expect(token.world).toEqual(point);
+    }
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each([
+  ['tiny', 1.2, false],
+  ['tiny', 1.3, true],
+  ['large', 9.9, false],
+  ['large', 10.1, true],
+])('physical walking uses the %s height below a %s-foot ceiling', (size, clearance, allowed) => {
+  const { gm, engine, token, adapter } = furnishedInterior([], { x: 1.5, y: 0, z: 1.5 });
+  gm.campaignWorld.setWalkingMetric('physical');
+  token.creatureSize = size;
+  engine.addVolume({
+    id: 'body-ceiling',
+    bounds: { min: { x: 20, y: clearance, z: 0 }, max: { x: 21, y: 25, z: 25 } },
+  });
+  try {
+    const field = createPhysicalSurfaceReachability(adapter.getTokenMovementRange(token), {
+      mapId: 'map-main',
+    });
+    expect(field.contains({ x: 42.5, y: 0, z: 7.5 })).toBe(allowed);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
 test('physical playback keeps the planned supported foot clearance beside a legal step', () => {
   const context = physicalStepEdge();
   const { adapter, token, goal } = context;

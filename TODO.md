@@ -2930,10 +2930,23 @@ not close the larger rollout or the current indoor timing/performance gate.
         and standing costs; active Fly effects use the shared combat snapshot.
         Existing all-active-flight hover protection is intentional project
         policy, not a bug to silently replace during this audit.
+      - Declared-size physical body clearance is now shared with the accepted
+        window/climb height and width policy instead of a fixed Medium box.
+        Walking curves, precise ground/flight plans, owner playback, host/player
+        validation and worker outlines carry the same height/radius.
+        Tests exercise Tiny/Small narrow gaps, Large exclusion/acceptance on both
+        sides of its two-foot width, exact body-height ceiling limits and map
+        edges. Accepted narrow-gap walks and flights finish at their exact goals.
+        Size changes refresh flight/worker geometry caches while preserving
+        each blocker's own tactical space; a larger mover does not inflate it.
+        All 307 affected unit cases and seven browser regressions pass, including
+        the real size-query worker and unchanged 750-ms indoor outline gate.
+        Formatting, lint, type contracts and layering pass. Existing grid
+        defaults, actor locations and manual speed fields remain unchanged.
       - Still open: executable Climb/Swim/Burrow speeds (NPC imports already
-        populate numeric speed fields), size-dependent ground/flight body
-        clearance, explicit squeezing, difficult-terrain-ignoring features
-        and remaining special speed modifiers/terrain interactions. Generic
+        populate numeric speed fields), explicit squeezing/posture,
+        difficult-terrain-ignoring features and remaining special size/speed
+        modifiers and terrain interactions. Generic
         player wall-climbing commands remain open above. Do not mark the broad
         movement-rule audit or rollout complete from these bounded corrections.
 - [ ] **Deferred: additional ladder fixtures and hold coverage** -

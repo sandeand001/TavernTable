@@ -183,6 +183,7 @@ function physicalApproach(token, target, range, spatial, allowanceFeet) {
     allowanceFeet,
     mapId: token.mapId,
     bodyHeightFeet: range.bodyHeightFeet,
+    bodyRadiusFeet: range.bodyRadiusFeet,
     prone: range.prone,
     isOccupied: range.isOccupied,
     canTraverse: range.canTraverse,

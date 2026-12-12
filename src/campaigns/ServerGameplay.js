@@ -9,6 +9,7 @@ import {
   getMovementRoute,
   setTokenMovementSettings,
   closestMovementCandidate,
+  creatureBodyDimensions,
 } from '../entities/creatures/TokenMovement.js';
 import { encodeScene } from './CampaignScene.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../terrain/SurfaceNavigation.js';
@@ -519,6 +520,9 @@ export async function movePlayerActor(
     if (levels.length === 1) bunk.level = levels[0];
   }
   const distanceMetric = runtime.world.getMovementRules().walking;
+  const dimensions = creatureBodyDimensions(
+    distanceMetric === 'physical' ? (actor.creatureSize ?? 'medium') : 'medium'
+  );
   const occupied = [];
   const unit = map.grid.tileWorldSize / 5;
   for (const other of runtime.actors) {
@@ -574,6 +578,8 @@ export async function movePlayerActor(
       furnitureAtFloor(furniture, actor.world),
       {
         arrivingFurniture: requestedFurniture,
+        bodyHeightFeet: dimensions.height,
+        bodyRadiusFeet: dimensions.width / 2,
         ...(distanceMetric === 'physical'
           ? {
               occupied,
@@ -595,6 +601,8 @@ export async function movePlayerActor(
       : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
     distanceMetric,
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
     goal:
       distanceMetric === 'physical' && requestedFurniture
         ? Object.fromEntries(
@@ -637,7 +645,7 @@ export async function movePlayerActor(
       throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
     const support = range.geometry.findSupport(x, z, {
       belowFeet: y + 1e-5,
-      clearanceFeet: 5,
+      clearanceFeet: range.bodyHeightFeet,
       surfaceId: id,
     });
     if (!support || Math.abs(support.heightFeet - y) > 1e-4)
@@ -671,7 +679,7 @@ export async function movePlayerActor(
       ? null
       : range.geometry.findSupport(x, z, {
           belowFeet: range.start.heightFeet + MAX_STEP_HEIGHT_FEET,
-          clearanceFeet: 5,
+          clearanceFeet: range.bodyHeightFeet,
         });
     const y = selectedSurface?.y ?? support?.heightFeet;
     if (!Number.isFinite(y))
@@ -684,6 +692,8 @@ export async function movePlayerActor(
         goal: { x, y, z },
         allowanceFeet: range.speed,
         mapId: actor.mapId,
+        bodyHeightFeet: range.bodyHeightFeet,
+        bodyRadiusFeet: range.bodyRadiusFeet,
         prone: range.prone,
         isOccupied: range.isOccupied,
         canTraverse: range.canTraverse,
@@ -1045,6 +1055,7 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
   const mapId = actor.mapId;
   const map = runtime.world.getMap(mapId);
   const unit = map.grid.tileWorldSize / 5;
+  const dimensions = creatureBodyDimensions(actor.creatureSize ?? 'medium');
   const goal = {
     x: target.surface?.x ?? (target.gridX + 0.5) * 5,
     y:
@@ -1077,6 +1088,8 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
     runtime.world.toMapPosition(mapId, runtime.world.toCampaignPosition(other.mapId, other.world))
   );
   const geometry = navigationGeometry(gm, null, {
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
     origin,
     occupied,
     blockedCells: unmeasuredMovementCells(runtime.world.getMapSnapshot(mapId)),
@@ -1089,6 +1102,8 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
       goal,
       allowanceFeet,
       mapId,
+      bodyHeightFeet: dimensions.height,
+      bodyRadiusFeet: dimensions.width / 2,
     });
   } catch (error) {
     if (!(error instanceof PhysicalRouteUnavailableError)) throw error;

@@ -5,6 +5,7 @@ import {
   planPhysicalFlightMovement,
 } from '../../../../../src/entities/creatures/movement/physicalFlightMovement.js';
 import { samplePhysicalMovement } from '../../../../../src/entities/creatures/physicalMovementPath.js';
+import { PhysicalRouteUnavailableError } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 
 function fixture() {
   const terrain = new TerrainGeometry({
@@ -20,6 +21,25 @@ function fixture() {
     }),
   };
 }
+
+test.each([
+  { x: 0.9, y: 10, z: 10 },
+  { x: 99.1, y: 10, z: 10 },
+  { x: 10, y: 10, z: 0.9 },
+  { x: 10, y: 10, z: 99.1 },
+])('physical flight cannot put its body beyond the map at %p', (goal) => {
+  expect(() =>
+    planPhysicalFlightMovement({
+      geometry: fixture().geometry,
+      start: { x: 10, y: 10, z: 10 },
+      goal,
+      allowanceFeet: 100,
+      mapId: 'map-main',
+      bodyHeightFeet: 10,
+      bodyRadiusFeet: 1,
+    })
+  ).toThrow(PhysicalRouteUnavailableError);
+});
 
 test('physical flight measures and clips the complete three-dimensional line', () => {
   const { geometry } = fixture();

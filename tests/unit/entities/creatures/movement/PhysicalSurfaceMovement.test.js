@@ -2,6 +2,7 @@ import { TerrainGeometry } from '../../../../../src/terrain/TerrainGeometry.js';
 import {
   planPhysicalSurfaceMovement,
   createPhysicalSurfaceReachability,
+  PhysicalRouteUnavailableError,
 } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { createPhysicalMovementArea } from '../../../../../src/entities/creatures/movement/physicalMovementArea.js';
 import { buildSurfaceRange } from '../../../../../src/terrain/SurfaceNavigation.js';
@@ -77,6 +78,25 @@ function insideOutline(outline, x, z) {
   }
   return inside;
 }
+
+test.each([
+  { x: 0.9, y: 0, z: 60 },
+  { x: 119.1, y: 0, z: 60 },
+  { x: 60, y: 0, z: 0.9 },
+  { x: 60, y: 0, z: 119.1 },
+])('physical walking cannot put its body beyond the map at %p', (goal) => {
+  expect(() =>
+    planPhysicalSurfaceMovement({
+      geometry: geometry(),
+      start: { x: 60, y: 0, z: 60 },
+      goal,
+      allowanceFeet: 100,
+      mapId: 'map-main',
+      bodyHeightFeet: 10,
+      bodyRadiusFeet: 1,
+    })
+  ).toThrow(PhysicalRouteUnavailableError);
+});
 
 test('approved microscopic cubic timing does not amplify heading roundoff into a long movement', () => {
   const stopState = { kind: 'ground', mapId: 'map-main', surfaceId: 'terrain' };
@@ -277,6 +297,87 @@ test('incremental separation retains support and body clearance on a sloped rout
   expect(plan.costFeet).toBeCloseTo(Math.hypot(2.5, 0.625), 8);
   expect(plan.endpoint).toMatchObject({ x: 15, z: 12.5 });
   expect(plan.endpoint.y).toBeCloseTo(1.25, 8);
+});
+
+test.each([
+  ['ground', 'tiny', 0.3, true],
+  ['ground', 'large', 1.9, false],
+  ['fly', 'tiny', 0.3, true],
+  ['fly', 'large', 1.9, false],
+])(
+  'the worker %s outline uses a %s body through a %s-foot gap',
+  (travelMode, creatureSize, gap, allowed) => {
+    const engine = new TerrainEngine(10, 5);
+    for (const [minZ, maxZ] of [
+      [0, 7.5 - gap / 2],
+      [7.5 + gap / 2, 25],
+    ])
+      engine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    const context = createPhysicalAreaContext(
+      physicalAreaSnapshot(
+        {
+          cols: 10,
+          rows: 5,
+          terrainEngine: engine,
+          spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+        },
+        { mapId: 'map-main', world: { x: 1.5, y: 0, z: 1.5 } }
+      )
+    );
+    const builder = context.outline({
+      start: { x: 7.5, y: travelMode === 'fly' ? 5 : 0, z: 7.5 },
+      allowanceFeet: 35,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 1, z: 0 },
+      travelMode,
+      creatureSize,
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    expect(insideOutline(result.value, 32.5, 7.5)).toBe(allowed);
+  }
+);
+
+test('worker body-size refresh preserves the blocker space rather than inflating it', () => {
+  const engine = new TerrainEngine(10, 5);
+  const context = createPhysicalAreaContext(
+    physicalAreaSnapshot(
+      {
+        cols: 10,
+        rows: 5,
+        terrainEngine: engine,
+        spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+      },
+      { mapId: 'map-main', world: { x: 4.5, y: 0, z: 1.5 } }
+    )
+  );
+  const run = (creatureSize) => {
+    const builder = context.outline({
+      start: { x: 22.5, y: 0, z: 7.5 },
+      allowanceFeet: 10,
+      prone: false,
+      occupied: [{ xFeet: 27.5, heightFeet: 0, zFeet: 7.5, creatureSize: 'medium' }],
+      incomingDirection: { x: 1, z: 0 },
+      creatureSize,
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    return result.value;
+  };
+  run('tiny');
+  const outline = run('large');
+  expect(insideOutline(outline, 24.75, 7.5)).toBe(true);
+  expect(insideOutline(outline, 25.25, 7.5)).toBe(false);
 });
 
 test('the worker perimeter excludes continuously positioned occupied spaces', () => {

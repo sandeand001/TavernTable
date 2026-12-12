@@ -1,5 +1,6 @@
 import {
   CREATURE_SPACE_FEET,
+  CREATURE_BODY_HEIGHT_FEET,
   FEET_PER_GRID_SQUARE,
   MAX_STEP_HEIGHT_FEET,
   TOKEN_MOVEMENT_DEFAULTS,
@@ -29,6 +30,13 @@ export function getTokenFallTraits(token, character = null) {
 
 export function getTokenTravelMode(token) {
   return token?.flightActive === true ? 'fly' : 'ground';
+}
+
+export function creatureBodyDimensions(size = 'medium') {
+  if (!Object.hasOwn(CREATURE_BODY_HEIGHT_FEET, size))
+    throw new Error('Movement clearance requires a valid creature size');
+  const height = CREATURE_BODY_HEIGHT_FEET[size];
+  return { height, width: height / FEET_PER_GRID_SQUARE };
 }
 
 export function creatureOccupancyRadius(size, { bodyWidthFeet = 1, moverWidthFeet = 1 } = {}) {

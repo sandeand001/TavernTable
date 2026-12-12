@@ -397,6 +397,11 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
       creatureSize: actor.creatureSize || options.creatureSize || 'medium',
       distanceMetric: options.distanceMetric ?? world.getMovementRules().walking,
     };
+    const dimensions = windowCreatureDimensions(query.creatureSize);
+    const body =
+      query.distanceMetric === 'physical'
+        ? { bodyHeightFeet: dimensions.height, bodyRadiusFeet: dimensions.width / 2 }
+        : {};
     const openingId = options.openingHold ?? actor.openingHold?.openingId;
     const grip =
       options.surfaceGrip ??
@@ -405,7 +410,8 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
     const range = grip
       ? null
       : buildSurfaceRange({
-          geometry: navigationGeometry(gm),
+          geometry: navigationGeometry(gm, null, body),
+          ...body,
           start: {
             gridX: actor.gridX,
             gridY: actor.gridY,

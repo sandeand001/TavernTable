@@ -2,6 +2,7 @@ import {
   facingAngleFromDirection,
   getTokenConditions,
   getTokenMovementSettings,
+  creatureBodyDimensions,
 } from '../../../entities/creatures/TokenMovement.js';
 import {
   buildSurfaceRange,
@@ -48,6 +49,9 @@ function getTokenSurfaceRange(
   const combat = gm.characterServices?.combat;
   const settings = getTokenMovementSettings(token);
   const distanceMetric = movementMetricFor(gm, token);
+  const dimensions = creatureBodyDimensions(
+    distanceMetric === 'physical' ? (token.creatureSize ?? 'medium') : 'medium'
+  );
   const available = gm.playerInput
     ? publicAllowance
     : combat?.active
@@ -67,6 +71,8 @@ function getTokenSurfaceRange(
   const range = buildSurfaceRange({
     geometry: navigationGeometry(gm, departingFurniture ?? furnitureAtFloor(furniture, world), {
       arrivingFurniture,
+      bodyHeightFeet: dimensions.height,
+      bodyRadiusFeet: dimensions.width / 2,
       ...(distanceMetric === 'physical'
         ? {
             occupied,
@@ -88,6 +94,8 @@ function getTokenSurfaceRange(
     speedFeet: Math.min(available, allowance ?? Infinity),
     roundingOffsetFeet: distanceMetric === 'physical' ? 0 : roundingOffsetFeet,
     distanceMetric,
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
     goal:
       distanceMetric === 'physical' && arrivingFurniture
         ? Object.fromEntries(
@@ -168,6 +176,7 @@ function requestSurfaceMovement(token, destination, range) {
         allowanceFeet: range.speed,
         mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
         bodyHeightFeet: range.bodyHeightFeet,
+        bodyRadiusFeet: range.bodyRadiusFeet,
         prone: range.prone,
         isOccupied: range.isOccupied,
         canTraverse: range.canTraverse,
@@ -343,6 +352,7 @@ function beginSurfaceSegment(state, job) {
             feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
             speed: speed / (job.range.prone ? 2 : 1),
             bodyHeightFeet: job.range.bodyHeightFeet,
+            bodyRadiusFeet: job.range.bodyRadiusFeet,
             isOccupied: job.range.isOccupied,
             incomingDirection: job.walkingDirection,
           })
@@ -395,7 +405,7 @@ function advanceSurfaceSegment(state, delta) {
     point.zFeet ?? (point.gridY + 0.5) * 5,
     {
       belowFeet: point.heightFeet + 1e-6,
-      clearanceFeet: 5,
+      clearanceFeet: job.range.bodyHeightFeet,
       surfaceId: point.surfaceId,
     }
   );
@@ -421,7 +431,7 @@ function advanceSurfaceSegment(state, delta) {
       !geometry.isSweptSpaceClear(
         { x: previous.x * scale, y: previous.y * scale, z: previous.z * scale },
         { x: world.x * scale, y: world.y * scale, z: world.z * scale },
-        SURFACE_BODY_RADIUS_FEET,
+        job.range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET,
         world.y * scale,
         world.y * scale + job.range.bodyHeightFeet,
         job.range.distanceMetric === 'physical' ? world.y * scale + MAX_STEP_HEIGHT_FEET : null
@@ -437,7 +447,7 @@ function advanceSurfaceSegment(state, delta) {
     const scale = 5 / this.gameManager.spatial.tileWorldSize;
     const underfoot = geometry.findSupport(world.x * scale, world.z * scale, {
       belowFeet: Math.max(motion.start.y, motion.target.y) * scale + MAX_STEP_HEIGHT_FEET,
-      clearanceFeet: 5,
+      clearanceFeet: job.range.bodyHeightFeet,
     });
     if (!underfoot) throw new Error('The curved route no longer has clear floor support');
     world.y = underfoot.heightFeet / scale;

@@ -46,6 +46,7 @@ export function buildSurfaceRange({
   start,
   speedFeet,
   bodyHeightFeet = 5,
+  bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   prone = false,
   isOccupied = () => false,
   roundingOffsetFeet = 0,
@@ -62,6 +63,8 @@ export function buildSurfaceRange({
     speedFeet < 0 ||
     !Number.isFinite(bodyHeightFeet) ||
     bodyHeightFeet <= 0 ||
+    !Number.isFinite(bodyRadiusFeet) ||
+    bodyRadiusFeet <= 0 ||
     !Number.isFinite(roundingOffsetFeet) ||
     roundingOffsetFeet < 0 ||
     typeof prone !== 'boolean' ||
@@ -175,7 +178,7 @@ export function buildSurfaceRange({
             FEET_PER_GRID_SQUARE -
             roundingOffsetFeet
         );
-  const floorContext = { geometry, bodyHeightFeet, isOccupied, canTraverse };
+  const floorContext = { geometry, bodyHeightFeet, bodyRadiusFeet, isOccupied, canTraverse };
   const supports = new Map();
   const supportAt = (x, y, height) => {
     if (x < 0 || y < 0 || x >= cols || y >= rows) return null;
@@ -419,7 +422,7 @@ export function buildSurfaceRange({
           continue;
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
-      const radius = SURFACE_BODY_RADIUS_FEET;
+      const radius = bodyRadiusFeet;
       const body = {
         min: {
           x: Math.min(currentX, targetX) - radius,
@@ -517,6 +520,7 @@ export function buildSurfaceRange({
     speed: speedFeet,
     prone,
     bodyHeightFeet,
+    bodyRadiusFeet,
     isOccupied,
     canTraverse,
     roundingOffsetFeet,
@@ -576,7 +580,7 @@ export function getSurfaceRoute(
     ) {
       if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
         return null;
-      const radius = SURFACE_BODY_RADIUS_FEET;
+      const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
       const precise = [...range.tiles]
         .flatMap(([entryKey, cell]) => {
           const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
@@ -737,7 +741,7 @@ export function clearFloorSegment(range, start, end) {
   if (!canTraverseFloorSegment(range, start, end)) return false;
   const geometry = range.geometry;
   const height = range.bodyHeightFeet ?? 5;
-  const radius = SURFACE_BODY_RADIUS_FEET;
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   const bounds = {
     min: { x: Math.min(start.x, end.x) - radius, y: start.y, z: Math.min(start.z, end.z) - radius },
     max: {

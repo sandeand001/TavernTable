@@ -22,6 +22,7 @@ export function planPhysicalSurfaceMovement({
   allowanceFeet,
   mapId,
   bodyHeightFeet = 5,
+  bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   prone = false,
   isOccupied = () => false,
   canTraverse = () => true,
@@ -51,6 +52,7 @@ export function planPhysicalSurfaceMovement({
     },
     distanceMetric: 'physical',
     bodyHeightFeet,
+    bodyRadiusFeet,
     prone,
     isOccupied,
     canTraverse,
@@ -62,6 +64,7 @@ export function planPhysicalSurfaceMovement({
       surfaceRange.speed !== allowanceFeet ||
       surfaceRange.prone !== prone ||
       surfaceRange.bodyHeightFeet !== bodyHeightFeet ||
+      (surfaceRange.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET) !== bodyRadiusFeet ||
       surfaceRange.isOccupied !== isOccupied ||
       surfaceRange.canTraverse !== canTraverse ||
       surfaceRange.movementTerrain !== geometry.movementTerrain ||
@@ -109,6 +112,7 @@ function surfacePoint(cell) {
 }
 
 function destinationCell(range, goal) {
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   const support = range.geometry.findSupport(goal.x, goal.z, {
     belowFeet: goal.y + 1e-6,
     clearanceFeet: range.bodyHeightFeet,
@@ -117,10 +121,10 @@ function destinationCell(range, goal) {
   const gridY = Math.floor(goal.z / FEET_PER_GRID_SQUARE);
   if (
     !support ||
-    goal.x < SURFACE_BODY_RADIUS_FEET ||
-    goal.z < SURFACE_BODY_RADIUS_FEET ||
-    goal.x > range.geometry.widthFeet - SURFACE_BODY_RADIUS_FEET ||
-    goal.z > range.geometry.depthFeet - SURFACE_BODY_RADIUS_FEET ||
+    goal.x < radius ||
+    goal.z < radius ||
+    goal.x > range.geometry.widthFeet - radius ||
+    goal.z > range.geometry.depthFeet - radius ||
     support.requiresTransfer ||
     Math.abs(support.heightFeet - goal.y) > 1e-5 ||
     range.isOccupied(gridX, gridY, goal.y, range.bodyHeightFeet)
@@ -154,7 +158,7 @@ function clearSurfaceConnector(range, from, target) {
   )
     return false;
   const height = Math.max(start.y, goal.y);
-  const radius = SURFACE_BODY_RADIUS_FEET;
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   return range.geometry.isSpaceClear({
     min: {
       x: Math.min(start.x, goal.x) - radius,
@@ -206,6 +210,7 @@ function affordableConnector(range, from, target, incomingDirection, allowanceFe
     geometry: range.geometry,
     feetPerWorld: 1,
     bodyHeightFeet: range.bodyHeightFeet,
+    bodyRadiusFeet: range.bodyRadiusFeet,
     isOccupied: range.isOccupied,
     incomingDirection,
   });
@@ -268,7 +273,7 @@ function affordableConnector(range, from, target, incomingDirection, allowanceFe
 }
 
 function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirection = null }) {
-  const { geometry, bodyHeightFeet, prone, isOccupied } = range;
+  const { geometry, bodyHeightFeet, bodyRadiusFeet, prone, isOccupied } = range;
   const start = surfacePoint(range.start);
   /** @type {import('../physicalMovementPath.js').PhysicalSegmentInput[]} */
   const segments = [];
@@ -292,6 +297,7 @@ function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirectio
         geometry,
         feetPerWorld: 1,
         bodyHeightFeet,
+        bodyRadiusFeet,
         isOccupied,
         incomingDirection: incoming,
       });

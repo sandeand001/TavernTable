@@ -19,6 +19,7 @@ import classic from '../../../../../assets/data/resources/srd-2014-5.1-seed.1.js
 import revised from '../../../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 import { installControlledFlightAnimations } from '../../../../helpers/controlledFlightAnimations.js';
 import { TerrainEngine } from '../../../../../src/terrain/TerrainEngine.js';
+import { createPhysicalSurfaceReachability } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 
 jest.mock('../../../../../src/systems/dice/dice.js', () => ({
   rollDiceExpression: jest.fn(),
@@ -157,6 +158,104 @@ beforeEach(() => {
     total: expression === '0' ? 0 : 7,
     text: expression === '0' ? '0' : '2d6 [3, 4] = 7',
   }));
+});
+
+test.each([
+  ['tiny', 0.3, true],
+  ['tiny', 0.2, false],
+  ['small', 0.6, true],
+  ['medium', 1.2, true],
+  ['large', 1.9, false],
+  ['large', 2.1, true],
+])('physical flight uses the %s body through a %s-foot gap', async (size, gap, allowed) => {
+  const context = fixture();
+  const { gm, adapter, token, combat } = context;
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.playerInput = {
+    movementMetric: () => 'physical',
+    movementAllowance: () => combat.movementAllowance(token, token.flightActive ? 'fly' : 'ground'),
+  };
+  token.creatureSize = size;
+  for (const [minZ, maxZ] of [
+    [0, 12.5 - gap / 2],
+    [12.5 + gap / 2, 40],
+  ])
+    gm.terrainEngine.addVolume({
+      id: `body-gap-${minZ}`,
+      bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+    });
+  try {
+    const range = adapter.getTokenFlightRange(token, 60, { worldY: 1 });
+    const field = createPhysicalSurfaceReachability(range, { mapId: 'map-main' });
+    expect(field.contains({ x: 32.5, y: 5, z: 12.5 })).toBe(allowed);
+    if (allowed) {
+      await adapter.applyFlightCommand(token, 'takeoff');
+      await finish(context);
+      expect(
+        adapter.requestMoveToSurface(token, {
+          kind: 'floor',
+          point: { x: 6.5, y: 0, z: 2.5 },
+          normal: { x: 0, y: 1, z: 0 },
+          surfaceId: 'terrain',
+        }).goal
+      ).toBeDefined();
+      await finish(context);
+      expect(token.world).toEqual({ x: 6.5, y: 1, z: 2.5 });
+    }
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test.each([
+  ['tiny', 1.2, false],
+  ['tiny', 1.3, true],
+  ['large', 9.9, false],
+  ['large', 10.1, true],
+])('physical flight uses the %s height below %s feet of clearance', (size, clearance, allowed) => {
+  const { gm, adapter, token } = fixture();
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.playerInput = { movementMetric: () => 'physical' };
+  token.creatureSize = size;
+  gm.terrainEngine.addVolume({
+    id: 'body-ceiling',
+    bounds: { min: { x: 20, y: 5 + clearance, z: 0 }, max: { x: 21, y: 30, z: 40 } },
+  });
+  try {
+    const field = createPhysicalSurfaceReachability(
+      adapter.getTokenFlightRange(token, 60, { worldY: 1 }),
+      { mapId: 'map-main' }
+    );
+    expect(field.contains({ x: 32.5, y: 5, z: 12.5 })).toBe(allowed);
+  } finally {
+    adapter.disposeMovementRange();
+  }
+});
+
+test('physical flight refreshes rule-sized occupied space when the mover changes size', () => {
+  const { gm, adapter, token } = fixture();
+  gm.terrainEngine = new TerrainEngine(gm.cols, gm.rows);
+  gm.playerInput = { movementMetric: () => 'physical' };
+  gm.placedTokens.push({
+    id: 'body-blocker',
+    creatureSize: 'medium',
+    gridX: 4,
+    gridY: 2,
+    world: { x: 4, y: 1, z: 2.5 },
+  });
+  try {
+    token.creatureSize = 'tiny';
+    adapter.getTokenFlightRange(token, 60, { worldY: 1 });
+    token.creatureSize = 'large';
+    const field = createPhysicalSurfaceReachability(
+      adapter.getTokenFlightRange(token, 60, { worldY: 1 }),
+      { mapId: 'map-main' }
+    );
+    expect(field.contains({ x: 17.25, y: 5, z: 12.5 })).toBe(true);
+    expect(field.contains({ x: 17.75, y: 5, z: 12.5 })).toBe(false);
+  } finally {
+    adapter.disposeMovementRange();
+  }
 });
 
 test('physical flight charges exact diagonals and clips precise destinations to its remaining allowance', async () => {

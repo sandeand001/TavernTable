@@ -87,6 +87,16 @@
   creatures' rule-sized space. Account for the moving body's existing sweep
   rather than deriving occupied space from rendered height or adding its own
   tactical footprint. Keep at least the blocker's physical body width.
+  Physical ground/flight clearance uses the declared token size and the shared
+  [creatureBodyDimensions](./src/entities/creatures/TokenMovement.js) height/width
+  policy already used for windows and climbing, not tactical space or rendered
+  mesh bounds. Accepted ranges, curved walking, live sweeps, host validation and
+  worker outlines carry matching body height/radius. Occupied-space bounds subtract
+  the mover's physical width, retaining the blocker's rule-sized exclusion rather
+  than inflating it for a larger mover. Flight/worker geometry cache keys include
+  mover size; new queries refresh clearance without relocating saved actors.
+  Legacy grid clearance keeps its existing defaults. Special size effects,
+  squeezing/posture and remaining modifiers still belong to the open rules audit.
   Existing overlaps may separate incrementally without automatic relocation,
   deeper overlap or travel through the other creature.
   Flight contours describe the current-altitude horizontal reach and project onto

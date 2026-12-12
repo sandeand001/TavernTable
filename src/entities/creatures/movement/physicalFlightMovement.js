@@ -59,7 +59,7 @@ export function createPhysicalFlightRange(
   geometry,
   start,
   allowanceFeet,
-  { goal = null, bodyHeightFeet = 5 } = {}
+  { goal = null, bodyHeightFeet = 5, bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET } = {}
 ) {
   return {
     ...buildSurfaceRange({
@@ -73,6 +73,7 @@ export function createPhysicalFlightRange(
       },
       speedFeet: allowanceFeet,
       bodyHeightFeet,
+      bodyRadiusFeet,
       distanceMetric: 'physical',
       goal,
     }),
@@ -81,27 +82,23 @@ export function createPhysicalFlightRange(
 }
 
 /** @param {FlightGeometry} geometry */
-function clearFlightSegment(geometry, start, end, height) {
+function clearFlightSegment(geometry, start, end, height, radius) {
   const floor = Math.min(start.y, end.y);
-  if (
-    !geometry.isSweptSpaceClear(
-      start,
-      end,
-      SURFACE_BODY_RADIUS_FEET,
-      floor,
-      Math.max(start.y, end.y) + height
-    )
-  )
+  if (!geometry.isSweptSpaceClear(start, end, radius, floor, Math.max(start.y, end.y) + height))
     return false;
   return clearFloorSegment(
-    { geometry: flightPlaneGeometry(geometry, floor), bodyHeightFeet: height },
+    {
+      geometry: flightPlaneGeometry(geometry, floor),
+      bodyHeightFeet: height,
+      bodyRadiusFeet: radius,
+    },
     { ...start, y: floor },
     { ...end, y: floor }
   );
 }
 
 /**
- * @param {{ geometry: FlightGeometry, start: PhysicalPoint, goal: PhysicalPoint, allowanceFeet: number, mapId: string, bodyHeightFeet?: number }} options
+ * @param {{ geometry: FlightGeometry, start: PhysicalPoint, goal: PhysicalPoint, allowanceFeet: number, mapId: string, bodyHeightFeet?: number, bodyRadiusFeet?: number }} options
  */
 export function planPhysicalFlightMovement({
   geometry,
@@ -110,6 +107,7 @@ export function planPhysicalFlightMovement({
   allowanceFeet,
   mapId,
   bodyHeightFeet = 5,
+  bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
 }) {
   if (
     typeof mapId !== 'string' ||
@@ -120,7 +118,9 @@ export function planPhysicalFlightMovement({
     !Number.isFinite(allowanceFeet) ||
     allowanceFeet < 0 ||
     !Number.isFinite(bodyHeightFeet) ||
-    bodyHeightFeet <= 0
+    bodyHeightFeet <= 0 ||
+    !Number.isFinite(bodyRadiusFeet) ||
+    bodyRadiusFeet <= 0
   )
     throw new Error('Physical flight requires finite points, allowance and an owning map');
   /** @type {import('../physicalMovementPath.js').PhysicalSegmentInput[]} */
@@ -136,12 +136,12 @@ export function planPhysicalFlightMovement({
     });
     from = { ...to };
   };
-  if (clearFlightSegment(geometry, start, goal, bodyHeightFeet)) append(goal);
+  if (clearFlightSegment(geometry, start, goal, bodyHeightFeet, bodyRadiusFeet)) append(goal);
   else {
     const height = Math.max(start.y, goal.y);
     if (height > start.y + 1e-8) {
       const raised = { ...start, y: height };
-      if (!clearFlightSegment(geometry, from, raised, bodyHeightFeet))
+      if (!clearFlightSegment(geometry, from, raised, bodyHeightFeet, bodyRadiusFeet))
         throw new PhysicalRouteUnavailableError('There is no clear ascent for this flight');
       append(raised);
     }
@@ -150,6 +150,7 @@ export function planPhysicalFlightMovement({
       const range = createPhysicalFlightRange(geometry, from, Number.MAX_SAFE_INTEGER, {
         goal: horizontalGoal,
         bodyHeightFeet,
+        bodyRadiusFeet,
       });
       const route = getSurfaceRoute(range, Math.floor(goal.x / 5), Math.floor(goal.z / 5), {
         nearFeet: horizontalGoal,
@@ -167,7 +168,7 @@ export function planPhysicalFlightMovement({
         });
     }
     if (goal.y < height - 1e-8) {
-      if (!clearFlightSegment(geometry, from, goal, bodyHeightFeet))
+      if (!clearFlightSegment(geometry, from, goal, bodyHeightFeet, bodyRadiusFeet))
         throw new PhysicalRouteUnavailableError('There is no clear descent to that flight point');
       append(goal);
     }

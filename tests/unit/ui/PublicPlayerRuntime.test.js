@@ -7,6 +7,7 @@ import * as three from 'three';
 import { TerrainRebuilder } from '../../../src/scene/terrain/TerrainRebuilder.js';
 import { TerrainMeshBuilder } from '../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { PlaceableMeshPool } from '../../../src/scene/terrain/PlaceableMeshPool.js';
 import TerrainSightMask from '../../../src/scene/terrain/TerrainSightMask.js';
 import { buildSceneryVisibilityMask } from '../../../src/scene/terrain/SceneryVisibilityMask.js';
@@ -118,6 +119,54 @@ function fixture() {
   };
   return { library, ownedId, gameManager, runtime, state };
 }
+
+test.each([
+  ['ground', 'tiny', 0.3, true],
+  ['ground', 'large', 1.9, false],
+  ['flight', 'tiny', 0.3, true],
+  ['flight', 'large', 1.9, false],
+])('host %s validation uses a %s body through a %s-foot gap', async (kind, size, gap, allowed) => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const characterId = library.create('Sized scout');
+  try {
+    library.edit(characterId, { speed: 60, fallTraits: { flySpeed: 60 } });
+    const source = sceneState({ characterId, name: 'Sized scout' });
+    const engine = new TerrainEngine(10, 5);
+    for (const [minZ, maxZ] of [
+      [0, 12.5 - gap / 2],
+      [12.5 + gap / 2, 25],
+    ])
+      engine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    source.version = 2;
+    source.grid = { cols: 10, rows: 5, tileWorldSize: 1 };
+    source.terrain.heights = engine.save().heights;
+    source.terrain.geometry = engine.geometry.save();
+    source.movementRules = { version: 1, walking: 'physical' };
+    const actor = source.creatures[0];
+    const height = kind === 'flight' ? 1 : 0;
+    actor.creatureSize = size;
+    actor.gridX = 2;
+    actor.gridY = 2;
+    actor.pose = { kind, world: { x: 2.5, y: height, z: 2.5 } };
+    source.creatures = [actor];
+    const move = movePlayerActor(source, library, actor.id, {
+      mapId: 'map-main',
+      gridX: 6,
+      gridY: 2,
+      surface: { id: kind === 'flight' ? 'flight' : 'terrain', x: 32.5, y: height * 5, z: 12.5 },
+    });
+    if (allowed) {
+      const result = await move;
+      expect(result.receipt.placement.pose.world).toEqual({ x: 6.5, y: height, z: 2.5 });
+    } else await expect(move).rejects.toMatchObject({ code: 'unreachable' });
+  } finally {
+    library.delete(characterId);
+  }
+});
 
 test('visible weapon appearances update and clear without exposing a foreign sheet', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();

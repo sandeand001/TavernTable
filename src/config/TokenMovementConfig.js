@@ -13,6 +13,14 @@ export const CREATURE_SPACE_FEET = Object.freeze({
   huge: 15,
   gargantuan: 20,
 });
+export const CREATURE_BODY_HEIGHT_FEET = Object.freeze({
+  tiny: 1.25,
+  small: 2.5,
+  medium: 5,
+  large: 10,
+  huge: 15,
+  gargantuan: 20,
+});
 export const FLIGHT_ELEVATION_STEPS = Object.freeze([5, 10, 15, 20]);
 export const FLIGHT_TAKEOFF_FEET = 5;
 export const FLIGHT_PACE_MULTIPLIER = 2;

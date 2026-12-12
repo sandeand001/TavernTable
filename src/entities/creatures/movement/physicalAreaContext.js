@@ -6,6 +6,7 @@ import { navigationGeometry, unmeasuredMovementCells } from './surfaceGeometry.j
 import { createPhysicalMovementArea } from './physicalMovementArea.js';
 import { createPhysicalFlightRange } from './physicalFlightMovement.js';
 import { movementDifficultTerrainAreas } from './movementTerrain.js';
+import { creatureBodyDimensions } from '../TokenMovement.js';
 
 export function physicalAreaSnapshot(gm, token) {
   const difficultTerrainAreas = movementDifficultTerrainAreas(gm);
@@ -78,11 +79,15 @@ export function createPhysicalAreaContext(snapshot) {
   return {
     *outline(query) {
       const { start, allowanceFeet, prone, occupied, incomingDirection } = query;
-      const nextKey = JSON.stringify([query.travelMode ?? 'ground', occupied]);
+      const size = query.creatureSize ?? 'medium';
+      const dimensions = creatureBodyDimensions(size);
+      const nextKey = JSON.stringify([query.travelMode ?? 'ground', size, occupied]);
       const clearOrigin = geometry?.isOccupiedSpaceClear(start);
       if (nextKey !== occupancyKey || !clearOrigin) {
         geometry = navigationGeometry(gm, furnitureAtFloor(furniture, snapshot.departure), {
           immutable: true,
+          bodyHeightFeet: dimensions.height,
+          bodyRadiusFeet: dimensions.width / 2,
           occupied,
           origin: start,
           blockedCells:
@@ -95,7 +100,10 @@ export function createPhysicalAreaContext(snapshot) {
       const unit = snapshot.tileWorldSize / 5;
       const range =
         query.travelMode === 'fly'
-          ? createPhysicalFlightRange(geometry, start, allowanceFeet)
+          ? createPhysicalFlightRange(geometry, start, allowanceFeet, {
+              bodyHeightFeet: dimensions.height,
+              bodyRadiusFeet: dimensions.width / 2,
+            })
           : buildSurfaceRange({
               geometry,
               start: {
@@ -107,6 +115,8 @@ export function createPhysicalAreaContext(snapshot) {
               },
               speedFeet: allowanceFeet,
               distanceMetric: 'physical',
+              bodyHeightFeet: dimensions.height,
+              bodyRadiusFeet: dimensions.width / 2,
               prone,
               canTraverse: furnitureTraversal(furniture, {
                 distanceMetric: 'physical',

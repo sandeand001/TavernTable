@@ -275,6 +275,106 @@ test('the browser outline worker starts and returns shrinking physical perimeter
   expect(outlines[8].vertices).toBe(0);
 });
 
+test('the browser outline worker respects creature size for walking and flight', async ({
+  page,
+}) => {
+  const results = await page.evaluate(async () => {
+    const [{ TerrainEngine }, { PhysicalAreaWorker }, { physicalAreaSnapshot }] = await Promise.all(
+      [
+        import('/src/terrain/TerrainEngine.js'),
+        import('/src/scene/token-adapter/pathing/PhysicalAreaWorker.js'),
+        import('/src/entities/creatures/movement/physicalAreaContext.js'),
+      ]
+    );
+    const gm = {
+      cols: 10,
+      rows: 5,
+      terrainEngine: new TerrainEngine(10, 5),
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    };
+    for (const [minZ, maxZ] of [
+      [0, 6.55],
+      [8.45, 25],
+    ])
+      gm.terrainEngine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    const token = { id: 'sized-worker', mapId: 'map-main', world: { x: 1.5, y: 0, z: 1.5 } };
+    const cases = [
+      ['ground', 'tiny'],
+      ['ground', 'large'],
+      ['fly', 'tiny'],
+      ['fly', 'large'],
+    ];
+    const results = [];
+    let worker, timer;
+    try {
+      await new Promise((resolve, reject) => {
+        const request = () => {
+          const [travelMode, creatureSize] = cases[results.length];
+          worker.request('browser-sized-bodies', () => physicalAreaSnapshot(gm, token), {
+            tokenId: token.id,
+            creatureSize,
+            travelMode,
+            start: { x: 7.5, y: travelMode === 'fly' ? 5 : 0, z: 7.5 },
+            allowanceFeet: 35,
+            prone: false,
+            occupied: [],
+            incomingDirection: { x: 1, z: 0 },
+          });
+        };
+        timer = setTimeout(
+          () => reject(new Error('The sized browser outline did not settle')),
+          10000
+        );
+        worker = new PhysicalAreaWorker({
+          onError: reject,
+          onResult: (positions, query, complete) => {
+            if (!complete) return;
+            const degrees = new Map();
+            for (let index = 0; index < positions.length; index += 3) {
+              const key = positions
+                .slice(index, index + 3)
+                .map((value) => value.toFixed(6))
+                .join(':');
+              degrees.set(key, (degrees.get(key) ?? 0) + 1);
+            }
+            let allowed = false;
+            for (let index = 0; index < positions.length; index += 6) {
+              const ax = positions[index],
+                az = positions[index + 2];
+              const bx = positions[index + 3],
+                bz = positions[index + 5];
+              if (az > 7.5 !== bz > 7.5 && 32.5 < ((bx - ax) * (7.5 - az)) / (bz - az) + ax)
+                allowed = !allowed;
+            }
+            results.push({
+              size: query.creatureSize,
+              mode: query.travelMode,
+              allowed,
+              vertices: positions.length / 3,
+              finite: positions.every(Number.isFinite),
+              closed: [...degrees.values()].every((degree) => degree % 2 === 0),
+            });
+            if (results.length === cases.length) resolve();
+            else request();
+          },
+        });
+        request();
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.dispose();
+    }
+    return results;
+  });
+  expect(results.map(({ allowed }) => allowed)).toEqual([true, false, true, false]);
+  expect(results.every(({ finite, closed, vertices }) => finite && closed && vertices > 0)).toBe(
+    true
+  );
+});
+
 test('the native Dash ring expands and follows actual unspent movement with a live worker', async ({
   page,
 }) => {

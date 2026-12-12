@@ -1,5 +1,5 @@
 import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
-import { creatureOccupancyRadius } from '../TokenMovement.js';
+import { creatureBodyDimensions, creatureOccupancyRadius } from '../TokenMovement.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../../terrain/SurfaceNavigation.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
 import { boundsIntersectSolid, sweptBodyIntersectsSolid } from '../../../terrain/ConvexGeometry.js';
@@ -71,20 +71,26 @@ export function navigationGeometry(
     origin = null,
     blockedCells = [],
     arrivingFurniture = null,
+    bodyHeightFeet = 5,
+    bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   } = {}
 ) {
   const world = gm.campaignWorld;
   const mapId = gm.campaignMapId;
   const movementTerrain = createMovementTerrainResolver(gm);
   const unit = gm.spatial.tileWorldSize / 5;
+  if (![bodyHeightFeet, bodyRadiusFeet].every((value) => Number.isFinite(value) && value > 0))
+    throw new Error('Movement geometry requires finite, positive body dimensions');
   if (!Array.isArray(occupied)) throw new Error('Movement occupancy requires creature positions');
   const occupiedBounds = occupied.map((other) => {
-    const height = other.bodyHeightFeet ?? 5;
+    const dimensions = creatureBodyDimensions(other.creatureSize ?? 'medium');
+    const height = other.bodyHeightFeet ?? dimensions.height;
     if (![other.xFeet, other.zFeet, other.heightFeet, height].every(Number.isFinite) || height <= 0)
       throw new Error('Movement occupancy requires finite positions and positive body heights');
     // Keep the blocker's footprint exact; sweeps already include the body radius.
     const radius = creatureOccupancyRadius(other.creatureSize ?? 'medium', {
-      moverWidthFeet: SURFACE_BODY_RADIUS_FEET * 2,
+      bodyWidthFeet: dimensions.width,
+      moverWidthFeet: bodyRadiusFeet * 2,
     });
     return {
       min: {
@@ -102,8 +108,8 @@ export function navigationGeometry(
   const occupancy = new FootprintIndex(occupiedBounds);
   if (origin !== null && !['x', 'y', 'z'].every((axis) => Number.isFinite(origin[axis])))
     throw new Error('Movement occupancy requires a finite departure point');
-  const radius = SURFACE_BODY_RADIUS_FEET;
-  const bodyAt = (point, height = 5) => ({
+  const radius = bodyRadiusFeet;
+  const bodyAt = (point, height = bodyHeightFeet) => ({
     min: { x: point.x - radius, y: point.y + 1e-6, z: point.z - radius },
     max: { x: point.x + radius, y: point.y + height - 1e-6, z: point.z + radius },
   });
@@ -233,7 +239,7 @@ export function navigationGeometry(
                 destination.y - origin.y,
                 destination.z - origin.z
               ) < 1e-8 ||
-                leavingOverlap(obstacle, origin, destination, SURFACE_BODY_RADIUS_FEET))
+                leavingOverlap(obstacle, origin, destination, radius))
             )
         )
     )
@@ -289,14 +295,14 @@ export function navigationGeometry(
         : belowFeet;
       return remember(supports, key, height);
     },
-    isOccupiedSpaceClear(point, height = 5) {
+    isOccupiedSpaceClear(point, height = bodyHeightFeet) {
       if (!occupiedBounds.length) return true;
       const bounds = bodyAt(point, height);
       return !occupancy
         .inBounds(bounds)
         .some((obstacle) => boundsIntersectSolid(bounds, obstacle, 1e-6));
     },
-    mayOccupy(point, height = 5) {
+    mayOccupy(point, height = bodyHeightFeet) {
       refresh();
       const bounds = bodyAt(point, height);
       return (
@@ -327,7 +333,6 @@ export function navigationGeometry(
       const x = new Set(base.x);
       const z = new Set(base.z);
       const occupiedCorners = [];
-      const radius = SURFACE_BODY_RADIUS_FEET;
       const region = bounds ?? {
         min: { x: 0, z: 0 },
         max: {
@@ -374,7 +379,6 @@ export function navigationGeometry(
         ...(world?.getPlannedStairNavigationPoints?.(mapId) || []),
       ];
       const seen = new Set(points.map((point) => `${point.x}:${point.y}:${point.z}`));
-      const radius = SURFACE_BODY_RADIUS_FEET;
       const geometry = gm.terrainEngine.geometry;
       const board = {
         min: { x: 0, z: 0 },
@@ -410,7 +414,7 @@ export function navigationGeometry(
                 : { heightFeet };
             if (
               !support ||
-              bounds.min.y >= support.heightFeet + 5 ||
+              bounds.min.y >= support.heightFeet + bodyHeightFeet ||
               bounds.max.y <= support.heightFeet
             )
               continue;
@@ -419,7 +423,11 @@ export function navigationGeometry(
               seen.has(key) ||
               !obstaclesClear({
                 min: { x: x - radius, y: support.heightFeet + 1e-6, z: z - radius },
-                max: { x: x + radius, y: support.heightFeet + 5 - 1e-6, z: z + radius },
+                max: {
+                  x: x + radius,
+                  y: support.heightFeet + bodyHeightFeet - 1e-6,
+                  z: z + radius,
+                },
               })
             )
               continue;

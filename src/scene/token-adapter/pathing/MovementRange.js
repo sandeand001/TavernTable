@@ -365,6 +365,7 @@ function updatePhysicalMovementArea(force = false) {
     const scale = FEET_PER_GRID_SQUARE / gm.spatial.tileWorldSize;
     const query = {
       tokenId: token.id,
+      creatureSize: token.creatureSize ?? 'medium',
       start: { x: world.x * scale, y: world.y * scale, z: world.z * scale },
       allowanceFeet: remaining,
       prone: range.prone,
@@ -408,6 +409,7 @@ function updatePhysicalMovementArea(force = false) {
     const key = [
       token.id,
       query.travelMode,
+      query.creatureSize,
       gm.campaignMapId,
       gm.terrainEngine.geometry.revision,
       range.geometry.movementTerrain?.areaKey,
@@ -481,6 +483,8 @@ function updatePhysicalMovementArea(force = false) {
             job?.segmentStartWorld ?? world
           ),
           {
+            bodyHeightFeet: range.bodyHeightFeet,
+            bodyRadiusFeet: range.bodyRadiusFeet,
             occupied: query.occupied,
             origin: query.start,
             blockedCells:
@@ -494,7 +498,10 @@ function updatePhysicalMovementArea(force = false) {
         );
         const currentRange =
           query.travelMode === 'fly'
-            ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet)
+            ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet, {
+                bodyHeightFeet: range.bodyHeightFeet,
+                bodyRadiusFeet: range.bodyRadiusFeet,
+              })
             : buildSurfaceRange({
                 geometry,
                 start: {
@@ -508,6 +515,7 @@ function updatePhysicalMovementArea(force = false) {
                 prone: range.prone,
                 distanceMetric: 'physical',
                 bodyHeightFeet: range.bodyHeightFeet,
+                bodyRadiusFeet: range.bodyRadiusFeet,
                 isOccupied: range.isOccupied,
                 canTraverse: range.canTraverse,
               });
