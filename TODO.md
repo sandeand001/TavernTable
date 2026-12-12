@@ -2952,6 +2952,13 @@ not close the larger rollout or the current indoor timing/performance gate.
       complete grounded authored recovery before standing/walking, with a real
       supported toe anchor shared with accepted ladder landings. Actual-FBX and
       native owner-app checks verify supported recovery and saved arrival.
+- [ ] **Building and structure climbing** - Support and verify climbing buildings
+      and other placed/generated structures through normal movement input,
+      including valid wall routes and ledge/roof access. Reuse the existing
+      climb/mantle mechanics, respect real geometry, body clearance and movement
+      budgets, and preserve safe partial holds. Verify end-to-end on representative
+      buildings and structures; bounded wall/ladder coverage does not complete
+      this feature.
 - [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
       outline on accessible upper floors and climbable cave walls while the
       creature is below, respecting movement costs and real physical surfaces.
