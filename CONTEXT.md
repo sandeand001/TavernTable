@@ -101,6 +101,17 @@
   approaches and safe-hold redirects share that profile. Partial wall grips remain
   validated saved poses and resume only on a new request. A mantle and its supported
   landing must be affordable together. Grid climbing keeps its historical pricing.
+  Owner-side physical floor clicks fall back from typed unsupported-walking
+  outcomes to same-map climbing. Short solid/heightfield ledges use partial
+  authored short-climb timing; full descents reverse mount/recovery before the
+  continuous downward wall cycle. Supported recovery feet reuse the same
+  grounded clip and validated toe anchor as accepted ladder landings.
+  Ground approach/landing portions use the shared difficult-terrain query, never
+  applying ground-column difficulty to vertical wall height. Stop before an
+  unaffordable mandatory mount or on a valid fractional grip. A safe physical
+  same-map floor click while held is not a new confirmation; cross-area transfers
+  and damaging gaps retain explicit choice. Gap-free same-wall detours may be
+  selected with `avoidGapDrops`, with their actual distance charged.
   Native cellar ladders use a distinct validated grip reference with `connectionId`
   and `targetEnd`, backed by enabled connection geometry, actual rail contact and
   body clearance. Ground approaches and remaining climbing distances stay
@@ -1586,15 +1597,17 @@ builder and actual multiplayer remain further implementation chunks.
   Climb out ends in this hold, not an automatic fall. A normal window crossing
   costs 5 ft in/out, separately from paid approach/ascent. Do not bill the
   animation clearance arc or force a nearby valid handhold to the opening centre.
-  Wall ascent/descent spend double movement with five-foot-rounded totals; as with ordinary
+  Wall ascent/descent spend double movement: grid totals round to five feet,
+  while the opt-in physical profile keeps exact routed feet. As with ordinary
   wall climbing, clear Prone first. Insufficient movement can stop at a safe
   jamb/wall hold across turns. Same-map progress
   must not rebuild terrain or erase editor history. Preserve height through
   normal height resyncs. Render a paused ledge or wall pose, neutralize embedded
   clip translation and align actual hands to the physical grip in the viewed
   map frame, including projections.
-  Opening clicks now offer crossing only; ground/platform clicks provide the
-  follow-up climb or free Drop actions. Drop clears attachment, animates descent
+  Opening clicks offer crossing only; grid ground/platform clicks provide the
+  follow-up climb or free Drop actions, while safe same-map physical floor clicks
+  continue directly. Drop clears attachment, animates descent
   and uses shared falling reactions, protections,
   damage and Prone. Like deliberate flight Drop, it relinquishes flight's own
   protection but not Feather Fall or Slow Fall.
@@ -1603,18 +1616,22 @@ builder and actual multiplayer remain further implementation chunks.
   owner-map geometry. Validate the axis-aligned normal, finite reach, hand
   contact, body clearance and map transforms independently of any connection.
   Old opening holds remain readable and can become independent grips when moving.
-  Window clicks offer crossing only. Ground/platform clicks while held offer a
-  climb route or free Drop; wall clicks approach, climb and redirect at paid safe
-  checkpoints. Preserve normal movement reservations and five-foot-rounded costs,
-  including interrupted routes and the last climb waypoint before a free fall.
+  Window clicks offer crossing only. Grid ground/platform clicks while held offer a
+  climb route or free Drop; safe same-map physical floor clicks continue directly.
+  Wall clicks approach, climb and redirect at paid safe
+  checkpoints. Preserve normal movement reservations, including interrupted routes
+  and the last climb waypoint before a free fall. Grid totals retain five-foot
+  rounding; physical totals retain fractional routed costs and shared ground
+  terrain pricing.
   Use the authored upward/downward clips rather than teleporting between holds.
   Keep their unwrapped cycle clocks through safe waypoints and resume held clips
   at the sampled phase. Use the existing authored root-height curves for physical
   progress, with short blends only when changing clips/attaching, not hard resets.
   Available clips also animate basic same-wall lateral travel; dedicated lateral
   clips and general corner routing are not yet implemented.
-  Solid support is required throughout attached routes. Confirm vertical opening
-  gaps before releasing into a shared animated fall and automatic physical catch.
+  Solid support is required throughout attached routes. Confirm damaging physical
+  opening gaps (all grid-mode gaps) before releasing into a shared animated fall
+  and automatic physical catch.
   Apply normal catch damage/protections atomically with the new grip, suppressing
   Prone only for that catch, not by granting a character immunity. Each
   catch measures only unsupported descent to its grip, never distance to ground.
@@ -1626,6 +1643,15 @@ builder and actual multiplayer remain further implementation chunks.
   a supported wall hold, but never invent a climbing face beneath an overhang.
   Ground-to-window partial approaches also use animated wall movement. Full
   cross-map interactions remain separately confirmed transfers.
+- **Fall preparation and landing**: owner-side `FallingController.begin` prepares
+  protections/reactions and a guaranteed-impact animation hint, not a damage roll.
+  Physical descent and landing/impact finish before `land` rolls and commits the
+  resolved outcome. A once-only pre-commit callback settles actual movement and
+  placement before the atomic character/scene write. Retry reuses the roll and
+  settled movement; a queued post-fall redirect starts after that acknowledgement.
+  Run edge falls use a clear standing-body column and real lower support. Their
+  vertical descent is not voluntary movement, and a damaging prone landing stops
+  the old run unless the user explicitly queued a new destination.
 - **Physical support across maps**: query real finite floors/platforms below the
   campaign-space position, using live geometry only for its owner. Interior
   floor holes are not imaginary local ground, and balconies remain physical

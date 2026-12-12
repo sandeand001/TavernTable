@@ -12,6 +12,14 @@ import {
   facingAngleFromDirection,
 } from '../../../entities/creatures/TokenMovement.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import { supportedLandingFoot } from './TraversalMotion.js';
+import {
+  createApprovedWalkingSegment,
+  sampleWalkingSegment,
+} from '../../../entities/creatures/movement/walkingPath.js';
+import { MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
+import { fallingDice } from '../../../rules/falling.js';
+import { createMovementTerrainResolver } from '../../../entities/creatures/movement/movementTerrain.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -32,7 +40,11 @@ function surfaceClimbGrip(token) {
   );
 }
 
-function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
+function getSurfaceClimbOption(
+  token,
+  surface,
+  { allowance = null, fallFromEdge = false, avoidGapDrops = false } = {}
+) {
   const gm = this.gameManager;
   const session = gm.characterServices.combat;
   try {
@@ -68,6 +80,9 @@ function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
       allowanceFeet: allowed,
       occupants: gm.placedTokens.filter((actor) => actor !== token),
       creatureSize: token.creatureSize || 'medium',
+      fallFromEdge,
+      avoidGapDrops,
+      movementTerrain: createMovementTerrainResolver(gm)(),
     };
     const plan = grip
       ? planSurfaceClimb(gm.campaignWorld, token.mapId, token.world, grip, surface, query)
@@ -98,13 +113,31 @@ function getSurfaceClimbOption(token, surface, { allowance = null } = {}) {
 }
 
 function requestSurfaceClimb(token, destination, options = {}) {
-  const option = getSurfaceClimbOption.call(this, token, destination.surface, options);
+  const option = getSurfaceClimbOption.call(this, token, destination.surface, {
+    ...options,
+    avoidGapDrops: destination.avoidGapDrops === true || options.avoidGapDrops === true,
+  });
   if (!option.allowed) throw new Error(option.reason);
   const { plan } = option;
-  if (plan.gapFalls.length && !destination.confirmGapDrops)
+  const dangerous =
+    movementMetricFor(this.gameManager, token) !== 'physical'
+      ? plan.gapFalls.length > 0
+      : plan.gapFalls.some((feet) => fallingDice(feet) > 0);
+  if (dangerous && !destination.confirmGapDrops)
     throw new Error('Confirm the opening-gap drops and wall catches before climbing');
   const data = this._tokenAnimationData.get(token);
-  for (const clip of ['climbWall', 'climbWallDown', 'climb'])
+  const required = plan.points.some(
+    (point) => point.pose.kind === 'grip' || point.kind === 'mantle'
+  )
+    ? ['climbWall', 'climbWallDown', 'climb']
+    : [];
+  if (plan.points.some((point) => point.kind === 'mantle')) {
+    if (!data?.traversal?.motions.recoverShort)
+      throw new Error('The authored mantle recovery is not ready');
+    required.push('recoverShort');
+  }
+  for (const point of plan.points) if (point.animationKey) required.push(point.animationKey);
+  for (const clip of required)
     if (!data?.actions[clip]) throw new Error(`The ${clip} animation is not ready`);
   const gm = this.gameManager;
   const combat = gm.characterServices.combat;
@@ -128,6 +161,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
   const job = {
     token,
     physicalClimb: true,
+    fallFromEdge: plan.fallFromEdge === true,
     distanceMetric: movementMetricFor(gm, token),
     grip: clone(plan.grip),
     points: plan.points,
@@ -147,7 +181,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
     goal: plan.points.at(-1),
     cost: plan.costFeet,
     distance: plan.costFeet,
-    speedMode: 'climb',
+    speedMode: plan.fallFromEdge ? job.settings.mode : 'climb',
   };
 }
 
@@ -182,21 +216,42 @@ function beginSurfaceClimbPoint(state, job) {
         ? 'climbWall'
         : job.climbCycle?.clip ||
           (data.current === 'climbWallDown' ? 'climbWallDown' : 'climbWall');
-  const groundMotion = point.kind === 'approach' || point.pose.kind === 'ground';
+  const groundMotion =
+    point.kind === 'approach' || point.kind === 'recover' || point.pose.kind === 'ground';
+  const recovering =
+    point.kind === 'recover' ||
+    (point.kind === 'ground' && job.points[job.index - 2]?.kind === 'mantle');
   const groundClip =
     job.settings.type === 'drunk'
       ? job.settings.mode === 'run'
         ? 'drunkRunForward'
         : 'drunkWalk'
       : job.settings.mode;
-  const clip = point.kind === 'mantle' ? 'climb' : groundMotion ? groundClip : wallClip;
+  const clip =
+    point.animationKey ||
+    (recovering
+      ? 'recoverShort'
+      : point.kind === 'mantle'
+        ? 'climb'
+        : groundMotion
+          ? groundClip
+          : wallClip);
   if (!data.actions[clip]) throw new Error(`The required ${clip} animation is not ready`);
   const root = data.rootMotion?.[clip === 'climbWallDown' ? 'wallDown' : 'wall'];
   const displacement =
     root && this._rootDisplacementToWorld(data.rootMotion.rootInfo, root.displacementLocal);
   const duration = this._extractClipDuration(data.actions[clip]);
+  const short = clip === 'climbShort' ? data.traversal.motions.climbShort : null;
+  const first = short?.samples.find(
+    (sample) =>
+      sample.handGap <=
+      (point.mountRiseFeet * gm.spatial.tileWorldSize) / 5 + gm.spatial.tileWorldSize * 0.02
+  );
+  const begin = short ? Math.min(first?.time ?? 0, short.duration - 0.25) : 0;
+  const clipFrom = point.reverse ? duration : begin;
+  const clipTo = point.reverse ? begin : duration;
   const pace =
-    groundMotion && point.kind !== 'mantle'
+    groundMotion && point.kind !== 'mantle' && !recovering
       ? job.settings.type === 'drunk'
         ? job.settings.mode === 'run'
           ? data.profile.drunkRunSpeed
@@ -204,43 +259,74 @@ function beginSurfaceClimbPoint(state, job) {
         : job.settings.mode === 'run'
           ? data.profile.runSpeed
           : data.profile.walkSpeed
-      : clip === 'climb'
+      : clip === 'climb' || clip === 'climbShort' || recovering
         ? this.gameManager.spatial.tileWorldSize / duration
         : Math.abs(displacement?.y) / duration;
   if (!(pace > 0) || !Number.isFinite(pace))
     throw new Error('Physical climbing needs a valid authored animation pace');
   const grip = point.pose.grip || state.token.surfaceHold || job.grip;
   const world = this.gameManager.campaignWorld;
-  const owner = world.getMap(grip.mapId);
-  const normal = world.toMapPosition(
-    state.token.mapId,
-    world.toCampaignPosition(grip.mapId, {
-      x: (grip.normal.x * owner.grid.tileWorldSize) / 5,
-      y: 0,
-      z: (grip.normal.z * owner.grid.tileWorldSize) / 5,
-    })
-  );
-  const zero = world.toMapPosition(
-    state.token.mapId,
-    world.toCampaignPosition(grip.mapId, { x: 0, y: 0, z: 0 })
-  );
-  const angle =
-    groundMotion && point.kind !== 'mantle'
-      ? facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z)
-      : facingAngleFromDirection(zero.x - normal.x, zero.z - normal.z);
+  let angle;
+  if (groundMotion && point.kind !== 'mantle' && !recovering) {
+    angle = facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z);
+  } else {
+    const owner = world.getMap(grip.mapId);
+    const normal = world.toMapPosition(
+      state.token.mapId,
+      world.toCampaignPosition(grip.mapId, {
+        x: (grip.normal.x * owner.grid.tileWorldSize) / 5,
+        y: 0,
+        z: (grip.normal.z * owner.grid.tileWorldSize) / 5,
+      })
+    );
+    const zero = world.toMapPosition(
+      state.token.mapId,
+      world.toCampaignPosition(grip.mapId, { x: 0, y: 0, z: 0 })
+    );
+    angle = facingAngleFromDirection(zero.x - normal.x, zero.z - normal.z);
+  }
   state.token.facingAngle = angle;
   this._applyOrientationImmediate(state.token, angle);
+  const walking = point.physicalSegment
+    ? createApprovedWalkingSegment(point.physicalSegment, {
+        feetPerWorld: 5 / gm.spatial.tileWorldSize,
+        speed: pace,
+        incomingDirection: { x: Math.cos(angle), z: -Math.sin(angle) },
+      })
+    : null;
+  if (point.kind === 'mantle' && !state.token.surfaceHold)
+    state.token.surfaceHold = clone(point.pose.grip || job.grip);
   state.surfaceClimb = {
     start,
     target: point.world,
     elapsed: 0,
-    duration: Math.max(
-      Math.hypot(point.world.x - start.x, point.world.y - start.y, point.world.z - start.z) / pace,
-      0.1
-    ),
+    duration:
+      recovering || short
+        ? Math.abs(clipTo - clipFrom)
+        : (walking?.duration ??
+          Math.max(
+            Math.hypot(point.world.x - start.x, point.world.y - start.y, point.world.z - start.z) /
+              pace,
+            0.1
+          )),
     clip,
+    recovering,
+    reverse: point.reverse === true,
+    walking,
+    landing: recovering
+      ? supportedLandingFoot(
+          this,
+          state.token,
+          point.mapId,
+          point.landingWorld ?? point.world,
+          angle,
+          data.traversal.motions.recoverShort
+        )
+      : null,
     groundMotion: groundMotion && point.kind !== 'mantle',
     clipDuration: duration,
+    clipFrom,
+    clipTo,
     gripHeight: point.gripHeight ?? null,
     fromGrip: !!state.token.surfaceHold,
   };
@@ -269,6 +355,7 @@ function beginSurfaceClimbPoint(state, job) {
     state.surfaceClimb.duration = endClock - clock;
   }
   state.phase = 'surface-climb';
+  state.climbRecoverStartWorld = recovering ? { ...point.world } : null;
   if (state.surfaceClimb.groundMotion) {
     delete state.token.surfaceHold;
     this.clearOpeningHoldVisual(state.token);
@@ -278,9 +365,22 @@ function beginSurfaceClimbPoint(state, job) {
       this._updateSelectionIndicatorTransform(state.token);
     }
     this._setAnimation(state.token, clip, { force: true, fadeIn: 0, fadeOut: 0 });
+    if (recovering) {
+      data.actions[clip].paused = true;
+      data.actions[clip].time = clipFrom;
+      this._animationMixers.get(state.token)?.update(0);
+      this._neutralizeRootMotion(state.token);
+      this._alignLandingFootVisual(state.token, state.surfaceClimb.landing, 1);
+    }
   } else {
-    const time = state.surfaceClimb.cycle ? state.surfaceClimb.cycle.clock % duration : 0;
-    this.syncSurfaceGripVisual(state.token, clip, time, state.surfaceClimb.gripHeight, 0.18);
+    const time = state.surfaceClimb.cycle ? state.surfaceClimb.cycle.clock % duration : clipFrom;
+    this.syncSurfaceGripVisual(
+      state.token,
+      clip,
+      time,
+      state.surfaceClimb.gripHeight,
+      short ? 0 : 0.18
+    );
   }
 }
 
@@ -311,9 +411,21 @@ function advanceSurfaceClimb(state, delta) {
     }
     const completed = motion.elapsed >= motion.duration - 1e-8;
     if (completed) ratio = 1;
-    const point = this._lerp3(motion.start, motion.target, ratio);
+    const sample = motion.walking ? sampleWalkingSegment(motion.walking, motion.elapsed) : null;
+    const point = sample?.world ?? this._lerp3(motion.start, motion.target, ratio);
+    if (sample) {
+      state.token.facingAngle = sample.facingAngle;
+      this._applyOrientationImmediate(state.token, sample.facingAngle);
+      this._setAnimationTimeScale(state.token, motion.clip, sample.timeScale);
+    }
     this._syncTokenAndMeshWorld(state, point);
     this._applyTokenGridFromWorld(state.token, point);
+    if (motion.recovering) {
+      const data = this._tokenAnimationData.get(state.token);
+      data.actions[motion.clip].time = motion.clipFrom + (motion.clipTo - motion.clipFrom) * ratio;
+      this._animationMixers.get(state.token)?.update(0);
+      this._neutralizeRootMotion(state.token);
+    }
     if (motion.groundMotion && (job.current.pose.kind === 'grip' || motion.fromGrip)) {
       const weight =
         motion.fromGrip && job.current.pose.kind === 'grip'
@@ -330,12 +442,13 @@ function advanceSurfaceClimb(state, delta) {
         motion.clip,
         motion.cycle
           ? motion.cycle.clock % motion.clipDuration
-          : motion.clip === 'climb'
-            ? ratio * motion.clipDuration
+          : motion.clip === 'climb' || motion.clip === 'climbShort'
+            ? motion.clipFrom + (motion.clipTo - motion.clipFrom) * ratio
             : motion.elapsed % motion.clipDuration,
         motion.gripHeight
       );
     }
+    if (motion.recovering) this._alignLandingFootVisual(state.token, motion.landing, 1);
     remaining -= used;
     if (!completed) return;
     completeSurfaceClimbPoint.call(this, state);
@@ -369,6 +482,7 @@ function completeSurfaceClimbPoint(state) {
     this.syncProneState(token);
   }
   state.surfaceClimb = null;
+  state.climbRecoverStartWorld = null;
   if (job.redirect) {
     point.cost = Math.min(
       job.plannedCost,
@@ -398,10 +512,14 @@ function completeSurfaceClimbPoint(state) {
   const remaining = Math.max(0, job.settings.speed - job.spent);
   const target = job.destination.surface;
   const continueGround =
+    remaining > 1e-7 &&
     !token.surfaceHold &&
+    !(job.fallFromEdge && getTokenConditions(token).includes('prone')) &&
+    (!character || !this.gameManager.characterServices.library.rules.movementImpaired(character)) &&
     isFloorSurface(target) &&
-    Math.hypot(target.point.x - token.world.x, target.point.z - token.world.z) >
-      this.gameManager.spatial.tileWorldSize / 2;
+    (Math.abs(target.point.y - token.world.y) * 5) / this.gameManager.spatial.tileWorldSize <=
+      MAX_STEP_HEIGHT_FEET + 1e-7 &&
+    Math.hypot(target.point.x - token.world.x, target.point.z - token.world.z) > 1e-7;
   job.continuing = continueGround;
   this._finishPlannedMovement(token);
   if (continueGround)
@@ -427,6 +545,7 @@ function stopSurfaceClimb(state) {
   const saved = this._savedPlacements.get(token)?.placement;
   if (!saved) throw new Error('The interrupted physical climb has no safe checkpoint');
   state.surfaceClimb = null;
+  state.climbRecoverStartWorld = null;
   this.clearOpeningHoldVisual(token);
   delete token.surfaceHold;
   delete token.openingHold;
@@ -455,8 +574,12 @@ export function installSurfaceClimbMethods(prototype) {
   prototype._advanceSurfaceClimb = advanceSurfaceClimb;
   prototype._finishSurfaceCatch = finishSurfaceCatch;
   prototype._stopSurfaceClimb = stopSurfaceClimb;
-  prototype.requestClimbToSurface = function (token, surface, { confirmGapDrops = false } = {}) {
-    return this._requestPlannedMovement(token, { surface, confirmGapDrops });
+  prototype.requestClimbToSurface = function (
+    token,
+    surface,
+    { confirmGapDrops = false, avoidGapDrops = false } = {}
+  ) {
+    return this._requestPlannedMovement(token, { surface, confirmGapDrops, avoidGapDrops });
   };
   prototype._openingClimbSurface = function (token, connectionId, targetPose) {
     const gm = this.gameManager,

@@ -25,6 +25,7 @@ import { movementMetricFor } from '../../../entities/creatures/movement/movement
 import {
   planPhysicalSurfaceMovement,
   physicalSurfaceRoute,
+  PhysicalRouteUnavailableError,
 } from '../../../entities/creatures/movement/physicalSurfaceMovement.js';
 import {
   furnitureAtFloor,
@@ -154,24 +155,43 @@ function requestSurfaceMovement(token, destination, range) {
         });
     const y = picked ? (picked.point.y * 5) / gm.spatial.tileWorldSize : support?.heightFeet;
     if (!Number.isFinite(y)) throw new Error('The destination has no supported walking surface');
-    const plan = planPhysicalSurfaceMovement({
-      geometry: range.geometry,
-      start: {
-        x: range.start.xFeet ?? (range.start.gridX + 0.5) * 5,
-        y: range.start.heightFeet,
-        z: range.start.zFeet ?? (range.start.gridY + 0.5) * 5,
-      },
-      goal: { x, y, z },
-      allowanceFeet: range.speed,
-      mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
-      bodyHeightFeet: range.bodyHeightFeet,
-      prone: range.prone,
-      isOccupied: range.isOccupied,
-      canTraverse: range.canTraverse,
-      incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
-      surfaceRange: range,
-    });
+    let plan;
+    try {
+      plan = planPhysicalSurfaceMovement({
+        geometry: range.geometry,
+        start: {
+          x: range.start.xFeet ?? (range.start.gridX + 0.5) * 5,
+          y: range.start.heightFeet,
+          z: range.start.zFeet ?? (range.start.gridY + 0.5) * 5,
+        },
+        goal: { x, y, z },
+        allowanceFeet: range.speed,
+        mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
+        bodyHeightFeet: range.bodyHeightFeet,
+        prone: range.prone,
+        isOccupied: range.isOccupied,
+        canTraverse: range.canTraverse,
+        incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
+        surfaceRange: range,
+      });
+    } catch (error) {
+      if (
+        error instanceof PhysicalRouteUnavailableError &&
+        gm.campaignWorld &&
+        Math.abs(y - range.start.heightFeet) > 1e-6
+      )
+        return this._requestSurfaceClimb(token, destination, {
+          fallFromEdge: range.mode === 'run' && y < range.start.heightFeet,
+        });
+      throw error;
+    }
     if (plan.status === 'blocked') throw new Error('No affordable supported walking stop remains');
+    if (
+      range.mode === 'walk' &&
+      gm.campaignWorld &&
+      plan.segments.some((segment) => segment.from.y - segment.to.y > MAX_STEP_HEIGHT_FEET + 1e-7)
+    )
+      return this._requestSurfaceClimb(token, destination);
     route = physicalSurfaceRoute(plan);
   } else
     route = getSurfaceRoute(

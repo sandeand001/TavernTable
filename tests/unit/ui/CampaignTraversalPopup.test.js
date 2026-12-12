@@ -17,6 +17,46 @@ import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
 
+test('a damaging physical gap offers Go around and forwards the selected safe route', async () => {
+  const gm = await createConnectedTravelBoard({
+    sceneFactory: (options) => {
+      const scene = createOpeningsTravelScene(options);
+      scene.movementRules = { version: 1, walking: 'physical' };
+      scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window').bounds.min.y -=
+        5;
+      return scene;
+    },
+  });
+  const actor = gm.placedTokens[0];
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const request = jest
+    .spyOn(gm.token3DAdapter, 'requestClimbToSurface')
+    .mockReturnValue({ goal: {} });
+  try {
+    await gm.characterServices.library.edit(actor.characterSheetId, { speed: 100 });
+    actor.world = { x: 10.8, y: 5, z: 6.5 };
+    actor.gridX = 10;
+    actor.gridY = 6;
+    actor.surfaceHold = gm.campaignWorld.openingSurfaceGrip('map-main', actor.world, 'high-window');
+    const surface = { point: { x: 10.8, y: 0, z: 6.5 }, normal: { x: 0, y: 1, z: 0 } };
+    popup.openSurface(surface, { clientX: 400, clientY: 300 }, actor);
+    const around = popup.extra.querySelector('[data-travel-action="go-around"]');
+    expect(around).not.toBeNull();
+    expect(around.disabled).toBe(false);
+    around.click();
+    await popup.ready;
+    expect(request).toHaveBeenLastCalledWith(actor, surface, {
+      confirmGapDrops: true,
+      avoidGapDrops: true,
+    });
+    expect(popup.root.hidden).toBe(true);
+  } finally {
+    request.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
 test.each(['rope body', 'ground beneath the rope', 'upper rope opening'])(
   'clicking the %s opens manual rope use with no movement remaining',
   async (where) => {

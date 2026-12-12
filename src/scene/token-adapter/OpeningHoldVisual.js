@@ -58,14 +58,14 @@ function _alignLadderVisual(token, visual, gripHeight = null, weight = 1) {
   this._updateSelectionIndicatorTransform(token);
 }
 
-function _alignLadderLandingVisual(token, landing, weight) {
+function _alignLandingFootVisual(token, landing, weight) {
   const gm = this.gameManager;
   const mesh = token.__threeMesh;
   const foot = this._rootBones
     .get(token)?.[0]
     ?.footBones.find((bone) => bone.name.endsWith(landing.footName));
   if (!foot || !Number.isFinite(weight))
-    throw new Error('The ladder landing requires a supported foot and blend');
+    throw new Error('The surface landing requires a supported foot and blend');
   mesh.updateMatrixWorld(true);
   const current = foot.getWorldPosition(new gm.threeSceneManager.three.Vector3());
   const anchor = gm.campaignWorld.toMapPosition(gm.campaignMapId, landing.anchorFeet);
@@ -254,5 +254,5 @@ export function installOpeningHoldVisualMethods(prototype) {
   prototype.syncOpeningHoldVisual = syncOpeningHoldVisual;
   prototype.syncSurfaceGripVisual = syncSurfaceGripVisual;
   prototype._alignLadderVisual = _alignLadderVisual;
-  prototype._alignLadderLandingVisual = _alignLadderLandingVisual;
+  prototype._alignLandingFootVisual = _alignLandingFootVisual;
 }

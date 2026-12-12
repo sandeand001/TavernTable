@@ -683,13 +683,29 @@ test('a creature can mantle from a real wall grip onto a clicked supported roof'
     });
     expect(request?.cost).toBe(15);
     const clips = new Set();
+    let recoveries = 0;
     for (let frame = 0; frame < 3000 && adapter.isMovementInProgress(actor); frame++) {
       stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
       gm.advanceFrame();
       clips.add(adapter._tokenAnimationData.get(actor).current);
+      if (adapter._tokenAnimationData.get(actor).current === 'recoverShort') {
+        recoveries++;
+        const supported = adapter._rootBones.get(actor)[0].footBones.some((bone) => {
+          const point = bone.getWorldPosition(new Vector3());
+          const floor = gm.campaignWorld.findLocalSupport(actor.mapId, { ...point, y: 6.01 });
+          return (
+            floor &&
+            Math.abs(floor.heightWorld - 6) < 1e-5 &&
+            Math.abs(point.y - floor.heightWorld) < gm.spatial.tileWorldSize * 0.04
+          );
+        });
+        expect(supported).toBe(true);
+      }
       await Promise.resolve();
     }
     expect(clips.has('climb')).toBe(true);
+    expect(clips.has('recoverShort')).toBe(true);
+    expect(recoveries).toBeGreaterThan(5);
     expect(actor.world).toEqual({ x: 11.5, y: 6, z: 5.4 });
     expect(adapter.isWallAttached(actor)).toBe(false);
     expect(session.status(actor).movement.spent).toBe(15);
@@ -701,6 +717,244 @@ test('a creature can mantle from a real wall grip onto a clicked supported roof'
     disposeConnectedTravelBoard(gm);
   }
 }, 60000);
+
+test('a same-map physical floor click approaches, climbs and recovers onto the roof automatically', async () => {
+  const context = await fixture({
+    sceneFactory: physicalOpeningsScene,
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  const { gm, actor, adapter, session, library } = context;
+  const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  try {
+    session.endTurn();
+    await library.edit(actor.characterSheetId, { speed: 100 });
+    session.startTurn(actor);
+    const surface = {
+      kind: 'floor',
+      point: { x: 11.5, y: 6, z: 5.4 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    const request = adapter.requestMoveToSurface(actor, surface);
+    expect(request?.goal).toBeTruthy();
+    await finishPhysicalClimb(context);
+    expect(errors).not.toHaveBeenCalled();
+    expect(actor.world).toEqual(surface.point);
+    expect(adapter.isWallAttached(actor)).toBe(false);
+    expect(session.status(actor).movement.spent).toBeGreaterThan(60);
+    expect(session.status(actor).movement.spent).toBeLessThan(100);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    errors.mockRestore();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('walking from a supported roof climbs down a real wall instead of falling', async () => {
+  const context = await fixture({
+    sceneFactory: physicalOpeningsScene,
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  const { gm, actor, adapter, session, library } = context;
+  const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  try {
+    session.endTurn();
+    await library.edit(actor.characterSheetId, { speed: 100 });
+    await adapter.restoreStablePlacement(actor, {
+      gridX: 11,
+      gridY: 5,
+      facingAngle: actor.facingAngle,
+      pose: { kind: 'ground', surfaceId: 'roof', world: { x: 11.5, y: 6, z: 5.4 } },
+    });
+    session.startTurn(actor);
+    const surface = {
+      kind: 'floor',
+      point: { x: 9.5, y: 0, z: 6.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    const request = adapter.requestMoveToSurface(actor, surface);
+    expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
+    expect(request?.goal).toBeTruthy();
+    const clips = new Set();
+    for (let frame = 0; frame < 6000 && adapter.isMovementInProgress(actor); frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+      gm.advanceFrame();
+      clips.add(adapter._tokenAnimationData.get(actor).current);
+      await Promise.resolve();
+    }
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    expect(clips.has('climbWallDown')).toBe(true);
+    expect(diceSpy).not.toHaveBeenCalled();
+    expect(errors).not.toHaveBeenCalled();
+    expect(actor.world).toEqual(surface.point);
+    expect(library.get(actor.characterSheetId).hp.current).toBe(40);
+    expect(library.get(actor.characterSheetId).conditions).not.toContain('prone');
+    expect(session.status(actor).movement.spent).toBeGreaterThan(60);
+    expect(session.status(actor).movement.spent).toBeLessThan(100);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    errors.mockRestore();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('a fractional controlled descent saves a safe grip and resumes only on a new request', async () => {
+  const context = await fixture({
+    sceneFactory: physicalOpeningsScene,
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  const { gm, adapter, session, library } = context;
+  let actor = context.actor;
+  try {
+    session.endTurn();
+    await library.edit(actor.characterSheetId, { speed: 100 });
+    await adapter.restoreStablePlacement(actor, {
+      gridX: 11,
+      gridY: 5,
+      facingAngle: actor.facingAngle,
+      pose: { kind: 'ground', surfaceId: 'roof', world: { x: 11.5, y: 6, z: 5.4 } },
+    });
+    session.startTurn(actor);
+    session.adjustMovement(actor, 18.25);
+    const surface = {
+      kind: 'floor',
+      point: { x: 9.5, y: 0, z: 6.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    expect(adapter.requestMoveToSurface(actor, surface)?.goal).toBeTruthy();
+    await finishPhysicalClimb(context);
+    expect(adapter.isWallAttached(actor)).toBe(true);
+    expect(session.status(actor).movement.spent).toBeCloseTo(18.25, 7);
+    expect(session.status(actor).movement.remaining).toBeLessThan(1e-7);
+    const saved = await captureCampaignScene(gm, library, { combat: session });
+    expect(saved.creatures[0].pose.kind).toBe('grip');
+    await restoreCampaignScene(gm, saved, library, session);
+    actor = gm.placedTokens[0];
+    context.actor = actor;
+    const position = { ...actor.world };
+    for (let frame = 0; frame < 10; frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+      gm.advanceFrame();
+    }
+    expect(actor.world).toEqual(position);
+    expect(adapter.isMovementInProgress(actor)).toBe(false);
+    session.endTurn();
+    session.startTurn(actor);
+    expect(adapter.requestMoveToSurface(actor, surface)?.goal).toBeTruthy();
+    await finishPhysicalClimb(context);
+    expect(actor.world).toEqual(surface.point);
+    expect(adapter.isWallAttached(actor)).toBe(false);
+    expect(diceSpy).not.toHaveBeenCalled();
+  } finally {
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test('running off a roof reaches the prone landing before requesting damage dice', async () => {
+  const context = await fixture({
+    sceneFactory: physicalOpeningsScene,
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  const { gm, actor, adapter, session, library } = context;
+  const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  let rolledAt;
+  try {
+    await adapter.restoreStablePlacement(actor, {
+      gridX: 11,
+      gridY: 5,
+      facingAngle: actor.facingAngle,
+      pose: { kind: 'ground', surfaceId: 'roof', world: { x: 11.5, y: 6, z: 5.4 } },
+    });
+    setTokenMovementSettings(actor, { mode: 'run' });
+    diceSpy.mockImplementation((request) => {
+      const state = adapter._movementStates.get(actor);
+      expect(actor.world.y).toBeCloseTo(0, 6);
+      expect(state.phase).toBe('fall-resolve');
+      expect(state.fallMode).toBe('landing');
+      expect(adapter._tokenAnimationData.get(actor).current).toBe('proneLanding');
+      expect(library.get(actor.characterSheetId).hp.current).toBe(40);
+      rolledAt = { ...actor.world };
+      return realRoll(request, { random: () => 0.5 });
+    });
+    const request = adapter.requestMoveToSurface(actor, {
+      kind: 'floor',
+      point: { x: 9.5, y: 0, z: 6.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    expect(request?.goal).toBeTruthy();
+    await finishPhysicalClimb(context);
+    expect(errors).not.toHaveBeenCalled();
+    expect(diceSpy).toHaveBeenCalledTimes(1);
+    expect(actor.world.y).toBeCloseTo(0, 6);
+    expect(actor.world).toEqual(rolledAt);
+    expect(library.get(actor.characterSheetId).hp.current).toBeLessThan(40);
+    expect(library.get(actor.characterSheetId).conditions).toContain('prone');
+    expect(session.status(actor).movement.spent).toBeGreaterThan(0);
+    expect(session.status(actor).movement.spent).toBeLessThan(30);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    errors.mockRestore();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
+test.each(['solid', 'heightfield'])(
+  'ordinary short %s ledges support continuous upward and controlled downward movement',
+  async (shape) => {
+    const sceneFactory = (options) => {
+      const scene = physicalOpeningsScene(options);
+      const map = scene.maps.find(({ id }) => id === 'map-main');
+      if (shape === 'solid')
+        map.terrain.geometry.volumes.push({
+          id: 'short-ledge',
+          operation: 'add',
+          layerId: 'ground',
+          bounds: { min: { x: 25, y: 0, z: 10 }, max: { x: 35, y: 2.5, z: 20 } },
+        });
+      else
+        for (const x of [5, 6])
+          for (const y of [2, 3])
+            map.terrain.heights[y][x] =
+              (2.5 * map.grid.tileWorldSize) / (5 * map.terrain.worldElevationUnit);
+      return scene;
+    };
+    const context = await fixture({
+      sceneFactory,
+      mapId: 'map-main',
+      position: { x: 4.5, y: 0, z: 2.5 },
+    });
+    const { gm, actor, adapter, session, library } = context;
+    const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+    try {
+      for (const point of [
+        { x: 5.5, y: 0.5, z: 2.5 },
+        { x: 4.5, y: 0, z: 2.5 },
+      ]) {
+        const request = adapter.requestMoveToSurface(actor, {
+          kind: 'floor',
+          point,
+          normal: { x: 0, y: 1, z: 0 },
+        });
+        expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
+        expect(request?.goal).toBeTruthy();
+        await finishPhysicalClimb(context);
+        expect(actor.world).toEqual(point);
+        expect(adapter.isWallAttached(actor)).toBe(false);
+      }
+      expect(diceSpy).not.toHaveBeenCalled();
+      expect(library.get(actor.characterSheetId).hp.current).toBe(40);
+      expect(session.status(actor).movement.spent).toBeGreaterThan(10);
+      expect(session.status(actor).movement.spent).toBeLessThan(30);
+    } finally {
+      errors.mockRestore();
+      disposeConnectedTravelBoard(gm);
+    }
+  },
+  60000
+);
 
 test('empty interiors retain physical floors in exterior views without needing a visible creature', async () => {
   const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });

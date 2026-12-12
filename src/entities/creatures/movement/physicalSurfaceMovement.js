@@ -284,7 +284,9 @@ function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirectio
     const stopState = { kind: 'ground', mapId, surfaceId: cell.surfaceId };
     const costMultiplier = prone ? 2 : 1;
     if (Math.abs(to.y - from.y) > MAX_STEP_HEIGHT_FEET + 1e-7)
-      throw new Error('This physical walking route needs a separate climb or fall');
+      throw new PhysicalRouteUnavailableError(
+        'This physical walking route needs a separate climb or fall'
+      );
     if (Math.abs(to.y - from.y) < 1e-7 && !geometry.isCurvedSupport?.(cell.surfaceId)) {
       const path = createWalkingCurveGeometry(from, to, {
         geometry,

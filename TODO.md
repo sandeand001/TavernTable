@@ -2861,8 +2861,8 @@ not close the larger rollout or the current indoor timing/performance gate.
       complete landing cost. Legacy grid climbing is unchanged. The separate
       native cellar-ladder slice is checked above; other ladder attachments
       and new generic player wall-climbing commands remain open.
-      Core rough-ground costs are implemented below. Next are climbing/falls, then the
-      movement-rule/body-size/connection audit. Retain the current ladders and
+      Core rough-ground costs and the owner-side climbing/fall slice are implemented
+      below. Next is the movement-rule/body-size/connection audit. Retain the current ladders and
       stairs; additional variants and guide expansion are deferred, not blockers
       for this agreed scope.
 - [ ] **Movement-rule, body-size and connection audit** - Verify dedicated
@@ -2929,25 +2929,33 @@ not close the larger rollout or the current indoor timing/performance gate.
       during the approximately 1.23-second move. Keep the timing gate open for
       focused profiling; its threshold and completeness/precision requirements
       have not been relaxed.
-- [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
-      over a ledge and standing or walking. Verify the complete visible animation
-      and supported landing during ordinary and redirected movement.
+- [x] **Continuous ledge mantles** - Same-map physical mounting now plays the
+      complete grounded authored recovery before standing/walking, with a real
+      supported toe anchor shared with accepted ladder landings. Actual-FBX and
+      native owner-app checks verify supported recovery and saved arrival.
 - [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
       outline on accessible upper floors and climbable cave walls while the
       creature is below, respecting movement costs and real physical surfaces.
-- [ ] **Automatic same-area climbing** - A click on a reachable destination in
-      the current area should continue through its wall climb and mantle without
-      stopping for a climb-up confirmation. Retain confirmation for transitions
-      into another area, such as climbing through a window. If a gap can cause
-      damage and a valid alternative exists, offer Drop and re-grab or Go around;
-      charge the full actual distance for the route chosen.
-- [ ] **Walking descents and running falls** - Walking off an edge should animate
-      the ledge descent and controlled wall climb; running off should fall, land
-      and become prone before rolling and applying damage. Do not pause before
-      the fall unless an available ability or spell can slow or prevent it.
+- [x] **Owner-side automatic same-area climbing** - Physical floor clicks
+      approach, climb, mantle/recover and continue without an extra confirmation.
+      Short solid/sculpted ledges and exact-budget holds are covered. Cross-area
+      transfers remain confirmed; damaging gaps offer the existing re-grab and a
+      validated paid Go around alternative. Generic player wall commands remain
+      open above. Reload never automatically continues an unfinished route.
+- [x] **Owner-side walking descents and running falls** - Physical walking
+      reverses the ledge recovery/mount and climbs down a real wall. Running uses
+      a clear edge/landing column, finishes impact/prone presentation, then rolls
+      and atomically applies damage. Supported reaction choices remain before
+      descent; ordinary damage dice do not pause the actor in the air. Retry and
+      explicit queued post-fall destinations preserve the same movement budget.
 - [ ] **Walk-off-ledge movement error** - Reproduce and fix the reported first
       descent error, including the live-actor conflict and unreachable-route
       warning, without losing the creature's saved placement.
+      Typed walking-route handoff and a fresh native owner roof ascent/descent/
+      running-fall sequence now pass with acknowledged host saves and no errors.
+      Retain this specific historical live-actor warning until its original
+      saved-scene/seed replay is identified; do not infer that every old warning
+      is resolved from the new fixture alone.
 - [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
       with crawl animation and apply the appropriate D&D movement costs and
       available-speed rules. The user requested this for later.
@@ -2959,15 +2967,13 @@ not close the larger rollout or the current indoor timing/performance gate.
 **Remaining investigation handoff**: the specific combat-turn durability race,
 indoor outline delay and legal-riser playback rejection are resolved above.
 Do not use that evidence or shared error wording to close the separate
-walk-off-ledge, mantle-recovery or general performance items.
-Earlier investigation noted that layered `buildSurfaceRange`
-returns no wall ranges, and `beginSurfaceSegment` treats a large
-descent as a fall without checking Walk versus Run. `FallingController.begin`
-rolls damage before the descent. Physical-grip mantles go from `climb` to
-`walk` without the separate `climbRecover` stage used by the heightfield wall
-path. `CampaignTraversalPopup` intercepts floor clicks while holding a wall;
-preserve the cross-area and damaging-gap exceptions described above. The
-earlier preview console showed `Refresh the live actor before continuing movement`
+walk-off-ledge or general performance items.
+The new owner-side physical traversal branch now handles same-map wall routes,
+full supported mantle recovery, Walk versus Run descents and landing-time dice,
+with native pointer-click/host-save validation. Layered walking still does not
+itself supply elevated climbing guides or generic player wall commands; those
+remain separate. Cross-area and damaging-gap exceptions remain above.
+The earlier preview console showed `Refresh the live actor before continuing movement`
 and `No supported approach and clear wall route is reachable with this
 movement`. Reproduce the remaining walk-off/transition case directly rather
 than treating the earlier handoff as a new verified failure of the current fixes.

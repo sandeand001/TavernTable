@@ -69,15 +69,6 @@ function _advanceFallPhase(state, delta) {
     stepFinished,
   });
 
-  if (
-    stepFinished &&
-    state.fallRules &&
-    (!trajectory || trajectory.elapsed >= trajectory.duration - 1e-9)
-  ) {
-    this._resolveRuleLanding(state, () => {});
-    return;
-  }
-
   let shouldFinish = false;
   if (state.fallMode === 'landing') {
     const duration = state.fallDuration || 0;
@@ -509,7 +500,7 @@ function _maybeEnterFallPhase(state, animationData) {
   if (state.fallRules) {
     step.landingVariant = state.fallRules.wasProne
       ? 'prone'
-      : state.fallRules.prone
+      : state.fallRules.landingProne
         ? 'proneLanding'
         : 'fall';
     state.fallLandingRate = state.fallRules.slowFall ? 0.7 : 1;

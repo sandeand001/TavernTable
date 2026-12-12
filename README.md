@@ -1037,10 +1037,21 @@ still block obscured openings.
 - Click solid wall to choose a handhold and climb to that point. Actual wall-climb/down
   clips play through intermediate positions; long climbs stop at paid safe
   holds and can continue on later turns.
-- While held, click ground or a supported platform for **Climb down/onto surface**
+- In grid mode while held, click ground or a supported platform for **Climb down/onto surface**
   or **Drop**. After reaching the ground, any remaining approach uses ordinary
   movement. A new wall or ground destination can redirect the current climb at
   its next safe checkpoint, without resetting movement or revisiting a window.
+- In the physical preview, owner-side same-map floor clicks automatically approach,
+  climb, play the complete supported mantle/recovery and continue to the exact
+  selected floor point. Short solid and sculpted ledges use the authored short
+  climb rather than requiring a full-height hanging pose. Walking down a real
+  supported wall reverses the recovery/mantle and uses the downward climbing cycle;
+  running off an edge uses a clear physical fall and landing instead.
+  Mandatory mounts and supported landings must be affordable as a unit. Otherwise
+  stop on supported ground or at a real fractional grip. Reopening or starting a
+  turn never replays the unfinished journey: select a new destination to continue.
+  Cross-area/window transfers remain separately confirmed. Generic player
+  wall-climbing commands and wider elevated-surface guides remain separate work.
 - Same-wall lateral routes currently reuse the available climbing clips; dedicated
   sideways animations and general corner traversal remain future work.
 - Window gaps are not imaginary handholds. A downward route can explicitly
@@ -1054,6 +1065,9 @@ still block obscured openings.
   Prompts keep only the action confirmation and movement/error feedback, without
   explanatory falling-rule paragraphs.
   Upward/sideways gaps still require a supported route.
+  For damaging physical gaps, **Go around** is offered when a validated paid
+  solid-wall detour exists. Harmless physical gaps do not add another confirmation;
+  grid mode retains its existing confirmations.
 
 Stable grips reference physical geometry, not an original window, and survive
 save/reopen and map-focus changes. A following view switches to the destination
@@ -1071,6 +1085,11 @@ release does not use flying speed itself to cancel the fall. Existing flight
 **Drop** uses that same pipeline. Falls through upper-floor holes find real
 support on lower maps, committing the landing and damage together. A failed
 landing save stays unresolved and offers Retry without rolling or damaging twice.
+Owner-side ordinary falls complete the physical landing and impact/prone
+presentation before requesting damage dice. Only an available supported
+pre-descent protection choice, such as Slow Fall, pauses the descent. Landing
+resolution uses the existing atomic HP/condition/placement commit; a failed save
+reuses the same roll and does not charge movement twice.
 
 Balconies are clickable elevated slabs with physical railings, not cosmetic
 attachments. Existing surface navigation handles walking on them; valid wall

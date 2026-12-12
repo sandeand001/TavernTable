@@ -11,6 +11,7 @@ import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
 import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { isLogicalStairSupport } from '../../campaigns/CampaignLogicalPassageTravel.js';
+import { fallingDice } from '../../rules/falling.js';
 
 export default class CampaignTraversalPopup {
   constructor({ gameManager }) {
@@ -382,6 +383,14 @@ export default class CampaignTraversalPopup {
         if (!ground || ground.token) return;
         const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
         const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
+        if (
+          option.allowed &&
+          isFloorSurface(surface) &&
+          movementMetricFor(gm, actor) === 'physical' &&
+          option.plan.points.every((point) => point.mapId === actor.mapId) &&
+          !option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
+        )
+          return;
         if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
         this.suppressCanvasClick = true;
         event.preventDefault();
@@ -526,6 +535,24 @@ export default class CampaignTraversalPopup {
         actionLabel: option.plan?.gapFalls.length ? 'Climb and re-grab' : option.actionLabel,
       },
     ];
+    if (
+      option.allowed &&
+      movementMetricFor(gm, this.actor) === 'physical' &&
+      option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
+    ) {
+      const around = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        avoidGapDrops: true,
+      });
+      if (around.allowed && !around.plan.gapFalls.length)
+        actions.push({
+          ...around,
+          action: 'go-around',
+          actionLabel: 'Go around',
+          gapFalls: [],
+          name: 'Solid-wall route',
+          targetName: 'the clicked surface',
+        });
+    }
     if (isFloorSurface(this.surfaceTarget)) {
       const physical = gm.campaignWorld.toCampaignPosition(this.actor.mapId, this.actor.world);
       const support = gm.campaignWorld.findSupportBelow(physical, {
@@ -676,6 +703,7 @@ export default class CampaignTraversalPopup {
         } else {
           const result = gm.token3DAdapter.requestClimbToSurface(actor, this.surfaceTarget, {
             confirmGapDrops: true,
+            avoidGapDrops: action === 'go-around',
           });
           if (!result) throw new Error('The requested climbing route could not start');
         }

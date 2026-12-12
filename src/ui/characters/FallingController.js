@@ -53,41 +53,27 @@ export default class FallingController {
       if (record.useSlowFall && record.slowReduction === undefined) {
         record.slowReduction = await this.combat.useSlowFall(token, record.id);
       }
-      const expression = protection.avoidDamage || dice === 0 ? '0' : `${dice}d6`;
-      if (!record.roll) {
-        if (expression === '0') {
-          record.roll = {
-            total: 0,
-            text: `${character.name}: no falling damage (${protection.reason || 'less than 10 feet'}).`,
-          };
-        } else {
-          const { rollDiceExpression } = await import('../../systems/dice/dice.js');
-          const rolled = await rollDiceExpression({
-            expression,
-            label: `${character.name}: falling damage`,
-          });
-          if (rolled.cancelled) throw new Error('Falling damage must be resolved before landing');
-          record.roll = rolled;
-        }
-      }
-      const outcome = this.library.rules.resolveFall({
+      const reduction = protection.reduction + (record.slowReduction || 0);
+      const minimum = this.library.rules.resolveFall({
         distanceFeet,
-        rawDamage: protection.avoidDamage ? 0 : record.roll.total,
-        reduction: protection.reduction + (record.slowReduction || 0),
+        rawDamage: protection.avoidDamage ? 0 : dice,
+        reduction,
         avoidDamage: protection.avoidDamage,
         proneImmune: protection.proneImmune || catching,
       });
       record.context = Object.freeze({
         id: record.id,
         characterId: character.id,
-        ...outcome,
+        distanceFeet,
+        dice,
+        reduction,
+        landingProne: minimum.prone,
         proneImmune: protection.proneImmune || catching,
         avoidDamage: protection.avoidDamage,
         featherFall: protection.featherFall,
         reason: protection.reason,
         slowFall: record.useSlowFall === true,
         wasProne: (character.conditions || []).includes('prone'),
-        roll: { ...record.roll, expression },
       });
       this.onChanged(character.id);
       return record.context;
@@ -95,7 +81,9 @@ export default class FallingController {
     return record.begin;
   }
 
-  land(token, context, { placement = null } = {}) {
+  land(token, context, { placement = null, beforeCommit = null } = {}) {
+    if (beforeCommit !== null && typeof beforeCommit !== 'function')
+      throw new Error('A fall landing requires a valid preparation callback');
     const record = this.pending.get(token);
     if (!record || record.context !== context) throw new Error('This fall is no longer pending');
     if (!record.land) {
@@ -135,7 +123,53 @@ export default class FallingController {
           )
         )
           throw new Error('The landing is no longer clear');
-        const result = await this.combat.applyFall(token, context, { placement });
+        if (!record.resolved) {
+          const expression = context.avoidDamage || context.dice === 0 ? '0' : `${context.dice}d6`;
+          if (!record.roll) {
+            const character = this.library.get(context.characterId);
+            if (expression === '0') {
+              record.roll = {
+                total: 0,
+                text: `${character.name}: no falling damage (${context.reason || 'less than 10 feet'}).`,
+              };
+            } else {
+              const { rollDiceExpression } = await import('../../systems/dice/dice.js');
+              const rolled = await rollDiceExpression({
+                expression,
+                label: `${character.name}: falling damage`,
+              });
+              if (rolled.cancelled)
+                throw new Error('Falling damage must be resolved before saving the landing');
+              record.roll = rolled;
+            }
+          }
+          this._assertCurrent(token, context.characterId);
+          const outcome = this.library.rules.resolveFall({
+            distanceFeet: context.distanceFeet,
+            rawDamage: context.avoidDamage ? 0 : record.roll.total,
+            reduction: context.reduction,
+            avoidDamage: context.avoidDamage,
+            proneImmune: context.proneImmune,
+          });
+          record.resolved = Object.freeze({
+            id: context.id,
+            characterId: context.characterId,
+            ...outcome,
+            proneImmune: context.proneImmune,
+            avoidDamage: context.avoidDamage,
+            featherFall: context.featherFall,
+            reason: context.reason,
+            slowFall: context.slowFall,
+            wasProne: context.wasProne,
+            roll: { ...record.roll, expression },
+          });
+        }
+        if (!record.landingPrepared) {
+          if (beforeCommit) await beforeCommit(record.resolved);
+          record.landingPrepared = true;
+        }
+        this._assertCurrent(token, context.characterId);
+        const result = await this.combat.applyFall(token, record.resolved, { placement });
         this.pending.delete(token);
         this.onChanged(context.characterId);
         this.gameManager.sceneAutosave?.changed('fall landing');

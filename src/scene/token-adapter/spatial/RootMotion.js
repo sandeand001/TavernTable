@@ -54,7 +54,10 @@ function _neutralizeRootMotion(tokenEntry) {
     }
     return;
   }
-  if (tokenEntry.openingHold || tokenEntry.surfaceHold) {
+  if (
+    (tokenEntry.openingHold || tokenEntry.surfaceHold) &&
+    state?.surfaceClimb?.clip !== 'climbShort'
+  ) {
     for (const { bone, basePosition } of roots) bone.position.y = basePosition.y;
   }
   if (
@@ -86,6 +89,7 @@ function _neutralizeRootMotion(tokenEntry) {
   const mesh = state?.mesh || tokenEntry.__threeMesh;
   const wallClip =
     state?.wallMotion?.clip ||
+    state?.surfaceClimb?.clip ||
     (tokenEntry.openingHold || tokenEntry.surfaceHold
       ? this._tokenAnimationData.get(tokenEntry)?.openingHoldClip || 'ledgeHang'
       : null);

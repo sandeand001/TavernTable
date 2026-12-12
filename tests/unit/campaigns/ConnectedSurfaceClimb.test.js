@@ -221,6 +221,34 @@ test('vertical descent identifies real window gaps and the first valid wall catc
   expect(plan.costFeet).toBe(20);
 });
 
+test('a damaging opening gap has an explicitly selected solid-wall route around it', () => {
+  const { world } = fixture();
+  const saved = world.save();
+  saved.maps
+    .find(({ id }) => id === 'map-main')
+    .terrain.geometry.volumes.find(({ id }) => id === 'high-window').bounds.min.y -= 5;
+  saved.movementRules = { version: 1, walking: 'physical' };
+  world.acceptCheckpoint(saved);
+  const position = { x: 10.8, y: 5, z: 6.5 };
+  const grip = openingSurfaceGrip(world, 'map-main', position, 'high-window');
+  const target = { point: { x: 10.8, y: 0, z: 6.5 }, normal: { x: 0, y: 1, z: 0 } };
+  const direct = planSurfaceClimb(world, 'map-main', position, grip, target, {
+    allowanceFeet: 100,
+  });
+  expect(direct.gapFalls.some((feet) => feet >= 10)).toBe(true);
+  const around = planSurfaceClimb(world, 'map-main', position, grip, target, {
+    allowanceFeet: 100,
+    avoidGapDrops: true,
+  });
+  expect(around.gapFalls).toEqual([]);
+  expect(around.targetWorld.y).toBe(0);
+  expect(around.points.some((point) => Math.abs(point.world.z - position.z) > 0.1)).toBe(true);
+  expect(around.costFeet).toBeGreaterThan(direct.costFeet);
+  for (const point of around.points)
+    if (point.pose.kind === 'grip' && !point.transient)
+      expect(world.isSurfaceGripValid('map-main', point.world, point.pose.grip)).toBe(true);
+});
+
 test('a partial climb stops on the wall at its allowance rather than teleporting to the end', () => {
   const { world, position, grip } = fixture();
   const plan = planSurfaceClimb(
@@ -301,6 +329,31 @@ test('a physical mantle requires its complete landing cost without grid rounding
   expect(plan.costFeet).toBeCloseTo(13.5, 8);
   expect(plan.points.at(-1).pose.kind).toBe('ground');
   expect(plan.targetWorld).toEqual(roof.point);
+});
+
+test('difficult ground prices the actual mantle landing and its atomic affordability, not the wall height', () => {
+  const { world } = fixture();
+  world.setWalkingMetric('physical');
+  const position = { x: 10.8, y: 5, z: 5.4 };
+  const grip = openingSurfaceGrip(world, 'map-main', position, 'high-window');
+  const target = { point: { x: 11.5, y: 6, z: 5.4 }, normal: { x: 0, y: 1, z: 0 } };
+  const geometry = world.getMapGeometry('map-main');
+  geometry.setDifficultTerrain([{ gridX: 11, gridY: 5 }]);
+  const marked = planSurfaceClimb(world, 'map-main', position, grip, target, {
+    allowanceFeet: 100,
+  });
+  expect(marked.costFeet).toBeCloseTo(16, 7);
+  expect(() =>
+    planSurfaceClimb(world, 'map-main', position, grip, target, {
+      allowanceFeet: 15,
+    })
+  ).toThrow(/movement/i);
+  geometry.setDifficultTerrain([]);
+  expect(
+    planSurfaceClimb(world, 'map-main', position, grip, target, {
+      allowanceFeet: 100,
+    }).costFeet
+  ).toBeCloseTo(13.5, 7);
 });
 
 test('a floor click cannot teleport a held creature through a wall onto a different map', () => {

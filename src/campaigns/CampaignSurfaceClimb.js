@@ -262,6 +262,21 @@ function columnIntervals(world, attachment, feet, options) {
   }));
 }
 
+function wallColumns(world, attachment, point, options) {
+  const tangent = tangentOf(attachment.normal);
+  const radius = windowCreatureDimensions(options.creatureSize).width / 2;
+  const candidates = [dot(point, tangent)];
+  const partition = geometryFor(world, options, attachment.owner.id).getPartition();
+  for (const axis of ['x', 'z'])
+    for (const value of partition[axis]) {
+      const local = campaignToMapFeet(attachment.owner, point);
+      local[axis] = value;
+      const campaign = mapFeetToCampaign(attachment.owner, local);
+      for (const offset of [-radius, radius]) candidates.push(dot(campaign, tangent) + offset);
+    }
+  return [...new Set(candidates)];
+}
+
 export function wallClimbStarts(world, mapId, startWorld, surface, options = {}) {
   const dimensions = windowCreatureDimensions(options.creatureSize);
   const radius = dimensions.width / 2;
@@ -298,18 +313,9 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
   if (!validAt(world, mapId, target, attachment, options))
     unavailable('The clicked wall has no clear climbing hold');
   const start = world.toCampaignPosition(mapId, startWorld);
-  const candidates = [dot(target, tangent)];
-  const geometry = geometryFor(world, options, owner.id);
-  const partition = geometry.getPartition();
-  for (const axis of ['x', 'z'])
-    for (const value of partition[axis]) {
-      const local = campaignToMapFeet(owner, target);
-      local[axis] = value;
-      const campaign = mapFeetToCampaign(owner, local);
-      for (const offset of [-radius, radius]) candidates.push(dot(campaign, tangent) + offset);
-    }
+  const candidates = wallColumns(world, attachment, target, options);
   const starts = [];
-  for (const lateral of new Set(candidates)) {
+  for (const lateral of candidates) {
     const position = acrossTo(
       target,
       {
@@ -345,10 +351,51 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
   const reach = (options.allowanceFeet ?? Infinity) + height + 2 * Math.SQRT2;
   for (const owner of mapsOf(world, mapId)) {
     const localTarget = campaignToMapFeet(owner, target);
-    for (const volume of geometryFor(world, options, owner.id).save().volumes) {
+    const geometry = geometryFor(world, options, owner.id);
+    const volumes = [...geometry.save().volumes];
+    // Derive candidates from real heightfield spans; final holds still validate against the geometry.
+    if (
+      localTarget.x >= 0 &&
+      localTarget.z >= 0 &&
+      localTarget.x < geometry.widthFeet &&
+      localTarget.z < geometry.depthFeet &&
+      geometry
+        .getSolidSpansAt(localTarget.x, localTarget.z)
+        .some((span) => span.id === 'terrain' && Math.abs(span.top - localTarget.y) < EPSILON)
+    ) {
+      const cuts = geometry.getPartition();
+      for (let z = 1; z < cuts.z.length; z++)
+        for (let x = 1; x < cuts.x.length; x++) {
+          const x0 = cuts.x[x - 1],
+            x1 = cuts.x[x],
+            z0 = cuts.z[z - 1],
+            z1 = cuts.z[z];
+          if (
+            Math.max(
+              x0 - localTarget.x,
+              localTarget.x - x1,
+              z0 - localTarget.z,
+              localTarget.z - z1
+            ) > reach
+          )
+            continue;
+          const span = geometry
+            .getSolidSpansAt((x0 + x1) / 2, (z0 + z1) / 2)
+            .find(
+              (entry) => entry.id === 'terrain' && Math.abs(entry.top - localTarget.y) < EPSILON
+            );
+          if (span)
+            volumes.push({
+              operation: 'add',
+              terrainColumn: true,
+              bounds: { min: { x: x0, y: span.bottom, z: z0 }, max: { x: x1, y: span.top, z: z1 } },
+            });
+        }
+    }
+    for (const volume of volumes) {
       if (
         volume.operation !== 'add' ||
-        volume.bounds.min.y > localTarget.y - height + EPSILON ||
+        (!options.includeShortFaces && volume.bounds.min.y > localTarget.y - height + EPSILON) ||
         volume.bounds.max.y < localTarget.y - EPSILON
       )
         continue;
@@ -411,6 +458,22 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
               Math.min(volume.bounds.max[wide] - EPSILON, localTarget[wide])
             ),
           };
+          if (volume.terrainColumn) {
+            const outside = { ...contact, [thin]: contact[thin] + sign * 1e-4 };
+            if (
+              outside.x >= 0 &&
+              outside.z >= 0 &&
+              outside.x < geometry.widthFeet &&
+              outside.z < geometry.depthFeet &&
+              geometry
+                .getSolidSpansAt(outside.x, outside.z)
+                .some(
+                  (span) =>
+                    span.bottom < localTarget.y - EPSILON && span.top >= localTarget.y - EPSILON
+                )
+            )
+              continue;
+          }
           for (const lift of [-height, 0, height]) {
             contact.y = localTarget.y + lift + height;
             const physical = mapFeetToCampaign(owner, contact);
@@ -498,6 +561,7 @@ function verticalRoute(world, mapId, start, end, attachment, options) {
     }
     if (Math.abs(point.y - end.y) <= EPSILON) break;
     if (direction > 0) unavailable('An upward opening gap needs another climbing route');
+    if (options.avoidGapDrops) unavailable('This climbing route crosses an opening gap');
     const below = intervals
       .filter((entry) => entry.high < point.y - EPSILON)
       .sort((a, b) => b.high - a.high)[0];
@@ -558,10 +622,46 @@ function attachedRoute(world, mapId, start, end, attachment, options) {
   } catch (error) {
     if (!(error instanceof ConnectionUnavailableError)) throw error;
     const across = acrossTo(start, { ...end, y: start.y }, attachment);
-    return [
-      ...lateralRoute(world, mapId, start, across, attachment, options),
-      ...verticalRoute(world, mapId, across, end, attachment, options),
-    ];
+    try {
+      return [
+        ...lateralRoute(world, mapId, start, across, attachment, options),
+        ...verticalRoute(world, mapId, across, end, attachment, options),
+      ];
+    } catch (fallback) {
+      if (!(fallback instanceof ConnectionUnavailableError) || !options.avoidGapDrops)
+        throw fallback;
+      const tangent = tangentOf(attachment.normal);
+      const columns = [
+        ...new Set([
+          ...wallColumns(world, attachment, start, options),
+          ...wallColumns(world, attachment, end, options),
+        ]),
+      ].sort(
+        (a, b) =>
+          Math.abs(a - dot(start, tangent)) +
+          Math.abs(a - dot(end, tangent)) -
+          Math.abs(b - dot(start, tangent)) -
+          Math.abs(b - dot(end, tangent))
+      );
+      for (const column of columns) {
+        const upper = acrossTo(
+          start,
+          { x: tangent.x * column, y: start.y, z: tangent.z * column },
+          attachment
+        );
+        const lower = { ...upper, y: end.y };
+        try {
+          return [
+            ...lateralRoute(world, mapId, start, upper, attachment, options),
+            ...verticalRoute(world, mapId, upper, lower, attachment, options),
+            ...lateralRoute(world, mapId, lower, end, attachment, options),
+          ];
+        } catch (detour) {
+          if (!(detour instanceof ConnectionUnavailableError)) throw detour;
+        }
+      }
+      throw fallback;
+    }
   }
 }
 
@@ -729,6 +829,18 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
   const physical = world.getMovementRules().walking === 'physical';
   const distanceBetween = (a, b) =>
     physical ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : length(a, b);
+  const movementTerrain =
+    options.movementTerrain ?? geometryFor(world, options, mapId).movementTerrain;
+  const groundCost = (a, b) => {
+    const distance = distanceBetween(a, b);
+    if (!movementTerrain?.active) return distance;
+    const owner = readMap(world, mapId);
+    const from = campaignToMapFeet(owner, a),
+      to = campaignToMapFeet(owner, b);
+    return physical
+      ? movementTerrain.lineCost(from, to, distance)
+      : distance * (movementTerrain.isDifficult(to) ? 2 : 1);
+  };
   const chargedCost = (cost) => (physical ? cost : Math.ceil(cost / 5 - EPSILON) * 5);
   let previous = start,
     spent = 0;
@@ -740,10 +852,10 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
       segment.kind === 'climb' || segment.kind === 'mantle'
         ? distance * 2
         : segment.kind === 'ground'
-          ? distance
+          ? groundCost(previous, segment.point)
           : 0;
     if (segment.kind === 'mantle') {
-      const suffix = cost + distanceBetween(segment.point, route[routeIndex + 1].point);
+      const suffix = cost + groundCost(segment.point, route[routeIndex + 1].point);
       if (chargedCost(spent + suffix) > allowance) break;
     }
     if (cost > 0 && spent >= allowance - EPSILON) break;

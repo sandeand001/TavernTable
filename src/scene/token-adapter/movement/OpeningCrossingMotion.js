@@ -1,4 +1,4 @@
-import { plantedRecoveryFoot, sampleTraversalMotion } from './TraversalMotion.js';
+import { supportedLandingFoot, sampleTraversalMotion } from './TraversalMotion.js';
 import {
   facingAngleFromDirection,
   getTokenConditions,
@@ -149,25 +149,6 @@ function playConnectionRoute(token, plan, source, options = {}) {
   return startConnectionPresentation.call(this, token, plan, start, end, phases, held, end.y);
 }
 
-function ladderLandingFoot(adapter, token, plan, point, facing, motion) {
-  const gm = adapter.gameManager;
-  const preferred = plantedRecoveryFoot(motion, gm.spatial.tileWorldSize);
-  for (const index of [preferred, 1 - preferred]) {
-    const foot = motion.samples.at(-1).feet[index];
-    if (foot.y > gm.spatial.tileWorldSize * 0.03) continue;
-    const anchorFeet = gm.campaignWorld.toCampaignPosition(token.mapId, {
-      x: point.x + Math.cos(facing) * foot.z + Math.sin(facing) * foot.x,
-      y: point.y,
-      z: point.z + Math.sin(facing) * foot.z - Math.cos(facing) * foot.x,
-    });
-    const target = gm.campaignWorld.toMapPosition(plan.targetMapId, anchorFeet);
-    const support = gm.campaignWorld.findLocalSupport(plan.targetMapId, target);
-    if (support && Math.abs(support.heightWorld - target.y) < EPSILON)
-      return { footName: index === 0 ? 'LeftToeBase' : 'RightToeBase', anchorFeet };
-  }
-  throw new Error('The ladder recovery has no supported landing foot');
-}
-
 function playPhysicalLadderRoute(
   token,
   plan,
@@ -229,7 +210,14 @@ function playPhysicalLadderRoute(
       const toward = facingAngleFromDirection(contact.x - from.x, contact.z - from.z);
       const landing =
         !down && plan.targetPose.kind === 'ground'
-          ? ladderLandingFoot(this, token, plan, to, facing, data.traversal.motions.recoverShort)
+          ? supportedLandingFoot(
+              this,
+              token,
+              plan.targetMapId,
+              to,
+              facing,
+              data.traversal.motions.recoverShort
+            )
           : null;
       if (down) recovering(from, true, toward);
       const duration = this._extractClipDuration(data.actions.climbShort);
@@ -550,7 +538,7 @@ function advanceOpeningCrossing(state, delta) {
       if (phase.key === 'climbShort') {
         weight = clamp((pathProgress - phase.landingStart) / (1 - phase.landingStart));
       }
-      this._alignLadderLandingVisual(token, phase.ladderLanding, weight);
+      this._alignLandingFootVisual(token, phase.ladderLanding, weight);
     }
     if (progress < 1) return;
     motion.physicalSpent += phase.costFeet ?? 0;

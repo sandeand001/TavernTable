@@ -1045,8 +1045,15 @@ test.each([false, true])(
       );
       expect(library.get(token.characterSheetId).hp.current).toBe(36);
       expect(library.get(token.characterSheetId).conditions).toContain('prone');
-      expect(combat.status(token).movement.spent).toBe(redirect ? 25 : 5);
-      expect(token.world).toEqual({ x: 9.5, y: 0, z: redirect ? 4.5 : 2.5 });
+      expect({
+        spent: combat.status(token).movement.spent,
+        world: token.world,
+        redirectPending: adapter._landingMovementRedirects?.has(token) ?? false,
+      }).toEqual({
+        spent: redirect ? 25 : 5,
+        world: { x: 9.5, y: 0, z: redirect ? 4.5 : 2.5 },
+        redirectPending: false,
+      });
     } finally {
       adapter.disposeMovementRange();
     }

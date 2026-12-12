@@ -94,6 +94,25 @@ function plantedRecoveryFoot(motion, tile) {
   return scores[0] <= scores[1] ? 0 : 1;
 }
 
+export function supportedLandingFoot(adapter, token, mapId, point, facing, motion) {
+  const gm = adapter.gameManager;
+  const preferred = plantedRecoveryFoot(motion, gm.spatial.tileWorldSize);
+  for (const index of [preferred, 1 - preferred]) {
+    const foot = motion.samples.at(-1).feet[index];
+    if (foot.y > gm.spatial.tileWorldSize * 0.03) continue;
+    const anchorFeet = gm.campaignWorld.toCampaignPosition(token.mapId, {
+      x: point.x + Math.cos(facing) * foot.z + Math.sin(facing) * foot.x,
+      y: point.y,
+      z: point.z + Math.sin(facing) * foot.z - Math.cos(facing) * foot.x,
+    });
+    const target = gm.campaignWorld.toMapPosition(mapId, anchorFeet);
+    const support = gm.campaignWorld.findLocalSupport(mapId, target);
+    if (support && Math.abs(support.heightWorld - target.y) < EPSILON)
+      return { footName: index === 0 ? 'LeftToeBase' : 'RightToeBase', anchorFeet };
+  }
+  throw new Error('The recovery has no supported landing foot');
+}
+
 function _prepareTraversalData(token, data, rawClimb, three) {
   if (!data.actions.vault || !data.actions.hopDown || !rawClimb) return null;
   const root = this._rootBones.get(token)[0];
