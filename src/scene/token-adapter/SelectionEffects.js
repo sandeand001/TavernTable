@@ -173,6 +173,7 @@ function _applyPendingOrientation(state) {
 }
 
 function _applyOrientationImmediate(tokenEntry, angle) {
+  if (this._combatContacts?.get(tokenEntry)?.playing) return;
   const mesh = tokenEntry?.__threeMesh;
   const globalFlip = this._getGlobalFacingRight() ? 0 : Math.PI;
 

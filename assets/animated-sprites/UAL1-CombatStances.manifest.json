@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-CombatStances.glb",
+  "bytes": 698552,
+  "sha256": "85b587addbe7843500fc6d4173501360025ef07431b0fccba20c1b0a5998c361",
+  "clips": [
+    {
+      "name": "Sword_Idle",
+      "sources": [
+        "Sword_Idle"
+      ],
+      "sourceDurations": [
+        1.6666666269302368
+      ],
+      "duration": 1.6666666269302368
+    },
+    {
+      "name": "PunchKick_Enter",
+      "sources": [
+        "PunchKick_Enter"
+      ],
+      "sourceDurations": [
+        0.6666666865348816
+      ],
+      "duration": 0.6666666865348816
+    },
+    {
+      "name": "Spell_Simple_Idle_Loop",
+      "sources": [
+        "Spell_Simple_Idle_Loop"
+      ],
+      "sourceDurations": [
+        2.0999999046325684
+      ],
+      "duration": 2.0999999046325684
+    }
+  ]
+}

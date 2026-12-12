@@ -50,6 +50,11 @@ export function validateAuthoritativeRoll(roll) {
   }
   if (!terms.length || count > 100) invalid();
   const diceTerms = terms.filter((term) => term.sides);
+  const singleD20 =
+    diceTerms.length === 1 &&
+    diceTerms[0].sides === 20 &&
+    diceTerms[0].count === 1 &&
+    diceTerms[0].sign === 1;
   if (
     roll.mode !== 'normal' &&
     (diceTerms.length !== 1 ||
@@ -125,6 +130,15 @@ export function validateAuthoritativeRoll(roll) {
         typeof roll.summary.breakdown !== 'string'))
   )
     invalid();
+  if (!roll.rerollRequired && roll.summary?.naturalD20 !== undefined) {
+    const natural =
+      roll.mode === 'advantage'
+        ? Math.max(...roll.values)
+        : roll.mode === 'disadvantage'
+          ? Math.min(...roll.values)
+          : roll.values[0];
+    if (!singleD20 || roll.summary.naturalD20 !== natural) invalid();
+  }
   for (const [index, die] of physics.entries()) {
     const playerDie = die?.type === 'physical-die';
     let definition = null;

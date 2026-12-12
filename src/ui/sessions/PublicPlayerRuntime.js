@@ -240,6 +240,7 @@ export default class PublicPlayerRuntime {
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
           publicWeaponVisual: actor.weaponVisual ?? null,
+          publicCombatStance: actor.combatStance ?? null,
           publicSizeMultiplier: actor.sizeMultiplier ?? 1,
           creatureSize: actor.creatureSize || 'medium',
           owned: actor.owned,
@@ -265,6 +266,7 @@ export default class PublicPlayerRuntime {
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
         publicWeaponVisual: actor.weaponVisual ?? null,
+        publicCombatStance: actor.combatStance ?? null,
         publicSizeMultiplier: actor.sizeMultiplier ?? 1,
         creatureSize: actor.creatureSize || 'medium',
         owned: actor.owned,
@@ -529,6 +531,7 @@ export default class PublicPlayerRuntime {
         actor.prone,
         actor.hold,
         actor.weaponVisual,
+        actor.combatStance,
       ]);
       let entry = this.logicalActors.get(key);
       if (!entry) {
@@ -548,6 +551,7 @@ export default class PublicPlayerRuntime {
           conditions: actor.prone ? ['prone'] : [],
           publicSizeMultiplier: actor.sizeMultiplier,
           publicWeaponVisual: actor.weaponVisual ?? null,
+          publicCombatStance: actor.combatStance ?? null,
           presentationOnly: true,
         };
         entry = { token, signature: null };
@@ -568,6 +572,7 @@ export default class PublicPlayerRuntime {
         gridX: Math.floor(actor.world.x / map.grid.tileWorldSize),
         gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
         publicWeaponVisual: actor.weaponVisual ?? null,
+        publicCombatStance: actor.combatStance ?? null,
       });
       await adapter.refreshTokenWeapon?.(entry.token);
       await adapter.updatePresentationToken(entry.token, {

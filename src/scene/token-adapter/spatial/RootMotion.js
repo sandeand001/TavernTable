@@ -79,6 +79,7 @@ function _neutralizeRootMotion(tokenEntry) {
         bone.position.z = basePosition?.z || 0;
       }
     }
+    if (manualState.combatPlacement) this._advanceCombatContact(tokenEntry, manualState);
     return;
   }
   if (this._neutralizeProneRoot(tokenEntry, roots)) return;

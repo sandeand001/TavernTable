@@ -112,6 +112,26 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('a dagger prefers a viable adjacent melee target over an earlier distant thrown candidate', async () => {
+  const dagger = library.add(caster.characterSheetId, 'item:dagger', { equip: true });
+  gm.placedTokens.unshift({
+    id: 'far-enemy',
+    characterSheetId: library.create('Distant enemy'),
+    world: { x: 6.5, y: 0, z: 1.5 },
+    allegiance: 'hostile',
+  });
+  const { result } = await choose(`attack:${dagger}`);
+  const mode = controller.root.querySelector('[aria-label="Targeting weapon mode"]');
+  expect(mode.value).toBe('melee');
+  mode.value = 'thrown';
+  mode.dispatchEvent(new Event('change'));
+  expect(controller.root.querySelector('[aria-label="Targeting weapon mode"]').value).toBe(
+    'thrown'
+  );
+  controller.root.querySelector('[aria-label="Cancel targeting"]').click();
+  expect((await result).cancelled).toBe(true);
+});
+
 test('only committed attacks and spells start their corresponding creature visuals', async () => {
   session.targeting = null;
   context.services.targeting = null;
@@ -125,20 +145,31 @@ test('only committed attacks and spells start their corresponding creature visua
   expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
   expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
   commit.mockRestore();
-  expect(await performPlayAction(context, 'attack:unarmed')).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch');
+  const unarmed = await performPlayAction(context, 'attack:unarmed');
+  expect(unarmed.visual.actionId).toBe('action-punch');
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch', {
+    animationKey: unarmed.visual.animationKey,
+  });
   const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
-  expect(await performPlayAction(context, `attack:${sword}`)).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-sword-strike');
-  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
-  expect(await performPlayAction(context, `attack:${bow}`)).toBeTruthy();
+  const blade = await performPlayAction(context, `attack:${sword}`);
+  expect(blade.visual.actionId).toMatch(/^combat-blade-(?:cycle-[ab]|[abc])$/);
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
-    'action-ranged-attack'
+    blade.visual.actionId,
+    { animationKey: blade.visual.animationKey }
+  );
+  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
+  const ranged = await performPlayAction(context, `attack:${bow}`);
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    'action-ranged-attack',
+    { animationKey: ranged.visual.animationKey }
   );
   const spell = addSpell('spell:mage-hand');
-  expect(await performPlayAction(context, spell)).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick');
+  const casting = await performPlayAction(context, spell);
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick', {
+    animationKey: casting.visual.animationKey,
+  });
 });
 
 test('two free-play characters finish independent sheet actions while the first roll is still pending', async () => {

@@ -19,6 +19,8 @@ import { movementSpeed } from '../../rules/flight.js';
 import { getTokenTravelMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
+import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
+import { resolveMeleeAttack } from './combat/AttackResolution.js';
 import {
   actionTargetingEffect,
   advanceTargetingEffects,
@@ -652,6 +654,24 @@ export default class CombatSession {
           ...(selected ? { targetingSelection: selected } : {}),
           ...(completedTargetRolls.length ? { targetRolls: completedTargetRolls } : {}),
         };
+        const previousVisual = session.histories
+          .get(character.id)
+          ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;
+        let visual = combatVisualForUse(result, character, session.library.catalog, previousVisual);
+        if (supportsMeleeContact(visual) && this.targeting?.getAttackTarget) {
+          const targetId = selected?.targets?.[0]?.tokenId;
+          const target = targetId ? this.targeting.getAttackTarget(targetId) : null;
+          const resolved = resolveMeleeAttack({
+            action: result,
+            library: session.library,
+            actor: ticket.token,
+            target,
+            reactionsRemaining: target && session.active ? session._state(target).reactions : 1,
+            readied: !!(target && session.active && session._state(target).readied),
+          });
+          if (resolved) visual = { ...visual, ...resolved };
+        }
+        if (visual) result.visual = visual;
         session.effects = session.effects.filter((effect) => !replaces(effect));
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {

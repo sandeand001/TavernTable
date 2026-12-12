@@ -127,6 +127,25 @@ export function sceneActorPlacement(scene, actor) {
   };
 }
 
+export function combatTargetMatchesScene(scene, visual) {
+  const targetId = visual.resolution?.targetId;
+  if (!targetId) return true;
+  const target = scene.creatures.find((actor) => actor.id === targetId);
+  if (!target) return false;
+  const contact = visual.contact;
+  if (!contact) return true;
+  const placement = sceneActorPlacement(scene, target);
+  return (
+    contact.targetId === target.id &&
+    contact.mapId === placement.mapId &&
+    placement.pose.kind === 'ground' &&
+    Math.abs(contact.facingAngle - placement.facingAngle) < 1e-6 &&
+    ['x', 'y', 'z'].every(
+      (axis) => Math.abs(contact.origin[axis] - placement.pose.world[axis]) < 1e-6
+    )
+  );
+}
+
 export function receiptVisualPresentation(commandId, receipt, scene) {
   const visual =
     receipt.kind === 'emote'
@@ -430,7 +449,7 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   publishStableSharedMovement(adapter, token, from, next, pending.motion.kind);
 }
 
-function recordSharedVisual(token, { actionId, animationKey, cover }) {
+function recordSharedVisual(token, { actionId, animationKey, cover, contact, resolution }) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
   if (!autosave?.ready || library?.store?.wantsSharedPresentations?.(library.campaign.id) !== true)
@@ -444,6 +463,8 @@ function recordSharedVisual(token, { actionId, animationKey, cover }) {
     kind: 'emote',
     actionId,
     animationKey,
+    ...(contact ? { contact: clone(contact) } : {}),
+    ...(resolution ? { resolution: clone(resolution) } : {}),
     placement: cover
       ? {
           ...clone(from),
@@ -690,7 +711,11 @@ function getSharedPresentations(scene) {
   }
   for (const [token, entry] of this._sharedVisualPresentations || []) {
     const actor = scene.creatures.find((actor) => actor.id === token.id);
-    if (!actor || !samePlacement(entry.placement, sceneActorPlacement(scene, actor))) {
+    if (
+      !actor ||
+      !samePlacement(entry.placement, sceneActorPlacement(scene, actor)) ||
+      !combatTargetMatchesScene(scene, entry)
+    ) {
       this._sharedVisualPresentations.delete(token);
       continue;
     }

@@ -204,6 +204,7 @@ async function table(
     npcUpdates = {},
     characterUpdates = {},
     spells = [],
+    equipment = [],
     activeTurn = true,
     placed = true,
     flightHeightFeet = null,
@@ -231,6 +232,8 @@ async function table(
       const spellId = await opened.library.add(characterId, entryId);
       await opened.library.prepare(characterId, spellId, true);
     }
+    for (const entryId of equipment)
+      await opened.library.add(characterId, entryId, { equip: true });
     const privateId = await opened.library.create('Private NPC');
     await opened.library.edit(privateId, { notes: 'DM SECRET NOTES', ...npcUpdates });
     scene = sceneState({ ruleset, characterId, name: 'Owned hero' });
@@ -314,11 +317,140 @@ async function table(
   };
 }
 
+test('committed blade variants reach player receipts once and survive duplicate requests', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+    npcUpdates: { acBonus: -10 },
+    equipment: ['item:longsword'],
+  });
+  let state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const records = state.records;
+  expect(state.publicScene.actors.every((actor) => actor.combatStance === null)).toBe(true);
+  const character = JSON.parse(
+    records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  );
+  const sword = character.equipment.find((item) => item.entryId === 'item:longsword');
+  let assets = state.publicScene.assets;
+  let previousVisual;
+  for (let index = 0; index < 3; index++) {
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: `attack:${sword.id}`,
+        choice: {},
+        targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    };
+    const accepted = await settleFallCommand(player, campaignId, command);
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() => validatePlayerCommandResult(result, { cachedAssets: assets })).not.toThrow();
+    expect(result.receipt).toHaveProperty('visual');
+    expect(result.receipt.visual.actionId).toMatch(/^combat-blade-/);
+    expect(result.receipt.visual.actionId).not.toBe(previousVisual?.actionId);
+    const natural = result.receipt.roll.summary.naturalD20;
+    expect(natural).toBeGreaterThanOrEqual(1);
+    expect(natural).toBeLessThanOrEqual(20);
+    expect(result.receipt.visual.resolution).toEqual({
+      targetId: 'token-2',
+      result: natural === 1 ? 'miss' : 'hit',
+    });
+    if (natural === 1) expect(result.receipt.visual.contact).toBeUndefined();
+    else
+      expect(result.receipt.visual.contact).toEqual({
+        targetId: 'token-2',
+        result: 'hit',
+        origin: { x: 2.5, y: 0, z: 1.5 },
+        mapId: 'map-main',
+        facingAngle: 0,
+        weapon: 'sword',
+      });
+    expect(
+      result.state.publicScene.updates.find(
+        (update) => update.kind === 'emote' && update.commandId === result.commandId
+      )
+    ).toMatchObject(result.receipt.visual);
+    expect(result.state.records).toEqual(records);
+    const repeated = await player.request('playerCommand', [campaignId, accepted.submittedCommand]);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.result.outcome).toBe('duplicate');
+    expect(repeated.body.result.receipt.visual).toEqual(result.receipt.visual);
+    expect(repeated.body.result.state.publicScene.updates).toEqual([]);
+    previousVisual = result.receipt.visual;
+    state = result.state;
+    assets = state.publicScene.assets || assets;
+  }
+}, 30000);
+
+test('a committed dagger uses the stepping cycle on the authoritative player path', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+    equipment: ['item:dagger'],
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const character = JSON.parse(
+    state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  );
+  const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+  const result = await settleFallCommand(player, campaignId, {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: {
+      actionId: `attack:${dagger.id}`,
+      choice: {},
+      targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+    },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body.result.receipt.visual).toMatchObject({
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+  });
+}, 30000);
+
+test('combat guard intent reaches every visible actor without publishing private class data', async () => {
+  const { player } = await table('2024', {
+    npcPosition: { gridX: 2, gridY: 1 },
+    equipment: ['item:longsword'],
+  });
+  const response = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  expect(response.status).toBe(200);
+  const state = response.body.result;
+  expect(validatePlayerState(state)).toBe(state);
+  expect(state.publicScene.actors.find((actor) => actor.id === 'token-1')).toMatchObject({
+    combatStance: 'melee',
+  });
+  const defender = state.publicScene.actors.find((actor) => actor.id === 'token-2');
+  expect(defender).toMatchObject({ combatStance: 'unarmed' });
+  expect(defender).not.toHaveProperty('classId');
+  expect(defender).not.toHaveProperty('equipment');
+}, 30000);
+
 async function settleFallCommand(player, campaignId, initialCommand) {
   let command = initialCommand;
   for (let attempt = 0; attempt < 12; attempt++) {
     const response = await player.request('playerCommand', [campaignId, command]);
-    if (response.status !== 200 || !response.body.result.receipt.rerollRequired) return response;
+    if (response.status !== 200 || !response.body.result.receipt.rerollRequired)
+      return { ...response, submittedCommand: command };
     const current = await player.request('playerState', [
       { observerTokenId: command.observerTokenId },
     ]);

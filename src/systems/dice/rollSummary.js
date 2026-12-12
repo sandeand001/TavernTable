@@ -3,17 +3,26 @@ export function copyRollSummary(summary) {
     !summary ||
     typeof summary !== 'object' ||
     Array.isArray(summary) ||
-    Object.keys(summary).some((key) => !['label', 'total', 'breakdown'].includes(key)) ||
+    Object.keys(summary).some(
+      (key) => !['label', 'total', 'breakdown', 'naturalD20'].includes(key)
+    ) ||
     typeof summary.label !== 'string' ||
     summary.label.length > 1000 ||
     !Number.isSafeInteger(summary.total) ||
     typeof summary.breakdown !== 'string' ||
     !summary.breakdown.length ||
-    summary.breakdown.length > 10000
+    summary.breakdown.length > 10000 ||
+    (summary.naturalD20 !== undefined &&
+      (!Number.isInteger(summary.naturalD20) || summary.naturalD20 < 1 || summary.naturalD20 > 20))
   ) {
     throw new Error('The roll summary has invalid fields');
   }
-  return { label: summary.label, total: summary.total, breakdown: summary.breakdown };
+  return {
+    label: summary.label,
+    total: summary.total,
+    breakdown: summary.breakdown,
+    ...(summary.naturalD20 === undefined ? {} : { naturalD20: summary.naturalD20 }),
+  };
 }
 
 export function buildRollBreakdown({ expression, terms, mode, total, physical, digitalReason }) {

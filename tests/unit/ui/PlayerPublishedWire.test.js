@@ -54,6 +54,19 @@ test('public actor size accepts finite positive scaling and rejects invalid dime
   }
 });
 
+test('public combat stance intent accepts only reviewed presentation families', () => {
+  const state = JSON.parse(JSON.stringify(wire.observerState));
+  const actor = state.publicScene.actors[0];
+  for (const profile of [null, 'melee', 'heavy', 'unarmed', 'magic', 'ranged', 'shield']) {
+    actor.combatStance = profile;
+    expect(validatePlayerState(state)).toBe(state);
+  }
+  for (const profile of ['wizard', '', 1, { classId: 'fighter' }]) {
+    actor.combatStance = profile;
+    expect(() => validatePlayerState(state)).toThrow();
+  }
+});
+
 test('adjoining-room previews reject private map metadata and malformed geometry', () => {
   const state = JSON.parse(JSON.stringify(wire.observerState));
   const encoded = (values) => Buffer.from(new Float32Array(values).buffer).toString('base64');
@@ -86,6 +99,7 @@ test('connected-room model metadata must be complete and finite', () => {
     poseKind: 'ground',
     prone: false,
     sizeMultiplier: 1,
+    combatStance: 'melee',
   };
   state.publicScene.glimpses = [
     {
@@ -97,6 +111,9 @@ test('connected-room model metadata must be complete and finite', () => {
     },
   ];
   expect(() => validatePlayerState(state)).not.toThrow();
+  actor.combatStance = 'private-class';
+  expect(() => validatePlayerState(state)).toThrow(/adjoining-room actor/i);
+  actor.combatStance = 'melee';
   delete actor.poseKind;
   expect(() => validatePlayerState(state)).toThrow(/adjoining-room actor/i);
   actor.poseKind = 'ground';

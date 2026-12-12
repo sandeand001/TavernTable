@@ -1,11 +1,51 @@
 Universal Animation Library 2
 Creator: Quaternius
 Source: https://quaternius.itch.io/universal-animation-library-2
-Acquired: 2026-11-20
-Acquired tier: Standard
+Standard acquired: 2026-11-20
+Source acquired: 2026-12-11
+Current acquired tier: Source
 License: CC0 1.0 Universal
 License URL: https://creativecommons.org/publicdomain/zero/1.0/
-Included license: contents/Universal Animation Library 2[Standard]/License.txt
+Source archive: Universal Animation Library 2[Source].zip
+Source contents: contents/Source/
+Included Source license: contents/Source/License.txt
+Retained Standard license: contents/Universal Animation Library 2[Standard]/License.txt
 
-Standard is a partial free tier. Selected in-place sword clips are included in
-UAL2-Combat.glb and mapped to the humanoid rig at runtime.
+The Source archive has 16 files, including Blender sources, in-place and
+root-motion GLB/FBX exports, setup images, the author's optional Blender
+addon, and a separate female reference mannequin. The addon was retained,
+not installed or executed. All ZIP entries passed CRC validation; all
+extracted files match their archive-entry SHA-256.
+
+The main GLB contains 134 named entries: 133 motion clips and one A_TPose
+reference. This adds 91 clips beyond the retained 43-entry Standard export.
+The female mannequin GLB is byte-identical to the retained Standard copy
+and contains no motion library; retarget clips from the main library.
+Exact archive/file fingerprints and retained Standard provenance are recorded
+in assets/animated-sprites/source-packs/SOURCE-PACK-MANIFEST.json.
+Clip paths, durations, categories,
+runtime use and implementation tasks are in docs/ANIMATION-INVENTORY.csv.
+
+The existing UAL2-Combat.glb and UAL2-Furniture.glb runtime subsets retain
+their Standard provenance and unchanged bytes. The full Source pack is
+cataloged, not automatically enabled. Raw archives and contents remain
+Git-ignored and excluded from frontend delivery by project policy, not by a
+CC0 redistribution restriction. See docs/proposals/quaternius-animation-rollout.md.
+
+Legacy Source-derived runtime subset: assets/animated-sprites/UAL2-Melee.glb.
+Three prepared cuts use Sword_Regular_A + Sword_Regular_A_Rec,
+Sword_Regular_B + Sword_Regular_B_Rec, and Sword_Regular_C. The derivative
+contains the animation hierarchy and no character geometry or textures.
+Its source/output fingerprints and original timings are recorded in
+assets/animated-sprites/UAL2-Melee.manifest.json. The original Standard runtime
+bundles remain unchanged. Six unprotected appearances pass actual-rig checks;
+encrypted-rig verification and user visual acceptance are still pending.
+B/C cuts participate in automatic sword/axe variety after a runtime preparation
+transition that does not consume their opening strike frames. A remains for
+saved-visual compatibility. All subset files retain their original bytes.
+
+Source-derived guard subset: assets/animated-sprites/UAL2-CombatStances.glb.
+It contains Sword_Heavy_A, Bow_Aim_Neutral and Idle_Shield_Loop, without
+character geometry or textures. The heavy guard holds the attack's opening
+pose; it does not play an extra attack. Source/output fingerprints are
+recorded in assets/animated-sprites/UAL2-CombatStances.manifest.json.

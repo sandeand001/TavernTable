@@ -19,7 +19,7 @@ async function validateMovementPresentations({ root, previous, scene, presentati
     throw invalid('Shared movement requires a valid scene and bounded unique presentations');
   const [
     { validatePlayerMotion, validatePlayerVisual, validatePlayerDicePresentation },
-    { samePlacement, sceneActorPlacement },
+    { samePlacement, sceneActorPlacement, combatTargetMatchesScene },
   ] = await Promise.all([
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'PlayerPublicProtocol.js')).href),
     import(
@@ -61,7 +61,8 @@ async function validateMovementPresentations({ root, previous, scene, presentati
       if (
         !actor ||
         !previous?.creatures.some(({ id }) => id === entry.tokenId) ||
-        !samePlacement(entry.placement, sceneActorPlacement(scene, actor))
+        !samePlacement(entry.placement, sceneActorPlacement(scene, actor)) ||
+        !combatTargetMatchesScene(scene, entry)
       )
         throw invalid('The visual action must match a real committed actor');
       continue;
@@ -115,7 +116,7 @@ async function visibleMovementPresentations({
   const [
     { default: CampaignWorld },
     { physicalSightObstacles },
-    { samePlacement, coalesceMovementPresentations },
+    { samePlacement, coalesceMovementPresentations, combatTargetMatchesScene },
   ] = await Promise.all([
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CampaignWorld.js')).href),
     import(pathToFileURL(path.join(root, 'src', 'campaigns', 'CreatureVisibility.js')).href),
@@ -191,6 +192,8 @@ async function visibleMovementPresentations({
       entry.charactersRevision > state.revision ||
       (sinceSceneRevision !== undefined && entry.sceneRevision <= sinceSceneRevision) ||
       !previouslyVisible.has(entry.tokenId) ||
+      (entry.resolution && !actors.has(entry.resolution.targetId)) ||
+      !combatTargetMatchesScene(scene, entry) ||
       !samePlacement(entry.placement, actor) ||
       ![...(entry.from ? [entry.from] : []), entry.placement].every(
         (point) =>

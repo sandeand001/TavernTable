@@ -27,7 +27,7 @@ const DEFAULT_COMMANDS = [
     description: 'Visual actions for a stationary, grounded creature. No gameplay rules.',
     icon: '\u2728',
     accent: '#a5b4fc',
-    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'actions'),
+    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'actions' && !action.hidden),
   },
   {
     id: 'take-flight',
@@ -83,7 +83,10 @@ function _registerCommand(map, command) {
   }
 }
 
-const TOKEN_COMMAND_LOOKUP = TOKEN_COMMANDS.reduce((map, command) => {
+const TOKEN_COMMAND_LOOKUP = [
+  ...TOKEN_COMMANDS,
+  ...MANUAL_ACTIONS.filter((action) => action.hidden),
+].reduce((map, command) => {
   _registerCommand(map, command);
   return map;
 }, Object.create(null));

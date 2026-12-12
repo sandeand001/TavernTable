@@ -2,6 +2,7 @@ import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { restoreTargetingEffects } from './targetingEffects.js';
 import { validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geometry.js';
+import { copyCombatVisual } from './ActionVisuals.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -122,6 +123,10 @@ export function restoreCombat(data, tokens, library) {
       }
       const entry = clone(source);
       if (entry.rollResult !== undefined) entry.rollResult = copyRollSummary(entry.rollResult);
+      if (entry.visual !== undefined) {
+        if (entry.type !== 'use') fail();
+        entry.visual = copyCombatVisual(entry.visual);
+      }
       if (entry.targetingSelection !== undefined) validateTargetingRecord(entry.targetingSelection);
       if (entry.targetRolls !== undefined) {
         entry.targetRolls = validateTargetRolls(entry.targetRolls, entry.targetingSelection);

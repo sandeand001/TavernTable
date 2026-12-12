@@ -236,7 +236,21 @@ async function executePlayAction(context, actionId, choice) {
         );
         if (visual) {
           await token.__threeMeshPromise;
-          await adapter.playTokenAction(token, visual.actionId);
+          const availability = adapter.getManualActionAvailability?.(token, visual.actionId);
+          if (availability && !availability.allowed) {
+            visualWarning = ` Animation unavailable: ${availability.reason}`;
+          } else {
+            await adapter.playTokenAction(token, visual.actionId, {
+              animationKey: visual.animationKey,
+              ...(visual.contact ? { contact: visual.contact } : {}),
+              ...(visual.resolution ? { resolution: visual.resolution } : {}),
+            });
+            if (visual.resolution?.result === 'pending')
+              visualWarning = ' Contact animation awaits finalized attack/defence details.';
+            else if (visual.resolution?.result === 'hit' && !visual.contact)
+              visualWarning =
+                ' No compatible paired contact is available for this pose or location.';
+          }
         }
       } catch (error) {
         visualWarning = ` Animation unavailable: ${error.message}`;

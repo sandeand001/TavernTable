@@ -7,7 +7,9 @@ import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js'
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
+import { isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
+import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
   SHAPED_CAVERN_EXTERIOR_VERSION,
@@ -47,6 +49,8 @@ const id = (value) =>
   !value.startsWith('assigned-sheet-');
 const revision = (value) => Number.isSafeInteger(value) && value >= 0;
 const feet = (value) => Number.isFinite(value) && value >= 0;
+const combatStance = (value) =>
+  value === null || (typeof value === 'string' && Object.hasOwn(COMBAT_STANCES, value));
 const point = (value) =>
   only(value, ['x', 'y', 'z']) && ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis]));
 const invalid = (message = 'The host returned an invalid public player snapshot') => {
@@ -730,15 +734,22 @@ export function validatePlayerDicePresentation(entry, maps = null) {
 }
 
 export function scopePlayerReceipt(receipt, state) {
+  const result = structuredClone(receipt);
+  const targetId = result.visual?.resolution?.targetId;
   const maps = new Set(state.maps.map(({ id }) => id));
+  if (
+    targetId &&
+    (!state.publicScene?.actors.some((actor) => actor.id === targetId) ||
+      (result.visual.contact && !maps.has(result.visual.contact.mapId)))
+  )
+    delete result.visual;
   const placements = [
     ...(receipt.from ? [receipt.from] : []),
     ...(receipt.motion ? [receipt.motion.from, ...receipt.motion.route] : []),
     ...(receipt.placement ? [receipt.placement] : []),
     ...(receipt.route || []),
   ];
-  if (placements.every((placement) => maps.has(placement.mapId))) return structuredClone(receipt);
-  const result = structuredClone(receipt);
+  if (placements.every((placement) => maps.has(placement.mapId))) return result;
   delete result.motion;
   delete result.route;
   delete result.placement;
@@ -778,19 +789,11 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     invalid('The public command receipt contains unsupported or private data');
   if (receipt.budget) validateBudget(receipt.budget);
   if (receipt.visual !== undefined) {
-    const action = getTokenCommand(receipt.visual?.actionId);
     if (
       receipt.kind !== 'action.use' ||
       receipt.rerollRequired ||
-      !only(receipt.visual, ['actionId', 'animationKey']) ||
-      !action ||
-      ![
-        'action-punch',
-        'action-sword-strike',
-        'action-ranged-attack',
-        'action-cast-quick',
-      ].includes(action.id) ||
-      action.animation?.key !== receipt.visual.animationKey
+      !isCombatVisual(receipt.visual) ||
+      receipt.visual.resolution?.targetId === receipt.tokenId
     )
       invalid('The committed action has an invalid visual presentation');
   }
@@ -890,6 +893,8 @@ export function validatePlayerVisual(entry, maps = null) {
       'charactersRevision',
       'actionId',
       'animationKey',
+      'contact',
+      'resolution',
       'placement',
       'from',
     ]) ||
@@ -907,6 +912,33 @@ export function validatePlayerVisual(entry, maps = null) {
   )
     invalid('The visual presentation is not a canonical actor action');
   validatePlayerPlacement(entry.placement, maps);
+  if (entry.contact !== undefined || entry.resolution !== undefined) {
+    if (
+      !isCombatVisual({
+        actionId: entry.actionId,
+        animationKey: entry.animationKey,
+        ...(entry.contact !== undefined ? { contact: entry.contact } : {}),
+        ...(entry.resolution !== undefined ? { resolution: entry.resolution } : {}),
+      }) ||
+      entry.resolution?.targetId === entry.tokenId ||
+      (entry.contact && entry.contact.mapId !== entry.placement.mapId)
+    )
+      invalid('The paired combat presentation is invalid');
+    const map = entry.contact && maps?.get(entry.contact.mapId);
+    if (map) {
+      const tile = map.grid.tileWorldSize;
+      validatePlayerPlacement(
+        {
+          mapId: entry.contact.mapId,
+          gridX: Math.floor(entry.contact.origin.x / tile),
+          gridY: Math.floor(entry.contact.origin.z / tile),
+          facingAngle: entry.contact.facingAngle,
+          pose: { kind: 'ground', world: entry.contact.origin },
+        },
+        maps
+      );
+    }
+  }
   if (entry.actionId === 'action-cover') {
     validatePlayerPlacement(entry.from, maps);
     if (
@@ -1079,6 +1111,7 @@ function validateLogicalGlimpses(glimpses) {
           'prone',
           'sizeMultiplier',
           'weaponVisual',
+          'combatStance',
           'hold',
         ]) ||
         !id(actor.id) ||
@@ -1096,6 +1129,7 @@ function validateLogicalGlimpses(glimpses) {
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
         (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+        (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
             !only(actor.hold, ['clip', 'time']) ||
@@ -1217,6 +1251,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'portraitImage',
         'creatureSize',
         'weaponVisual',
+        'combatStance',
         'sizeMultiplier',
         'movement',
         'flags',
@@ -1231,6 +1266,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
       (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
       (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+      (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
       !only(actor.movement, ['mode', 'type']) ||

@@ -605,6 +605,42 @@ test('Combat hides spent action choices, retains the second attack and keeps dam
   expect(sheets.gameManager.characterServices.combat.status(token).actions).toBe(0);
 });
 
+test('an airborne spell keeps flight and reports an unavailable grounded animation without playing it', async () => {
+  const error = jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
+  await sheets.open(token);
+  const id = token.characterSheetId;
+  services.library.edit(id, {
+    classId: 'wizard',
+    level: 7,
+    abilities: { intelligence: 16 },
+    fallTraits: { flySpeed: 40 },
+  });
+  const darkness = services.library.add(id, 'spell:darkness');
+  services.library.prepare(id, darkness, true);
+  token.flightActive = true;
+  token.world = { x: 1.5, y: 3, z: 1.5 };
+  const adapter = sheets.gameManager.token3DAdapter;
+  adapter.getManualActionAvailability = jest.fn(() => ({
+    allowed: false,
+    reason: 'Reach the ground before playing a grounded visual action.',
+  }));
+  adapter.playTokenAction = jest
+    .fn()
+    .mockRejectedValue(new Error('Reach the ground before playing a grounded visual action.'));
+  await sheets.open(token);
+  sheets.root.querySelector('[data-sheet-section="spells"]').click();
+  sheets.root.querySelector(`[data-sheet-action="cast"][data-instance-id="${darkness}"]`).click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(services.library.get(id).slotsUsed[1]).toBe(1);
+  expect(services.library.get(id).concentration).toBe(darkness);
+  expect(token.flightActive).toBe(true);
+  expect(token.world.y).toBe(3);
+  expect(adapter.playTokenAction).not.toHaveBeenCalled();
+  expect(error).not.toHaveBeenCalled();
+  expect(sheets.root.textContent).toContain('Animation unavailable');
+});
+
 test('Spells, Equipment and Non-combat cannot bypass the active turn or restore resources by resting', async () => {
   const error = jest.spyOn(ErrorHandler.prototype, 'handle').mockImplementation(() => {});
   await sheets.open(token);

@@ -1622,11 +1622,77 @@ avoid duplicate weapons.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
-strikes use Punch, melee weapons use a generic sword strike, ranged weapons use
-a generic ranged gesture, and spells use Quick Spell. These are presentation
-only; the chosen displayed weapon does not change which attack is used.
+strikes use Punch. Compatible one-handed sword and axe appearances
+use a four-variant pool: complete UAL1 `Sword_Attack` and
+`Sword_Attack_Standing` cycles plus distinct UAL2 B/C cuts with authored
+recovery. Modular cuts blend into their opening poses while their strike
+clocks remain paused, then play the complete strike; the transition no longer
+consumes the opening attack frames. Short blades (daggers and handaxes) use the
+stepping cycle rather than translating a standing attack across the floor.
+The generic Sword Strike
+preview also uses the complete standing cycle. The incompatible UAL2 A cut
+remains readable for saved visuals but is not selected automatically.
+Each committed use saves one variant, avoids the
+previous variant when alternatives exist, and shares that exact choice with
+players; duplicate requests and reopening do not choose it again. Other melee
+weapons retain the generic strike, ranged weapons use a generic ranged gesture,
+and spells use Quick Spell. A weapon's first configured mode wins when any
+candidate is viable in that mode, so an adjacent melee target takes precedence
+over an earlier distant thrown candidate for a dagger. Explicit thrown modes
+remain selectable and still use the generic ranged presentation; dedicated
+throw/projectile animation remains future work.
+These are presentation only; the chosen displayed weapon does not change which
+attack is used.
+
+While combat is active, all eligible humanoid sprites on the map use a
+weapon/class-appropriate ready guard, not just the creature taking its turn.
+Selected equipment takes precedence: melee, two-handed, ranged and shield
+profiles are available; empty-handed casters use a magic guard and other
+unarmed creatures use a fighting guard. Attacks and hit reactions return to
+that guard. Ending a turn does not relax the map; ending combat does.
+Movement, prone recovery, furniture and flight keep their own pose handling.
+The visible weapon hand also uses an authored, retargeted finger grip outside
+combat; empty hands retain their animation and unequipping restores it.
+The handle is centred on its actual mesh cross-section and fitted into the
+posed hand's grasp cavity, outside the palm volume with opposing skin contact.
+Handle girth is fitted separately from blade length, including for daggers.
+Only handle geometry is adjusted: blade/axe/pick heads retain their authored
+width, and a minimum useful shaft size prevents needle-thin weapon silhouettes.
+These are visual poses, not the Ready action or an AC/resource bonus.
+Guard/model availability are separate: this does not add missing weapon models.
+Dedicated combat-entry/draw and exit sequences remain tracked in the TODO.
+
+Single-target, single-strike blade attacks now retain the kept natural d20 and
+compare the attack total against the target's current effective AC. Natural 1
+misses, natural 20 hits, and ties hit. Known available non-weapon reactions or a
+readied reaction leave the result pending; the full defensive-decision and
+finalization UI is not implemented yet.
+For supported adjacent, standing, grounded hits, the displayed blade is aligned
+to the target's actual posed skin using a bounded, clearance-checked visual
+lunge/turn. The authored impact pose is rendered even at uneven frame rates,
+then a trimmed hit reaction begins. Neither canonical placement/facing nor
+movement or Reaction resources change. Misses receive no paired hit reaction.
+For complete cycles, alignment waits through planted anticipation, moves during
+the authored step, holds through the post-strike plant and returns during
+recovery footwork rather than continuously sliding throughout the animation.
+The stepping cycle's lower-body return retraces its working approach; upper-body
+recovery continues forward. This avoids driving the body backward against
+forward-travelling recovery feet. These are retargeted playback adaptations;
+the original animation assets remain unchanged.
+Targeting rings/range outlines use depth-tested indicators beneath creature
+artwork, not foreground overlays; airborne/projection heights are retained.
+Damage/HP application remains manual. Defender dodges/blocks, unarmed/ranged
+outcomes and spell-attack choreography remain future work.
+AC-0 training targets still do not flinch on natural-1 misses; ordinary
+confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet
-available for prone or airborne attacks. Authorized players see visible
+available for prone or airborne attacks.
+Restart an already running local host and reload its clients after this update
+so both sides load the new command registrations.
+Automatic animation playback checks pose availability first; an unavailable
+grounded animation is reported in the sheet without turning a valid airborne
+spell cast into a rendering error or ending inherent flight.
+Authorized players see visible
 creatures' weapon appearances and committed animations without receiving their
 private inventories.
 

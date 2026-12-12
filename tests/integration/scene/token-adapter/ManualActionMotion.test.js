@@ -1,4 +1,5 @@
 import * as three from 'three';
+import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import snapshot from '../../../../assets/data/srd2014.json';
@@ -211,6 +212,39 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
       expect(f.data.current).toBe('idle');
     }
     expect(clips[0].duration).not.toBeCloseTo(clips[1].duration, 3);
+  });
+
+  test('Source blade cuts include authored recovery and preserve the actual rig placement', async () => {
+    const f = await fixture(type, 0);
+    const world = { ...f.token.world };
+    const facing = f.token.facingAngle;
+    for (const [command, key, duration] of [
+      ['combat-blade-a', 'combatBladeRegularA', 1.4],
+      ['combat-blade-b', 'combatBladeRegularB', 47 / 30],
+      ['combat-blade-c', 'combatBladeRegularC', 2],
+    ]) {
+      const before = handPositions(f);
+      await f.adapter.playTokenAction(f.token, command, { approved: true, animationKey: key });
+      const clip = f.data.actions[key].getClip();
+      expect(clip.duration).toBeCloseTo(duration, 5);
+      expect(clip.tracks.every((track) => Array.from(track.values).every(Number.isFinite))).toBe(
+        true
+      );
+      let handTravel = 0;
+      const preparation = getManualAction(command).playback.prepareDuration || 0;
+      for (let frame = 0; frame < Math.ceil((clip.duration + preparation) * 120) + 35; frame++) {
+        stepHumanoid(f);
+        handTravel = Math.max(
+          handTravel,
+          ...handPositions(f).map((hand, index) => hand.distanceTo(before[index]))
+        );
+        expect(f.token.world).toEqual(world);
+        expect(f.token.facingAngle).toBe(facing);
+      }
+      expect(handTravel).toBeGreaterThan(0.05);
+      expect(f.data.current).toBe('idle');
+      expect(f.adapter._getManualAnimationState(f.token)).toBeNull();
+    }
   });
 
   test('an approved Cover replays from its authorized origin instead of snapping to or moving past its committed stance', async () => {

@@ -122,3 +122,19 @@ test('refreshing an already-prone creature does not restart the held animation',
   f.adapter.syncProneState(f.token);
   expect(f.data.actions.prone.time).toBeCloseTo(0.8);
 });
+
+test('getting up returns to combat guard without dropping the outgoing ground correction', async () => {
+  const f = await fixture();
+  f.token.publicCombatStance = 'melee';
+  await f.adapter.syncCombatStances();
+  f.adapter.playStandUp(f.token);
+  pose(f, 'standUp', f.data.clips.standUp);
+  const state = f.adapter._movementStates.get(f.token);
+  const metrics = transition(f, 'standUp', 'combatMeleeIdle', () =>
+    f.adapter._advanceStandUp(state, 0)
+  );
+  expect(f.data.current).toBe('combatMeleeIdle');
+  expect(metrics.minimumWeight).toBeGreaterThan(0.995);
+  expect(metrics.peak).toBeLessThan(0.02);
+  expect(f.token.world).toEqual({ x: 5.5, y: 0, z: 4.5 });
+});

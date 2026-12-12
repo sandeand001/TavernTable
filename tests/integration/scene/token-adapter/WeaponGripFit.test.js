@@ -1,0 +1,190 @@
+import * as three from 'three';
+import {
+  createHumanoidFixture,
+  installHumanoidAssetFiles,
+} from '../../../helpers/humanoid-fixture.js';
+
+let restoreFiles;
+const fixtures = [];
+beforeAll(() => {
+  restoreFiles = installHumanoidAssetFiles();
+});
+afterEach(() => {
+  for (const f of fixtures.splice(0)) f.adapter.disposeMovementRange();
+});
+afterAll(() => restoreFiles());
+
+function skinSurfaces(root) {
+  root.updateMatrixWorld(true);
+  const surfaces = [];
+  root.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const geometry = mesh.geometry;
+    const points = Array.from({ length: geometry.getAttribute('position').count }, (_, index) =>
+      mesh.getVertexPosition(index, new three.Vector3()).applyMatrix4(mesh.matrixWorld)
+    );
+    const triangles = [];
+    const at = (index) => points[geometry.index?.getX(index) ?? index];
+    for (let index = 0; index < (geometry.index?.count ?? points.length); index += 3)
+      triangles.push(new three.Triangle(at(index), at(index + 1), at(index + 2)));
+    surfaces.push(triangles);
+  });
+  return surfaces;
+}
+
+function intersections(surface, origin, direction) {
+  const ray = new three.Ray(origin, direction);
+  const hit = new three.Vector3();
+  const distances = [];
+  for (const triangle of surface)
+    if (ray.intersectTriangle(triangle.a, triangle.b, triangle.c, false, hit)) {
+      const distance = hit.distanceTo(origin);
+      if (distance > 1e-6) distances.push(distance);
+    }
+  distances.sort((a, b) => a - b);
+  return distances.filter((distance, index) => !index || distance - distances[index - 1] > 1e-5);
+}
+
+function insideSkin(surfaces, point) {
+  return surfaces.some((surface) => {
+    let winding = 0;
+    for (const triangle of surface) {
+      const a = triangle.a.clone().sub(point);
+      const b = triangle.b.clone().sub(point);
+      const c = triangle.c.clone().sub(point);
+      const product = a.length() * b.length() * c.length();
+      const denominator =
+        product + a.dot(b) * c.length() + b.dot(c) * a.length() + c.dot(a) * b.length();
+      winding += Math.atan2(a.dot(b.clone().cross(c)), denominator) / (2 * Math.PI);
+    }
+    return Math.abs(winding) > 0.5;
+  });
+}
+
+function handleSection(weapon, center, axis) {
+  const points = [];
+  weapon.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const geometry = mesh.geometry;
+    const attribute = geometry.getAttribute('position');
+    const at = (index) =>
+      new three.Vector3()
+        .fromBufferAttribute(attribute, geometry.index?.getX(index) ?? index)
+        .applyMatrix4(mesh.matrixWorld);
+    for (let index = 0; index < (geometry.index?.count ?? attribute.count); index += 3) {
+      const triangle = [at(index), at(index + 1), at(index + 2)];
+      for (let edge = 0; edge < 3; edge++) {
+        const a = triangle[edge];
+        const b = triangle[(edge + 1) % 3];
+        const da = a.clone().sub(center).dot(axis);
+        const db = b.clone().sub(center).dot(axis);
+        if (da * db > 0 || Math.abs(da - db) < 1e-8) continue;
+        points.push(a.clone().lerp(b, da / (da - db)));
+      }
+    }
+  });
+  return [
+    ...new Map(
+      points.map((point) => [
+        point
+          .toArray()
+          .map((v) => v.toFixed(6))
+          .join(','),
+        point,
+      ])
+    ).values(),
+  ];
+}
+
+test.each([
+  ['knight', 'sword'],
+  ['mutant', 'axe'],
+  ['female-archer', 'dagger'],
+  ['mannequin', 'sword'],
+  ['armored-knight', 'axe'],
+  ['monk', 'dagger'],
+])('%s %s handle sits in the closed grasp, outside the actual palm volume', async (type, style) => {
+  const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
+  fixtures.push(f);
+  f.token.publicWeaponVisual = style;
+  await f.adapter.refreshTokenWeapon(f.token);
+  f.mesh.updateMatrixWorld(true);
+  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+  const center = weapon.getWorldPosition(new three.Vector3());
+  const surfaces = skinSurfaces(f.mesh);
+  const hand = f.mesh.getObjectByName('mixamorigRightHand');
+  const index = f.mesh.getObjectByName('mixamorigRightHandIndex1');
+  const outer = f.mesh.getObjectByName('mixamorigRightHandPinky1');
+  const palm = index
+    .getWorldPosition(new three.Vector3())
+    .add(outer.getWorldPosition(new three.Vector3()))
+    .multiplyScalar(0.5)
+    .lerp(hand.getWorldPosition(new three.Vector3()), 0.45);
+  expect(insideSkin(surfaces, palm)).toBe(true);
+  expect(insideSkin(surfaces, center)).toBe(false);
+  const axis = new three.Vector3(0, 1, 0).transformDirection(weapon.matrixWorld).normalize();
+  const u = new three.Vector3(1, 0, 0).transformDirection(weapon.matrixWorld).normalize();
+  const v = axis.clone().cross(u).normalize();
+  const palmWidth = f.mesh
+    .getObjectByName('mixamorigRightHandIndex1')
+    .getWorldPosition(new three.Vector3())
+    .distanceTo(
+      f.mesh.getObjectByName('mixamorigRightHandPinky1').getWorldPosition(new three.Vector3())
+    );
+  const fittedRadius = Math.max(
+    ...handleSection(weapon, center, axis).map((point) => point.distanceTo(center))
+  );
+  expect(fittedRadius).toBeGreaterThan(palmWidth * 0.065);
+  const nearest = new three.Vector3();
+  for (const offset of [-0.25, 0, 0.25]) {
+    const slice = center.clone().addScaledVector(axis, palmWidth * offset);
+    expect(insideSkin(surfaces, slice)).toBe(false);
+    const section = handleSection(weapon, slice, axis);
+    expect(section.length).toBeGreaterThan(0);
+    for (const point of section) {
+      if (!insideSkin(surfaces, point)) continue;
+      const penetration = Math.min(
+        ...surfaces.flatMap((triangles) =>
+          triangles.map((triangle) =>
+            triangle.closestPointToPoint(point, nearest).distanceTo(point)
+          )
+        )
+      );
+      expect(penetration).toBeLessThan(0.002);
+    }
+  }
+  let enclosed = 0;
+  for (let index = 0; index < 8; index++) {
+    const angle = (index * Math.PI) / 4;
+    const direction = u.clone().multiplyScalar(Math.cos(angle)).addScaledVector(v, Math.sin(angle));
+    const distances = surfaces.flatMap((surface) => intersections(surface, center, direction));
+    if (Math.min(...distances) < palmWidth) enclosed++;
+  }
+  expect(enclosed).toBeGreaterThanOrEqual(6);
+  const contacts = new Set();
+  for (const offset of [-0.25, 0, 0.25]) {
+    const point = center.clone().addScaledVector(axis, palmWidth * offset);
+    const radius = Math.max(
+      ...handleSection(weapon, point, axis).map((vertex) => vertex.distanceTo(point))
+    );
+    for (let index = 0; index < 8; index++) {
+      const angle = (index * Math.PI) / 4;
+      const direction = u
+        .clone()
+        .multiplyScalar(Math.cos(angle))
+        .addScaledVector(v, Math.sin(angle));
+      const distance = Math.min(
+        ...surfaces.flatMap((surface) => intersections(surface, point, direction))
+      );
+      if (distance <= radius + 0.003) contacts.add(index);
+    }
+  }
+  expect(
+    [...contacts].some((a) =>
+      [...contacts].some((b) => {
+        const separation = Math.abs(a - b);
+        return separation >= 2 && separation <= 6;
+      })
+    )
+  ).toBe(true);
+});

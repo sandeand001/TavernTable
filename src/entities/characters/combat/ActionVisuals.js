@@ -1,6 +1,91 @@
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
+import { equippedWeaponVisual, weaponVisualForEntry } from '../../../config/WeaponVisualCatalog.js';
+import { copyAttackResolution, isAttackResolution } from './AttackResolution.js';
 
-export function combatVisualForUse(action, character, catalog) {
+const BLADE_ACTIONS = [
+  'combat-blade-cycle-a',
+  'combat-blade-cycle-b',
+  'combat-blade-b',
+  'combat-blade-c',
+];
+const CONTACT_ACTIONS = [...BLADE_ACTIONS, 'combat-blade-a'];
+const ONE_HANDED_BLADES = new Set(['sword', 'axe', 'handaxe', 'dagger']);
+const COMBAT_ACTIONS = new Set([
+  ...CONTACT_ACTIONS,
+  'action-punch',
+  'action-sword-strike',
+  'action-ranged-attack',
+  'action-cast-quick',
+]);
+
+export function isCombatContact(contact) {
+  const identifier = (value) =>
+    typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
+  return !!(
+    contact &&
+    typeof contact === 'object' &&
+    !Array.isArray(contact) &&
+    Object.keys(contact).every((key) =>
+      ['targetId', 'result', 'origin', 'mapId', 'facingAngle', 'weapon'].includes(key)
+    ) &&
+    identifier(contact.targetId) &&
+    identifier(contact.mapId) &&
+    contact.result === 'hit' &&
+    ONE_HANDED_BLADES.has(contact.weapon) &&
+    Number.isFinite(contact.facingAngle) &&
+    contact.origin &&
+    typeof contact.origin === 'object' &&
+    !Array.isArray(contact.origin) &&
+    Object.keys(contact.origin).length === 3 &&
+    ['x', 'y', 'z'].every(
+      (axis) => Number.isFinite(contact.origin[axis]) && Math.abs(contact.origin[axis]) <= 1000000
+    )
+  );
+}
+
+export function copyCombatContact(contact) {
+  if (!isCombatContact(contact)) throw new Error('The committed melee contact is invalid');
+  return { ...contact, origin: { ...contact.origin } };
+}
+
+export function supportsMeleeContact(visual) {
+  return CONTACT_ACTIONS.includes(visual?.actionId);
+}
+
+export function isCombatVisual(visual) {
+  const definition = getManualAction(visual?.actionId);
+  return !!(
+    visual &&
+    typeof visual === 'object' &&
+    !Array.isArray(visual) &&
+    Object.keys(visual).every((key) =>
+      ['actionId', 'animationKey', 'contact', 'resolution'].includes(key)
+    ) &&
+    COMBAT_ACTIONS.has(visual.actionId) &&
+    definition?.animation?.key &&
+    definition.animation.key === visual.animationKey &&
+    (visual.resolution === undefined ||
+      (supportsMeleeContact(visual) && isAttackResolution(visual.resolution))) &&
+    (visual.contact === undefined ||
+      (supportsMeleeContact(visual) &&
+        isCombatContact(visual.contact) &&
+        visual.resolution?.result === 'hit' &&
+        visual.resolution.targetId === visual.contact.targetId))
+  );
+}
+
+export function copyCombatVisual(visual) {
+  if (!isCombatVisual(visual)) throw new Error('The committed combat visual is invalid');
+  return {
+    actionId: visual.actionId,
+    animationKey: visual.animationKey,
+    ...(visual.resolution ? { resolution: copyAttackResolution(visual.resolution) } : {}),
+    ...(visual.contact ? { contact: copyCombatContact(visual.contact) } : {}),
+  };
+}
+
+export function combatVisualForUse(action, character, catalog, previousVisual = null) {
+  if (action.visual !== undefined) return copyCombatVisual(action.visual);
   let commandId;
   if (action.kind === 'spell' || action.isSpell) commandId = 'action-cast-quick';
   else if (action.npcAttack && action.roll?.attack)
@@ -13,9 +98,30 @@ export function combatVisualForUse(action, character, catalog) {
       const item = character.equipment.find(
         (entry) => entry.id === action.itemId && entry.equipped
       );
-      const weapon = item && catalog.get(item.entryId)?.weapon;
+      const entry = item && catalog.get(item.entryId);
+      const weapon = entry?.weapon;
       if (!weapon) throw new Error('The committed attack no longer has an equipped weapon');
-      commandId = weapon.range === 'ranged' ? 'action-ranged-attack' : 'action-sword-strike';
+      const mode = action.targetingSelection?.mode;
+      const ranged = mode ? mode !== 'melee' : weapon.range === 'ranged';
+      commandId = ranged ? 'action-ranged-attack' : 'action-sword-strike';
+      if (
+        !ranged &&
+        !weapon.properties.includes('two-handed') &&
+        ONE_HANDED_BLADES.has(weaponVisualForEntry(entry)) &&
+        ONE_HANDED_BLADES.has(equippedWeaponVisual(character, catalog))
+      ) {
+        if (typeof action.sequence !== 'string' || !action.sequence.length)
+          throw new Error('A committed blade strike requires a stable sequence');
+        let hash = 0x811c9dc5;
+        for (const part of action.sequence) hash = Math.imul(hash ^ part.charCodeAt(0), 0x01000193);
+        const style = equippedWeaponVisual(character, catalog);
+        const pool = ['dagger', 'handaxe'].includes(style)
+          ? BLADE_ACTIONS.slice(0, 1)
+          : BLADE_ACTIONS;
+        const alternatives = pool.filter((id) => id !== previousVisual?.actionId);
+        const eligible = alternatives.length ? alternatives : pool;
+        commandId = eligible[(hash >>> 0) % eligible.length];
+      }
     }
   }
   if (!commandId) return null;

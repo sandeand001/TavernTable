@@ -3,6 +3,31 @@ import TargetingOverlay from '../../../../src/scene/targeting/TargetingOverlay.j
 import { validateTargetingProfile } from '../../../../src/rules/targeting/profiles.js';
 import { inArea } from '../../../../src/rules/targeting/geometry.js';
 
+test('active attacker and target floor rings are occluded by creature geometry', () => {
+  const overlay = new TargetingOverlay(three, new three.Scene());
+  const actor = { id: 'attacker', world: { x: 0, y: 0, z: 0 }, allegiance: 'friendly' };
+  const target = { id: 'defender', world: { x: 1, y: 0, z: 0 }, allegiance: 'hostile' };
+  const board = { tileSize: 1, tokens: [actor, target], clearPath: () => true };
+  const profile = validateTargetingProfile({
+    version: 1,
+    kind: 'tokens',
+    rangeFeet: 5,
+    attack: true,
+  });
+  overlay.update(board, actor, profile, { targets: [{ tokenId: target.id, count: 1 }] }, []);
+  const rings = overlay.group
+    .getObjectsByProperty('isMesh', true)
+    .filter((mesh) => mesh.geometry.type === 'RingGeometry');
+  expect(rings).toHaveLength(2);
+  for (const ring of rings) {
+    expect(ring.material.depthTest).toBe(true);
+    expect(ring.material.depthWrite).toBe(false);
+    expect(ring.parent.renderOrder).toBeLessThan(0);
+    expect(ring.position.y).toBeCloseTo(0.025);
+  }
+  overlay.dispose();
+});
+
 test('a selected melee mode draws only its own range, not the thrown maximum', () => {
   const scene = new three.Scene(),
     overlay = new TargetingOverlay(three, scene);
@@ -25,7 +50,7 @@ test('a selected melee mode draws only its own range, not the thrown maximum', (
     ],
   });
   overlay.update(board, actor, profile, { mode: 'melee', targets: [] }, []);
-  const ranges = overlay.group.children.filter((node) => node.isLineLoop);
+  const ranges = overlay.group.getObjectsByProperty('isLineLoop', true);
   expect(ranges).toHaveLength(1);
   expect(Math.max(...ranges[0].geometry.attributes.position.array)).toBe(1);
   overlay.dispose();
@@ -136,7 +161,7 @@ test('persistent flight rings stay behind creature visuals, follow recipients an
   expect(scene.children).toEqual([]);
 });
 
-test('target-selection previews keep their foreground rings alongside persistent flight', () => {
+test('target-selection previews retain depth-tested rings alongside persistent flight', () => {
   const overlay = new TargetingOverlay(three, new three.Scene());
   const actor = {
     id: 'caster',
@@ -156,15 +181,18 @@ test('target-selection previews keep their foreground rings alongside persistent
   overlay.update(board, actor, profile, { mode: 'melee', targets: [] }, [
     { kind: 'flight', targetTokenIds: [actor.id] },
   ]);
-  const previewRings = overlay.group.children.filter(
-    (node) => node.isMesh && node.geometry.parameters.outerRadius === 0.36
-  );
+  const previewRings = overlay.group
+    .getObjectsByProperty('isMesh', true)
+    .filter((node) => node.isMesh && node.geometry.parameters.outerRadius === 0.36);
   expect(previewRings).toHaveLength(1);
-  expect(previewRings[0].material.depthTest).toBe(false);
-  expect(previewRings[0].parent).toBe(overlay.group);
+  expect(previewRings[0].material.depthTest).toBe(true);
+  expect(previewRings[0].parent.renderOrder).toBeLessThan(0);
   expect(previewRings[0].geometry.parameters.outerRadius).toBeCloseTo(0.36);
   expect(overlay.group.renderOrder).toBe(6);
-  expect(overlay.group.children.filter((node) => node.isLineLoop)).toHaveLength(1);
+  const ranges = overlay.group.getObjectsByProperty('isLineLoop', true);
+  expect(ranges).toHaveLength(1);
+  expect(ranges[0].material.depthTest).toBe(true);
+  expect(ranges[0].material.depthWrite).toBe(false);
   overlay.dispose();
 });
 
@@ -191,9 +219,10 @@ test('flight indicators follow ground projections without lifting targeting prev
     overlay.group.getObjectByName('FlightEffectIndicators').getObjectsByProperty('isMesh', true)[0];
   overlay.update(board, actor, profile, { mode: 'melee', targets: [] }, effects);
   expect(flightRing().position.toArray()).toEqual([2, 1.03, 3]);
-  expect(overlay.group.children.find((node) => node.isMesh).position.y).toBeCloseTo(8.025);
+  const previews = overlay.group.getObjectByName('ActiveTargetingIndicators');
+  expect(previews.getObjectsByProperty('isMesh', true)[0].position.y).toBeCloseTo(8.025);
   expect(
-    overlay.group.children.find((node) => node.isLineLoop).geometry.attributes.position.getY(0)
+    previews.getObjectsByProperty('isLineLoop', true)[0].geometry.attributes.position.getY(0)
   ).toBeCloseTo(8.025);
   actor.world.y = 12;
   overlay.update(board, null, null, null, effects);

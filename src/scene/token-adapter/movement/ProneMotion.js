@@ -99,7 +99,7 @@ function _neutralizeProneRoot(token, roots) {
   const mesh = state?.mesh || token.__threeMesh;
   const active = PRONE_ANIMATION_KEYS.has(data?.current);
   let supportWeight = active ? 1 : 0;
-  if (!active && data?.current === 'idle') {
+  if (!active && (data?.current === 'idle' || this._isCombatStanceKey?.(data?.current))) {
     for (const key of PRONE_ANIMATION_KEYS) {
       const action = data.actions[key];
       if (action?.isScheduled?.()) supportWeight += action.getEffectiveWeight();

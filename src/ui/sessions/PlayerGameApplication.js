@@ -573,6 +573,8 @@ export default class PlayerGameApplication {
             kind: 'emote',
             actionId: visual.actionId,
             animationKey: visual.animationKey,
+            ...(visual.contact ? { contact: visual.contact } : {}),
+            ...(visual.resolution ? { resolution: visual.resolution } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {
               mapId: actor.mapId,
@@ -583,6 +585,12 @@ export default class PlayerGameApplication {
             },
           }
         );
+        if (visual.resolution?.result === 'pending')
+          this.controls.status.textContent =
+            'Action saved. Contact animation awaits finalized attack/defence details.';
+        else if (visual.resolution?.result === 'hit' && !visual.contact)
+          this.controls.status.textContent =
+            'Action saved. Paired contact is unavailable for this pose or location.';
         if (receipt.receipt.kind === 'emote') return presented;
       } catch (error) {
         if (receipt.receipt.kind === 'emote') throw error;

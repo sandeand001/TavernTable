@@ -120,6 +120,9 @@ export default class TargetingController {
   beginQuery() {
     this.boardCache = null;
   }
+  getAttackTarget(tokenId) {
+    return this.gameManager.placedTokens.find((token) => token.id === tokenId) || null;
+  }
   effectRecipients() {
     return this.session.effects.flatMap((effect) =>
       effect.kind === 'flight' ? effect.targetTokenIds : []
@@ -220,7 +223,12 @@ export default class TargetingController {
       if (!available.allowed) throw new Error(available.reason);
       const profile = ticket.action.targeting;
       const mode =
-        available.candidates.find((target) => target.mode)?.mode || profile.modes?.[0]?.id || null;
+        profile.modes?.find((mode) =>
+          available.candidates.some((target) => target.mode === mode.id)
+        )?.id ||
+        available.candidates.find((target) => target.mode)?.mode ||
+        profile.modes?.[0]?.id ||
+        null;
       return await new Promise((resolve) => {
         this.active = {
           token,

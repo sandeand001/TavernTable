@@ -8,40 +8,295 @@
       "creator": "Quaternius",
       "name": "Universal Animation Library",
       "source": "https://quaternius.itch.io/universal-animation-library",
-      "tier": "Standard",
-      "archive": "animations/universal-animation-library-quaternius/Universal Animation Library[Standard].zip",
-      "contents": "animations/universal-animation-library-quaternius/contents",
-      "sha256": "CC73FC4E495B82958207316596317A3F40B9FA38065BDE1027937452DA537724",
-      "formats": ["FBX", "GLB"],
+      "tier": "Source",
+      "archive": "animations/universal-animation-library-quaternius/Universal Animation Library[Source].zip",
+      "contents": "animations/universal-animation-library-quaternius/contents/Source",
+      "sha256": "28F7528643B945FC8E95362DA16EE2218E82B1F4735460E707918047ED868ED5",
+      "formats": ["BLEND", "FBX", "GLB"],
       "license": "CC0 1.0",
-      "licenseFile": "contents/Universal Animation Library[Standard]/License.txt",
+      "licenseFile": "contents/Source/License.txt",
       "intendedUse": ["humanoid-locomotion", "combat", "emotes"],
       "runtime": {
         "path": "assets/animated-sprites/UAL1-Combat.glb",
-        "clips": ["Pistol_Shoot", "Spell_Simple_Shoot"]
+        "clips": ["Pistol_Shoot", "Spell_Simple_Shoot"],
+        "sourceTier": "Standard",
+        "sha256": "a907e79c185e7cc39938602dc476e24b7eff57cc6a9284d3064b5a994ddee95a",
+        "additionalLibraries": [
+          {
+            "path": "assets/animated-sprites/UAL-Furniture.glb",
+            "clips": ["Crouch_Fwd_Loop", "Sitting_Enter", "Sitting_Exit", "Sitting_Idle_Loop"],
+            "sha256": "569e7e5f40324e931ab4bc4a97342963ce913c237f3a0fd21ef4a4a461717335",
+            "sourceTier": "Standard"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-CombatStances.glb",
+            "clips": ["Sword_Idle", "PunchKick_Enter", "Spell_Simple_Idle_Loop"],
+            "sha256": "85b587addbe7843500fc6d4173501360025ef07431b0fccba20c1b0a5998c361",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-CombatStances.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-BladeCycles.glb",
+            "clips": ["Sword_Attack", "Sword_Attack_Standing"],
+            "sha256": "c6d383012dea72b6c27aaee1583efc93c618613cb6df9e6ccb41f62b6adf9e82",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-BladeCycles.manifest.json"
+          }
+        ]
       },
-      "integrationNotes": "Selected in-place spell and ranged clips are packaged in UAL1-Combat.glb and retargeted to the humanoid catalog.",
-      "status": "runtime-integrated"
+      "integrationNotes": "Three Source motions feed combat guards. Sword_Attack and Sword_Attack_Standing provide complete guard-to-guard blade cycles; Sword_Attack_RM is a root-motion variant, not another distinct motion. Existing Standard bundles remain unchanged. See docs/proposals/quaternius-animation-rollout.md.",
+      "status": "source-runtime-subsets-awaiting-visual-review",
+      "acquiredOn": "2026-12-11",
+      "archiveBytes": 49073760,
+      "archiveEntries": 14,
+      "sourceFileCount": 12,
+      "extractedBytes": 216451263,
+      "licenseSha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+      "clipCount": 120,
+      "motionClipCount": 119,
+      "referencePoseCount": 1,
+      "standardClipCount": 43,
+      "newlyCatalogedClipCount": 77,
+      "clipIndexSha256": "2ee565b3c7a40e5145e1f623db995a980940d63595608ad631540a6464794e5a",
+      "clipCatalog": "docs/ANIMATION-INVENTORY.csv",
+      "inPlaceGLB": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+      "rootMotionGLB": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1_RM.glb",
+      "sourceFiles": [
+        {
+          "sha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+          "bytes": 21378992,
+          "path": "contents/Source/Unreal-Godot/UAL1.glb"
+        },
+        {
+          "sha256": "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53",
+          "bytes": 21405544,
+          "path": "contents/Source/Unreal-Godot/UAL1_RM.glb"
+        },
+        {
+          "sha256": "87da08073deeaf194da0f0508861f9a51f7b16d5ce0868dcfbf45c8bdc563f41",
+          "bytes": 225001,
+          "path": "contents/Source/Blender_Export_Settings.png"
+        },
+        {
+          "sha256": "8fde3e49385c3b3dc214bfe2bc61dde6f873a06f57cab9b245c8fc2543bc7496",
+          "bytes": 499312,
+          "path": "contents/Source/Godot_Setup.png"
+        },
+        {
+          "sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+          "bytes": 332,
+          "path": "contents/Source/License.txt"
+        },
+        {
+          "sha256": "c71b57909ba8452150c137dabc7bf47c72579de69d2ad131521c2a3f42ff1ba9",
+          "bytes": 857,
+          "path": "contents/Source/README.txt"
+        },
+        {
+          "sha256": "8ad70b632475743ba4194cce2e97009ade50d70ea377cf61cec9db866a0e2599",
+          "bytes": 2426,
+          "path": "contents/Source/root_motion_toggle.py"
+        },
+        {
+          "sha256": "7f37b87e27a55705d32f8e5f186e5855781e97626db7abb85ce6936ecfff08ae",
+          "bytes": 36717826,
+          "path": "contents/Source/UAL1.blend"
+        },
+        {
+          "sha256": "1f9ac00f442c4342fae060150a2cfb5a825f7e3b6e8ffd8ce01044e4fe31f7c9",
+          "bytes": 237945,
+          "path": "contents/Source/Unity_Setup.png"
+        },
+        {
+          "sha256": "c2c64e659943c634f538329ea0904f7902ab4194d0aaae77ac486d236171d00c",
+          "bytes": 148412,
+          "path": "contents/Source/Unreal_Setup.png"
+        },
+        {
+          "sha256": "0556d52f6bce01c0982b3548ee3cdfa1b8270977507001f62cbdfcc405570842",
+          "bytes": 67899708,
+          "path": "contents/Source/Unity/UAL1.fbx"
+        },
+        {
+          "sha256": "963e78eee5e6f8727c7114888f0352e47499dead0bafec431f24c84089aaa7c2",
+          "bytes": 67934908,
+          "path": "contents/Source/Unity/UAL1_RM.fbx"
+        }
+      ],
+      "retainedSources": [
+        {
+          "tier": "Standard",
+          "archive": "animations/universal-animation-library-quaternius/Universal Animation Library[Standard].zip",
+          "contents": "animations/universal-animation-library-quaternius/contents",
+          "sha256": "CC73FC4E495B82958207316596317A3F40B9FA38065BDE1027937452DA537724",
+          "formats": ["FBX", "GLB"],
+          "licenseFile": "contents/Universal Animation Library[Standard]/License.txt",
+          "reason": "Retained provenance for the unchanged runtime animation subsets."
+        }
+      ]
     },
     {
       "id": "universal-animation-library-2-quaternius",
       "creator": "Quaternius",
       "name": "Universal Animation Library 2",
       "source": "https://quaternius.itch.io/universal-animation-library-2",
-      "tier": "Standard",
-      "archive": "animations/universal-animation-library-2-quaternius/Universal Animation Library 2[Standard].zip",
-      "contents": "animations/universal-animation-library-2-quaternius/contents",
-      "sha256": "4008EA208A604773A2B2177D965F0F5D3195498B5BF838C3F5785D68E95F2A68",
-      "formats": ["FBX", "GLB", "BLEND"],
+      "tier": "Source",
+      "archive": "animations/universal-animation-library-2-quaternius/Universal Animation Library 2[Source].zip",
+      "contents": "animations/universal-animation-library-2-quaternius/contents/Source",
+      "sha256": "85DF4E989B894F2A5BB57E57637028706D674A5B92E818BBCC3B7065CB1B50E8",
+      "formats": ["BLEND", "FBX", "GLB"],
       "license": "CC0 1.0",
-      "licenseFile": "contents/Universal Animation Library 2[Standard]/License.txt",
+      "licenseFile": "contents/Source/License.txt",
       "intendedUse": ["humanoid-combat", "parkour", "farming", "fishing", "zombie-locomotion"],
       "runtime": {
         "path": "assets/animated-sprites/UAL2-Combat.glb",
-        "clips": ["Sword_Regular_A", "Sword_Heavy_Combo"]
+        "clips": ["Sword_Regular_A", "Sword_Heavy_Combo"],
+        "sourceTier": "Standard",
+        "sha256": "ab8e8f48ca08a6d07e2a8da9159541ecfa0df508d6568dc0eea67b4d00a5957d",
+        "additionalLibraries": [
+          {
+            "path": "assets/animated-sprites/UAL2-Furniture.glb",
+            "clips": ["LayToIdle"],
+            "sha256": "e78472b2849da04bb37454c98699678457ed748a7d5169e21d8ae0b51af64452",
+            "sourceTier": "Standard"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-Melee.glb",
+            "clips": [
+              "Sword_Regular_A_WithRecovery",
+              "Sword_Regular_B_WithRecovery",
+              "Sword_Regular_C"
+            ],
+            "sourceClips": [
+              "Sword_Regular_A",
+              "Sword_Regular_A_Rec",
+              "Sword_Regular_B",
+              "Sword_Regular_B_Rec",
+              "Sword_Regular_C"
+            ],
+            "sha256": "3d922c036d14e382ab2c2dd7c0f12cbb9cd6950cf09093137ad4655a56b58858",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-Melee.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL2-CombatStances.glb",
+            "clips": ["Sword_Heavy_A", "Bow_Aim_Neutral", "Idle_Shield_Loop"],
+            "sha256": "ed533eee153991162a21d2f237cd101bca88729b6aab1a128aeadd9e4cf41721",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL2-CombatStances.manifest.json"
+          }
+        ]
       },
-      "integrationNotes": "Selected in-place sword clips are packaged in UAL2-Combat.glb and retargeted to the humanoid catalog.",
-      "status": "runtime-integrated"
+      "integrationNotes": "Prepared B/C cuts complement complete UAL1 sword/axe cycles: opening-pose preparation does not consume authored strike frames. A remains for saved visuals. Three other Source motions feed heavy, ranged and shield guards. Original subset bytes remain unchanged; model playback can adapt lower-body retreat while preserving forward upper-body recovery. Protected-rig checks and user visual acceptance remain pending.",
+      "status": "source-runtime-subsets-awaiting-visual-review",
+      "acquiredOn": "2026-12-11",
+      "archiveBytes": 53185506,
+      "archiveEntries": 21,
+      "sourceFileCount": 16,
+      "extractedBytes": 257617393,
+      "licenseSha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+      "clipCount": 134,
+      "motionClipCount": 133,
+      "referencePoseCount": 1,
+      "standardClipCount": 43,
+      "newlyCatalogedClipCount": 91,
+      "clipIndexSha256": "f978de040d7e90c14b0313601cb63daff61c0f54e30648ae3fe62d75a7733d86",
+      "clipCatalog": "docs/ANIMATION-INVENTORY.csv",
+      "inPlaceGLB": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+      "rootMotionGLB": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2_RM.glb",
+      "sourceFiles": [
+        {
+          "sha256": "4340a5151b9020e5578b04cf335c2b73ac0797e8e8d27058fc8ee979e38056ca",
+          "bytes": 68033725,
+          "path": "contents/Source/UAL2.blend"
+        },
+        {
+          "sha256": "980c6eee3a2fb2ee1028d8bdd5bb95f7df983bc9de45e974ee77646b1eafbc70",
+          "bytes": 4130952,
+          "path": "contents/Source/Female Mannequin/Mannequin_F.blend"
+        },
+        {
+          "sha256": "3447416d55d5cf3a82311c4941578068d544cc4cfa1d49a6a26a28c98b96c393",
+          "bytes": 275,
+          "path": "contents/Source/Female Mannequin/README.txt"
+        },
+        {
+          "sha256": "1a7fb4bb8850860eff36aabd60d65d19273a4a072b3c638001fbb38e42add4de",
+          "bytes": 575100,
+          "path": "contents/Source/Female Mannequin/Unity/Mannequin_F.fbx"
+        },
+        {
+          "sha256": "2ee6cc3fe888d9b144afa8cc4b2ab7bfc5d13a0d5b7548df777f61f64ad65fa6",
+          "bytes": 1442824,
+          "path": "contents/Source/Female Mannequin/Unreal-Godot/Mannequin_F.glb"
+        },
+        {
+          "sha256": "806355ce4e6c53b887f111e9fe5a127d39addca2c5decef3460f75108a95d05d",
+          "bytes": 70387852,
+          "path": "contents/Source/Unity/UAL2.fbx"
+        },
+        {
+          "sha256": "db3551a261c7759969aa13d72807e9c9e4f1e2582a487f22ec714722c87cac83",
+          "bytes": 70458636,
+          "path": "contents/Source/Unity/UAL2_RM.fbx"
+        },
+        {
+          "sha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+          "bytes": 20717364,
+          "path": "contents/Source/Unreal-Godot/UAL2.glb"
+        },
+        {
+          "sha256": "a295ddb1fe171ed225517e88aa1baeaa3939cd00c775b39c75745c3e6a57060d",
+          "bytes": 20756380,
+          "path": "contents/Source/Unreal-Godot/UAL2_RM.glb"
+        },
+        {
+          "sha256": "87da08073deeaf194da0f0508861f9a51f7b16d5ce0868dcfbf45c8bdc563f41",
+          "bytes": 225001,
+          "path": "contents/Source/Export_Settings_Blender.png"
+        },
+        {
+          "sha256": "6d01f55c6e4c49a2c9963e147e561945ae2c83958c8ca667d90a6bffdbfac061",
+          "bytes": 332,
+          "path": "contents/Source/License.txt"
+        },
+        {
+          "sha256": "c71b57909ba8452150c137dabc7bf47c72579de69d2ad131521c2a3f42ff1ba9",
+          "bytes": 857,
+          "path": "contents/Source/README.txt"
+        },
+        {
+          "sha256": "8ad70b632475743ba4194cce2e97009ade50d70ea377cf61cec9db866a0e2599",
+          "bytes": 2426,
+          "path": "contents/Source/root_motion_toggle.py"
+        },
+        {
+          "sha256": "8fde3e49385c3b3dc214bfe2bc61dde6f873a06f57cab9b245c8fc2543bc7496",
+          "bytes": 499312,
+          "path": "contents/Source/Setup_Godot.png"
+        },
+        {
+          "sha256": "1f9ac00f442c4342fae060150a2cfb5a825f7e3b6e8ffd8ce01044e4fe31f7c9",
+          "bytes": 237945,
+          "path": "contents/Source/Setup_Unity.png"
+        },
+        {
+          "sha256": "c2c64e659943c634f538329ea0904f7902ab4194d0aaae77ac486d236171d00c",
+          "bytes": 148412,
+          "path": "contents/Source/Setup_UnrealEngine.png"
+        }
+      ],
+      "retainedSources": [
+        {
+          "tier": "Standard",
+          "archive": "animations/universal-animation-library-2-quaternius/Universal Animation Library 2[Standard].zip",
+          "contents": "animations/universal-animation-library-2-quaternius/contents",
+          "sha256": "4008EA208A604773A2B2177D965F0F5D3195498B5BF838C3F5785D68E95F2A68",
+          "formats": ["FBX", "GLB", "BLEND"],
+          "licenseFile": "contents/Universal Animation Library 2[Standard]/License.txt",
+          "reason": "Retained provenance for the unchanged runtime animation subsets."
+        }
+      ]
     },
     {
       "id": "fantasy-races-quaternius",

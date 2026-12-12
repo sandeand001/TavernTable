@@ -1,6 +1,9 @@
 import { getTokenCharacterRecord } from '../../entities/creatures/TokenMovement.js';
+import { COMBAT_STANCES } from '../../config/HumanoidActionCatalog.js';
+import { fitWeaponGrip, weaponHandleSection, fitWeaponHandleGeometry } from './WeaponGripFit.js';
 import {
   equippedWeaponVisual,
+  combatStanceForCharacter,
   isWeaponVisual,
   WEAPON_VISUALS,
 } from '../../config/WeaponVisualCatalog.js';
@@ -13,6 +16,52 @@ function disposeWeapon(weapon) {
     const materials = Array.isArray(node.material) ? node.material : [node.material];
     for (const material of materials) material?.dispose();
   });
+}
+
+async function _prepareWeaponGrip(token, three) {
+  const data = this._tokenAnimationData.get(token);
+  if (data.weaponGrip) return;
+  const descriptor = COMBAT_STANCES.melee;
+  const clip = await this._resolveAnimationClip(descriptor, null, data.clipOptions);
+  if (this._tokenAnimationData.get(token) !== data) return;
+  const pose = [];
+  for (const track of clip.tracks) {
+    const match = /^(mixamorigRightHand(?:Thumb|Index|Middle|Ring|Pinky)[123])\.quaternion$/.exec(
+      track.name
+    );
+    if (!match) continue;
+    const bone = token.__threeMesh.getObjectByName(match[1]);
+    if (!bone?.isBone) continue;
+    pose.push({
+      bone,
+      grip: new three.Quaternion().fromArray(track.createInterpolant().evaluate(0)),
+      source: new three.Quaternion(),
+      applied: false,
+    });
+  }
+  if (!pose.length) throw new Error('This character rig has no compatible weapon-grip fingers');
+  data.weaponGripSocket = fitWeaponGrip(token.__threeMesh, pose, data.templateRoot, three);
+  data.weaponGrip = pose;
+}
+
+function _restoreWeaponGrip(token) {
+  for (const pose of this._tokenAnimationData.get(token)?.weaponGrip || []) {
+    if (!pose.applied) continue;
+    pose.bone.quaternion.copy(pose.source);
+    pose.applied = false;
+  }
+}
+
+function _applyWeaponGrip(token) {
+  const state = this._weaponVisuals?.get(token);
+  if (!state?.weapon || state.mesh !== token.__threeMesh) return;
+  // Restore before every mixer evaluation: constant tracks may otherwise skip
+  // writing their cached pose after an external finger override.
+  for (const pose of this._tokenAnimationData.get(token)?.weaponGrip || []) {
+    pose.source.copy(pose.bone.quaternion);
+    pose.bone.quaternion.copy(pose.grip);
+    pose.applied = true;
+  }
 }
 
 async function _loadWeaponTemplate(path) {
@@ -38,6 +87,14 @@ async function refreshTokenWeapon(token, character = null) {
   mesh.traverse((node) => {
     if (node.name === 'Puglin_Stick' || node.name === 'Imp_Mace') node.visible = false;
   });
+  const data = this._tokenAnimationData.get(token);
+  if (data)
+    data.combatStanceProfile = Object.hasOwn(token, 'publicCombatStance')
+      ? token.publicCombatStance
+      : combatStanceForCharacter(
+          getTokenCharacterRecord(token, character),
+          this.gameManager.characterServices?.library
+        );
   const style = Object.hasOwn(token, 'publicWeaponVisual')
     ? token.publicWeaponVisual
     : equippedWeaponVisual(
@@ -49,6 +106,7 @@ async function refreshTokenWeapon(token, character = null) {
   this._weaponVisuals ||= new WeakMap();
   const previous = this._weaponVisuals.get(token);
   if (previous?.mesh === mesh && previous.style === style) return previous.pending;
+  this._restoreWeaponGrip(token);
   if (previous) disposeWeapon(previous.weapon);
   const state = { mesh, style, weapon: null, pending: Promise.resolve(false) };
   this._weaponVisuals.set(token, state);
@@ -61,29 +119,12 @@ async function refreshTokenWeapon(token, character = null) {
     ]);
     if (!three) throw new Error('Weapon appearances require Three.js');
     if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
+    await this._prepareWeaponGrip(token, three);
+    if (this._weaponVisuals.get(token) !== state || token.__threeMesh !== mesh) return false;
     const hand = mesh.getObjectByName('mixamorigRightHand');
-    const index = mesh.getObjectByName('mixamorigRightHandIndex1');
-    const pinky =
-      mesh.getObjectByName('mixamorigRightHandPinky1') ||
-      mesh.getObjectByName('mixamorigRightHandRing1');
-    if (!hand?.isBone || !index?.isBone || !pinky?.isBone)
-      throw new Error('This character rig cannot attach an equipped weapon');
+    if (!hand?.isBone) throw new Error('This character rig cannot attach an equipped weapon');
     mesh.updateMatrixWorld(true);
-    const handPosition = hand.getWorldPosition(new three.Vector3());
-    const indexPosition = index.getWorldPosition(new three.Vector3());
-    const pinkyPosition = pinky.getWorldPosition(new three.Vector3());
-    const grip = indexPosition.clone().add(pinkyPosition).multiplyScalar(0.5);
-    grip.lerp(handPosition, 0.45);
-    const localIndex = hand.worldToLocal(indexPosition);
-    const localPinky = hand.worldToLocal(pinkyPosition);
-    const axis = localIndex.sub(localPinky);
-    if (axis.lengthSq() < 1e-10) throw new Error('This character hand has no valid grip axis');
-    axis.normalize();
-    const localGrip = hand.worldToLocal(grip);
-    const bladeWidth = localGrip.clone().addScaledVector(axis, -localGrip.dot(axis));
-    if (bladeWidth.lengthSq() < 1e-10) throw new Error('This character hand has no valid palm');
-    bladeWidth.normalize();
-    const bladeNormal = bladeWidth.clone().cross(axis).normalize();
+    const socket = data.weaponGripSocket;
     const handScale = hand.getWorldScale(new three.Vector3()).y;
     const bounds = new three.Box3().setFromObject(template);
     const height = bounds.max.y - bounds.min.y;
@@ -91,17 +132,18 @@ async function refreshTokenWeapon(token, character = null) {
     const weapon = new three.Group();
     weapon.name = 'EquippedWeapon';
     weapon.userData.weaponVisual = style;
-    weapon.position.copy(localGrip);
+    weapon.position.copy(socket.position);
     weapon.quaternion.setFromRotationMatrix(
-      new three.Matrix4().makeBasis(bladeWidth, axis, bladeNormal)
+      new three.Matrix4().makeBasis(socket.u, socket.axis, socket.normal)
     );
     const tile = this.gameManager.spatial.tileWorldSize;
     weapon.scale.setScalar(
       (definition.length * tile * this._getTokenSizeMultiplier(token)) / (height * handScale)
     );
     const model = template.clone(true);
-    model.position.y -= definition.grip;
-    model.rotation.y = definition.rotationY ?? 0;
+    const section = weaponHandleSection(template, definition.grip, three);
+    // Fit only the handle; scaling the entire model can erase the blade or axe head.
+    const girth = socket.radius / (section.radius * weapon.scale.y);
     model.traverse((node) => {
       if (!node.isMesh) return;
       node.geometry = node.geometry.clone();
@@ -115,9 +157,16 @@ async function refreshTokenWeapon(token, character = null) {
       node.castShadow = true;
       node.receiveShadow = true;
     });
+    fitWeaponHandleGeometry(model, section, girth, definition.handleEnd, three);
+    model.rotation.y = definition.rotationY ?? 0;
+    model.position
+      .copy(section.center)
+      .applyAxisAngle(new three.Vector3(0, 1, 0), model.rotation.y)
+      .negate();
     weapon.add(model);
     hand.add(weapon);
     state.weapon = weapon;
+    this._applyWeaponGrip(token);
     return true;
   })();
   try {
@@ -129,6 +178,7 @@ async function refreshTokenWeapon(token, character = null) {
 }
 
 function releaseTokenWeapon(token) {
+  this._restoreWeaponGrip(token);
   const state = this._weaponVisuals?.get(token);
   if (!state) return;
   this._weaponVisuals.delete(token);
@@ -136,6 +186,9 @@ function releaseTokenWeapon(token) {
 }
 
 export function installWeaponVisualMethods(prototype) {
+  prototype._prepareWeaponGrip = _prepareWeaponGrip;
+  prototype._restoreWeaponGrip = _restoreWeaponGrip;
+  prototype._applyWeaponGrip = _applyWeaponGrip;
   prototype._loadWeaponTemplate = _loadWeaponTemplate;
   prototype.refreshTokenWeapon = refreshTokenWeapon;
   prototype.releaseTokenWeapon = releaseTokenWeapon;

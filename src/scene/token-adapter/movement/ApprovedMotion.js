@@ -656,6 +656,8 @@ async function playApprovedVisual(token, entry) {
     await this.playTokenAction(token, entry.actionId, {
       animationKey: entry.animationKey,
       approved: true,
+      ...(entry.contact ? { contact: entry.contact } : {}),
+      ...(entry.resolution ? { resolution: entry.resolution } : {}),
       ...(entry.from ? { approvedDestination: entry.placement } : {}),
     });
     return { completed: true };

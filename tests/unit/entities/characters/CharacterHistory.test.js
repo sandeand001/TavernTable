@@ -71,6 +71,25 @@ test('Undo marks the use without removing its roll history or treating a free ro
   expect(session.history(hero)[0].rollText).toBe('Wisdom = 12');
 });
 
+test('committed blade variants survive save/reopen and continue without an immediate repeat', () => {
+  const weapon = library.add(hero.characterSheetId, 'item:longsword', { equip: true });
+  const before = library.get(hero.characterSheetId);
+  const first = session.useAction(hero, `attack:${weapon}`);
+  const second = session.useAction(hero, `attack:${weapon}`);
+  expect(first.visual.actionId).toMatch(/^combat-blade-/);
+  expect(second.visual.actionId).not.toBe(first.visual.actionId);
+  const saved = session.snapshot();
+  const reopened = new CombatSession({ library });
+  reopened.restore(saved, [hero, other]);
+  expect(reopened.historyEntry(hero, second.sequence).visual).toEqual(second.visual);
+  const third = reopened.useAction(hero, `attack:${weapon}`);
+  expect(third.visual.actionId).not.toBe(second.visual.actionId);
+  expect(library.get(hero.characterSheetId)).toEqual(before);
+  const corrupted = JSON.parse(JSON.stringify(saved));
+  corrupted.histories[0].entries[0].visual.animationKey = 'actionCastQuick';
+  expect(() => new CombatSession({ library }).restore(corrupted, [hero, other])).toThrow(/visual/i);
+});
+
 test('invalid roll summaries fail before costs and valid history summaries are independent snapshots', () => {
   library.edit(hero.characterSheetId, { classId: 'fighter', level: 5 });
   session.startTurn(hero);

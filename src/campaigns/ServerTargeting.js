@@ -54,6 +54,10 @@ export default class ServerTargeting {
     this.reverseSight = new Map();
   }
 
+  getAttackTarget(tokenId) {
+    return this.runtime.actors.find((token) => token.id === tokenId) || null;
+  }
+
   conditions(token) {
     return token.characterId
       ? this.library.get(token.characterId).conditions

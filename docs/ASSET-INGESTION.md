@@ -73,6 +73,76 @@ measured fabric atlas regions. The supporting crate, hardware and wooden
 spindle ends retain their source materials. Palette sets are examples of
 purposeful merchandise variation, not a limit on future suitable colors.
 
+## Quaternius animation Source intake: 2026-12-11
+
+The owner's two downloaded **Source** archives now reside beside their retained
+Standard archives under
+[animation source packs](../assets/animated-sprites/source-packs/animations/).
+Each pack's new files are extracted into its own `contents/Source` directory;
+neither the Standard contents nor existing runtime derivatives were replaced.
+Both supplied archives explicitly include **CC0 1.0 Universal** notices.
+
+| Pack | Extracted files | Main GLB entries | Motion clips | Reference poses | Added beyond Standard | Runtime clips at intake |
+| ---- | --------------: | ---------------: | -----------: | --------------: | --------------------: | ---------------------: |
+| Universal Animation Library | 12 | 120 | 119 | 1 | 77 | 6 |
+| Universal Animation Library 2 | 16 | 134 | 133 | 1 | 91 | 3 |
+| **Total** | **28** | **254** | **252** | **2** | **168** | **9** |
+
+Counts come from the supplied GLB animation tables, not advertised totals.
+In-place/root-motion exports, Unity exports and Blender authoring files are
+variants of the same clips, not additional motions. Both libraries have an
+`A_TPose` reference entry. The separate female mannequin has no motion library;
+its GLB is byte-identical to the previously retained Standard mannequin.
+
+Every ZIP entry passed CRC verification. Every extracted file was compared with
+its archive entry by size and SHA-256 before the archives were moved out of
+Downloads. The
+[source manifest](../assets/animated-sprites/source-packs/SOURCE-PACK-MANIFEST.json)
+records archive/file fingerprints, original licenses, variant paths, retained
+Standard sources and all four unchanged combat/furniture runtime bundles.
+
+The [animation inventory](./ANIMATION-INVENTORY.csv) contains one row per
+pack/clip identity with exact source paths, measured duration/channel counts,
+loop hints, Standard availability, current runtime keys and proposed
+implementation task. Category and loop hints are planning metadata, not visual
+approval. The [main asset inventory](./ASSET-INVENTORY.csv) reconciles existing
+animation rows rather than duplicating variants, adding 168 motion entries.
+Of the 252 distinct motion names, **21 now feed runtime subsets** and **231 are
+not yet integrated**, including 67 previously available Standard motions.
+Nine motions were already used at intake; the first melee milestone below
+added four, followed by six guard motions and two complete blade cycles.
+
+Raw archives, extracted GLBs/FBXs/Blender files and the optional Blender addons
+remain Git-ignored and blocked by the local public-file resolver. No addon was
+installed or run. Keeping these authoring files local is packaging policy, not a
+CC0 restriction; approved animation-only runtime subsets need no asset-key
+encryption. Character models keep their separate licenses and access controls.
+
+Runtime was unchanged at intake. The first melee milestone below is now
+implemented, but full-pack visual approval, every-appearance retargeting and
+outcome-aware paired combat remain pending. Follow the
+[rollout plan](./proposals/quaternius-animation-rollout.md) and the canonical
+[Visual Features backlog](../TODO.md#visual-features) for implementation.
+
+### First Source-derived melee runtime subset
+
+[UAL2-Melee.glb](../assets/animated-sprites/UAL2-Melee.glb) contains three
+one-handed cuts, including authored recoveries, in **749,036 bytes** without
+textures or reference-character geometry. The A/B cuts concatenate their
+matching `_Rec` sources; C already contains its recovery. The source-motion
+inventory counts the five contributing clips once each, not the three composite
+outputs as new source assets.
+
+Regenerate or verify using
+[prepare-melee.js](../tools/animations/prepare-melee.js), optionally with
+`--check`. Its
+[runtime manifest](../assets/animated-sprites/UAL2-Melee.manifest.json)
+records exact provenance and timing. The original Standard combat/furniture
+bundles remain unchanged. Actual-rig checks cover six unprotected appearances;
+encrypted-rig verification remains outstanding. The user approved the current
+sword/axe/dagger presentation on 2026-12-12, not the full libraries or every rig.
+Shared variant selection changes no attack rolls, AC, damage/HP or movement.
+
 ## Protected model delivery
 
 This is an opt-in delivery mechanism, not permission to redistribute an asset.

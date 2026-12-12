@@ -2607,6 +2607,61 @@ and the Hearthfold cave cases in
 
 ## Visual Features
 
+- [x] **Full Quaternius animation Source-pack intake and rollout plan** -
+      **Complete (2026-12-11).** Moved both verified Source archives into the
+      existing animation source-pack area and extracted all 28 files, retaining
+      the Standard sources. Cataloged 252 distinct motions plus two reference
+      poses, including 168 additions beyond Standard; reconciled the main
+      inventory without duplicate variants. CRC, archive/file SHA-256, all 508
+      GLB clip variants' binary timing, source-file exclusion and all four
+      unchanged runtime bundles are verified. The 13 asset-catalog and ten
+      frontend-packaging tests pass. At intake, new Source clips were not
+      visually approved or enabled; current runtime status is tracked below.
+      The [rollout plan](./docs/proposals/quaternius-animation-rollout.md)
+      and UAL-01 through UAL-07 below own the remaining implementation.
+- [ ] **UAL-01: runtime animation subsets and rig compatibility** -
+      **First melee subset implemented and visually approved for the current
+      sword/axe/dagger test appearances (2026-12-12). Broader
+      library rollout not started.** Prepare measured, deterministic,
+      texture-free runtime
+      bundles and named-clip descriptors from the verified Source files.
+      Preserve existing subsets and action/save IDs until replacements pass
+      actual-rig, root-motion and transition checks across registered appearances.
+      Keep nonessential clips lazy; do not ship complete authoring exports.
+      See the [rollout plan](./docs/proposals/quaternius-animation-rollout.md).
+- [ ] **UAL-02: searchable animation previews and emotes** - **Not started.**
+      Depends on UAL-01. Make all 252 motion clips inspectable in an isolated
+      preview, exclude reference poses from actions, and add suitable idle/emote
+      choices through the shared action/command catalog. Keep a small radial
+      quick-action set and a searchable secondary browser; approve shared-board
+      playback separately from inspection and preserve movement/resource state.
+- [ ] **UAL-04: Source-library movement and traversal mappings** -
+      **Not started.** Depends on UAL-02. Map the 69 locomotion/traversal
+      candidates into the existing movement pipeline where supported, prioritizing
+      directional movement, crouch/crawl and complete mantle transitions.
+      This supplies animations to the existing Mannequin Movement Polish tasks;
+      it does not duplicate their route/cost work, enable deferred features or
+      introduce swimming/jump/roll abilities from clip availability alone.
+- [ ] **UAL-05: furniture, work and world-interaction animations** -
+      **Not started.** Depends on UAL-02. Review the 41 furniture/work candidates
+      for existing seated/lying transitions, exchanges, chest/pickup/carry,
+      bandaging, farming, fishing, mining and chopping presentations.
+      Reuse furniture support/occupancy and its existing profiling task.
+      Gate props and contacts; start with explicit actions and opt-in NPC idle
+      loops, not new inventory/healing/crafting rules or autonomous simulation.
+- [ ] **UAL-06: zombie and optional animation profiles** - **Not started.**
+      Depends on UAL-02. Review 20 zombie motions for the existing undead
+      appearance while preserving its legacy `monk` ID. Keep 27 advanced
+      cinematic and eight modern motions inspectable, with new board use
+      explicitly gated by setting, capability and implemented physical rules.
+      Profile/default recommendations in the plan still require acceptance.
+- [ ] **UAL-07: animation rollout acceptance and coverage** - **Not started.**
+      Verify each UAL-02 through UAL-06 batch and close the final gate after
+      those phases are implemented or explicitly deferred. Cover actual rigs,
+      shared DM/player playback, cross-map visibility, cancellation/reconnect,
+      cleanup and cold/warm transfer/retarget/frame-time measurements. Account
+      for all 252 motions plus two excluded references in the inventory;
+      distinguish implementation, visual acceptance and deferral.
 - [ ] **Galder's Tower spell effect** - Create a spell effect for
       [Galder's Tower](https://dnd5e.wikidot.com/spell:galders-tower).
 - [x] **Integrate character races from the asset packs** - Inventory the
@@ -2623,7 +2678,7 @@ and the Hearthfold cave cases in
       selectable. The creators list additional species in their paid Source
       packs; integrate those only if the user supplies or authorizes them.
       Discuss Universal Base Characters customization separately.
-- [ ] **Integrate weapons and combat animations** - Add weapon visuals and
+- [ ] **Integrate weapons and combat animations (UAL-03)** - Add weapon visuals and
       expand attack and spellcasting animations using the available assets;
       follow character-sheet equipment, provide a choice when several weapons
       are equipped, and play animations for actual attacks and spells as well
@@ -2636,9 +2691,175 @@ and the Hearthfold cave cases in
       selectable weapon; standing, grounded committed attacks and spells and
       manual previews use synchronized visual-only clips. Other weapon models,
       more specialized attack motions, and prone/airborne combat animation
-      remain open. User visual acceptance is still needed.
+      remain open. The current sword/axe/dagger presentation was visually
+      approved on 2026-12-12; other appearances and weapon families retain
+      their review gates.
       The handaxe, battleaxe and greataxe blades were reoriented after the
-      first preview; confirm their appearance with the user.
+      first preview; handaxe and greataxe appearance review remains open.
+      **Source-library expansion: Blade variation, paired hits, combat guards
+      and equipped-hand grips
+      milestones implemented (2026-12-11); broader stages remain open.** Use focused actual-rig/browser
+      fixtures while
+      the broader UAL-02 catalog browser remains pending. Review the
+      68 combat/reaction candidates from the full Source packs, including proper
+      bow motions, unarmed and sword attack/recovery families, shield poses and
+      simple/double spellcasting. Select by committed action, equipment and
+      supported pose; combos add no attacks/damage and reaction clips authorize
+      no forced movement or condition changes. Preserve working generic
+      fallbacks until replacements pass review. Track this work here, not as a
+      second weapons/combat implementation; see the
+      [rollout plan](./docs/proposals/quaternius-animation-rollout.md#ual-03-equipment-aware-combat-and-committed-reactions).
+      **Paired choreography requirements confirmed (2026-12-11); basic
+      uncontested blade outcomes/contact implemented. Defensive-decision UX
+      and dodge/block rollout remain open.** Sword-labelled source
+      motions may serve compatible bladed
+      weapons; select pseudo-randomly from reviewed grip/size/trajectory/stance
+      pools, avoid immediate repeats where alternatives exist, and share one
+      authoritative choice per strike across clients/retries.
+      Add finalized per-target/projectile hit/miss results from the final roll
+      versus current total effective AC, including applicable bonuses/modifiers
+      and normal attack exceptions, after any applicable reaction/DM decisions.
+      Keep damage/HP application manual. Attribute misses using known AC
+      contributions and roll margin, with contextual fallback: appropriate
+      dodges, usable shield blocks, armor glances or supported magical defence.
+      These ordinary responses add no AC, spend no Reaction/movement, activate
+      no Dodge action and never double-count a shield; actual defensive spells
+      and abilities keep their rules and costs.
+      Author attack-arc-compatible defender pairs with measured trim, contact/
+      clearance and recovery markers. Hits visibly connect; misses avoid
+      damaging contact or are blocked/deflected. Permit bounded, clearance-
+      checked visual alignment and recovery without changing canonical
+      placements or reach. Do not make incapable targets dodge or raise shields.
+      Deliver melee/unarmed first, then ranged weapons and spell attack rolls;
+      saving-throw spells remain separate. Verify total-AC thresholds, reaction
+      changes, actual paired contact/clearance, shared timing, retry safety and
+      unchanged gameplay resources before visual acceptance.
+  - [x] **First committed blade-variation milestone** - Three Source-derived
+        regular cuts with authored recoveries in a deterministic 749,036-byte
+        rig-only GLB. Compatible one-handed blade appearances share the pool;
+        two-handed, unsupported and non-bladed weapons retain their existing
+        path. Variant choice is committed once, excludes the previous choice,
+        survives save/reopen and is reused in receipts/shared feeds and retries.
+        Both editions' weapon IDs are supported; thrown modes stay ranged.
+        Verification: 125 focused Jest cases, ten frontend-packaging cases,
+        scoped lint/layering, contract type-check and actual Chrome playback pass.
+        Six unprotected appearances were exercised; no protected key was used.
+        **Revised after visual review:** raw fragment boundaries did not match
+        `Sword_Idle`. Complete UAL1 cycles and explicitly prepared B/C cuts now
+        share the automatic pool; incompatible A remains saved-visual compatible.
+  - [x] **User visual acceptance of current blade variations, guards and grips** -
+        **Approved (2026-12-12)** for the reviewed sword, axe and dagger
+        presentation in **Combat Recovery and Variety (2024)**, copied into
+        isolated host storage.
+        Earlier test campaigns and their user edits remain untouched. It has
+        sword, axe and dagger testers, adjacent hostile AC-0 targets, independent
+        saves/JSON backups and ten attacks per turn. Finger closure and a single
+        impact sample were insufficient acceptance criteria: now inspect actual
+        handle fit and the entire guard/wind-up/strike/recovery sequence.
+        Native checks exercised both full sword cycles plus axe and dagger
+        attacks, visible anticipation, timed skin contact and return to guard.
+        The dagger now defaults to melee with its adjacent target. Existing
+        variation, contact and guard/grip test campaigns remain untouched.
+        Acceptance covers current fit, grip, transitions, weapon size,
+        attack variety, contact and dagger retreat. The six encrypted
+        appearances still need authorized actual-rig checks under UAL-01.
+        This is not approval of dodge/block choreography or other weapon families.
+  - [x] **Basic uncontested blade outcomes** - Retain and validate the actual
+        kept natural d20; resolve one-target, one-strike blade attacks against
+        current effective AC, including ties and natural-1/20 exceptions.
+        Persist/share hit, miss or pending without exposing private AC.
+        Known available non-weapon/readied reactions stay pending rather than
+        playing premature contact. Damage/HP remains manual.
+  - [x] **Measured paired hit contact and dummy reactions** - Sample the
+        displayed cutting edge and actual posed target skin, apply bounded
+        clearance-checked visual alignment, and start a trimmed existing hit
+        reaction at the authored impact marker. Render that pose explicitly
+        when a frame would skip it. Preserve canonical position/facing, HP and
+        movement/Reaction resources; release reservations on interruption.
+        Verification: 22 actual-rig contact/lifecycle cases, including all
+        three cuts and uneven frame intervals; focused domain/protocol/host
+        cases, frontend packaging, lint/type/layer checks and real native
+        sword/axe/dagger attacks. No protected-rig key was used.
+  - [x] **Map-wide combat-ready guards** - All eligible sprites, not just the
+        active actor, use equipment/class-appropriate melee, heavy, ranged,
+        shield, unarmed or magic guards throughout combat. Actions recover to
+        guard; End Turn keeps it and End Combat returns to relaxed idle.
+        Preserve movement, prone/stand-up, furniture and flight precedence.
+        Publish only a reviewed presentation family to players, including
+        connected-room actors, without private class/equipment records.
+        Six Source motions feed two deterministic rig-only guard bundles;
+        unarmed/heavy guards hold authored ready poses where no loop exists.
+  - [x] **Equipped-hand finger grips** - Apply an authored, retargeted grip to
+        the visible weapon hand, including relaxed idle. Restore the underlying
+        pose around mixer updates and on unequip; keep empty/casting hands
+        unchanged. Actual skinned finger geometry closes on all six unprotected
+        rigs. Verification includes current `de19174` target selection,
+        guarded hit contact, late loads/removal, player metadata, grounded
+        recovery and native sword/axe/dagger attacks: 174 focused Jest cases
+        plus ten frontend-packaging cases pass, with scoped lint/type/layer and
+        deterministic-bundle checks. No protected-rig key was used.
+  - [x] **Complete guard-to-guard blade cycles** - Replace automatic UAL2
+        fragment selection with complete UAL1 `Sword_Attack` and
+        `Sword_Attack_Standing` cycles in a deterministic 483,128-byte rig-only
+        bundle. Use the complete standing cycle for the generic strike preview.
+        Preserve authored anticipation/recovery, anti-repeat committed choice
+        and legacy decoding; do not insert another pose to hide a mismatched
+        clip boundary. RM exports are variants, not extra unique motions.
+  - [x] **Physical handle fit, not finger closure alone** - Fit a shaft outside
+        actual skinned palm volume and inside a finger-enclosed grasp, with
+        opposing skin contact. Centre the mesh's true handle section and fit
+        girth independently of blade length. Verify three shaft sections for
+        palm/finger penetration on all six unprotected rigs; inspect native
+        close-ups as well as complete attacks. Keep empty-hand and unequip
+        restoration behavior intact.
+  - [x] **Dagger melee/thrown default selection** - Prefer a configured mode
+        with a viable candidate, not the mode of the first distant candidate.
+        An adjacent melee target now prevents an unintended default throw;
+        explicit thrown selection remains available. The previously observed
+        dagger pose was the generic ranged/pistol placeholder for thrown mode.
+  - [x] **Target ring occlusion, short-blade footwork and visible axe heads** -
+        Depth-test active target rings/range outlines and draw them beneath
+        creature artwork, preserving their world/flight projection heights.
+        Short blades select the complete stepping cycle; alignment is held
+        through planted wind-up, advances with frames 8-13 and waits until
+        recovery footwork at frame 24 before returning. Do not glide a standing
+        dagger pose forward. Fit only handle geometry, never the entire model:
+        preserve axe/blade/pick heads and reject unusably thin shaft fits.
+        Native targeting screenshot confirms body occlusion; measured dagger
+        playback has zero pre-step translation/plant drift and retained hit
+        contact. Axe stays visible through attack/recovery with original head
+        width. Verification: 191 focused Jest cases plus ten packaging checks,
+        scoped lint/type/layer checks and native active-combat reload/playback.
+  - [ ] **Dedicated thrown-weapon presentation** - Replace the generic ranged
+        placeholder with a reviewed throw/release/projectile/recovery sequence
+        (review `OverhandThrow`), without changing attack authority or costs.
+  - [x] **Coordinated retreat and prepared attack variety** - Keep the working
+        step-in, but replace opposing recovery footwork with a lower-body
+        retrace of that approach while upper-body recovery plays forward.
+        Restore four reviewed sword/axe variants: two UAL1 cycles and distinct
+        UAL2 B/C cuts. Blend preparation before advancing modular strike time;
+        short blades retain only the compatible stepping cycle. Cancellation
+        must release frozen defenders and permit the cut to replay.
+        Investigated the sword dummy: its latest two reported uses were
+        natural-1 misses, not unreacted hits. Native checks verified three
+        ordinary hits/flinches and no flinch for a miss, multiple distinct
+        attacks, visible preparation and coordinated dagger retreat.
+        Verification: 208 focused Jest cases plus ten packaging cases, scoped
+        lint/types/layering, actual host/player behavior and native playback.
+  - [ ] **Combat-entry/draw and exit sequences** - Persistent ready guards and
+        their blends are implemented. Add reviewed, weapon/pose-appropriate
+        authored initiation and exit sequences, including `Sword_Enter` and
+        `Sword_Exit`, without repeating an entry before every attack. Preserve
+        complete wind-up, impact/recovery, interruption and shared/save behavior.
+        These remain visual stances, not the Ready action or extra AC/resources.
+  - [ ] **Complete defensive decisions and broader attack outcomes** - Add the
+        applicable reaction/DM decision and finalization UX, recompute after
+        those decisions, and extend beyond the current single-blade path.
+        Preserve manual damage/HP application.
+  - [ ] **Measured dodge/block playback** - Prepare compatible defender sources
+        and trim/contact/clearance metadata, synchronize both actors to final
+        outcomes, and verify bounded alignment and shared-client contact rather
+        than guessing from clip names.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,

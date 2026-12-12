@@ -15,6 +15,8 @@ import { installTraversalMotionMethods } from './token-adapter/movement/Traversa
 import { installSelectionMethods } from './token-adapter/SelectionEffects.js';
 import { installMeshFactoryMethods } from './token-adapter/MeshFactory.js';
 import { installWeaponVisualMethods } from './token-adapter/WeaponVisuals.js';
+import { installMeleeContactMethods } from './token-adapter/MeleeContact.js';
+import { installCombatStanceMethods } from './token-adapter/CombatStances.js';
 
 import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
@@ -129,6 +131,15 @@ export class Token3DAdapter {
             if (delta > 0.1) delta = 0.1;
           }
           this._lastFrameTime = now;
+
+          try {
+            void this.syncCombatStances();
+          } catch (error) {
+            GameErrors.rendering(error, {
+              component: 'Token3DAdapter',
+              operation: 'syncCombatStances',
+            });
+          }
 
           if (delta > 0 && this._animationMixers.size) {
             for (const [tokenEntry, mixer] of this._animationMixers.entries()) {
@@ -695,6 +706,7 @@ export class Token3DAdapter {
       this.gameManager.campaignView.focus(null);
     this._landingMovementRedirects?.delete(tokenEntry);
     this.gameManager.characterServices?.falling?.cancel(tokenEntry);
+    this._cancelCombatContact(tokenEntry);
     this.gameManager.characterServices?.combat?.forget(tokenEntry);
     this._movementRoutes.delete(tokenEntry);
     this._savedPlacements?.delete(tokenEntry);
@@ -708,6 +720,7 @@ export class Token3DAdapter {
 
   releaseTokenVisual(tokenEntry) {
     if (!tokenEntry) return;
+    this._cancelCombatContact(tokenEntry);
     this.releaseTokenWeapon(tokenEntry);
     this._discardTacticalToken(tokenEntry);
     if (!tokenEntry.__threeMesh) {
@@ -883,6 +896,8 @@ installTraversalMotionMethods(Token3DAdapter.prototype);
 installSelectionMethods(Token3DAdapter.prototype);
 installMeshFactoryMethods(Token3DAdapter.prototype);
 installWeaponVisualMethods(Token3DAdapter.prototype);
+installMeleeContactMethods(Token3DAdapter.prototype);
+installCombatStanceMethods(Token3DAdapter.prototype);
 installPathingLoggerMethods(Token3DAdapter.prototype);
 installClimbMethods(Token3DAdapter.prototype);
 installWallMovementMethods(Token3DAdapter.prototype);
