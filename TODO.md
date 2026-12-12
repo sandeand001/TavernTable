@@ -1330,6 +1330,16 @@ props, not just the four initial shelf finishes.
                   real geometry and shared climbing, hold, landing and movement
                   accounting; generic wall fixtures or the separate enlarged
                   playing map do not satisfy this requirement.
+                  Shared-movement progress: the committed native gatehouse
+                  fixture now covers a 0.25-foot approach plus a 1.5-foot climb
+                  within a 3.25-foot budget, a validated partial hold,
+                  coping-to-deck/roof walking and controlled descent. Physical
+                  access uses the selected metric, and an approach cannot hide
+                  a 27-foot roof drop inside a walking leg. All 140 focused
+                  tests and three existing real-rig regressions pass.
+                  Final acceptance against the newer native-roof/hatch/door
+                  conversion and its actual picking remains open until that
+                  building-session baseline is committed and integrated.
             - [ ] Sprite, yellow selection-ring and blue movement-line sinking
                   into the stone is being addressed separately. Do not duplicate
                   or bundle those elevation/rendering fixes with gatehouse access.

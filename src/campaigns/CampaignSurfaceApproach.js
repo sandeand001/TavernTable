@@ -85,6 +85,18 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
       ...(physical ? { nearFeet: entryFeet } : {}),
     });
     if (!route) continue;
+    // A climb approach cannot turn a separate roof drop into a walking leg.
+    if (
+      physical &&
+      route.some(
+        (point, index) =>
+          Math.abs(
+            point.heightFeet - (index ? route[index - 1].heightFeet : token.world.y * scale)
+          ) >
+          MAX_STEP_HEIGHT_FEET + 1e-7
+      )
+    )
+      continue;
     for (const point of route) prepareSurfacePoint(point, spatial);
     const last = route.at(-1)?.world || token.world;
     const alignment =

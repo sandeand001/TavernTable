@@ -110,6 +110,9 @@
   approaches and safe-hold redirects share that profile. Partial wall grips remain
   validated saved poses and resume only on a new request. A mantle and its supported
   landing must be affordable together. Grid climbing keeps its historical pricing.
+  Outdoor wall/parapet access propagates the selected measurement profile into
+  its approach search. A physical climb approach must not label a vertical jump
+  beyond the normal step limit as walking; require a separate climb/fall instead.
   Owner-side physical floor clicks fall back from typed unsupported-walking
   outcomes to same-map climbing. Short solid/heightfield ledges use partial
   authored short-climb timing; full descents reverse mount/recovery before the

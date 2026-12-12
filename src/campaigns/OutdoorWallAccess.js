@@ -395,6 +395,7 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
       geometry,
       allowanceFeet: allowance,
       creatureSize: actor.creatureSize || options.creatureSize || 'medium',
+      distanceMetric: options.distanceMetric ?? world.getMovementRules().walking,
     };
     const openingId = options.openingHold ?? actor.openingHold?.openingId;
     const grip =
@@ -413,6 +414,7 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
             heightFeet: actor.world.y / unit,
           },
           speedFeet: allowance,
+          distanceMetric: query.distanceMetric,
           isOccupied: (x, z, height) =>
             (options.occupants || []).some((other) => {
               if (other.id === actor.id || !world.sharesLocation(actor.mapId, other.mapId))

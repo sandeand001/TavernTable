@@ -46,6 +46,11 @@ import { HEARTHFOLD_CHAPEL_KIT } from '../../../src/config/assets/HearthfoldAsse
 import { HEARTHFOLD_CITY_DEFENCES } from '../../../src/config/assets/HearthfoldCityDefenceAssets.js';
 import { buildingLocalToFeet } from '../../../src/terrain/BuildingModel.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
+import { planSurfaceClimbApproach } from '../../../src/campaigns/CampaignSurfaceApproach.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
+import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import { facingAngleFromDirection } from '../../../src/entities/creatures/TokenMovement.js';
+import { MAX_STEP_HEIGHT_FEET } from '../../../src/config/TokenMovementConfig.js';
 
 let scene, context;
 beforeAll(() => {
@@ -213,6 +218,48 @@ function defencesFixture() {
   const input = fixture();
   input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
   return { ...input, scene: prepareHearthfoldCityDefencesLayout(input.scene, input.context) };
+}
+
+function physicalGatehouseFixture() {
+  const { scene, context } = defencesFixture();
+  const world = CampaignWorld.fromScene(scene, context);
+  world.setWalkingMetric('physical');
+  const mapId = scene.view.mapId;
+  const accesses = world
+    .getOutdoorWalkAccesses(mapId)
+    .filter(({ kind }) => kind === 'gate-parapet');
+  const native = world
+    .getMapGeometry(mapId)
+    .save()
+    .volumes.filter(
+      (volume) =>
+        volume.operation === 'add' && volume.structureId === 'playable-commerce-cityGatehouse'
+    );
+  const rear = Math.max(...native.map((volume) => volume.bounds.max.z));
+  const actor = {
+    id: 'physical-gate-climber',
+    mapId,
+    creatureSize: 'medium',
+    facingAngle: 0,
+    world: { x: accesses[0].pointFeet.x / 5, y: 0, z: (rear + 0.6) / 5 },
+  };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const map = world.getMap(mapId);
+  const spatial = {
+    tileWorldSize: map.grid.tileWorldSize,
+    worldToGrid: (x, z) => ({
+      gridX: Math.floor(x / map.grid.tileWorldSize),
+      gridY: Math.floor(z / map.grid.tileWorldSize),
+    }),
+  };
+  const geometry = navigationGeometry({
+    campaignWorld: world,
+    campaignMapId: mapId,
+    terrainEngine: { geometry: world.getMapGeometry(mapId) },
+    spatial,
+  });
+  return { world, mapId, accesses, actor, spatial, geometry };
 }
 
 test('city defences preserve the approved same-height tower rooms and source levels without inventing wall interiors', () => {
@@ -739,6 +786,153 @@ test('outdoor wall access keeps city walls on the exterior and maps only the rea
       .filter((access) => access.kind === 'parapet-return')
   ).toHaveLength(2);
   expect(world.save().maps).toEqual(copy.maps);
+});
+
+test('physical gatehouse climbing preserves a fractional wall approach and its affordable hold', () => {
+  const {
+    world,
+    mapId,
+    accesses: [access],
+    actor,
+  } = physicalGatehouseFixture();
+  const full = world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 120 });
+  const entry = full.outdoorAccess.points.find(
+    (point) => point.kind === 'approach' && point.pose.kind === 'grip'
+  );
+  expect(entry).toBeDefined();
+  actor.world = {
+    ...entry.world,
+    x: entry.world.x + entry.pose.grip.normal.x * 0.05,
+    z: entry.world.z + entry.pose.grip.normal.z * 0.05,
+  };
+  actor.facingAngle = facingAngleFromDirection(
+    -entry.pose.grip.normal.x,
+    -entry.pose.grip.normal.z
+  );
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const partial = world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 3.25 });
+  expect(partial.costFeet).toBeCloseTo(3.25, 7);
+  expect(partial.targetMapId).toBe(mapId);
+  expect(partial.targetPose.kind).toBe('grip');
+  expect((partial.targetWorld.y - entry.world.y) * 5).toBeCloseTo(1.5, 6);
+  expect(world.isSurfaceGripValid(mapId, partial.targetWorld, partial.targetPose.grip)).toBe(true);
+});
+
+test('physical gatehouse coping and roof-deck travel use the actual supported exterior', () => {
+  const { world, mapId, accesses, actor, geometry } = physicalGatehouseFixture();
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  expect(climbed.targetMapId).toBe(mapId);
+  expect(climbed.targetPose.kind).toBe('ground');
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const arrival = planPhysicalSurfaceMovement({
+    geometry,
+    start: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, actor.world[axis] * 5])),
+    goal: accesses[0].pointFeet,
+    mapId,
+    allowanceFeet: 30,
+  });
+  expect(arrival.status).toBe('complete');
+  actor.world = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [axis, arrival.endpoint[axis] / 5])
+  );
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const floor = world.getMapGeometry(mapId).getVolume(accesses[0].surfaceId);
+  const goal = {
+    x: (floor.bounds.min.x + floor.bounds.max.x) / 2,
+    y: floor.bounds.max.y,
+    z: (floor.bounds.min.z + floor.bounds.max.z) / 2,
+  };
+  const start = Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, actor.world[axis] * 5]));
+  const walk = planPhysicalSurfaceMovement({
+    geometry,
+    start,
+    goal,
+    mapId,
+    allowanceFeet: 30,
+  });
+  expect(walk.status).toBe('complete');
+  expect(walk.endpoint).toEqual(goal);
+  expect(walk.costFeet).toBeCloseTo(
+    Math.hypot(...['x', 'y', 'z'].map((axis) => goal[axis] - start[axis])),
+    7
+  );
+  const support = world.getMapGeometry(mapId).findSupport(goal.x, goal.z, {
+    belowFeet: goal.y + 1e-6,
+    clearanceFeet: 5,
+  });
+  expect(support.heightFeet).toBeCloseTo(goal.y, 7);
+});
+
+test('a physical gatehouse approach never labels a damaging roof drop as walking', () => {
+  const { world, accesses, actor } = physicalGatehouseFixture();
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  let plan;
+  try {
+    plan = world.planOutdoorWalkAccess(accesses[1].id, actor, { allowanceFeet: 120 });
+  } catch (error) {
+    if (!(error instanceof ConnectionUnavailableError)) throw error;
+    expect(error.message).toMatch(/supported|route|movement/i);
+    return;
+  }
+  let previous = actor.world;
+  for (const point of plan.outdoorAccess.points) {
+    if (point.kind === 'approach' && point.pose.kind === 'ground')
+      expect(Math.abs(point.world.y - previous.y) * 5).toBeLessThanOrEqual(
+        MAX_STEP_HEIGHT_FEET + 1e-7
+      );
+    previous = point.world;
+  }
+});
+
+test('a physical floor destination plans a controlled descent from the actual gatehouse roof', () => {
+  const { world, mapId, accesses, actor, spatial, geometry } = physicalGatehouseFixture();
+  const destination = { ...actor.world };
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const map = world.getMap(mapId);
+  const scale = 5 / map.grid.tileWorldSize;
+  const range = buildSurfaceRange({
+    geometry,
+    start: {
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      xFeet: actor.world.x * scale,
+      zFeet: actor.world.z * scale,
+      heightFeet: actor.world.y * scale,
+    },
+    speedFeet: 120,
+    distanceMetric: 'physical',
+  });
+  const descent = planSurfaceClimbApproach(
+    world,
+    actor,
+    {
+      kind: 'floor',
+      point: destination,
+      normal: { x: 0, y: 1, z: 0 },
+    },
+    {
+      range,
+      spatial,
+      allowanceFeet: 120,
+      creatureSize: 'medium',
+    }
+  );
+  expect(descent.points.at(-1).pose.kind).toBe('ground');
+  expect(descent.targetWorld.y).toBeCloseTo(destination.y, 7);
+  expect(descent.gapFalls ?? []).toEqual([]);
+  expect(descent.fallFromEdge).not.toBe(true);
+  const support = world.findLocalSupport(mapId, descent.targetWorld, { clearanceFeet: 5 });
+  expect(support.heightWorld).toBeCloseTo(descent.targetWorld.y, 7);
 });
 
 test('real wall-walk access plans normal Medium climbing and clear flying without shrinking or teleporting', () => {
