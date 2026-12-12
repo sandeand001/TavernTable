@@ -1,6 +1,7 @@
 export class FootprintIndex {
   constructor(values) {
     this.buckets = new Map();
+    this._boundsCache = new Map();
     this.minX = Infinity;
     this.minZ = Infinity;
     this.maxX = -Infinity;
@@ -29,14 +30,21 @@ export class FootprintIndex {
   }
 
   inBounds(bounds) {
-    const nearby = new Set();
     const minX = Math.max(this.minX, Math.floor(bounds.min.x / 5));
     const minZ = Math.max(this.minZ, Math.floor(bounds.min.z / 5));
     const maxX = Math.min(this.maxX, Math.floor(bounds.max.x / 5));
     const maxZ = Math.min(this.maxZ, Math.floor(bounds.max.z / 5));
+    if (minX > maxX || minZ > maxZ) return [];
+    const key = `${minX}:${minZ}:${maxX}:${maxZ}`;
+    const cached = this._boundsCache.get(key);
+    if (cached) return cached.slice();
+    const nearby = new Set();
     for (let x = minX; x <= maxX; x++)
       for (let z = minZ; z <= maxZ; z++)
         for (const value of this.buckets.get(`${x},${z}`) || []) nearby.add(value);
-    return [...nearby];
+    const result = [...nearby];
+    if (this._boundsCache.size >= 1024) this._boundsCache.clear();
+    this._boundsCache.set(key, result);
+    return result.slice();
   }
 }

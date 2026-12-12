@@ -457,7 +457,7 @@ function updatePhysicalMovementArea(force = false) {
               this._physicalAreaRemaining <= 1e-7
             )
               return;
-            if (!complete && current.hasCompleteOutline) return;
+            if (!complete) return;
             current.range.outlineSegmentsFeet = positions;
             this._movementRangeOverlay.update(current.range, gm.spatial, null, current.floorOffset);
             if (complete) current.hasCompleteOutline = true;

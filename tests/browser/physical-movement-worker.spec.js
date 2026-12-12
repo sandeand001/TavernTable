@@ -468,6 +468,11 @@ test('the native Dash ring expands and follows actual unspent movement with a li
 test('a native indoor perimeter visibly shrinks while movement is still playing', async ({
   page,
 }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
   const result = await page.evaluate(async ({ scene: saved, mapId }) => {
     const [
       three,
@@ -641,8 +646,9 @@ test('a native indoor perimeter visibly shrinks while movement is still playing'
     }
   }, nativeInterior);
   expect(result.firstUsefulMs).not.toBeNull();
-  expect(result.firstUsefulMs).toBeLessThan(750);
+  expect(result.firstUsefulMs, JSON.stringify(result)).toBeLessThan(750);
   expect(result.firstUsefulMs).toBeLessThan(result.completedAt);
   expect(result.remaining).toBeCloseTo(30 - result.cost, 8);
   expect(result.world).toEqual({ x: 5.03, y: 0, z: 3.31 });
+  expect(errors).toEqual([]);
 });

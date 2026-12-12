@@ -16,6 +16,9 @@ import {
   samplePhysicalMovement,
 } from '../../../../../src/entities/creatures/physicalMovementPath.js';
 import { facingAngleFromDirection } from '../../../../../src/entities/creatures/TokenMovement.js';
+import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
+import { prepareHearthfoldCityResidencesLayout } from '../../../../../src/campaigns/HearthfoldCityResidencesReview.js';
+import { sceneState } from '../../../../helpers/sceneState.js';
 import {
   createWalkingSegment,
   sampleWalkingSegment,
@@ -441,6 +444,63 @@ test('worker clearance keeps reachable separating stops inside a pre-existing ov
   expectClosedOutline(result.value);
   expect(insideOutline(result.value, 24.3, 25.7)).toBe(true);
   expect(insideOutline(result.value, 25.05, 25.7)).toBe(false);
+});
+
+describe('complete native indoor perimeters', () => {
+  let snapshot;
+  beforeAll(() => {
+    const scene = sceneState();
+    const terrain = new TerrainEngine(25, 25);
+    scene.version = 2;
+    scene.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+    scene.terrain.heights = terrain.save().heights;
+    scene.terrain.geometry = terrain.geometry.save();
+    scene.creatures = [];
+    const library = { list: () => [] };
+    const saved = prepareHearthfoldCityResidencesLayout(scene, { ruleset: '2014', library });
+    const layout = saved.interiorLayouts.find((entry) =>
+      entry.areas.some((area) => area.areaId === 'tenement-room-1')
+    );
+    const mapId = layout.areas.find((area) => area.areaId === 'tenement-room-1').mapId;
+    const world = CampaignWorld.fromScene(saved, { ruleset: '2014', library });
+    world.setWalkingMetric('physical');
+    const map = world.getMap(mapId);
+    const engine = new TerrainEngine(map.grid.cols, map.grid.rows);
+    engine.load(map.terrain);
+    engine.configureGeometryScale((map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize);
+    snapshot = physicalAreaSnapshot(
+      {
+        campaignWorld: world,
+        campaignMapId: mapId,
+        cols: map.grid.cols,
+        rows: map.grid.rows,
+        terrainEngine: engine,
+        spatial: {
+          tileWorldSize: map.grid.tileWorldSize,
+          elevationUnit: map.terrain.worldElevationUnit,
+        },
+      },
+      { mapId, world: { x: 4.5, y: 0, z: 0.5 } }
+    );
+  });
+
+  test.each([0, 1])('fractional indoor pose %s has no missing boundary segments', (spent) => {
+    const context = createPhysicalAreaContext(snapshot);
+    const builder = context.outline({
+      start: { x: 22.5, y: 0, z: 2.5 + spent },
+      allowanceFeet: 30 - spent,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 0, z: 1 },
+      travelMode: 'ground',
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expect(result.value.length).toBeGreaterThan(0);
+    expectClosedOutline(result.value);
+  });
 });
 
 test.each([

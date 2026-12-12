@@ -120,8 +120,9 @@ Restart the local host after changing server code or bundled resource manifests.
   received curve trajectories are replayed rather than fitted again. Selection
   displays an unfilled reachable-area perimeter using actual routed distance,
   including obstacle circumvention, rather than whole-cell bounds or a traversal
-  line. A render worker progressively builds the perimeter without blocking
-  animation. It remains visible and recentres/shrinks while movement consumes
+  line. A render worker builds complete perimeters without blocking animation.
+  The last complete outline remains visible until its replacement is ready;
+  unfinished fragments are never drawn. It recentres/shrinks while movement consumes
   fractional movement, disappearing when the allowance reaches zero. Free Play
   retains its existing allowance refresh after a completed journey. Perimeters
   between unstoppable tread checkpoints preview the next supported stop, reserving

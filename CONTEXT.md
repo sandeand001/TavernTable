@@ -59,8 +59,12 @@
   a measurement/authoring aid, not a destination boundary. The unfilled reachable
   area uses the same routed costs; it is render-only, not movement authority or
   a traversal-line preview. Its worker uses an immutable terrain/topology snapshot
-  and returns only perimeter coordinates, never permissions or actor state.
-  The perimeter stays visible while its live origin and allowance update.
+  and returns only completed perimeter coordinates, never permissions or actor state.
+  The last complete perimeter stays visible until its replacement is ready;
+  unfinished worker fragments must not be drawn. Adaptive neighbors preserve
+  both sampled states at shared crossings rather than joining endpoints across
+  untested space. Bound immutable spatial-candidate caches, preserve independent
+  result arrays, and never round support coordinates to improve timing.
   Between interpolated risers it uses the next supported stopping point with
   that step's remaining cost reserved; the live spent-distance ledger stays
   continuous. Complete indoor contours must visibly update during movement,

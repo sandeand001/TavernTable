@@ -181,6 +181,7 @@ export function navigationGeometry(
       : [];
   let sources = foreignGeometries();
   const supports = new Map();
+  let supportQuery = null;
   const remember = (cache, key, value) => {
     if (cache.size >= 65536) cache.clear();
     cache.set(key, value);
@@ -433,7 +434,21 @@ export function navigationGeometry(
     },
     findSupport(x, z, options) {
       refresh();
-      const key = `${x}:${z}:${options.belowFeet}:${options.clearanceFeet ?? 0}:${options.surfaceId ?? ''}`;
+      const clearanceFeet = options.clearanceFeet ?? 0;
+      const surfaceId = options.surfaceId ?? '';
+      if (
+        !supportQuery ||
+        supportQuery.belowFeet !== options.belowFeet ||
+        supportQuery.clearanceFeet !== clearanceFeet ||
+        supportQuery.surfaceId !== surfaceId
+      )
+        supportQuery = {
+          belowFeet: options.belowFeet,
+          clearanceFeet,
+          surfaceId,
+          prefix: `support:${options.belowFeet}:${clearanceFeet}:${surfaceId}:`,
+        };
+      const key = `${supportQuery.prefix}${x}:${z}`;
       if (supports.has(key)) return supports.get(key);
       const map = world?.getMapSnapshot?.(mapId);
       if (

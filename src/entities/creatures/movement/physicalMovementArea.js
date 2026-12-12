@@ -81,6 +81,18 @@ export function* createPhysicalMovementArea(range, options) {
     const samples = new Map();
     const intersections = new Map();
     const edgeRoots = new Map();
+    const crossings = new Map();
+    const pointKey = (point) => `${point.x.toFixed(8)}:${point.z.toFixed(8)}`;
+    const leaves = new Set();
+    const levelStart = positions.length;
+    const append = (segments) => {
+      for (const [a, b] of segments)
+        positions.push(a.x, outlineHeight(a), a.z, b.x, outlineHeight(b), b.z);
+    };
+    const leaf = (minX, maxX, minZ, maxZ, segments = []) => {
+      leaves.add({ minX, maxX, minZ, maxZ, segments });
+      append(segments);
+    };
     const sample = function* (x, z) {
       const key = `${x}:${z}`;
       if (samples.has(key)) return samples.get(key);
@@ -129,10 +141,13 @@ export function* createPhysicalMovementArea(range, options) {
         intersections.set(key, shared.world);
         return shared.world;
       }
-      const rememberRoot = (world) => {
+      const rememberRoot = (world, outsideWorld = outside.world) => {
         intersections.set(key, world);
         if (!edgeRoots.has(line)) edgeRoots.set(line, []);
         edgeRoots.get(line).push({ direction, world });
+        const vertex = pointKey(world);
+        if (!crossings.has(vertex)) crossings.set(vertex, []);
+        crossings.get(vertex).push({ axis, outside: outsideWorld });
         return world;
       };
       const length = Math.hypot(outside.world.x - inside.world.x, outside.world.z - inside.world.z);
@@ -143,7 +158,7 @@ export function* createPhysicalMovementArea(range, options) {
           inside.world.z + (outside.world.z - inside.world.z) * fraction
         );
         if (!adjacent.inside) {
-          return rememberRoot(inside.world);
+          return rememberRoot(inside.world, adjacent.world);
         }
         inside = adjacent;
       }
@@ -202,7 +217,7 @@ export function* createPhysicalMovementArea(range, options) {
           yield* cell(middleX, maxX, minZ, middleZ);
           yield* cell(minX, middleX, middleZ, maxZ);
           yield* cell(middleX, maxX, middleZ, maxZ);
-        }
+        } else leaf(minX, maxX, minZ, maxZ);
         yield;
         return;
       }
@@ -216,7 +231,7 @@ export function* createPhysicalMovementArea(range, options) {
           yield* cell(middleX, maxX, minZ, middleZ);
           yield* cell(minX, middleX, middleZ, maxZ);
           yield* cell(middleX, maxX, middleZ, maxZ);
-        }
+        } else leaf(minX, maxX, minZ, maxZ);
         yield;
         return;
       }
@@ -279,13 +294,75 @@ export function* createPhysicalMovementArea(range, options) {
         yield* cell(middleX, maxX, middleZ, maxZ);
         return;
       }
-      for (const [a, b] of segments) {
-        positions.push(a.x, outlineHeight(a), a.z, b.x, outlineHeight(b), b.z);
-      }
+      leaf(minX, maxX, minZ, maxZ, segments);
       yield positions;
     };
     for (let x = 0; x < xs.length - 1; x++)
       for (let z = 0; z < zs.length - 1; z++) yield* cell(xs[x], xs[x + 1], zs[z], zs[z + 1]);
+    while (true) {
+      const endpoints = new Map();
+      for (const entry of leaves)
+        for (const segment of entry.segments)
+          for (const point of segment) {
+            const key = pointKey(point);
+            const node = endpoints.get(key) ?? { point, count: 0, owners: new Set() };
+            node.count++;
+            node.owners.add(entry);
+            endpoints.set(key, node);
+          }
+      const open = [...endpoints.values()].find(({ count }) => count % 2 !== 0);
+      if (!open) break;
+      const { point, owners } = open;
+      let refinement = null;
+      for (const entry of leaves) {
+        if (owners.has(entry)) continue;
+        const axes = [];
+        if (
+          (Math.abs(point.x - entry.minX) < 1e-8 || Math.abs(point.x - entry.maxX) < 1e-8) &&
+          point.z >= entry.minZ - 1e-8 &&
+          point.z <= entry.maxZ + 1e-8
+        )
+          axes.push('z');
+        if (
+          (Math.abs(point.z - entry.minZ) < 1e-8 || Math.abs(point.z - entry.maxZ) < 1e-8) &&
+          point.x >= entry.minX - 1e-8 &&
+          point.x <= entry.maxX + 1e-8
+        )
+          axes.push('x');
+        for (const axis of axes) {
+          const min = entry[axis === 'x' ? 'minX' : 'minZ'];
+          const max = entry[axis === 'x' ? 'maxX' : 'maxZ'];
+          for (const root of crossings.get(pointKey(point)) ?? []) {
+            if (root.axis !== axis) continue;
+            const cuts = [...new Set([point[axis], root.outside[axis]])]
+              .filter((cut) => cut > min + 1e-8 && cut < max - 1e-8)
+              .sort((a, b) => a - b);
+            if (!cuts.length) continue;
+            refinement = { entry, axis, cuts };
+            break;
+          }
+          if (refinement) break;
+        }
+        if (refinement) break;
+      }
+      if (!refinement)
+        throw new Error('The physical movement outline has an unresolved adaptive boundary');
+      const { entry: neighbor, axis, cuts } = refinement;
+      leaves.delete(neighbor);
+      const { minX, maxX, minZ, maxZ } = neighbor;
+      // Preserve both sampled states of a crossing in the coarse neighbor, not a synthetic edge.
+      if (axis === 'z') {
+        const values = [minZ, ...cuts, maxZ];
+        for (let index = 0; index < values.length - 1; index++)
+          yield* cell(minX, maxX, values[index], values[index + 1]);
+      } else {
+        const values = [minX, ...cuts, maxX];
+        for (let index = 0; index < values.length - 1; index++)
+          yield* cell(values[index], values[index + 1], minZ, maxZ);
+      }
+      positions.length = levelStart;
+      for (const entry of leaves) append(entry.segments);
+    }
   }
   return positions;
 }

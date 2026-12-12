@@ -2954,9 +2954,23 @@ not close the larger rollout or the current indoor timing/performance gate.
       Resumed-baseline check (2026-12-10): the existing 750 ms native indoor
       outline limit also fails on merged main `b582d88` (three measurements:
       846-970 ms), versus 757-910 ms on the ladder branch. Both still update
-      during the approximately 1.23-second move. Keep the timing gate open for
-      focused profiling; its threshold and completeness/precision requirements
-      have not been relaxed.
+      during the approximately 1.23-second move.
+      Follow-up: the exact pre-merge movement parent `bd4dadc` also measured
+      845-1,015 ms under the same native replay, versus 815-893 ms on the
+      current branch. The lag was therefore not introduced solely by that merge.
+      Added failing native-interior regressions for completed-contour gaps of
+      0.13 and 0.98 feet, plus initial rendering of unfinished worker fragments.
+      Shared crossing refinement now closes those gaps without synthetic joins;
+      only complete contours are published/drawn. Exact support-key reuse and
+      bounded spatial-candidate caching reduce repeated work without changing
+      movement, clearance or precision. The latest three native first updates
+      measured 674-733 ms, and the complete four-case browser worker suite also
+      passes the unchanged 750 ms gate. All 228 focused geometry/movement tests
+      and 4,000 deterministic old/new spatial-index comparisons pass. Actual
+      authored guardhouse/gatehouse entrance-room probes also return closed
+      contours. This satisfies the isolated timing/completeness checks, not
+      full-session FPS/rollout acceptance or the shared preview's separate
+      retained-local-work save conflict. No live campaign was replaced or reset.
 - [x] **Continuous ledge mantles** - Same-map physical mounting now plays the
       complete grounded authored recovery before standing/walking, with a real
       supported toe anchor shared with accepted ladder landings. Actual-FBX and
