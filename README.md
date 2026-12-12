@@ -1962,6 +1962,11 @@ larger; their edition-specific contest/save and outcomes remain manual.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
   applying the results remain manual.
+- **Applicable choices:** the DM target popout lists only legal creature targets
+  for the selected attack/spell mode, grouped as Hostile, Friendly and Neutral.
+  Legal long-range targets remain available with their disadvantage warning;
+  valid beneficial self targets remain available too. Targets that become invalid
+  are removed from the selection with an explanation, without spending the use.
 - **Choose casting level:** levelled spells select their slot in this same popup,
   not on the spell card. Existing targets and locked areas are retained while the
   preview updates. If changing level makes an allocation too large or incomplete,

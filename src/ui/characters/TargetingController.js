@@ -6,12 +6,7 @@ import {
   targetStatus,
   affectedAreaTargets,
 } from '../../rules/targeting/assessment.js';
-import {
-  targetRelation,
-  facingDirection,
-  boardDistance,
-  areaPlacement,
-} from '../../rules/targeting/geometry.js';
+import { facingDirection, boardDistance, areaPlacement } from '../../rules/targeting/geometry.js';
 import TargetingOverlay from '../../scene/targeting/TargetingOverlay.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { escapeHtml as escape } from './escapeHtml.js';
@@ -401,6 +396,24 @@ export default class TargetingController {
       : profile.shape === 'wall'
         ? `${profile.sizeFeet} ft long x ${profile.heightFeet} ft high x ${profile.widthFeet} ft thick wall`
         : `${profile.sizeFeet} ft ${profile.shape}`;
+    const candidates =
+      profile.kind === 'tokens' || profile.allowExclusions
+        ? board.tokens.map((target) => ({
+            target,
+            status: targetStatus(board, actor, target, profile, selection.mode),
+          }))
+        : [];
+    if (profile.kind === 'tokens') {
+      const statuses = new Map(candidates.map(({ target, status }) => [target.id, status]));
+      const unavailable = selection.targets.find(({ tokenId }) => !statuses.get(tokenId)?.allowed);
+      if (unavailable) {
+        state.error =
+          statuses.get(unavailable.tokenId)?.reason || 'A selected creature is no longer available';
+        selection.targets = selection.targets.filter(
+          ({ tokenId }) => statuses.get(tokenId)?.allowed
+        );
+      }
+    }
     const chosen = new Map(selection.targets.map((target) => [target.tokenId, target.count]));
     let valid = false,
       assessed = null,
@@ -439,14 +452,26 @@ export default class TargetingController {
     } catch (error) {
       state.validation = error.message;
     }
-    const targets = board.tokens.filter((target) => {
-      const relation = targetRelation(actor, target);
+    const targets = candidates.filter(({ status }) => {
       return (
-        state.filter === 'any' ||
-        relation === state.filter ||
-        (state.filter === 'friendly' && relation === 'self')
+        (profile.kind !== 'tokens' || status.allowed) &&
+        (state.filter === 'any' ||
+          status.relation === state.filter ||
+          (state.filter === 'friendly' && status.relation === 'self'))
       );
     });
+    const groups = [
+      ['hostile', 'Hostile'],
+      ['friendly', 'Friendly'],
+      ['neutral', 'Neutral'],
+    ]
+      .map(([relation, label]) => ({
+        label,
+        targets: targets.filter(
+          ({ status }) => (status.relation === 'self' ? 'friendly' : status.relation) === relation
+        ),
+      }))
+      .filter((group) => group.targets.length);
     this.root.innerHTML = `<header><h3>${escape(state.action.label)}: choose ${state.action.spellEffectId ? 'destination' : 'targets'}</h3>
       <button type="button" data-target-action="cancel" aria-label="Cancel targeting">Cancel</button></header>
       ${
@@ -516,22 +541,27 @@ export default class TargetingController {
           : ''
       }
       <div class="targeting-candidates">${
-        profile.kind === 'tokens' || profile.allowExclusions
-          ? targets
-              .map((target) => {
-                const status = targetStatus(board, actor, target, profile, selection.mode);
+        groups
+          .map(
+            (
+              group
+            ) => `<section class="targeting-candidate-group" role="group" aria-label="${group.label} targets">
+            <h4>${group.label}</h4>${group.targets
+              .map(({ target, status }) => {
                 const selected = profile.allowExclusions
                   ? selection.exclusions.includes(target.id)
                   : chosen.has(target.id);
-                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}"
-            ${profile.kind === 'tokens' && !status.allowed ? 'disabled' : ''}>${escape(target.name)}
-            (${escape(targetRelation(actor, target))}, ${Number(status.distance.toFixed(2))} ft)${chosen.get(target.id) ? ` × ${chosen.get(target.id)}` : ''}</button>
+                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}">${escape(target.name)}
+            (${escape(status.relation)}, ${Number(status.distance.toFixed(2))} ft)${chosen.get(target.id) ? ` × ${chosen.get(target.id)}` : ''}</button>
             ${profile.allowRepeat && chosen.has(target.id) ? `<button type="button" data-target-minus="${escape(target.id)}" aria-label="Remove one allocation from ${escape(target.name)}">−</button>` : ''}
-            ${status.reason && profile.kind === 'tokens' ? `<small>${escape(status.reason)}</small>` : ''}
             ${status.disadvantage.length ? `<small>Disadvantage: ${escape(status.disadvantage.join(', '))}</small>` : ''}</div>`;
               })
-              .join('')
-          : ''
+              .join('')}</section>`
+          )
+          .join('') ||
+        (profile.kind === 'tokens'
+          ? `<p>No applicable targets${state.filter === 'any' ? ' for this action' : ' match the allegiance filter'}.</p>`
+          : '')
       }</div>
       ${
         profile.requiresWilling

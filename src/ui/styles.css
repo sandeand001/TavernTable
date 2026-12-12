@@ -3342,7 +3342,12 @@ body.right-sidebar-collapsed #game-container {
   cursor: pointer;
 }
 
-.targeting-candidates > div {
+.targeting-candidate-group h4 {
+  margin: 0.65rem 0 0.15rem;
+  font-size: 0.9rem;
+}
+
+.targeting-candidate-group > div {
   padding: 0.35rem 0;
   border-bottom: 1px solid var(--appearance-border, #d7c6ac);
 }

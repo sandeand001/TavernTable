@@ -2591,6 +2591,12 @@ and the Hearthfold cave cases in
 - [x] **Ability/action cost integration** - Use the existing common rest-aware
       counters for actual costs; add persistent custom entries, turn/rest/day
       resets, linked class pools and attack-count overrides without duplication.
+- [x] **Applicable target choices** - Show only legal creature
+      targets for the selected attack/spell mode, grouped as Hostile, Friendly
+      and Neutral. Reuse shared range/eligibility rules, retain legal long-range
+      and beneficial self targets, and remove invalid selections with an explanation.
+      Verified 84 targeting/rule checks and the six-creature melee scenario in
+      Chrome; lint, styles, layering and type contracts pass.
 - [ ] **Broader conditional combat features** - Active Rage/conditions, subclass
       features, two-weapon fighting, rituals and conditional spell/ability effects.
 - [ ] **Targeting and automatic effect application** - Later stage; keep hit/save

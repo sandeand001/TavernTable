@@ -27,6 +27,10 @@ const choose = async (actionId) => {
   return { ticket, result };
 };
 const confirm = () => controller.root.querySelector('[data-target-action="confirm"]').click();
+const listedTargetIds = () =>
+  [...controller.root.querySelectorAll('[data-target-token]')].map(
+    (button) => button.dataset.targetToken
+  );
 
 beforeEach(() => {
   localStorage.clear();
@@ -526,16 +530,94 @@ test('board target selection intercepts the entire left gesture but preserves ri
   expect((await result).targets[0].tokenId).toBe(target.id);
 });
 
-test('the panel range label follows the selected weapon mode, not its other mode’s maximum', async () => {
+test('the melee picker omits self and creatures beyond the selected attack reach', async () => {
+  const owned = library.add(caster.characterSheetId, 'item:battleaxe', { equip: true });
+  gm.placedTokens.push({
+    ...target,
+    id: 'out-of-reach',
+    world: { x: 3.5, y: 0, z: 1.5 },
+  });
+  const { result } = await choose(`attack:${owned}`);
+  expect(listedTargetIds()).toEqual([target.id]);
+  expect(controller.root.querySelector('[data-target-token="target"]').disabled).toBe(false);
+  controller.cancel();
+  await result;
+});
+
+test('eligible target choices are grouped by allegiance and still honor the allegiance filter', async () => {
+  gm.placedTokens.push(
+    {
+      ...target,
+      id: 'friendly',
+      allegiance: 'friendly',
+      world: { x: 1.5, y: 0, z: 2.5 },
+    },
+    {
+      ...target,
+      id: 'neutral',
+      allegiance: 'neutral',
+      world: { x: 1.5, y: 0, z: 0.5 },
+    }
+  );
+  const { result } = await choose('attack:unarmed');
+  const groups = [...controller.root.querySelectorAll('.targeting-candidates [role="group"]')];
+  expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+    'Hostile targets',
+    'Friendly targets',
+    'Neutral targets',
+  ]);
+  expect(
+    groups.map((group) =>
+      [...group.querySelectorAll('[data-target-token]')].map((button) => button.dataset.targetToken)
+    )
+  ).toEqual([[target.id], ['friendly'], ['neutral']]);
+  const filter = controller.root.querySelector('[data-target-filter]');
+  filter.value = 'friendly';
+  filter.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(listedTargetIds()).toEqual(['friendly']);
+  controller.cancel();
+  await result;
+});
+
+test('a selected creature that leaves reach is removed instead of becoming a hidden stuck selection', async () => {
+  const { result } = await choose('attack:unarmed');
+  controller.toggle(target.id);
+  expect(controller.active.selection.targets).toEqual([{ tokenId: target.id, count: 1 }]);
+  target.world = { x: 3.5, y: 0, z: 1.5 };
+  controller.beginQuery();
+  controller.render();
+  expect(listedTargetIds()).toEqual([]);
+  expect(controller.active.selection.targets).toEqual([]);
+  expect(controller.root.textContent).toContain('No applicable targets');
+  expect(controller.root.querySelector('[role="status"]').textContent).toContain('Out of range');
+  expect(controller.root.querySelector('[data-target-action="confirm"]').disabled).toBe(true);
+  controller.cancel();
+  await result;
+});
+
+test('the panel range label and eligible targets follow the selected weapon mode', async () => {
   const owned = library.add(caster.characterSheetId, 'item:dagger');
   library.equip(caster.characterSheetId, owned, true);
+  gm.placedTokens.push(
+    { ...target, id: 'long-range', world: { x: 13.5, y: 0, z: 1.5 } },
+    { ...target, id: 'beyond-range', world: { x: 14.5, y: 0, z: 1.5 } }
+  );
   const { result } = await choose(`attack:${owned}`);
   const rangeText = () => controller.root.querySelector('header').nextElementSibling.textContent;
   expect(rangeText()).toContain('5 ft melee range');
+  expect(listedTargetIds()).toEqual([target.id]);
   const mode = controller.root.querySelector('[data-target-mode]');
   mode.value = 'thrown';
   mode.dispatchEvent(new Event('change', { bubbles: true }));
   expect(rangeText()).toContain('20/60 ft thrown range');
+  expect(listedTargetIds()).toEqual([target.id, 'long-range']);
+  expect(
+    controller.root.querySelector('[data-target-token="long-range"]').parentElement.textContent
+  ).toContain('Long range');
+  const melee = controller.root.querySelector('[data-target-mode]');
+  melee.value = 'melee';
+  melee.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(listedTargetIds()).toEqual([target.id]);
   controller.cancel();
   await result;
 });
