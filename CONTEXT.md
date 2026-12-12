@@ -145,9 +145,14 @@
   release from a supported ground-level grip preserves facing.
   Ground approach/landing portions use the shared difficult-terrain query, never
   applying ground-column difficulty to vertical wall height. Stop before an
-  unaffordable mandatory mount or on a valid fractional grip. A safe physical
-  same-map floor click while held is not a new confirmation; cross-area transfers
-  and damaging gaps retain explicit choice. Gap-free same-wall detours may be
+  unaffordable mandatory mount or on a valid fractional grip. Safe same-height or
+  upward physical floor clicks while held remain direct. A lower floor click
+  from a wall/window hold retains the Climb down / Drop choice, including when
+  climbing movement is exhausted. Drop costs no movement and retains normal fall
+  damage/landing rules; a moving descent releases at its next validated grip,
+  charging the climb actually completed. Any walking after landing is priced
+  normally. Cross-area transfers and damaging
+  gaps retain explicit choice. Gap-free same-wall detours may be
   selected with `avoidGapDrops`, with their actual distance charged.
   Native cellar ladders use a distinct validated grip reference with `connectionId`
   and `targetEnd`, backed by enabled connection geometry, actual rail contact and

@@ -3025,14 +3025,23 @@ not close the larger rollout or the current indoor timing/performance gate.
 - [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
       outline on accessible upper floors and climbable cave walls while the
       creature is below, respecting movement costs and real physical surfaces.
-- [x] **Owner-side automatic same-area climbing** - Physical floor clicks
+- [x] **Owner-side automatic same-area climbing** - Grounded physical floor clicks
       approach, climb, mantle/recover and continue without an extra confirmation.
+      Safe upward floor clicks from a hold remain direct.
       Short solid/sculpted ledges and exact-budget holds are covered. Cross-area
       transfers remain confirmed; damaging gaps offer the existing re-grab and a
       validated paid Go around alternative. Generic player wall commands remain
       open above. Reload never automatically continues an unfinished route.
 - [x] **Owner-side walking descents and running falls** - Physical walking
-      reverses the ledge recovery/mount and climbs down a real wall. Running uses
+      reverses the ledge recovery/mount and climbs down a real wall. Clicking a
+      lower floor while holding a wall/window offers Climb down or Drop (0 ft),
+      including with no climbing movement remaining. A mid-descent Drop releases
+      at the next validated grip, charging only the climb already completed;
+      the fall keeps its normal landing/damage rules and does not spend movement.
+      Any walking after landing uses the normal remaining movement budget.
+      Pointer regressions cover affordable/exhausted choices, real animated
+      queued release and browser selection without unintended automatic descent.
+      Running uses
       a clear edge/landing column, finishes impact/prone presentation, then rolls
       and atomically applies damage. Supported reaction choices remain before
       descent; ordinary damage dice do not pause the actor in the air. Retry and

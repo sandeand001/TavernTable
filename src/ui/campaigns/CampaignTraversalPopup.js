@@ -383,8 +383,12 @@ export default class CampaignTraversalPopup {
         if (!ground || ground.token) return;
         const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
         const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
+        const descending =
+          isFloorSurface(surface) &&
+          ((actor.world.y - surface.point.y) * 5) / gm.spatial.tileWorldSize > 1e-7;
         if (
           option.allowed &&
+          !descending &&
           isFloorSurface(surface) &&
           movementMetricFor(gm, actor) === 'physical' &&
           option.plan.points.every((point) => point.mapId === actor.mapId) &&

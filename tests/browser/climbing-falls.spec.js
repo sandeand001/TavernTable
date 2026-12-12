@@ -216,6 +216,41 @@ test('native floor clicks complete supported climbs, controlled descents and pos
   ).toBeLessThan(1e-7);
   expect(state.trace.clips).toContain('climbWallDown');
   expect(state.hp).toBe(40);
+  await page.evaluate(() => {
+    window.climbingTrace.started = false;
+    window.climbingTrace.clips = [];
+  });
+  await clickSurface(page, { x: 11, y: 2, z: 5.4 }, 'wall');
+  await waitForSavedIdle(page);
+  expect(await page.evaluate(() => !!window.gameManager.placedTokens[0].surfaceHold)).toBe(true);
+  await page.evaluate(() => {
+    window.climbingTrace.started = false;
+    window.climbingTrace.clips = [];
+  });
+  await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
+  const drop = page.getByRole('button', { name: 'Drop (0 ft)', exact: true });
+  await expect(drop).toBeEnabled();
+  expect(
+    await page.evaluate(() =>
+      window.gameManager.token3DAdapter.isMovementInProgress(window.gameManager.placedTokens[0])
+    )
+  ).toBe(false);
+  await drop.click();
+  await waitForSavedIdle(page);
+  const released = await page.evaluate(() => {
+    const gm = window.gameManager,
+      actor = gm.placedTokens[0];
+    return {
+      y: actor.world.y,
+      held: !!actor.surfaceHold,
+      clips: window.climbingTrace.clips,
+      hp: gm.characterServices.library.get(actor.characterSheetId).hp.current,
+    };
+  });
+  expect(released.y).toBeCloseTo(0, 7);
+  expect(released.held).toBe(false);
+  expect(released.clips).not.toContain('climbWallDown');
+  expect(released.hp).toBe(40);
   await page.evaluate(async () => {
     const { setTokenMovementSettings } = await import('/src/entities/creatures/TokenMovement.js');
     const gm = window.gameManager,

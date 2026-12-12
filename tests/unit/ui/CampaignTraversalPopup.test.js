@@ -17,6 +17,61 @@ import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
 
+test.each([30, 0])(
+  'a physical downward floor click offers Drop with %s feet remaining',
+  async (remaining) => {
+    const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });
+    const actor = gm.placedTokens[0],
+      adapter = gm.token3DAdapter;
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const drop = jest.spyOn(adapter, 'requestSurfaceDrop').mockImplementation(() => {});
+    let canvas, removeTerrain;
+    try {
+      gm.campaignWorld.setWalkingMetric('physical');
+      await adapter.setSelectedToken(actor);
+      actor.world = { x: 10.8, y: 3.4, z: 6.5 };
+      actor.gridX = 10;
+      actor.gridY = 6;
+      actor.surfaceHold = gm.campaignWorld.openingSurfaceGrip(
+        actor.mapId,
+        actor.world,
+        'high-window'
+      );
+      const combat = gm.characterServices.combat;
+      combat.startTurn(actor);
+      combat.adjustMovement(actor, remaining);
+      const surface = {
+        kind: 'floor',
+        point: { x: 10.8, y: 0, z: 5.4 },
+        normal: { x: 0, y: 1, z: 0 },
+      };
+      const option = adapter.getSurfaceClimbOption(actor, surface);
+      expect(option.allowed).toBe(remaining > 0);
+      if (option.allowed) expect(option.plan.gapFalls).toEqual([]);
+      removeTerrain = addPhysicalTerrain(gm);
+      canvas = addPointerView(gm, new three.Vector3(10.8, 0, 5.4), new three.Vector3(6, 5, 8));
+      clickFeature(canvas);
+      expect(popup.root.hidden).toBe(false);
+      expect(popup.confirm.textContent).toMatch(remaining > 0 ? /^Climb down/ : /^Climb/);
+      expect(popup.confirm.disabled).toBe(remaining === 0);
+      const button = popup.root.querySelector('[data-travel-action="drop"]');
+      expect(button.textContent).toBe('Drop (0 ft)');
+      expect(button.disabled).toBe(false);
+      expect(adapter.isMovementInProgress(actor)).toBe(false);
+      button.click();
+      await popup.ready;
+      expect(drop).toHaveBeenCalledWith(actor, expect.objectContaining({ kind: 'floor' }));
+      expect(combat.status(actor).movement.remaining).toBe(remaining);
+    } finally {
+      drop.mockRestore();
+      popup.dispose();
+      canvas?.remove();
+      removeTerrain?.();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
 test('a damaging physical gap offers Go around and forwards the selected safe route', async () => {
   const gm = await createConnectedTravelBoard({
     sceneFactory: (options) => {

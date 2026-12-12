@@ -659,6 +659,75 @@ test('window clicks only offer crossing; a ground click offers animated Climb do
   }
 }, 60000);
 
+test('a physical Drop choice during descent releases at the next grip without charging the fall', async () => {
+  const context = await fixture({
+    sceneFactory: physicalOpeningsScene,
+    mapId: 'map-main',
+    position: { x: 9.5, y: 0, z: 5.4 },
+  });
+  const { gm, actor, adapter, session, library } = context;
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const errors = jest.spyOn(GameErrors, 'gameState');
+  let canvas, removeTerrain;
+  try {
+    session.endTurn();
+    await library.edit(actor.characterSheetId, { speed: 100 });
+    const world = { x: 10.8, y: 3.4, z: 6.5 };
+    const grip = gm.campaignWorld.openingSurfaceGrip(actor.mapId, world, 'high-window');
+    await adapter.restoreStablePlacement(actor, {
+      gridX: 10,
+      gridY: 6,
+      facingAngle: actor.facingAngle,
+      pose: { kind: 'grip', world, grip },
+    });
+    await adapter.setSelectedToken(actor);
+    session.startTurn(actor);
+    adapter.requestClimbToSurface(actor, {
+      kind: 'floor',
+      point: { x: 10.8, y: 0, z: 5.4 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    for (let frame = 0; frame < 1200 && actor.world.y >= world.y - 0.05; frame++) {
+      stepHumanoid({ adapter, token: actor, mesh: actor.__threeMesh }, 1 / 60);
+      gm.advanceFrame();
+      await Promise.resolve();
+    }
+    expect(actor.world.y).toBeLessThan(world.y - 0.05);
+    expect(adapter.isMovementInProgress(actor)).toBe(true);
+    expect(actor.surfaceHold).toBeDefined();
+    const job = adapter._movementRoutes.get(actor);
+    const checkpoint = job.current;
+    removeTerrain = addPhysicalTerrain(gm);
+    canvas = addPointerView(
+      gm,
+      new Vector3(checkpoint.world.x, 0, checkpoint.world.z),
+      new Vector3(6, 5, 8)
+    );
+    clickFeature(canvas);
+    expect(popup.root.hidden).toBe(false);
+    const drop = popup.root.querySelector('[data-travel-action="drop"]');
+    expect(drop.disabled).toBe(false);
+    expect(drop.textContent).toBe('Drop (0 ft)');
+    drop.click();
+    await popup.ready;
+    expect(job.redirect.dropHold).toBe(true);
+    await finishPhysicalClimb(context);
+    expect(errors).not.toHaveBeenCalled();
+    expect(actor.surfaceHold).toBeUndefined();
+    expect(actor.world.y).toBeCloseTo(0, 7);
+    expect(session.status(actor).movement.spent).toBeCloseTo(checkpoint.cost, 7);
+    expect(diceSpy).toHaveBeenCalledTimes(1);
+    expect(library.get(actor.characterSheetId).hp.current).toBeLessThan(40);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+  } finally {
+    errors.mockRestore();
+    popup.dispose();
+    canvas?.remove();
+    removeTerrain?.();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
+
 test('a creature can mantle from a real wall grip onto a clicked supported roof', async () => {
   const { gm, actor, adapter, session, library } = await fixture();
   try {
