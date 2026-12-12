@@ -583,6 +583,26 @@ test('physical reachable-area contours account for circumvention rather than a r
   expect(outlineFor(physicalRange(terrain, start, 0))).toEqual([]);
 });
 
+test.each([
+  [25, 35, 5.5, 25.1],
+  [10, 50, 15, 15.1],
+])(
+  'a narrow elevated platform [%s, %s] closes beyond the final navigation seed',
+  (minX, maxX, allowance, insideX) => {
+    const terrain = geometry(60, 60);
+    terrain.addSolid({
+      id: 'narrow-roof',
+      layerId: 'floor',
+      bounds: { min: { x: minX, y: 0, z: 20 }, max: { x: maxX, y: 10, z: 21 } },
+    });
+    const outline = outlineFor(physicalRange(terrain, { x: 30, y: 10, z: 20.5 }, allowance));
+    expect(outline.length).toBeGreaterThan(0);
+    expectClosedOutline(outline);
+    expect(insideOutline(outline, insideX, 20.5)).toBe(true);
+    expect(insideOutline(outline, insideX - 0.2, 20.5)).toBe(false);
+  }
+);
+
 test('the physical perimeter retains a small unsupported opening between coarse samples', () => {
   const terrain = geometry(60, 60);
   terrain.carve({

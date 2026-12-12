@@ -3,6 +3,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
 const { launchHearthfoldHost, stopFixtureHost } = require('../helpers/localHostBrowserFixtures.js');
+const { sceneState } = require('../helpers/sceneState.js');
+const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
+const {
+  prepareHearthfoldCityDefencesLayout,
+} = require('../../src/campaigns/HearthfoldCityCommerceReview.js');
 
 let host, directory, url, key;
 
@@ -18,32 +23,39 @@ test.afterAll(async () => {
   if (directory) await fs.rm(directory, { recursive: true, force: true });
 });
 
-async function clickFloor(page, point) {
-  const screen = await page.evaluate((point) => {
-    const gm = window.gameManager,
-      manager = gm.threeSceneManager;
-    manager.scene.updateMatrixWorld(true);
-    const projected = new manager.three.Vector3(point.x, point.y, point.z).project(manager.camera);
-    const rect = manager.canvas.getBoundingClientRect();
-    const x = Math.round(rect.left + ((projected.x + 1) * rect.width) / 2);
-    const y = Math.round(rect.top + ((1 - projected.y) * rect.height) / 2);
-    const picked = gm.pickingService.pickGroundSync(x, y);
-    if (
-      picked?.token ||
-      !picked?.surface ||
-      Math.hypot(...['x', 'y', 'z'].map((axis) => picked.surface.point[axis] - point[axis])) > 0.04
-    )
-      throw new Error(
-        `The native target is not an unobstructed actual floor: ${JSON.stringify({
-          wanted: point,
-          x,
-          y,
-          picked: picked?.surface?.point,
-          token: picked?.token?.id,
-        })}`
+async function clickSurface(page, point, kind = 'floor') {
+  const screen = await page.evaluate(
+    ({ point, kind }) => {
+      const gm = window.gameManager,
+        manager = gm.threeSceneManager;
+      manager.scene.updateMatrixWorld(true);
+      const projected = new manager.three.Vector3(point.x, point.y, point.z).project(
+        manager.camera
       );
-    return { x, y, point: { ...picked.surface.point } };
-  }, point);
+      const rect = manager.canvas.getBoundingClientRect();
+      const x = Math.round(rect.left + ((projected.x + 1) * rect.width) / 2);
+      const y = Math.round(rect.top + ((1 - projected.y) * rect.height) / 2);
+      const picked = gm.pickingService.pickGroundSync(x, y);
+      if (
+        picked?.token ||
+        !picked?.surface ||
+        picked.surface.kind !== kind ||
+        Math.hypot(...['x', 'y', 'z'].map((axis) => picked.surface.point[axis] - point[axis])) >
+          0.04
+      )
+        throw new Error(
+          `The native target is not an unobstructed actual ${kind}: ${JSON.stringify({
+            wanted: point,
+            x,
+            y,
+            picked: picked?.surface?.point,
+            token: picked?.token?.id,
+          })}`
+        );
+      return { x, y, point: { ...picked.surface.point } };
+    },
+    { point, kind }
+  );
   await page.mouse.click(screen.x, screen.y);
   return screen.point;
 }
@@ -67,19 +79,23 @@ async function waitForSavedIdle(page) {
   );
 }
 
-test('native floor clicks complete supported climbs, controlled descents and post-impact running falls', async ({
-  page,
-}) => {
-  test.setTimeout(180000);
+async function openClimbingCampaign(page, name) {
   await page.goto(url);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
   await login.getByLabel('Host access key').fill(key);
   await login.getByRole('button', { name: 'Sign in as host' }).click();
   const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
-  await picker.getByLabel('Campaign name', { exact: true }).fill('Native climbing and falls');
+  await picker.getByLabel('Campaign name', { exact: true }).fill(name);
   await picker.getByLabel('Campaign ruleset').selectOption('2014');
   await picker.getByRole('button', { name: 'Create & open campaign' }).click();
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+}
+
+test('native floor clicks complete supported climbs, controlled descents and post-impact running falls', async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  await openClimbingCampaign(page, 'Native climbing and falls');
   await page.evaluate(async () => {
     const [{ createOpeningsTravelScene }, { restoreCampaignScene }] = await Promise.all([
       import('/src/campaigns/examples/ConnectedOpeningsExample.js'),
@@ -169,7 +185,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
   });
   await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
   await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
-  const roof = await clickFloor(page, { x: 11.5, y: 6, z: 5.4 });
+  const roof = await clickSurface(page, { x: 11.5, y: 6, z: 5.4 });
   await waitForSavedIdle(page);
   let state = await page.evaluate(() => ({
     world: window.gameManager.placedTokens[0].world,
@@ -186,7 +202,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     window.climbingTrace.started = false;
     window.climbingTrace.clips = [];
   });
-  const ground = await clickFloor(page, { x: 9.5, y: 0, z: 6.5 });
+  const ground = await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
   await waitForSavedIdle(page);
   state = await page.evaluate(() => ({
     world: window.gameManager.placedTokens[0].world,
@@ -217,7 +233,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     gm.sceneAutosave.changed('native running fall fixture');
     await gm.sceneAutosave.flush();
   });
-  await clickFloor(page, { x: 9.5, y: 0, z: 6.5 });
+  await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
   await waitForSavedIdle(page);
   state = await page.evaluate(() => {
     const gm = window.gameManager,
@@ -235,4 +251,275 @@ test('native floor clicks complete supported climbs, controlled descents and pos
   expect(state.character.conditions).toContain('prone');
   expect(errors).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('post-impact-prone-landing.png') });
+});
+
+test('native curved gatehouse wall and roof clicks preserve a safe saved round trip', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  test.setTimeout(180000);
+  const name = 'Native curved gatehouse climbing';
+  await openClimbingCampaign(page, name);
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  const input = sceneState();
+  const actor = input.creatures[0];
+  const terrain = new TerrainEngine(25, 25);
+  input.version = 2;
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = terrain.save().heights;
+  input.terrain.geometry = terrain.geometry.save();
+  input.creatures = [];
+  const scene = prepareHearthfoldCityDefencesLayout(input, {
+    ruleset: '2014',
+    library: { list: () => [] },
+  });
+  const source = scene.maps.find(({ id }) => id === scene.view.mapId);
+  source.terrain.geometry.volumes = source.terrain.geometry.volumes.filter(
+    ({ id }) => !(id.includes('-native-tower-') && id.endsWith('-patrol-floor'))
+  );
+  const targets = await page.evaluate(
+    async ({ saved, actor }) => {
+      const [
+        { restoreCampaignScene },
+        { default: CampaignWorld },
+        { volumeCell },
+        { updateHearthfoldCityGatehouseRoofSupport },
+      ] = await Promise.all([
+        import('/src/campaigns/SceneWorld.js'),
+        import('/src/campaigns/CampaignWorld.js'),
+        import('/src/terrain/TerrainVolumeShape.js'),
+        import('/src/campaigns/HearthfoldCityCommerceReview.js'),
+      ]);
+      const gm = window.gameManager,
+        library = gm.characterServices.library;
+      await gm.sceneAutosave.flush();
+      const id = await library.create('Native gatehouse climber');
+      await library.edit(id, { speed: 120, hp: { max: 40, current: 40 } });
+      const mapId = saved.view.mapId;
+      const structureId = 'playable-commerce-cityGatehouse';
+      const scene = updateHearthfoldCityGatehouseRoofSupport(
+        saved,
+        { ruleset: '2014', library },
+        { ownerMapId: mapId, structureId }
+      );
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
+      world.setWalkingMetric('physical');
+      const geometry = world.getMapGeometry(mapId);
+      const volumes = geometry
+        .save()
+        .volumes.filter(
+          (volume) =>
+            volume.operation === 'add' && volume.id.startsWith(`${structureId}-native-tower--1-`)
+        );
+      const center = Object.fromEntries(
+        ['x', 'z'].map((axis) => [
+          axis,
+          (Math.min(...volumes.map(({ bounds }) => bounds.min[axis])) +
+            Math.max(...volumes.map(({ bounds }) => bounds.max[axis]))) /
+            2,
+        ])
+      );
+      const face = volumeCell(volumes.find(({ id }) => id.endsWith('-5')))
+        .faces.filter(({ plane }) => Math.abs(plane.normal.y) < 1e-8)
+        .map(({ vertices, plane }) => {
+          const point = {
+            x: vertices.reduce((sum, point) => sum + point.x, 0) / vertices.length,
+            y: 10,
+            z: vertices.reduce((sum, point) => sum + point.z, 0) / vertices.length,
+          };
+          return {
+            point,
+            normal: plane.normal,
+            score: (point.x - center.x) * plane.normal.x + (point.z - center.z) * plane.normal.z,
+          };
+        })
+        .sort((a, b) => b.score - a.score)[0];
+      const offset = (Math.abs(face.normal.x) + Math.abs(face.normal.z)) / 2;
+      const start = world.toMapPosition(mapId, {
+        x: face.point.x + face.normal.x * (offset + 2),
+        y: 0,
+        z: face.point.z + face.normal.z * (offset + 2),
+      });
+      const cap = volumes.find(({ id }) => id.endsWith('-patrol-floor'));
+      const roof = {
+        x: face.point.x - face.normal.x * 2.5,
+        y: cap.bounds.max.y,
+        z: face.point.z - face.normal.z * 2.5,
+      };
+      const support = geometry.findSupport(roof.x, roof.z, {
+        belowFeet: roof.y + 1.5,
+        clearanceFeet: 5,
+      });
+      if (!support || Math.abs(support.heightFeet - roof.y) > 1e-7)
+        throw new Error('The rendered native curved roof has no matching physical support');
+      scene.movementRules = world.getMovementRules();
+      Object.assign(actor, {
+        type: 'mannequin',
+        mapId,
+        characterId: id,
+        name: library.get(id).name,
+        nameMode: 'character',
+        gridX: Math.floor(start.x),
+        gridY: Math.floor(start.z),
+        pose: { kind: 'ground', world: start },
+      });
+      delete actor.movement.speed;
+      scene.creatures = [actor];
+      scene.tokenCounters = { nextId: 1, types: [['mannequin', 1]] };
+      scene.view.mapId = mapId;
+      scene.view.focusTokenId = null;
+      await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+      const token = gm.placedTokens[0],
+        adapter = gm.token3DAdapter,
+        manager = gm.threeSceneManager;
+      await token.__threeMeshPromise;
+      await adapter.setSelectedToken(token);
+      gm.campaignView.focus(null);
+      window.climbingTrace = { started: false, clips: [], recoveries: 0, unsupported: 0 };
+      manager.addAnimationCallback(() => {
+        const trace = window.climbingTrace;
+        if (adapter.isMovementInProgress(token)) trace.started = true;
+        const state = adapter._movementStates.get(token);
+        const data = adapter._tokenAnimationData.get(token);
+        if (data?.current && !trace.clips.includes(data.current)) trace.clips.push(data.current);
+        if (state?.surfaceClimb?.recovering) {
+          trace.recoveries++;
+          const planted = adapter._rootBones.get(token)[0].footBones.some((bone) => {
+            const point = bone.getWorldPosition(new manager.three.Vector3());
+            const support = gm.campaignWorld.findLocalSupport(token.mapId, {
+              ...point,
+              y: token.world.y + 0.02,
+            });
+            return (
+              support && Math.abs(support.heightWorld - point.y) < gm.spatial.tileWorldSize * 0.04
+            );
+          });
+          if (!planted) trace.unsupported++;
+        }
+      });
+      gm.sceneAutosave.changed('saved native gatehouse roof support');
+      await gm.sceneAutosave.flush();
+      return {
+        wall: world.toMapPosition(mapId, face.point),
+        normal: face.normal,
+        roof: world.toMapPosition(mapId, roof),
+        ground: start,
+      };
+    },
+    { saved: scene, actor }
+  );
+  await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
+  await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+  let ground;
+  for (const kind of ['wall', 'roof', 'ground']) {
+    await page.evaluate(
+      ({ kind, targets }) => {
+        const manager = window.gameManager.threeSceneManager,
+          camera = manager.camera,
+          point = targets[kind];
+        if (kind === 'roof') {
+          camera.position.set(6, 23, 52);
+          camera.lookAt(new manager.three.Vector3(14, 4, 40));
+        } else {
+          camera.position.set(point.x + targets.normal.x * 17, 10, point.z + targets.normal.z * 17);
+          camera.lookAt(new manager.three.Vector3(point.x, point.y, point.z));
+        }
+        camera.zoom = 1;
+        camera.updateProjectionMatrix();
+        camera.updateMatrixWorld(true);
+        const projected = [];
+        for (const x of [8, 20])
+          for (const y of [0, 10])
+            for (const z of [35, 44])
+              projected.push(new manager.three.Vector3(x, y, z).project(camera));
+        camera.zoom =
+          0.75 / Math.max(...projected.flatMap((point) => [Math.abs(point.x), Math.abs(point.y)]));
+        camera.updateProjectionMatrix();
+        Object.assign(window.climbingTrace, {
+          started: false,
+          clips: [],
+          recoveries: 0,
+          unsupported: 0,
+        });
+      },
+      { kind, targets }
+    );
+    const clicked = await clickSurface(page, targets[kind], kind === 'wall' ? 'wall' : 'floor');
+    await waitForSavedIdle(page);
+    const result = await page.evaluate(() => {
+      const gm = window.gameManager,
+        token = gm.placedTokens[0],
+        character = gm.characterServices.library.get(token.characterSheetId);
+      return {
+        world: token.world,
+        held: !!token.surfaceHold,
+        validGrip:
+          token.surfaceHold &&
+          gm.campaignWorld.isSurfaceGripValid(token.mapId, token.world, token.surfaceHold),
+        trace: window.climbingTrace,
+        hp: character.hp.current,
+        conditions: character.conditions,
+      };
+    });
+    expect(result.hp).toBe(40);
+    expect(result.conditions).not.toContain('prone');
+    expect(result.trace.unsupported).toBe(0);
+    if (kind === 'wall') {
+      expect(result.held).toBe(true);
+      expect(result.validGrip).toBe(true);
+    } else {
+      expect(result.held).toBe(false);
+      expect(
+        Math.hypot(...['x', 'y', 'z'].map((axis) => result.world[axis] - clicked[axis])) * 5
+      ).toBeLessThan(1e-6);
+      expect(result.trace.recoveries).toBeGreaterThan(5);
+      if (kind === 'ground') {
+        ground = clicked;
+        expect(result.trace.clips).toContain('climbWallDown');
+        expect(result.trace.clips).not.toContain('fallLoop');
+      }
+    }
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: test.info().outputPath(`native-curved-tower-${kind}.png`) });
+  }
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name, exact: true }) })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  const reopened = await page.evaluate(async () => {
+    const gm = window.gameManager,
+      token = gm.placedTokens[0];
+    await token.__threeMeshPromise;
+    for (let frame = 0; frame < 10; frame++)
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    return {
+      world: token.world,
+      moving: gm.token3DAdapter.isMovementInProgress(token),
+      pose: gm.token3DAdapter.getStablePlacement(token).pose.kind,
+      caps: gm.terrainEngine.geometry
+        .save()
+        .volumes.filter(({ id }) => id.includes('-native-tower-') && id.endsWith('-patrol-floor'))
+        .length,
+      failure: gm.campaignMapFailure,
+    };
+  });
+  expect(reopened.moving).toBe(false);
+  expect(reopened.pose).toBe('ground');
+  expect(reopened.caps).toBe(2);
+  expect(reopened.failure).toBeFalsy();
+  expect(
+    Math.hypot(...['x', 'y', 'z'].map((axis) => reopened.world[axis] - ground[axis])) * 5
+  ).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
 });

@@ -314,6 +314,10 @@ export function navigationGeometry(
       refresh();
       return gm.terrainEngine.geometry.hasCurves;
     },
+    getSupportSearchBounds(heightFeet) {
+      refresh();
+      return gm.terrainEngine.geometry.getSupportSearchBounds?.(heightFeet) ?? null;
+    },
     getPartition(bounds = null) {
       refresh();
       const base = bounds

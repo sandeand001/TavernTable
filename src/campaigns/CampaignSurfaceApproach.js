@@ -227,6 +227,15 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
     }
     for (const entry of starts) {
       try {
+        // Descend beside the validated ground entry; lateral travel belongs on the floor.
+        const landing = {
+          kind: 'floor',
+          point: world.toMapPosition(
+            query.mapId || token.mapId,
+            world.toCampaignPosition(token.mapId, entry.world)
+          ),
+          normal: { x: 0, y: 1, z: 0 },
+        };
         const offset = entry.grip.offsetFeet / scale;
         const topWall = {
           ...wall,
@@ -241,15 +250,23 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
           allowanceFeet: Infinity,
         });
         const upper = rising.points.at(-1);
+        // Keep the recovery root at the outside edge so its planted toe stays on the coping.
         const crest = {
-          x:
-            upper.world.x -
-            (wall.normal.x * (entry.grip.offsetFeet + dimensions.width / 2)) / scale,
+          x: upper.world.x - (wall.normal.x * (entry.grip.offsetFeet + 1e-4)) / scale,
           y: token.world.y,
-          z:
-            upper.world.z -
-            (wall.normal.z * (entry.grip.offsetFeet + dimensions.width / 2)) / scale,
+          z: upper.world.z - (wall.normal.z * (entry.grip.offsetFeet + 1e-4)) / scale,
         };
+        const crestSupport = world.findLocalSupport(
+          token.mapId,
+          { ...crest, y: token.world.y + MAX_STEP_HEIGHT_FEET / scale },
+          { ...query, clearanceFeet: dimensions.height }
+        );
+        if (
+          !crestSupport ||
+          Math.abs(crestSupport.heightWorld - token.world.y) * scale > MAX_STEP_HEIGHT_FEET + 1e-7
+        )
+          continue;
+        crest.y = crestSupport.heightWorld;
         const mounting = planSurfaceClimb(
           world,
           token.mapId,
@@ -267,7 +284,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
           token.mapId,
           upper.world,
           upper.pose.grip,
-          surface,
+          landing,
           { ...query, allowanceFeet: Infinity }
         );
         if (downward.gapFalls.length) {
@@ -315,7 +332,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
             token.mapId,
             upper.world,
             upper.pose.grip,
-            surface,
+            landing,
             { ...query, allowanceFeet: remaining }
           );
           for (const point of descent.points) points.push({ ...point, cost: spent + point.cost });

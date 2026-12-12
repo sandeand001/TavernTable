@@ -426,7 +426,16 @@ export class TerrainGeometry {
     if (carved) volume = this._operations.get(surfaceId.slice(0, -6));
     if (!volume?.shape) return false;
     if (volume.shape.kind === 'prism') return false;
-    if (volume.shape.kind === 'polyhedron') return !carved;
+    if (volume.shape.kind === 'polyhedron')
+      return (
+        !carved &&
+        this._cells
+          .get(volume.id)
+          .faces.some(
+            ({ plane: { normal } }) =>
+              normal.y > 1e-7 && (Math.abs(normal.x) > 1e-7 || Math.abs(normal.z) > 1e-7)
+          )
+      );
     if (volume.shape.kind === 'cylinder' && volume.shape.axis === 'y') return false;
     return !carved || volume.bounds.min.y < volume.shape.center.y - 1e-7;
   }
@@ -464,6 +473,29 @@ export class TerrainGeometry {
       min: { ...bounds.min, y: floor },
       max: { ...bounds.max, y: bounds.max.y + floor - bounds.min.y },
     });
+  }
+
+  getSupportSearchBounds(heightFeet) {
+    if (!Number.isFinite(heightFeet))
+      throw new RangeError('Support search bounds require a finite height');
+    let minX = Infinity,
+      minZ = Infinity,
+      maxX = -Infinity,
+      maxZ = -Infinity;
+    for (const volume of this._operations.values()) {
+      const height = volume.operation === 'add' ? volume.bounds.max.y : volume.bounds.min.y;
+      if (Math.abs(height - heightFeet) > 1e-6) continue;
+      minX = Math.min(minX, volume.bounds.min.x);
+      minZ = Math.min(minZ, volume.bounds.min.z);
+      maxX = Math.max(maxX, volume.bounds.max.x);
+      maxZ = Math.max(maxZ, volume.bounds.max.z);
+    }
+    return minX === Infinity
+      ? null
+      : {
+          min: { x: minX, y: heightFeet, z: minZ },
+          max: { x: maxX, y: heightFeet, z: maxZ },
+        };
   }
 
   getPartition(bounds = null) {

@@ -1000,9 +1000,31 @@ export function updateHearthfoldCityGatehouseTowerMaterials(input, context, bind
   return validateScene(scene, context);
 }
 
+function restoreGatehouseRoofSupport(owner, spec) {
+  const ids = new Set([-1, 1].map((side) => `${spec.id}-native-tower-${side}-patrol-floor`));
+  const caps = structureVolumes(spec).filter(({ id }) => ids.has(id));
+  if (caps.length !== 2)
+    throw new Error('The native gatehouse must provide both measured curved roof decks');
+  const volumes = owner.terrain.geometry.volumes;
+  const missing = caps.filter((cap) => !volumes.some(({ id }) => id === cap.id));
+  if (!missing.length) return;
+  const index = volumes.findIndex(({ structureId }) => structureId === spec.id);
+  if (index < 0) throw new Error('The saved gatehouse must retain its authored physical volumes');
+  // Later hatch and user cuts must still subtract the restored slabs.
+  volumes.splice(index, 0, ...missing);
+}
+
+export function updateHearthfoldCityGatehouseRoofSupport(input, context, binding) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { owner, spec } = savedGatehouseMaps(scene, binding);
+  restoreGatehouseRoofSupport(owner, spec);
+  return validateScene(scene, context);
+}
+
 export function upgradeHearthfoldCityGatehouse(input, context, { ownerMapId, structureId }) {
   const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
   const { owner, spec, main, maps } = savedGatehouseMaps(scene, { ownerMapId, structureId });
+  restoreGatehouseRoofSupport(owner, spec);
   for (const index of [0, 1, 2]) stoneGatehouseFloor(maps[index], index);
   if (main.kind === 'outside') {
     main.kind = 'door';

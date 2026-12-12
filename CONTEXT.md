@@ -65,6 +65,10 @@
   both sampled states at shared crossings rather than joining endpoints across
   untested space. Bound immutable spatial-candidate caches, preserve independent
   result arrays, and never round support coordinates to improve timing.
+  Continuous floor contours use conservative physical support bounds, not
+  navigation-seed extents: affordable exact connectors can reach beyond the seeds.
+  A flat-topped polyhedron with angled vertical sides remains flat support;
+  sloping upward faces retain curved-surface handling.
   Between interpolated risers it uses the next supported stopping point with
   that step's remaining cost reserved; the live spent-distance ledger stays
   continuous. Complete indoor contours must visibly update during movement,
@@ -113,11 +117,22 @@
   Outdoor wall/parapet access propagates the selected measurement profile into
   its approach search. A physical climb approach must not label a vertical jump
   beyond the normal step limit as walking; require a separate climb/fall instead.
+  Native curved gatehouse roof decks use measured convex floor prisms, not
+  rectangular bounding-box support. Existing saved CSG is not regenerated silently.
+  [updateHearthfoldCityGatehouseRoofSupport](./src/campaigns/HearthfoldCityCommerceReview.js)
+  restores only missing native deck components before owned operations, preserving
+  later hatch/manual cuts, actors, camera, gate state and other saved scene data.
   Owner-side physical floor clicks fall back from typed unsupported-walking
   outcomes to same-map climbing. Short solid/heightfield ledges use partial
   authored short-climb timing; full descents reverse mount/recovery before the
   continuous downward wall cycle. Supported recovery feet reuse the same
   grounded clip and validated toe anchor as accepted ladder landings.
+  A controlled descent resolves the coping's real supported height and keeps the
+  recovery root at its outside edge so the planted toe stays on stone. Descend
+  beside a validated ground-entry column, then walk to the requested floor point;
+  projecting that point across curved facets must not produce an unconfirmed
+  damaging drop. Legal approach steps are not flat walking curves. An in-place
+  release from a supported ground-level grip preserves facing.
   Ground approach/landing portions use the shared difficult-terrain query, never
   applying ground-column difficulty to vertical wall height. Stop before an
   unaffordable mandatory mount or on a valid fractional grip. A safe physical

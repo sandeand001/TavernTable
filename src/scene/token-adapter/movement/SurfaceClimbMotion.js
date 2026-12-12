@@ -268,7 +268,9 @@ function beginSurfaceClimbPoint(state, job) {
   const world = this.gameManager.campaignWorld;
   let angle;
   if (groundMotion && point.kind !== 'mantle' && !recovering) {
-    angle = facingAngleFromDirection(point.world.x - start.x, point.world.z - start.z);
+    const dx = point.world.x - start.x,
+      dz = point.world.z - start.z;
+    angle = Math.hypot(dx, dz) > 1e-8 ? facingAngleFromDirection(dx, dz) : state.token.facingAngle;
   } else {
     const owner = world.getMap(grip.mapId);
     const normal = world.toMapPosition(
@@ -287,13 +289,14 @@ function beginSurfaceClimbPoint(state, job) {
   }
   state.token.facingAngle = angle;
   this._applyOrientationImmediate(state.token, angle);
-  const walking = point.physicalSegment
-    ? createApprovedWalkingSegment(point.physicalSegment, {
-        feetPerWorld: 5 / gm.spatial.tileWorldSize,
-        speed: pace,
-        incomingDirection: { x: Math.cos(angle), z: -Math.sin(angle) },
-      })
-    : null;
+  const walking =
+    point.physicalSegment && (Math.abs(vertical) * 5) / gm.spatial.tileWorldSize < 1e-6
+      ? createApprovedWalkingSegment(point.physicalSegment, {
+          feetPerWorld: 5 / gm.spatial.tileWorldSize,
+          speed: pace,
+          incomingDirection: { x: Math.cos(angle), z: -Math.sin(angle) },
+        })
+      : null;
   if (point.kind === 'mantle' && !state.token.surfaceHold)
     state.token.surfaceHold = clone(point.pose.grip || job.grip);
   state.surfaceClimb = {

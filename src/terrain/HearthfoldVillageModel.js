@@ -105,7 +105,14 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
           ? {
               shape: {
                 ...entry.shape,
-                vertices: entry.shape.vertices.map(point),
+                ...(entry.shape.kind === 'prism'
+                  ? {
+                      points: entry.shape.points.map(([x, z]) => {
+                        const local = point([x, 0, z]);
+                        return { x: local.x, z: local.z };
+                      }),
+                    }
+                  : { vertices: entry.shape.vertices.map(point) }),
               },
             }
           : {}),

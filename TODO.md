@@ -1330,26 +1330,50 @@ props, not just the four initial shelf finishes.
                   real geometry and shared climbing, hold, landing and movement
                   accounting; generic wall fixtures or the separate enlarged
                   playing map do not satisfy this requirement.
-                  Shared-movement progress: the committed native gatehouse
-                  fixture now covers a 0.25-foot approach plus a 1.5-foot climb
-                  within a 3.25-foot budget, a validated partial hold,
-                  coping-to-deck/roof walking and controlled descent. Physical
-                  access uses the selected metric, and an approach cannot hide
-                  a 27-foot roof drop inside a walking leg. All 140 focused
-                  tests and three existing real-rig regressions pass.
+                  Shared-movement progress: the source-native curved towers now
+                  have measured half-disc roof support, with prism placement and
+                  rotation preserving both tower footprints instead of filling
+                  their bounding-box corners. A real Chrome pointer-driven
+                  round trip saves a valid wall hold, lands on the visible curved
+                  roof, and climbs down before walking to the exact clicked
+                  ground point. Both authored recoveries keep a toe on actual
+                  support; no damage, Prone, unintended fall or browser error
+                  occurs. Save/reopen preserves the repaired decks and final
+                  supported pose without replaying movement.
+                  Coping uses its real height and outside-edge recovery anchor;
+                  descent stays in a validated ground-entry column instead of
+                  projecting the clicked floor across another curved facet.
+                  Approach steps retain their non-flat playback, and an in-place
+                  ground-level grip release preserves facing.
+                  The narrow, idempotent
+                  [saved-roof updater](./src/campaigns/HearthfoldCityCommerceReview.js)
+                  adds only missing native deck components before existing owned
+                  operations, preserving later hatch cuts, all other geometry,
+                  actors, camera, map identities and gate state. The general
+                  gatehouse updater reuses that repair; existing saves are not
+                  silently regenerated.
+                  Earlier exact 3.25-foot approach/hold, coping/deck walking and
+                  rejection of damaging walking approaches remain covered.
+                  Floor contours use physical support bounds rather than seed
+                  extents, and flat angular coping is no longer treated as a slope.
+                  All 276 affected unit tests, 48 real-FBX climbing/fall cases and
+                  six browser regressions pass, including the unchanged 750-ms
+                  native indoor outline gate. Formatting, lint, type contracts,
+                  layering and whitespace checks pass.
                   Final acceptance against the newer native-roof/hatch/door
                   conversion and its actual picking remains open until that
-                  building-session baseline is committed and integrated.
+                  building-session baseline is committed and integrated. This
+                  checkpoint does not modify the shared live gatehouse trial.
             - [ ] Sprite, yellow selection-ring and blue movement-line sinking
                   into the stone is being addressed separately. Do not duplicate
                   or bundle those elevation/rendering fixes with gatehouse access.
             Apply the same actual-structure climbing acceptance to other
             already-authored buildings in their existing reviews. Separately
             deferred stable access remains deferred above.
-            **Implementation paused at the user's request for a local commit
-            checkpoint and branch synchronization.** Commit this session's work
-            first; the user will coordinate the other session's commit before
-            the branches are combined or pushed.
+            **Final conversion remains checkpoint-blocked.** Shared movement and
+            missing native roof support are validated independently; the user
+            coordinates the building session's roof/hatch/door commit before
+            final integration, live acceptance or a push.
       - [ ] **Character-on-map performance / live-movement integration**:
             strict handled-error monitoring of the copied stable walkthrough
             exposed repeated 409 live-actor conflicts followed by 422 finish-pose

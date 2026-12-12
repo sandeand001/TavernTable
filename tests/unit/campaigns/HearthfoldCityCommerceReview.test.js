@@ -12,6 +12,7 @@ import {
   upgradeHearthfoldCityGatehouse,
   updateHearthfoldCityGatehouseEntryMaterials,
   updateHearthfoldCityGatehouseTowerMaterials,
+  updateHearthfoldCityGatehouseRoofSupport,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
 import { getBiomeSceneryAsset } from '../../../src/config/assets/BiomeSceneryAssets.js';
@@ -48,9 +49,15 @@ import { buildingLocalToFeet } from '../../../src/terrain/BuildingModel.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 import { planSurfaceClimbApproach } from '../../../src/campaigns/CampaignSurfaceApproach.js';
 import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
-import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import {
+  planPhysicalSurfaceMovement,
+  createPhysicalSurfaceReachability,
+} from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { facingAngleFromDirection } from '../../../src/entities/creatures/TokenMovement.js';
 import { MAX_STEP_HEIGHT_FEET } from '../../../src/config/TokenMovementConfig.js';
+import { volumeCell } from '../../../src/terrain/TerrainVolumeShape.js';
+import { planSurfaceClimb, wallClimbStarts } from '../../../src/campaigns/CampaignSurfaceClimb.js';
+import { fallingDice } from '../../../src/rules/falling.js';
 
 let scene, context;
 beforeAll(() => {
@@ -504,7 +511,9 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
   );
   const owner = copy.maps.find((map) => map.id === main.building.ownerMapId);
   owner.terrain.geometry.volumes = owner.terrain.geometry.volumes.filter(
-    (volume) => !volume.id.endsWith('wallwalk-door')
+    (volume) =>
+      !volume.id.endsWith('wallwalk-door') &&
+      !(volume.id.includes('-native-tower-') && volume.id.endsWith('-patrol-floor'))
   );
   copy.creatures.push({ ...sceneState().creatures[0], mapId: owner.id });
   const layout = copy.interiorLayouts.find((layout) =>
@@ -538,6 +547,13 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
     locked: false,
   });
   expect(updated.logicalPassages).toHaveLength(before.logicalPassages.length + 2);
+  expect(
+    updated.maps
+      .find(({ id }) => id === owner.id)
+      .terrain.geometry.volumes.filter(
+        ({ id }) => id.includes('-native-tower-') && id.endsWith('-patrol-floor')
+      )
+  ).toHaveLength(2);
   const upper = updated.maps.find((map) => map.id === top.id);
   const upperFloors = upper.terrain.placeables.filter((placement) =>
     floorKeys.has(placement.modelKey)
@@ -549,6 +565,58 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
   expect(upper.name).toBe('Outdoor parapet and gate machinery house');
   expect(upgradeHearthfoldCityGatehouse(updated, context, main.building)).toEqual(updated);
 });
+
+test.each([1, 2])(
+  'repairing %s missing curved roof decks preserves saved play and later hatch cuts',
+  (missingCount) => {
+    const { scene: copy, context } = defencesFixture();
+    const binding = { ownerMapId: 'map-main', structureId: 'playable-commerce-cityGatehouse' };
+    const owner = copy.maps.find(({ id }) => id === binding.ownerMapId);
+    const volumes = owner.terrain.geometry.volumes;
+    const caps = volumes.filter(
+      ({ id }) =>
+        id.startsWith(`${binding.structureId}-native-tower-`) && id.endsWith('-patrol-floor')
+    );
+    expect(caps).toHaveLength(2);
+    const missing = new Set(caps.slice(0, missingCount).map(({ id }) => id));
+    owner.terrain.geometry.volumes = volumes.filter(({ id }) => !missing.has(id));
+    const { min, max } = caps[0].bounds;
+    const hole = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
+    owner.terrain.geometry.volumes.push({
+      id: 'saved-tower-roof-hatch',
+      operation: 'subtract',
+      layerId: 'floor',
+      bounds: {
+        min: { x: hole.x - 1, y: min.y - 1, z: hole.z - 1 },
+        max: { x: hole.x + 1, y: max.y + 1, z: hole.z + 1 },
+      },
+    });
+    copy.creatures.push({ ...sceneState().creatures[0], mapId: owner.id });
+    copy.logicalPassages.find(
+      ({ version, building }) =>
+        version === 5 && building.structureId === binding.structureId && !building.entryId
+    ).open = false;
+    const before = JSON.parse(JSON.stringify(copy));
+    const updated = updateHearthfoldCityGatehouseRoofSupport(copy, context, binding);
+    expect(copy).toEqual(before);
+    const restored = updated.maps.find(({ id }) => id === owner.id).terrain.geometry.volumes;
+    expect(restored.filter(({ id }) => caps.some((cap) => cap.id === id))).toHaveLength(2);
+    for (const cap of caps) expect(restored.find(({ id }) => id === cap.id)).toEqual(cap);
+    const unchanged = JSON.parse(JSON.stringify(updated));
+    const unchangedOwner = unchanged.maps.find(({ id }) => id === owner.id);
+    unchangedOwner.terrain.geometry.volumes = unchangedOwner.terrain.geometry.volumes.filter(
+      ({ id }) => !missing.has(id)
+    );
+    expect(unchanged).toEqual(before);
+    const world = CampaignWorld.fromScene(updated, context);
+    const support = world.getMapGeometry(owner.id).findSupport(hole.x, hole.z, {
+      belowFeet: max.y + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: 5,
+    });
+    expect(support.heightFeet).toBeLessThan(min.y - 5);
+    expect(updateHearthfoldCityGatehouseRoofSupport(updated, context, binding)).toEqual(updated);
+  }
+);
 
 test('stone-entry correction changes only road-level finishes and keeps the gate state and upper house', () => {
   const { scene: copy, context } = defencesFixture();
@@ -817,6 +885,163 @@ test('physical gatehouse climbing preserves a fractional wall approach and its a
   expect(partial.targetPose.kind).toBe('grip');
   expect((partial.targetWorld.y - entry.world.y) * 5).toBeCloseTo(1.5, 6);
   expect(world.isSurfaceGripValid(mapId, partial.targetWorld, partial.targetPose.grip)).toBe(true);
+});
+
+test('a curved native gatehouse tower supports a paid hold and its visible roof deck', () => {
+  const { world, mapId, accesses, geometry: navigation, spatial } = physicalGatehouseFixture();
+  const geometry = world.getMapGeometry(mapId);
+  const tower = geometry
+    .save()
+    .volumes.filter(
+      (volume) => volume.operation === 'add' && volume.id.includes('-native-tower--1-')
+    );
+  expect(tower.length).toBeGreaterThan(0);
+  const center = Object.fromEntries(
+    ['x', 'z'].map((axis) => [
+      axis,
+      (Math.min(...tower.map((volume) => volume.bounds.min[axis])) +
+        Math.max(...tower.map((volume) => volume.bounds.max[axis]))) /
+        2,
+    ])
+  );
+  const volume = tower.find(({ id }) => id.endsWith('-5'));
+  expect(volume).toBeDefined();
+  const faces = volumeCell(volume).faces.filter(({ plane }) => Math.abs(plane.normal.y) < 1e-8);
+  const candidate = faces
+    .map((face) => {
+      const point = {
+        x: face.vertices.reduce((sum, point) => sum + point.x, 0) / face.vertices.length,
+        y: 10,
+        z: face.vertices.reduce((sum, point) => sum + point.z, 0) / face.vertices.length,
+      };
+      return {
+        point,
+        normal: face.plane.normal,
+        outward:
+          (point.x - center.x) * face.plane.normal.x + (point.z - center.z) * face.plane.normal.z,
+      };
+    })
+    .sort((a, b) => b.outward - a.outward)[0];
+  expect(Math.abs(candidate.normal.x)).toBeGreaterThan(0.1);
+  expect(Math.abs(candidate.normal.z)).toBeGreaterThan(0.1);
+  const offset = (Math.abs(candidate.normal.x) + Math.abs(candidate.normal.z)) / 2;
+  const start = world.toMapPosition(mapId, {
+    x: candidate.point.x + candidate.normal.x * (offset + 2),
+    y: 0,
+    z: candidate.point.z + candidate.normal.z * (offset + 2),
+  });
+  const surface = {
+    kind: 'wall',
+    mapId,
+    point: world.toMapPosition(mapId, candidate.point),
+    normal: candidate.normal,
+  };
+  const entries = wallClimbStarts(world, mapId, start, surface, {
+    allowanceFeet: 30,
+    creatureSize: 'medium',
+  });
+  expect(entries.length).toBeGreaterThan(0);
+  const entry = entries[0];
+  const climb = planSurfaceClimb(world, mapId, entry.world, entry.grip, entry.destination, {
+    allowanceFeet: 3.25,
+    creatureSize: 'medium',
+  });
+  expect(climb.costFeet).toBeCloseTo(3.25, 7);
+  expect((climb.targetWorld.y - entry.world.y) * 5).toBeCloseTo(1.625, 7);
+  const hold = climb.points.at(-1);
+  expect(hold.pose.kind).toBe('grip');
+  expect(world.isSurfaceGripValid(mapId, hold.world, hold.pose.grip)).toBe(true);
+  const roof = [...accesses].sort(
+    (a, b) =>
+      Math.hypot(a.pointFeet.x - candidate.point.x, a.pointFeet.z - candidate.point.z) -
+      Math.hypot(b.pointFeet.x - candidate.point.x, b.pointFeet.z - candidate.point.z)
+  )[0];
+  for (const inset of [1.5, 2.5, 3.5]) {
+    const support = geometry.findSupport(
+      candidate.point.x - candidate.normal.x * inset,
+      candidate.point.z - candidate.normal.z * inset,
+      { belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET, clearanceFeet: 5 }
+    );
+    expect(support?.heightFeet).toBeCloseTo(roof.pointFeet.y, 7);
+  }
+  const outside = geometry.findSupport(
+    candidate.point.x + candidate.normal.x * 1.5,
+    candidate.point.z + candidate.normal.z * 1.5,
+    { belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET, clearanceFeet: 5 }
+  );
+  expect(outside.heightFeet).toBe(0);
+  const deck = {
+    x: candidate.point.x - candidate.normal.x * 2.5,
+    y: roof.pointFeet.y,
+    z: candidate.point.z - candidate.normal.z * 2.5,
+  };
+  const coping = {
+    x: candidate.point.x - candidate.normal.x * 0.02,
+    y: 0,
+    z: candidate.point.z - candidate.normal.z * 0.02,
+  };
+  coping.y = geometry.findSupport(coping.x, coping.z, {
+    belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET,
+    clearanceFeet: 5,
+  }).heightFeet;
+  const range = buildSurfaceRange({
+    geometry: navigation,
+    start: {
+      gridX: Math.floor(deck.x / 5),
+      gridY: Math.floor(deck.z / 5),
+      xFeet: deck.x,
+      zFeet: deck.z,
+      heightFeet: deck.y,
+    },
+    speedFeet: 10,
+    distanceMetric: 'physical',
+  });
+  const field = createPhysicalSurfaceReachability(range, { mapId });
+  expect(field.contains(coping)).toBe(true);
+  const rooftop = {
+    id: 'curved-tower-return',
+    mapId,
+    creatureSize: 'medium',
+    world: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, deck[axis] / 5])),
+    gridX: Math.floor(deck.x / 5),
+    gridY: Math.floor(deck.z / 5),
+    facingAngle: facingAngleFromDirection(-candidate.normal.x, -candidate.normal.z),
+  };
+  const descentRange = buildSurfaceRange({
+    geometry: navigation,
+    start: {
+      gridX: rooftop.gridX,
+      gridY: rooftop.gridY,
+      xFeet: deck.x,
+      zFeet: deck.z,
+      heightFeet: deck.y,
+    },
+    speedFeet: 120,
+    distanceMetric: 'physical',
+  });
+  const descent = planSurfaceClimbApproach(
+    world,
+    rooftop,
+    {
+      kind: 'floor',
+      point: start,
+      normal: { x: 0, y: 1, z: 0 },
+    },
+    {
+      range: descentRange,
+      spatial,
+      allowanceFeet: 120,
+      creatureSize: 'medium',
+    }
+  );
+  expect(descent.points.at(-1).pose.kind).toBe('ground');
+  expect(descent.targetWorld.y).toBeCloseTo(start.y, 7);
+  expect(descent.gapFalls).toEqual([]);
+  expect(
+    descent.points
+      .filter(({ kind }) => kind === 'drop')
+      .every(({ fallFeet }) => fallingDice(fallFeet) === 0)
+  ).toBe(true);
 });
 
 test('physical gatehouse coping and roof-deck travel use the actual supported exterior', () => {

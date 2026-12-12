@@ -6,6 +6,7 @@ import { normalizeVolumeShape, volumeCell } from '../../../../src/terrain/Terrai
 import { pointInsideSolid } from '../../../../src/terrain/ConvexGeometry.js';
 import {
   buildingLocalToFeet,
+  buildingFeetToLocal,
   buildingLevels,
   buildingExteriorDoorLocalPoint,
 } from '../../../../src/terrain/BuildingModel.js';
@@ -105,6 +106,41 @@ const solidAt = (spec, point) => {
   }
   return solid;
 };
+
+test.each([0, Math.PI / 2])(
+  'both curved gatehouse decks retain their footprint after rotation %s',
+  (angleRadians) => {
+    const original = make('cityGatehouse');
+    const placed = createStructure({ ...original, angleRadians });
+    const engine = new TerrainEngine(40, 40);
+    engine.placeStructure(placed);
+    const caps = structureVolumes(original).filter(
+      ({ id }) => id.includes('-native-tower-') && id.endsWith('-patrol-floor')
+    );
+    expect(caps).toHaveLength(2);
+    for (const {
+      bounds: { min, max },
+    } of caps) {
+      const center = { x: (min.x + max.x) / 2, y: max.y, z: (min.z + max.z) / 2 };
+      const outside = {
+        x: center.x > original.xFeet ? max.x - 0.05 : min.x + 0.05,
+        y: max.y,
+        z: min.z + 0.05,
+      };
+      for (const [point, height] of [
+        [center, max.y],
+        [outside, 0],
+      ]) {
+        const target = buildingLocalToFeet(placed, buildingFeetToLocal(original, point));
+        const support = engine.geometry.findSupport(target.x, target.z, {
+          belowFeet: target.y + 1.5,
+          clearanceFeet: 5,
+        });
+        expect(support.heightFeet).toBeCloseTo(height, 7);
+      }
+    }
+  }
+);
 
 test.each(['familyCottage', 'longhouse', 'windmill', 'watermill'])(
   '%s keeps a supported floor, hollow working space and an open authored entry',

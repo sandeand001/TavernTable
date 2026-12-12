@@ -49,33 +49,38 @@ export function* createPhysicalMovementArea(range, options) {
     )
       continue;
     const key = Math.round(cell.heightFeet * 1e6);
-    const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
-    const z = cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE;
     const level = levels.get(key) ?? {
       height: cell.heightFeet,
-      minX: Infinity,
-      maxX: -Infinity,
-      minZ: Infinity,
-      maxZ: -Infinity,
+      terrain: false,
     };
-    level.minX = Math.min(level.minX, x - FEET_PER_GRID_SQUARE);
-    level.maxX = Math.max(level.maxX, x + FEET_PER_GRID_SQUARE);
-    level.minZ = Math.min(level.minZ, z - FEET_PER_GRID_SQUARE);
-    level.maxZ = Math.max(level.maxZ, z + FEET_PER_GRID_SQUARE);
+    level.terrain ||= cell.surfaceId === 'terrain';
     levels.set(key, level);
   }
   const positions = [];
   const outlineHeight = (point) =>
     range.travelMode === 'fly' ? range.geometry.outlineHeightFeet(point.x, point.z) : point.y;
   for (const level of levels.values()) {
+    const bounds =
+      level.terrain || range.travelMode === 'fly'
+        ? null
+        : range.geometry.getSupportSearchBounds?.(level.height);
+    // Continuous destinations can extend beyond navigation seeds; include an outside sample.
     const xs = coordinates(
-      Math.max(0, start.x - radius - 1, level.minX),
-      Math.min(range.geometry.widthFeet, start.x + radius + 1, level.maxX),
+      Math.max(0, start.x - radius - 1, (bounds?.min.x ?? 0) - BOUNDARY_ACCURACY_FEET),
+      Math.min(
+        range.geometry.widthFeet,
+        start.x + radius + 1,
+        (bounds?.max.x ?? range.geometry.widthFeet) + BOUNDARY_ACCURACY_FEET
+      ),
       start.x
     );
     const zs = coordinates(
-      Math.max(0, start.z - radius - 1, level.minZ),
-      Math.min(range.geometry.depthFeet, start.z + radius + 1, level.maxZ),
+      Math.max(0, start.z - radius - 1, (bounds?.min.z ?? 0) - BOUNDARY_ACCURACY_FEET),
+      Math.min(
+        range.geometry.depthFeet,
+        start.z + radius + 1,
+        (bounds?.max.z ?? range.geometry.depthFeet) + BOUNDARY_ACCURACY_FEET
+      ),
       start.z
     );
     const samples = new Map();

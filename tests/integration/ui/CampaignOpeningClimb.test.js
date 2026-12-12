@@ -750,54 +750,72 @@ test('a same-map physical floor click approaches, climbs and recovers onto the r
   }
 }, 60000);
 
-test('walking from a supported roof climbs down a real wall instead of falling', async () => {
-  const context = await fixture({
-    sceneFactory: physicalOpeningsScene,
-    mapId: 'map-main',
-    position: { x: 9.5, y: 0, z: 5.4 },
-  });
-  const { gm, actor, adapter, session, library } = context;
-  const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
-  try {
-    session.endTurn();
-    await library.edit(actor.characterSheetId, { speed: 100 });
-    await adapter.restoreStablePlacement(actor, {
-      gridX: 11,
-      gridY: 5,
-      facingAngle: actor.facingAngle,
-      pose: { kind: 'ground', surfaceId: 'roof', world: { x: 11.5, y: 6, z: 5.4 } },
+test.each([0, 1 / 3])(
+  'walking from a supported roof climbs down a real wall instead of falling (coping %s ft above deck)',
+  async (copingFeet) => {
+    const context = await fixture({
+      sceneFactory: (options) => {
+        const scene = physicalOpeningsScene(options);
+        const roof = scene.maps
+          .find(({ id }) => id === 'map-main')
+          .terrain.geometry.volumes.find(({ id }) => id === 'roof');
+        roof.bounds.max.y -= copingFeet;
+        return scene;
+      },
+      mapId: 'map-main',
+      position: { x: 9.5, y: 0, z: 5.4 },
     });
-    session.startTurn(actor);
-    const surface = {
-      kind: 'floor',
-      point: { x: 9.5, y: 0, z: 6.5 },
-      normal: { x: 0, y: 1, z: 0 },
-    };
-    const request = adapter.requestMoveToSurface(actor, surface);
-    expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
-    expect(request?.goal).toBeTruthy();
-    const clips = new Set();
-    for (let frame = 0; frame < 6000 && adapter.isMovementInProgress(actor); frame++) {
-      stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
-      gm.advanceFrame();
-      clips.add(adapter._tokenAnimationData.get(actor).current);
-      await Promise.resolve();
+    const { gm, actor, adapter, session, library } = context;
+    const errors = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+    const stateErrors = jest.spyOn(GameErrors, 'gameState');
+    try {
+      session.endTurn();
+      await library.edit(actor.characterSheetId, { speed: 100 });
+      await adapter.restoreStablePlacement(actor, {
+        gridX: 11,
+        gridY: 5,
+        facingAngle: actor.facingAngle,
+        pose: {
+          kind: 'ground',
+          surfaceId: 'roof',
+          world: { x: 11.5, y: 6 - copingFeet / 5, z: 5.4 },
+        },
+      });
+      session.startTurn(actor);
+      const surface = {
+        kind: 'floor',
+        point: { x: 9.5, y: 0, z: 6.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      };
+      const request = adapter.requestMoveToSurface(actor, surface);
+      expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
+      expect(request?.goal).toBeTruthy();
+      const clips = new Set();
+      for (let frame = 0; frame < 6000 && adapter.isMovementInProgress(actor); frame++) {
+        stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
+        gm.advanceFrame();
+        clips.add(adapter._tokenAnimationData.get(actor).current);
+        await Promise.resolve();
+      }
+      expect(adapter.isMovementInProgress(actor)).toBe(false);
+      expect(stateErrors).not.toHaveBeenCalled();
+      expect(clips.has('climbWallDown')).toBe(true);
+      expect(diceSpy).not.toHaveBeenCalled();
+      expect(errors).not.toHaveBeenCalled();
+      expect(actor.world).toEqual(surface.point);
+      expect(library.get(actor.characterSheetId).hp.current).toBe(40);
+      expect(library.get(actor.characterSheetId).conditions).not.toContain('prone');
+      expect(session.status(actor).movement.spent).toBeGreaterThan(60);
+      expect(session.status(actor).movement.spent).toBeLessThan(100);
+      expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
+    } finally {
+      errors.mockRestore();
+      stateErrors.mockRestore();
+      disposeConnectedTravelBoard(gm);
     }
-    expect(adapter.isMovementInProgress(actor)).toBe(false);
-    expect(clips.has('climbWallDown')).toBe(true);
-    expect(diceSpy).not.toHaveBeenCalled();
-    expect(errors).not.toHaveBeenCalled();
-    expect(actor.world).toEqual(surface.point);
-    expect(library.get(actor.characterSheetId).hp.current).toBe(40);
-    expect(library.get(actor.characterSheetId).conditions).not.toContain('prone');
-    expect(session.status(actor).movement.spent).toBeGreaterThan(60);
-    expect(session.status(actor).movement.spent).toBeLessThan(100);
-    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('ground');
-  } finally {
-    errors.mockRestore();
-    disposeConnectedTravelBoard(gm);
-  }
-}, 60000);
+  },
+  60000
+);
 
 test('a fractional controlled descent saves a safe grip and resumes only on a new request', async () => {
   const context = await fixture({
