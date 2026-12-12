@@ -453,10 +453,17 @@ export default class CampaignTraversalPopup {
           ? this._surfaceActions()
           : getConnectionTraversalActions(this.gameManager, this.actor, this.connectionId);
       const option = actions[0];
-      const displayedCost = (action) => {
+      const displayedDistance = (action) => {
         if (action.manualMovementCost && !action.viewOnly) return ' (manual cost)';
+        if (action.action === 'drop')
+          return action.fallDistanceFeet === undefined
+            ? ''
+            : ` (${Math.round(action.fallDistanceFeet)} ft fall)`;
         if (action.costFeet === undefined) return '';
-        const feet = connection?.kind === 'ladder' ? Math.round(action.costFeet) : action.costFeet;
+        const feet =
+          this.surfaceTarget || connection?.kind === 'ladder'
+            ? Math.round(action.costFeet)
+            : action.costFeet;
         return ` (${feet} ft)`;
       };
       this.extra.replaceChildren();
@@ -464,9 +471,11 @@ export default class CampaignTraversalPopup {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.travelAction = extra.action;
-        button.textContent = `${extra.actionLabel}${displayedCost(extra)}`;
+        button.textContent = `${extra.actionLabel}${displayedDistance(extra)}`;
         button.disabled = this.pending || !extra.allowed;
-        button.title = extra.reason || '';
+        button.title =
+          extra.reason ||
+          (extra.action === 'drop' ? 'Falling costs no movement; normal falling rules apply.' : '');
         button.addEventListener('click', () => {
           this.ready = this._confirm(extra.action);
         });
@@ -500,7 +509,7 @@ export default class CampaignTraversalPopup {
                 : option.kind === 'ladder'
                   ? 'Use ladder?'
                   : `${label} ${option.name}?`;
-      this.confirm.textContent = `${label}${displayedCost(option)}`;
+      this.confirm.textContent = `${label}${displayedDistance(option)}`;
       this.confirm.hidden = controlsOnly;
       this.confirm.disabled = controlsOnly || this.pending || !option.allowed;
       this.status.textContent =
@@ -571,7 +580,8 @@ export default class CampaignTraversalPopup {
         actionLabel: 'Drop',
         costFeet: 0,
         allowed: !!support && release.allowed,
-        fallDistanceFeet: support ? physical.y - support.positionFeet.y : 0,
+        reason: support ? release.reason : 'There is no clear landing below.',
+        fallDistanceFeet: support ? physical.y - support.positionFeet.y : undefined,
       });
     }
     return actions;

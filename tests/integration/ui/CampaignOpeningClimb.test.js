@@ -638,7 +638,7 @@ test('window clicks only offer crossing; a ground click offers animated Climb do
     const drop = popup.root.querySelector('[data-travel-action="drop"]');
     expect(down.disabled).toBe(false);
     expect(drop.disabled).toBe(false);
-    expect(drop.textContent).toBe('Drop (0 ft)');
+    expect(drop.textContent).toBe('Drop (17 ft fall)');
     down.click();
     await popup.ready;
     expect(adapter.isMovementInProgress(actor)).toBe(true);
@@ -707,7 +707,7 @@ test('a physical Drop choice during descent releases at the next grip without ch
     expect(popup.root.hidden).toBe(false);
     const drop = popup.root.querySelector('[data-travel-action="drop"]');
     expect(drop.disabled).toBe(false);
-    expect(drop.textContent).toBe('Drop (0 ft)');
+    expect(drop.textContent).toBe(`Drop (${Math.round(actor.world.y * 5)} ft fall)`);
     drop.click();
     await popup.ready;
     expect(job.redirect.dropHold).toBe(true);

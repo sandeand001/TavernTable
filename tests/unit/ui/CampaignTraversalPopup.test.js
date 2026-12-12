@@ -17,9 +17,14 @@ import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
 import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
 
-test.each([30, 0])(
+test.each([
+  [30, 30, 17, 17],
+  [0, null, 17, 17],
+  [3.25, 3, 6.25, 6],
+  [11.884795562645744, 12, 6.951467613109896, 7],
+])(
   'a physical downward floor click offers Drop with %s feet remaining',
-  async (remaining) => {
+  async (remaining, shownClimb, height, shownFall) => {
     const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });
     const actor = gm.placedTokens[0],
       adapter = gm.token3DAdapter;
@@ -29,7 +34,7 @@ test.each([30, 0])(
     try {
       gm.campaignWorld.setWalkingMetric('physical');
       await adapter.setSelectedToken(actor);
-      actor.world = { x: 10.8, y: 3.4, z: 6.5 };
+      actor.world = { x: 10.8, y: height / 5, z: 6.5 };
       actor.gridX = 10;
       actor.gridY = 6;
       actor.surfaceHold = gm.campaignWorld.openingSurfaceGrip(
@@ -40,6 +45,7 @@ test.each([30, 0])(
       const combat = gm.characterServices.combat;
       combat.startTurn(actor);
       combat.adjustMovement(actor, remaining);
+      const available = combat.status(actor).movement.remaining;
       const surface = {
         kind: 'floor',
         point: { x: 10.8, y: 0, z: 5.4 },
@@ -52,16 +58,20 @@ test.each([30, 0])(
       canvas = addPointerView(gm, new three.Vector3(10.8, 0, 5.4), new three.Vector3(6, 5, 8));
       clickFeature(canvas);
       expect(popup.root.hidden).toBe(false);
-      expect(popup.confirm.textContent).toMatch(remaining > 0 ? /^Climb down/ : /^Climb/);
+      if (remaining > 0) {
+        expect(popup.confirm.textContent).toBe(`Climb down (${shownClimb} ft)`);
+        expect(popup._refresh().costFeet).toBeCloseTo(remaining, 8);
+      } else expect(popup.confirm.textContent).toMatch(/^Climb/);
       expect(popup.confirm.disabled).toBe(remaining === 0);
       const button = popup.root.querySelector('[data-travel-action="drop"]');
-      expect(button.textContent).toBe('Drop (0 ft)');
+      expect(button.textContent).toBe(`Drop (${shownFall} ft fall)`);
+      expect(button.title).toMatch(/no movement/i);
       expect(button.disabled).toBe(false);
       expect(adapter.isMovementInProgress(actor)).toBe(false);
       button.click();
       await popup.ready;
       expect(drop).toHaveBeenCalledWith(actor, expect.objectContaining({ kind: 'floor' }));
-      expect(combat.status(actor).movement.remaining).toBe(remaining);
+      expect(combat.status(actor).movement.remaining).toBe(available);
     } finally {
       drop.mockRestore();
       popup.dispose();
@@ -71,6 +81,33 @@ test.each([30, 0])(
     }
   }
 );
+
+test('a missing landing is not presented as a zero-foot fall', async () => {
+  const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const landing = jest.spyOn(gm.campaignWorld, 'findSupportBelow').mockReturnValue(null);
+  const climb = jest.spyOn(gm.token3DAdapter, 'getSurfaceClimbOption').mockReturnValue({
+    allowed: false,
+    actionLabel: 'Climb',
+    reason: 'No supported floor',
+  });
+  try {
+    popup.openSurface(
+      { kind: 'floor', point: { x: 10.8, y: 0, z: 6.5 }, normal: { x: 0, y: 1, z: 0 } },
+      { clientX: 400, clientY: 300 },
+      gm.placedTokens[0]
+    );
+    const drop = popup.root.querySelector('[data-travel-action="drop"]');
+    expect(drop.textContent).toBe('Drop');
+    expect(drop.disabled).toBe(true);
+    expect(drop.title).toMatch(/no clear landing/i);
+  } finally {
+    climb.mockRestore();
+    landing.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
 
 test('a damaging physical gap offers Go around and forwards the selected safe route', async () => {
   const gm = await createConnectedTravelBoard({
@@ -863,7 +900,9 @@ test('climb and drop prompts stay brief while retaining the confirmed gap action
     expect(popup.confirm.textContent).toBe('Climb and re-grab (20 ft)');
     expect(popup.status.textContent).toBe('');
     expect(popup.status.hidden).toBe(true);
-    expect(popup.root.querySelector('[data-travel-action="drop"]').textContent).toBe('Drop (0 ft)');
+    expect(popup.root.querySelector('[data-travel-action="drop"]').textContent).toBe(
+      'Drop (17 ft fall)'
+    );
   } finally {
     popup.dispose();
     disposeConnectedTravelBoard(gm);

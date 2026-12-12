@@ -3034,8 +3034,12 @@ not close the larger rollout or the current indoor timing/performance gate.
       open above. Reload never automatically continues an unfinished route.
 - [x] **Owner-side walking descents and running falls** - Physical walking
       reverses the ledge recovery/mount and climbs down a real wall. Clicking a
-      lower floor while holding a wall/window offers Climb down or Drop (0 ft),
-      including with no climbing movement remaining. A mid-descent Drop releases
+      lower floor while holding a wall/window offers Climb down or Drop,
+      including with no climbing movement remaining. Labels show whole feet:
+      climbing's displayed movement price and Drop's actual fall height, not its
+      zero movement charge. Plans, eligibility, movement ledgers and fall damage
+      retain exact distances; unavailable landings are not labeled as zero-foot falls.
+      A mid-descent Drop releases
       at the next validated grip, charging only the climb already completed;
       the fall keeps its normal landing/damage rules and does not spend movement.
       Any walking after landing uses the normal remaining movement budget.

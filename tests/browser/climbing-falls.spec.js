@@ -228,8 +228,9 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     window.climbingTrace.clips = [];
   });
   await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
-  const drop = page.getByRole('button', { name: 'Drop (0 ft)', exact: true });
+  const drop = page.getByRole('button', { name: 'Drop (5 ft fall)', exact: true });
   await expect(drop).toBeEnabled();
+  await expect(drop).toHaveAttribute('title', /no movement/i);
   expect(
     await page.evaluate(() =>
       window.gameManager.token3DAdapter.isMovementInProgress(window.gameManager.placedTokens[0])

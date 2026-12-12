@@ -151,7 +151,12 @@
   climbing movement is exhausted. Drop costs no movement and retains normal fall
   damage/landing rules; a moving descent releases at its next validated grip,
   charging the climb actually completed. Any walking after landing is priced
-  normally. Cross-area transfers and damaging
+  normally. Surface-climb prices and Drop fall heights display the nearest whole
+  foot without rounding plans, eligibility, spent movement or fall damage.
+  Drop labels identify actual height to the supported landing, not the zero
+  movement charge; the tooltip explains that falling costs no movement.
+  An unavailable landing stays explicitly disabled, never a claimed zero-foot fall.
+  Cross-area transfers and damaging
   gaps retain explicit choice. Gap-free same-wall detours may be
   selected with `avoidGapDrops`, with their actual distance charged.
   Native cellar ladders use a distinct validated grip reference with `connectionId`
