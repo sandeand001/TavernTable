@@ -1,5 +1,8 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
-import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import {
+  creatureOccupancyRadius,
+  facingAngleFromDirection,
+} from '../entities/creatures/TokenMovement.js';
 import {
   boundsIntersectSolid,
   cellIntersectsSolid,
@@ -208,9 +211,10 @@ function occupantBounds(world, mapId, occupants) {
     .filter((actor) => world.sharesLocation(actor.mapId, mapId))
     .map((actor) => {
       const position = world.toCampaignPosition(actor.mapId, actor.world);
+      const radius = creatureOccupancyRadius(actor.creatureSize ?? 'medium');
       return {
-        min: { x: position.x - 2, y: position.y + EPS, z: position.z - 2 },
-        max: { x: position.x + 2, y: position.y + 5 - EPS, z: position.z + 2 },
+        min: { x: position.x - radius, y: position.y + EPS, z: position.z - radius },
+        max: { x: position.x + radius, y: position.y + 5 - EPS, z: position.z + radius },
       };
     });
 }

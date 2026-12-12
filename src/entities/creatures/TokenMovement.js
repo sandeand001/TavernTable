@@ -1,4 +1,5 @@
 import {
+  CREATURE_SPACE_FEET,
   FEET_PER_GRID_SQUARE,
   MAX_STEP_HEIGHT_FEET,
   TOKEN_MOVEMENT_DEFAULTS,
@@ -28,6 +29,15 @@ export function getTokenFallTraits(token, character = null) {
 
 export function getTokenTravelMode(token) {
   return token?.flightActive === true ? 'fly' : 'ground';
+}
+
+export function creatureOccupancyRadius(size, { bodyWidthFeet = 1, moverWidthFeet = 1 } = {}) {
+  if (!Object.hasOwn(CREATURE_SPACE_FEET, size))
+    throw new Error('Movement occupancy requires a valid creature size');
+  if (![bodyWidthFeet, moverWidthFeet].every((width) => Number.isFinite(width) && width > 0))
+    throw new Error('Movement occupancy requires finite, positive body widths');
+  // The moving body's sweep supplies the rest of the blocker's rule-sized space.
+  return Math.max(bodyWidthFeet / 2, (CREATURE_SPACE_FEET[size] - moverWidthFeet) / 2);
 }
 
 export function closestMovementCandidate(candidates, requested) {

@@ -9,6 +9,7 @@ import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
 import { windowCreatureDimensions } from '../../../src/campaigns/CampaignConnectionGeometry.js';
 import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
+import { logicalPassageLandingOccupied } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
 
 function fixture() {
   localStorage.clear();
@@ -522,6 +523,60 @@ test.each([
       );
     if (blocked) expect(plan).toThrow(/another creature/i);
     else expect(plan().costFeet).toBe(5);
+  }
+);
+
+test.each([
+  ['large', 4, true],
+  ['large', 5, false],
+  ['tiny', 2, false],
+  ['medium', 2.5, false],
+])(
+  'doorway travel respects a %s creature footprint at a %s-foot offset',
+  (size, offset, blocked) => {
+    const { world, door } = fixture();
+    world.addConnection(door);
+    const plan = () =>
+      world.planConnection(
+        door.id,
+        'map-main',
+        { x: 0.5, y: 0, z: 2.5 },
+        {
+          occupants: [
+            {
+              mapId: 'inside',
+              world: { x: 0.5, y: 0, z: 1.5 + offset / 5 },
+              creatureSize: size,
+            },
+          ],
+        }
+      );
+    if (blocked) expect(plan).toThrow(/another creature/i);
+    else expect(plan().costFeet).toBe(5);
+  }
+);
+
+test.each([
+  ['large', 4, true],
+  ['tiny', 2, false],
+])(
+  'logical landings respect a %s creature footprint at a %s-foot offset',
+  (size, offset, blocked) => {
+    const { world } = fixture();
+    const landing = { x: 0.5, y: 0, z: 1.5 };
+    expect(
+      logicalPassageLandingOccupied(
+        world,
+        { mapId: 'inside', positionFeet: world.toCampaignPosition('inside', landing) },
+        [
+          {
+            mapId: 'inside',
+            world: { ...landing, z: landing.z + offset / 5 },
+            creatureSize: size,
+          },
+        ]
+      )
+    ).toBe(blocked);
   }
 );
 

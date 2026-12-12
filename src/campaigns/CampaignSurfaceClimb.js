@@ -17,6 +17,7 @@ import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { isFloorSurface } from '../terrain/SurfaceNavigation.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { ladderGripMatches, validLadderGripReference } from './CampaignLadderClimb.js';
+import { creatureOccupancyRadius } from '../entities/creatures/TokenMovement.js';
 
 const EPSILON = 1e-5;
 const axes = ['x', 'y', 'z'];
@@ -526,7 +527,10 @@ function assertBodyRoute(world, start, end, options, obstacles) {
     if (!world.sharesLocation(actor.mapId, options.mapId)) continue;
     const position = world.toCampaignPosition(actor.mapId, actor.world);
     const other = windowCreatureDimensions(actor.creatureSize);
-    const otherRadius = (other.height / 5) * 2;
+    const otherRadius = creatureOccupancyRadius(actor.creatureSize ?? 'medium', {
+      bodyWidthFeet: other.width,
+      moverWidthFeet: dimensions.width,
+    });
     if (
       position.x + otherRadius > body.min.x &&
       position.x - otherRadius < body.max.x &&

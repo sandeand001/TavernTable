@@ -2579,6 +2579,12 @@ cliffs require a face-on approach. Flight uses the same distinction at the
 creatures' actual overlapping altitude. The opt-in physical preview instead uses
 the routed-distance contours described above, not cell-priced steps.
 
+Connections, window/wall climbs and logical landings use the same size-based
+blocked-space calculation as physical walking. A Small creature still occupies
+five feet despite its shorter body; a Large creature occupies ten feet.
+This is separate from physical body clearance. Size-dependent ground-body
+dimensions and explicit squeezing remain follow-ups in [TODO.md](./TODO.md).
+
 **Facing:** left-click and drag directly on an idle creature to turn it to one of
 eight grid-relative directions. The heading follows the drag in both perspective
 and tactical views, even after camera rotation. A short creature click selects it

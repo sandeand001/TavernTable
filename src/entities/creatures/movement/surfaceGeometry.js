@@ -1,8 +1,5 @@
-import {
-  CREATURE_SPACE_FEET,
-  FEET_PER_GRID_SQUARE,
-  MAX_STEP_HEIGHT_FEET,
-} from '../../../config/TokenMovementConfig.js';
+import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
+import { creatureOccupancyRadius } from '../TokenMovement.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../../terrain/SurfaceNavigation.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
 import { boundsIntersectSolid, sweptBodyIntersectsSolid } from '../../../terrain/ConvexGeometry.js';
@@ -65,12 +62,6 @@ export function movementOccupants(gm, token, positionOf, bunk = null) {
     });
 }
 
-function creatureSpace(size) {
-  if (!Object.hasOwn(CREATURE_SPACE_FEET, size))
-    throw new Error('Movement occupancy requires a valid creature size');
-  return CREATURE_SPACE_FEET[size];
-}
-
 export function navigationGeometry(
   gm,
   departingFurniture = null,
@@ -92,7 +83,9 @@ export function navigationGeometry(
     if (![other.xFeet, other.zFeet, other.heightFeet, height].every(Number.isFinite) || height <= 0)
       throw new Error('Movement occupancy requires finite positions and positive body heights');
     // Keep the blocker's footprint exact; sweeps already include the body radius.
-    const radius = creatureSpace(other.creatureSize ?? 'medium') / 2 - SURFACE_BODY_RADIUS_FEET;
+    const radius = creatureOccupancyRadius(other.creatureSize ?? 'medium', {
+      moverWidthFeet: SURFACE_BODY_RADIUS_FEET * 2,
+    });
     return {
       min: {
         x: other.xFeet - radius,

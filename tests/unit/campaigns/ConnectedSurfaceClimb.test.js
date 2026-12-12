@@ -200,6 +200,33 @@ test('a wall click moves to a paid physical hold without requiring a window acti
   expect(plan.gapFalls).toEqual([]);
 });
 
+test("a wall descent cannot enter a Small flyer's five-foot occupied space", () => {
+  const { world, position, grip } = fixture();
+  expect(() =>
+    planSurfaceClimb(
+      world,
+      'map-main',
+      position,
+      grip,
+      {
+        point: { x: 10.9, y: 3.8, z: 6.5 },
+        normal: { x: -1, y: 0, z: 0 },
+      },
+      {
+        allowanceFeet: 30,
+        occupants: [
+          {
+            mapId: 'map-main',
+            world: { x: 10.8, y: 2.5, z: 6.9 },
+            creatureSize: 'small',
+            flightActive: true,
+          },
+        ],
+      }
+    )
+  ).toThrow(/creature|route|movement/i);
+});
+
 test('vertical descent identifies real window gaps and the first valid wall catch below each gap', () => {
   const { world, position, grip } = fixture();
   const plan = planSurfaceClimb(

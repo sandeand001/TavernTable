@@ -2874,6 +2874,25 @@ not close the larger rollout or the current indoor timing/performance gate.
       Include terrain interactions with climbing/swimming, squeezing, dedicated
       speeds and features that ignore difficult terrain. Conditional/partial spell
       terrain and cross-room/floor propagation remain manual in the initial pass.
+      Initial audit progress:
+      - Fixed ground approach/mantle landing prices to use shared terrain costs,
+        including the mandatory landing's exact affordability. Ground paint does
+        not automatically make the wall above it difficult terrain.
+      - Fixed connection, window/wall climb and logical-landing blockers that
+        inferred occupied space from body height or a fixed Medium radius.
+        They now share physical walking's creature-space table and account for
+        the mover's existing body sweep. Regressions cover Large and Tiny
+        blockers, exact space edges and a Small flyer's full five-foot space.
+      - Ground/Fly share a spent-distance ledger, Dash grants, condition gates
+        and standing costs; active Fly effects use the shared combat snapshot.
+        Existing all-active-flight hover protection is intentional project
+        policy, not a bug to silently replace during this audit.
+      - Still open: executable Climb/Swim/Burrow speeds (NPC imports already
+        populate numeric speed fields), size-dependent ground/flight body
+        clearance, explicit squeezing, difficult-terrain-ignoring features
+        and remaining special speed modifiers/terrain interactions. Generic
+        player wall-climbing commands remain open above. Do not mark the broad
+        movement-rule audit or rollout complete from these bounded corrections.
 - [ ] **Deferred: additional ladder fixtures and hold coverage** -
       The user is keeping the current ladders for now; broader fixture coverage
       is not a current concern or rollout blocker. Native cellar-ladder grips and existing player traversal are
@@ -2957,8 +2976,10 @@ not close the larger rollout or the current indoor timing/performance gate.
       saved-scene/seed replay is identified; do not infer that every old warning
       is resolved from the new fixture alone.
 - [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
-      with crawl animation and apply the appropriate D&D movement costs and
-      available-speed rules. The user requested this for later.
+      with crawl animation and finish the available-speed/exception rules.
+      Shared ground pricing already charges the crawling extra foot and adds,
+      rather than multiplies, ordinary difficult terrain. Dedicated-speed and
+      special-feature interactions remain open. The user requested this for later.
 - [ ] **Deferred: climb confirmation distance** - Check the feet shown in
       remaining traversal confirmations against the actual charged distance;
       the reported climb-up value appeared too high. The user requested this

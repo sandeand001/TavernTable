@@ -74,6 +74,11 @@
   Perimeters reject impossible standing positions before routed-cost searches,
   while retaining supported incremental departures from existing overlaps.
   Physical body/scenery clearance remains separate.
+  Walking, physical connections, window/wall climbing and logical landings share
+  [creatureOccupancyRadius](./src/entities/creatures/TokenMovement.js) for other
+  creatures' rule-sized space. Account for the moving body's existing sweep
+  rather than deriving occupied space from rendered height or adding its own
+  tactical footprint. Keep at least the blocker's physical body width.
   Existing overlaps may separate incrementally without automatic relocation,
   deeper overlap or travel through the other creature.
   Flight contours describe the current-altitude horizontal reach and project onto

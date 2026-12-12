@@ -13,7 +13,10 @@ import {
 import { planWindowClimb } from './CampaignOpeningClimb.js';
 import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
 import { buildingLevels } from '../terrain/BuildingModel.js';
-import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import {
+  creatureOccupancyRadius,
+  facingAngleFromDirection,
+} from '../entities/creatures/TokenMovement.js';
 import { planPhysicalLadder } from './CampaignLadderClimb.js';
 
 export {
@@ -415,8 +418,13 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     .map((actor) => {
       const position = world.toCampaignPosition(actor.mapId, actor.world);
       const other =
-        connection.kind === 'window' ? windowCreatureDimensions(actor.creatureSize) : { height: 5 };
-      const radius = (other.height / 5) * 2;
+        connection.kind === 'window'
+          ? windowCreatureDimensions(actor.creatureSize)
+          : { height: 5, width: 1 };
+      const radius = creatureOccupancyRadius(actor.creatureSize ?? 'medium', {
+        bodyWidthFeet: other.width,
+        moverWidthFeet: dimensions.width,
+      });
       return {
         min: { x: position.x - radius, y: position.y + EPSILON, z: position.z - radius },
         max: {
