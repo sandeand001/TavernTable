@@ -1193,11 +1193,22 @@
   their untraveled tail. HP, condition, completed roll and movement ledger commit
   with the safe ground checkpoint, not an unfinished airborne animation.
 - **Prone**: a persisted character condition, not a temporary emote. Hold the
-  sleeping/lying pose through idle, turns, rests and reloads. Movement crawls at
-  double cost; ordinary attacks have disadvantage. Standing is an explicit sheet
-  choice costing half current maximum Speed, rounded down, with no action,
+  sleeping/lying pose through idle, turns, rests and reloads. Surface-click
+  movement plays the existing forward crawl instead of a stationary lying clip;
+  manual reverse retains backward crawl. Stopping returns to prone idle.
+  Crawling adds one movement foot per foot traveled, additive with ordinary
+  difficult terrain; ordinary attacks have disadvantage. Standing is an explicit
+  sheet choice costing half current maximum Speed, rounded down, with no action,
   bonus action or reaction. Do not use half remaining movement or half Dash's
   allowance. Core condition clearing uses this same operation.
+  Ground the prone skin and fit any scenery overlap with a bounded render-only
+  correction into clear supported space. The unchanged game point remains inside
+  the fitted horizontal footprint; placement, map, facing, fall height and movement
+  accounting never change to accommodate the pose. Revalidate after scenery
+  changes, relax the correction during crawling and clear it when standing.
+  Missing supported clearance is an explicit error, not a clipping fallback.
+  This presentation fit does not change navigation body-size rules or implement
+  squeezing, dedicated-speed exceptions or new posture physics.
 - **Fall protection**: available flight/hover, an explicitly active Feather Fall,
   Monk Slow Fall, flat manual reduction and Prone immunity. Prompt for an available
   Monk reaction before descent; its damage reduction is 5 times Monk level.

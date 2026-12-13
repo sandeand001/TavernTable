@@ -9,6 +9,7 @@ import { connectCharacterServices } from '../../../../../src/ui/characters/chara
 import data from '../../../../../assets/data/srd2014.json';
 import { GameErrors } from '../../../../../src/utils/error/ErrorHandler.js';
 import * as dice from '../../../../../src/systems/dice/dice.js';
+import { TerrainEngine } from '../../../../../src/terrain/TerrainEngine.js';
 import {
   createHumanoidFixture,
   humanoidBounds,
@@ -164,6 +165,88 @@ test.each(
     expect(f.library.get(f.token.characterSheetId).conditions).not.toContain('prone');
   },
   30000
+);
+
+test.each([
+  ['mannequin', 'x', 'wall'],
+  ['quaternius-elf-female', 'x', 'wall'],
+  ['mannequin', 'z', 'wall'],
+  ['quaternius-elf-female', 'z', 'wall'],
+  ['mannequin', 'corner', 'wall'],
+  ['quaternius-elf-female', 'x', 'cover'],
+])(
+  '%s: a prone landing beside %s %s keeps the animated body outside the building',
+  async (type, side, source) => {
+    const f = await setup(type, 0);
+    f.gm.terrainEngine = new TerrainEngine(f.gm.cols, f.gm.rows);
+    const axes = side === 'corner' ? ['x', 'z'] : [side];
+    const covers = [];
+    for (const axis of axes) {
+      const bounds =
+        axis === 'x'
+          ? { min: { x: 20, y: 0, z: 0 }, max: { x: 21, y: 30, z: 40 } }
+          : { min: { x: 0, y: 0, z: 20 }, max: { x: 60, y: 30, z: 21 } };
+      if (source === 'wall') f.gm.terrainEngine.addVolume({ id: `landing-wall-${axis}`, bounds });
+      else
+        covers.push({
+          min: { x: bounds.min.x / 5, y: bounds.min.y / 5, z: bounds.min.z / 5 },
+          max: { x: bounds.max.x / 5, y: bounds.max.y / 5, z: bounds.max.z / 5 },
+        });
+    }
+    if (covers.length)
+      f.gm.placeableMeshPool = { _revision: 0, targetingCoverBounds: () => covers };
+    const origin = { x: axes.includes('x') ? 3.8 : 3.5, y: 3.4, z: axes.includes('z') ? 3.8 : 3.5 };
+    const angle = side === 'corner' ? -Math.PI / 4 : side === 'x' ? 0 : -Math.PI / 2;
+    f.token.gridX = 3;
+    f.token.gridY = 3;
+    f.adapter._syncTokenAndMeshWorld({ token: f.token, mesh: f.mesh }, origin);
+    f.token.facingAngle = angle;
+    f.adapter._applyOrientationImmediate(f.token, angle);
+    f.library.edit(f.token.characterSheetId, { fallTraits: { flySpeed: 60 } });
+    f.token.flightActive = true;
+    await f.adapter.applyFlightCommand(f.token, 'drop');
+    await finish(f);
+    expect(f.library.get(f.token.characterSheetId).conditions).toContain('prone');
+    expect(f.token.world.x).toBeCloseTo(origin.x, 7);
+    expect(f.token.world.z).toBeCloseTo(origin.z, 7);
+    expect(f.token.world.y).toBeCloseTo(0, 7);
+    expect(f.token.facingAngle).toBeCloseTo(angle, 7);
+    expect(f.library.get(f.token.characterSheetId).lastFall.distanceFeet).toBeCloseTo(17, 7);
+    for (const axis of axes) expect(humanoidBounds(f).max[axis]).toBeLessThanOrEqual(4.001);
+    if (covers.length) {
+      covers[0].min.x = 3.9;
+      f.gm.placeableMeshPool._revision++;
+      for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
+      expect(humanoidBounds(f).max.x).toBeLessThanOrEqual(3.901);
+      expect(f.token.world.x).toBeCloseTo(origin.x, 7);
+    }
+    if (type === 'mannequin' && side === 'x') {
+      f.token.facingAngle = Math.PI;
+      f.adapter._applyOrientationImmediate(f.token, Math.PI);
+      f.adapter._neutralizeRootMotion(f.token);
+      f.mesh.updateMatrixWorld(true);
+      const visualStart = f.mesh.position.x;
+      f.gm.playerInput = { movementMetric: () => 'physical', movementAllowance: () => 30 };
+      const crawl = f.adapter.requestMoveToSurface(f.token, {
+        kind: 'floor',
+        point: { x: 2.8, y: 0, z: origin.z },
+        normal: { x: 0, y: 1, z: 0 },
+      });
+      expect(crawl.cost).toBeCloseTo(10, 7);
+      await until(f, () => f.token.world.x < origin.x - 0.05);
+      expect(f.mesh.position.x).toBeLessThan(visualStart);
+      await finish(f);
+      expect(f.token.world.x).toBeCloseTo(2.8, 7);
+      expect(humanoidBounds(f).max.x).toBeLessThanOrEqual(4.001);
+    }
+    const resting = { ...f.token.world };
+    await f.services.falling.stand(f.token);
+    await finish(f);
+    expect(f.data.current).toBe('idle');
+    expect(f.mesh.userData.__ttProneClearanceOffset).toBeUndefined();
+    expect(f.token.world).toEqual(resting);
+  },
+  60000
 );
 
 test('Slow Fall pauses at the ledge, doubles airborne animation time and softens landing even with damage left', async () => {

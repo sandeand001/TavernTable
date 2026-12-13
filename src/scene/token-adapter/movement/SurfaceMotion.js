@@ -301,7 +301,7 @@ function beginSurfaceSegment(state, job) {
   const run = job.settings.mode === 'run';
   const drunk = job.settings.type === 'drunk';
   const clip = job.range.prone
-    ? 'prone'
+    ? 'crawl'
     : drunk
       ? run
         ? 'drunkRunForward'

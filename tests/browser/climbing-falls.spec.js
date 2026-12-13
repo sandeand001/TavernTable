@@ -79,6 +79,42 @@ async function waitForSavedIdle(page) {
   );
 }
 
+async function readProneState(page) {
+  return page.evaluate(() => {
+    const gm = window.gameManager,
+      actor = gm.placedTokens[0];
+    const three = gm.threeSceneManager.three;
+    const bounds = new three.Box3();
+    actor.__threeMesh.updateMatrixWorld(true);
+    actor.__threeMesh.traverse((node) => {
+      if (node.isSkinnedMesh) bounds.union(new three.Box3().setFromObject(node, true));
+    });
+    const scale = 5 / gm.spatial.tileWorldSize;
+    const clear = gm.terrainEngine.geometry.isSpaceClear({
+      min: {
+        x: bounds.min.x * scale,
+        y: Math.max(bounds.min.y * scale, actor.world.y * scale + 0.01),
+        z: bounds.min.z * scale,
+      },
+      max: { x: bounds.max.x * scale, y: bounds.max.y * scale, z: bounds.max.z * scale },
+    });
+    const support = gm.terrainEngine.geometry.findSupport(
+      ((bounds.min.x + bounds.max.x) * scale) / 2,
+      ((bounds.min.z + bounds.max.z) * scale) / 2,
+      { belowFeet: actor.world.y * scale + 1e-6 }
+    );
+    return {
+      world: actor.world,
+      clear,
+      grounded: Math.abs(bounds.min.y - actor.world.y) < gm.spatial.tileWorldSize * 0.04,
+      supported: !!support && Math.abs(support.heightFeet - actor.world.y * scale) < 1e-5,
+      animation: gm.token3DAdapter._tokenAnimationData.get(actor).current,
+      conditions: gm.characterServices.library.get(actor.characterSheetId).conditions,
+      clips: window.climbingTrace.clips,
+    };
+  });
+}
+
 async function openClimbingCampaign(page, name) {
   await page.goto(url);
   const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
@@ -286,7 +322,34 @@ test('native floor clicks complete supported climbs, controlled descents and pos
   expect(state.character.hp.current).toBeLessThan(40);
   expect(state.character.conditions).toContain('prone');
   expect(errors).toEqual([]);
+  const landed = await readProneState(page);
+  expect(landed.clear).toBe(true);
+  expect(landed.grounded).toBe(true);
+  expect(landed.supported).toBe(true);
   await page.screenshot({ path: test.info().outputPath('post-impact-prone-landing.png') });
+  await page.evaluate(() => {
+    window.climbingTrace.started = false;
+    window.climbingTrace.clips = [];
+  });
+  const crawledTo = await clickSurface(page, {
+    x: landed.world.x - 2,
+    y: landed.world.y,
+    z: landed.world.z,
+  });
+  await waitForSavedIdle(page);
+  const crawled = await readProneState(page);
+  expect(crawled.clips).toContain('crawl');
+  expect(crawled.clips).not.toContain('walk');
+  expect(crawled.animation).toBe('prone');
+  expect(crawled.conditions).toContain('prone');
+  expect(crawled.clear).toBe(true);
+  expect(crawled.grounded).toBe(true);
+  expect(crawled.supported).toBe(true);
+  expect(
+    Math.hypot(...['x', 'y', 'z'].map((axis) => crawled.world[axis] - crawledTo[axis])) * 5
+  ).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
+  await page.screenshot({ path: test.info().outputPath('grounded-crawl-after-fall.png') });
 });
 
 test('native curved gatehouse wall and roof clicks preserve a safe saved round trip', async ({
@@ -525,6 +588,59 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
     expect(errors).toEqual([]);
     await page.screenshot({ path: test.info().outputPath(`native-curved-tower-${kind}.png`) });
   }
+  const prone = await page.evaluate(async (targets) => {
+    const gm = window.gameManager,
+      actor = gm.placedTokens[0];
+    const normal = targets.normal;
+    const offset = (Math.abs(normal.x) + Math.abs(normal.z)) / 2 + 1e-4;
+    const point = {
+      x: targets.wall.x + (normal.x * offset) / 5,
+      y: 0,
+      z: targets.wall.z + (normal.z * offset) / 5,
+    };
+    await gm.characterServices.library.edit(actor.characterSheetId, { conditions: ['prone'] });
+    await gm.token3DAdapter.restoreStablePlacement(actor, {
+      gridX: Math.floor(point.x),
+      gridY: Math.floor(point.z),
+      facingAngle: Math.atan2(normal.z, -normal.x),
+      pose: { kind: 'ground', world: point },
+    });
+    const manager = gm.threeSceneManager;
+    manager.camera.position.set(point.x + normal.x * 17, 10, point.z + normal.z * 17);
+    manager.camera.lookAt(new manager.three.Vector3(point.x, point.y, point.z));
+    manager.camera.updateMatrixWorld(true);
+    Object.assign(window.climbingTrace, {
+      started: false,
+      clips: [],
+      recoveries: 0,
+      unsupported: 0,
+    });
+    gm.sceneAutosave.changed('native prone clearance fixture');
+    await gm.sceneAutosave.flush();
+    return {
+      point,
+      goal: { x: point.x + normal.x * 2, y: point.y, z: point.z + normal.z * 2 },
+    };
+  }, targets);
+  const placed = await readProneState(page);
+  expect(placed.animation).toBe('prone');
+  expect(placed.clear).toBe(true);
+  expect(placed.grounded).toBe(true);
+  expect(placed.supported).toBe(true);
+  expect(placed.world).toEqual(prone.point);
+  await page.screenshot({ path: test.info().outputPath('native-prone-wall-clearance.png') });
+  ground = await clickSurface(page, prone.goal);
+  await waitForSavedIdle(page);
+  const crawled = await readProneState(page);
+  expect(crawled.clips).toContain('crawl');
+  expect(crawled.animation).toBe('prone');
+  expect(crawled.clear).toBe(true);
+  expect(crawled.grounded).toBe(true);
+  expect(crawled.supported).toBe(true);
+  expect(
+    Math.hypot(...['x', 'y', 'z'].map((axis) => crawled.world[axis] - ground[axis])) * 5
+  ).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
   await page.evaluate(() => window.gameManager.sceneAutosave.flush());
   await page.reload();
   await page
@@ -548,12 +664,16 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
         .volumes.filter(({ id }) => id.includes('-native-tower-') && id.endsWith('-patrol-floor'))
         .length,
       failure: gm.campaignMapFailure,
+      animation: gm.token3DAdapter._tokenAnimationData.get(token).current,
+      conditions: gm.characterServices.library.get(token.characterSheetId).conditions,
     };
   });
   expect(reopened.moving).toBe(false);
   expect(reopened.pose).toBe('ground');
   expect(reopened.caps).toBe(2);
   expect(reopened.failure).toBeFalsy();
+  expect(reopened.animation).toBe('prone');
+  expect(reopened.conditions).toContain('prone');
   expect(
     Math.hypot(...['x', 'y', 'z'].map((axis) => reopened.world[axis] - ground[axis])) * 5
   ).toBeLessThan(1e-6);

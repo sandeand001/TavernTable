@@ -1063,7 +1063,7 @@ test.each([false, true])(
       onChanged: jest.fn(),
     });
     const data = adapter._tokenAnimationData.get(token);
-    for (const key of ['fall', 'fallLoop', 'proneLanding', 'prone']) {
+    for (const key of ['fall', 'fallLoop', 'proneLanding', 'prone', 'crawl', 'crawlBackward']) {
       data.actions[key] = {
         time: 0,
         paused: false,

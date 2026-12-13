@@ -3058,11 +3058,27 @@ not close the larger rollout or the current indoor timing/performance gate.
       Retain this specific historical live-actor warning until its original
       saved-scene/seed replay is identified; do not infer that every old warning
       is resolved from the new fixture alone.
-- [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
-      with crawl animation and finish the available-speed/exception rules.
+- [x] **Prone crawl playback and post-fall model clearance** - Surface clicks
+      play the existing crawl animation, with prone idle after stopping.
+      Bounded render-only fitting keeps the lying skin clear of buildings and
+      supported without changing game/saved position, map, facing, fall distance
+      or movement costs. Corrections relax during crawling, refresh after scenery
+      changes and clear on standing. Real mannequin/elf physical/grid cases and
+      native fall/curved-wall pointer tests cover animated movement, wall/corner/
+      scenery fits, standing cleanup and save/reopen.
+- [ ] **Deferred: prone speed and posture exceptions** - Finish the
+      available-speed/exception rules and explicit posture/squeezing authoring.
       Shared ground pricing already charges the crawling extra foot and adds,
       rather than multiplies, ordinary difficult terrain. Dedicated-speed and
-      special-feature interactions remain open. The user requested this for later.
+      special-feature interactions remain open; render-only fitting does not
+      replace navigation body-size rules. The user requested these rules for later.
+- [ ] **Falling integration baseline follow-up** - Four older cases in
+      [FallingRulesMotion.test.js](./tests/integration/scene/token-adapter/movement/FallingRulesMotion.test.js)
+      fail identically on committed `efe7670` and the prone fix: two landing HP
+      timing expectations, the Slow Fall clip expectation and an already-prone
+      landing's small X/Z drift. Review against landing-time rules and root motion
+      before treating the full file as green; the crawl/pose regressions do not
+      close these independently verified baseline failures.
 - [ ] **Deferred: climb confirmation distance** - Check the feet shown in
       remaining traversal confirmations against the actual charged distance;
       the reported climb-up value appeared too high. The user requested this
