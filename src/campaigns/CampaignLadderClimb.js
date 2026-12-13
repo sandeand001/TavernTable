@@ -35,16 +35,38 @@ const segmentMode = (a, b, frame) => {
     return 'mount';
   return 'walk';
 };
+function routeSegments(points, frame) {
+  return points.slice(1).flatMap((to, index) => {
+    const from = points[index];
+    const segment = { kind: 'line', from, to, stopState: { kind: 'ground' } };
+    if (segmentMode(from, to, frame) !== 'walk' && Math.abs(to.y - from.y) > EPS) return [segment];
+    const upper = Math.abs(to.y - frame.top.y) <= EPS;
+    const map = upper ? frame.upperMap : frame.lowerMap;
+    const geometry = upper ? frame.upperGeometry : frame.lowerGeometry;
+    const terrain =
+      map.id === frame.movementTerrainMapId
+        ? (frame.movementTerrain ?? geometry.movementTerrain)
+        : geometry.movementTerrain;
+    if (!terrain?.active) return [segment];
+    return terrain
+      .split({
+        ...segment,
+        from: campaignToMapFeet(map, from),
+        to: campaignToMapFeet(map, to),
+      })
+      .map((part) => ({
+        ...part,
+        from: mapFeetToCampaign(map, part.from),
+        to: mapFeetToCampaign(map, part.to),
+      }));
+  });
+}
+
 const routeCost = (points, frame) =>
-  points
-    .slice(1)
-    .reduce(
-      (total, point, index) =>
-        total +
-        distance(points[index], point) *
-          (segmentMode(points[index], point, frame) === 'walk' ? 1 : 2),
-      0
-    );
+  routeSegments(points, frame).reduce(
+    (total, segment) => total + distance(segment.from, segment.to) * (segment.costMultiplier ?? 1),
+    0
+  );
 
 export function validLadderGripReference(grip) {
   return identifier(grip?.connectionId) && [0, 1].includes(grip.targetEnd);
@@ -84,6 +106,10 @@ function ladderFrame(maps, connection, geometryForMap) {
     );
   if (!rails.length) return null;
   const upperMap = maps.find(({ id }) => id === connection.ends[1 - lowerEnd].mapId);
+  const lowerMap = maps.find(({ id }) => id === connection.ends[lowerEnd].mapId);
+  const upperGeometry = geometryForMap(upperMap.id);
+  const lowerGeometry = geometryForMap(lowerMap.id);
+  if (!upperGeometry || !lowerGeometry) return null;
   return {
     owner,
     geometry,
@@ -92,7 +118,9 @@ function ladderFrame(maps, connection, geometryForMap) {
     bottom,
     top,
     upperMap,
-    upperGeometry: geometryForMap(upperMap.id),
+    upperGeometry,
+    lowerMap,
+    lowerGeometry,
   };
 }
 
@@ -268,6 +296,8 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
   );
   if (!frame) unavailable('This ladder needs a supported vertical route and physical rails');
   frame.dimensions = windowCreatureDimensions(options.creatureSize);
+  frame.movementTerrain = options.movementTerrain;
+  frame.movementTerrainMapId = options.mapId;
   const start = world.toCampaignPosition(mapId, localWorld);
   const sourceEnd = connection.ends.findIndex((end) => end.mapId === mapId);
   if (sourceEnd < 0) throw new Error('The ladder is not attached to this map');
@@ -338,34 +368,43 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
   const allowance = options.allowanceFeet ?? Number.MAX_SAFE_INTEGER;
   if (!Number.isFinite(allowance) || allowance < 0)
     throw new Error('Ladder travel requires a finite, non-negative movement allowance');
+  const groundAllowance = Math.min(options.groundAllowanceFeet ?? allowance, allowance);
+  if (!Number.isFinite(groundAllowance) || groundAllowance < 0)
+    throw new Error('The ladder approach requires a finite, non-negative walking allowance');
   if (allowance <= EPS)
     unavailable('No affordable supported ladder grip or landing fits this movement');
-  const partial = routeCost(routeFeet, frame) > allowance;
   let grip = null;
   const groundPrefix = held ? [start] : compact([start, ascending ? frame.bottom : upperLanding]);
+  const groundCost = routeCost(groundPrefix, frame);
+  const partial = routeCost(routeFeet, frame) > allowance || groundCost > groundAllowance;
   const mountPrefix =
     held || ascending ? groundPrefix : compact([...groundPrefix, frame.top, mount]);
   const prefixCost = routeCost(mountPrefix, frame);
-  const approachOnly = partial && !held && prefixCost > allowance;
+  const approachOnly =
+    partial &&
+    !held &&
+    (prefixCost > allowance + EPS ||
+      groundCost > groundAllowance + EPS ||
+      (ascending &&
+        groundPrefix.length > 1 &&
+        (prefixCost >= allowance - EPS || groundCost >= groundAllowance - EPS)));
   if (approachOnly) {
     if (groundPrefix.length < 2)
       unavailable('No affordable supported ladder grip or landing fits this movement');
     const movement = createPhysicalMovementPlan({
-      segments: groundPrefix.slice(1).map((to, index) => ({
-        kind: 'line',
-        from: groundPrefix[index],
-        to,
-        stopState: { kind: 'ground', mapId },
-      })),
-      allowanceFeet: allowance,
+      segments: routeSegments(groundPrefix, frame),
+      allowanceFeet: Math.min(allowance, groundAllowance),
       startState: { kind: 'ground', mapId },
     });
+    if (movement.status === 'blocked')
+      unavailable('No affordable supported walking approach reaches this ladder');
     routeFeet = [movement.origin, ...movement.segments.map((segment) => segment.to)];
   } else if (partial) {
     const prefix = mountPrefix;
     const origin = held ? start : ascending ? frame.bottom : mount;
+    const fundedMount = !held && !ascending && prefix.length > 1;
     const remaining = Math.max(0, allowance - prefixCost);
-    const goal = origin.y + (ascending ? 1 : -1) * (remaining / 2);
+    const goal = origin.y + (ascending ? 1 : -1) * remaining;
     const stops = candidates
       .map((candidate) => ({
         ...candidate,
@@ -375,25 +414,29 @@ export function planPhysicalLadder(world, connection, mapId, localWorld, options
         (candidate) =>
           candidate.y >= candidate.min &&
           candidate.y <= candidate.max &&
-          (ascending ? candidate.y > origin.y + EPS : candidate.y < origin.y - EPS)
+          (ascending
+            ? candidate.y > origin.y + EPS
+            : candidate.y < origin.y - EPS ||
+              (fundedMount && Math.abs(candidate.y - origin.y) <= EPS))
       )
       .sort((a, b) => (ascending ? b.y - a.y : a.y - b.y));
-    const stop = prefixCost <= allowance ? stops[0] : null;
+    const stop = prefixCost <= allowance + EPS ? stops[0] : null;
     if (!stop) unavailable('No affordable supported ladder grip or landing fits this movement');
-    const movement = createPhysicalMovementPlan({
-      segments: [
-        {
-          kind: 'line',
-          from: origin,
-          to: { ...origin, y: stop.y },
-          costMultiplier: 2,
-          stopState: { kind: 'grip', mapId, traversalId: connection.id },
-        },
-      ],
-      allowanceFeet: remaining,
-      startState: { kind: held ? 'grip' : 'ground', mapId },
-    });
-    const endpoint = movement.endpoint;
+    const endpoint =
+      Math.abs(stop.y - origin.y) <= EPS
+        ? { ...origin }
+        : createPhysicalMovementPlan({
+            segments: [
+              {
+                kind: 'line',
+                from: origin,
+                to: { ...origin, y: stop.y },
+                stopState: { kind: 'grip', mapId, traversalId: connection.id },
+              },
+            ],
+            allowanceFeet: remaining,
+            startState: { kind: held ? 'grip' : 'ground', mapId },
+          }).endpoint;
     routeFeet = compact([...prefix, endpoint]);
     grip = {
       mapId: frame.owner.id,

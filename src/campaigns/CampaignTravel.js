@@ -22,6 +22,7 @@ import { windowCreatureDimensions, windowCreatureFitsSize } from './CampaignConn
 import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { movementMetricFor } from '../entities/creatures/movement/movementRules.js';
+import { createMovementTerrainResolver } from '../entities/creatures/movement/movementTerrain.js';
 
 function denied(message, code = 'unavailable', details = {}) {
   const error = new ConnectionUnavailableError(message);
@@ -133,6 +134,15 @@ export function prepareConnectionTravel(
 ) {
   const session = assertConnectionActor(gm, token, true, id);
   const travelMode = getTokenTravelMode(token);
+  const connection =
+    gm.campaignWorld.getConnections().find((entry) => entry.id === id) ??
+    gm.campaignWorld.getLogicalPassages?.(token.mapId)?.find((entry) => entry.id === id);
+  const ladder = connection?.kind === 'ladder' && travelMode !== 'fly';
+  const budgetMode = ladder ? 'climb' : travelMode;
+  const climbing =
+    ladder && token.characterSheetId && !gm.playerInput
+      ? session.climbingMovementBudget(token)
+      : null;
   let allowance =
     travelMode === 'fly'
       ? getTokenFallTraits(token).flySpeed
@@ -140,9 +150,11 @@ export function prepareConnectionTravel(
   if (gm.playerInput) {
     allowance = gm.playerInput.movementBudget(token).remainingFeet;
   } else if (token.characterSheetId) {
-    allowance = session.active
-      ? session.movementAllowance(token, travelMode)
-      : session.freeMovementAllowance(token, travelMode);
+    allowance = climbing
+      ? climbing.allowanceFeet
+      : session.active
+        ? session.movementAllowance(token, travelMode)
+        : session.freeMovementAllowance(token, travelMode);
   }
   if (allowanceFeet !== null) {
     if (!Number.isFinite(allowanceFeet) || allowanceFeet < 0)
@@ -162,6 +174,8 @@ export function prepareConnectionTravel(
     openingHold: token.openingHold?.openingId,
     surfaceGrip: token.surfaceHold,
     allowanceFeet: allowance,
+    ...(climbing ? { groundAllowanceFeet: Math.min(climbing.groundAllowanceFeet, allowance) } : {}),
+    ...(ladder ? { movementTerrain: createMovementTerrainResolver(gm)() } : {}),
   };
   const logical = gm.campaignWorld
     .getLogicalPassages?.(token.mapId)
@@ -196,6 +210,7 @@ export function prepareConnectionTravel(
     ...plan,
     costFeet,
     travelMode,
+    budgetMode,
     free: gm.playerInput
       ? !gm.playerInput.commands.getState().gameplay.turn?.active
       : !session.active,

@@ -400,7 +400,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
         library = gm.characterServices.library;
       await gm.sceneAutosave.flush();
       const id = await library.create('Native gatehouse climber');
-      await library.edit(id, { speed: 120, hp: { max: 40, current: 40 } });
+      await library.edit(id, { speed: 40, climbSpeed: 60, hp: { max: 40, current: 40 } });
       const mapId = saved.view.mapId;
       const structureId = 'playable-commerce-cityGatehouse';
       const scene = updateHearthfoldCityGatehouseRoofSupport(

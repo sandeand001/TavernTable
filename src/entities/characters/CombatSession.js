@@ -16,7 +16,7 @@ import {
   applyFall,
 } from './combat/falling.js';
 import { movementSpeed } from '../../rules/flight.js';
-import { getTokenTravelMode } from '../creatures/TokenMovement.js';
+import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import {
@@ -278,7 +278,7 @@ export default class CombatSession {
     this._publish();
   }
 
-  status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  status(token, travelMode = getTokenMovementBudgetMode(token), characterSnapshot = null) {
     const character = this._characterFor(token, characterSnapshot);
     const state = this._state(token);
     const speed = movementSpeed(character, travelMode);
@@ -778,7 +778,7 @@ export default class CombatSession {
       throw new Error('The moved spell effect ended or changed; its movement cannot be undone');
     if (
       state.movementSpent >
-      movementSpeed(character, getTokenTravelMode(token)) * (1 + entry.before.dashes) +
+      movementSpeed(character, getTokenMovementBudgetMode(token)) * (1 + entry.before.dashes) +
         entry.before.movementBonus +
         EPSILON
     ) {
@@ -1047,7 +1047,11 @@ export default class CombatSession {
     return applyFall(this, token, context, options);
   }
 
-  freeMovementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  freeMovementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     const character = this._characterFor(token, characterSnapshot);
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
     return remainingMovementFeet(
@@ -1063,7 +1067,30 @@ export default class CombatSession {
     }
   }
 
-  movementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  climbingMovementBudget(token, characterSnapshot = null) {
+    const character = this._characterFor(token, characterSnapshot);
+    const state = this._state(token);
+    const speed = movementSpeed(character, 'climb');
+    const allowed =
+      (!this.active || this.activeToken === token) &&
+      !this.library.rules.movementImpaired(character);
+    const factor = this.active ? 1 + state.dashes : 1;
+    const bonus = this.active ? state.movementBonus : 0;
+    const remaining = (base) =>
+      allowed ? remainingMovementFeet(Math.max(0, base * factor + bonus), state.movementSpent) : 0;
+    const climb = character.climbSpeed ?? 0;
+    return {
+      allowanceFeet: remaining(speed),
+      groundAllowanceFeet: remaining(character.speed),
+      climbAllowanceFeet: climb > 0 ? remaining(climb) : 0,
+    };
+  }
+
+  movementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     if (!this.active || this.activeToken !== token) return 0;
     return this.status(token, travelMode, characterSnapshot).movement.remaining;
   }
@@ -1079,12 +1106,12 @@ export default class CombatSession {
     state.movementBonus =
       state.movementSpent +
       remaining -
-      movementSpeed(this._character(token), getTokenTravelMode(token)) * (1 + state.dashes);
+      movementSpeed(this._character(token), getTokenMovementBudgetMode(token)) * (1 + state.dashes);
     state.undo = [];
     this._publish();
   }
 
-  beginMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
     if (!this.active || this.activeToken !== token)
       throw new Error('Movement requires this creature to have the active turn');
     if (this.library.rules.movementImpaired(this._character(token)))
@@ -1104,7 +1131,7 @@ export default class CombatSession {
     return this._reserveMovement(token, cost, allowance);
   }
 
-  beginConnectionMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginConnectionMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
     if (this.active) return this.beginMovement(token, cost, travelMode);
     if (this.isActorBusy(token)) throw new Error('Finish this creature current action or movement');
     const character = this._character(token);

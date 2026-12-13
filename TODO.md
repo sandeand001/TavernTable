@@ -2901,7 +2901,8 @@ not close the larger rollout or the current indoor timing/performance gate.
       validated partial grips in the opt-in profile, with exact ground approaches
       and measured safe-hold redirect costs. Saved grips remain stationary until a
       new request, including after view restore or reload; mantles require their
-      complete landing cost. Legacy grid climbing is unchanged. The separate
+      complete landing cost. Grid walking and default wall prices are unchanged;
+      declared climbing rates are covered by the rules slice below. The separate
       native cellar-ladder slice is checked above; other ladder attachments
       and new generic player wall-climbing commands remain open.
       Core rough-ground costs and the owner-side climbing/fall slice are implemented
@@ -2943,10 +2944,25 @@ not close the larger rollout or the current indoor timing/performance gate.
         the real size-query worker and unchanged 750-ms indoor outline gate.
         Formatting, lint, type contracts and layering pass. Existing grid
         defaults, actor locations and manual speed fields remain unchanged.
-      - Still open: executable Climb/Swim/Burrow speeds (NPC imports already
+      - Declared Climb speed is now executable on existing wall routes with
+        automatic normal-climbing fallback. Walk/Climb/Fly and Dash retain one
+        spent ledger; ground approaches, later walking and Drop continuations
+        cannot borrow a larger climbing allowance. Fractional full/partial
+        rate boundaries, saved grips, authored recovery and both editions'
+        budget/reopen cases are covered.
+      - The user's ladder policy is ordinary movement: one foot per physical
+        foot, no ladder-specific surcharge or presentation-speed reduction,
+        including mounts. Use the higher applicable walking/climbing allowance;
+        keep rough approaches, standing gates, real rail grips and full supported
+        recovery. Exact-funded ground entries and downward mounts stop safely.
+        Grid rounding is retained, logical floor ladders lose their extra charge,
+        and instant manual-cost ropes remain unchanged. Native owner/player,
+        saved/reopened cellar, curved gatehouse and outline regressions verify
+        this slice; additional ladder variants remain deferred.
+      - Still open: executable Swim/Burrow speeds (NPC imports already
         populate numeric speed fields), explicit squeezing/posture,
         difficult-terrain-ignoring features and remaining special size/speed
-        modifiers and terrain interactions. Generic
+        modifiers and climbing/terrain interactions. Generic
         player wall-climbing commands remain open above. Do not mark the broad
         movement-rule audit or rollout complete from these bounded corrections.
 - [ ] **Deferred: additional ladder fixtures and hold coverage** -

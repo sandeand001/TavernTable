@@ -478,11 +478,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     if (obstacles.some(intersects))
       unavailable('A wall, closed opening or low ceiling blocks this connection');
     if (occupants.some(intersects)) unavailable('Another creature blocks this connection');
-    cost +=
-      ladder && !flying
-        ? Math.max(Math.abs(previous.x - current.x), Math.abs(previous.z - current.z)) +
-          2 * Math.abs(previous.y - current.y)
-        : distance(previous, current);
+    cost += distance(previous, current);
   }
   const targetMapId = physicalLadder?.targetMapId ?? connection.ends[1 - index].mapId;
   const targetWorld =

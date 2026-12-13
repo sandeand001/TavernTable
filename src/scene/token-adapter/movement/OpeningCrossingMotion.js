@@ -273,8 +273,10 @@ function playPhysicalLadderRoute(
       const root = data.rootMotion[key === 'climbWallDown' ? 'wallDown' : 'wall'];
       const displacement =
         root && this._rootDisplacementToWorld(data.rootMotion.rootInfo, root.displacementLocal);
-      const speed = mode === 'walk' ? data.profile.walkSpeed : Math.abs(displacement?.y) / duration;
-      if (!(speed > 0)) throw new Error('The ladder animation has no valid physical pace');
+      const speed = data.profile.walkSpeed;
+      const authoredSpeed = mode === 'walk' ? speed : Math.abs(displacement?.y) / duration;
+      if (![speed, authoredSpeed].every((value) => Number.isFinite(value) && value > 0))
+        throw new Error('The ladder animation has no valid physical pace');
       phases.push({
         key,
         points: path,
@@ -285,6 +287,7 @@ function playPhysicalLadderRoute(
           speed,
         facing: mode === 'walk' ? facingAngleFromDirection(to.x - from.x, to.z - from.z) : facing,
         loop: true,
+        animationTimeScale: speed / authoredSpeed,
         ladderContact: mode !== 'walk',
       });
     }
@@ -499,7 +502,7 @@ function advanceOpeningCrossing(state, delta) {
     let pathProgress = progress;
     if (!phase.terminal) {
       const time = phase.loop
-        ? (motion.clipStart + motion.elapsed) % phase.end
+        ? (motion.clipStart + motion.elapsed * (phase.animationTimeScale ?? 1)) % phase.end
         : phase.begin + (phase.end - phase.begin) * progress;
       data.actions[phase.key].time = time;
       data.mixer.update(0);

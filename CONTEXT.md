@@ -1023,6 +1023,28 @@
   (Default/Drunk) remain per token. Free play has a per-move allowance; manual
   combat shares remaining movement across committed routes. Walk/Run is not Dash,
   and there is no separate editable board-speed field.
+- **Climbing allowance**: existing wall routes automatically use an explicitly
+  declared Climb speed when helpful, then normal double-cost climbing if walking
+  movement remains. Walk, Climb and Fly share spent movement; Dash extends each
+  allowance without replenishing it. Ground approaches use walking movement and
+  reduce the climbing allowance too. Full mantles and their supported recovery
+  remain mandatory; subsequent walking and post-fall redirects cannot borrow a
+  larger climbing allowance. Holds save at real grips and resume only on request.
+  The common rules are in the
+  [2014 movement rules](https://www.dndbeyond.com/sources/dnd/basic-rules-2014/adventuring#ClimbingSwimmingandCrawling)
+  and [2024 Climbing/Speed glossary](https://www.dndbeyond.com/sources/dnd/br-2024/rules-glossary#Climbing).
+  Swim/Burrow execution and special speed/posture/terrain exceptions remain manual.
+- **Ladder movement**: an explicit project exception to the ordinary climbing
+  surcharge. Ladders spend one movement foot per physical foot, including their
+  mount, without a ladder-specific speed reduction. Automatically use the higher
+  applicable walking or declared climbing allowance. Rough ground still prices
+  and clips the approach; floor paint does not extend its penalty up the rails.
+  Native climb loops use normal walking presentation pace while mounts/recovery
+  retain their full authored poses. Stops require supported ground or real rail
+  grips, including an exactly funded entry or descending mount. Legacy grid
+  rounding remains, and logical floor ladders have no extra ladder charge.
+  Native ladders require standing; ordinary condition gates remain enforced.
+  Ropes retain their separate instant, manual-cost behavior.
 - **Movement redirection**: the latest destination click replaces an active
   route at its next safe step, climbing hold or landing. Completed costs remain;
   the old untraveled reservation is refunded. An unreachable destination chooses

@@ -200,6 +200,34 @@ test('a wall click moves to a paid physical hold without requiring a window acti
   expect(plan.gapFalls).toEqual([]);
 });
 
+test.each([
+  { allowanceFeet: 5, expectedY: 2.8 },
+  { allowanceFeet: 3.5, expectedY: 2.95 },
+])(
+  'a declared Climb allowance uses its exact distance before normal climbing fallback ($allowanceFeet ft)',
+  ({ allowanceFeet, expectedY }) => {
+    const { world, position, grip } = fixture();
+    world.setWalkingMetric('physical');
+    const plan = planSurfaceClimb(
+      world,
+      'map-main',
+      position,
+      grip,
+      {
+        point: { x: 10.9, y: 3.8, z: 6.5 },
+        normal: { x: -1, y: 0, z: 0 },
+      },
+      { allowanceFeet, groundAllowanceFeet: allowanceFeet, climbAllowanceFeet: 1 }
+    );
+    expect(plan.costFeet).toBeCloseTo(allowanceFeet, 8);
+    expect(plan.targetWorld.y).toBeCloseTo(expectedY, 8);
+    expect(plan.points.at(-1).pose.kind).toBe('grip');
+    expect(
+      world.isSurfaceGripValid('map-main', plan.targetWorld, plan.points.at(-1).pose.grip)
+    ).toBe(true);
+  }
+);
+
 test("a wall descent cannot enter a Small flyer's five-foot occupied space", () => {
   const { world, position, grip } = fixture();
   expect(() =>

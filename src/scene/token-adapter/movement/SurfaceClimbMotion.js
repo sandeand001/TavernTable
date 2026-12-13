@@ -65,19 +65,48 @@ function getSurfaceClimbOption(
       token.characterSheetId && gm.characterServices.library.get(token.characterSheetId);
     if (character && gm.characterServices.library.rules.movementImpaired(character))
       throw new ConnectionUnavailableError('This creature cannot climb');
-    let speed = character
-      ? session.active
-        ? session.movementAllowance(token)
-        : session.freeMovementAllowance(token)
-      : getTokenMovementSettings(token).speed;
+    let budget = character
+      ? session.climbingMovementBudget(token)
+      : {
+          allowanceFeet: getTokenMovementSettings(token).speed,
+          groundAllowanceFeet: getTokenMovementSettings(token).speed,
+          climbAllowanceFeet: 0,
+        };
     const moving = this._movementRoutes.get(token);
-    if (moving?.physicalClimb) speed = Math.max(0, moving.settings.speed - moving.current.cost);
+    if (moving?.physicalClimb) {
+      if (!moving.climbingBudget)
+        throw new Error('The active climbing route lost its movement allowances');
+      budget = {
+        allowanceFeet: Math.max(0, moving.climbingBudget.allowanceFeet - moving.current.cost),
+        groundAllowanceFeet: Math.max(
+          0,
+          moving.climbingBudget.groundAllowanceFeet - moving.current.cost
+        ),
+        climbAllowanceFeet: Math.max(
+          0,
+          moving.climbingBudget.climbAllowanceFeet - moving.current.cost
+        ),
+      };
+    }
+    if (fallFromEdge)
+      budget = {
+        ...budget,
+        allowanceFeet: budget.groundAllowanceFeet,
+        climbAllowanceFeet: 0,
+      };
     const grip = surfaceClimbGrip.call(this, token);
-    const allowed = Math.min(speed, allowance ?? Infinity);
+    const allowed = Math.min(budget.allowanceFeet, allowance ?? Infinity);
+    budget = {
+      allowanceFeet: allowed,
+      groundAllowanceFeet: Math.min(budget.groundAllowanceFeet, allowed),
+      climbAllowanceFeet: Math.min(budget.climbAllowanceFeet, allowed),
+    };
     const query = {
       mapId: gm.campaignMapId,
       geometry: gm.terrainEngine.geometry,
       allowanceFeet: allowed,
+      groundAllowanceFeet: budget.groundAllowanceFeet,
+      climbAllowanceFeet: budget.climbAllowanceFeet,
       occupants: gm.placedTokens.filter((actor) => actor !== token),
       creatureSize: token.creatureSize || 'medium',
       fallFromEdge,
@@ -95,6 +124,7 @@ function getSurfaceClimbOption(
       allowed: true,
       plan,
       costFeet: plan.costFeet,
+      climbingBudget: budget,
       actionLabel: isFloorSurface(surface)
         ? surface.point.y > token.world.y
           ? 'Climb onto surface'
@@ -118,7 +148,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
     avoidGapDrops: destination.avoidGapDrops === true || options.avoidGapDrops === true,
   });
   if (!option.allowed) throw new Error(option.reason);
-  const { plan } = option;
+  const { plan, climbingBudget } = option;
   const dangerous =
     movementMetricFor(this.gameManager, token) !== 'physical'
       ? plan.gapFalls.length > 0
@@ -142,7 +172,9 @@ function requestSurfaceClimb(token, destination, options = {}) {
   const gm = this.gameManager;
   const combat = gm.characterServices.combat;
   this.recordStablePlacement(token);
-  const ticket = combat.active ? combat.beginMovement(token, plan.costFeet) : null;
+  const ticket = combat.active
+    ? combat.beginMovement(token, plan.costFeet, plan.fallFromEdge ? 'ground' : 'climb')
+    : null;
   const state = this._ensureMovementState(token);
   this._clearPathState(state);
   this._releaseManualAnimationForMovement(token);
@@ -151,13 +183,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
   delete token.openingHold;
   if (startedHeld) token.surfaceHold = clone(plan.grip);
   this._lockTokenWorldAuthority(state);
-  const speed =
-    options.allowance ??
-    (token.characterSheetId
-      ? combat.active
-        ? combat.movementAllowance(token) + plan.costFeet
-        : combat.freeMovementAllowance(token)
-      : getTokenMovementSettings(token).speed);
+  const speed = climbingBudget.allowanceFeet;
   const job = {
     token,
     physicalClimb: true,
@@ -169,6 +195,7 @@ function requestSurfaceClimb(token, destination, options = {}) {
     current: null,
     spent: 0,
     plannedCost: plan.costFeet,
+    climbingBudget,
     settings: { ...getTokenMovementSettings(token), speed },
     combat,
     combatMove: ticket,
@@ -512,7 +539,7 @@ function completeSurfaceClimbPoint(state) {
     beginSurfaceClimbPoint.call(this, state, job);
     return;
   }
-  const remaining = Math.max(0, job.settings.speed - job.spent);
+  const remaining = Math.max(0, job.climbingBudget.groundAllowanceFeet - job.spent);
   const target = job.destination.surface;
   const continueGround =
     remaining > 1e-7 &&

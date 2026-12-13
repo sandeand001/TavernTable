@@ -868,7 +868,7 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     (plan.physicalMovement && !plan.stairEntry) ||
     (plan.connectionMotion === 'ladder' && plan.distanceMetric === 'physical');
   const ticket = token.characterSheetId
-    ? session.beginConnectionMovement(token, plan.costFeet, plan.travelMode)
+    ? session.beginConnectionMovement(token, plan.costFeet, plan.budgetMode ?? plan.travelMode)
     : null;
   const selected = gm.token3DAdapter.getSelectedToken();
   const follows = viewFollowsCreature(gm, token, selected);

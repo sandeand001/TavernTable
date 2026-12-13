@@ -90,6 +90,7 @@ test('native browser ladder modules preserve a fractional attachment across save
     });
     return {
       firstCost: partial.costFeet,
+      firstHeightFeet: (partial.targetWorld.y - actor.pose.world.y) * 5,
       firstMapId: partial.targetMapId,
       sourceMapId: actor.mapId,
       poseKind: saved.pose.kind,
@@ -101,10 +102,11 @@ test('native browser ladder modules preserve a fractional attachment across save
     };
   }, nativeLadder);
   expect(result.firstCost).toBeCloseTo(3.25, 8);
+  expect(result.firstHeightFeet).toBeCloseTo(3.25, 8);
   expect(result.firstMapId).toBe(result.sourceMapId);
   expect(result.poseKind).toBe('grip');
   expect(result.validGrip).toBe(true);
-  expect(result.firstCost + result.continuedCost).toBeCloseTo(26, 6);
+  expect(result.firstCost + result.continuedCost).toBeCloseTo(13, 6);
   expect(result.landingKind).toBe('ground');
   expect(result.landingMapId).toBe(result.upperMapId);
 });

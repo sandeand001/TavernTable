@@ -32,6 +32,22 @@ export function getTokenTravelMode(token) {
   return token?.flightActive === true ? 'fly' : 'ground';
 }
 
+export function getTokenMovementBudgetMode(token) {
+  const mode = getTokenTravelMode(token);
+  return mode === 'ground' && token?.surfaceHold ? 'climb' : mode;
+}
+
+export function climbingMovementCost(distanceFeet, climbAllowanceFeet = 0, spentFeet = 0) {
+  if (
+    ![distanceFeet, climbAllowanceFeet, spentFeet].every(
+      (value) => Number.isFinite(value) && value >= 0
+    )
+  )
+    throw new Error('Climbing requires finite, non-negative distance and movement allowances');
+  const dedicated = Math.min(distanceFeet, Math.max(0, climbAllowanceFeet - spentFeet));
+  return dedicated + 2 * (distanceFeet - dedicated);
+}
+
 export function creatureBodyDimensions(size = 'medium') {
   if (!Object.hasOwn(CREATURE_BODY_HEIGHT_FEET, size))
     throw new Error('Movement clearance requires a valid creature size');

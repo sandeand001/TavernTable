@@ -454,6 +454,45 @@ test('walking, flying and Dash share spent movement while each speed keeps its o
   expect(restored.status(token).movement).toMatchObject({ total: 120, spent: 10, remaining: 110 });
 });
 
+test.each(['2014', '2024'])(
+  'climbing speeds share walking, flight and Dash costs without lending movement to the ground (%s)',
+  (ruleset) => {
+    localStorage.clear();
+    library = new CharacterLibrary({ ruleset, catalog: [], storage: localStorage });
+    token = { id: 'climber', characterSheetId: library.create('Climber') };
+    session = new CombatSession({ library });
+    library.edit(token.characterSheetId, {
+      speed: 30,
+      climbSpeed: 60,
+      fallTraits: { flySpeed: 40 },
+    });
+    session.startTurn(token);
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 60,
+      groundAllowanceFeet: 30,
+      climbAllowanceFeet: 60,
+    });
+    const move = session.beginMovement(token, 40, 'climb');
+    session.finishMovement(move, 40);
+    token.surfaceHold = {};
+    expect(session.status(token).movement.remaining).toBe(20);
+    expect(session.status(token, 'ground').movement.remaining).toBe(0);
+    expect(session.status(token, 'fly').movement.remaining).toBe(0);
+    delete token.surfaceHold;
+    expect(() => session.beginMovement(token, 1)).toThrow('Not enough movement');
+    session.useAction(token, 'dash');
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 80,
+      groundAllowanceFeet: 20,
+      climbAllowanceFeet: 80,
+    });
+    const restored = new CombatSession({ library });
+    restored.restore(session.snapshot(), [token]);
+    expect(restored.climbingMovementBudget(token)).toEqual(session.climbingMovementBudget(token));
+    expect(library.get(token.characterSheetId).speed).toBe(30);
+  }
+);
+
 test('Extra Attack commits the action to attacks without spending bonus actions or reactions', () => {
   library.edit(token.characterSheetId, { classId: 'barbarian', level: 5 });
   const sword = library.add(token.characterSheetId, 'item:longsword');

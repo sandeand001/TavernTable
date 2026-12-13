@@ -21,6 +21,7 @@ import {
   PhysicalRouteUnavailableError,
 } from '../entities/creatures/movement/physicalSurfaceMovement.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { climbingMovementCost } from '../entities/creatures/TokenMovement.js';
 
 export function planSurfaceClimbApproach(world, token, surface, { range, spatial, ...query }) {
   const allowance = query.allowanceFeet;
@@ -141,6 +142,8 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
         {
           ...query,
           allowanceFeet: allowance - approachCost,
+          climbAllowanceFeet: Math.max(0, (query.climbAllowanceFeet ?? 0) - approachCost),
+          groundAllowanceFeet: Math.max(0, (query.groundAllowanceFeet ?? allowance) - approachCost),
         }
       );
     } catch (error) {
@@ -180,7 +183,7 @@ function physicalApproach(token, target, range, spatial, allowanceFeet) {
     geometry: range.geometry,
     start: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, token.world[axis] * scale])),
     goal: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, target[axis] * scale])),
-    allowanceFeet,
+    allowanceFeet: Math.min(allowanceFeet, range.speed),
     mapId: token.mapId,
     bodyHeightFeet: range.bodyHeightFeet,
     bodyRadiusFeet: range.bodyRadiusFeet,
@@ -249,6 +252,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
         const rising = planSurfaceClimb(world, token.mapId, entry.world, entry.grip, topWall, {
           ...query,
           allowanceFeet: Infinity,
+          climbAllowanceFeet: 0,
         });
         const upper = rising.points.at(-1);
         // Keep the recovery root at the outside edge so its planted toe stays on the coping.
@@ -278,7 +282,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
             point: crest,
             normal: { x: 0, y: 1, z: 0 },
           },
-          { ...query, allowanceFeet: Infinity }
+          { ...query, allowanceFeet: Infinity, climbAllowanceFeet: 0 }
         );
         const downward = planSurfaceClimb(
           world,
@@ -286,7 +290,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
           upper.world,
           upper.pose.grip,
           landing,
-          { ...query, allowanceFeet: Infinity }
+          { ...query, allowanceFeet: Infinity, climbAllowanceFeet: 0 }
         );
         if (downward.gapFalls.length) {
           continue;
@@ -307,15 +311,35 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
           gapFalls: [],
           targetWorld: points.at(-1).world,
         });
-        if (!approach.complete || spent + mounting.costFeet > query.allowanceFeet + 1e-7) {
-          if (points.length) return result();
-          continue;
-        }
         const mount = [{ ...upper, cost: 0 }, ...mounting.points];
+        const costs = [];
+        let mountingSpent = spent;
         for (let index = mount.length - 1; index > 0; index--) {
           const from = mount[index],
             to = mount[index - 1];
-          spent += from.cost - to.cost;
+          const cost =
+            from.kind === 'climb' || from.kind === 'mantle'
+              ? climbingMovementCost(
+                  Math.hypot(
+                    from.world.x - to.world.x,
+                    from.world.y - to.world.y,
+                    from.world.z - to.world.z
+                  ) * scale,
+                  query.climbAllowanceFeet ?? 0,
+                  mountingSpent
+                )
+              : from.cost - to.cost;
+          costs.push(cost);
+          mountingSpent += cost;
+        }
+        if (!approach.complete || mountingSpent > query.allowanceFeet + 1e-7) {
+          if (points.length) return result();
+          continue;
+        }
+        for (let index = mount.length - 1; index > 0; index--) {
+          const from = mount[index],
+            to = mount[index - 1];
+          spent += costs[mount.length - 1 - index];
           points.push({
             ...to,
             cost: spent,
@@ -334,7 +358,15 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
             upper.world,
             upper.pose.grip,
             landing,
-            { ...query, allowanceFeet: remaining }
+            {
+              ...query,
+              allowanceFeet: remaining,
+              climbAllowanceFeet: Math.max(0, (query.climbAllowanceFeet ?? 0) - spent),
+              groundAllowanceFeet: Math.max(
+                0,
+                (query.groundAllowanceFeet ?? query.allowanceFeet) - spent
+              ),
+            }
           );
           for (const point of descent.points) points.push({ ...point, cost: spent + point.cost });
           spent += descent.costFeet;
@@ -456,14 +488,19 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         targetWorld: points.at(-1).world,
       });
       const across = surfaceMovementCost(range, feet(lip), feet(crest));
+      const riseCost = climbingMovementCost(
+        rise,
+        query.climbAllowanceFeet ?? 0,
+        spent + (ascending ? 0 : across)
+      );
       // Short mounts cannot stop in a hanging pose; reserve both authored legs between floor stops.
-      if (!approach.complete || spent + 2 * rise + across > query.allowanceFeet + 1e-7) {
+      if (!approach.complete || spent + riseCost + across > query.allowanceFeet + 1e-7) {
         if (points.length) return result();
         continue;
       }
       const held = { kind: 'grip', world: { ...lip }, grip };
       if (ascending) {
-        spent += 2 * rise;
+        spent += riseCost;
         points.push({
           kind: 'mantle',
           animationKey: 'climbShort',
@@ -495,7 +532,7 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
           landingWorld: crest,
           cost: spent,
         });
-        spent += 2 * rise;
+        spent += riseCost;
         points.push({
           kind: 'mantle',
           reverse: true,

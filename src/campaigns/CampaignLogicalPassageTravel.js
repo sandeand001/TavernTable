@@ -1051,12 +1051,16 @@ export function planLogicalPassage(world, passage, mapId, localWorld, options = 
     : vertical
       ? logicalVerticalDistanceFeet(entry.y, exit.y)
       : 5;
-  const climbMultiplier = !flying && passage.kind === 'ladder' ? 2 : 1;
+  const approachCost = Math.max(0, Math.ceil(approach / 5 - EPS) * 5);
+  if (
+    passage.kind === 'ladder' &&
+    !flying &&
+    options.groundAllowanceFeet !== undefined &&
+    approachCost > options.groundAllowanceFeet + EPS
+  )
+    unavailable('Not enough walking movement remains to approach this ladder');
   const costFeet =
-    passage.kind === 'rope'
-      ? 0
-      : (portal ? 0 : vertical ? verticalCost * climbMultiplier : 5) +
-        Math.max(0, Math.ceil(approach / 5 - EPS) * 5);
+    passage.kind === 'rope' ? 0 : (portal ? 0 : vertical ? verticalCost : 5) + approachCost;
   if (!Number.isSafeInteger(costFeet)) throw new Error('The connection movement cost is invalid');
   return {
     connectionId: passage.id,

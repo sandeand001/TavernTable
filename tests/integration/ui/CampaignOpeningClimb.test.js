@@ -82,8 +82,9 @@ async function fixture({
   return { gm, actor, adapter, library, session, observer };
 }
 
-async function finishPhysicalClimb({ gm, actor, adapter }) {
+async function finishPhysicalClimb({ gm, actor, adapter }, onFrame = null) {
   for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(actor); frame++) {
+    if (onFrame) onFrame();
     stepHumanoid({ adapter, token: actor, mesh: adapter.getTokenVisual(actor) }, 1 / 60);
     gm.advanceFrame();
     await Promise.resolve();
@@ -108,15 +109,32 @@ test('a real rig saves an exhausted partial ladder hold and waits for manual nex
     const sourceMapId = actor.mapId;
     session.adjustMovement(actor, 3.25);
     let movingFrames = 0;
+    let paceSamples = 0;
+    let previousClimb = null;
     const first = await travelCampaignConnection(gm, actor, ladder.id, {}, () => {
       if (gm.campaignTraversalAnimating && actor.world.y > start.y + 1e-8) {
         movingFrames++;
         expect(gm.campaignMapId).toBe(sourceMapId);
       }
+      const motion = adapter._movementStates.get(actor)?.openingCrossing;
+      const phase = motion?.phases[motion.index];
+      if (
+        phase?.key === 'climbWall' &&
+        previousClimb?.phase === phase &&
+        motion.elapsed > previousClimb.elapsed &&
+        actor.world.y > previousClimb.y
+      ) {
+        const speed = (actor.world.y - previousClimb.y) / (motion.elapsed - previousClimb.elapsed);
+        expect(speed).toBeCloseTo(adapter._tokenAnimationData.get(actor).profile.walkSpeed, 6);
+        paceSamples++;
+      }
+      previousClimb =
+        phase?.key === 'climbWall' ? { phase, elapsed: motion.elapsed, y: actor.world.y } : null;
     });
     expect(movingFrames).toBeGreaterThan(0);
+    expect(paceSamples).toBeGreaterThan(0);
     expect(first.costFeet).toBeCloseTo(3.25, 8);
-    expect((actor.world.y - start.y) * 5).toBeCloseTo(1.625, 8);
+    expect((actor.world.y - start.y) * 5).toBeCloseTo(3.25, 8);
     expect(adapter.isWallAttached(actor)).toBe(true);
     expect(adapter.isMovementInProgress(actor)).toBe(false);
     expect(session.status(actor).movement.remaining).toBe(0);
@@ -138,7 +156,7 @@ test('a real rig saves an exhausted partial ladder hold and waits for manual nex
     expect(actions.map(({ action }) => action)).toEqual(['up', 'down']);
     expect(actions.every(({ allowed }) => allowed)).toBe(true);
     const continued = await travelCampaignConnection(gm, actor, ladder.id, { action: 'up' });
-    expect(continued.costFeet + first.costFeet).toBeCloseTo(26, 6);
+    expect(continued.costFeet + first.costFeet).toBeCloseTo(13, 6);
     expect(actor.mapId).toBe(ladder.ends[1].mapId);
     expect(adapter.getStablePlacement(actor).pose.kind).toBe('ground');
     expect(session.moves.size).toBe(0);
@@ -185,7 +203,7 @@ test('ladder ascent recovery is visibly planted on the destination floor', async
       expect(planted).toBe(true);
     });
     expect(recoveries).toBeGreaterThan(5);
-    expect(session.status(actor).movement.spent).toBeCloseTo(26, 6);
+    expect(session.status(actor).movement.spent).toBeCloseTo(13, 6);
     expect(session.moves.size).toBe(0);
   } finally {
     disposeConnectedTravelBoard(gm);
@@ -218,7 +236,7 @@ test('a failed upper ladder landing restores the source pose and refunds its mov
     presentation.mockRestore();
     await travelCampaignConnection(gm, actor, ladder.id);
     expect(actor.mapId).toBe(ladder.ends[1].mapId);
-    expect(session.status(actor).movement.spent).toBeCloseTo(26, 6);
+    expect(session.status(actor).movement.spent).toBeCloseTo(13, 6);
   } finally {
     presentation.mockRestore();
     disposeConnectedTravelBoard(gm);
@@ -325,7 +343,7 @@ test('cellar descent keeps the rig on the rails and hands control to the lower-r
     let frames = 0,
       maximumSupportingGap = 0,
       maximumAbove = 0;
-    session.adjustMovement(actor, 17);
+    session.adjustMovement(actor, 10);
     await travelCampaignConnection(gm, actor, ladder.id, {}, () => {
       const state = adapter._movementStates.get(actor);
       const phase = state?.openingCrossing?.phases[state.openingCrossing.index];
@@ -1612,6 +1630,57 @@ test.each([
   },
   60000
 );
+
+test('a declared Climb speed pays the exact ground approach and wall distance without borrowing walking movement', async () => {
+  const context = await fixture({
+    mapId: 'map-main',
+    position: { x: 10.7, y: 0, z: 5.4 },
+    sceneFactory: physicalOpeningsScene,
+  });
+  const { gm, actor, adapter, library, session } = context;
+  const frameErrors = jest.spyOn(GameErrors, 'gameState');
+  try {
+    await library.edit(actor.characterSheetId, { speed: 3, climbSpeed: 20 });
+    const destination = {
+      kind: 'wall',
+      point: { x: 11, y: 2.5, z: 5.4 },
+      normal: { x: -1, y: 0, z: 0 },
+    };
+    const first = { ...actor.world };
+    const option = adapter.getSurfaceClimbOption(actor, destination);
+    expect(option.allowed).toBe(true);
+    expect(option.costFeet).toBeCloseTo(8.5, 8);
+    const request = adapter.requestMoveToSurface(actor, destination);
+    expect(request?.cost).toBeCloseTo(8.5, 8);
+    expect(request.goal.world.y).toBeCloseTo(1.5, 8);
+    expect(actor.world).toEqual(first);
+    await finishPhysicalClimb(context);
+    expect(frameErrors).not.toHaveBeenCalled();
+    expect(actor.world.x).toBeCloseTo(10.9, 8);
+    expect(actor.world.y).toBeCloseTo(1.5, 8);
+    expect(session.status(actor, 'ground').movement.remaining).toBe(0);
+    expect(session.status(actor).movement.remaining).toBeCloseTo(11.5, 8);
+    expect(session.moves.size).toBe(0);
+    expect((await captureCampaignScene(gm, library)).creatures[0].pose.kind).toBe('grip');
+    const clips = new Set();
+    adapter.requestSurfaceDrop(actor, {
+      kind: 'floor',
+      point: { ...first, y: 0 },
+      normal: { x: 0, y: 1, z: 0 },
+    });
+    await finishPhysicalClimb(context, () => {
+      clips.add(adapter._tokenAnimationData.get(actor).current);
+    });
+    expect(frameErrors).not.toHaveBeenCalled();
+    expect(clips.has('walk') || clips.has('run')).toBe(false);
+    expect(actor.world.y).toBeCloseTo(0, 8);
+    expect(session.status(actor, 'ground').movement.remaining).toBe(0);
+    expect(session.status(actor).movement.spent).toBeCloseTo(8.5, 8);
+  } finally {
+    frameErrors.mockRestore();
+    disposeConnectedTravelBoard(gm);
+  }
+}, 60000);
 
 test('physical wall redirects charge only the measured completed hold before continuing', async () => {
   const context = await fixture({ sceneFactory: physicalOpeningsScene });

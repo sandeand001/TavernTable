@@ -70,7 +70,10 @@ import {
   logicalPassageLandingOccupied,
   requiresLogicalLandingClearance,
 } from './CampaignLogicalPassageTravel.js';
-import { movementDifficultTerrainAreas } from '../entities/creatures/movement/movementTerrain.js';
+import {
+  movementDifficultTerrainAreas,
+  createMovementTerrainResolver,
+} from '../entities/creatures/movement/movementTerrain.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -134,6 +137,7 @@ function combatRuntime(scene, library, undo, getLocationId) {
       facingAngle: saved.facingAngle,
       movementSettings: { ...saved.movement },
       flightActive: saved.pose.kind === 'flight',
+      ...(saved.pose.kind === 'grip' ? { surfaceHold: copy(saved.pose.grip) } : {}),
       ...(saved.pose.bunk ? { bunk: copy(saved.pose.bunk) } : {}),
     };
     if (saved.characterId) linkTokenCharacter(actor, library, saved.characterId);
@@ -1557,26 +1561,46 @@ export async function executePlayerCommand(
       throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
     const physical = runtime.world
       .getConnections(actor.mapId)
-      .some((entry) => entry.id === command.payload.connectionId);
+      .find((entry) => entry.id === command.payload.connectionId);
     const logical = runtime.world
       .getLogicalPassages(actor.mapId)
-      .some((entry) => entry.id === command.payload.connectionId);
+      .find((entry) => entry.id === command.payload.connectionId);
     const outdoor = runtime.world
       .getOutdoorWalkAccesses(actor.mapId)
       .some((entry) => entry.id === command.payload.connectionId);
     if (!physical && !logical && !outdoor)
       throw gameplayError('This connection is not available here', 'unreachable');
+    const ladder =
+      !actor.flightActive && (physical?.kind === 'ladder' || logical?.kind === 'ladder');
+    const budgetMode = ladder ? 'climb' : actor.flightActive ? 'fly' : 'ground';
+    const climbing = ladder ? runtime.combat.climbingMovementBudget(actor) : null;
     let plan;
     try {
       const pose = scene.creatures.find((entry) => entry.id === actor.id).pose;
       const travelMode = actor.flightActive ? 'fly' : 'ground';
+      const map = runtime.world.getMapSnapshot(actor.mapId);
       const options = {
         travelMode,
         prone: getTokenConditions(actor).includes('prone'),
         creatureSize: actor.creatureSize,
         action: command.payload.action,
         occupants: runtime.actors.filter((entry) => entry !== actor),
-        allowanceFeet: playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        allowanceFeet: climbing
+          ? climbing.allowanceFeet
+          : playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        ...(climbing ? { groundAllowanceFeet: climbing.groundAllowanceFeet } : {}),
+        ...(climbing
+          ? {
+              movementTerrain: createMovementTerrainResolver({
+                campaignWorld: runtime.world,
+                campaignMapId: actor.mapId,
+                placedTokens: runtime.actors,
+                spatial: { tileWorldSize: map.grid.tileWorldSize },
+                terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+                characterServices: { combat: runtime.combat },
+              })(),
+            }
+          : {}),
         ...(pose.kind === 'ledge' ? { openingHold: pose.openingId } : {}),
         ...(pose.kind === 'grip' ? { surfaceGrip: pose.grip } : {}),
       };
@@ -1612,7 +1636,7 @@ export async function executePlayerCommand(
       );
     const target = runtime.world.getMap(plan.targetMapId);
     const costFeet = connectionTravelCost(plan, actor);
-    const ticket = runtime.combat.beginConnectionMovement(actor, costFeet, plan.travelMode);
+    const ticket = runtime.combat.beginConnectionMovement(actor, costFeet, budgetMode);
     runtime.combat.finishMovement(ticket, costFeet);
     const next = copy(scene);
     const moved = next.creatures.find((entry) => entry.id === actor.id);
@@ -1624,6 +1648,8 @@ export async function executePlayerCommand(
     actor.mapId = moved.mapId;
     actor.world = { ...moved.pose.world };
     actor.flightActive = moved.pose.kind === 'flight';
+    if (moved.pose.kind === 'grip') actor.surfaceHold = copy(moved.pose.grip);
+    else delete actor.surfaceHold;
     if (costFeet > 0) runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
     followMovedCreature(next, moved);

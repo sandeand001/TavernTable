@@ -17,7 +17,10 @@ import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { isFloorSurface } from '../terrain/SurfaceNavigation.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { ladderGripMatches, validLadderGripReference } from './CampaignLadderClimb.js';
-import { creatureOccupancyRadius } from '../entities/creatures/TokenMovement.js';
+import {
+  creatureOccupancyRadius,
+  climbingMovementCost,
+} from '../entities/creatures/TokenMovement.js';
 
 const EPSILON = 1e-5;
 const axes = ['x', 'y', 'z'];
@@ -807,9 +810,25 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
           'This platform needs a reachable solid climbing face, not an unsupported overhang'
         );
       route = attachedRoute(world, mapId, start, lip, attachment, options);
+      let landing = target;
+      if (options.climbAllowanceFeet > 0) {
+        landing = {
+          ...end,
+          y: target.y,
+          x: end.x - attachment.normal.x * (attachment.offsetFeet + EPSILON * 2),
+          z: end.z - attachment.normal.z * (attachment.offsetFeet + EPSILON * 2),
+        };
+        support = world.findSupportBelow({ ...landing, y: landing.y + EPSILON }, options);
+        if (
+          !support ||
+          support.mapId !== mapId ||
+          Math.abs(support.positionFeet.y - landing.y) > EPSILON
+        )
+          unavailable('The climbing recovery needs a supported landing beside the wall');
+      }
       route.push(
         { point: { ...lip, y: target.y }, kind: 'mantle', support },
-        { point: target, kind: 'ground', support }
+        { point: landing, kind: 'ground', support }
       );
     } else {
       if (!validAt(world, mapId, end, attachment, options))
@@ -846,24 +865,32 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
       : distance * (movementTerrain.isDifficult(to) ? 2 : 1);
   };
   const chargedCost = (cost) => (physical ? cost : Math.ceil(cost / 5 - EPSILON) * 5);
+  const climbAllowance = options.climbAllowanceFeet ?? 0;
   let previous = start,
     spent = 0;
   const points = [];
   for (let routeIndex = 0; routeIndex < route.length; routeIndex++) {
     const segment = route[routeIndex];
     const distance = distanceBetween(previous, segment.point);
-    const cost =
-      segment.kind === 'climb' || segment.kind === 'mantle'
-        ? distance * 2
-        : segment.kind === 'ground'
-          ? groundCost(previous, segment.point)
-          : 0;
+    const climbing = segment.kind === 'climb' || segment.kind === 'mantle';
+    const cost = climbing
+      ? climbingMovementCost(distance, climbAllowance, spent)
+      : segment.kind === 'ground'
+        ? groundCost(previous, segment.point)
+        : 0;
     if (segment.kind === 'mantle') {
       const suffix = cost + groundCost(segment.point, route[routeIndex + 1].point);
       if (chargedCost(spent + suffix) > allowance) break;
     }
     if (cost > 0 && spent >= allowance - EPSILON) break;
-    const ratio = cost > 0 ? Math.min(1, (allowance - spent) / cost) : 1;
+    const remaining = Math.max(0, allowance - spent);
+    const dedicated = Math.min(remaining, Math.max(0, climbAllowance - spent));
+    const ratio =
+      cost === 0
+        ? 1
+        : climbing
+          ? Math.min(1, (dedicated + (remaining - dedicated) / 2) / distance)
+          : Math.min(1, remaining / cost);
     const point = lerp(previous, segment.point, ratio);
     assertBodyRoute(world, previous, point, options, obstacles);
     const count = segment.kind === 'climb' ? Math.max(1, Math.ceil((distance * ratio) / 2.5)) : 1;
@@ -894,10 +921,16 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
             }
           : {}),
         ...(segment.fallFeet ? { fallFeet: segment.fallFeet } : {}),
-        cost: spent + (cost * ratio * index) / count,
+        cost:
+          spent +
+          (climbing
+            ? climbingMovementCost((distance * ratio * index) / count, climbAllowance, spent)
+            : (cost * ratio * index) / count),
       });
     }
-    spent += cost * ratio;
+    spent += climbing
+      ? climbingMovementCost(distance * ratio, climbAllowance, spent)
+      : cost * ratio;
     previous = point;
     if (ratio < 1) break;
   }

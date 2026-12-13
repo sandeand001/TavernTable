@@ -101,7 +101,11 @@ function haltFallRoute(state) {
       this._landingMovementRedirects ||= new Map();
       this._landingMovementRedirects.set(state.token, {
         destination: job.redirect,
-        allowance: Math.max(0, job.settings.speed - job.spent),
+        allowance: Math.max(
+          0,
+          (job.physicalClimb ? job.climbingBudget.groundAllowanceFeet : job.settings.speed) -
+            job.spent
+        ),
       });
       job.continuing = true;
     }

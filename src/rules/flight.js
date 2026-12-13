@@ -2,10 +2,17 @@ import { movementImpaired, canRemainAirborne } from './falling.js';
 import { edition } from './editions.js';
 
 export function movementSpeed(character, travelMode = 'ground') {
-  if (!['ground', 'fly'].includes(travelMode)) {
-    throw new Error('Travel mode must be Ground or Fly');
+  if (!['ground', 'fly', 'climb'].includes(travelMode)) {
+    throw new Error('Travel mode must be Ground, Fly or Climb');
   }
-  const speed = travelMode === 'fly' ? (character.fallTraits?.flySpeed ?? 0) : character.speed;
+  let speed = travelMode === 'fly' ? (character.fallTraits?.flySpeed ?? 0) : character.speed;
+  if (travelMode === 'climb') {
+    const climb = character.climbSpeed ?? 0;
+    if (!Number.isFinite(climb) || climb < 0)
+      throw new Error('Climbing speed must be a finite, non-negative number of feet');
+    // Automatic climbing may use walking as fallback; the route prices each allowance separately.
+    speed = Math.max(speed, climb);
+  }
   if (!Number.isFinite(speed) || speed < 0) {
     throw new Error('Movement speed must be a finite, non-negative number of feet');
   }
