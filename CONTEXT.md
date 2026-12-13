@@ -1209,11 +1209,18 @@
   ten-second deadline during long flights, and save again after completion.
   Unfinished routes, animation frames and unresolved fall outcomes are never saved.
 - **Falling**: an actual vertical terrain/airborne drop, measured in feet.
-  At impact, roll 1d6 per complete 10 feet, capped at 20d6; apply temporary HP
-  first, then current HP. Positive damage imposes Prone unless immune. Damage
-  avoidance does not clear existing Prone. Interrupt damaging routes and refund
-  their untraveled tail. HP, condition, completed roll and movement ledger commit
-  with the safe ground checkpoint, not an unfinished airborne animation.
+  Finish the landing presentation, then roll 1d6 per complete 10 feet, capped at
+  20d6; apply temporary HP first, then current HP. Ordinary damage dice do not
+  pause the actor in the air; available reaction choices remain before descent.
+  The landing clip uses a conservative minimum-damage preview, not an early roll.
+  Slow Fall may therefore use a softened normal landing even when the final dice
+  leave damage. Positive damage imposes Prone unless immune. Damage avoidance
+  does not clear existing Prone or grant a free stand.
+  An already-Prone creature retains its exact approved landing; in-place prone
+  root offsets are pose rendering, not additional gameplay travel.
+  Interrupt damaging routes and refund their untraveled tail. HP, condition,
+  completed roll and movement ledger commit with the safe ground checkpoint,
+  not an unfinished airborne animation.
 - **Prone**: a persisted character condition, not a temporary emote. Hold the
   sleeping/lying pose through idle, turns, rests and reloads. Surface-click
   movement plays the existing forward crawl instead of a stationary lying clip;

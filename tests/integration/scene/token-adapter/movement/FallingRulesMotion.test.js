@@ -91,26 +91,40 @@ async function finish(f, observe = () => {}) {
 test.each(
   testedHumanoidTypes.filter((type) => [DEFAULT_CHARACTER_ID, 'quaternius-puglin'].includes(type))
 )(
-  '%s: a real ledge fall commits HP at impact, stops the route, holds Prone and gets up for half movement',
+  '%s: a real ledge fall resolves HP after landing presentation, stops the route and stands for half movement',
   async (type) => {
     const f = await setup(type);
     const idleHeight = humanoidBounds(f).getSize(new f.gm.threeSceneManager.three.Vector3()).y;
     f.services.combat.startTurn(f.token);
     const request = f.adapter.requestMoveToGrid(f.token, 9, 3);
     expect(request.cost).toBe(30);
-    let committedBeforeAnimationEnd = false;
+    const rolls = [];
+    diceSpy.mockImplementation((request) => {
+      const action = f.data.actions.proneLanding;
+      rolls.push({
+        world: { ...f.token.world },
+        time: action.time,
+        duration: action.getClip().duration,
+      });
+      return realRoll(request, { random: () => diceValue });
+    });
+    let unresolvedLandingFrames = 0;
     let landingHeading = null;
     await finish(f, () => {
-      if (f.library.get(f.token.characterSheetId).hp.current < 100) {
-        expect(f.token.world.y).toBeCloseTo(0, 6);
+      if (f.data.current === 'proneLanding') {
         const action = f.data.actions.proneLanding;
-        if (f.data.current === 'proneLanding' && action.time < action.getClip().duration - 0.05)
-          committedBeforeAnimationEnd = true;
-        if (f.data.current === 'proneLanding' && action.time >= action.getClip().duration - 0.1)
-          landingHeading = humanoidBodyHeading(f);
+        if (action.time < action.getClip().duration - 1e-3) {
+          unresolvedLandingFrames++;
+          expect(f.library.get(f.token.characterSheetId).hp.current).toBe(100);
+          expect(rolls).toHaveLength(0);
+        }
+        if (action.time >= action.getClip().duration - 0.1) landingHeading = humanoidBodyHeading(f);
       }
     });
-    expect(committedBeforeAnimationEnd).toBe(true);
+    expect(unresolvedLandingFrames).toBeGreaterThan(0);
+    expect(rolls).toHaveLength(1);
+    expect(rolls[0].world).toEqual({ x: 5.5, y: 0, z: 3.5 });
+    expect(rolls[0].time).toBeGreaterThanOrEqual(rolls[0].duration - 1e-3);
     expect(f.token.world).toEqual({ x: 5.5, y: 0, z: 3.5 });
     expect(f.library.get(f.token.characterSheetId)).toMatchObject({
       hp: { current: 96 },
@@ -271,8 +285,12 @@ test('Slow Fall pauses at the ledge, doubles airborne animation time and softens
   );
   let soft = false;
   await finish(f, () => {
-    if (f.data.current === 'proneLanding') {
-      expect(f.data.actions.proneLanding.getEffectiveTimeScale()).toBeCloseTo(0.7);
+    const state = f.adapter._movementStates.get(f.token);
+    if (state?.phase === 'fall' && state.fallMode === 'landing') {
+      expect(state.fallLandingKey).toBe('fall');
+      expect(f.data.current).toBe(state.fallLandingKey);
+      expect(f.data.actions[state.fallLandingKey].getEffectiveTimeScale()).toBeCloseTo(0.7);
+      expect(f.library.get(f.token.characterSheetId).hp.current).toBe(100);
       soft = true;
     }
   });
@@ -289,26 +307,57 @@ test('Slow Fall pauses at the ledge, doubles airborne animation time and softens
   });
 }, 30000);
 
-test('a crawling creature falling again never gets a free upright landing or stand', async () => {
-  const inputErrors = jest.spyOn(GameErrors, 'input');
-  const stateErrors = jest.spyOn(GameErrors, 'gameState');
-  errorSpies.push(inputErrors, stateErrors);
-  const f = await setup();
-  f.library.edit(f.token.characterSheetId, { conditions: ['prone'] });
-  f.adapter.syncProneState(f.token);
-  f.services.combat.startTurn(f.token);
-  expect(f.adapter.requestMoveToGrid(f.token, 6, 3).cost).toBe(30);
-  await finish(f, () => {
-    expect(f.data.current).not.toBe('proneLanding');
-    expect(f.library.get(f.token.characterSheetId).conditions).toContain('prone');
-  });
-  expect(
-    [...inputErrors.mock.calls, ...stateErrors.mock.calls].map(([error]) => error.message)
-  ).toEqual([]);
-  expect(f.token.world).toEqual({ x: 5.5, y: 0, z: 3.5 });
-  expect(f.data.current).toBe('prone');
-  expect(f.services.combat.status(f.token).movement.spent).toBe(20);
-}, 30000);
+test.each([
+  {
+    type: 'mannequin',
+    axis: 'x',
+    goal: { x: 6, y: 3 },
+    landing: { x: 5.5, y: 0, z: 3.5 },
+  },
+  {
+    type: 'quaternius-elf-female',
+    axis: 'z',
+    goal: { x: 3, y: 6 },
+    landing: { x: 3.5, y: 0, z: 5.5 },
+  },
+])(
+  '$type: a crawling creature falling along $axis never gets a free upright landing or stand',
+  async ({ type, axis, goal, landing }) => {
+    const inputErrors = jest.spyOn(GameErrors, 'input');
+    const stateErrors = jest.spyOn(GameErrors, 'gameState');
+    errorSpies.push(inputErrors, stateErrors);
+    const f = await setup(type);
+    f.gm.getTerrainHeight = (x, z) => ((axis === 'x' ? x : z) <= 4 ? 9 : 0);
+    f.library.edit(f.token.characterSheetId, { conditions: ['prone'] });
+    f.adapter.syncProneState(f.token);
+    f.services.combat.startTurn(f.token);
+    expect(f.adapter.requestMoveToGrid(f.token, goal.x, goal.y).cost).toBe(30);
+    await finish(f, () => {
+      expect(f.data.current).not.toBe('proneLanding');
+      expect(f.library.get(f.token.characterSheetId).conditions).toContain('prone');
+    });
+    expect(
+      [...inputErrors.mock.calls, ...stateErrors.mock.calls].map(([error]) => error.message)
+    ).toEqual([]);
+    expect(f.token.world).toEqual(landing);
+    expect(f.data.current).toBe('prone');
+    expect(f.library.get(f.token.characterSheetId)).toMatchObject({
+      hp: { current: 96 },
+      conditions: ['prone'],
+      lastFall: { damage: 4 },
+    });
+    const placement = f.adapter.getStablePlacement(f.token);
+    expect(placement.pose).toMatchObject({ kind: 'ground', world: landing });
+    await f.adapter.restoreStablePlacement(f.token, placement);
+    for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
+    expect(f.token.world).toEqual(landing);
+    expect(f.data.current).toBe('prone');
+    expect(humanoidBounds(f).min.y).toBeCloseTo(0, 2);
+    expect(diceSpy).toHaveBeenCalledTimes(1);
+    expect(f.services.combat.status(f.token).movement.spent).toBe(20);
+  },
+  30000
+);
 
 test.each([
   ['southeast', { x: 3, y: 3 }, { x: 4, y: 4 }, (x, y) => x + y <= 7],

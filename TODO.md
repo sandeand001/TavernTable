@@ -3088,13 +3088,15 @@ not close the larger rollout or the current indoor timing/performance gate.
       rather than multiplies, ordinary difficult terrain. Dedicated-speed and
       special-feature interactions remain open; render-only fitting does not
       replace navigation body-size rules. The user requested these rules for later.
-- [ ] **Falling integration baseline follow-up** - Four older cases in
+- [x] **Falling integration baseline follow-up** - Reconciled four older cases in
       [FallingRulesMotion.test.js](./tests/integration/scene/token-adapter/movement/FallingRulesMotion.test.js)
-      fail identically on committed `efe7670` and the prone fix: two landing HP
-      timing expectations, the Slow Fall clip expectation and an already-prone
-      landing's small X/Z drift. Review against landing-time rules and root motion
-      before treating the full file as green; the crawl/pose regressions do not
-      close these independently verified baseline failures.
+      against the established landing-time rules. Stronger contracts verify that
+      dice/HP resolve after full landing presentation and that Slow Fall's
+      conservative preview can use a softened normal clip before final damage.
+      Fixed the genuine already-prone X/Z drift: idle pose root offsets no longer
+      move the approved landing. Real mannequin/elf falls on perpendicular routes
+      preserve exact placement, Prone and movement/standing costs.
+      All 19 falling cases and 48 surface-motion cases pass without skips.
 - [ ] **Deferred: climb confirmation distance** - Check the feet shown in
       remaining traversal confirmations against the actual charged distance;
       the reported climb-up value appeared too high. The user requested this

@@ -108,7 +108,8 @@ function _finishFallPhase(state) {
   const rootTransfer = this._extractRootMotionOffset(state);
   let landingOffset = null;
   if (rootTransfer) {
-    if (rootTransfer.offsetWorld && !step?.hatchLanding) {
+    // The in-place prone pose must not move the approved landing.
+    if (rootTransfer.offsetWorld && !step?.hatchLanding && landingVariantKey !== 'prone') {
       landingOffset = this._sanitizeLandingRootOffset(
         step,
         rootTransfer.offsetWorld,
