@@ -39,3 +39,16 @@ Complete-cycle subset: assets/animated-sprites/UAL1-BladeCycles.glb contains
 Sword_Attack and Sword_Attack_Standing with their complete authored timelines.
 Its matching .manifest.json records provenance and fingerprints. The RM export
 is a root-motion variant of the same motion, not an extra unique animation.
+
+Unarmed subset: assets/animated-sprites/UAL1-Unarmed.glb contains Punch_Jab,
+Punch_Cross and Kick. Posed rigs verify the actual striking left/right hand
+and extended leg, not just clip names. Equipment-aware selection preserves
+equipped items and uses a kick whenever any weapon is equipped. Weaponless
+combatants punch; the earlier left-hand strike remains for saved visuals. Its matching
+manifest records source/output fingerprints. It contains no textures or
+character geometry; the source GLB remains unchanged.
+Runtime retargeted playback keeps occupied arms in their entering guard so
+preparing an off-hand strike does not swing the held weapon.
+Connected punches reuse the already-integrated Sword_Attack lower-body approach
+and its reverse around the full punch timeline. This is a runtime retargeted
+composition; the Source files and derivative GLB bytes remain unchanged.

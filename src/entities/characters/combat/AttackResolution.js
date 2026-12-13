@@ -1,6 +1,7 @@
 import { characterActionOptions } from './actions.js';
 import { equippedWeaponVisual } from '../../../config/WeaponVisualCatalog.js';
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
+import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
 
 export function isAttackResolution(value) {
   return !!(
@@ -19,6 +20,18 @@ export function copyAttackResolution(value) {
   return { targetId: value.targetId, result: value.result };
 }
 
+export function effectiveArmorClass(library, target, effects = []) {
+  const defender = library.get(target.characterSheetId);
+  const shield = effects.some(
+    (effect) =>
+      effect.kind === 'targets' &&
+      effect.defence === 'shield' &&
+      effect.characterId === defender.id &&
+      effect.targetTokenIds.includes(target.id)
+  );
+  return library.stats(defender).armorClass + (shield ? 5 : 0);
+}
+
 export function resolveMeleeAttack({
   action,
   library,
@@ -26,6 +39,9 @@ export function resolveMeleeAttack({
   target,
   reactionsRemaining = 1,
   readied = false,
+  effects = [],
+  ignoreReactions = false,
+  visual = action.visual,
 }) {
   const selection = action.targetingSelection;
   if (
@@ -45,29 +61,34 @@ export function resolveMeleeAttack({
   const summary = copyRollSummary(roll);
   if (summary.naturalD20 === undefined) return pending;
   const defender = library.get(target.characterSheetId);
-  const armorClass = library.stats(defender).armorClass;
+  const armorClass = effectiveArmorClass(library, target, effects);
   if (!Number.isFinite(armorClass))
     throw new Error('The target has no valid effective armor class');
   const hit =
     summary.naturalD20 !== 1 && (summary.naturalD20 === 20 || summary.total >= armorClass);
   if (!hit) return { resolution: { targetId, result: 'miss' } };
   if (
+    !ignoreReactions &&
     reactionsRemaining > 0 &&
     !library.rules.cannotTakeActions(defender) &&
     (readied ||
       characterActionOptions(library, target).some(
         (option) =>
           option.cost === 'reaction' &&
-          typeof option.kind === 'string' &&
-          option.kind !== 'weapon' &&
+          (option.customId ||
+            (option.spellEntryId === 'spell:shield' &&
+              !effects.some(
+                (effect) => effect.defence === 'shield' && effect.targetTokenIds.includes(target.id)
+              ))) &&
           option.spellReady !== false
       ))
   )
-    return pending;
+    return { ...pending, defencePending: true };
   const result = { resolution: { targetId, result: 'hit' } };
   const mapId = actor.mapId ?? 'map-main';
   const attacker = library.get(actor.characterSheetId);
-  const weapon = equippedWeaponVisual(attacker, library.catalog);
+  const limb = getManualAction(visual?.actionId)?.strike?.limb;
+  const weapon = limb ? null : equippedWeaponVisual(attacker, library.catalog);
   if (
     (target.mapId ?? 'map-main') !== mapId ||
     actor.flightActive ||
@@ -80,7 +101,7 @@ export function resolveMeleeAttack({
     defender.conditions.some((condition) =>
       ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
     ) ||
-    !['sword', 'axe', 'handaxe', 'dagger'].includes(weapon)
+    (!limb && !['sword', 'axe', 'handaxe', 'dagger'].includes(weapon))
   )
     return result;
   if (!target.world || !['x', 'y', 'z'].every((axis) => Number.isFinite(target.world[axis])))
@@ -93,7 +114,7 @@ export function resolveMeleeAttack({
       origin: { ...target.world },
       mapId,
       facingAngle: target.facingAngle ?? 0,
-      weapon,
+      ...(limb ? { limb } : { weapon }),
     },
   };
 }

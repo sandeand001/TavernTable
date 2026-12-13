@@ -7,8 +7,9 @@ import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js'
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
-import { isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
+import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
+import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
 import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
@@ -738,6 +739,16 @@ export function scopePlayerReceipt(receipt, state) {
   const targetId = result.visual?.resolution?.targetId;
   const maps = new Set(state.maps.map(({ id }) => id));
   if (
+    result.attackResponse &&
+    (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
+      !state.publicScene.actors.some(
+        (actor) => actor.id === result.attackResponse.visual.resolution.targetId
+      ) ||
+      (result.attackResponse.visual.contact &&
+        !maps.has(result.attackResponse.visual.contact.mapId)))
+  )
+    delete result.attackResponse;
+  if (
     targetId &&
     (!state.publicScene?.actors.some((actor) => actor.id === targetId) ||
       (result.visual.contact && !maps.has(result.visual.contact.mapId)))
@@ -782,6 +793,7 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'animationKey',
       'from',
       'visual',
+      'attackResponse',
     ]) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
@@ -797,6 +809,15 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     )
       invalid('The committed action has an invalid visual presentation');
   }
+  if (
+    receipt.attackResponse !== undefined &&
+    (receipt.kind !== 'action.use' ||
+      receipt.rerollRequired ||
+      !isAttackResponse(receipt.attackResponse) ||
+      receipt.attackResponse.tokenId === receipt.tokenId ||
+      receipt.attackResponse.visual.resolution.targetId !== receipt.tokenId)
+  )
+    invalid('The finalized attack does not belong to this defensive response');
   if (receipt.placement) validatePlayerPlacement(receipt.placement, maps);
   if (receipt.from !== undefined) {
     if (receipt.kind !== 'emote' || receipt.actionId !== 'action-cover') invalid();
@@ -1348,13 +1369,28 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   }
   const gameplay = state.gameplay;
   if (
-    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn']) ||
+    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests']) ||
     gameplay.version !== 1 ||
     !Array.isArray(gameplay.commands) ||
     gameplay.commands.some((kind) => !PLAYER_COMMAND_KINDS.includes(kind)) ||
     !Array.isArray(gameplay.ownedTokens)
   )
     invalid();
+  if (
+    gameplay.defenceRequests !== undefined &&
+    (!Array.isArray(gameplay.defenceRequests) ||
+      gameplay.defenceRequests.length > 1 ||
+      gameplay.defenceRequests.some(
+        (request) =>
+          !isDefenceRequest(request) ||
+          !state.profile.characterIds.includes(request.characterId) ||
+          !state.observers?.some(
+            (observer) =>
+              observer.id === request.tokenId && observer.characterId === request.characterId
+          )
+      ))
+  )
+    invalid('The defensive prompt is not scoped to an assigned target');
   const seen = new Set();
   for (const token of gameplay.ownedTokens) {
     if (
@@ -1365,6 +1401,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'economy',
         'availableActions',
         'canUndo',
+        'armorClass',
         'movement',
       ]) ||
       !id(token.tokenId) ||
@@ -1374,6 +1411,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !object(token.economy) ||
       !Array.isArray(token.availableActions) ||
       typeof token.canUndo !== 'boolean' ||
+      (token.armorClass !== undefined && !Number.isFinite(token.armorClass)) ||
       !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
       !Object.values(token.movement).every(feet)
     )

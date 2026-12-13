@@ -140,6 +140,11 @@ Selected representative files from source packs are used in the application:
   preparation that preserves their authored strike timelines. A remains a
   saved-visual compatibility clip. Runtime lower-body step recovery can retrace
   the authored approach while upper-body recovery continues forward.
+  UAL1-Unarmed.glb contains Punch_Jab, Punch_Cross and Kick. These Source
+  motions provide weaponless punches or kicks when any weapon is equipped.
+  The earlier left-hand strike remains available for saved-visual compatibility.
+  Its matching manifest retains fingerprints and authored timings. It is
+  rig-only, without character geometry or textures.
 - Fantasy Props MegaKit by Quaternius, CC0 1.0:
   https://quaternius.itch.io/fantasy-props-megakit
   Sword, axe and pick models use embedded, reduced-resolution texture maps.

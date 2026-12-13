@@ -34,6 +34,64 @@ const attack = (sequence, mode = 'melee') => ({
   targetingSelection: { mode },
 });
 
+test.each([
+  [[], 'combat-unarmed-right'],
+  [['sword'], 'combat-unarmed-kick'],
+  [['dagger'], 'combat-unarmed-kick'],
+  [['club'], 'combat-unarmed-kick'],
+  [['revised-sword'], 'combat-unarmed-kick'],
+  [['sling'], 'combat-unarmed-kick'],
+  [['shield'], 'combat-unarmed-right'],
+  [['sword', 'shield'], 'combat-unarmed-kick'],
+  [['sword', 'dagger'], 'combat-unarmed-kick'],
+  [['greatsword'], 'combat-unarmed-kick'],
+])(
+  'unarmed attacks with equipped %j kick when armed and punch when weaponless',
+  (equipment, expected) => {
+    const catalog = new Map(entries);
+    catalog.set('shield', { equipmentType: 'shield' });
+    catalog.set('sling', { weapon: { range: 'ranged', properties: [] } });
+    catalog.set('greatsword', {
+      weapon: { proficiency: 'greatswords', range: 'melee', properties: ['two-handed'] },
+    });
+    const equipped = {
+      equipment: equipment.map((entryId, index) => ({
+        id: `item-${index}`,
+        entryId,
+        equipped: true,
+      })),
+    };
+    const action = {
+      id: 'attack:unarmed',
+      kind: 'weapon',
+      roll: { attack: true },
+      sequence: 'committed-unarmed',
+    };
+    const visual = combatVisualForUse(action, equipped, catalog);
+    expect(visual.actionId).toBe(expected);
+    expect(combatVisualForUse({ ...action, visual }, character('sword'), catalog)).toEqual(visual);
+  }
+);
+
+test('a carried but unequipped weapon does not replace a weaponless punch', () => {
+  const carried = character('sword');
+  carried.equipment[0].equipped = false;
+  expect(
+    combatVisualForUse({ kind: 'weapon', roll: { attack: true } }, carried, entries).actionId
+  ).toBe('combat-unarmed-right');
+});
+
+test('previously committed left-hand strikes remain readable without choosing a new motion', () => {
+  const visual = { actionId: 'combat-unarmed-left', animationKey: 'combatUnarmedLeft' };
+  expect(
+    combatVisualForUse(
+      { kind: 'weapon', roll: { attack: true }, visual },
+      character('sword'),
+      entries
+    )
+  ).toEqual(visual);
+});
+
 test.each(['sword', 'axe', 'dagger', 'revised-sword', 'revised-axe', 'revised-dagger'])(
   '%s uses compatible shared cuts without immediate repetitions or client-side rerolls',
   (weapon) => {
@@ -182,4 +240,27 @@ test('a later receipt cannot expose paired target details once that target is hi
     if (previousClone === undefined) delete globalThis.structuredClone;
     else globalThis.structuredClone = previousClone;
   }
+});
+
+test('paired unarmed contacts accept only the committed limb and cannot smuggle a weapon strike', () => {
+  const visual = {
+    actionId: 'combat-unarmed-left',
+    animationKey: 'combatUnarmedLeft',
+    resolution: { targetId: 'target', result: 'hit' },
+    contact: {
+      targetId: 'target',
+      result: 'hit',
+      origin: { x: 1.5, y: 0, z: 0.5 },
+      mapId: 'map-main',
+      facingAngle: 0,
+      limb: 'left-hand',
+    },
+  };
+  expect(copyCombatVisual(visual)).toEqual(visual);
+  expect(() =>
+    copyCombatVisual({ ...visual, contact: { ...visual.contact, limb: 'right-hand' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...visual, contact: { ...visual.contact, weapon: 'sword' } })
+  ).toThrow(/visual/);
 });

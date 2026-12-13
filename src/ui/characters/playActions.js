@@ -225,42 +225,7 @@ async function executePlayAction(context, actionId, choice) {
       targetRolls
     );
     committed = true;
-    let visualWarning = '';
-    const adapter = context.gameManager.token3DAdapter;
-    if (adapter?.playTokenAction && context.gameManager.placedTokens.includes(token)) {
-      try {
-        const visual = combatVisualForUse(
-          used,
-          context.services.library.get(characterId),
-          context.services.library.catalog
-        );
-        if (visual) {
-          await token.__threeMeshPromise;
-          const availability = adapter.getManualActionAvailability?.(token, visual.actionId);
-          if (availability && !availability.allowed) {
-            visualWarning = ` Animation unavailable: ${availability.reason}`;
-          } else {
-            await adapter.playTokenAction(token, visual.actionId, {
-              animationKey: visual.animationKey,
-              ...(visual.contact ? { contact: visual.contact } : {}),
-              ...(visual.resolution ? { resolution: visual.resolution } : {}),
-            });
-            if (visual.resolution?.result === 'pending')
-              visualWarning = ' Contact animation awaits finalized attack/defence details.';
-            else if (visual.resolution?.result === 'hit' && !visual.contact)
-              visualWarning =
-                ' No compatible paired contact is available for this pose or location.';
-          }
-        }
-      } catch (error) {
-        visualWarning = ` Animation unavailable: ${error.message}`;
-        GameErrors.rendering(error, {
-          component: 'CharacterPlayActions',
-          operation: 'combatVisual',
-          tokenId: token.id,
-        });
-      }
-    }
+    const visualWarning = await presentCommittedCombatVisual(context, used);
     if (used.kind === 'spell') context.slotLevels?.set(used.spellId, used.slotLevel);
     context.services.targeting?.finish();
     context.rollStatus.textContent =
@@ -304,6 +269,44 @@ async function executePlayAction(context, actionId, choice) {
     context.services.targeting?.finish();
     return null;
   }
+}
+
+export async function presentCommittedCombatVisual(context, used) {
+  let warning =
+    used.visual?.resolution?.result === 'pending'
+      ? ' Attack awaits the defender React/Pass decision.'
+      : '';
+  const { gameManager, services, token, characterId } = context;
+  const visualToken = used.attackResponse
+    ? gameManager.placedTokens.find((entry) => entry.id === used.attackResponse.tokenId)
+    : token;
+  const adapter = gameManager.token3DAdapter;
+  if (!adapter?.playTokenAction || !visualToken) return warning;
+  try {
+    const visual =
+      used.attackResponse?.visual ??
+      combatVisualForUse(used, services.library.get(characterId), services.library.catalog);
+    if (!visual) return warning;
+    await visualToken.__threeMeshPromise;
+    const availability = adapter.getManualActionAvailability?.(visualToken, visual.actionId);
+    if (availability && !availability.allowed)
+      return ` Animation unavailable: ${availability.reason}`;
+    await adapter.playTokenAction(visualToken, visual.actionId, {
+      animationKey: visual.animationKey,
+      ...(visual.contact ? { contact: visual.contact } : {}),
+      ...(visual.resolution ? { resolution: visual.resolution } : {}),
+    });
+    if (visual.resolution?.result === 'hit' && !visual.contact)
+      warning = ' No compatible paired contact is available for this pose or location.';
+  } catch (error) {
+    warning = ` Animation unavailable: ${error.message}`;
+    GameErrors.rendering(error, {
+      component: 'CharacterPlayActions',
+      operation: 'combatVisual',
+      tokenId: token.id,
+    });
+  }
+  return warning;
 }
 
 export async function rollRecentAction(context, sequence, part) {

@@ -41,10 +41,17 @@
             "sha256": "c6d383012dea72b6c27aaee1583efc93c618613cb6df9e6ccb41f62b6adf9e82",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL1-BladeCycles.manifest.json"
+          },
+          {
+            "path": "assets/animated-sprites/UAL1-Unarmed.glb",
+            "clips": ["Punch_Jab", "Punch_Cross", "Kick"],
+            "sha256": "63c99ceff6f8627c3b0936c84014522d83888f7e18eff46aca9995f5ac2e5a47",
+            "sourceTier": "Source",
+            "manifest": "assets/animated-sprites/UAL1-Unarmed.manifest.json"
           }
         ]
       },
-      "integrationNotes": "Three Source motions feed combat guards. Sword_Attack and Sword_Attack_Standing provide complete guard-to-guard blade cycles; Sword_Attack_RM is a root-motion variant, not another distinct motion. Existing Standard bundles remain unchanged. See docs/proposals/quaternius-animation-rollout.md.",
+      "integrationNotes": "Three Source motions feed combat guards. Sword_Attack and Sword_Attack_Standing provide complete guard-to-guard blade cycles; Sword_Attack_RM is a root-motion variant, not another distinct motion. Punch_Jab, Punch_Cross and Kick provide equipment-aware unarmed strikes with measured left/right hand and foot dominance. Existing Standard bundles remain unchanged. See docs/proposals/quaternius-animation-rollout.md.",
       "status": "source-runtime-subsets-awaiting-visual-review",
       "acquiredOn": "2026-12-11",
       "archiveBytes": 49073760,

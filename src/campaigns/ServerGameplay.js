@@ -38,6 +38,10 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import {
+  defenceRequestFor,
+  pendingBladeDefence,
+} from '../entities/characters/combat/DefensiveDecisions.js';
 import { blocksCreatureMovement } from '../terrain/PlaceableCollision.js';
 import { furnitureTraversal, placedFurniture } from '../entities/creatures/FurnitureNavigation.js';
 import {
@@ -163,13 +167,20 @@ export function playerGameplayState(
       version: 1,
       commands: [...PLAYER_COMMAND_KINDS],
       ownedTokens: [],
+      defenceRequests: [],
       turn: null,
     };
   const runtime = gameplayRuntime(scene, library, undo, world);
   const owned = new Set(ownedIds);
+  const pending = pendingBladeDefence(runtime.combat);
+  const defender = runtime.actors.find(
+    (actor) => actor.id === pending?.visual.resolution.targetId && owned.has(actor.characterSheetId)
+  );
+  const defence = defender ? defenceRequestFor(runtime.combat, defender) : null;
   return {
     version: 1,
     commands: [...PLAYER_COMMAND_KINDS],
+    defenceRequests: defence ? [defence] : [],
     turn: runtime.combat.active
       ? {
           active: true,
@@ -202,7 +213,8 @@ export function playerGameplayState(
         });
         const status = runtime.combat.status(actor);
         const movement = playerMovementBudget(runtime.combat, actor);
-        const permittedTurn = !status.active || status.isTurn;
+        const defencePending = runtime.combat.hasPendingDefence();
+        const permittedTurn = (!status.active || status.isTurn) && !defencePending;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
         const canEmote = canPlayerEmote(
           saved,
@@ -365,13 +377,18 @@ export function playerGameplayState(
               reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
-              allowed: status.isTurn && !status.busy,
-              code: status.isTurn && !status.busy ? 'allowed' : 'not-your-turn',
+              allowed: status.isTurn && !status.busy && !defencePending,
+              code: defencePending
+                ? 'defence-pending'
+                : status.isTurn && !status.busy
+                  ? 'allowed'
+                  : 'not-your-turn',
             },
             remove: {
               allowed:
                 !status.active &&
                 !status.busy &&
+                !defencePending &&
                 saved.pose.kind === 'ground' &&
                 !library.get(actor.characterSheetId).concentration &&
                 !runtime.combat.effects.some(
@@ -398,6 +415,7 @@ export function playerGameplayState(
             availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
           ),
           canUndo: status.canUndo,
+          armorClass: runtime.combat.effectiveArmorClass(actor),
           movement: {
             spentFeet: movement.spent,
             remainingFeet: movement.remaining,
@@ -1633,7 +1651,7 @@ export async function executePlayerCommand(
     const character = library.get(actor.characterSheetId);
     const visual =
       savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
-        ? combatVisualForUse(result, character, library.catalog)
+        ? (result.visual ?? combatVisualForUse(result, character, library.catalog))
         : null;
     return {
       scene: next,
@@ -1644,6 +1662,7 @@ export async function executePlayerCommand(
         cost: result.cost,
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
+        ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),

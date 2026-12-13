@@ -202,6 +202,7 @@ async function table(
     gridSize = 5,
     npcPosition = { gridX: 4, gridY: 4 },
     npcUpdates = {},
+    npcSpells = [],
     characterUpdates = {},
     spells = [],
     equipment = [],
@@ -221,6 +222,7 @@ async function table(
   let records;
   let scene;
   let characterId;
+  let npcCharacterId;
   try {
     const campaign = await workspace.create({ name: 'Authority fixture', ruleset });
     const opened = await workspace.open(campaign.id);
@@ -235,7 +237,12 @@ async function table(
     for (const entryId of equipment)
       await opened.library.add(characterId, entryId, { equip: true });
     const privateId = await opened.library.create('Private NPC');
+    npcCharacterId = privateId;
     await opened.library.edit(privateId, { notes: 'DM SECRET NOTES', ...npcUpdates });
+    for (const entryId of npcSpells) {
+      const spellId = await opened.library.add(privateId, entryId);
+      await opened.library.prepare(privateId, spellId, true);
+    }
     scene = sceneState({ ruleset, characterId, name: 'Owned hero' });
     scene.creatures[0].gridX = heroPosition.gridX;
     scene.creatures[0].gridY = heroPosition.gridY;
@@ -295,6 +302,15 @@ async function table(
     { ruleset, revision: 0, records, scene: { revision: 0, value: JSON.stringify(scene) } },
   ]);
   expect(seeded.status).toBe(200);
+  return {
+    campaignId,
+    characterId,
+    npcCharacterId,
+    ...(await assignedParticipant(campaignId, characterId)),
+  };
+}
+
+async function assignedParticipant(campaignId, characterId) {
   const invitation = await host.request('createInvite', [campaignId, { name: 'Mover' }]);
   const { invite, id: playerId } = invitation.body.result;
   expect(
@@ -309,13 +325,159 @@ async function table(
   const cookie = joined.headers['set-cookie'][0].split(';')[0];
   const session = await request(host.url + '/api/session', null, { Cookie: cookie });
   return {
-    campaignId,
-    characterId,
     playerId,
     invite,
     player: participant(host.url, cookie, session.body.csrf),
   };
 }
+
+test.each(['2014', '2024'])(
+  '%s defensive Shield finalizes the original attack once through separate assigned player sessions',
+  async (ruleset) => {
+    const { campaignId, player, npcCharacterId, characterId } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      npcUpdates: { classId: 'wizard', level: 1 },
+      npcSpells: ['spell:shield'],
+      characterUpdates: { abilities: { strength: 30 } },
+      equipment: ['item:longsword'],
+    });
+    const defenderProfile = await assignedParticipant(campaignId, npcCharacterId);
+    const defender = defenderProfile.player;
+    let state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const character = JSON.parse(
+      state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    const sword = character.equipment.find((item) => item.entryId === 'item:longsword');
+    let pending;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const accepted = await settleFallCommand(player, campaignId, {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `attack:${sword.id}`,
+          targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      });
+      expect(accepted.status).toBe(200);
+      state = accepted.body.result.state;
+      if (accepted.body.result.receipt.visual.resolution.result === 'pending') {
+        pending = accepted.body.result;
+        break;
+      }
+    }
+    expect(pending).toBeDefined();
+    expect(state.gameplay.defenceRequests).toEqual([]);
+    expect(
+      state.publicScene.updates.some(
+        (entry) => entry.kind === 'emote' && entry.commandId === pending.commandId
+      )
+    ).toBe(false);
+    expect(
+      (
+        await host.request('assignCharacter', [
+          campaignId,
+          defenderProfile.playerId,
+          characterId,
+          true,
+        ])
+      ).status
+    ).toBe(200);
+    const otherView = (
+      await defender.request('playerState', [
+        { observerTokenId: 'token-1', presentationVersion: 1 },
+      ])
+    ).body.result;
+    expect(() => validatePlayerState(otherView)).not.toThrow();
+    expect(otherView.gameplay.defenceRequests).toEqual([
+      expect.objectContaining({ tokenId: 'token-2', characterId: npcCharacterId }),
+    ]);
+    const own = (
+      await defender.request('playerState', [
+        { observerTokenId: 'token-2', presentationVersion: 1 },
+      ])
+    ).body.result;
+    const offered = own.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2');
+    expect(offered.armorClass).toBe(10);
+    const shield = offered.availableActions.find(
+      (action) => action.defenceFor?.decision === 'shield'
+    );
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: own.sceneRevision,
+      charactersRevision: own.revision,
+      observerTokenId: 'token-2',
+      tokenId: 'token-2',
+      kind: 'action.use',
+      payload: {
+        actionId: shield.id,
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    };
+    const unauthorized = await player.request('playerCommand', [
+      campaignId,
+      {
+        ...command,
+        commandId: randomUUID(),
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+      },
+    ]);
+    expect(unauthorized.status).toBe(400);
+    const accepted = await defender.request('playerCommand', [campaignId, command]);
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() =>
+      validatePlayerCommandResult(result, { cachedAssets: own.publicScene.assets })
+    ).not.toThrow();
+    expect(result.receipt.attackResponse).toMatchObject({
+      tokenId: 'token-1',
+      visual: {
+        actionId: pending.receipt.visual.actionId,
+        resolution: {
+          targetId: 'token-2',
+          result: pending.receipt.roll.summary.total >= 15 ? 'hit' : 'miss',
+        },
+      },
+    });
+    expect(
+      result.state.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2')
+    ).toMatchObject({
+      armorClass: 15,
+      economy: { reactions: 1 },
+    });
+    const duplicate = await defender.request('playerCommand', [campaignId, command]);
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body.result.outcome).toBe('duplicate');
+    expect(duplicate.body.result.receipt.attackResponse).toEqual(result.receipt.attackResponse);
+    expect(duplicate.body.result.state.publicScene.updates).toEqual([]);
+    const lateDecision = await defender.request('playerCommand', [
+      campaignId,
+      {
+        ...command,
+        commandId: randomUUID(),
+        sceneRevision: result.state.sceneRevision,
+        charactersRevision: result.state.revision,
+      },
+    ]);
+    expect(lateDecision.status).toBe(400);
+    expect(result.state.publicScene.updates.filter((entry) => entry.kind === 'emote')).toEqual([
+      expect.objectContaining({
+        tokenId: 'token-1',
+        ...result.receipt.attackResponse.visual,
+      }),
+    ]);
+  },
+  30000
+);
 
 test('committed blade variants reach player receipts once and survive duplicate requests', async () => {
   const { campaignId, player } = await table('2024', {
@@ -424,6 +586,63 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
     animationKey: 'combatBladeCycleStep',
   });
 }, 30000);
+
+test.each([
+  ['2014', ['item:longsword'], 'combat-unarmed-kick'],
+  ['2024', ['item:longsword'], 'combat-unarmed-kick'],
+  ['2014', ['item:longsword', 'item:shield'], 'combat-unarmed-kick'],
+  ['2024', ['item:longsword', 'item:shield'], 'combat-unarmed-kick'],
+])(
+  '%s unarmed attacks with %j commit %s without changing equipment',
+  async (ruleset, equipment, actionId) => {
+    const { campaignId, player } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      equipment,
+    });
+    const state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const accepted = await settleFallCommand(player, campaignId, {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: 'attack:unarmed',
+        targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    });
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() =>
+      validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
+    ).not.toThrow();
+    expect(result.receipt).toMatchObject({
+      actionId: 'attack:unarmed',
+      visual: { actionId },
+    });
+    const rolled = result.receipt.roll.summary;
+    const outcome = rolled.naturalD20 === 1 || rolled.total < 10 ? 'miss' : 'hit';
+    expect(result.receipt.visual.resolution).toEqual({ targetId: 'token-2', result: outcome });
+    if (outcome === 'hit') {
+      expect(result.receipt.visual.contact).toMatchObject({
+        limb: 'right-foot',
+      });
+      expect(result.receipt.visual.contact).not.toHaveProperty('weapon');
+    } else expect(result.receipt.visual.contact).toBeUndefined();
+    expect(result.state.records).toEqual(state.records);
+    const repeated = await player.request('playerCommand', [campaignId, accepted.submittedCommand]);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.result.outcome).toBe('duplicate');
+    expect(repeated.body.result.receipt.visual).toEqual(result.receipt.visual);
+    expect(repeated.body.result.state.publicScene.updates).toEqual([]);
+  },
+  30000
+);
 
 test('combat guard intent reaches every visible actor without publishing private class data', async () => {
   const { player } = await table('2024', {

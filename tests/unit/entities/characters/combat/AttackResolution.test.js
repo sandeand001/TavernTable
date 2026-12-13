@@ -71,6 +71,28 @@ test('AC-zero targets receive a pinned contact snapshot without changing HP or r
 });
 
 test.each([
+  ['left', 'left-hand'],
+  ['right', 'right-hand'],
+  ['kick', 'right-foot'],
+])('a committed unarmed %s hit uses striking skin, never the equipped sword', (variant, limb) => {
+  const action = {
+    ...attack(17, 22),
+    id: 'attack:unarmed',
+    kind: 'weapon',
+    visual: {
+      actionId: `combat-unarmed-${variant}`,
+      animationKey: `combatUnarmed${variant[0].toUpperCase()}${variant.slice(1)}`,
+    },
+  };
+  const before = library.get(actor.characterSheetId);
+  const result = resolveMeleeAttack({ action, library, actor, target });
+  expect(result.resolution.result).toBe('hit');
+  expect(result.contact).toMatchObject({ targetId: target.id, limb });
+  expect(result.contact).not.toHaveProperty('weapon');
+  expect(library.get(actor.characterSheetId)).toEqual(before);
+});
+
+test.each([
   [1, 99, 'miss'],
   [20, -20, 'hit'],
 ])(
@@ -122,6 +144,15 @@ test('a declared readied reaction waits, but a generic reaction counter alone do
   expect(
     resolveMeleeAttack({ action, library, actor, target, readied: true }).resolution.result
   ).toBe('pending');
+});
+
+test('a spell-only reaction that cannot defend a weapon hit does not create a decision window', () => {
+  library.edit(target.characterSheetId, { classId: 'wizard', level: 5 });
+  const counterspell = library.add(target.characterSheetId, 'spell:counterspell');
+  library.prepare(target.characterSheetId, counterspell, true);
+  expect(
+    resolveMeleeAttack({ action: attack(10, 15), library, actor, target }).resolution.result
+  ).toBe('hit');
 });
 
 test('does not force standing or cross-map contact on an incompatible target', () => {

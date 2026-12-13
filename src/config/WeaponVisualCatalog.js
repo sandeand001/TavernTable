@@ -49,6 +49,12 @@ export function equippedWeaponVisual(character, catalog) {
   return weaponVisualForEntry(equippedWeaponEntry(character, catalog));
 }
 
+export function unarmedStrikeLimb(character, catalog) {
+  return character.equipment.some((item) => item.equipped && catalog.get(item.entryId)?.weapon)
+    ? 'kick'
+    : 'right';
+}
+
 export function combatStanceForCharacter(character, library) {
   if (!character) return 'unarmed';
   if (

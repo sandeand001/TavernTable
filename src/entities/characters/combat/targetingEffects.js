@@ -39,6 +39,24 @@ export function actionTargetingEffect(
   placement = null
 ) {
   const profile = action.targeting;
+  if (action.kind === 'spell' && action.spellEntryId === 'spell:shield')
+    return validateRecipientEffect({
+      version: 1,
+      id: sequence,
+      casterTokenId: token.id,
+      characterId: token.characterSheetId,
+      label: 'Shield',
+      sourceId: 'spell:shield',
+      remainingTurns: 1,
+      expiry: 'start',
+      createdTurn: session.turn,
+      lastTickTurn: session.turn,
+      concentrationSpellId: null,
+      durationLabel: 'Until the start of your next turn',
+      kind: 'targets',
+      targetTokenIds: [token.id],
+      defence: 'shield',
+    });
   if (!profile || !(profile.lingerTurns > 0 || profile.indefiniteDuration)) return null;
   const spatial = !['targets', 'caster'].includes(profile.durationTarget) && !profile.flightGrant;
   const locationId = (spatial && placement?.locationId) || session.getLocationId?.(token);
@@ -143,6 +161,18 @@ function validateLifetime(effect) {
 
 export function validateRecipientEffect(effect) {
   validateLifetime(effect);
+  if (
+    effect.defence !== undefined &&
+    (effect.defence !== 'shield' ||
+      effect.sourceId !== 'spell:shield' ||
+      effect.targetTokenIds?.length !== 1 ||
+      effect.targetTokenIds[0] !== effect.casterTokenId ||
+      effect.remainingTurns !== 1 ||
+      effect.expiry !== 'start' ||
+      effect.concentrationSpellId !== null ||
+      effect.sizeChange !== undefined)
+  )
+    throw new Error('Saved defensive spell effect has invalid protections or timing');
   if (effect.sizeChange !== undefined) validateSizeChange(effect.sizeChange);
   if (
     effect.kind !== 'targets' ||
@@ -154,7 +184,8 @@ export function validateRecipientEffect(effect) {
     effect.movement !== undefined ||
     effect.mapId !== undefined ||
     Object.keys(effect).some(
-      (key) => ![...LIFETIME_FIELDS, 'kind', 'targetTokenIds', 'sizeChange'].includes(key)
+      (key) =>
+        ![...LIFETIME_FIELDS, 'kind', 'targetTokenIds', 'sizeChange', 'defence'].includes(key)
     )
   )
     throw new Error('Saved spell reminder has invalid recipients');
@@ -302,6 +333,8 @@ export function restoreTargetingEffects(effects, turn, library, tokens) {
     }
     if (effect.kind === 'targets' && effect.targetTokenIds.some((tokenId) => !tokens.has(tokenId)))
       throw new Error('Saved spell reminder has missing recipients');
+    if (effect.defence && tokens.get(effect.casterTokenId)?.characterSheetId !== effect.characterId)
+      throw new Error('Saved defensive effect has a stale caster');
     if (effect.sizeChange && effect.concentrationSpellId) {
       const character = library.get(effect.characterId);
       if (

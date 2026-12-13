@@ -511,7 +511,7 @@ export default class TargetingController {
       <p>${profile.kind === 'manual' ? escape(profile.reason) : `${rangeLabel} | ${profile.kind === 'area' ? areaLabel : allocationLabel}`}</p>
       ${
         profile.durationLabel && (profile.lingerTurns > 0 || profile.indefiniteDuration)
-          ? `<p>Duration: ${escape(profile.durationLabel)}${profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
+          ? `<p>Duration: ${escape(profile.durationLabel)}${state.action.spellEntryId === 'spell:shield' ? ' — +5 AC is applied automatically until the start of your next turn.' : profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
           : ''
       }
       ${profile.coverageNote ? `<p>${escape(profile.coverageNote)}</p>` : ''}
@@ -859,7 +859,7 @@ export default class TargetingController {
                   return `<li>${escape(name)}
                     <button type="button" data-effect-id="${escape(effect.id)}" data-remove-recipient="${escape(id)}"
                       aria-label="Remove ${escape(name)} from ${escape(effect.label)}" ${busy ? 'disabled' : ''}
-                      title="Remove this declared-target reminder after resolving saves or early endings. Removing the last target ends its concentration.">Remove target</button></li>`;
+                      title="${effect.defence ? 'End this Shield AC bonus early; spent resources are not refunded.' : 'Remove this declared-target reminder after resolving saves or early endings. Removing the last target ends its concentration.'}">${effect.defence ? 'End AC effect' : 'Remove target'}</button></li>`;
                 })
                 .join('')
             : '';
@@ -876,7 +876,7 @@ export default class TargetingController {
         const moveAction =
           movable && !busy && actionsByCaster.get(caster.id).has(`effect-move:${effect.id}`);
         return `<div><strong>${escape(effect.label)}</strong> <span>${duration}</span>
-          ${recipients ? `<span>${effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
+          ${recipients ? `<span>${effect.defence ? '+5 effective AC until the caster starts their next turn. No stacking; spent resources are not refunded by ending early.' : effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
           ${
             movable
               ? `<button type="button" data-move-effect="${escape(effect.id)}"
@@ -886,7 +886,7 @@ export default class TargetingController {
           }
           ${
             effect.concentrationSpellId || ['targets', 'point'].includes(effect.kind)
-              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
+              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.defence ? 'End AC effect' : effect.concentrationSpellId ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
               : ''
           }
           ${!effect.kind ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}

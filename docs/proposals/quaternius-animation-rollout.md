@@ -11,6 +11,10 @@ presentation on **2026-12-12**, including attack variety, guards, grips, contact
 and dagger recovery. Other appearances, protected rigs and future dodge/block
 choreography retain their separate review gates.
 
+The following implementation increment adds explicit Shield/Pass decisions for
+pending single-blade attacks. It has separate technical/visual acceptance from
+the approved attacker presentation.
+
 ## Recommendation
 
 Make all **252 distinct motion clips** inspectable in an isolated animation
@@ -29,13 +33,13 @@ the corresponding physical route and rules exist.
 
 | Library | Named entries | Motion clips | Source motions used by runtime | Not yet used | Newly available beyond Standard |
 | ------- | ------------: | -----------: | -----------------: | -----------------: | ------------------------------: |
-| UAL1 Source | 120 | 119 | 11 | 108 | 77 |
+| UAL1 Source | 120 | 119 | 14 | 105 | 77 |
 | UAL2 Source | 134 | 133 | 10 | 123 | 91 |
-| **Total** | **254** | **252** | **21** | **231** | **168** |
+| **Total** | **254** | **252** | **24** | **228** | **168** |
 
 The other two entries are `A_TPose` references, one per library. Root-motion,
 in-place, FBX and Blender variants do not multiply these counts. There are also
-67 previously cataloged Standard motion clips that have not been integrated.
+65 previously cataloged Standard motion clips that have not been integrated.
 The separate female mannequin is an unanimated reference/retargeting target,
 not another collection of animations.
 
@@ -245,7 +249,124 @@ structured rolls, unchanged canonical positions and manual HP. Broader focused
 domain, protocol, physical-roll, host and packaging checks pass. Protected rigs
 still require authorized keys; the local Node release caveat above still applies.
 
-Remaining work includes defensive-decision/finalization UX, attributed misses
+### First supported defensive decisions
+
+The defender now receives an **Incoming melee attack: React or Pass** panel for
+an available Shield spell or unresolved custom/readied defence. The original
+strike does not play while that decision is pending. Shield is an explicit
+choice, never automatically cast: normal Reaction and spell-slot/resource costs
+are committed with its non-stacking +5 AC effect and the final attack outcome.
+The AC bonus is separate from the character's manual adjustment, appears in the
+sheet, survives reopening and expires at the start of the caster's next turn.
+Higher slots still add only +5. Early ending does not refund resources.
+
+Passing spends no Reaction or movement. Unsupported defensive effects remain
+manual before passing; unrelated reaction spells do not delay weapon attacks.
+Finalization reuses the kept roll and original variant, preserves natural-1/20
+exceptions and ties, and publishes one final attacker presentation through the
+existing authority/receipt path. Duplicate requests do not spend or play again.
+Pending exchanges prevent turn/movement advancement and nested attacks.
+Finalized decisions lock the corresponding action Undo; later DM corrections
+remain explicit rather than replaying an already-seen exchange.
+
+The isolated **Defensive Decisions and Shield (2024)** campaign retains the
+approved six-actor board, with Shield on Sword Target (AC 10, or 15 with Shield).
+Native testing observed an attack totaling 11 stay unplayed, then become a miss
+after Shield, costing one slot and Reaction while HP stayed 100. A separate
+natural-twenty hit waited for Pass, then played its original variant once and
+produced the timed flinch without spending the defender's Reaction. Independent
+saved-state loading retained AC 15 and the miss; starting the next defender turn
+restored AC 10. Separate assigned-player host tests cover both editions.
+User acceptance of this new decision UI remains pending.
+Verification: 250 focused Jest cases plus ten frontend-packaging cases pass,
+with scoped formatting/lint, contracts, layering and whitespace checks.
+Regressions also cover pending save/reopen, higher-slot costs, non-stacking,
+incapacitated Pass, irrelevant reactions, removal cancellation, immutable saved
+outcomes, actor authority and duplicate receipts.
+
+### Owner popouts and equipment-aware unarmed strikes
+
+Pending decisions now open an attention-catching, focused popout for the
+assigned target owner and the DM, including player-owned targets. The owner
+receives only their target and eligible decisions, not the attacker's private
+records. A different currently observed creature does not hide the notice:
+after explicit confirmation, control switches through normal observer
+authorization before using the existing action command. No new control bypass
+or reaction cost path is introduced. Later/Escape snoozes the dialog without
+passing, and a pending-reaction button reopens it. Another controller resolving
+the decision closes the stale dialog.
+
+The old unarmed mapping always used the same right-hand Mixamo punch while
+leaving the equipped weapon attached. The initial correction selected a free
+hand, or a kick for occupied hands; the current weapon-equipped kick policy
+below supersedes that selection.
+`UAL1-Unarmed.glb` contains Source `Punch_Jab`, `Punch_Cross` and `Kick` in
+546,224 bytes, without geometry/textures. Rebuild/check with
+`node tools\animations\prepare-unarmed.js [--check]`. Both inventories and source
+notices retain the contributing motions' provenance.
+
+Limb names were not sufficient: full-cycle tests caught the occupied sword hand
+travelling 0.258 tile during the new punch's preparation. Each token's retargeted
+clip now keeps non-striking arms in their entering guard through the blend;
+shared source/cache clips remain unchanged. Actual-rig tests measure world-tile
+limb travel through preparation/strike/recovery, visible equipment and return
+to guard on knight, mutant and female archer.
+
+Native UI playback committed `attack:unarmed` as a left-hand strike with the
+sword held (0.249 tile fist travel, 0.00383 tile sword-hand travel), then a real
+kick after equipping a shield (0.737 tile foot travel, hands below 0.0011).
+Neither attack changed equipment. Native DM and authenticated owner popouts
+appeared without opening the defender sheet; owner Shield finalized a total-14
+attack as a miss at AC 15, with one spell slot and Reaction spent.
+359 focused Jest cases and ten frontend-packaging cases pass, with scoped
+JS/CSS lint, contract types, layering, deterministic generation and inventory
+checks. Real host tests cover both editions, off-view owner notices, foreign
+filtering, late/duplicate decisions and persisted unarmed choices.
+The isolated review campaign is **Owner Reactions and Unarmed (2024)**.
+That first increment supplied limb choice, not contact acceptance. User review
+then caught the short punch and absent target reaction; the correction follows.
+
+### Measured unarmed contact correction
+
+Current selection policy (user update, 2026-12-12): any equipped weapon means
+an unarmed kick; punches are reserved for weaponless combatants. Unequipped
+carried weapons do not count. The earlier left-hand motion and contact remain
+readable for committed/saved visuals, but are not selected for new armed uses.
+This changes presentation only, not equipment, rolls, attack costs or damage.
+
+The saved reported punch kept natural 17 / total 22 but had no outcome/contact:
+unarmed commands had not entered the paired-hit pipeline. They now use the same
+effective-AC/natural-d20 resolution and Shield/Pass finalization as blades.
+Public contacts identify a reviewed striking limb instead of pretending the
+equipped sword is the attacking surface.
+
+The contact planner samples actual skinned knuckles/foot vertices and posed
+target triangles. Punches compose the already-reviewed `Sword_Attack` lower-body
+step, the full authored punch at that reached stance, then the same approach in
+reverse. Only the lower-body step is reused; no extra sword swing or attack is
+played. Source GLBs and inventory motion counts remain unchanged. In-place
+miss/standalone variants preserve the previous no-lunge behavior. Striking-limb
+markers are measured at full extension and pinned even with uneven frames.
+The existing trimmed defender reaction starts only at confirmed contact.
+
+Before/after native screenshots were inspected at full strike weight. A fresh
+left-hand hit (natural 6 / total 11 against AC 0) connected within 0.0019 tile
+(about 3 mm), triggered one visible recoil and returned to guard; HP stayed 100
+and both canonical positions were unchanged. Native right-hand punches and
+full-hands kicks also connected and triggered reactions. Actual-rig regression
+checks cover leading striking skin, natural approach/retreat, misses without
+fake reactions, and preserved weapon grips. The isolated review campaign is
+**Measured Unarmed Contact (2024)**. On 2026-12-12 the user accepted the current
+tested stage as good enough for now; further polish is non-blocking. Other
+appearances and broader attack families retain their separate review gates.
+Verification: 386 focused Jest cases and ten frontend-packaging cases pass,
+plus scoped lint, contract types, layering and unchanged derivative-bundle
+checks. Regressions require actual leading-skin contact when the reaction starts,
+measured extension markers, mirrored approach/retreat, and misses without a fake
+lunge or hit reaction. These checks replace limb choice alone as the acceptance
+signal for connected unarmed hits.
+
+Remaining work includes broader defensive automation, attributed misses
 and measured dodge/block choreography, unarmed/ranged/spell attack outcomes,
 and broader shared-client timing/visual acceptance.
 
@@ -372,8 +493,9 @@ conditions, move the canonical actor or interrupt protected traversal states.
 ### UAL-03: equipment-aware combat and committed reactions
 
 The following choreography requirements were clarified and confirmed with the
-user on 2026-12-11. Only the first attacker-variation milestone above is
-implemented; outcome/defender requirements remain pending. Coverage is all
+user on 2026-12-11. Attacker variation, uncontested blade hits and the first
+Shield/Pass finalization increment above are implemented; broader outcomes and
+paired defender motions remain pending. Coverage is all
 attack rolls, delivered as melee/unarmed first, then
 ranged weapons and spell attacks. Saving-throw spells need separate presentation
 rules and must not be resolved against AC.

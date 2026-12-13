@@ -33,6 +33,7 @@ const UAL1_COMBAT = 'assets/animated-sprites/UAL1-Combat.glb';
 const UAL2_COMBAT = 'assets/animated-sprites/UAL2-Combat.glb';
 const UAL2_MELEE = 'assets/animated-sprites/UAL2-Melee.glb';
 const UAL1_BLADE_CYCLES = 'assets/animated-sprites/UAL1-BladeCycles.glb';
+const UAL1_UNARMED = 'assets/animated-sprites/UAL1-Unarmed.glb';
 const UAL1_STANCES = 'assets/animated-sprites/UAL1-CombatStances.glb';
 const UAL2_STANCES = 'assets/animated-sprites/UAL2-CombatStances.glb';
 const BLADE_IMPACT_TIMES = { a: 8 / 30, b: 8 / 30, c: 20 / 30 };
@@ -125,6 +126,39 @@ const VISUAL_PLAYBACK = {
 };
 
 export const MANUAL_ACTIONS = [
+  ...[
+    ['left', 'Punch_Jab', 'combatUnarmedLeft'],
+    ['right', 'Punch_Cross', 'combatUnarmedRight'],
+    ['kick', 'Kick', 'combatUnarmedKick'],
+  ].map(([limb, clipName, key]) => ({
+    id: `combat-unarmed-${limb}`,
+    group: 'actions',
+    hidden: true,
+    label: limb === 'kick' ? 'Unarmed kick' : `${limb === 'left' ? 'Left' : 'Right'}-hand strike`,
+    description: 'Committed equipment-compatible unarmed presentation.',
+    animation: {
+      ...combatClip(key, UAL1_UNARMED, clipName),
+      ...(limb === 'kick'
+        ? {}
+        : {
+            stepApproach: {
+              ...combatClip('unarmedStepSource', UAL1_BLADE_CYCLES, 'Sword_Attack'),
+              end: 13 / 30,
+            },
+          }),
+    },
+    strike: {
+      limb: limb === 'left' ? 'left-hand' : limb === 'right' ? 'right-hand' : 'right-foot',
+      impactTime: limb === 'kick' ? 16 / 30 : 13 / 30 + (limb === 'left' ? 6 / 30 : 12 / 30),
+      alignmentStart: limb === 'kick' ? 4 / 30 : 8 / 30,
+      alignmentEnd: limb === 'kick' ? 16 / 30 : 13 / 30,
+      recoveryStart: limb === 'kick' ? 20 / 30 : 13 / 30 + (limb === 'left' ? 26 / 30 : 1),
+      reverseStep: limb !== 'kick',
+    },
+    holdArms: limb === 'kick' ? ['Left', 'Right'] : [limb === 'left' ? 'Right' : 'Left'],
+    playback: { ...VISUAL_PLAYBACK, fadeIn: 0.2, fadeOut: 0.2, prepareDuration: 0.2 },
+    revertTo: 'idle',
+  })),
   {
     id: 'emote-defeated',
     group: 'emotes',

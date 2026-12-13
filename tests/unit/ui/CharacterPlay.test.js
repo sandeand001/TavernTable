@@ -48,6 +48,90 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
+async function pendingDefenceFixture() {
+  await sheets.open(token);
+  const library = services.library;
+  token.world = { x: 1.5, y: 0, z: 1.5 };
+  const sword = library.add(token.characterSheetId, 'item:longsword', { equip: true });
+  const defender = {
+    id: 'defender',
+    name: 'Defender',
+    type: 'mannequin',
+    characterSheetId: library.create('Defender'),
+    world: { x: 2.5, y: 0, z: 1.5 },
+  };
+  library.edit(defender.characterSheetId, { classId: 'wizard', level: 1 });
+  const shield = library.add(defender.characterSheetId, 'spell:shield');
+  library.prepare(defender.characterSheetId, shield, true);
+  sheets.gameManager.placedTokens.push(defender);
+  const combat = sheets.gameManager.characterServices.combat;
+  const targeting = {
+    beginQuery: () => {},
+    availability: () => ({ allowed: true }),
+    validate: (_, __, selection) => selection,
+    getAttackTarget: (id) => sheets.gameManager.placedTokens.find((token) => token.id === id),
+    hasTokenId: (id) => sheets.gameManager.placedTokens.some((token) => token.id === id),
+    choose: async () => ({
+      manual: false,
+      targets: [{ tokenId: defender.id, count: 1, name: 'Defender' }],
+    }),
+    finish: () => {},
+    cancelFor: () => {},
+  };
+  combat.targeting = targeting;
+  sheets.gameManager.characterServices.targeting = targeting;
+  sheets.gameManager.token3DAdapter.playTokenAction = jest.fn().mockResolvedValue(undefined);
+  combat.startTurn(token);
+  const summary = { label: 'Longsword', total: 12, naturalD20: 12, breakdown: 'Attack rolled' };
+  const used = combat.commitAction(
+    combat.prepareAction(token, `attack:${sword}`),
+    '',
+    summary,
+    {
+      manual: false,
+      mode: 'melee',
+      targets: [{ tokenId: defender.id, count: 1, name: 'Defender' }],
+    },
+    [{ tokenId: defender.id, label: 'Attack', expression: '1d20', text: 'Attack rolled', summary }]
+  );
+  return { library, combat, defender, used };
+}
+
+test('the defender gets an incoming React/Pass panel and confirms Shield before the original attack plays', async () => {
+  const { combat, defender, used } = await pendingDefenceFixture();
+  document.querySelector('[data-defence-prompt] [data-cancel]').click();
+  await Promise.resolve();
+  await sheets.open(defender);
+  sheets.root.querySelector('[data-sheet-section="combat"]').click();
+  const panel = sheets.root.querySelector('[aria-label="Incoming attack defence"]');
+  expect(panel.textContent).toContain('React or Pass');
+  panel.querySelector('[aria-label="Use React: Shield (+5 AC)"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(combat.effectiveArmorClass(defender)).toBe(15);
+  expect(combat.historyEntry(token, used.sequence).visual.resolution.result).toBe('miss');
+  expect(sheets.root.querySelector('[aria-label="Incoming attack defence"]')).toBeNull();
+  expect(sheets.gameManager.token3DAdapter.playTokenAction).toHaveBeenCalledTimes(1);
+  expect(sheets.gameManager.token3DAdapter.playTokenAction).toHaveBeenCalledWith(
+    token,
+    used.visual.actionId,
+    expect.objectContaining({ resolution: { targetId: defender.id, result: 'miss' } })
+  );
+});
+
+test('the DM can confirm the target reaction from an automatic popout without changing character sheets', async () => {
+  const { combat, defender, used } = await pendingDefenceFixture();
+  const popup = document.querySelector('[data-defence-prompt]');
+  expect(popup.getAttribute('role')).toBe('alertdialog');
+  expect(popup.textContent).toContain('Defender');
+  popup.querySelector('[data-reaction="shield"]').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(combat.effectiveArmorClass(defender)).toBe(15);
+  expect(combat.historyEntry(token, used.sequence).visual.resolution.result).toBe('miss');
+  expect(sheets.activeToken).toBe(token);
+  expect(document.querySelector('[data-defence-prompt]')).toBeNull();
+  expect(sheets.gameManager.token3DAdapter.playTokenAction).toHaveBeenCalledTimes(1);
+});
+
 test('imported NPC attacks render and an explicit Multiattack sequence pays one action', async () => {
   const source = services.catalog.entries.find(
     (entry) => entry.kind === 'monster' && entry.name === 'Veteran'

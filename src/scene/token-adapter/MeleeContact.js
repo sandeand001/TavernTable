@@ -37,6 +37,47 @@ function bladeVertices(weapon, three) {
   return [...new Map(cutting.map((point) => [point.model.toArray().join(','), point])).values()];
 }
 
+function strikingVertices(root, contact, three, tile) {
+  if (!contact.limb) return bladeVertices(root.getObjectByName('EquippedWeapon'), three);
+  const prefix =
+    contact.limb === 'left-hand'
+      ? 'LeftHand'
+      : contact.limb === 'right-hand'
+        ? 'RightHand'
+        : 'RightFoot';
+  const points = [];
+  root.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const bones = new Set(
+      mesh.skeleton.bones.flatMap((bone, index) =>
+        bone.name.startsWith(`mixamorig${prefix}`) ||
+        (contact.limb === 'right-foot' && bone.name.startsWith('mixamorigRightToeBase'))
+          ? [index]
+          : []
+      )
+    );
+    const indices = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    for (let index = 0; index < indices.count; index++) {
+      let influence = 0;
+      for (let slot = 0; slot < 4; slot++)
+        if (bones.has(indices.getComponent(index, slot)))
+          influence += weights.getComponent(index, slot);
+      if (influence < 0.5) continue;
+      const local = mesh.getVertexPosition(index, new three.Vector3());
+      const world = local.clone().applyMatrix4(mesh.matrixWorld);
+      points.push({ mesh, local, reach: Math.hypot(world.x, world.z) });
+    }
+  });
+  if (!points.length) throw new Error('The unarmed strike has no posed skin surface');
+  const reach = Math.max(...points.map((point) => point.reach));
+  // Keep the leading skin surface without raycasting every dense finger/boot vertex.
+  return points
+    .filter((point) => point.reach >= reach - tile * 0.025)
+    .sort((a, b) => b.reach - a.reach)
+    .slice(0, 24);
+}
+
 function bodySize(mesh, three) {
   const at = (name) => {
     const bone = mesh.getObjectByName(`mixamorig${name}`);
@@ -175,7 +216,7 @@ function stillCurrent(adapter, plan) {
     (gm.placeableMeshPool?._revision ?? null) === plan.sceneryRevision &&
     samePoint(plan.mesh.scale, plan.scale) &&
     (!plan.targetScale || samePoint(plan.targetMesh.scale, plan.targetScale)) &&
-    (!plan.weapon || plan.mesh.getObjectByName('EquippedWeapon') === plan.weapon) &&
+    (!plan.playing || plan.mesh.getObjectByName('EquippedWeapon') === plan.weapon) &&
     ![...getTokenConditions(plan.attacker), ...getTokenConditions(plan.target)].some((condition) =>
       ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
     )
@@ -221,6 +262,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     attackerWorld: { ...token.world },
     attackerFacing: token.facingAngle ?? 0,
     mesh: token.__threeMesh,
+    weapon: token.__threeMesh.getObjectByName('EquippedWeapon'),
     targetMesh: target.__threeMesh,
     scale: token.__threeMesh.scale.clone(),
     targetScale: target.__threeMesh?.scale.clone() ?? null,
@@ -229,6 +271,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     sceneryRevision: this.gameManager.placeableMeshPool?._revision ?? null,
     impactTime: definition.strike.impactTime,
     alignmentStart: definition.strike.alignmentStart ?? 0,
+    alignmentEnd: definition.strike.alignmentEnd ?? definition.strike.impactTime,
     recoveryStart: definition.strike.recoveryStart ?? definition.strike.impactTime + 0.05,
     reverseStep: definition.strike.reverseStep === true,
     duration: data.clips[key],
@@ -261,7 +304,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     if (!model || !stillCurrent(this, plan))
       throw new Error('The melee participants changed while loading their animation');
     const weapon = token.__threeMesh.getObjectByName('EquippedWeapon');
-    if (weapon?.userData.weaponVisual !== contact.weapon)
+    if (contact.weapon && weapon?.userData.weaponVisual !== contact.weapon)
       throw new Error('The displayed weapon changed before melee contact');
     plan.weapon = weapon;
     const preview = new three.Group();
@@ -273,7 +316,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     preview.quaternion.copy(rotation);
     preview.scale.copy(scale);
     preview.add(model);
-    model.getObjectByName('mixamorigRightHand').add(weapon.clone(true));
+    if (weapon) model.getObjectByName('mixamorigRightHand').add(weapon.clone(true));
     const mixer = new three.AnimationMixer(preview);
     const action = mixer.clipAction(data.actions[key].getClip()).setLoop(three.LoopOnce, 1);
     action.clampWhenFinished = true;
@@ -301,7 +344,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     if (!surfaces.length) throw new Error('The melee target has no body surface');
     const raycaster = new three.Raycaster();
     let best;
-    for (const point of bladeVertices(preview.getObjectByName('EquippedWeapon'), three)) {
+    for (const point of strikingVertices(preview, contact, three, tile)) {
       const position = point.local.clone().applyMatrix4(point.mesh.matrixWorld);
       const height = origin.y + position.y;
       if (height < targetBody.minimumY || height > targetBody.maximumY) continue;
@@ -421,15 +464,15 @@ function _advanceCombatContact(token, manual) {
   }
   const time = action.time;
   const returnTime =
-    plan.impactTime *
+    plan.alignmentEnd *
     (1 - Math.min(1, (time - plan.recoveryStart) / (plan.duration - plan.recoveryStart)));
   const weight =
     time <= plan.impactTime
-      ? smooth((time - plan.alignmentStart) / (plan.impactTime - plan.alignmentStart))
+      ? smooth((time - plan.alignmentStart) / (plan.alignmentEnd - plan.alignmentStart))
       : time <= plan.recoveryStart
         ? 1
         : plan.reverseStep
-          ? smooth((returnTime - plan.alignmentStart) / (plan.impactTime - plan.alignmentStart))
+          ? smooth((returnTime - plan.alignmentStart) / (plan.alignmentEnd - plan.alignmentStart))
           : 1 - smooth((time - plan.recoveryStart) / (plan.duration - plan.recoveryStart));
   plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, weight);
   plan.mesh.rotation.y = plan.yaw + plan.yawDelta * weight;

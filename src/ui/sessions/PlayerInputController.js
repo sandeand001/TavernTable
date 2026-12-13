@@ -257,6 +257,10 @@ export default class PlayerInputController {
     return this.ownedToken(token).availableActions;
   }
 
+  effectiveArmorClass(token) {
+    return this.ownedToken(token).armorClass;
+  }
+
   async useAction(token, actionId, choice = {}) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Select the active assigned character before using an action');

@@ -1,5 +1,9 @@
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
-import { equippedWeaponVisual, weaponVisualForEntry } from '../../../config/WeaponVisualCatalog.js';
+import {
+  equippedWeaponVisual,
+  unarmedStrikeLimb,
+  weaponVisualForEntry,
+} from '../../../config/WeaponVisualCatalog.js';
 import { copyAttackResolution, isAttackResolution } from './AttackResolution.js';
 
 const BLADE_ACTIONS = [
@@ -10,8 +14,12 @@ const BLADE_ACTIONS = [
 ];
 const CONTACT_ACTIONS = [...BLADE_ACTIONS, 'combat-blade-a'];
 const ONE_HANDED_BLADES = new Set(['sword', 'axe', 'handaxe', 'dagger']);
+const UNARMED_ACTIONS = ['combat-unarmed-left', 'combat-unarmed-right', 'combat-unarmed-kick'];
 const COMBAT_ACTIONS = new Set([
   ...CONTACT_ACTIONS,
+  'combat-unarmed-left',
+  'combat-unarmed-right',
+  'combat-unarmed-kick',
   'action-punch',
   'action-sword-strike',
   'action-ranged-attack',
@@ -26,12 +34,15 @@ export function isCombatContact(contact) {
     typeof contact === 'object' &&
     !Array.isArray(contact) &&
     Object.keys(contact).every((key) =>
-      ['targetId', 'result', 'origin', 'mapId', 'facingAngle', 'weapon'].includes(key)
+      ['targetId', 'result', 'origin', 'mapId', 'facingAngle', 'weapon', 'limb'].includes(key)
     ) &&
     identifier(contact.targetId) &&
     identifier(contact.mapId) &&
     contact.result === 'hit' &&
-    ONE_HANDED_BLADES.has(contact.weapon) &&
+    (contact.limb === undefined
+      ? ONE_HANDED_BLADES.has(contact.weapon)
+      : contact.weapon === undefined &&
+        ['left-hand', 'right-hand', 'right-foot'].includes(contact.limb)) &&
     Number.isFinite(contact.facingAngle) &&
     contact.origin &&
     typeof contact.origin === 'object' &&
@@ -49,7 +60,7 @@ export function copyCombatContact(contact) {
 }
 
 export function supportsMeleeContact(visual) {
-  return CONTACT_ACTIONS.includes(visual?.actionId);
+  return CONTACT_ACTIONS.includes(visual?.actionId) || UNARMED_ACTIONS.includes(visual?.actionId);
 }
 
 export function isCombatVisual(visual) {
@@ -69,6 +80,9 @@ export function isCombatVisual(visual) {
     (visual.contact === undefined ||
       (supportsMeleeContact(visual) &&
         isCombatContact(visual.contact) &&
+        (UNARMED_ACTIONS.includes(visual.actionId)
+          ? visual.contact.limb === definition.strike?.limb
+          : visual.contact.limb === undefined) &&
         visual.resolution?.result === 'hit' &&
         visual.resolution.targetId === visual.contact.targetId))
   );
@@ -84,7 +98,27 @@ export function copyCombatVisual(visual) {
   };
 }
 
+export function isAttackResponse(value) {
+  return !!(
+    value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 2 &&
+    typeof value.tokenId === 'string' &&
+    /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value.tokenId) &&
+    isCombatVisual(value.visual) &&
+    ['hit', 'miss'].includes(value.visual.resolution?.result) &&
+    value.visual.resolution.targetId !== value.tokenId
+  );
+}
+
+export function copyAttackResponse(value) {
+  if (!isAttackResponse(value)) throw new Error('The finalized attack presentation is invalid');
+  return { tokenId: value.tokenId, visual: copyCombatVisual(value.visual) };
+}
+
 export function combatVisualForUse(action, character, catalog, previousVisual = null) {
+  if (action.defenceFor || action.visual?.resolution?.result === 'pending') return null;
   if (action.visual !== undefined) return copyCombatVisual(action.visual);
   let commandId;
   if (action.kind === 'spell' || action.isSpell) commandId = 'action-cast-quick';
@@ -93,7 +127,7 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
       ? 'action-sword-strike'
       : 'action-ranged-attack';
   else if (action.kind === 'weapon' && action.roll?.attack) {
-    if (!action.itemId) commandId = 'action-punch';
+    if (!action.itemId) commandId = `combat-unarmed-${unarmedStrikeLimb(character, catalog)}`;
     else {
       const item = character.equipment.find(
         (entry) => entry.id === action.itemId && entry.equipped

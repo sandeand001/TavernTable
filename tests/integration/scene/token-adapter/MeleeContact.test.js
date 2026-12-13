@@ -1,5 +1,6 @@
 import * as three from 'three';
 import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinConfig.js';
+import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -119,6 +120,90 @@ async function pair(type, weaponStyle) {
   return { ...f, target, targetData };
 }
 
+function strikingSkin(root, limb) {
+  const prefix =
+    limb === 'left-hand' ? 'LeftHand' : limb === 'right-hand' ? 'RightHand' : 'RightFoot';
+  const points = [];
+  root.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const bones = new Set(
+      mesh.skeleton.bones.flatMap((bone, index) =>
+        bone.name.startsWith(`mixamorig${prefix}`) ||
+        (limb === 'right-foot' && bone.name.startsWith('mixamorigRightToeBase'))
+          ? [index]
+          : []
+      )
+    );
+    const indices = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    for (let index = 0; index < indices.count; index++) {
+      let influence = 0;
+      for (let slot = 0; slot < 4; slot++)
+        if (bones.has(indices.getComponent(index, slot)))
+          influence += weights.getComponent(index, slot);
+      if (influence >= 0.5) points.push({ mesh, index });
+    }
+  });
+  return points;
+}
+
+test.each([
+  ['knight', 'sword', 'left', 'left-hand'],
+  ['knight', null, 'right', 'right-hand'],
+  ['mutant', 'axe', 'kick', 'right-foot'],
+])(
+  '%s unarmed %s %s makes measured skin contact and one timed hit reaction',
+  async (type, style, variant, limb) => {
+    const f = await pair(type, style);
+    const points = strikingSkin(f.mesh, limb);
+    expect(points.length).toBeGreaterThan(0);
+    const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+    await f.adapter.playTokenAction(f.token, `combat-unarmed-${variant}`, {
+      approved: true,
+      contact: {
+        targetId: f.target.id,
+        result: 'hit',
+        origin: { ...f.target.world },
+        mapId: 'map-main',
+        facingAngle: f.target.facingAngle,
+        limb,
+      },
+    });
+    let gap = Infinity;
+    let reactions = 0;
+    let reacting = false;
+    for (let frame = 0; frame < 360; frame++) {
+      stepHumanoid(f, 1 / 60);
+      f.adapter._neutralizeRootMotion(f.target);
+      f.target.__threeMesh.updateMatrixWorld(true);
+      const hit = f.targetData.current?.startsWith('combatHitReaction');
+      if (hit && !reacting) {
+        reactions++;
+        const direction = f.target.__threeMesh
+          .getWorldPosition(new three.Vector3())
+          .sub(f.mesh.getWorldPosition(new three.Vector3()))
+          .normalize();
+        gap = measureBodyContact(
+          points
+            .map(({ mesh, index }) =>
+              mesh.getVertexPosition(index, new three.Vector3()).applyMatrix4(mesh.matrixWorld)
+            )
+            .sort((a, b) => b.dot(direction) - a.dot(direction))
+            .slice(0, 24),
+          f.target.__threeMesh,
+          f.mesh.getWorldPosition(new three.Vector3())
+        ).gap;
+      }
+      reacting = hit;
+      expect(f.token.world).toEqual(before.attacker);
+      expect(f.target.world).toEqual(before.target);
+    }
+    expect(gap).toBeLessThan(0.015);
+    expect(reactions).toBe(1);
+    expect(f.data.current).toBe('idle');
+  }
+);
+
 test.each([
   ...[
     ['knight', 'sword'],
@@ -226,6 +311,26 @@ function contact(f, style) {
   };
 }
 
+test.each(['left', 'right'])(
+  '%s misses keep the in-place cut without a fake approach or hit reaction',
+  async (variant) => {
+    const f = await pair('knight', variant === 'left' ? 'sword' : null);
+    const before = f.mesh.position.clone();
+    await f.adapter.playTokenAction(f.token, `combat-unarmed-${variant}`, {
+      approved: true,
+      resolution: { targetId: f.target.id, result: 'miss' },
+    });
+    expect(f.data.current).toBe(`combatUnarmed${variant === 'left' ? 'Left' : 'Right'}InPlace`);
+    for (let frame = 0; frame < 180; frame++) {
+      stepHumanoid(f, 1 / 60);
+      f.adapter._neutralizeRootMotion(f.target);
+      expect(f.mesh.position.distanceTo(before)).toBeLessThan(1e-8);
+      expect(f.targetData.current).not.toMatch(/combatHitReaction/);
+    }
+    expect(f.adapter._combatContacts?.size ?? 0).toBe(0);
+  }
+);
+
 test('a dagger waits for the authored step instead of gliding through the planted wind-up', async () => {
   const f = await pair('female-archer', 'dagger');
   const position = f.mesh.position.clone();
@@ -255,46 +360,61 @@ test('a dagger waits for the authored step instead of gliding through the plante
   expect(f.mesh.position.distanceTo(position)).toBeLessThan(1e-6);
 });
 
-test('dagger retreat retraces the working step-in footwork instead of opposing its feet', async () => {
-  const f = await pair('female-archer', 'dagger');
-  await f.adapter.playTokenAction(f.token, 'combat-blade-cycle-a', {
-    approved: true,
-    contact: contact(f, 'dagger'),
-  });
-  const action = f.data.actions.combatBladeCycleStep;
-  const plan = f.adapter._combatContacts.get(f.token);
-  const toes = ['Left', 'Right'].map((side) => f.mesh.getObjectByName(`mixamorig${side}ToeBase`));
-  const feet = () => toes.map((toe) => toe.getWorldPosition(new three.Vector3()));
-  const forward = [];
-  while (action.time < plan.impactTime - 1e-6) {
-    stepHumanoid(f, 1 / 120);
-    f.adapter._neutralizeRootMotion(f.target);
-    forward.push({
-      weight: f.mesh.position.distanceTo(plan.position) / plan.offset.length(),
-      feet: feet(),
+test.each(['combat-blade-cycle-a', 'combat-unarmed-left', 'combat-unarmed-right'])(
+  '%s retreat retraces the authored approach instead of opposing its feet',
+  async (commandId) => {
+    const f = await pair('female-archer', commandId === 'combat-unarmed-right' ? null : 'dagger');
+    const definition = getManualAction(commandId);
+    const request = definition.strike.limb
+      ? {
+          targetId: f.target.id,
+          result: 'hit',
+          origin: { ...f.target.world },
+          mapId: 'map-main',
+          facingAngle: f.target.facingAngle,
+          limb: definition.strike.limb,
+        }
+      : contact(f, 'dagger');
+    await f.adapter.playTokenAction(f.token, commandId, {
+      approved: true,
+      contact: request,
     });
+    const key = definition.animation.key;
+    const action = f.data.actions[key];
+    const plan = f.adapter._combatContacts.get(f.token);
+    const toes = ['Left', 'Right'].map((side) => f.mesh.getObjectByName(`mixamorig${side}ToeBase`));
+    const feet = () => toes.map((toe) => toe.getWorldPosition(new three.Vector3()));
+    const forward = [];
+    while (action.time < plan.alignmentEnd - 1e-6) {
+      stepHumanoid(f, 1 / 240);
+      f.adapter._neutralizeRootMotion(f.target);
+      forward.push({
+        weight: f.mesh.position.distanceTo(plan.position) / plan.offset.length(),
+        feet: feet(),
+      });
+    }
+    let mismatch = 0;
+    let samples = 0;
+    while (f.data.current === key) {
+      stepHumanoid(f, 1 / 240);
+      f.adapter._neutralizeRootMotion(f.target);
+      if (action.time < plan.recoveryStart + 0.1) continue;
+      const weight = f.mesh.position.distanceTo(plan.position) / plan.offset.length();
+      if (weight < 0.05 || weight > 0.95) continue;
+      const matched = forward.reduce((best, sample) =>
+        Math.abs(sample.weight - weight) < Math.abs(best.weight - weight) ? sample : best
+      );
+      const current = feet();
+      mismatch = Math.max(
+        mismatch,
+        ...current.map((position, index) => position.distanceTo(matched.feet[index]))
+      );
+      samples++;
+    }
+    expect(samples).toBeGreaterThan(5);
+    expect(mismatch).toBeLessThan(0.04);
   }
-  let mismatch = 0;
-  let samples = 0;
-  while (f.data.current === 'combatBladeCycleStep') {
-    stepHumanoid(f, 1 / 120);
-    f.adapter._neutralizeRootMotion(f.target);
-    if (action.time < plan.recoveryStart + 0.1) continue;
-    const weight = f.mesh.position.distanceTo(plan.position) / plan.offset.length();
-    if (weight < 0.05 || weight > 0.95) continue;
-    const matched = forward.reduce((best, sample) =>
-      Math.abs(sample.weight - weight) < Math.abs(best.weight - weight) ? sample : best
-    );
-    const current = feet();
-    mismatch = Math.max(
-      mismatch,
-      ...current.map((position, index) => position.distanceTo(matched.feet[index]))
-    );
-    samples++;
-  }
-  expect(samples).toBeGreaterThan(5);
-  expect(mismatch).toBeLessThan(0.04);
-});
+);
 
 test('a newly obstructed lunge is refused without reserving or moving either participant', async () => {
   const f = await pair('knight', 'dagger');

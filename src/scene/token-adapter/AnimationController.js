@@ -663,6 +663,13 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
     clip.duration = 1;
   }
   if (descriptor.returnStep) clip = prepareReturnStep(clip, descriptor.returnStep, three);
+  if (descriptor.stepApproach) {
+    const step = await this._resolveAnimationClip(descriptor.stepApproach, null, data.clipOptions);
+    if (!step) throw new Error('The authored unarmed approach is unavailable');
+    clip = prepareUnarmedStep(clip, step, descriptor.stepApproach.end, three);
+  }
+  if (this._tokenAnimationData.get(tokenEntry) !== data || !tokenEntry.__threeMesh)
+    throw new Error('The creature was removed while preparing its animation');
   beforeApply?.();
   const action = data.mixer.clipAction(clip);
   this._configureAction(action, descriptor, three);
@@ -708,6 +715,80 @@ function prepareReturnStep(clip, step, three) {
     return prepared;
   });
   return result;
+}
+
+function prepareUnarmedStep(clip, step, duration, three) {
+  if (!(duration > 0 && duration <= step.duration))
+    throw new Error('The authored unarmed approach timing is invalid');
+  const result = clip.clone();
+  result.duration = clip.duration + 2 * duration;
+  const frames = Math.ceil(result.duration * 60);
+  const times = new Float32Array(
+    Array.from({ length: frames + 1 }, (_, index) => (result.duration * index) / frames)
+  );
+  result.tracks = clip.tracks.map((track) => {
+    const lower = /^mixamorig(Hips|(?:Left|Right)(?:UpLeg|Leg|Foot|ToeBase))\./.test(track.name);
+    const source = track.createInterpolant();
+    const stepTrack = lower ? step.tracks.find((candidate) => candidate.name === track.name) : null;
+    if (lower && !stepTrack) throw new Error(`The unarmed approach is missing ${track.name}`);
+    const walk = stepTrack?.createInterpolant();
+    const initial = Array.from(source.evaluate(0));
+    const planted = walk ? Array.from(walk.evaluate(duration)) : null;
+    const values = [];
+    for (const time of times) {
+      const attackTime = Math.max(0, Math.min(clip.duration, time - duration));
+      const normal = Array.from(source.evaluate(attackTime));
+      if (!lower) {
+        values.push(...normal);
+      } else if (time <= duration) {
+        values.push(...walk.evaluate(time));
+      } else if (time >= duration + clip.duration) {
+        values.push(...walk.evaluate(Math.max(0, result.duration - time)));
+      } else if (track.ValueTypeName === 'quaternion') {
+        // Apply the authored punch motion relative to the reached stepping stance.
+        new three.Quaternion()
+          .fromArray(planted)
+          .multiply(new three.Quaternion().fromArray(initial).invert())
+          .multiply(new three.Quaternion().fromArray(normal))
+          .toArray(values, values.length);
+      } else {
+        values.push(
+          ...normal.map((value, index) =>
+            track.name.endsWith('.scale')
+              ? (planted[index] * value) / initial[index]
+              : planted[index] + value - initial[index]
+          )
+        );
+      }
+    }
+    const prepared = track.clone();
+    prepared.times = times;
+    prepared.values = new Float32Array(values);
+    return prepared;
+  });
+  return result;
+}
+
+function prepareHeldArms(tokenEntry, definition, data, key) {
+  if (definition.holdArms) {
+    // Clip actions own retargeted clones; preserve occupied arms through the full blend.
+    const clip = data.actions[key].getClip();
+    for (const track of clip.tracks) {
+      const match =
+        /^(mixamorig(Left|Right)(?:Shoulder|Arm|ForeArm|Hand))\.(quaternion|position)$/.exec(
+          track.name
+        );
+      if (!match || !definition.holdArms.includes(match[2])) continue;
+      const bone = tokenEntry.__threeMesh.getObjectByName(match[1]);
+      if (!bone) throw new Error(`The unarmed guard is missing ${match[1]}`);
+      const pose = bone[match[3]].toArray();
+      if (track.getValueSize() !== pose.length)
+        throw new Error('The unarmed guard track has an incompatible value shape');
+      for (let offset = 0; offset < track.values.length; offset += pose.length)
+        for (let index = 0; index < pose.length; index++)
+          track.values[offset + index] = pose[index];
+    }
+  }
 }
 
 function _startPreparedTokenAction(
@@ -818,13 +899,20 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
         ? choices[Math.floor(Math.random() * choices.length)]
         : definition.animation?.key);
     if (!key) throw new Error(`Manual action has no available animation: ${commandId}`);
+    let playbackKey = key;
     const descriptors = [definition.animation, definition.returnAnimation].filter(Boolean);
     for (const descriptor of descriptors) {
-      await this._ensureTokenAnimation(tokenEntry, descriptor, { beforeApply: requireGrounded });
+      const prepared =
+        descriptor.key === key && descriptor.stepApproach && !options.contact
+          ? { ...descriptor, key: `${key}InPlace`, stepApproach: undefined }
+          : descriptor;
+      if (descriptor.key === key) playbackKey = prepared.key;
+      await this._ensureTokenAnimation(tokenEntry, prepared, { beforeApply: requireGrounded });
       requireGrounded();
     }
-    const placement = await this._prepareManualActionMotion(tokenEntry, definition, key);
+    const placement = await this._prepareManualActionMotion(tokenEntry, definition, playbackKey);
     requireGrounded();
+    prepareHeldArms(tokenEntry, definition, data, playbackKey);
     if (options.approvedDestination) {
       const target = options.approvedDestination;
       if (
@@ -840,10 +928,15 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
       throw new Error(`Manual action recovery is unavailable: ${definition.revertTo}`);
     }
     if (options.contact) {
-      contact = await this._prepareCombatContact(tokenEntry, definition, key, options.contact);
+      contact = await this._prepareCombatContact(
+        tokenEntry,
+        definition,
+        playbackKey,
+        options.contact
+      );
       requireGrounded();
     }
-    this._startPreparedTokenAction(tokenEntry, definition, key, { placement, contact });
+    this._startPreparedTokenAction(tokenEntry, definition, playbackKey, { placement, contact });
     if (options.approved !== true)
       this.recordSharedVisual(tokenEntry, {
         actionId: commandId,

@@ -1622,7 +1622,13 @@ avoid duplicate weapons.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
-strikes use Punch. Compatible one-handed sword and axe appearances
+strikes use a kick whenever any weapon is equipped; punches are reserved for
+weaponless combatants. A carried but unequipped weapon does not count.
+Previously committed left-hand strikes remain compatible with saved/shared
+playback, but are no longer chosen for new armed unarmed attacks.
+Occupied arms retain their entering guard. Equipment and unarmed attack costs/damage
+do not change, and the chosen motion is committed once for shared playback.
+Compatible one-handed sword and axe appearances
 use a four-variant pool: complete UAL1 `Sword_Attack` and
 `Sword_Attack_Standing` cycles plus distinct UAL2 B/C cuts with authored
 recovery. Modular cuts blend into their opening poses while their strike
@@ -1662,13 +1668,36 @@ These are visual poses, not the Ready action or an AC/resource bonus.
 Guard/model availability are separate: this does not add missing weapon models.
 Dedicated combat-entry/draw and exit sequences remain tracked in the TODO.
 
-Single-target, single-strike blade attacks now retain the kept natural d20 and
+Single-target, single-strike blade and supported unarmed attacks retain the kept natural d20 and
 compare the attack total against the target's current effective AC. Natural 1
-misses, natural 20 hits, and ties hit. Known available non-weapon reactions or a
-readied reaction leave the result pending; the full defensive-decision and
-finalization UI is not implemented yet.
-For supported adjacent, standing, grounded hits, the displayed blade is aligned
-to the target's actual posed skin using a bounded, clearance-checked visual
+misses, natural 20 hits, and ties hit. An available Shield spell, custom defensive
+reaction or readied decision can leave a hit pending. The defender's sheet then
+offers **React or Pass**; the strike waits rather than playing premature contact.
+An attention-catching reaction popout also opens automatically for the assigned
+target owner and the DM, including player-owned targets, without opening the
+target's sheet. The popout confirms the reaction and any spell slot directly.
+Later/Escape only snoozes the popout; the pending-reaction button reopens it.
+It closes when another controller resolves the same decision. Owners of multiple
+characters are notified for an eligible target even when observing another
+character; control changes to that defender only after they confirm a choice,
+through the existing observer authorization.
+Confirming Shield pays its normal Reaction and spell-slot/resource cost, adds
+non-stacking +5 effective AC, updates the sheet and finalizes against that AC.
+The bonus expires when the caster starts their next turn, or can be ended early
+without refunding resources. Higher slots do not increase the bonus. Passing
+spends no Reaction or movement; unsupported defensive effects must be resolved
+manually before passing. Irrelevant reaction spells such as Counterspell do not
+delay a weapon hit.
+Finalization reuses the original kept roll and selected animation, persists one
+outcome and shares one final strike across clients/retries. Resolve the decision
+before moving, advancing turns or making another attack. Finalized defensive
+exchanges are not reversible with action Undo; manual DM corrections remain
+available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
+Removing a participant cancels the unplayed exchange explicitly in history,
+without inventing a hit/miss or leaving the decision window stuck.
+Broader attack families and matched dodge/block choreography are still pending.
+For supported adjacent, standing, grounded hits, the displayed cutting edge or
+actual striking hand/foot skin is aligned to the target's posed skin using a bounded, clearance-checked visual
 lunge/turn. The authored impact pose is rendered even at uneven frame rates,
 then a trimmed hit reaction begins. Neither canonical placement/facing nor
 movement or Reaction resources change. Misses receive no paired hit reaction.
@@ -1679,10 +1708,15 @@ The stepping cycle's lower-body return retraces its working approach; upper-body
 recovery continues forward. This avoids driving the body backward against
 forward-travelling recovery feet. These are retargeted playback adaptations;
 the original animation assets remain unchanged.
+Connected punches use the reviewed authored lower-body approach, the complete
+punch at the reached stance, and the same step reversed for recovery. The body
+finishes approaching before the fist strikes. Impact markers are measured from
+the real limb extension, and the defender flinches at the exact contact frame.
+Misses keep the in-place strike and never borrow a hit lunge or hit reaction.
 Targeting rings/range outlines use depth-tested indicators beneath creature
 artwork, not foreground overlays; airborne/projection heights are retained.
-Damage/HP application remains manual. Defender dodges/blocks, unarmed/ranged
-outcomes and spell-attack choreography remain future work.
+Damage/HP application remains manual. Defender dodges/blocks, unsupported natural
+attack families, ranged outcomes and spell-attack choreography remain future work.
 AC-0 training targets still do not flinch on natural-1 misses; ordinary
 confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet

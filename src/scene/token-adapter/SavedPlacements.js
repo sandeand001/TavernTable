@@ -147,18 +147,21 @@ export function combatTargetMatchesScene(scene, visual) {
 }
 
 export function receiptVisualPresentation(commandId, receipt, scene) {
+  const response = receipt.kind === 'action.use' ? receipt.attackResponse : null;
   const visual =
-    receipt.kind === 'emote'
+    response?.visual ??
+    (receipt.kind === 'emote'
       ? { actionId: receipt.actionId, animationKey: receipt.animationKey }
       : receipt.kind === 'action.use'
         ? receipt.visual
-        : null;
-  if (!visual) return null;
-  const actor = scene.creatures.find(({ id }) => id === receipt.tokenId);
+        : null);
+  if (!visual || visual.resolution?.result === 'pending') return null;
+  const tokenId = response?.tokenId ?? receipt.tokenId;
+  const actor = scene.creatures.find(({ id }) => id === tokenId);
   if (!actor) throw new Error('The visual presentation has no committed creature');
   return {
     commandId,
-    tokenId: receipt.tokenId,
+    tokenId,
     kind: 'emote',
     ...visual,
     ...(receipt.from ? { from: receipt.from } : {}),

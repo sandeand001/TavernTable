@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { deserialize, serialize } from 'node:v8';
 import PlayerCommandAdapter from '../../../src/ui/sessions/PlayerCommandAdapter.js';
 import SessionConnection from '../../../src/campaigns/SessionConnection.js';
 import { validatePlayerCommand } from '../../../src/campaigns/PlayerCommandProtocol.js';
 import {
   validatePlayerState,
   validatePlayerCommandResult,
+  scopePlayerReceipt,
 } from '../../../src/campaigns/PlayerPublicProtocol.js';
 
 const root = process.env.TAVERNTABLE_AUTHORITY_TREE || path.resolve(__dirname, '..', '..', '..');
@@ -65,6 +67,25 @@ test('public combat stance intent accepts only reviewed presentation families', 
     actor.combatStance = profile;
     expect(() => validatePlayerState(state)).toThrow();
   }
+});
+
+test('a defensive response does not disclose an attacker outside the authorized public scene', () => {
+  globalThis.structuredClone ??= (value) => deserialize(serialize(value));
+  const receipt = {
+    kind: 'action.use',
+    tokenId: 'defender',
+    attackResponse: {
+      tokenId: 'hidden-attacker',
+      visual: {
+        actionId: 'combat-blade-cycle-a',
+        animationKey: 'combatBladeCycleStep',
+        resolution: { targetId: 'defender', result: 'miss' },
+      },
+    },
+  };
+  const state = { maps: [], publicScene: { actors: [{ id: 'defender' }] } };
+  expect(scopePlayerReceipt(receipt, state)).not.toHaveProperty('attackResponse');
+  expect(receipt.attackResponse.tokenId).toBe('hidden-attacker');
 });
 
 test('adjoining-room previews reject private map metadata and malformed geometry', () => {

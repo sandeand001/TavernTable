@@ -146,10 +146,14 @@ test('only committed attacks and spells start their corresponding creature visua
   expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
   commit.mockRestore();
   const unarmed = await performPlayAction(context, 'attack:unarmed');
-  expect(unarmed.visual.actionId).toBe('action-punch');
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch', {
-    animationKey: unarmed.visual.animationKey,
-  });
+  expect(unarmed.visual.actionId).toBe('combat-unarmed-right');
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    'combat-unarmed-right',
+    {
+      animationKey: unarmed.visual.animationKey,
+    }
+  );
   const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
   const blade = await performPlayAction(context, `attack:${sword}`);
   expect(blade.visual.actionId).toMatch(/^combat-blade-(?:cycle-[ab]|[abc])$/);

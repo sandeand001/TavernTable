@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-Unarmed.glb",
+  "bytes": 546224,
+  "sha256": "63c99ceff6f8627c3b0936c84014522d83888f7e18eff46aca9995f5ac2e5a47",
+  "clips": [
+    {
+      "name": "Punch_Jab",
+      "sources": [
+        "Punch_Jab"
+      ],
+      "sourceDurations": [
+        0.8666666746139526
+      ],
+      "duration": 0.8666666746139526
+    },
+    {
+      "name": "Punch_Cross",
+      "sources": [
+        "Punch_Cross"
+      ],
+      "sourceDurations": [
+        1
+      ],
+      "duration": 1
+    },
+    {
+      "name": "Kick",
+      "sources": [
+        "Kick"
+      ],
+      "sourceDurations": [
+        1.100000023841858
+      ],
+      "duration": 1.100000023841858
+    }
+  ]
+}

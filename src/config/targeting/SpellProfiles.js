@@ -137,6 +137,9 @@ export const COMMON_SPELL_PROFILES = Object.freeze({
     rangeFeet: 0,
     durationFromSpell: true,
     durationTarget: 'caster',
+    replacePrevious: true,
+    coverageNote:
+      'Adds +5 effective AC until the start of your next turn. Normal Reaction and spell costs apply. Damage and Magic Missile immunity are not automated.',
   },
 });
 

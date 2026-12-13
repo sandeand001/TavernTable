@@ -57,6 +57,53 @@ afterEach(() => {
   delete document.body.dataset.sessionRole;
 });
 
+test('an assigned off-view target gets a reaction popout and switches control only after confirmation', async () => {
+  const { app, state, wizardId } = fixture();
+  const targetId = 'owned-defender-off-view';
+  state.observers.push({
+    ...state.observers[0],
+    id: targetId,
+    characterId: wizardId,
+    name: 'Other owned defender',
+  });
+  state.gameplay.defenceRequests = [
+    {
+      sequence: 'pending-owner-hit',
+      tokenId: targetId,
+      characterId: wizardId,
+      name: 'Other owned defender',
+      options: [
+        {
+          actionId: 'defence:pending-owner-hit:pass',
+          decision: 'pass',
+          label: 'Pass',
+          slotLevel: null,
+          slots: [],
+        },
+      ],
+    },
+  ];
+  const choose = jest.spyOn(app, 'chooseObserver').mockImplementation(async (id) => {
+    app.observerId = id;
+  });
+  const send = jest.spyOn(app.commands, 'send').mockResolvedValue({});
+  try {
+    await app.start();
+    expect(choose).not.toHaveBeenCalled();
+    const popup = document.querySelector('[data-defence-prompt]');
+    expect(popup.textContent).toContain('Other owned defender');
+    popup.querySelector('[data-reaction="pass"]').click();
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(choose).toHaveBeenCalledWith(targetId);
+    expect(send).toHaveBeenCalledWith('action.use', targetId, {
+      actionId: 'defence:pending-owner-hit:pass',
+      choice: {},
+    });
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('a compact committed command starts own motion without waiting for full projection hydration', async () => {
   let notify;
   let command;

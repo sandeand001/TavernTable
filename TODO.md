@@ -2852,14 +2852,76 @@ and the Hearthfold cave cases in
         `Sword_Exit`, without repeating an entry before every attack. Preserve
         complete wind-up, impact/recovery, interruption and shared/save behavior.
         These remain visual stances, not the Ready action or extra AC/resources.
-  - [ ] **Complete defensive decisions and broader attack outcomes** - Add the
-        applicable reaction/DM decision and finalization UX, recompute after
-        those decisions, and extend beyond the current single-blade path.
-        Preserve manual damage/HP application.
+  - [ ] **Complete defensive decisions and broader attack outcomes** -
+        **First Shield/Pass increment implemented and verified; needs user UI
+        review (2026-12-12).** Supported single-blade attacks wait
+        for an explicit defender React/Pass decision. Shield uses normal costs,
+        adds non-stacking +5 effective AC, persists and expires on the next own
+        turn; Pass spends no Reaction. Finalization reuses the original die and
+        animation and is shared once through existing action authority.
+        Other defensive effects remain manual before passing. Extend supported
+        reactions and broader attack families without changing manual damage/HP.
+        Shield's Magic Missile immunity is not automated. New visual acceptance
+        remains open; this is not acceptance of future dodge/block choreography.
+        Verification: 250 focused Jest cases plus ten frontend-packaging cases,
+        scoped lint/type/layer checks and native Shield/Pass playback. Native
+        total 11 became a miss after AC 10 -> 15, with one slot/Reaction spent;
+        Pass retained a natural-twenty hit, original cut and timed flinch.
+        Independent saved-state loading retained the bonus and final result,
+        and the next own turn expired the bonus. The isolated acceptance
+        campaign is **Defensive Decisions and Shield (2024)**.
   - [ ] **Measured dodge/block playback** - Prepare compatible defender sources
         and trim/contact/clearance metadata, synchronize both actors to final
         outcomes, and verify bounded alignment and shared-client contact rather
         than guessing from clip names.
+  - [ ] **Owner reaction popouts** - **Needs review; implementation and
+        verification complete (2026-12-12).** Assigned owners and the DM receive an actionable popout,
+        including player-owned targets and eligible off-view owned characters.
+        Confirm through existing owner/view/action authority. Later/Escape
+        snoozes, never passes; a pending-reaction button reopens it. Stale
+        dialogs close after another controller resolves the exchange. Native DM
+        and authenticated owner popouts were verified without opening the
+        defender sheet; owner Shield finalized a total-14 attack as a miss at
+        AC 15, with one slot and Reaction spent. New user review remains open.
+        Combined verification: 359 focused Jest cases plus ten frontend-packaging
+        cases, scoped JS/CSS lint, types, layering and deterministic assets.
+  - [x] **Current equipment-aware unarmed presentation** - **Accepted for the
+        current stage (2026-12-12); further polish is non-blocking.** **Policy updated and verified
+        (2026-12-12):** newly committed unarmed attacks kick whenever any weapon
+        is equipped; only weaponless combatants punch. Keep older committed
+        left-hand strikes compatible instead of rerolling saved visuals.
+        Policy verification: 47 focused unit/actual-host cases pass, including
+        both editions, Shield outcomes, unequipped weapons and saved compatibility.
+        Three Source motions form the
+        deterministic 546,224-byte rig-only UAL1-Unarmed subset. Occupied arms
+        hold their entering guard on per-token retargeted clips; do not mutate
+        shared source clips, equipment or unarmed rules/resources. Actual-rig
+        tests cover striking-limb dominance, preparation and guard recovery.
+        Native left-fist travel was 0.249 tile with the sword hand at 0.00383;
+        full-hands kick foot travel was 0.737 tile, hands below 0.0011. Both
+        kept their visible weapon and equipment.
+        **Contact correction implemented and verified (2026-12-12):**
+        user review found the
+        fist did not reach the target and no hit reaction played. The earlier
+        limb-selection checks were not contact acceptance. Implemented measured
+        fist/foot contact, finalized outcomes, authored approach/recovery and
+        correctly timed defender reactions. Punches close reach with authored
+        lower-body stepping, finish the strike, and retrace the same approach.
+        Hits use actual striking skin; misses remain in place without a fake hit
+        reaction. Native visual inspection confirmed connected left/right
+        punches and kicks, a real recoil, 0.0019-tile fist/skin gap and unchanged HP.
+        User accepted the current tested presentation as good enough for now.
+        This does not close unreviewed appearances or broader attack families.
+        Verification: 386 focused Jest cases plus ten frontend-packaging cases,
+        scoped lint/types/layering, actual posed-skin geometry, miss/no-reaction
+        checks, uneven-frame blade compatibility and punch approach/return paths.
+        The new isolated review campaign is **Measured Unarmed Contact (2024)**,
+        with a real AC-0 dummy, manual HP and ten Sword Tester attacks.
+  - [ ] **Shove animation (last attack-animation priority)** - After the
+        remaining attack/contact/defence choreography above, add a reviewed
+        shove preparation, push and recovery presentation. Reuse the existing
+        edition-specific Shove action and committed outcome; do not invent
+        damage, forced movement, conditions or an extra attack from the clip.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,
