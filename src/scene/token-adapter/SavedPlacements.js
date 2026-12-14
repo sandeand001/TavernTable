@@ -132,7 +132,7 @@ export function combatTargetMatchesScene(scene, visual) {
   if (!targetId) return true;
   const target = scene.creatures.find((actor) => actor.id === targetId);
   if (!target) return false;
-  const contact = visual.contact;
+  const contact = visual.contact ?? visual.defence;
   if (!contact) return true;
   const placement = sceneActorPlacement(scene, target);
   return (
@@ -452,7 +452,10 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   publishStableSharedMovement(adapter, token, from, next, pending.motion.kind);
 }
 
-function recordSharedVisual(token, { actionId, animationKey, cover, contact, resolution }) {
+function recordSharedVisual(
+  token,
+  { actionId, animationKey, cover, contact, defence, resolution }
+) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
   if (!autosave?.ready || library?.store?.wantsSharedPresentations?.(library.campaign.id) !== true)
@@ -467,6 +470,7 @@ function recordSharedVisual(token, { actionId, animationKey, cover, contact, res
     actionId,
     animationKey,
     ...(contact ? { contact: clone(contact) } : {}),
+    ...(defence ? { defence: clone(defence) } : {}),
     ...(resolution ? { resolution: clone(resolution) } : {}),
     placement: cover
       ? {

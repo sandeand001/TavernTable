@@ -211,36 +211,96 @@ test('the chosen blade variant passes both command acknowledgements and shared p
   expect(() => validatePlayerCommandAcknowledgement(acknowledgement)).toThrow(/visual/i);
 });
 
-test('a later receipt cannot expose paired target details once that target is hidden', () => {
-  const previousClone = globalThis.structuredClone;
-  globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
-  try {
-    const visual = {
-      actionId: 'combat-blade-a',
-      animationKey: 'combatBladeRegularA',
-      resolution: { targetId: 'hidden-target', result: 'hit' },
-      contact: {
-        targetId: 'hidden-target',
-        result: 'hit',
-        origin: { x: 1.5, y: 0, z: 0.5 },
-        mapId: 'map-main',
-        facingAngle: Math.PI,
-        weapon: 'sword',
-      },
-    };
-    const receipt = { kind: 'action.use', tokenId: 'attacker', visual };
-    const state = { maps: [{ id: 'map-main' }], publicScene: { actors: [{ id: 'attacker' }] } };
-    expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
-    expect(receipt.visual).toEqual(visual);
-    state.publicScene.actors.push({ id: 'hidden-target' });
-    expect(scopePlayerReceipt(receipt, state).visual).toEqual(visual);
-    state.maps = [];
-    expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
-  } finally {
-    if (previousClone === undefined) delete globalThis.structuredClone;
-    else globalThis.structuredClone = previousClone;
-  }
+test('a matched miss remains a miss through copying and shared validation, without accepting a forged hit or response', () => {
+  const visual = {
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    resolution: { targetId: 'defender', result: 'miss' },
+    defence: {
+      targetId: 'defender',
+      result: 'miss',
+      origin: { x: 1.5, y: 0, z: 0.5 },
+      mapId: 'map-main',
+      facingAngle: Math.PI,
+      weapon: 'sword',
+      actionId: 'combat-evasion',
+      profile: 'upper',
+    },
+  };
+  const copied = copyCombatVisual(visual);
+  const presentation = {
+    ...copied,
+    commandId: 'committed-dodge-command',
+    kind: 'emote',
+    tokenId: 'attacker',
+    placement: {
+      mapId: 'map-main',
+      gridX: 0,
+      gridY: 0,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } },
+    },
+  };
+  expect(validatePlayerVisual(presentation)).toBe(presentation);
+  visual.defence.origin.x = 2.5;
+  expect(copied.defence.origin.x).toBe(1.5);
+  expect(() =>
+    copyCombatVisual({ ...copied, resolution: { targetId: 'defender', result: 'hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...copied, defence: { ...copied.defence, actionId: 'action-hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...copied, defence: { ...copied.defence, profile: 'low' } })
+  ).toThrow(/visual/);
+  const legacy = { ...copied, defence: { ...copied.defence, actionId: 'action-dodge' } };
+  delete legacy.defence.profile;
+  expect(copyCombatVisual(legacy)).toEqual(legacy);
+  expect(() =>
+    copyCombatVisual({ ...copied, contact: { ...copied.defence, result: 'hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    validatePlayerVisual({
+      ...presentation,
+      defence: { ...copied.defence, mapId: 'hidden-map' },
+    })
+  ).toThrow(/paired/i);
 });
+
+test.each(['hit', 'miss'])(
+  'a later %s receipt cannot expose paired target details once that target is hidden',
+  (outcome) => {
+    const previousClone = globalThis.structuredClone;
+    globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
+    try {
+      const visual = {
+        actionId: 'combat-blade-cycle-a',
+        animationKey: 'combatBladeCycleStep',
+        resolution: { targetId: 'hidden-target', result: outcome },
+        [outcome === 'hit' ? 'contact' : 'defence']: {
+          targetId: 'hidden-target',
+          result: outcome,
+          origin: { x: 1.5, y: 0, z: 0.5 },
+          mapId: 'map-main',
+          facingAngle: Math.PI,
+          weapon: 'sword',
+          ...(outcome === 'miss' ? { actionId: 'action-dodge' } : {}),
+        },
+      };
+      const receipt = { kind: 'action.use', tokenId: 'attacker', visual };
+      const state = { maps: [{ id: 'map-main' }], publicScene: { actors: [{ id: 'attacker' }] } };
+      expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
+      expect(receipt.visual).toEqual(visual);
+      state.publicScene.actors.push({ id: 'hidden-target' });
+      expect(scopePlayerReceipt(receipt, state).visual).toEqual(visual);
+      state.maps = [];
+      expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
+    } finally {
+      if (previousClone === undefined) delete globalThis.structuredClone;
+      else globalThis.structuredClone = previousClone;
+    }
+  }
+);
 
 test('paired unarmed contacts accept only the committed limb and cannot smuggle a weapon strike', () => {
   const visual = {

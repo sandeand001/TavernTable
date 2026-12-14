@@ -66,8 +66,25 @@ export function resolveMeleeAttack({
     throw new Error('The target has no valid effective armor class');
   const hit =
     summary.naturalD20 !== 1 && (summary.naturalD20 === 20 || summary.total >= armorClass);
-  if (!hit) return { resolution: { targetId, result: 'miss' } };
+  const result = { resolution: { targetId, result: hit ? 'hit' : 'miss' } };
+  const definition = getManualAction(visual?.actionId);
+  let evasionProfile = definition?.strike?.evasion;
+  if (!hit) {
+    if (!definition?.strike?.defence) return result;
+    const stats = library.stats(defender);
+    const breakdown = stats.armorClassBreakdown;
+    if (
+      summary.naturalD20 === 1 ||
+      breakdown.source === 'statblock' ||
+      summary.total >= Math.min(stats.armorClass, 10 + breakdown.dexterity) ||
+      library.rules.cannotTakeActions(defender) ||
+      !(stats.movementSpeeds.walk > 0) ||
+      defender.conditions.some((condition) => ['restrained', 'grappled'].includes(condition))
+    )
+      evasionProfile = 'whiff';
+  }
   if (
+    hit &&
     !ignoreReactions &&
     reactionsRemaining > 0 &&
     !library.rules.cannotTakeActions(defender) &&
@@ -84,10 +101,9 @@ export function resolveMeleeAttack({
       ))
   )
     return { ...pending, defencePending: true };
-  const result = { resolution: { targetId, result: 'hit' } };
   const mapId = actor.mapId ?? 'map-main';
   const attacker = library.get(actor.characterSheetId);
-  const limb = getManualAction(visual?.actionId)?.strike?.limb;
+  const limb = definition?.strike?.limb;
   const weapon = limb ? null : equippedWeaponVisual(attacker, library.catalog);
   if (
     (target.mapId ?? 'map-main') !== mapId ||
@@ -105,16 +121,25 @@ export function resolveMeleeAttack({
   )
     return result;
   if (!target.world || !['x', 'y', 'z'].every((axis) => Number.isFinite(target.world[axis])))
-    return pending;
+    return hit ? pending : result;
+  const placement = {
+    targetId,
+    result: hit ? 'hit' : 'miss',
+    origin: { ...target.world },
+    mapId,
+    facingAngle: target.facingAngle ?? 0,
+    ...(limb ? { limb } : { weapon }),
+  };
   return {
     ...result,
-    contact: {
-      targetId,
-      result: 'hit',
-      origin: { ...target.world },
-      mapId,
-      facingAngle: target.facingAngle ?? 0,
-      ...(limb ? { limb } : { weapon }),
-    },
+    ...(hit
+      ? { contact: placement }
+      : {
+          defence: {
+            ...placement,
+            actionId: definition.strike.defence,
+            profile: evasionProfile,
+          },
+        }),
   };
 }

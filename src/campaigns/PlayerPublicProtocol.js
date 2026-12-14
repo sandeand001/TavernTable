@@ -738,20 +738,22 @@ export function scopePlayerReceipt(receipt, state) {
   const result = structuredClone(receipt);
   const targetId = result.visual?.resolution?.targetId;
   const maps = new Set(state.maps.map(({ id }) => id));
+  const responsePair =
+    result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
+  const pair = result.visual?.contact ?? result.visual?.defence;
   if (
     result.attackResponse &&
     (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
       !state.publicScene.actors.some(
         (actor) => actor.id === result.attackResponse.visual.resolution.targetId
       ) ||
-      (result.attackResponse.visual.contact &&
-        !maps.has(result.attackResponse.visual.contact.mapId)))
+      (responsePair && !maps.has(responsePair.mapId)))
   )
     delete result.attackResponse;
   if (
     targetId &&
     (!state.publicScene?.actors.some((actor) => actor.id === targetId) ||
-      (result.visual.contact && !maps.has(result.visual.contact.mapId)))
+      (pair && !maps.has(pair.mapId)))
   )
     delete result.visual;
   const placements = [
@@ -915,6 +917,7 @@ export function validatePlayerVisual(entry, maps = null) {
       'actionId',
       'animationKey',
       'contact',
+      'defence',
       'resolution',
       'placement',
       'from',
@@ -933,28 +936,34 @@ export function validatePlayerVisual(entry, maps = null) {
   )
     invalid('The visual presentation is not a canonical actor action');
   validatePlayerPlacement(entry.placement, maps);
-  if (entry.contact !== undefined || entry.resolution !== undefined) {
+  const pair = entry.contact ?? entry.defence;
+  if (
+    entry.contact !== undefined ||
+    entry.defence !== undefined ||
+    entry.resolution !== undefined
+  ) {
     if (
       !isCombatVisual({
         actionId: entry.actionId,
         animationKey: entry.animationKey,
         ...(entry.contact !== undefined ? { contact: entry.contact } : {}),
+        ...(entry.defence !== undefined ? { defence: entry.defence } : {}),
         ...(entry.resolution !== undefined ? { resolution: entry.resolution } : {}),
       }) ||
       entry.resolution?.targetId === entry.tokenId ||
-      (entry.contact && entry.contact.mapId !== entry.placement.mapId)
+      (pair && pair.mapId !== entry.placement.mapId)
     )
       invalid('The paired combat presentation is invalid');
-    const map = entry.contact && maps?.get(entry.contact.mapId);
+    const map = pair && maps?.get(pair.mapId);
     if (map) {
       const tile = map.grid.tileWorldSize;
       validatePlayerPlacement(
         {
-          mapId: entry.contact.mapId,
-          gridX: Math.floor(entry.contact.origin.x / tile),
-          gridY: Math.floor(entry.contact.origin.z / tile),
-          facingAngle: entry.contact.facingAngle,
-          pose: { kind: 'ground', world: entry.contact.origin },
+          mapId: pair.mapId,
+          gridX: Math.floor(pair.origin.x / tile),
+          gridY: Math.floor(pair.origin.z / tile),
+          facingAngle: pair.facingAngle,
+          pose: { kind: 'ground', world: pair.origin },
         },
         maps
       );

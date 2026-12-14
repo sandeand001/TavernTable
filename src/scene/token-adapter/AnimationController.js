@@ -798,16 +798,19 @@ function _startPreparedTokenAction(
   { placement = null, contact = null } = {}
 ) {
   const data = this._tokenAnimationData.get(tokenEntry);
-  const played = this.playTokenAnimation(tokenEntry, key, definition.playback);
+  const playback = contact?.defence
+    ? { ...definition.playback, prepareDuration: contact.prepareDuration }
+    : definition.playback;
+  const played = this.playTokenAnimation(tokenEntry, key, playback);
   if (!played || data.current !== key) throw new Error(`Unable to start action: ${definition.id}`);
   const manual = this._manualAnimationStates.get(tokenEntry);
-  if (definition.playback.prepareDuration) {
+  if (playback.prepareDuration) {
     // Finish the opening-pose blend before consuming authored strike frames.
     const action = data.actions[key];
     action.paused = true;
     manual.preparation = {
       action,
-      duration: definition.playback.prepareDuration,
+      duration: playback.prepareDuration,
       elapsed: 0,
     };
   }
@@ -817,6 +820,7 @@ function _startPreparedTokenAction(
     contact.playing = true;
     contact.targetData.mixer.timeScale = 0;
     contact.frozen = true;
+    this._startCombatDefence(contact);
   }
   this._movementRangeDirty = true;
   if (definition.revertTo || placement) {
@@ -850,8 +854,11 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
   if (!definition) throw new Error(`Unknown manual action: ${commandId}`);
   if (this._getManualAnimationState(tokenEntry)?.furniturePlacement)
     throw new Error('Move the creature to stand up before playing a full-body action');
-  if (options.contact) {
-    await this._waitForCombatContact(tokenEntry, options.contact.targetId);
+  const paired = options.contact ?? options.defence;
+  if (options.contact && options.defence)
+    throw new Error('A melee visual cannot hit and dodge the same strike');
+  if (paired) {
+    await this._waitForCombatContact(tokenEntry, paired.targetId);
     this._clearManualAnimationState(tokenEntry);
   } else this._cancelCombatContact(tokenEntry);
   const data = this._tokenAnimationData.get(tokenEntry);
@@ -903,7 +910,7 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     const descriptors = [definition.animation, definition.returnAnimation].filter(Boolean);
     for (const descriptor of descriptors) {
       const prepared =
-        descriptor.key === key && descriptor.stepApproach && !options.contact
+        descriptor.key === key && descriptor.stepApproach && !paired
           ? { ...descriptor, key: `${key}InPlace`, stepApproach: undefined }
           : descriptor;
       if (descriptor.key === key) playbackKey = prepared.key;
@@ -927,21 +934,23 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     if (definition.revertTo && !data.actions[definition.revertTo]) {
       throw new Error(`Manual action recovery is unavailable: ${definition.revertTo}`);
     }
-    if (options.contact) {
-      contact = await this._prepareCombatContact(
-        tokenEntry,
-        definition,
-        playbackKey,
-        options.contact
-      );
+    if (paired) {
+      contact = await this._prepareCombatContact(tokenEntry, definition, playbackKey, paired);
       requireGrounded();
     }
-    this._startPreparedTokenAction(tokenEntry, definition, playbackKey, { placement, contact });
+    this._startPreparedTokenAction(tokenEntry, definition, playbackKey, {
+      placement,
+      contact,
+    });
     if (options.approved !== true)
       this.recordSharedVisual(tokenEntry, {
         actionId: commandId,
         animationKey: key,
-        ...(contact ? { contact: contact.contact } : {}),
+        ...(contact
+          ? {
+              [contact.contact.result === 'miss' ? 'defence' : 'contact']: contact.contact,
+            }
+          : {}),
         ...(options.resolution ? { resolution: options.resolution } : {}),
         ...(placement ? { cover: placement } : {}),
       });

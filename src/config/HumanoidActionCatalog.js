@@ -50,9 +50,13 @@ export const COMBAT_STANCES = Object.freeze({
     ...stanceClip('combatUnarmedIdle', UAL1_STANCES, 'PunchKick_Enter'),
     holdAt: 'end',
   },
-  magic: stanceClip('combatMagicIdle', UAL1_STANCES, 'Spell_Simple_Idle_Loop'),
+  magic: stanceClip('combatMagicIdle', UAL1_STANCES, 'Idle_Loop'),
   ranged: stanceClip('combatRangedIdle', UAL2_STANCES, 'Bow_Aim_Neutral'),
   shield: stanceClip('combatShieldIdle', UAL2_STANCES, 'Idle_Shield_Loop'),
+});
+
+export const COMBAT_EVASION = Object.freeze({
+  id: 'combat-evasion',
 });
 
 const FURNITURE_ANIMATIONS = Object.fromEntries(
@@ -391,7 +395,12 @@ export const MANUAL_ACTIONS = [
     label: `Blade strike ${variant.toUpperCase()}`,
     description: 'A committed one-handed blade strike with its authored recovery.',
     animation: combatClip(key, UAL2_MELEE, clipName),
-    strike: { impactTime: BLADE_IMPACT_TIMES[variant] },
+    strike: {
+      impactTime: BLADE_IMPACT_TIMES[variant],
+      ...(variant !== 'a'
+        ? { defence: COMBAT_EVASION.id, evasion: variant === 'b' ? 'low' : 'upper' }
+        : {}),
+    },
     playback: {
       ...VISUAL_PLAYBACK,
       prepareDuration: variant === 'b' ? 0.4 : 0.3,
@@ -418,6 +427,8 @@ export const MANUAL_ACTIONS = [
       alignmentStart: 8 / 30,
       recoveryStart: 24 / 30,
       reverseStep: variant === 'a',
+      defence: COMBAT_EVASION.id,
+      evasion: 'upper',
     },
     playback: VISUAL_PLAYBACK,
     revertTo: 'idle',
@@ -433,10 +444,7 @@ export const HUMANOID_ANIMATIONS = {
   ...Object.fromEntries(
     MANUAL_ACTIONS.flatMap((action) =>
       [action.animation, action.returnAnimation].filter(Boolean)
-    ).map((animation) => {
-      const { key, ...descriptor } = animation;
-      return [key, descriptor];
-    })
+    ).map(({ key, ...descriptor }) => [key, descriptor])
   ),
 };
 

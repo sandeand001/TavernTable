@@ -1,6 +1,12 @@
 import * as three from 'three';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinConfig.js';
 import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
+import CampaignWorld from '../../../../src/campaigns/CampaignWorld.js';
+import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
+import { sceneState } from '../../../helpers/sceneState.js';
+import * as EvasionMotion from '../../../../src/scene/token-adapter/StationaryEvasion.js';
+import { verifyStationaryEvasion } from '../../../../src/scene/token-adapter/MeleeContact.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -51,10 +57,13 @@ function measureBodyContact(points, body, attackerPosition) {
   const triangle = new three.Triangle();
   const closest = new three.Vector3();
   const intersection = new three.Vector3();
-  const rays = points.map((point) => {
-    const origin = new three.Vector3(attackerPosition.x, point.y, attackerPosition.z);
-    return new three.Ray(origin, point.clone().sub(origin).normalize());
-  });
+  const rays =
+    attackerPosition &&
+    points.map((point) => {
+      const origin = new three.Vector3(attackerPosition.x, point.y, attackerPosition.z);
+      return new three.Ray(origin, point.clone().sub(origin).normalize());
+    });
+  const triangleBounds = new three.Box3();
   const first = points.map(() => Infinity);
   let distance = Infinity;
   body.traverse((mesh) => {
@@ -68,26 +77,34 @@ function measureBodyContact(points, body, attackerPosition) {
     const at = (index) => vertices[geometry.index?.getX(index) ?? index];
     for (let index = 0; index < count; index += 3) {
       triangle.set(at(index), at(index + 1), at(index + 2));
+      triangleBounds.setFromPoints([triangle.a, triangle.b, triangle.c]).expandByScalar(1e-9);
       for (const [at, point] of points.entries()) {
-        distance = Math.min(
-          distance,
-          triangle.closestPointToPoint(point, closest).distanceTo(point)
-        );
-        if (rays[at].intersectTriangle(triangle.a, triangle.b, triangle.c, false, intersection))
+        if (triangleBounds.distanceToPoint(point) < distance)
+          distance = Math.min(
+            distance,
+            triangle.closestPointToPoint(point, closest).distanceTo(point)
+          );
+        if (
+          rays &&
+          rays[at].intersectBox(triangleBounds, intersection) &&
+          rays[at].intersectTriangle(triangle.a, triangle.b, triangle.c, false, intersection)
+        )
           first[at] = Math.min(first[at], intersection.distanceTo(rays[at].origin));
       }
     }
   });
   return {
     gap: distance,
-    penetrating: first.some((surface, index) => {
-      const length = points[index].distanceTo(rays[index].origin);
-      return length >= surface - 1e-6 && length - surface < 0.015;
-    }),
+    penetrating:
+      rays &&
+      first.some((surface, index) => {
+        const length = points[index].distanceTo(rays[index].origin);
+        return length >= surface - 1e-6 && length - surface < 0.015;
+      }),
   };
 }
 
-async function pair(type, weaponStyle) {
+async function pair(type, weaponStyle, defenderType = 'mannequin') {
   const f = await createHumanoidFixture({
     type,
     height: 0,
@@ -98,14 +115,14 @@ async function pair(type, weaponStyle) {
   await f.adapter.refreshTokenWeapon(f.token);
   const target = {
     id: 'contact-target',
-    type: 'mannequin',
+    type: defenderType,
     gridX: f.token.gridX + 1,
     gridY: f.token.gridY,
     facingAngle: Math.PI,
     world: { ...f.token.world, x: f.token.world.x + 1 },
   };
   f.gm.placedTokens.push(target);
-  const config = TOKEN_3D_MODELS.mannequin;
+  const config = TOKEN_3D_MODELS[defenderType];
   await f.adapter._create3DToken(target, f.gm.threeSceneManager.scene, {
     ...config,
     animations: { idle: config.animations.idle, actionHit: config.animations.actionHit },
@@ -120,9 +137,50 @@ async function pair(type, weaponStyle) {
   return { ...f, target, targetData };
 }
 
+async function reviewPair(oppositeSide, targetStance = 'unarmed') {
+  const f = await pair('knight', 'sword');
+  const scene = sceneState({ ruleset: '2024' });
+  scene.creatures = [];
+  scene.tokenCounters = { nextId: 0, types: [] };
+  scene.grid = { cols: 11, rows: 7, tileWorldSize: 1 };
+  scene.terrain.heights = Array.from({ length: 7 }, () => Array(11).fill(0));
+  const library = new CharacterLibrary({ ruleset: '2024', catalog: [], storage: localStorage });
+  f.gm.campaignWorld = CampaignWorld.fromScene(scene, { ruleset: '2024', library });
+  f.gm.campaignMapId = 'map-main';
+  f.gm.terrainEngine = { geometry: f.gm.campaignWorld.getMapGeometry('map-main') };
+  for (const [token, x] of [
+    [f.token, oppositeSide ? 3.5 : 1.5],
+    [f.target, 2.5],
+  ]) {
+    token.mapId = 'map-main';
+    token.world = { x, y: 0, z: 3.5 };
+    token.gridX = Math.floor(x);
+    token.gridY = 3;
+    f.adapter._positionMesh(token.__threeMesh, token);
+  }
+  if (oppositeSide) {
+    f.token.facingAngle = -Math.PI;
+    f.adapter.updateTokenOrientation(f.token, { record: false });
+  }
+  f.token.publicCombatStance = 'melee';
+  f.target.publicCombatStance = targetStance;
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 30; frame++) {
+    stepHumanoid(f, 1 / 60);
+    f.adapter._neutralizeRootMotion(f.target);
+  }
+  return f;
+}
+
 function strikingSkin(root, limb) {
   const prefix =
-    limb === 'left-hand' ? 'LeftHand' : limb === 'right-hand' ? 'RightHand' : 'RightFoot';
+    limb === 'head'
+      ? 'Head'
+      : limb === 'left-hand'
+        ? 'LeftHand'
+        : limb === 'right-hand'
+          ? 'RightHand'
+          : 'RightFoot';
   const points = [];
   root.traverse((mesh) => {
     if (!mesh.isSkinnedMesh || !mesh.visible) return;
@@ -146,6 +204,296 @@ function strikingSkin(root, limb) {
   });
   return points;
 }
+
+test.each([-1, 1])('a high sway leans across the swing path (travel: %s)', async (travel) => {
+  const f = await pair('knight', 'sword');
+  const targetMesh = f.target.__threeMesh;
+  const bonePosition = (root, name) =>
+    root.getObjectByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
+  const command = getManualAction('combat-blade-cycle-b');
+  const plan = {
+    target: f.target,
+    targetMesh,
+    targetData: f.targetData,
+    contact: { origin: f.target.world, profile: 'upper' },
+    attackerWorld: f.token.world,
+    strikeHeight: bonePosition(targetMesh, 'Spine').y + 0.15,
+    strikeTravel: new three.Vector3(0, 0, travel * 0.2),
+    impactTime: command.strike.impactTime,
+    recoveryStart: command.strike.recoveryStart,
+    duration: 1.5,
+  };
+  const [sway] = await EvasionMotion.stationaryEvasionOptions(f.adapter, plan, command, three);
+  expect(sway.kind).toMatch(/^sway/);
+  const start = bonePosition(sway.preview, 'Head');
+  sway.pose(sway.preview, sway.peak);
+  const movement = bonePosition(sway.preview, 'Head').sub(start);
+  expect(movement.z * travel).toBeGreaterThan(0.05);
+  expect(movement.x).toBeGreaterThan(0);
+});
+
+test.each([
+  ['knight', 'sword', 'combat-blade-cycle-a', 1, 'hop'],
+  ['knight', 'sword', 'combat-blade-cycle-b', 1, 'hop'],
+  ['knight', 'sword', 'combat-blade-b', 1, 'hop'],
+  ['knight', 'sword', 'combat-blade-c', 1, 'hop'],
+  ['mutant', 'axe', 'combat-blade-b', 1, 'hop'],
+  ['knight', 'dagger', 'combat-blade-cycle-a', 1, 'hop'],
+  ['knight', 'sword', 'combat-blade-cycle-b', 0.75, 'sway'],
+  ['knight', 'sword', 'combat-blade-c', 1, 'whiff'],
+])(
+  '%s %s %s uses an in-place response against a %s-scale defender (%s)',
+  async (type, style, command, defenderScale, expectedKind) => {
+    const f = await pair(type, style);
+    f.target.__threeMesh.scale.multiplyScalar(defenderScale);
+    f.target.__threeMesh.updateMatrixWorld(true);
+    const guard = cloneSkeleton(f.target.__threeMesh);
+    guard.updateMatrixWorld(true);
+    const head = f.target.__threeMesh.getObjectByName('mixamorigHead');
+    const height = head.getWorldPosition(new three.Vector3()).y;
+    const root = f.target.__threeMesh.getObjectByName('mixamorigHips');
+    const rootOrigin = root.getWorldPosition(new three.Vector3());
+    const chest = f.target.__threeMesh.getObjectByName('mixamorigSpine2');
+    const chestStartInverse = chest.getWorldQuaternion(new three.Quaternion()).invert();
+    const knee = f.target.__threeMesh.getObjectByName('mixamorigLeftLeg');
+    const kneeStart = knee.quaternion.clone();
+    const headSkin = strikingSkin(f.target.__threeMesh, 'head')[0];
+    expect(headSkin).toBeDefined();
+    const surfaceOrigin = headSkin.mesh
+      .getVertexPosition(headSkin.index, new three.Vector3())
+      .applyMatrix4(headSkin.mesh.matrixWorld);
+    const feet = ['LeftToeBase', 'RightToeBase'].map((name) =>
+      f.target.__threeMesh.getObjectByName(`mixamorig${name}`)
+    );
+    const planted = feet.map((bone) => bone.getWorldPosition(new three.Vector3()));
+    const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+    await f.adapter.playTokenAction(f.token, command, {
+      approved: true,
+      defence: {
+        targetId: f.target.id,
+        result: 'miss',
+        origin: { ...f.target.world },
+        mapId: 'map-main',
+        facingAngle: f.target.facingAngle,
+        weapon: style,
+        actionId: getManualAction(command).strike.defence,
+        profile: expectedKind === 'whiff' ? 'whiff' : getManualAction(command).strike.evasion,
+      },
+    });
+    const active = f.adapter._getManualAnimationState(f.token);
+    const plan = active.combatPlacement;
+    expect(plan.defence.kind).toMatch(new RegExp(`^${expectedKind}`));
+    let maximumEvasion = 0;
+    let maximumFootMotion = 0;
+    let hipLoad = 0;
+    let kneeFlex = 0;
+    let impactTurn = 0;
+    let verticalMotion = 0;
+    let surfaceMotion = 0;
+    let clearance = Infinity;
+    let standingContact = Infinity;
+    let measuredImpact = false;
+    const cutting = bladeVertices(f.mesh.getObjectByName('EquippedWeapon'));
+    const stride = Math.max(1, Math.ceil(cutting.length / 24));
+    const stencil = cutting.filter((_, index) => index % stride === 0);
+    const impactTime = getManualAction(command).strike.impactTime;
+    const probes = [impactTime - 0.1, impactTime, impactTime + 0.1];
+    let probe = 0;
+    for (let frame = 0; frame < 480; frame++) {
+      stepHumanoid(f, 1 / 120);
+      f.adapter._neutralizeRootMotion(f.target);
+      f.target.__threeMesh.updateMatrixWorld(true);
+      const rootPosition = root.getWorldPosition(new three.Vector3());
+      verticalMotion = Math.max(verticalMotion, rootPosition.y - rootOrigin.y);
+      surfaceMotion = Math.max(
+        surfaceMotion,
+        headSkin.mesh
+          .getVertexPosition(headSkin.index, new three.Vector3())
+          .applyMatrix4(headSkin.mesh.matrixWorld)
+          .distanceTo(surfaceOrigin)
+      );
+      if (expectedKind === 'sway') {
+        for (const [index, bone] of feet.entries())
+          maximumFootMotion = Math.max(
+            maximumFootMotion,
+            bone.getWorldPosition(new three.Vector3()).distanceTo(planted[index])
+          );
+        hipLoad = Math.max(hipLoad, rootOrigin.y - rootPosition.y);
+        kneeFlex = Math.max(kneeFlex, knee.quaternion.angleTo(kneeStart));
+      }
+      maximumEvasion = Math.max(
+        maximumEvasion,
+        Math.hypot(rootPosition.x - rootOrigin.x, rootPosition.z - rootOrigin.z)
+      );
+      const manual = f.adapter._getManualAnimationState(f.token);
+      const action = manual && f.data.actions[manual.key];
+      if (action?.time >= probes[probe]) {
+        probe++;
+        const points = stencil.map((point) =>
+          point.local.clone().applyMatrix4(point.mesh.matrixWorld)
+        );
+        const metal = new three.Box3().setFromObject(
+          f.mesh.getObjectByName('EquippedWeapon'),
+          true
+        );
+        const body = new three.Box3().setFromObject(f.target.__threeMesh, true);
+        const gap = Math.hypot(
+          ...['x', 'y', 'z'].map((axis) =>
+            Math.max(0, metal.min[axis] - body.max[axis], body.min[axis] - metal.max[axis])
+          )
+        );
+        clearance = Math.min(
+          clearance,
+          gap > 0.02 ? gap : measureBodyContact(points, f.target.__threeMesh).gap
+        );
+        if (manual.combatPlacement?.impacted && !measuredImpact) {
+          standingContact = measureBodyContact(
+            cutting.map((point) => point.local.clone().applyMatrix4(point.mesh.matrixWorld)),
+            guard
+          ).gap;
+          if (expectedKind === 'sway') {
+            const rotation = chest
+              .getWorldQuaternion(new three.Quaternion())
+              .multiply(chestStartInverse);
+            impactTurn = 2 * Math.atan2(rotation.y * Math.sign(rotation.w), Math.abs(rotation.w));
+          }
+          measuredImpact = true;
+        }
+      }
+      expect(f.targetData.current).not.toMatch(/^combatHitReaction/);
+      expect(f.token.world).toEqual(before.attacker);
+      expect(f.target.world).toEqual(before.target);
+    }
+    expect(maximumEvasion).toBeLessThan(0.001);
+    if (expectedKind === 'sway') {
+      expect(maximumFootMotion).toBeLessThan(0.001);
+      expect(surfaceMotion).toBeGreaterThan(0.08);
+      expect(Math.abs(plan.strikeTravel.z)).toBeGreaterThan(0.025);
+      expect(impactTurn * Math.sign(plan.strikeTravel.z)).toBeGreaterThan(0.12);
+      expect(kneeFlex).toBeGreaterThan(0.08);
+      expect(hipLoad).toBeGreaterThan(0.012);
+      expect(hipLoad).toBeLessThan(0.07);
+    } else if (expectedKind === 'hop') {
+      expect(verticalMotion).toBeGreaterThan(0.3);
+      expect(verticalMotion).toBeLessThanOrEqual(0.601);
+    } else {
+      expect(verticalMotion).toBeLessThan(0.001);
+      expect(surfaceMotion).toBeLessThan(0.001);
+    }
+    expect(clearance).toBeGreaterThan(0.02);
+    expect(standingContact).toBeLessThan(0.2);
+    expect(head.getWorldPosition(new three.Vector3()).y).toBeCloseTo(height, 2);
+    expect(f.targetData.mixer.timeScale).toBe(1);
+    expect(f.adapter._combatContacts?.size ?? 0).toBe(0);
+  },
+  120000
+);
+
+test('review-world guarded low miss has a coordinated hop and bounded preparation work', async () => {
+  const f = await reviewPair(true, 'magic');
+  const body = f.target.__threeMesh;
+  const bone = (name) => body.getObjectByName(`mixamorig${name}`);
+  const point = (name) => bone(name).getWorldPosition(new three.Vector3());
+  const hip = point('Hips');
+  const torso = bone('Spine').quaternion.clone();
+  const sides = ['Left', 'Right'];
+  const wrists = sides.map((side) => point(`${side}Hand`).sub(hip));
+  expect(f.targetData.current).toBe('combatMagicIdle');
+  const obstacles = jest.spyOn(f.gm.campaignWorld, 'getObstacles');
+  const command = 'combat-blade-cycle-a';
+  const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+  await f.adapter.playTokenAction(f.token, command, {
+    resolution: { targetId: f.target.id, result: 'miss' },
+    defence: {
+      targetId: f.target.id,
+      result: 'miss',
+      origin: { ...f.target.world },
+      mapId: 'map-main',
+      facingAngle: f.target.facingAngle,
+      weapon: 'sword',
+      actionId: getManualAction(command).strike.defence,
+      profile: getManualAction(command).strike.evasion,
+    },
+  });
+  const sceneQueries = obstacles.mock.calls.length;
+  obstacles.mockRestore();
+  const plan = f.adapter._getManualAnimationState(f.token).combatPlacement;
+  const action = f.data.actions[plan.key];
+  let compression = 0;
+  for (let frame = 0; action.time < plan.impactTime - 1e-6 && frame < 240; frame++) {
+    stepHumanoid(f);
+    compression = Math.max(compression, hip.y - point('Hips').y);
+  }
+  const atPeak = point('Hips');
+  const armTravel = sides.map((side, index) =>
+    point(`${side}Hand`).sub(atPeak).distanceTo(wrists[index])
+  );
+  const torsoTurn = bone('Spine').quaternion.angleTo(torso);
+  let landingCompression = 0;
+  for (let frame = 0; plan.playing && frame < 240; frame++) {
+    stepHumanoid(f);
+    if (plan.playing) landingCompression = Math.max(landingCompression, hip.y - point('Hips').y);
+  }
+  expect(plan.defence.kind).toBe('hop');
+  expect(Math.hypot(atPeak.x - hip.x, atPeak.z - hip.z)).toBeLessThan(0.001);
+  expect(atPeak.y - hip.y).toBeGreaterThan(0.3);
+  expect(Math.min(...armTravel)).toBeGreaterThan(0.06);
+  expect(torsoTurn).toBeGreaterThan(0.12);
+  expect(compression).toBeGreaterThan(0.02);
+  expect(landingCompression).toBeGreaterThan(0.02);
+  expect(sceneQueries).toBeLessThanOrEqual(4);
+  expect(f.adapter._combatContacts.size).toBe(0);
+  expect(f.targetData.current).toBe('combatMagicIdle');
+  expect(f.targetData.mixer.timeScale).toBe(1);
+  expect(f.token.world).toEqual(before.attacker);
+  expect(f.target.world).toEqual(before.target);
+}, 120000);
+
+test('the standing cut clears the neutral caster on the real map facing the attacker', async () => {
+  const f = await reviewPair(true, 'magic');
+  f.target.facingAngle = 0;
+  f.adapter.updateTokenOrientation(f.target, { record: false });
+  const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+  await f.adapter.playTokenAction(f.token, 'combat-blade-cycle-b', {
+    resolution: { targetId: f.target.id, result: 'miss' },
+    defence: {
+      ...contact(f, 'sword'),
+      result: 'miss',
+      actionId: 'combat-evasion',
+      profile: 'upper',
+    },
+  });
+  const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
+  expect(plan.defence.kind).toMatch(/^(?:hop|sway)/);
+  for (let frame = 0; plan.playing && frame < 240; frame++) stepHumanoid(f, 1 / 120);
+  expect(plan.playing).toBe(false);
+  expect(f.targetData.current).toBe('combatMagicIdle');
+  expect(f.token.world).toEqual(before.attacker);
+  expect(f.target.world).toEqual(before.target);
+}, 120000);
+
+test.each(
+  ['cycle-a', 'cycle-b', 'b', 'c'].flatMap((variant) => [
+    [variant, false],
+    [variant, true],
+  ])
+)(
+  'review-world blade %s hit produces its target reaction (opposite side: %s)',
+  async (variant, reversed) => {
+    const f = await reviewPair(reversed);
+    await f.adapter.playTokenAction(f.token, `combat-blade-${variant}`, {
+      contact: contact(f, 'sword'),
+      resolution: { targetId: f.target.id, result: 'hit' },
+    });
+    let reacted = false;
+    for (let frame = 0; frame < 240; frame++) {
+      stepHumanoid(f, 1 / 120);
+      f.adapter._neutralizeRootMotion(f.target);
+      reacted ||= f.targetData.current.startsWith('combatHitReaction');
+    }
+    expect(reacted).toBe(true);
+  }
+);
 
 test.each([
   ['knight', 'sword', 'left', 'left-hand'],
@@ -452,23 +800,32 @@ test('removing the target during wind-up releases both the animation reservation
   expect(f.data.current).toBe('idle');
 });
 
-test('cancelling a modular preparation releases the defender and allows the cut to play again', async () => {
-  const f = await pair('knight', 'sword');
-  await f.adapter.playTokenAction(f.token, 'combat-blade-b', {
-    approved: true,
-    contact: contact(f, 'sword'),
-  });
-  stepHumanoid(f, 0.1);
-  expect(f.data.actions.combatBladeRegularB.time).toBe(0);
-  expect(f.targetData.mixer.timeScale).toBe(0);
-  f.adapter.releaseTokenVisual(f.target);
-  expect(f.targetData.mixer.timeScale).toBe(1);
-  expect(f.adapter._combatContacts.size).toBe(0);
-  expect(f.data.current).toBe('idle');
-  await f.adapter.playTokenAction(f.token, 'combat-blade-b', { approved: true });
-  for (let frame = 0; frame < 60; frame++) stepHumanoid(f);
-  expect(f.data.actions.combatBladeRegularB.time).toBeGreaterThan(0);
-});
+test.each(['hit', 'miss'])(
+  'cancelling a modular %s preparation releases the defender and allows the cut to play again',
+  async (outcome) => {
+    const f = await pair('knight', 'sword');
+    await f.adapter.playTokenAction(f.token, 'combat-blade-b', {
+      approved: true,
+      [outcome === 'hit' ? 'contact' : 'defence']: {
+        ...contact(f, 'sword'),
+        result: outcome,
+        ...(outcome === 'miss' ? { actionId: 'action-dodge' } : {}),
+      },
+    });
+    stepHumanoid(f, 0.1);
+    const manual = f.adapter._getManualAnimationState(f.token);
+    expect(f.data.actions[manual.key].time).toBe(0);
+    expect(f.targetData.mixer.timeScale).toBe(0);
+    f.adapter.releaseTokenVisual(f.target);
+    expect(f.targetData.mixer.timeScale).toBe(1);
+    expect(f.adapter._combatContacts.size).toBe(0);
+    expect(f.data.current).toBe('idle');
+    await f.adapter.playTokenAction(f.token, 'combat-blade-b', { approved: true });
+    for (let frame = 0; frame < 60; frame++) stepHumanoid(f);
+    expect(f.data.actions.combatBladeRegularB.time).toBeGreaterThan(0);
+  },
+  60000
+);
 
 test('a target that moves after preparation is not hit at its obsolete position', async () => {
   const f = await pair('knight', 'sword');
@@ -486,41 +843,147 @@ test('a target that moves after preparation is not hit at its obsolete position'
   expect(f.data.current).toBe('idle');
 });
 
-test('shared hit metadata uses canonical placements and stale target snapshots are discarded', async () => {
+test.each(['hit', 'miss'])(
+  'shared %s metadata uses canonical placements and stale target snapshots are discarded',
+  async (outcome) => {
+    const f = await pair('knight', 'sword');
+    f.gm.sceneAutosave = {
+      ready: true,
+      changed: jest.fn(),
+      library: {
+        campaign: { id: 'contact-test' },
+        store: { wantsSharedPresentations: () => true },
+      },
+    };
+    await f.adapter.playTokenAction(f.token, 'combat-blade-b', {
+      [outcome === 'hit' ? 'contact' : 'defence']: {
+        ...contact(f, 'sword'),
+        result: outcome,
+        ...(outcome === 'miss' ? { actionId: 'action-dodge' } : {}),
+      },
+      resolution: { targetId: f.target.id, result: outcome },
+    });
+    for (let frame = 0; frame < 8; frame++) {
+      stepHumanoid(f, 1 / 30);
+      f.adapter._neutralizeRootMotion(f.target);
+    }
+    const scene = {
+      version: 1,
+      creatures: [f.token, f.target].map((token) => ({
+        id: token.id,
+        gridX: token.gridX,
+        gridY: token.gridY,
+        facingAngle: token.facingAngle,
+        pose: { kind: 'ground', world: { ...token.world } },
+      })),
+    };
+    const published = f.adapter.getSharedPresentations(scene);
+    expect(published).toHaveLength(1);
+    expect(published[0].resolution).toEqual({ targetId: f.target.id, result: outcome });
+    expect(published[0][outcome === 'hit' ? 'contact' : 'defence'].origin).toEqual(f.target.world);
+    expect(published[0].placement.pose.world).toEqual(f.token.world);
+    scene.creatures[1].pose.world.x += 1;
+    expect(f.adapter.getSharedPresentations(scene)).toEqual([]);
+    expect(f.adapter._sharedVisualPresentations.size).toBe(0);
+    f.adapter._cancelCombatContact(f.token);
+  },
+  60000
+);
+
+test('a low ceiling rejects an unsafe hop without moving or reserving either actor', async () => {
   const f = await pair('knight', 'sword');
-  f.gm.sceneAutosave = {
-    ready: true,
-    changed: jest.fn(),
-    library: {
-      campaign: { id: 'contact-test' },
-      store: { wantsSharedPresentations: () => true },
-    },
+  const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+  f.gm.placeableMeshPool = {
+    targetingCoverBounds: () => [{ min: { x: 6, y: 0.95, z: 4 }, max: { x: 7, y: 1.8, z: 5 } }],
   };
-  await f.adapter.playTokenAction(f.token, 'combat-blade-b', {
-    contact: contact(f, 'sword'),
-    resolution: { targetId: f.target.id, result: 'hit' },
-  });
-  for (let frame = 0; frame < 8; frame++) {
-    stepHumanoid(f, 1 / 30);
-    f.adapter._neutralizeRootMotion(f.target);
+  const actual = EvasionMotion.stationaryEvasionOptions;
+  const probe = jest
+    .spyOn(EvasionMotion, 'stationaryEvasionOptions')
+    .mockImplementation(async (...args) =>
+      (await actual(...args)).filter((option) => option.kind === 'hop')
+    );
+  try {
+    await expect(
+      f.adapter.playTokenAction(f.token, 'combat-blade-cycle-a', {
+        approved: true,
+        defence: { ...contact(f, 'sword'), result: 'miss', actionId: 'action-dodge' },
+      })
+    ).rejects.toThrow(/clear supported space.*stationary evasion/);
+    expect(f.adapter._combatContacts.size).toBe(0);
+    expect(f.targetData.mixer.timeScale).toBe(1);
+    expect(f.token.world).toEqual(before.attacker);
+    expect(f.target.world).toEqual(before.target);
+  } finally {
+    probe.mockRestore();
   }
-  const scene = {
-    version: 1,
-    creatures: [f.token, f.target].map((token) => ({
-      id: token.id,
-      gridX: token.gridX,
-      gridY: token.gridY,
-      facingAngle: token.facingAngle,
-      pose: { kind: 'ground', world: { ...token.world } },
-    })),
+}, 60000);
+
+test('a new obstruction after planning starts is rechecked before the dodge plays', async () => {
+  const f = await pair('knight', 'sword');
+  let obstructed = false;
+  f.gm.placeableMeshPool = {
+    targetingCoverBounds: () =>
+      obstructed ? [{ min: { x: 6, y: 0.4, z: 4 }, max: { x: 7, y: 1.8, z: 5 } }] : [],
   };
-  const published = f.adapter.getSharedPresentations(scene);
-  expect(published).toHaveLength(1);
-  expect(published[0].resolution).toEqual({ targetId: f.target.id, result: 'hit' });
-  expect(published[0].contact.origin).toEqual(f.target.world);
-  expect(published[0].placement.pose.world).toEqual(f.token.world);
-  scene.creatures[1].pose.world.x += 1;
-  expect(f.adapter.getSharedPresentations(scene)).toEqual([]);
-  expect(f.adapter._sharedVisualPresentations.size).toBe(0);
-  f.adapter._cancelCombatContact(f.token);
-});
+  const original = EvasionMotion.stationaryEvasionOptions;
+  const probe = jest
+    .spyOn(EvasionMotion, 'stationaryEvasionOptions')
+    .mockImplementation(async (...args) => {
+      const options = await original(...args);
+      obstructed = true;
+      return options;
+    });
+  try {
+    await expect(
+      f.adapter.playTokenAction(f.token, 'combat-blade-cycle-a', {
+        approved: true,
+        defence: { ...contact(f, 'sword'), result: 'miss', actionId: 'action-dodge' },
+      })
+    ).rejects.toThrow(/melee space changed/);
+    expect(f.adapter._combatContacts.size).toBe(0);
+    expect(f.targetData.mixer.timeScale).toBe(1);
+    expect(f.adapter._getManualAnimationState(f.token)).toBeNull();
+  } finally {
+    probe.mockRestore();
+  }
+}, 60000);
+
+test('a response that clears impact but returns through the follow-through is rejected', async () => {
+  const f = await pair('knight', 'sword');
+  await f.adapter.playTokenAction(f.token, 'combat-blade-cycle-a', {
+    approved: true,
+    defence: { ...contact(f, 'sword'), result: 'miss', actionId: 'action-dodge' },
+  });
+  const plan = f.adapter._getManualAnimationState(f.token).combatPlacement;
+  const original = plan.defence;
+  const preview = new three.Group();
+  f.mesh.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
+  const model = await f.adapter._cloneTemplate(f.data.templateRoot);
+  preview.add(model);
+  model
+    .getObjectByName('mixamorigRightHand')
+    .add(f.mesh.getObjectByName('EquippedWeapon').clone(true));
+  const bad = {
+    ...original,
+    pose: (root, elapsed) => {
+      if (elapsed > original.peak + 0.001 && elapsed < original.peak + 0.05) {
+        original.restore(root);
+        root.getObjectByName('mixamorigSpine').scale.multiplyScalar(3);
+        root.updateMatrixWorld(true);
+      } else original.pose(root, elapsed);
+    },
+    poseKey: (elapsed) =>
+      elapsed > original.peak + 0.001 && elapsed < original.peak + 0.05
+        ? 'unsafe-return'
+        : original.poseKey(elapsed),
+  };
+  try {
+    expect(await verifyStationaryEvasion(f.adapter, plan, preview, bad, three)).toMatch(
+      /full weapon sweep/
+    );
+  } finally {
+    f.adapter._cancelCombatContact(f.token);
+  }
+  expect(f.adapter._combatContacts.size).toBe(0);
+  expect(f.targetData.mixer.timeScale).toBe(1);
+}, 60000);

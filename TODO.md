@@ -2709,6 +2709,13 @@ and the Hearthfold cave cases in
       fallbacks until replacements pass review. Track this work here, not as a
       second weapons/combat implementation; see the
       [rollout plan](./docs/proposals/quaternius-animation-rollout.md#ual-03-equipment-aware-combat-and-committed-reactions).
+      **Additional clip batches cataloged (2026-12-13):** UAL2 light sword
+      cuts and recoveries; heavy cuts for greatswords, greataxes and explicitly
+      two-handed battleaxe use; unarmed hook/uppercut and separate knee review;
+      and true bow nock/aim/release. UAL1 simple/double casts are a distinct
+      spell batch. Review the melee batches before broader ranged/spell
+      choreography. Exact candidates and activation gates are in the
+      [weapon-compatible variation plan](./docs/proposals/quaternius-animation-rollout.md#weapon-compatible-variation).
       **Paired choreography requirements confirmed (2026-12-11); basic
       uncontested blade outcomes/contact implemented. Defensive-decision UX
       and dodge/block rollout remain open.** Sword-labelled source
@@ -2870,10 +2877,52 @@ and the Hearthfold cave cases in
         Independent saved-state loading retained the bonus and final result,
         and the next own turn expired the bonus. The isolated acceptance
         campaign is **Defensive Decisions and Shield (2024)**.
-  - [ ] **Measured dodge/block playback** - Prepare compatible defender sources
-        and trim/contact/clearance metadata, synchronize both actors to final
-        outcomes, and verify bounded alignment and shared-client contact rather
-        than guessing from clip names.
+  - [ ] **Measured dodge/block playback** - **Stationary blade evasion and
+        caster idle accepted for this slice (2026-12-13):**
+        user rejected the travelling dodge/walk-back and reported missing
+        hit/miss reactions. Reproduced stale skinned-body coordinates
+        after relocation; refreshing bind inverses restores all four guarded hit
+        variants on a real campaign map.
+        Replaced paired sidesteps with planted-foot upper-body sways for higher
+        threats and in-place whole-body hops for lower sweeps. No horizontal
+        defender relocation, walking recovery, extra AC, Reaction or movement
+        spend. Check the full metal/skin sweep (minimum 0.02 tile clearance),
+        stationary support/headroom, cancellation and shared publication.
+        Natural ones and incapable/unknown-AC cases must not invent an active
+        dodge; supported standing misses use a checked attacker whiff.
+        Preserve valid hit contact and timed flinches for every reviewed variant.
+        Initial stationary verification: 438 focused rule/UI/actual-rig/host
+        cases and three frontend-packaging cases pass, with scoped formatting/lint/type/layer
+        checks. All four relocated hit variants react from either side of the
+        target. Native cosmetic previews confirmed a 0.35-tile vertical hop
+        with no horizontal travel, return to the same space and a timed hit
+        flinch; these previews did not commit rolls or spend resources.
+        Whole-body polish uses the authored takeoff, tuck and landing instead of
+        holding the entering guard above the waist. The arms return toward
+        guard as the knees absorb landing, keeping the full-body hop compact.
+        The wizard resumes its neutral hands-down ready stance afterward;
+        raised casting poses no longer loop while waiting. The sway measures
+        blade travel and adds a torso turn and mild grounded knee load while
+        keeping both feet planted. Exact posed-skin bounds
+        accelerate fitting and the full swept clearance test; a fresh space check guards against
+        newly introduced obstructions. Native cosmetic preview preparation
+        measured 0.40–1.86 seconds across four sword variants; one previously
+        measured 14.17 seconds on the same review map. The AC-20 Sword Target,
+        saved positions and resources were unchanged.
+        Polish verification: 56 final actual-rig cases, 11 actual-host cases,
+        205 related guard/rules/UI cases and three frontend-packaging cases passed.
+        Directional sway/caster follow-up: the native preview measured about
+        15 degrees of torso turn and a 0.034-tile hip dip without foot travel.
+        Four sword misses prepared in 0.47–1.94 seconds. The facing-caster
+        standing cut keeps a close path that clears through recovery.
+        Verification: 263 combat cases, 11 actual-host cases, three packaging
+        cases and the final 14-case paired-miss matrix passed; the stance
+        derivative and source manifest match.
+        User accepted the reviewed stationary responses and caster idle.
+        Legacy paired intents load as stationary responses, not the rejected
+        walking sequence.
+        Matched unarmed defences, visible shield models/blocks and supported
+        armor/magic deflections remain open. Shove remains last.
   - [ ] **Owner reaction popouts** - **Needs review; implementation and
         verification complete (2026-12-12).** Assigned owners and the DM receive an actionable popout,
         including player-owned targets and eligible off-view owned characters.

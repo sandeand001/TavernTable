@@ -1653,8 +1653,9 @@ attack is used.
 While combat is active, all eligible humanoid sprites on the map use a
 weapon/class-appropriate ready guard, not just the creature taking its turn.
 Selected equipment takes precedence: melee, two-handed, ranged and shield
-profiles are available; empty-handed casters use a magic guard and other
-unarmed creatures use a fighting guard. Attacks and hit reactions return to
+profiles are available. Empty-handed casters wait in a neutral, hands-down
+stance and raise their hands when they cast; other unarmed creatures use a
+fighting guard. Attacks and hit reactions return to
 that guard. Ending a turn does not relax the map; ending combat does.
 Movement, prone recovery, furniture and flight keep their own pose handling.
 The visible weapon hand also uses an authored, retargeted finger grip outside
@@ -1695,12 +1696,38 @@ exchanges are not reversible with action Undo; manual DM corrections remain
 available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
 Removing a participant cancels the unplayed exchange explicitly in history,
 without inventing a hit/miss or leaving the decision window stuck.
-Broader attack families and matched dodge/block choreography are still pending.
+Broader attack families and matched shield/deflection choreography are still pending.
 For supported adjacent, standing, grounded hits, the displayed cutting edge or
 actual striking hand/foot skin is aligned to the target's posed skin using a bounded, clearance-checked visual
 lunge/turn. The authored impact pose is rendered even at uneven frame rates,
 then a trimmed hit reaction begins. Neither canonical placement/facing nor
 movement or Reaction resources change. Misses receive no paired hit reaction.
+The four reviewed automatic blade variants can pair a confirmed ordinary miss
+with stationary, height-matched evasion. The existing stat owner exposes AC
+contributions: avoidance is selected only below the known base/Dexterity threshold,
+not for a miss caused only by armor, a shield, magic or an unknown statblock AC.
+Natural ones, incapacitated/prone/restrained/grappled defenders and zero walking
+speed never invent an active dodge; supported standing misses can instead use a
+checked attacker whiff while the target remains still. The stationary intent and
+nominal attack profile are committed once, saved and shared. A deterministic
+planner fits a lean and torso turn away from the incoming swing for a higher
+threat, with a small knee bend and planted feet, or an in-place hop for a
+lower sweep. Both are fitted to the actual weapon and defender proportions. The hop uses a
+whole-body takeoff, tuck and landing, temporarily leaving the entering guard
+before blending back to it.
+Both actors use one timeline; the actual metal sweep must clear the posed skin
+by at least 0.02 tile throughout. Posed bounds filter out distant skin triangles
+before exact intersection tests. Misses aim close past the body rather than
+forcing a hit trajectory and then requiring a large escape. The defender's
+horizontal anchor never moves: sway feet remain planted, hops have only cosmetic
+vertical height, and neither uses a sidestep or walk-back. Supported floor/body
+space and headroom are checked, including a fresh space check before playback
+starts. Canonical placement, AC, movement, Reaction,
+damage and HP remain unchanged.
+An unsafe or stale pair reports unavailable instead of playing false contact.
+Posed skin snapshots refresh skeletal bind matrices after relocation, so all
+reviewed hit variants can align and trigger their timed reaction on the real map
+rather than aiming at stale body coordinates.
 For complete cycles, alignment waits through planted anticipation, moves during
 the authored step, holds through the post-strike plant and returns during
 recovery footwork rather than continuously sliding throughout the animation.
@@ -1712,11 +1739,12 @@ Connected punches use the reviewed authored lower-body approach, the complete
 punch at the reached stance, and the same step reversed for recovery. The body
 finishes approaching before the fist strikes. Impact markers are measured from
 the real limb extension, and the defender flinches at the exact contact frame.
-Misses keep the in-place strike and never borrow a hit lunge or hit reaction.
+Unpaired misses keep the in-place strike and never borrow a hit lunge or hit reaction.
 Targeting rings/range outlines use depth-tested indicators beneath creature
 artwork, not foreground overlays; airborne/projection heights are retained.
-Damage/HP application remains manual. Defender dodges/blocks, unsupported natural
-attack families, ranged outcomes and spell-attack choreography remain future work.
+Damage/HP application remains manual. Other dodge directions, physical shield
+blocks, deflections, matched unarmed defences, unsupported natural attack families,
+ranged outcomes and spell-attack choreography remain future work.
 AC-0 training targets still do not flinch on natural-1 misses; ordinary
 confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet

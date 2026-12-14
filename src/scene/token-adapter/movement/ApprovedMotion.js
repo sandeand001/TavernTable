@@ -657,6 +657,7 @@ async function playApprovedVisual(token, entry) {
       animationKey: entry.animationKey,
       approved: true,
       ...(entry.contact ? { contact: entry.contact } : {}),
+      ...(entry.defence ? { defence: entry.defence } : {}),
       ...(entry.resolution ? { resolution: entry.resolution } : {}),
       ...(entry.from ? { approvedDestination: entry.placement } : {}),
     });
