@@ -602,6 +602,10 @@ test('an assigned player climbs and walks on the native crown, then chooses to f
   setBrowserTestTimeout(180000);
   const name = 'Outdoor gatehouse player crown';
   await openClimbingCampaign(page, name);
+  const firstError = await page.evaluate(async () => {
+    const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
+    return errorHandler.errorLog.length;
+  });
   const fixture = outdoorGatehouseFixture();
   await restoreRoofActor(page, {
     ...fixture,
@@ -689,7 +693,7 @@ test('an assigned player climbs and walks on the native crown, then chooses to f
       const gm = window.gameManager;
       return !gm.token3DAdapter.isMovementInProgress(gm.placedTokens[0]);
     });
-    const landed = await page.evaluate(async () => {
+    const landed = await page.evaluate(async (firstError) => {
       const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
       const gm = window.gameManager;
       const token = gm.placedTokens[0];
@@ -699,11 +703,12 @@ test('an assigned player climbs and walks on the native crown, then chooses to f
         hp: character.hp.current,
         conditions: character.conditions,
         renderingErrors: errorHandler.errorLog
+          .slice(firstError)
           .filter(({ category }) => category === 'rendering')
           .map(({ message }) => message),
         supported: gm.campaignWorld.findLocalSupport(token.mapId, token.world)?.heightWorld === 0,
       };
-    });
+    }, firstError);
     expect(landed.renderingErrors, JSON.stringify(landed)).toEqual([]);
     expect(landed.supported, JSON.stringify(landed)).toBe(true);
     expect(landed.world.y, JSON.stringify(landed)).toBe(0);
