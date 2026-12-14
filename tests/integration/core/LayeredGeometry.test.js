@@ -35,7 +35,7 @@ test.each([true, false])(
     };
     const rebuilder = new TerrainRebuilder({
       gameManager: gm,
-      builder: new TerrainMeshBuilder({ hardEdges: true }),
+      builder: new TerrainMeshBuilder({}),
       debounceMs: 0,
     });
     world.engine.placeStructure({
@@ -81,7 +81,7 @@ test('adding a volume through the terrain owner rebuilds a real playable bridge 
   gm.threeSceneManager.three = three;
   const rebuilder = new TerrainRebuilder({
     gameManager: gm,
-    builder: new TerrainMeshBuilder({ hardEdges: true }),
+    builder: new TerrainMeshBuilder({}),
     debounceMs: 0,
   });
   gm.terrainRebuilder = rebuilder;
@@ -122,7 +122,7 @@ test('real screen picking identifies the clicked floor instead of collapsing it 
   gm.threeSceneManager.camera = camera;
   const rebuilder = new TerrainRebuilder({
     gameManager: gm,
-    builder: new TerrainMeshBuilder({ hardEdges: true }),
+    builder: new TerrainMeshBuilder({}),
     debounceMs: 0,
   });
 
@@ -164,7 +164,7 @@ test('the real terrain rebuild and screen picker follow a curved dome and its vi
   gm.threeSceneManager.camera = camera;
   const rebuilder = new TerrainRebuilder({
     gameManager: gm,
-    builder: new TerrainMeshBuilder({ hardEdges: true }),
+    builder: new TerrainMeshBuilder({}),
     debounceMs: 0,
   });
   gm.terrainRebuilder = rebuilder;

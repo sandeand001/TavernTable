@@ -81,19 +81,16 @@ export class TerrainInputHandlers {
 
   getGridCoordinatesFromEvent(event) {
     const gm = this.gameManager;
-    let cell = null;
-    if (gm.is3DModeActive?.() && gm.pickingService?.pickGroundSync) {
-      const picked = gm.pickingService.pickGroundSync(
-        event.clientX,
-        event.clientY,
-        gm.threeSceneManager.canvas
-      );
-      if (picked?.grid) {
-        cell = { gridX: Math.round(picked.grid.gx), gridY: Math.round(picked.grid.gy) };
-      }
-    } else if (gm.interactionManager?.getGridCoordinatesFromClick) {
-      cell = gm.interactionManager.getGridCoordinatesFromClick(event);
-    }
+    if (!gm.is3DModeActive?.() || typeof gm.pickingService?.pickGroundSync !== 'function')
+      throw new Error('3D terrain picking is unavailable');
+    const picked = gm.pickingService.pickGroundSync(
+      event.clientX,
+      event.clientY,
+      gm.threeSceneManager?.canvas || event.target || null
+    );
+    const cell = picked?.grid
+      ? { gridX: Math.round(picked.grid.gx), gridY: Math.round(picked.grid.gy) }
+      : null;
     return cell && this.engine.isValidGridPosition(cell.gridX, cell.gridY) ? cell : null;
   }
 
@@ -128,6 +125,16 @@ export class TerrainInputHandlers {
         this.cancelStroke();
         return;
       }
+      const selected = e.getSelectedPlaceable();
+      if (
+        !e.isActive &&
+        !e.hasPendingStroke &&
+        !this._placeableStroke &&
+        (!selected || !e.isPlaceablesPanelVisible())
+      ) {
+        e.clearBrushPreview();
+        return;
+      }
       const cell = this.getGridCoordinatesFromEvent(event);
       if (!cell) {
         e.clearBrushPreview();
@@ -139,7 +146,6 @@ export class TerrainInputHandlers {
         else e.updateBrushStroke(cell.gridX, cell.gridY);
         return;
       }
-      const selected = e.getSelectedPlaceable();
       if (this._placeableStroke) {
         if (!(event.buttons & 1) || selected !== this._placeableStroke.id) {
           this._placeableStroke = null;

@@ -44,11 +44,12 @@ function fixture({ terrain = true, perspective = false, height = 0, tileSize = 1
   let mesh = null;
   if (terrain) {
     mesh = new three.Mesh(
-      new TerrainMeshBuilder({
-        tileWorldSize: tileSize,
-        elevationUnit: 0.5,
-        forceAdvanced: true,
-      }).build({ cols: 4, rows: 3, getHeight: gm.getTerrainHeight, three }),
+      new TerrainMeshBuilder({ tileWorldSize: tileSize, elevationUnit: 0.5 }).build({
+        cols: 4,
+        rows: 3,
+        getHeight: gm.getTerrainHeight,
+        three,
+      }),
       new three.MeshBasicMaterial({ side: three.DoubleSide })
     );
     mesh.name = 'TerrainMesh';

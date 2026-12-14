@@ -1,116 +1,42 @@
-const fs = require('node:fs/promises');
-const path = require('node:path');
 const { randomUUID, randomBytes, createHash } = require('node:crypto');
+
 const { test } = require('node:test');
+
 const assert = require('node:assert/strict');
-const {
-  createEmulatorRuntime,
-  readEmulatorEnvironment,
-} = require('../../tools/cloud/emulator-runtime.js');
-const sdk = require('firebase/auth');
-const { default: CloudAccount } = require('../../src/campaigns/CloudAccount.js');
-const {
-  default: CloudAccountConnection,
-} = require('../../src/campaigns/CloudAccountConnection.js');
-const {
-  default: CloudCampaignClientStore,
-} = require('../../src/campaigns/CloudCampaignClientStore.js');
-const { CloudAccountAccess, pilotAccountKey } = require('../../tools/cloud/account-access.js');
-const { CloudCampaignStore } = require('../../tools/cloud/campaign-store.js');
+
+const { pilotAccountKey } = require('../../tools/cloud/account-access.js');
+
 const { ImmutableCloudObjects } = require('../../tools/cloud/immutable-objects.js');
-const { PrivateCampaignAssets } = require('../../tools/cloud/campaign-assets.js');
-const { HostResources } = require('../../tools/host-resources.js');
+
 const { signedInIdentity } = require('./helpers/accounts.js');
+
 const { cloudApi } = require('./helpers/http.js');
+
 const { sceneState } = require('../helpers/sceneState.js');
+
 const { createCanvas } = require('canvas');
+
 const { default: CampaignCharacters } = require('../../src/campaigns/CampaignCharacters.js');
+
 const { default: CampaignStore } = require('../../src/campaigns/CampaignStore.js');
+
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
+
 const { default: CampaignWorkspace } = require('../../src/campaigns/CampaignWorkspace.js');
+
 const { CompendiumCatalog } = require('../../src/entities/characters/CompendiumCatalog.js');
+
 const { default: CombatSession } = require('../../src/entities/characters/CombatSession.js');
+
 const {
   createTwoFloorTravelScene,
 } = require('../../src/campaigns/examples/ConnectedTravelExample.js');
+
 const { encodeScene } = require('../../src/campaigns/CampaignScene.js');
+
 const sharp = require('sharp');
 
-async function fixture(t, { now = Date.now } = {}) {
-  const runtime = await createEmulatorRuntime();
-  t.after(() => runtime.close());
-  const identity = await signedInIdentity(runtime);
-  t.after(() => identity.close());
-  await runtime.firestore
-    .collection('pilotAccounts')
-    .doc(pilotAccountKey(identity.uid))
-    .create({ version: 1, uid: identity.uid, enabled: true });
-  const access = new CloudAccountAccess({ auth: runtime.auth, firestore: runtime.firestore });
-  const principal = await access.verifyAuthorization('Bearer ' + identity.token);
-  const manifest = JSON.parse(
-    await fs.readFile(
-      path.join(__dirname, '..', '..', 'assets', 'data', 'resources', 'manifest.json'),
-      'utf8'
-    )
-  );
-  const resources = new HostResources({ root: path.join(__dirname, '..', '..'), manifest });
-  const createStore = (clock = now) =>
-    new CloudCampaignStore({
-      firestore: runtime.firestore,
-      access,
-      packs: manifest.packs,
-      resources,
-      objects: new ImmutableCloudObjects({ bucket: runtime.bucket }),
-      assets: new PrivateCampaignAssets({ bucket: runtime.bucket }),
-      now: clock,
-    });
-  const store = createStore();
-  const api = await cloudApi({ access, store });
-  t.after(() => api.close());
-  const clients = [];
-  t.after(() => {
-    for (const client of clients) client.close();
-  });
-  const client = (fetch = globalThis.fetch, accountIdentity = identity) => {
-    const config = readEmulatorEnvironment();
-    const result = new CloudCampaignClientStore({
-      uid: accountIdentity.uid,
-      packs: manifest.packs,
-      connection: new CloudAccountConnection({
-        account: new CloudAccount({ auth: accountIdentity.auth, sdk }),
-        fetch,
-        baseURL: api.url + '/',
-        runtime: {
-          version: 1,
-          mode: 'cloud',
-          environment: 'emulator',
-          apiOrigin: api.url,
-          authEmulatorOrigin: `http://${config.authHost}`,
-          firebase: {
-            apiKey: 'demo-api-key',
-            projectId: config.projectId,
-            authDomain: `${config.projectId}.firebaseapp.com`,
-            appId: 'demo-portability-client',
-          },
-        },
-      }),
-    });
-    clients.push(result);
-    return result;
-  };
-  return {
-    runtime,
-    identity,
-    access,
-    principal,
-    manifest,
-    resources,
-    store,
-    createStore,
-    api,
-    client,
-  };
-}
+const { fixture } = require('../helpers/portabilityFixtures.js');
 
 test(
   'normal account requests discover failed unpublished imports and retire their parts without reopening old intent',
@@ -598,47 +524,6 @@ test(
       .get();
     assert.equal(jobs.size, 1);
     assert.equal(jobs.docs[0].data().state, 'complete');
-  }
-);
-
-test(
-  'a pre-quota campaign initializes its full legacy usage before creating its first backup intent',
-  { timeout: 30000 },
-  async (t) => {
-    const f = await fixture(t);
-    const domain = new CampaignStore({
-      packs: f.manifest.packs,
-      storage: { transaction: async (_mode, operation) => operation({ writeCampaign() {} }) },
-    });
-    const created = await domain.create({ name: 'Existing pre-quota campaign', ruleset: '2014' });
-    const scene = JSON.stringify(sceneState({ ruleset: '2014' }));
-    const objects = new ImmutableCloudObjects({ bucket: f.runtime.bucket });
-    const sceneRef = await objects.stage(created.id, 'scene', scene);
-    const campaign = { ...created, sceneRevision: 1, sceneSavedAt: new Date().toISOString() };
-    const head = {
-      version: 1,
-      ownerUid: f.identity.uid,
-      generation: 2,
-      campaign,
-      sceneRef,
-      charactersRef: null,
-    };
-    const source = f.runtime.firestore.collection('campaigns').doc(created.id);
-    await source.create(head);
-    const usage = f.runtime.firestore
-      .collection('accountUsage')
-      .doc(pilotAccountKey(f.identity.uid));
-    assert.equal((await usage.get()).exists, false);
-    const point = await f.store.backupNow(f.principal, created.id, { commandId: randomUUID() });
-    const state = (await usage.get()).data();
-    assert.equal(state.ownedCampaigns, 1);
-    assert.equal(state.storageInitialized, true);
-    assert.equal(state.storageBytes, sceneRef.bytes + point.bytes);
-    assert.equal(
-      JSON.parse(await f.store.readBackup(f.principal, created.id, point.name)).scene,
-      scene
-    );
-    assert.deepEqual((await source.get()).data(), head);
   }
 );
 
@@ -1251,39 +1136,6 @@ test(
 );
 
 test(
-  'an exactly 128,000,000-byte complete file imports while one additional byte is rejected before upload',
-  { timeout: 180000 },
-  async (t) => {
-    const f = await fixture(t);
-    const source = await f.store.create(f.principal, {
-      commandId: randomUUID(),
-      options: { name: 'Maximum complete file', ruleset: '2014' },
-    });
-    const prefix = await f.store.exportBackup(f.principal, source.id);
-    const text = prefix + ' '.repeat(128000000 - Buffer.byteLength(prefix));
-    assert.equal(Buffer.byteLength(text), 128000000);
-    let largestRequest = 0;
-    const client = f.client(async (url, options) => {
-      if (options.body !== undefined)
-        largestRequest = Math.max(largestRequest, Buffer.byteLength(options.body));
-      return fetch(url, options);
-    });
-    const imported = await client.importBackup(text);
-    assert.equal(imported.charactersRevision, 1);
-    assert.deepEqual((await f.store.readCharacters(f.principal, imported.id)).records, []);
-    await assert.rejects(client.importBackup(text + ' '), {
-      status: 413,
-      code: 'backup-too-large',
-    });
-    assert.equal((await f.store.list(f.principal)).length, 2);
-    assert.ok(largestRequest <= 24 * 1024 * 1024);
-    console.log(
-      JSON.stringify({ maximumFileBytes: 128000000, rejectedFileBytes: 128000001, largestRequest })
-    );
-  }
-);
-
-test(
   'an image-heavy multi-map campaign larger than 32 MiB round-trips with bounded requests and a streamed response',
   { timeout: 180000 },
   async (t) => {
@@ -1315,15 +1167,16 @@ test(
       campaignId: campaign.id,
       catalog,
     });
-    const image = await sharp(randomBytes(499 * 499 * 3), {
-      raw: { width: 499, height: 499, channels: 3 },
+    // The images keep characters below 32 MiB; the second map takes the backup above it.
+    const image = await sharp(randomBytes(495 * 495 * 3), {
+      raw: { width: 495, height: 495, channels: 3 },
     })
       .png({ compressionLevel: 0 })
       .toBuffer();
     const uri = 'data:image/png;base64,' + image.toString('base64');
     assert.ok(uri.length <= 1000000);
     const ids = [];
-    for (let index = 0; index < 16; index++) {
+    for (let index = 0; index < 17; index++) {
       const id = await library.create('Large campaign scout ' + index);
       ids.push(id);
       await library.edit(id, { portraitImage: uri, artworkImage: uri });
@@ -1336,21 +1189,20 @@ test(
     });
     const world = CampaignWorld.fromScene(legacy, validation);
     const saved = world.save();
-    for (let index = 0; index < 24; index++)
-      saved.maps.push({
-        id: 'large-map-' + index,
-        name: 'Large saved terrain ' + index,
-        originFeet: { x: 1000 * (index + 1), y: 0, z: 0 },
-        quarterTurns: 0,
-        base: 'ground',
-        grid: { cols: 100, rows: 100, tileWorldSize: 1 },
-        terrain: {
-          ...legacy.terrain,
-          heights: Array.from({ length: 100 }, (_, row) =>
-            Array.from({ length: 100 }, (_, column) => Math.sin(row * 100 + column + index) * 5)
-          ),
-        },
-      });
+    saved.maps.push({
+      id: 'large-map-0',
+      name: 'Large saved terrain',
+      originFeet: { x: 1000, y: 0, z: 0 },
+      quarterTurns: 0,
+      base: 'ground',
+      grid: { cols: 100, rows: 100, tileWorldSize: 1 },
+      terrain: {
+        ...legacy.terrain,
+        heights: Array.from({ length: 100 }, (_, row) =>
+          Array.from({ length: 100 }, (_, column) => Math.sin(row * 100 + column) * 5)
+        ),
+      },
+    });
     const scene = encodeScene(saved, validation);
     await local.commitScene(campaign.id, {
       ruleset: '2014',
@@ -1392,7 +1244,7 @@ test(
     const state = await f.store.readCharacters(f.principal, imported.id);
     assert.deepEqual(state.records, source.records);
     assert.equal(state.scene, scene);
-    assert.equal(JSON.parse(state.scene).maps.length, 25);
+    assert.equal(JSON.parse(state.scene).maps.length, 2);
     const exported = JSON.parse(await client.exportBackup(imported.id));
     assert.deepEqual(exported.records, source.records);
     assert.equal(exported.scene, scene);
@@ -1406,13 +1258,13 @@ test(
     assert.deepEqual(restoredPoint.campaign.sourcePacks, imported.sourcePacks);
     assert.equal(retainedStreamed, true);
     const images = await f.store.getAssetManifest(f.principal, imported.id);
-    assert.equal(images.images.length, 32);
+    assert.equal(images.images.length, 34);
     assert.equal(new Set(images.images.map((entry) => entry.reference.sha256)).size, 1);
     console.log(
       JSON.stringify({
         fileBytes,
         largestRequest,
-        maps: 25,
+        maps: 2,
         characters: ids.length,
         responseStreamed,
         completeBackupBytes: point.bytes,

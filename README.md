@@ -94,6 +94,76 @@ Restart the local host after changing server code or bundled resource manifests.
   retains aligned climbing/recovery and contact-timed landings. Rolls require
   enough flat landing space and room within the approved route. Remaining movement follow-ups are in
   [TODO.md](./TODO.md).
+  Furnished-floor walking chooses shorter clearance-aware routes, removes
+  unnecessary bends and eases through the remaining turns with matching sprite
+  facing/cadence. Safety checkpoints stay within one five-foot grid step. Short clearance
+  adjustments are measured proportionally and the whole journey's movement cost
+  is rounded up to five feet, without rounding each helper waypoint separately.
+  Ordinary grid and stair steps keep their existing costs. When a curve cannot
+  fit, the sprite pivots in place before following the tight straight route.
+  Stairs, climbing and falling keep
+  their existing traversal.
+- **Continuous physical movement (walking/flight preview)**: shared
+  [physical path costing](./src/entities/creatures/physicalMovementPath.js) measures
+  approved line/cubic paths in feet, retains fractional rule costs and limits
+  travel to safe affordable endpoints. Remaining allowance within the existing
+  numerical budget tolerance is exhausted, not a new microscopic move; saved
+  spent distance is not rounded. Cubic heading timing uses analytic tangents
+  so tiny approved paths cannot amplify roundoff into prolonged animation waits.
+  Physical surface planning reuses actual
+  support, obstacle clearance and the shared natural walking curves. A stair
+  transition can be endpoint-only while a supported tread or validated grip can
+  permit an intermediate stop. In **Maps & focus**, choose **Physical walking
+  and flight (preview)** while out of combat and with movement settled. The choice is saved
+  with the campaign; older campaigns retain grid movement until explicitly changed.
+  DM movement and host-approved player routes use the same physical plan, and
+  received curve trajectories are replayed rather than fitted again. Selection
+  displays an unfilled reachable-area perimeter using actual routed distance,
+  including obstacle circumvention, rather than whole-cell bounds or a traversal
+  line. A render worker progressively builds the perimeter without blocking
+  animation. It remains visible and recentres/shrinks while movement consumes
+  fractional movement, disappearing when the allowance reaches zero. Free Play
+  retains its existing allowance refresh after a completed journey. Perimeters
+  between unstoppable tread checkpoints preview the next supported stop, reserving
+  the unfinished step's cost rather than freezing at an unsupported animated pose.
+  Complete indoor contours update during playback; startup frames are coalesced
+  and impossible body-clearance retries are pruned without reducing contour precision.
+  Perimeters never grant movement; environments without workers use the same frame-sliced
+  calculation. The worker's geometry dependencies are renderer-free and require
+  no page import map. An isolated Chrome regression checks worker startup and
+  shrinking/nonempty-to-zero perimeter results, including an actual rendered
+  indoor change before movement finishes.
+  Physical movement excludes each other creature's own footprint at its actual
+  fractional position: a Medium blocker excludes 5 by 5 feet, extending 2.5 feet
+  from its centre, without extra moving-creature tactical padding. Physical
+  body/scenery clearance stays separate. The controller, host and worker use
+  the same swept-space queries.
+  Existing overlapping placements are not relocated: short separating moves are
+  allowed, but moving deeper into or through another creature is not.
+  Flight uses precise destinations and fractional 3D routed distance, with
+  affordable mid-air stops instead of grid-centre snapping or five-foot diagonal
+  pricing. Its current-altitude horizontal reach is circular in clear air and
+  follows actual obstacle circumvention. The thin guide remains projected onto
+  physical support below, without changing flight speed or elevation controls.
+  Live checkpoints retain movement-ledger progress without treating it as an
+  action-resource or turn change.
+  Starting or ending combat saves the new turn context before announcing the next
+  shared movement route. An immediately clicked destination waits in the normal
+  movement queue while that save finishes.
+  Existing owner-side wall climbing uses fractional routed costs in this profile:
+  exact supported approaches, paid partial grips, saved manual continuation and
+  redirects retain the original allowance. Mantles reserve the complete supported
+  landing before starting. Legacy grid climbing retains its rounded costs.
+  This does not add ladder-specific holds or new player climbing commands.
+  Door approaches use the actual supported doorstep height, and ground approaches
+  to wall climbs retain the selected
+  Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
+  poses before the next live movement chunk. A nearby building entrance still
+  approaches a required physical doorstep before offering the crossing.
+  Full tread guides, remaining traversal rules and persistent partial
+  ladder/climb traversal remain in
+  [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
+  remain separate migration work.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**
   and **NPCs** sections, with Friendly/Neutral/Hostile NPC disclosures. Groups
   start expanded and keep their open/closed state during roster refreshes and
@@ -180,8 +250,8 @@ Restart the local host after changing server code or bundled resource manifests.
 - The main menu opens on **Characters**, with **Compendium**, **Map creation**
   and **Settings** completing the four-tab layout. Dice history lives in each
   character sheet; the old shared Dice Log tab is retired. The separate
-  **Roll Dice** controls remain available, and existing shared-roll archives
-  are retained in campaign saves.
+  **Roll Dice** controls remain available. Campaigns preserve character-owned
+  history, not the retired global roll archive.
 - Menu buttons and text entries share consistent typography, padding, borders
   and corners. Selected, disabled and destructive controls retain distinct
   states; radial geometry and native toggles keep their functional shapes.
@@ -207,10 +277,9 @@ Restart the local host after changing server code or bundled resource manifests.
   explicit background, surface, text, accent, title, secondary, tertiary and
   border roles, including paired foreground colors. All pickers preview live;
   custom colors are not automatically corrected for contrast. Choosing a preset
-  turns Custom off without discarding its choices. Previously stored custom
-  colors and mode survive the appearance-schema upgrade without an account write.
-  Version-one/two settings keep their existing material opacity until explicitly
-  adjusted; saved manual opacity follows the account, including an exact 0%.
+  turns Custom off without discarding its choices. Current appearance settings
+  use schema version 3; early development schemas are no longer migrated.
+  Saved manual opacity follows the account, including an exact 0%.
   Preset readability checks cover navigation, settings, the compendium, all six
   sheet views and gradient/translucent surfaces against black and white map
   extremes. Rendered-pixel tests verify that real sidebar and sheet content
@@ -331,15 +400,15 @@ Browser/editor restarts do not remove acknowledged host saves. A missing,
 unwritable or disconnected host reports an error instead of silently switching
 campaigns back to IndexedDB. After a host restart, reload the page to reconnect.
 
-Existing browser-only campaigns are not erased or automatically overwritten:
-the picker offers **Copy to host** for each one visible in that browser profile.
-This validates a complete backup and creates a separate host campaign. Campaign
-**Export** remains the portable, independent backup mechanism. Stop the host
+Campaign authority is durable host or explicit cloud storage; browser-primary
+campaigns and the old browser-to-host migration are retired. Browser-local
+catalog and artwork caches remain supported. Campaign **Export** remains the
+portable, independent backup mechanism. Stop the host
 before copying its data directory for a consistent whole-database backup; retain
 the directory's SQLite companion files if they are present.
 
-The host uses the same edition/source validation, atomic character-and-scene
-transactions and stale-write checks as browser storage. Two tabs cannot silently
+The host enforces edition/source validation, atomic character-and-scene
+transactions and stale-write checks. Two tabs cannot silently
 overwrite newer campaign revisions; reopen a stale campaign before continuing.
 The host bounds each JSON request to 64 MiB in addition to the existing scene,
 character and backup limits; oversized requests fail explicitly.
@@ -431,7 +500,12 @@ Ordinary Jest tests do not need emulators; `tests/cloud` runs separately with
 Node's native test runner so native SDK upload/stream behavior is preserved.
 Both the stable Jest gate and `npm run test:cloud` are required for cloud
 milestone verification. SDK integrity checks are not disabled for testing.
-Trusted unit, integration, cloud and browser CI jobs provision the same private
+The loopback local/cloud-development hosts serve pinned Three/Cannon browser
+modules from the installed dependencies through a restricted public module route;
+engine startup does not depend on third-party CDN availability. Raw
+`node_modules`, package metadata and non-module files remain private. The source
+HTML's pinned CDN declarations remain available to standalone/static packaging.
+Trusted unit, Node, integration, cloud and browser CI jobs provision the same private
 artwork key file, so licensed real-model checks run rather than silently skipping.
 The profile requires both encrypted Actions secrets, `TAVERNTABLE_HEARTHFOLD_KEY`
 and `TAVERNTABLE_QUATERNIUS_CHARACTER_KEY`; a partial profile fails during setup
@@ -654,6 +728,7 @@ software fallback, or unverified because the browser hides adapter information.
 **Settings > Show Performance Monitor** instantly shows or hides the readout.
 It is hidden by default, and visibility is remembered in this browser rather than
 saved with the campaign. Hiding it does not reset or stop the measurements.
+Its full-width settings row preserves the selected preset's camera-control layout.
 
 Right-drag camera rotation pauses terrain, creature and scenery hover picking.
 Normal pointer movement resumes those checks after rotation ends; resolution,
@@ -686,8 +761,8 @@ editing, rules, animation control or persistence work off the CPU.
 
 Wait for campaign autosave to report **Saved** before restarting a browser or
 host. Host-backed campaigns are shared across browsers using the same host data
-directory. Legacy browser-only campaigns remain profile-specific until explicitly
-copied to host storage.
+directory. Browser-local catalogs and private participant caches are not an
+alternative campaign authority.
 
 ## Camera views
 
@@ -900,6 +975,8 @@ not additional movement. A low opening can end on nearby
 support; an unsupported high exit ends in a saved, physically attached hold.
 An opening click offers crossing only: **Enter/Exit**. It does not own all
 future control of the creature.
+Window picking includes the rendered frame depth; walls and foreground creatures
+still block obscured openings.
 
 - Click solid wall to choose a handhold and climb to that point. Actual wall-climb/down
   clips play through intermediate positions; long climbs stop at paid safe
@@ -912,6 +989,8 @@ future control of the creature.
   sideways animations and general corner traversal remain future work.
 - Window gaps are not imaginary handholds. A downward route can explicitly
   confirm **drop and re-grab**, using the first reachable real wall below.
+  A planned ground drop settles at its reserved landing point without adding a
+  second paid walk to align with that same point.
   The unsupported distance costs no movement and uses normal falling damage and
   protections at the catch, but does not make an attached creature Prone.
   Damage uses only the unsupported distance before each catch, not height above
@@ -976,7 +1055,7 @@ Connected-map campaigns show a compact **Locations, areas & focus** tab for the 
 
 Each map remembers its camera framing, including across campaign reopening.
 Browsing or focusing preserves creature identities, positions, character resources,
-movement spent, the active turn and shared roll history. Opening a character sheet
+movement spent, the active turn and character roll history. Opening a character sheet
 or activating its tab explicitly focuses the creature's actual map and position,
 not its mirrored model. This also applies to keyboard tabs and pop-out sheets.
 All local creature-selection routes focus that creature's actual map and position,
@@ -1295,10 +1374,9 @@ silently substituted. You can still add, move, resize or remove manual windows
 on any wall.
 
 The optional versioned window-layout recipe is saved with the building.
-Version 2 saves its composition seed; version-1 spacing recipes and existing
-saved buildings without a recipe keep their old automatic windows, including
-on resize; loading never removes manual features or silently changes a facade.
-New construction or explicit regeneration uses the new recipes.
+Version 2 saves its composition seed, and version 3 adds symmetric fortress
+compositions. Version-1 spacing recipes are retired. Current buildings without
+a recipe use the default automatic layout; manual features remain editable.
 Generated variable windows use the normal feature controls: resize one to save a
 manual override, or remove it without respawning its automatic counterpart.
 
@@ -1484,9 +1562,8 @@ doorways, portals and floor connectors stay accessible. In
 **Locations, areas & focus -> Location overview**, browse a
 room and choose **Edit layout** to revise it. Edits that would overwrite
 creatures or modified room contents are refused.
-For older shaped caverns, **Update cavern relief** in the overview upgrades
-unchanged, unoccupied rooms with the restored terrain and regenerates their
-scenery. Rooms with creatures or authored content are protected.
+Saved natural caverns use recipe 7 and planned caverns use recipe 14.
+Earlier development recipes and their one-off upgrade control are retired.
 
 Floor connectors use paid travel; controls show up or down from their actual
 landings. Access indicators and a minimizable legend appear only for the DM in
@@ -1499,8 +1576,8 @@ they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and
 preserve movement costs. Players are not shown a ground height when the
-supporting floor is hidden. Existing layouts retain their original fixtures;
-new straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
+supporting floor is hidden. Current layouts use connector fixtures version 4;
+straight stairs, spiral stairs and ramps have walkable lower-floor surfaces
 and upper-floor openings. Straight and spiral stairs have physical supports,
 and their upper openings show a depth-compressed, render-only relief of the
 staircase so the treads remain visible without widening the hole. It does not
@@ -1582,6 +1659,8 @@ The new actions are animation previews, not combat or movement rules:
 ### Chairs and beds
 
 Select a creature, then click a chair or bed as its movement destination.
+Flat and layered maps retain the specific furniture floor anchor, including
+separate pieces sharing one grid cell.
 Creatures approach chairs from the front before sitting down. Regular beds and
 lower bunks use a side-entry sequence: sit on the edge, swing the legs onto the
 mattress, and lie down before **Sleeping Idle**. Upper bunks use the ladder and
@@ -1590,6 +1669,8 @@ animate moving onto the mattress.
 Moving again plays the stand-up/get-out sequence before walking. Beds can use
 the opposite side when the requested route has a clear, supported exit; upper
 bunks also require headroom. Turning does not release a seated or sleeping pose.
+Departure ignores only the resting furniture's own measured collision bounds;
+other furnishings, walls and occupants remain checked.
 Full-body manual actions require the creature to move and stand first.
 Removing the furniture releases the pose.
 Direct placement or restoring a saved creature applies the resting pose without
@@ -1604,13 +1685,23 @@ Different bunk assignments allow two resting creatures to use the bed's grid
 cell; ordinary movement still respects other occupants. The selected mattress
 is saved with each creature and restored without replaying its entry animation.
 
-Furniture cells are interaction endpoints, not shortcuts through furniture;
-other structure blockers are unchanged.
+Furniture is an interaction endpoint, not a shortcut through other furniture;
+other structure blockers are unchanged. In the physical movement preview, target
+the actual furniture rather than its whole grid cell. Nearby floor stops remain
+ordinary walking destinations, even when two chairs share a grid cell.
+Walking finishes at a supported, clear standing approach; the saved resting pose
+uses the chair, bed or selected bunk's registered floor anchor.
+Getting up completes before the next route is planned from the standing position;
+it does not automatically reseat a creature still in the same grid cell.
+Physical furniture routes target the exact floor anchor, without requiring enough
+movement to reach a more distant grid centre. A rejected departure preserves the
+saved resting pose.
 Normal route reachability, occupied cells and movement allowances still apply.
 Furniture entry/exit remains visual only: no rest, healing, Prone condition,
-extra movement cost or new traversal ability. Clips load on first use; a failed
-load is reported. Stationary creatures regain their saved furniture pose after
-loading; unfinished movement and entry/exit animations are never resumed.
+extra movement cost or new traversal ability. Clips load on first use; movement
+stays queued until loading finishes and uses the latest requested destination.
+A failed load is reported. Stationary creatures regain their saved furniture pose
+after loading; unfinished movement and entry/exit animations are never resumed.
 
 The sheet's **Equipment** section offers **Weapon shown on sprite** when a
 weapon is equipped. It defaults to the first equipped weapon and can select a
@@ -1840,7 +1931,7 @@ separate resource databases, not a filter over a mixed catalog.
   still lose changes that have not yet been acknowledged; storage failures remain
   visible rather than reporting a successful save.
   Active combat resumes its turn, remaining movement/actions/attacks and completed
-  sheet/shared roll history. Unfinished dice requests are not replayed or charged.
+  character roll history. Unfinished dice requests are not replayed or charged.
   Undo receipts, open sheet tabs, window positions and transient visual animations
   remain session-local.
 - **Campaigns** above the board saves before returning to the picker. Each campaign
@@ -2398,6 +2489,33 @@ Speed changes refresh the idle range and apply to the next accepted move.
 Pace/style can update during movement without retargeting the committed route.
 Free play uses a per-move allowance; manual combat shares one remaining allowance
 across committed moves. Run is not Dash.
+In the physical preview, the guide retains unspent Dash movement while a route is
+reserved and shrinks only as the creature actually travels. Combat changes refresh
+it on the next scene frame, not during the intermediate reservation.
+Base-floor and intermediate-tread clicks use precise walking instead of the
+whole-stair connection popup. Selecting the highest native tread or its landing
+completes the upstairs handoff; it does not depend on the old entrance marker.
+Starting down switches to the lower view, places the creature on the top supported
+tread and shows the remaining blue range. Choose a destination to descend further.
+Short allowances retain affordable intermediate
+tread stops; these save as ordinary supported ground positions and continue only
+after a new destination request. Selecting a physical stair connection from a
+middle tread measures only the remaining route, without returning to the foot
+or asking for the legacy whole-flight cost. Its affordable prefix walks normally
+and commits the upstairs floor after arrival. Walking/running keeps one continuous
+animation cycle across the tread checkpoints, and redirects into a stair handoff
+keep the original movement allowance. Exterior entry treads remain
+selectable with a closed door, and clicking a short riser targets the tread above
+it rather than starting a climb.
+Off-centre tread stops and stair-foot approaches use the same step-edge foot
+clearance as ordinary walking. This does not bypass walls, low ceilings,
+unsupported floor or furniture.
+Both movement modes descend through supported stair treads rather than offering
+a fall off an exposed stair edge. Deliberate drops from ordinary ledges are unchanged.
+Grid-mode ramp transfers include the final supported approach in their normal
+traversal cost, without requiring a separate move to the exact ramp endpoint.
+Other connection costs, ladder/climb holds and distinct whole-tread/partial-tread
+guides remain separate migration work.
 If a creature's locomotion animations are still loading, its requested move waits
 for them; a newer destination replaces the pending one. The move is rechecked
 before starting, and a loading failure is reported rather than sliding the model.
@@ -2429,8 +2547,9 @@ disabled. Lowering exactly to terrain lands safely; choices below the surface
 are unavailable. The radial status shows height above ground, flying speed and
 the remaining flying allowance.
 
-Click-to-move retains absolute altitude over lower terrain, with the same
-five-foot horizontal/diagonal costs. Flying and ground movement share distance
+Click-to-move retains absolute altitude over lower terrain. Legacy grid movement
+uses five-foot horizontal/diagonal costs; the opt-in physical preview measures
+the approved 3D route and accepts fractional destinations. Flying and ground movement share distance
 already spent during a combat turn; changing travel mode never refills it.
 Dash increases each mode's own allowance. Free play retains its per-move policy.
 Other creatures block overlapping vertical space; unmeasured solid placeables
@@ -2473,7 +2592,7 @@ ground Walk/Run pace, with the existing minimum waypoint duration retained for
 smooth short moves. This visual rate does not change movement allowances, costs,
 animation playback timing or the gravity-driven Drop trajectory.
 
-Select a creature to outline the perimeter of its reachable area, without filling
+In legacy grid campaigns, select a creature to outline its reachable area, without filling
 the tiles. Excluded holes receive their own boundary, and the outline follows
 terrain height and reachable sections of sheer walls. Each straight or diagonal
 step costs **5 feet**, so 50 feet permits ten flat-ground steps. Routes account
@@ -2483,7 +2602,8 @@ occupied space, so a reachable square behind it does not require an extra
 five-foot detour. Two occupied side cells still prevent squeezing between
 creatures. Solid plant/structure corners and cliff corners remain blocked;
 cliffs require a face-on approach. Flight uses the same distinction at the
-creatures' actual overlapping altitude.
+creatures' actual overlapping altitude. The opt-in physical preview instead uses
+the routed-distance contours described above, not cell-priced steps.
 
 **Facing:** left-click and drag directly on an idle creature to turn it to one of
 eight grid-relative directions. The heading follows the drag in both perspective
@@ -2733,12 +2853,17 @@ Hard-refresh and regenerate to apply these changes to a new map.
 
 `npm run test:cloud` is the separate real-SDK emulator integration gate described
 above. It requires Java 21+; it does not deploy or test against production.
+`npm run test:node` runs service-independent packaging, host startup, projection
+and protected-model checks with Node's native runner, without Firebase emulators.
 
 | Command                                | Purpose                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------- |
 | `npm test`                             | Run the full Jest suite, including real-asset integration tests                 |
 | `npm run test:unit`                    | Run fast unit and mocked-boundary tests without the real-model suites           |
 | `npm run test:integration`             | Run integration tests that load actual FBX, OBJ, and GLB model assets           |
+| `npm run test:node`                    | Run service-independent native Node integration checks                          |
+| `npm run test:cloud`                   | Run the automatic real-SDK emulator integration suite                           |
+| `npm run test:browser`                 | Run automatic current-user-flow Chrome/WebGL checks                             |
 | `npm run test:stable -- --watch=false` | Run the full Jest suite serially with open-handle detection                     |
 | `npm run test:watch`                   | Run tests in watch mode                                                         |
 | `npm run test:coverage`                | Generate a new coverage report                                                  |
@@ -2759,8 +2884,31 @@ package manifest for this app; lint configuration remains under
 - [tests/helpers](./tests/helpers/): shared fixtures used by either group.
 - [tests/cloud](./tests/cloud/): explicit demo-only native SDK integration checks,
   run with `npm run test:cloud`, not the ordinary Jest command.
+- [tests/node](./tests/node/): service-independent native Node integration checks,
+  run with `npm run test:node`; neither Jest nor the emulator runner collects them.
 - [tests/browser](./tests/browser/): real Chrome/WebGL acceptance checks, run
   with `npm run test:browser`, not Jest.
+- [tools/manual](./tools/manual/): explicitly invoked diagnostics, design
+  checklists and source inventories, outside all automatic discovery roots.
+
+### Deliberately manual checks
+
+| Command                             | Purpose                                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `npm run manual:live-play`          | Local nine-player-plus-DM live-play/latency exercises              |
+| `npm run manual:live-play:cloud`    | The ten-managed-SDK-client cloud live-play exercise                |
+| `npm run manual:design:unit`        | Fixed building/pilot design approval checklists                    |
+| `npm run manual:design:browser`     | Browser building approvals and the broad scenery screenshot survey |
+| `npm run manual:assets`             | Downloaded-pack and source-CSV ingestion inventory                 |
+| `npm run manual:recovery`           | Broad multi-worker/process-loss qualification                      |
+| `npm run manual:capacity`           | The exact maximum-size complete-file transfer exercise             |
+| `npm run manual:projection-profile` | Explicit projection CPU qualification                              |
+
+These are not CI, hook, scheduled, default-test or automatic-verifier requirements.
+Do not split or rename the ten-participant drill into replacement automatic tests.
+Run a design checklist while that design is being built, then retire superseded
+stages after actual signoff. Keep concise current geometry/rendering/gameplay
+regressions; screenshots without comparisons do not constitute visual approval.
 
 Tests follow current application behavior. Retiring a workflow also retires its
 acceptance scenarios and exclusive fixtures; do not keep an old visual workflow
@@ -2769,12 +2917,21 @@ Exercise useful rendering, travel, saving and rejection coverage through current
 workflows instead. Format, protocol and migration checks remain relevant only
 where current loaders and endpoints still handle those inputs.
 
-Use `npm run test:unit` for quick local feedback. Run `npm test` before merging;
-the real-asset regressions remain required coverage, not optional replacements.
+Use `npm run test:unit` for quick local feedback. Before pushing, run the focused
+quality and behavioral checks needed for the changed code and its integration;
+do not replay every CI job locally. Before merging, require the current CI result,
+including its configured real-asset regressions.
 The existing stable, watch, coverage, and CI commands still include both groups.
 Both test directories mirror the corresponding source paths.
 
-GitHub CI runs on pushes and pull requests, not local edits or unpushed commits.
+The [repository Husky pre-commit hook](./.husky/pre-commit) checks architecture
+layering and staged sources. The experimental PC-wide blocking verifier is
+retired for TavernTable; do not re-enable it without owner approval. This does
+not remove project checks, required GitHub CI or branch protections.
+
+GitHub CI runs on pull requests, pushes to `main`, and explicit workflow dispatch.
+Other branch pushes do not start a duplicate full pipeline. Local edits and
+unpushed commits never start GitHub CI.
 CI uses the project Node version in [.nvmrc](.nvmrc). The first-party checkout,
 setup and artifact actions separately use Node 24 runtimes; updating the project
 version alone does not update those actions.
@@ -2803,9 +2960,9 @@ capture the authenticated asset-key response. Do not override that protection wi
 Ordinary browser actions have a 30-second deadline so missing controls fail
 promptly; longer generation/render waits must declare their own bounded budgets.
 Player startup waits for the real application and its opening dialog to finish,
-not just the first model to appear. The Hearthfold scenery matrix is partitioned
-by current biome family, with each heavier Underground variant independently
-sharded; the same 48 current variants remain covered. CI uses the existing
+not just the first model to appear. The broad per-family Hearthfold scenery
+survey is an explicit manual design tool, not permanent automated visual approval.
+Current functional rendering and error checks remain automatic. CI uses the existing
 half-device-pixel-ratio software-rendering profile consistently for host and
 player contexts. The 1280x900 CSS viewport, physical geometry, UI bounds and
 fixed-size offscreen pixel assertions are unchanged; local desktop checks retain
@@ -2832,9 +2989,12 @@ smoke checks. Consolidate overlapping cases around the public behavior they
 protect; keep meaningful table-driven inputs and remove obsolete coverage
 alongside its unused production code.
 
-Coverage check (October 30, 2026): the existing 60% global branch threshold is
-unmet both at the starting commit (56.82%) and after this cleanup (56.83%).
-All test cases pass; the threshold and full-suite coverage selection are unchanged.
+Coverage is an on-demand diagnostic. The configured 60% global thresholds apply
+when coverage is requested through `test:coverage` or the coverage-enabled Jest
+`test:ci` script. GitHub CI's selected unit/integration commands do not request
+coverage; that package script is not the complete GitHub CI workflow. Do not
+interpret a test-only PASS as a coverage PASS or chase a percentage by adding
+low-value tests. Historical snapshots below do not verify a newer candidate.
 
 ### Verification snapshot: November 19, 2026
 
@@ -2854,10 +3014,13 @@ All test cases pass; the threshold and full-suite coverage selection are unchang
 - The [archived handoff](./.attic/HANDOFF.md) contains historical maintenance
   context. Current setup and active work live here and in [TODO.md](./TODO.md).
 
-The humanoid contracts replay actual FBXs on every registered appearance:
-grounding, shared locomotion, live gait changes, movement budgets, double-cost
-climbs, frozen wall poses, two-hand ledge grips, gravity-driven falls, every
-manual action, asynchronous failures and removal/loading races. Browser checks
+With the required private-art profile configured, per-appearance contracts
+replay actual FBXs for grounding, locomotion, frozen wall poses, two-hand grips,
+body bounds and manual actions. Shared gameplay rules, asynchronous failures
+and removal/loading races use representative rigs or controlled animation
+fixtures. Root-only directional checks use normalization classes; posed-body
+and wall-contact checks retain the full per-rig products. A run without the
+private profile is not complete artwork coverage. Browser checks
 also decoded the imported 2048-pixel textures and exercised body picking and the
 eight-action menu. The earlier `webgl_unavailable` result was caused by an
 overly strict application startup check, not missing browser support. The

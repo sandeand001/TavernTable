@@ -66,7 +66,7 @@ describe('Reachable-area perimeter geometry', () => {
     expect(lines.map(key)).toContain('1,1|1,2');
   });
 
-  test('unreachable holes receive their own outline without filling the surrounding area', () => {
+  test('unreachable interior holes do not add object outlines inside the outer perimeter', () => {
     const cells = [];
     for (let y = 0; y < 3; y++)
       for (let x = 0; x < 3; x++) {
@@ -74,10 +74,9 @@ describe('Reachable-area perimeter geometry', () => {
       }
     overlay.update(range(cells), spatial);
     const lines = segments(scene);
-    expect(lines).toHaveLength(16);
-    expect(lines.map(key)).toEqual(
-      expect.arrayContaining(['1,1|2,1', '2,1|2,2', '1,2|2,2', '1,1|1,2'])
-    );
+    expect(lines).toHaveLength(12);
+    for (const edge of ['1,1|2,1', '2,1|2,2', '1,2|2,2', '1,1|1,2'])
+      expect(lines.map(key)).not.toContain(edge);
   });
 
   test('the reachable floor is outlined without outlining individual stair steps', () => {

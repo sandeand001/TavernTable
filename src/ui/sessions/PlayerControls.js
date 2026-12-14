@@ -303,7 +303,11 @@ export default class PlayerControls {
           `<button type="button" data-player-door="${escape(door.id)}"
         ${disabled || door.locked ? 'disabled' : ''}
         title="${escape(door.locked ? 'Locked by the DM. Ask the DM to unlock it.' : this.commandUncertain ? this.commandStateError?.message || 'Resolve the uncertain host command before using a door.' : busy ? 'Wait for the current host change to finish.' : 'Use this nearby visible door.')}">
-        ${door.open ? 'Close' : 'Open'} ${escape(door.name)}${door.locked ? ' (locked)' : ''}
+        ${
+          door.control?.kind === 'portcullis'
+            ? `${door.open ? 'Lower' : 'Raise'} gate`
+            : `${door.open ? 'Close' : 'Open'} ${escape(door.name)}`
+        }${door.locked ? ' (locked)' : ''}
       </button>`
       )
       .join('');

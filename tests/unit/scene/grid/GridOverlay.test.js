@@ -3,7 +3,6 @@ import { installGridOverlayMethods } from '../../../../src/scene/grid/GridOverla
 import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
 import { createShapedInteriorAreaWalls } from '../../../../src/campaigns/InteriorDungeonWalls.js';
 import { interiorAreaContains } from '../../../../src/campaigns/InteriorAreaShape.js';
-import { createInteriorAreaTerrain } from '../../../../src/campaigns/InteriorAreaTerrain.js';
 
 test('cavern grid fills and lines stay on low floors rather than the tall rock ridges', () => {
   const engine = new TerrainEngine(25, 25);
@@ -165,7 +164,7 @@ test('public cavern render style keeps the grid off boundary rock', () => {
     cols: 3,
     rows: 3,
     heights: [8, 8, 8, 8, -8, 8, 8, 8, 8],
-    cavern: { version: 6 },
+    cavern: { version: 7 },
   });
   manager.gameManager.terrainEngine.cavern = null;
   manager.gameManager.campaignMapId = 'cavern';
@@ -234,74 +233,6 @@ test('unequal adjacent tile heights retain both physical edge levels', () => {
   );
 });
 
-test('a legacy shaped cavern grid follows the carved physical floor', () => {
-  const area = {
-    id: 'room',
-    floorId: 'floor',
-    xFeet: 0,
-    zFeet: 0,
-    widthFeet: 60,
-    depthFeet: 60,
-    shape: {
-      parts: [
-        { kind: 'rectangle', xFeet: 0, zFeet: 0, widthFeet: 60, depthFeet: 30 },
-        { kind: 'rectangle', xFeet: 0, zFeet: 30, widthFeet: 30, depthFeet: 30 },
-      ],
-    },
-  };
-  const plan = {
-    version: 1,
-    floors: [{ id: 'floor', elevationFeet: 0 }],
-    areas: [area],
-    connections: [
-      { id: 'exit', kind: 'outside', ends: [{ areaId: 'room', side: 'north', offsetFeet: 10 }] },
-    ],
-  };
-  const terrain = createInteriorAreaTerrain(plan, area.id, {
-    biomeKey: 'cavern',
-    seed: 42,
-    recipeVersion: 10,
-  });
-  const engine = new TerrainEngine(12, 12);
-  engine.configureGeometryScale(1.5);
-  engine.load({
-    heights: terrain.heights,
-    geometry: terrain.geometry,
-    cavern: terrain.cavern,
-    biomeKey: 'cavern',
-    biomeSeed: 42,
-  });
-  const manager = gridManager({
-    cols: 12,
-    rows: 12,
-    heights: terrain.heights.flat().map((height) => height * 0.3),
-    cavern: terrain.cavern,
-  });
-  manager.gameManager.terrainEngine = engine;
-  manager.gameManager.campaignMapId = 'room';
-  manager.gameManager.campaignWorld = {
-    getMap: () => ({ grid: { plannedInterior: true }, terrain: { renderStyle: 'cavern' } }),
-  };
-  manager._rebuildGridOverlay();
-  manager.scene.updateMatrixWorld(true);
-  const raised = terrain.heights.flatMap((row, z) =>
-    row.flatMap((height, x) =>
-      height === -7 && interiorAreaContains(area, (x + 0.5) * 5, (z + 0.5) * 5) ? [{ x, z }] : []
-    )
-  )[0];
-  expect(raised).toBeDefined();
-  const fill = manager.scene.getObjectByName('GridBaseFill');
-  const hit = new three.Raycaster(
-    new three.Vector3(raised.x + 0.5, 10, raised.z + 0.5),
-    new three.Vector3(0, -1, 0)
-  ).intersectObject(fill, false)[0];
-  const support = engine.geometry.findSupport((raised.x + 0.5) * 5, (raised.z + 0.5) * 5, {
-    belowFeet: -10.5 + 1e-6,
-    clearanceFeet: 5,
-  });
-  expect(hit.point.y).toBeCloseTo(support.heightFeet / 5 - 0.01);
-});
-
 test('grid fills and lines do not cover a physical floor opening', () => {
   const engine = new TerrainEngine(5, 5);
   engine.geometry.carve({
@@ -330,6 +261,44 @@ test('grid fills and lines do not cover a physical floor opening', () => {
     const x = (positions.getX(index) + positions.getX(index + 1)) / 2;
     const z = (positions.getZ(index) + positions.getZ(index + 1)) / 2;
     expect(x > 1.2 + 1e-6 && x < 2.8 - 1e-6 && z > 1.2 + 1e-6 && z < 2.8 - 1e-6).toBe(false);
+  }
+});
+
+test('a convex stair opening keeps the grid on its real bounding corners', () => {
+  const engine = new TerrainEngine(5, 5);
+  engine.geometry.carve({
+    id: 'round-stair-opening',
+    throughTerrain: true,
+    bounds: { min: { x: 6, y: -1, z: 6 }, max: { x: 14, y: 0.1, z: 14 } },
+    shape: {
+      kind: 'prism',
+      points: [
+        { x: 10, z: 6 },
+        { x: 14, z: 10 },
+        { x: 10, z: 14 },
+        { x: 6, z: 10 },
+      ],
+    },
+  });
+  const manager = gridManager({ cols: 5, rows: 5, heights: Array(25).fill(0) });
+  manager.gameManager.terrainEngine = engine;
+  manager._rebuildGridOverlay();
+  manager.scene.updateMatrixWorld(true);
+  const fill = manager.scene.getObjectByName('GridBaseFill');
+  const ray = (x, z) =>
+    new three.Raycaster(new three.Vector3(x, 2, z), new three.Vector3(0, -1, 0)).intersectObject(
+      fill,
+      false
+    );
+  expect(ray(2, 2)).toHaveLength(0);
+  expect(ray(1.3, 1.3).length).toBeGreaterThan(0);
+  const positions = manager.scene
+    .getObjectByName('GridLineFrame')
+    .geometry.getAttribute('position');
+  for (let index = 0; index < positions.count; index += 2) {
+    const x = (positions.getX(index) + positions.getX(index + 1)) / 2;
+    const z = (positions.getZ(index) + positions.getZ(index + 1)) / 2;
+    expect(Math.abs(x - 2) + Math.abs(z - 2)).toBeGreaterThanOrEqual(0.8 - 1e-6);
   }
 });
 

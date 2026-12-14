@@ -63,6 +63,7 @@ jest.mock('three', () => {
     }
   }
   return {
+    ...jest.requireActual('three'),
     PlaneGeometry,
     RingGeometry,
     MeshBasicMaterial,

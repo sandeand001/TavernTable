@@ -50,7 +50,7 @@ function attach3DControls() {
       <span>Graphics driver</span>
       <output id="graphics-status" class="small-text" aria-live="polite" style="overflow-wrap:anywhere;">Not initialized</output>
     </div>
-    <div class="setting-item">
+    <div class="setting-item performance-monitor-control">
       <label for="performance-monitor-toggle">
         <input type="checkbox" id="performance-monitor-toggle" aria-controls="three-debug-overlay" />
         Show Performance Monitor

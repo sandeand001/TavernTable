@@ -102,24 +102,6 @@ test('exterior cavern rock is physically outside the drawn room and leaves its e
       Math.max(...geometry.getSolidSpansAt(2.5, position).map((span) => span.top));
     expect(Math.abs(height(z - 0.001) - height(z + 0.001))).toBeLessThan(0.05);
   }
-  const legacy = new TerrainGeometry({
-    widthFeet: 40,
-    depthFeet: 40,
-    getTerrainHeightFeet: () => floor,
-  });
-  legacy.load(
-    createExteriorCavernAreaWalls(plan, area.id, {
-      biomeKey: 'cavern',
-      floorFeet: floor,
-      recipeVersion: 12,
-    })
-  );
-  const previousStep = [10, 15, 20, 25, 30].some((z) => {
-    const height = (position) =>
-      Math.max(...legacy.getSolidSpansAt(2.5, position).map((span) => span.top));
-    return Math.abs(height(z - 0.001) - height(z + 0.001)) > 1;
-  });
-  expect(previousStep).toBe(true);
 });
 
 test('exterior cavern rock keeps circular floors clear and preserves a narrow ring void', () => {

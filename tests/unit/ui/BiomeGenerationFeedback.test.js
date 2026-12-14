@@ -544,36 +544,31 @@ test('the picker condenses legacy biomes into thirteen families and restores a s
   expect(underground.getAttribute('aria-pressed')).toBe('true');
 });
 
-test.each([
-  'saltFlats',
-  'packIce',
-  'geyserBasin',
-  'coralReef',
-  'petrifiedForest',
-  'bambooThicket',
-  'frozenLake',
-  'mangrove',
-  'eldritchRift',
-  'volcanic',
-  'lavaFields',
-])(
-  'a saved %s map retains its terrain without appearing in generation choices',
-  async (biomeKey) => {
-    document.body.innerHTML = '<div id="biome-menu-root"></div>';
-    const engine = new TerrainEngine(10, 10);
-    const saved = engine.save();
-    saved.biomeKey = biomeKey;
-    saved.heights[0][0] = 2;
-    engine.load(saved);
-    window.gameManager = { terrainEngine: engine };
-    const controller = createSidebar();
-    controller.buildBiomeMenuSafely();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+test('generation menus omit unsupported variants without changing the active terrain', async () => {
+  document.body.innerHTML = '<div id="biome-menu-root"></div>';
+  const engine = new TerrainEngine(10, 10);
+  const saved = engine.save();
+  window.gameManager = { terrainEngine: engine };
+  const controller = createSidebar();
+  controller.buildBiomeMenuSafely();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const variants = [...document.querySelectorAll('.biome-btn')].flatMap((button) =>
-      button.dataset.biomeVariants.split('|')
-    );
+  const variants = [...document.querySelectorAll('.biome-btn')].flatMap((button) =>
+    button.dataset.biomeVariants.split('|')
+  );
+  for (const biomeKey of [
+    'saltFlats',
+    'packIce',
+    'geyserBasin',
+    'coralReef',
+    'petrifiedForest',
+    'bambooThicket',
+    'frozenLake',
+    'mangrove',
+    'eldritchRift',
+    'volcanic',
+    'lavaFields',
+  ])
     expect(variants).not.toContain(biomeKey);
-    expect(engine.save()).toEqual(saved);
-  }
-);
+  expect(engine.save()).toEqual(saved);
+});

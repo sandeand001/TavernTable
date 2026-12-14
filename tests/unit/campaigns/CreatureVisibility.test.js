@@ -288,16 +288,6 @@ test.each(
       };
       expect(logicalPassageSight(world, outside, [above])).toEqual([]);
     }
-    const legacy = world.save();
-    legacy.interiorLayouts[0].connectorFixtureVersion = 1;
-    world.acceptCheckpoint(legacy);
-    expect(() => logicalPassageSight(world, observer, [visible], { fromSight: sight })).toThrow(
-      /interior changed/i
-    );
-    expect(logicalPassageSight(world, observer, [visible])).toEqual([]);
-    const restored = world.save();
-    restored.interiorLayouts[0].connectorFixtureVersion = kind === 'trap-door' ? 3 : 2;
-    world.acceptCheckpoint(restored);
     const [currentSight] = logicalPassageSight(world, observer, [visible]);
     const sealed = world.save();
     const sealedUpper = sealed.maps.find(({ id }) => id === upperId);
@@ -1072,7 +1062,7 @@ test('a physical opening reveals its sight line without revealing creatures behi
   expect(playerCreatureVisibility(options).visible.map(({ id }) => id)).not.toContain('hidden');
 });
 
-test('legacy trees without saved physical bounds require an explicit DM recapture, not clear sight', () => {
+test('uncaptured tree bounds fail explicitly instead of granting clear sight', () => {
   const { options, world } = fixture();
   const saved = world.save();
   saved.maps[0].terrain.placeables.push({
@@ -1083,7 +1073,7 @@ test('legacy trees without saved physical bounds require an explicit DM recaptur
     persistedScale: { x: 1, y: 1, z: 1 },
   });
   world.acceptCheckpoint(saved);
-  expect(() => playerCreatureVisibility(options)).toThrow('DM must reopen and save');
+  expect(() => playerCreatureVisibility(options)).toThrow('require captured physical sight bounds');
 });
 
 test('malformed physical sight bounds cannot be accepted as a campaign checkpoint', () => {

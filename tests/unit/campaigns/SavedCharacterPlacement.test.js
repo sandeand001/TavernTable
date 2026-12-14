@@ -1,6 +1,7 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
+
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import CampaignAutosave from '../../../src/campaigns/CampaignAutosave.js';
 import { placeSavedCharacter } from '../../../src/campaigns/SavedCharacterPlacement.js';
@@ -22,8 +23,7 @@ let autosave;
 let characterId;
 
 beforeEach(async () => {
-  workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

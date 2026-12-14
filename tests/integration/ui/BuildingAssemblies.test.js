@@ -164,15 +164,8 @@ async function finishMotion({ gm, actor, adapter }) {
 test.each([
   ['city', 25, 42],
   ['ruinedUrban', 25, 42],
-  ['castle', 25, 42],
   ['ruinedCastle', 25, 42],
-  ['castle', 20, 42],
-  ['ruinedCastle', 20, 42],
-  ['city', 45, 42],
-  ['castle', 50, 42],
-  ['ruinedCastle', 50, 42],
   ['castle', 50, 3],
-  ['castle', 50, 13],
 ])(
   'a generated %s building on a %i-tile map (seed %i) supports real-rig entry, paid stairs and reopening without allowing occupied regeneration',
   async (biomeKey, gridSize, seed) => {

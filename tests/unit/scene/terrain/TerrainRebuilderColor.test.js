@@ -186,7 +186,7 @@ describe('TerrainRebuilder biome color fallback', () => {
       getTerrainHeight: () => -8,
       terrainEngine: {
         biomeKey: 'fungalGrove',
-        cavern: { version: 6 },
+        cavern: { version: 7 },
         isActive: false,
         geometry: { hasVolumes: false, getStructures: () => [] },
       },
@@ -203,7 +203,7 @@ describe('TerrainRebuilder biome color fallback', () => {
     const map = {
       id: 'room',
       grid: { tileWorldSize: 1 },
-      terrain: { biome: 'cavern', cavern: { version: 11 }, worldElevationUnit: 0.3 },
+      terrain: { biome: 'cavern', cavern: { version: 14 }, worldElevationUnit: 0.3 },
     };
     const appearance = getMapTerrainAppearance({ getMap: () => map }, map);
     const wall = {

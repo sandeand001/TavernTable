@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CHARACTER_ID,
   CHARACTER_DEFINITIONS,
   normalizeCreatureType,
 } from '../../../../src/config/CharacterCatalog.js';
@@ -326,58 +327,6 @@ describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (
     }
   });
 
-  test('a failed retarget is reported, never played raw, and can be retried', async () => {
-    const f = await fixture({ type, height: 0 });
-    f.adapter._animationClipCache = new Map();
-    const retarget = jest
-      .spyOn(f.adapter, '_retargetAnimationClip')
-      .mockRejectedValueOnce(new Error('Incompatible rig'));
-    await expect(applyTokenCommand(f.gm, f.token, 'action-wave')).rejects.toThrow(
-      'Incompatible rig'
-    );
-    expect(f.data.current).toBe('idle');
-    expect(f.adapter.hasAnimation(f.token, 'actionWave')).toBe(false);
-    expect(f.token.quickCommand).toBeUndefined();
-    retarget.mockRestore();
-    await expect(applyTokenCommand(f.gm, f.token, 'action-wave')).resolves.toBe(true);
-  });
-
-  test.each(['movement', 'removal'])(
-    'an action finishing its download after %s cannot interrupt or resurrect the creature',
-    async (change) => {
-      const f = await fixture({ type, height: 0 });
-      const { adapter, token, data } = f;
-      adapter._animationClipCache = new Map();
-      const source = await adapter._loadAnimationSource(HUMANOID_ANIMATIONS.actionWave.path);
-      let complete;
-      const pendingSource = new Promise((resolve) => {
-        complete = resolve;
-      });
-      const load = jest.spyOn(adapter, '_loadAnimationSource').mockReturnValue(pendingSource);
-      const pending = applyTokenCommand(f.gm, token, 'action-wave');
-      await expect(adapter.playTokenAction(token, 'action-punch')).rejects.toThrow(/still loading/);
-      if (change === 'movement') {
-        expect(adapter.requestMoveToGrid(token, 4, 4).cost).toBe(5);
-      } else {
-        adapter.onTokenRemoved(token);
-      }
-      complete(source);
-      await expect(pending).rejects.toThrow(change === 'movement' ? /movement|climb/ : /removed/);
-      load.mockRestore();
-      expect(token.quickCommand).toBeUndefined();
-      expect(data.actions.actionWave).toBeUndefined();
-      if (change === 'movement') {
-        finishHumanoid(f);
-        expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
-      } else {
-        expect(adapter._tokenAnimationData.has(token)).toBe(false);
-        expect(token.__threeMesh).toBeUndefined();
-        data.mixer.update(5);
-        expect(token.__threeMesh).toBeUndefined();
-      }
-    }
-  );
-
   test('preserves movement allowance, real-time style changes and exact flat-grid arrival', async () => {
     const f = await fixture({ type, height: 0 });
     const { adapter, token } = f;
@@ -517,3 +466,58 @@ describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (
   );
 });
 import * as three from 'three';
+
+describe('shared controller failure and lifecycle contracts', () => {
+  const type = DEFAULT_CHARACTER_ID;
+  test('a failed retarget is reported, never played raw, and can be retried', async () => {
+    const f = await fixture({ type, height: 0 });
+    f.adapter._animationClipCache = new Map();
+    const retarget = jest
+      .spyOn(f.adapter, '_retargetAnimationClip')
+      .mockRejectedValueOnce(new Error('Incompatible rig'));
+    await expect(applyTokenCommand(f.gm, f.token, 'action-wave')).rejects.toThrow(
+      'Incompatible rig'
+    );
+    expect(f.data.current).toBe('idle');
+    expect(f.adapter.hasAnimation(f.token, 'actionWave')).toBe(false);
+    expect(f.token.quickCommand).toBeUndefined();
+    retarget.mockRestore();
+    await expect(applyTokenCommand(f.gm, f.token, 'action-wave')).resolves.toBe(true);
+  });
+
+  test.each(['movement', 'removal'])(
+    'an action finishing its download after %s cannot interrupt or resurrect the creature',
+    async (change) => {
+      const f = await fixture({ type, height: 0 });
+      const { adapter, token, data } = f;
+      adapter._animationClipCache = new Map();
+      const source = await adapter._loadAnimationSource(HUMANOID_ANIMATIONS.actionWave.path);
+      let complete;
+      const pendingSource = new Promise((resolve) => {
+        complete = resolve;
+      });
+      const load = jest.spyOn(adapter, '_loadAnimationSource').mockReturnValue(pendingSource);
+      const pending = applyTokenCommand(f.gm, token, 'action-wave');
+      await expect(adapter.playTokenAction(token, 'action-punch')).rejects.toThrow(/still loading/);
+      if (change === 'movement') {
+        expect(adapter.requestMoveToGrid(token, 4, 4).cost).toBe(5);
+      } else {
+        adapter.onTokenRemoved(token);
+      }
+      complete(source);
+      await expect(pending).rejects.toThrow(change === 'movement' ? /movement|climb/ : /removed/);
+      load.mockRestore();
+      expect(token.quickCommand).toBeUndefined();
+      expect(data.actions.actionWave).toBeUndefined();
+      if (change === 'movement') {
+        finishHumanoid(f);
+        expect(token.world).toEqual({ x: 4.5, y: 0, z: 4.5 });
+      } else {
+        expect(adapter._tokenAnimationData.has(token)).toBe(false);
+        expect(token.__threeMesh).toBeUndefined();
+        data.mixer.update(5);
+        expect(token.__threeMesh).toBeUndefined();
+      }
+    }
+  );
+});

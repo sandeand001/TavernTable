@@ -27,17 +27,25 @@ Agents must update an item's status before starting work and whenever they stop:
 
 Never leave paused, handed-off or finished work marked **In progress**. Preserve
 other agents' active claims unless a handoff has been agreed.
+When implementation is finished but an explicit design/default decision remains,
+check the implementation task and track that remaining acceptance separately.
+Do not imply that completed implementation is still active, or that unreviewed
+artwork has been accepted.
 
-Backlog status (reconciled 2026-11-29):
+Backlog status (reconciled 2026-12-03):
 
 - **Active backlog items** include remaining implementation, explicit user
-  acceptance, deferred later work and the five remaining cloud release gates.
+  acceptance, deferred later work and the four remaining cloud deployment/cutover gates.
 - Completed core workflows are checked. Items labeled **awaiting user/visual
   review** remain unchecked until accepted. Explicitly **superseded** or
   **consolidated** entries are closed as historical work, not as claims that
   their abandoned implementation received final validation.
-- **5 cloud release gates** are tracked below as Cloud M5-06 and M5-08 through
-  M5-11. The archived checklist is evidence only.
+- **4 cloud deployment/cutover gates** remain as Cloud M5-08 through M5-11.
+  M5-06 is an explicit manual live-play exercise, not a recurring release,
+  CI or automatic-QA gate. The archived checklist is evidence only.
+- Completed NPC/sheet/dice integration, furnishing implementation and the
+  purpose-driven test cleanup are checked below. Final visual/default choices,
+  unpublished cleanup and genuine validation gaps remain separately visible.
 - The codebase audit's C-items are not a second backlog. Resolved findings stay
   in the audit; remaining implementation work is represented here.
 - New requests enter this file first. Historical evidence and correction notes
@@ -60,7 +68,7 @@ Backlog status (reconciled 2026-11-29):
       100-edit session history and explicit load/resize/generation resets.
       Clear Grid removes heights, physical geometry, placeables and linked
       generated building/cavern areas atomically, then permits a smaller grid.
-- [ ] **Grid sizing, safe biome replacement and transactional generation** - Offer grid
+- [x] **Grid sizing, safe biome replacement and transactional generation (core workflow)** - Offer grid
       width and height in every biome-generation review, including already
       generated maps. Honor the chosen size rather than silently expanding it;
       if a recipe cannot fit, ask the DM to adjust the size or options.
@@ -90,8 +98,10 @@ Backlog status (reconciled 2026-11-29):
       Isolated host tests cover resizing, same-size clearing, character-sheet
       retention, player observer recovery and save/reopen. Connected building
       floors can resize around their existing physical footprint; incompatible
-      links, undersized floors or overlapping cavern areas are rejected. Complete
-      broader biome/seed and failure coverage before marking this item done.
+      links, undersized floors or overlapping cavern areas are rejected.
+      The implemented size/replace/add/cancel/rollback workflow is complete;
+      broader visual generation acceptance and role-aware asset planning remain
+      in their dedicated tasks, not as unfinished resizing implementation.
       Planning does not require a renderer or mutate live terrain. Biome choices
       remain drafts until generation or explicit palette-only application;
       canceled reviews preserve the map and changed maps invalidate confirmation.
@@ -338,6 +348,8 @@ Backlog status (reconciled 2026-11-29):
       authoring. Existing parametric footprint/diameter/storey resizing, windows,
       balconies, roof styles and any-angle straight walls are implemented.
       Tall rooms, floor removal/cutouts and independent cellars are implemented.
+      Editing/removing the exterior of an opt-in enlarged Hearthfold interior
+      also remains an authoring follow-up, not unfinished pilot furnishing.
       Cut/carving remains undecided and is not required for the first builder.
 
 ---
@@ -372,7 +384,7 @@ New buildings and intentional revisions follow the approved
 Its color rules permit and encourage suitable variation in merchandise and
 props, not just the four initial shelf finishes.
 
-- [ ] **Hearthfold-native generation rebuild (in progress: HF-BIOMES)** - Replace
+- [ ] **Hearthfold-native generation rebuild (remaining rollout; paused)** - Replace
       the old asset-driven generation approach with new composition designed
       around the Hearthfold kits, not new cladding on old layouts. Owner:
       [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
@@ -380,7 +392,9 @@ props, not just the four initial shelf finishes.
       construction and interior integration, rendering and focused tests.
       Keep saved maps and shared gameplay systems intact; movement and tactical
       views are owned by separate work. Do not silently fall back to the old
-      generator for new Hearthfold construction.
+      generator for new Hearthfold construction. The building pilots below are
+      implemented; automatic Village/City/Castle composition and the remaining
+      visual rollout are still open. This is not an active archived-session claim.
   - [x] **Furnished cottage pilot** - Build one
         authentic Hearthfold cottage with an aligned, enterable and furnished
         interior. Match actual kit proportions, openings and gameplay geometry;
@@ -402,9 +416,8 @@ props, not just the four initial shelf finishes.
         opening's outside face. The matching kit door remains pending; its visual
         must follow physical door state and player visibility, not remain closed
         when opened. The user approved the refined cottage.
-        Test note: two pre-existing `TerrainRebuilderColor.test.js` cases use
-        fixtures without the spatial data required by the current cavern-wall
-        renderer; those unrelated failures remain open.
+        Test follow-up complete: the cavern renderer fixtures now use current
+        terrain metadata; the full 280-suite unit selection passes.
   - [x] **Two additional native buildings** - Create
         a compact log home and a village shop with genuinely distinct silhouettes,
         furnishings and enterable interiors. Show both together for user review,
@@ -429,9 +442,9 @@ props, not just the four initial shelf finishes.
         **Hearthfold Townhouse Showcase** was reviewed and approved. Nearby buildings can
         still appear as simplified legacy shells while viewing an interior;
         native exterior context for neighboring structures remains to be done.
-        Test note: the unrelated rotated planned-interior spell fixture currently
-        fails public wall validation because it combines `exteriorWalls` with
-        quarter-turned maps; no movement or gameplay code was changed here.
+        Test follow-up complete: the rotated spell fixture uses supported
+        map-local walls/openings and passes; see the completed rotated-origin
+        spell regression below.
   - [x] **Native village blacksmith pilot** - Create a
         distinct, enterable workshop using the Hearthfold smithy and construction
         kits, with an authentic forge, anvil and working space. Preserve existing
@@ -469,7 +482,7 @@ props, not just the four initial shelf finishes.
         Workstations are static models. Host/player entry, stair travel,
         physical roof and doorway checks, and save/reopen pass. **Hearthfold
         Village Workshop Showcase** was reviewed and approved.
-  - [ ] **Healer, inn and tavern pilots (in progress: HF-BIOMES)** -
+  - [x] **Healer, inn and tavern pilot implementation** -
         Build three distinct kit-native buildings with connected playable
         interiors, including guest rooms and a tavern common room. The inn
         should have a physically supported overhanging upper storey and the
@@ -481,10 +494,11 @@ props, not just the four initial shelf finishes.
         Progress: three distinct pilots are assembled and validated for
         host/player use, including real-model stairs, roof, jetty, furnished
         routes, fallback and save/reopen. **Hearthfold Village Venue Showcase**
-        preserves these pilots. The user clarified that the L-shaped tavern
-        has not been reviewed and flagged the inn's size. Guest-room entrances
-        are currently open passages rather than closable doors.
-  - [ ] **Playable-scale building interiors (in progress: HF-BIOMES)** -
+        preserves these pilots. The subsequent enlarged inn and L-shaped tavern
+        resolve the original size/layout follow-ups; the inn has four working
+        guest-room doors. Later seating, stock and lounge implementation is
+        complete below. Final whole-room furnishing acceptance is separate.
+  - [x] **Playable-scale building interior implementation** -
         Keep the existing exterior models as representations while making
         interiors large enough to explore and play in, according to each
         building's purpose. Start with one inn: a tavern-like ground floor and
@@ -503,11 +517,12 @@ props, not just the four initial shelf finishes.
         selection to its foot, and correct the desk and padded chairs. Focused
         tests and real-model host/player travel pass; the user said the separate
         **Hearthfold Inn Follow-up Test** looks good. A proportional overview
-        now prepares separate interiors for all enclosed buildings; user review
-        remains outstanding. Editing or removing the linked exterior is not yet
-        supported. Preserve existing saved buildings.
+        now prepares separate interiors for all 14 enclosed starter buildings;
+        the smithy, carpenter and barn retain native/open floors. Final
+        furnishing acceptance is tracked below. Linked-exterior authoring
+        remains in Native building authoring extensions. Preserve existing saves.
         Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
-  - [ ] **Existing interior review (in progress: HF-BIOMES)** -
+  - [ ] **Existing interior review (implementation complete; final visual signoff pending)** -
         Review built pilots for playable scale, furnishings and traversal before
         adding more building types. Start with the unreviewed L-shaped tavern,
         then the revised chapel. Preserve existing campaigns and pause for user
@@ -586,7 +601,7 @@ props, not just the four initial shelf finishes.
         Latest review (2026-11-29): interior windows are reported misplaced
         across the buildings, with chapel panes facing incorrectly and
         protruding from the walls. The furnished rooms still look too sparse.
-        The correction plan is approved and in progress. Keep the accepted room
+        The correction plan was approved and its implementation is complete. Keep the accepted room
         sizes and preserve existing campaigns. Start with chapel, merchant and
         herbalist models for review before rolling the furnishing baseline
         across all 17 buildings. Traversal checks alone do not constitute
@@ -627,7 +642,8 @@ props, not just the four initial shelf finishes.
         in VS Code for user inspection; visual approval of the rollout remains
         outstanding.
         Adjustable-clutter control is still deferred.
-        Correction owner: [resumed cleanup session](agent-host-session://ahp-session/23758719-6531-4d20-9720-db5cf74e7473).
+        Remaining work is the explicit final visual signoff below, not another
+        active furnishing rollout.
     - [x] **Correct interior windows (implemented)** - Author windows against
           actual interior walls, with correct model facing, alignment and depth,
           especially the chapel pieces. Retain the exterior's general wall/floor
@@ -643,35 +659,37 @@ props, not just the four initial shelf finishes.
     - [x] **Fill herbalist work areas (approved)** - Repeat hanging drying
           racks across usable wall sections and around preparation areas, with
           abundant herbs, jars, plants and purpose-specific supplies.
-    - [ ] **Full-length left-wall tavern booths (awaiting visual review)** - Place repeated booths against
+    - [x] **Full-length left-wall tavern booth implementation** - Place repeated booths against
           the full usable left wall from the entrance, with facing benches,
           back-to-back dividers and tables. Fill the other seating areas
           appropriately and retain a stocked bar.
-    - [ ] **Increase inn seating and add an upstairs shared lounge (awaiting visual review)** - Add fully
+    - [x] **Increase inn seating and add an upstairs shared lounge** - Add fully
           seated tables downstairs and furnish the bar more completely. Fit a
           small shared sitting area upstairs while retaining all four guest
           rooms and safe stair access; present any required structural change
           before applying it.
-    - [ ] **Stock the tailor (awaiting visual review)** - Add substantial fabric, yarn, baskets, stocked
+    - [x] **Stock the tailor** - Add substantial fabric, yarn, baskets, stocked
           shelves and cutting-table supplies rather than isolated bundles.
-    - [ ] **Clutter both weaver floors (awaiting visual review)** - Make this the deliberately crowded
+    - [x] **Clutter both weaver floors** - Make this the deliberately crowded
           house, with yarn, fabric, work supplies, storage and domestic
           possessions on both floors, while preserving usable work and access.
-    - [ ] **Complete the remaining purpose-specific furnishing pass (awaiting visual review)** - Stock
+    - [x] **Complete the remaining purpose-specific furnishing implementation** - Stock
           bakery flour, preparation equipment and bread displays; fill village
           shop shelves and grouped wares; cluster cooper, carpenter, smithy and
           barn materials around their work areas. Preserve the healer's six-bed
           treatment layout and strengthen medicine, bedding and treatment
           supplies. Keep homes and townhouse interiors modest but lived-in;
           preserve the chapel's approved pews, candles, aisle and altar.
-    - [ ] **Real-model visual and gameplay acceptance** - Reserve five-foot
+    - [ ] **Final visual acceptance of furnished interiors and palettes** - Reserve five-foot
           circulation before filling storage, work, sales and seating zones.
           Verify furniture facing, wall placement and supported surface clutter,
           then inspect whole-room and closer views of every floor. Recheck
           DM/player windows, routes and save/reopen. Prepare a separate revised
-          review campaign; do not mark the correction complete before visual
-          approval.
-    - [ ] **Restrained standing-shelf finishes (implemented; awaiting visual review)** -
+          review campaign. Technical checks, whole-room inspection, saved
+          reviews and backups are complete. Remaining: the user's final visual
+          signoff on the full furnishing rollout and its shelf/fabric colors.
+          Completed implementation above is not a claim that this signoff occurred.
+    - [x] **Restrained standing-shelf finish implementation** -
           Replace the repeated green paint with saved natural-wood, original
           green, dusty-blue and muted-burgundy finishes. Recolor painted timber
           only; preserve the merchandise, unpainted wood, texture detail and
@@ -688,8 +706,9 @@ props, not just the four initial shelf finishes.
           close/reopen persistence are verified. The original furnished review
           remains unchanged; the palette review has its own portable backup.
           Validation: 171 unit checks and two isolated browser checks pass;
-          scoped lint, layering and type contracts pass.
-    - [ ] **Tailor cloth-bolt variety (implemented; awaiting visual review)** - Give fabric
+          scoped lint, layering and type contracts pass. Final color acceptance
+          is consolidated in the visual-signoff item above.
+    - [x] **Tailor cloth-bolt variety implementation** - Give fabric
           stock purpose-appropriate, saved color combinations rather than the
           same repeated source colors. Recolor the cloth selectively; preserve
           its supporting crate, texture detail, geometry and existing placements.
@@ -701,8 +720,9 @@ props, not just the four initial shelf finishes.
           Tailor Fabric Review** preserves the palette review and all original
           buildings, with its own portable backup and exact close/reopen
           verification. Validation: 172 unit checks and two targeted browser
-          checks pass; scoped lint, layering and type contracts pass.
-  - [ ] **Usable Hearthfold building windows (in progress: resumed cleanup)** -
+          checks pass; scoped lint, layering and type contracts pass. Final
+          color acceptance is consolidated in the visual-signoff item above.
+  - [ ] **Usable Hearthfold building windows (opt-in implementation complete; wider integration pending)** -
         Make every visible window an
         entrance and exit, including open workshops, shopfronts, chapel glass,
         and upper floors. Match clearance to creature size: normal windows fit
@@ -733,7 +753,7 @@ props, not just the four initial shelf finishes.
   - [ ] **Massively expanded interior exceptions** - Add one or more buildings
         that intentionally depart from the normal proportional interior scale
         and expand massively inside.
-  - [ ] **Multi-storey and cellar variants (in progress: HF-BIOMES)** -
+  - [ ] **Multi-storey and cellar variants (paused; hatch pilot pending)** -
         Include varied numbers of above-ground floors and optional playable
         cellars rather than giving every building the same layout. Inspect the
         Hearthfold `HF_Mod_Found_CellarHatch_2m_01` source candidate and use
@@ -743,7 +763,7 @@ props, not just the four initial shelf finishes.
         protected assets, door state, host/player traversal and existing saved
         maps safe; do not roll out before review.
         Owner: [HF-BIOMES session](agent-host-session://ahp-session/df72c958-e7e9-48fc-bf03-11dc68edf61a).
-  - [ ] **Merchant residence, barn and chapel pilots (in progress: HF-BIOMES)** -
+  - [x] **Merchant residence, barn and chapel pilot implementation** -
         Build three distinct kit-native buildings with connected playable
         interiors. The merchant's shop should have an overhanging upper
         residence; the barn and chapel should use their own agricultural and
@@ -759,18 +779,81 @@ props, not just the four initial shelf finishes.
         The user flagged the chapel's corner protrusions and green details.
         The corner post now omits the separate oversized, mossy buttress
         components; host/player rendering and fallback are tested, and the
-        revised appearance awaits user review. The barn has an open passage
-        rather than closable doors.
+        revised appearance was followed by the approved chapel/window correction
+        batch above. The barn retains its native open passage; closable barn
+        doors would be a separate feature, not unfinished pilot construction.
+  - [x] **Hearthfold Interiors pack integration for the city batch** - Surveyed
+        all 244 static originals and 18 animated variants from the new dedicated
+        pack. Selected and protected 16 suitable domestic/noble fixtures for
+        all four city residences without replacing their approved layouts or
+        shared interactions. Real model loading, save/reopen and measured
+        furnishing/approach checks pass on all ten floors. Future buildings
+        must consider this pack alongside the existing full source collection.
+        The completed-building catalogue review below remains separate work.
+  - [ ] **Completed-building interior catalogue review** - Review all currently
+        built Hearthfold buildings for useful, relevant assets from the new
+        Interiors pack: original homes/trades/venues, farm buildings,
+        source-native village support, homes and mills, and the city residences.
+        Check purpose, capacity, furnishing density, architectural identity,
+        functional faces and circulation; propose selective improvements rather
+        than replacing everything. This is separate follow-up work. Preserve
+        saved user content and do not automatically regenerate existing campaigns.
   - [ ] **Village and city building backlog** - Generate appropriate buildings
         by settlement size and purpose; no settlement needs every entry. Each
         type needs genuine structural and interior variation, not just a reskin.
+        Completed village batch: family cottage, longhouse, windmill and watermill.
+        All four source-backed exterior/layout concepts are approved: a
+        4-6-person family home with a sleeping loft, a 10-12-person communal
+        longhouse and two grain mills for 2-3 workers each. Four exteriors,
+        eight furnished floors, seven linked entrances, 25 mapped windows,
+        full-size static milling equipment and animated sails/wheel are
+        implemented. Review corrections fit interior glazing and full-frame
+        interaction, remove opaque window shadows and duplicate terrain water,
+        retain walls below mill windows, fit the windmill arch and longhouse
+        loading doorway, and vary saved blanket colours. Upper stair openings
+        show only three descending, uncompressed treads rather than a full
+        lower flight. Redundant flat-room geometry subdivision is removed;
+        measured mill transitions are approximately 0.3-0.5 seconds.
+        Physical access, portable backup and real save/reopen checks pass.
+        The corrected playable review is saved separately from the original;
+        this batch and its review corrections are accepted.
+        Shared interaction consistency: old/new window frames and staircase
+        bottom areas use the same host/player hit-target path, not separate
+        building-specific controls.
+        Interior movement, including flat rooms without terrain volumes, now
+        selects the shared collision-aware route around existing furniture
+        bounds. Regression checks exercise click-to-walk and the animated path,
+        not only a directly invoked route planner.
+        Routing now includes fractional clear-space waypoints and exact floor
+        approaches around furniture rather than excluding partially occupied
+        squares. The blue outer reachability perimeter remains, without outlines
+        around enclosed obstacle holes.
+        Completed city-residence group: all four city residences below are
+        implemented and reviewed.
+        Full-pack audit found modular components rather than dedicated urban
+        prefabs. Four distinct source-backed compositions and capacity briefs
+        received architectural and capacity approval, including matching native
+        railings on both ends of the tenement galleries. Ten furnished floors,
+        eight independently entered rented rooms, six self-contained flats,
+        13 exterior doors, six stair flights and 95 mapped windows are saved in
+        a separate city review. All 48 bounded passage checks and isolated player
+        assets on all ten floors pass. Measured furnishings have no overlaps,
+        blocked door/window approaches or frame intersections. Type, layering
+        and focused shared/legacy behaviour checks pass. The new Interiors
+        pack supplies 16 suitable fixtures. Review corrections move the first
+        apartment stair and landing guards clear of the hall wall, restrict
+        same-map doors to state controls, and clear the full widths of internal
+        doorways with targeted furnishing adjustments. Saved review content is
+        preserved rather than regenerated. The user accepted the current city
+        review and requested committing this batch;
+        the original village campaign and its current user state are untouched.
         Illustrative candidates and distinguishing needs:
     - **Village residential**
       - [x] Modest cottage.
       - [x] Compact log home.
-      - [ ] Family cottage.
+      - [x] Family cottage (completed and reviewed).
       - [x] Farmhouse with food storage and a yard (visually accepted).
-      - [ ] Longhouse with shared living space.
+      - [x] Longhouse with shared living space (completed and reviewed).
     - **Village trades**
       - [x] General shop with counter and goods.
       - [x] Blacksmith with forge and anvil.
@@ -782,9 +865,9 @@ props, not just the four initial shelf finishes.
       - [x] Herbalist cottage with supplies.
       - [x] Healer's cottage.
     - **Village support**
-      - [ ] Inn with guest rooms (size review in progress: HF-BIOMES).
-      - [ ] Tavern with common room (L-shape review pending: HF-BIOMES).
-      - [ ] Barn with hay and equipment (in progress: HF-BIOMES).
+      - [x] Inn with guest rooms (enlarged pilot and four working doors implemented).
+      - [x] Tavern with common room (60-by-45-foot L-shaped pilot implemented).
+      - [x] Barn with hay and equipment (native/open pilot implemented).
       - [x] Stable with animal stalls (visually accepted).
       - [x] Granary (visually accepted).
       - [x] Storehouse (visually accepted: 2–4 workers,
@@ -792,45 +875,481 @@ props, not just the four initial shelf finishes.
       - [x] Shrine (visually accepted: covered columned
             rotunda for about six, apsidal neighborhood shrine for 8–12, and
             an uncovered ribboned cairn/wayside altar).
-      - [ ] Chapel (in progress: HF-BIOMES).
+      - [x] Chapel (enlarged pilot, furnishings and window-surround corrections implemented).
       - [x] Watch post (visually accepted: native Village tower
             for 2–4 guards, roofed Camps lookout for two, and a palisade
             gate/checkpoint with a single-level staff shelter).
-      - [ ] Windmill with machinery and surroundings.
-      - [ ] Watermill with machinery and surroundings.
+      - [x] Windmill with machinery and surroundings (completed and reviewed).
+      - [x] Watermill with machinery and surroundings (completed and reviewed).
     - **City residential**
-      - [ ] Compact row house.
+      - [x] Compact row house (completed and reviewed).
       - [x] Multi-storey townhouse.
-      - [ ] Tenement with independent rooms.
-      - [ ] Apartment building with independent rooms.
-      - [ ] Shop with a residence above (in progress: HF-BIOMES).
-      - [ ] Larger merchant residence.
+      - [x] Tenement with independent rooms (railed galleries and eight rented rooms completed and reviewed).
+      - [x] Apartment building with independent rooms (six self-contained flats completed and reviewed).
+      - [x] Shop with a residence above (merchant pilot implemented; city-generation variation is separate).
+      - [x] Larger merchant residence (courtyard house completed and reviewed).
     - **City commerce and trades**
-      - [ ] Market hall.
-      - [ ] Apothecary.
-      - [ ] Butcher shop.
-      - [ ] Tailor shop.
-      - [ ] Jeweler's shop.
-      - [ ] Larger bakery.
-      - [ ] City smithy.
-      - [ ] Carpenter workshop.
-      - [ ] Warehouse.
-      - [ ] Counting house.
-      - [ ] City inn.
-      - [ ] City tavern.
+      - [x] **Four-design batch — implemented, reviewed and accepted**:
+            market hall, apothecary, butcher shop and city tailor. The six-pack
+            survey and distinct source-backed exterior/interior concepts and
+            capacity briefs are approved. Four exteriors and six purposeful
+            floors now use shared assembly, partitions, doors, windows, stairs
+            and furnishing helpers. Real-model placement, save/reopen and portable
+            export are verified. Local QA covers 128 regression cases, 114
+            traversable passage checks and six isolated player-floor exports.
+            The two rear upper apothecary windows retain the approved lower-wing
+            roof obstruction; climbing remains unavailable there by user choice.
+            Earlier accepted designs and saved campaigns are untouched.
+      - [x] Wall-fixture review corrections: all 21 intended wall-backed shelves,
+            cabinets and fitting mirrors use measured backs against their real
+            wall faces. Clear wall sections avoid window trim; fixture counts,
+            room programmes, unrelated furnishings and the user's view are
+            preserved. Corrected review and portable backup are saved and reopen.
+      - [x] User walkthrough of the separate four-building commerce review:
+            final wall-fixture corrections accepted; local commit requested.
+      - [x] Market hall.
+      - [x] Apothecary.
+      - [x] Butcher shop.
+      - [x] Tailor shop.
+      - [x] **Next four-design batch - source survey and concepts prepared**:
+            jeweler, larger bakery, city smithy and city carpenter. The seven-pack
+            inventory covers 763 static originals, including Interiors and Loot
+            Items; 410 relevant pieces were rendered and hash-verified. The
+            proposal contains eight native exterior views, twelve furnished
+            views and six activity plans. All six floors pass strict fixture-bound,
+            aisle, floor-edge and stair-opening checks; 37 wall fixtures have
+            measured backs about 0.01 foot from their walls and 56 tabletop
+            stock placements use actual support surfaces. The script-free
+            offline board passes desktop and 390-pixel mobile checks.
+            Shared presentation helpers replace the duplicated legacy loop;
+            legacy recipes and the earlier accepted export are unchanged.
+      - [x] **Next batch architecture approval**: the user approved the jewelhouse,
+            T-plan bakery, native-scale smithy and stepped carpenter office/workhall,
+            their purposeful floor programmes and capacities, and requested
+            implementation.
+      - [x] **Next four city trades - implemented and locally qualified**:
+            70 existing mappings reused and 54 missing originals protected
+            (361 protected originals total). Shared composition and staging produce
+            four sites and six playing floors in a separate seven-map campaign.
+            The smithy retains its exact native footprint; enclosed dimensions
+            and purposeful programmes match the approved concepts.
+            All 118 focused regressions, layering, lint and typed contracts pass.
+            Real qualification covers 76 passage checks, six isolated player
+            floors, zero furniture/frame clashes or blocked approaches, and all
+            37 intended wall fixtures within about 0.01 foot of their backing
+            surfaces. Measured new stool contacts use existing seating actions.
+            Exact save/reopen and the portable campaign backup are verified.
+            Earlier accepted campaigns remain untouched; no push was requested.
+      - [x] **City-craft playable walkthrough**: the user accepted the separate
+            jeweler, bakery, smithy and carpenter review and requested a local
+            commit. Both the concepts and the playable result are accepted;
+            publication remains a separate request.
+      - [x] Jeweler's shop (implemented, reviewed and accepted).
+      - [x] Larger bakery (implemented, reviewed and accepted).
+      - [x] City smithy (implemented, reviewed and accepted).
+      - [x] Carpenter workshop (implemented, reviewed and accepted).
+      - [x] **Storage and hospitality batch - implemented, qualified and accepted**:
+            warehouse, counting house, city inn and city tavern. Reused the
+            complete 763-original seven-pack catalogue; rendered and hash-verified
+            642 relevant candidates and inspected the source families needed
+            for loading, records, hospitality, guest rooms and architecture.
+            The private board presents four distinct source-native silhouettes,
+            all nine furnished floors, 26 views and nine readable activity plans.
+            All 128 selected originals are SHA-verified; measured fixture,
+            ceiling, partition, aisle, stair-opening and capacity checks pass.
+            The inn proposes ten private rooms for 18 guests and a real upper
+            common room; the tavern proposes 46 ground and 20 upper seats with
+            the full usable entrance-left booth run. The warehouse's upper
+            loading dock now has no front rail or posts, as requested; every
+            original deck/support face is retained. The other three designs
+            and warehouse interiors remain exactly unchanged. All four revised
+            architectures and capacities are approved. The user explicitly
+            retained the tavern orientation as drawn rather than mirroring it.
+            Reused 87 compatible source mappings and protected 41 missing
+            originals (402 protected originals total), with the open loading
+            platform derived in memory. All four buildings and nine floors use
+            shared composition, doors, windows, stairs, furniture and persistence.
+            The separate saved playable review and portable backup pass exact
+            reopening; 131 available passage checks and nine isolated player
+            floors pass. The user retained six physical lower-roof climbing
+            constraints: two upper counting-house windows, two inn middle-floor
+            side windows and two upper tavern side windows. Measured placement
+            checks find no furniture intersections or blocked approaches; all
+            75 visible frames are clear, 165 intended wall mounts meet their
+            walls within 0.02 foot, and all 109 live seat/bed targets are pickable.
+            All 198 focused regressions across seven suites, including the
+            protected-source cases, pass; lint, layering and typed contracts pass.
+            The user accepted the playable walkthrough and requested a local
+            commit and the next building batch. Publication remains a separate
+            request; no push or merge is included.
+            The accepted craft commit and all earlier playable reviews remain untouched.
+      - [x] Warehouse (implemented, reviewed and accepted).
+      - [x] Counting house (implemented, reviewed and accepted).
+      - [x] City inn (implemented, reviewed and accepted).
+      - [x] City tavern (implemented, reviewed and accepted).
     - **City civic and landmarks**
-      - [ ] Guildhall.
-      - [ ] Town hall.
-      - [ ] Courthouse.
-      - [ ] Temple.
-      - [ ] Library.
-      - [ ] School.
-      - [ ] Infirmary.
-      - [ ] Barracks.
-      - [ ] Guardhouse.
-      - [ ] Public stable.
-      - [ ] Gatehouse.
-      - [ ] City walls.
+      - [x] **Civic batch - source survey and concepts ready**:
+            guildhall, town hall, courthouse and temple. The complete nine-pack
+            catalogue contains 925 static originals, including all Temple and
+            Castle pieces; 727 candidates across 54 families were rendered and
+            hash-verified. Four distinct exteriors and seven furnished floors
+            now have 22 views and seven activity plans using 104 selected
+            originals. All floor, capacity, ceiling, stock-support, fixture,
+            partition, aisle and stair checks pass. All 37 plan labels fit;
+            the script-free offline board fits mobile and makes no external
+            requests. Disposable legacy validation preserves the accepted
+            20-view/six-floor recipes and furnishing counts exactly.
+      - [x] **Civic batch - architecture/capacity approved**:
+            the user approved all four complete proposals before source
+            ingestion and implementation. Guildhall: 24 assembly and eight board
+            seats; town hall: 24 public and eight council seats; courthouse:
+            18 gallery, ten waiting/interview and four counsel seats; temple:
+            48 nave and two quiet-prayer seats. Staffing, service, archive and
+            ceremonial areas are furnished separately. Preserve all accepted
+            buildings, campaigns and live previews; retain physical roof and
+            creature-clearance constraints.
+       - [x] **Civic batch - saved playable qualification complete**:
+            implemented four approved exteriors and seven furnished floors using
+            shared composition, doors, windows, stairs, mounting and seating.
+            Reused 79 compatible mappings, protected 25 missing originals and
+            restored the compact chapel corner post instead of retaining an
+            uncropped buttress alias. Separate review: http://127.0.0.1:53482, campaign
+            `c2d833b8-3555-4837-84cd-f8686a41f4ad`. Exact post-interaction reopen
+            and portable backup pass. All 124 available passage checks, seven
+            isolated player floors, 90 window picks, seven same-floor door picks,
+            85 seating picks and 63 wall mounts pass; maximum mounting gap is
+            0.0100000181 foot against a 0.02-foot limit. No captured furniture,
+            frame or approach conflicts remain. Four upper guildhall windows
+            retain the real lower assembly-roof constraint; physics is not
+            weakened. All 104 original/envelope fingerprints, 230 initially selected local
+            tests, lint, typed contracts and layering pass.
+      - [x] **Civic batch - temple corner and shared floor corrections**:
+            removed the oversized mossy corner projections using the established
+            chapel post and its smaller measured collision. The latest live
+            campaign was backed up, then only its eight generated corner bounds
+            were changed; furnishings, creatures, maps, interactions and cameras
+            were not regenerated. Exact reopen and refreshed portable backup pass.
+            Shared timber-floor skin separation fixes the zoom-dependent overlap
+            with its support while preserving saved transforms and collision;
+            real furnishing shadows remain. Eight zooms on the temple, guildhall
+            and town hall are captured, and all 261 unobstructed temple pixel
+            samples match the native-floor reference. All 171 related tests pass
+            without skips; 124 passages and seven isolated player floors pass,
+            retaining all four real guildhall roof constraints.
+      - [x] **Civic batch - user playable walkthrough accepted**:
+            the user approved the corrected temple corners and shared floor
+            rendering, accepted all four buildings and requested a local commit.
+            Earlier accepted campaigns and previews remain intact; publication
+            remains a separate request.
+      - [x] Guildhall (implemented and visually accepted).
+      - [x] Town hall (implemented and visually accepted).
+      - [x] Courthouse (implemented and visually accepted).
+      - [x] Temple (implemented and visually accepted).
+      - [x] **City services batch - source survey and concepts ready**:
+            library, school, infirmary and barracks. The complete twelve-pack
+            survey rendered and fingerprinted all 1,183 static originals across
+            91 contact families, including Camps, Armour and Weapons. Four
+            distinct source-native exteriors and six furnished floors provide
+            20 views and six activity plans using 94 selected originals.
+            Proposed capacities: 16 library readers with an upper archive and
+            copying/binding work; 24 pupils across two classrooms; eight ward
+            beds plus two treatment cots, waiting and bedside visitor seating;
+            16 barracks berths with 16 mess seats, an equipped armoury, kitchen
+            and an intentionally open drill court. Two real shared-system stairs
+            serve only the declared upper ranges. Floor/ceiling fit, measured
+            fixture backs, supported stock, circulation, windows, partitions,
+            stairs and capacities pass. All 31 activity labels fit; the portable
+            board is script-free, makes no external requests and fits 390 pixels.
+            No runtime assets were ingested during concept review.
+      - [x] **City services batch - architecture/capacity approved**:
+            the user reviewed all four complete concepts at
+            http://127.0.0.1:61252 and approved the architecture and capacities
+            before source ingestion and playable implementation.
+      - [x] **City services batch - implementation and saved qualification**:
+            reused 78 compatible mappings and protected 16 missing originals
+            without changing source scale. All six approved playing floors,
+            two stairs, nine exterior entrances, six same-floor room doors and
+            96 source-bound window representations use shared systems.
+            The treatment cot has measured rest contacts; both bunk mattresses
+            are independently pickable. Parallel/recessed wall frames bind to
+            their actual plane rather than another pane in the same slot.
+            All 125 available passage checks, six isolated player floors,
+            102 window/room-door picks and 84 furniture/rest picks pass.
+            All 110 wall mounts meet real backing within 0.02 foot, all 100 stock
+            items rest on their actual support surfaces, and no measured
+            furniture/frame/approach conflicts remain. One library and four
+            barracks upper windows retain real lower-roof climbing limits.
+            Exact post-interaction reopen, portable backup and all 94 original/
+            envelope/decrypted-original fingerprints pass. All 229 selected
+            local tests pass without skips, with lint, typed contracts and
+            layering. Separate review: http://127.0.0.1:53501, campaign
+            `81e4428f-c29b-4d3c-afac-a36b3a4bf480`. Accepted buildings, campaigns
+            and earlier previews remain intact.
+      - [x] **Barracks bunk chest access correction**:
+            one personal chest sits at each bunk foot, facing the central aisle,
+            rather than blocking the routes between beds. All eight side and
+            ladder approaches, all 14 upper-floor window approaches and the
+            full five-foot central aisle remain clear. Only eight chest
+            positions changed in the latest live campaign; all other campaign
+            state is preserved. Exact reopen and refreshed portable backup pass,
+            alongside 40 focused city/bunk regressions.
+      - [x] **City services batch - user playable walkthrough accepted**:
+            the user approved all four buildings after the bunk-foot chest
+            correction and requested a local commit. The dense castle archive
+            remains queued with castle interiors. Earlier accepted campaigns
+            and previews remain intact; publication is a separate request.
+      - [x] Library (implemented and visually accepted).
+      - [x] School (implemented and visually accepted).
+      - [x] Infirmary (implemented and visually accepted).
+      - [x] Barracks (implemented and visually accepted).
+      - [x] **City defences batch - initial full-source concepts**:
+            surveyed and fingerprinted all 1,183 static originals across twelve
+            packs and 91 original contact families, with separate native
+            gatehouse section/headroom inspection. Four distinct exteriors and
+            eight furnished playing levels provide 24 views and eight activity
+            plans using 78 unscaled originals. The guardhouse combines a native
+            square watch tower and public duty hall, with six briefing places,
+            four waiting seats and four relief berths. The native-scale public
+            stable has eight fitted stalls, a broad handling court and separate
+            supplied feed and tack/booking bays. The twin-tower gatehouse has a
+            clear road, staffed duty rooms, four relief berths and a roofed
+            operating-house representation. Its full-size capstan has a complete
+            clear operator circuit rather than an unusable exterior placement.
+            The native curtain uses a correctly facing returned corner and end
+            cap, two actual source stairs and a continuously supported, clear
+            12.5-metre by five-foot main patrol strip. All 57 measured working
+            faces, four bunk sides/ladders, wall backs, supported stock, floor/
+            ceiling fit, partitions and declared capacities pass. Five shared
+            spiral flights and both accepted legacy straight-flight displays
+            retain three descending upper treads. All 37 activity labels fit;
+            the portable board has no scripts or external requests and fits
+            desktop and 390-pixel mobile layouts. No runtime source ingestion,
+            accepted campaign changes, commit or publication was performed.
+      - [x] **City defences concept corrections - compact stairs / outdoor wall**:
+            replaces the initial generic spirals and duplicate wall-floor
+            representation above, without changing room dimensions or
+            capacities. Five six-foot round spiral wells use approximately
+            seven-inch risers, a solid floor-level top landing and a circular
+            guard open toward the actual exit. Three descending treads remain
+            visible upstairs. Real entrance/exit support, guard clearance and
+            6.5-foot stair headroom pass; both accepted straight-stair displays
+            remain unchanged.             The board retains its historical proposed geometry; the approved
+            opt-in compact profile is now integrated in the shared runtime,
+            including real circular floor openings, full-size stepping,
+            upper landings, exit-aligned guards and correct three-tread relief.
+            The city wall now has one original full exterior stair, moved clear
+            of the returned corner and joined to the actual walk. All sixteen
+            source tread contacts and the top transfer pass with no missing
+            support or body conflicts. Ground, stair and patrol walk share the
+            same outdoor scene; there is no wall interior map or enclosed room.
+            All four wall views use that one actual assembly. The continuous
+            five-foot patrol strip, all 57 working faces, four bunk sides/
+            ladders and the full-size capstan circuit pass. The revised board
+            has 24 views, seven furnished playing levels plus the outdoor wall,
+            eight plans, 77 unscaled originals and 40 fitted activity labels.
+            Desktop/mobile and script-free portable checks pass. Saved
+            campaigns, accepted buildings and runtime stair behavior are
+            untouched; no commit or push was requested.
+      - [x] **City walls - connected runs and non-right-angle junctions**:
+            user positively reviewed the revised concepts and additionally
+            requires longer joined runs and bends beyond 90 degrees. Treat
+            native full-width straight bays as the repeatable unit, not the
+            entire capped/stair-equipped demonstration. Exposed ends receive
+            caps/returns; connected ends and closed runs do not. Stairs remain
+            optional deliberately placed attachments, never duplicated simply
+            by adding a bay. Use actual source pitch and preserve proportions.
+            Non-right-angle bends need matching joint/deck/parapet geometry:
+            do not rotate a 90-degree block into a gap, overlap sealed end
+            walls, force a tower at every turn or silently snap headings to
+            right angles. Maintain a continuous five-foot route, level support,
+            collision and visibility through joins; explicitly reject a tight
+            or intersecting placement that cannot fit. Reuse shared outdoor
+            wall construction, rotation/snapping and edit/Undo behavior rather
+            than the cardinal rectangular-building interior-join path.
+            Acceptance includes multiple collinear bays, added/removed segments,
+            exposed and closed ends, representative 30/45/135-degree turns and
+            a non-snap angle, both turn directions, stair landing preservation
+            and save/reopen. All pieces share the exterior map.
+            **Implemented and locally qualified:** native body, deck and parapet
+            miters, exposed-only caps and optional single stairs pass seventeen
+            physics/topology tests, including both-direction 30/45/135-degree
+            and free 17-degree bends, full five-foot routes, closed runs,
+            obstructed access rejection, atomic edits, Undo and saved reopening.
+            Ordinary full-size movement follows the actual mitered patrol
+            centreline, including free-angle bends, rather than relying on
+            unreachable five-foot grid centres.
+            Native originals render at source scale with actual miter clipping.
+            The Terrain panel now provides real placement, free-angle extension,
+            stair edits, move/snap, immutable wireframe preview/Cancel/Escape,
+            removal and ordinary history/autosave; two UI transaction tests pass.
+            Real Chrome controls also save a 17.5-degree extension and optional
+            stair, show/cancel the immutable wireframe, remove a segment and
+            restore the exact original saved geometry with Undo.
+      - [x] **City defences batch - architecture/capacity approval**:
+            user approved proceeding, requiring working long-run and angled
+            wall abilities before the separate playable handoff. The accepted
+            proposal board remains at http://127.0.0.1:61222. Guardhouse/gatehouse playing
+            plans are explicitly expanded representations; the stable and
+            native curtain retain their actual working scale. The unenclosed
+            wall and its optional access stair remain in the exterior map.
+            The dense castle archive remains separate queued work.
+      - [x] **City defences batch - runtime integration and playable qualification**:
+            **Implemented; user visual acceptance remains pending below.**
+            Protected originals increase from 443 to 469;
+            the 77 approved originals comprise 51 reused and 26 newly protected
+            sources. Guardhouse, native eight-stall open stable, gatehouse and
+            outdoor wall networks share the existing assets/construction systems.
+            Guardhouse and gatehouse preserve four-metre source level spacing;
+            the two gate middle rooms remain separate maps at the same actual
+            elevation, not a disconnected room or invented offset floors.
+            All five compact spirals transfer both ways; normal full-size
+            movement reaches all eight original stable gates using measured
+            frame/leaf collision and source-aligned clearance guides rather than
+            whole-bay blockers or a smaller creature. Gate road entrances are
+            real open passages beneath the approved raised portcullis, not
+            additional opaque timber gates. Native raised thresholds are explicit.
+            Source floor skins now clip the actual circular shaft while retaining
+            supported corner flooring; upper views reveal the real final three
+            treads and solid landing. Dense native stair points charge physical
+            travel, not five feet per sample; a linked Medium creature animates
+            up the exterior flight, spends that cost and retains supported
+            upper-deck placement.
+            All 571 affected regressions, typed contracts, layering and changed-
+            file lint pass. Actual Chrome qualifies 29 furnished routes: all five
+            spirals both ways, ten windows, eight stalls and ground-to-end travel
+            along the complete angled patrol. All nine wall model groups load
+            original source meshes rather than procedural proxies. All 469
+            encrypted payload hashes and all 77 exact decrypted originals pass.
+            The fresh seven-map campaign at http://127.0.0.1:53610 reopens
+            exactly, and its independent portable backup validates. Earlier
+            campaigns/previews are unchanged; no commit or push was requested.
+      - [x] **City defences review - stair clicks, selected-sprite roofs and gate access**:
+            compact spirals expose their first three actual lower treads to
+            ordinary traversal picking, including shallow views, while keeping
+            top access and normal wall/furniture occlusion. Outdoor native
+            stable roofs cut away only the connected range over the selected
+            or focused sprite. The courtyard, other range and other buildings
+            remain rendered; leaving, deselecting or standing on/above the roof
+            restores it. Roof physics, instanced originals and saved geometry
+            are unchanged. Both open gate road arches already provide access:
+            click an arch and choose **View area** as a DM without a selected
+            sprite, then use the internal doors and stairs. All 87 directly
+            affected regressions pass. Actual Chrome in a separate imported
+            copy confirms all three entry tread picks, a normal bottom-tread
+            popup/upper-room transition, gate entry and selected-roof restoration.
+            The user-owned campaign is read/exported only, never regenerated
+            or reset; its latest saved state has a separate backup. User visual
+            acceptance remains pending; no commit or push was requested.
+      - [x] **City defences follow-up - raised entries, outdoor parapet and working capstan**:
+            both measured 13.9867-foot side sills now enter the matching
+            13.3333-foot tower rooms, while the road arches remain at ground.
+            Raised doors retain their wall-walk approach requirement, without
+            invented floating porches. The upper view clearly separates the
+            stone outdoor walk from the timber machinery house; obsolete wood
+            skins were removed outside it and its nine indoor tiles retained.
+            Clicking the actual capstan offers Raise/Lower gate, not map travel.
+            Saved door state drives the original unscaled portcullis and its
+            physical lattice; player commands require the actual nearby visible
+            wheel, while DM overrides remain available. Occupants do not block
+            lowering, and no automatic displacement or damage is applied.
+            Native open roofs no longer intercept normal ground movement clicks;
+            actual Chrome replays the saved Medium character into the stable
+            courtyard and stall, with real wall and roof collision preserved.
+            All 178 affected unit tests, four targeted local-server player-door
+            cases, typed contracts, layering and changed-file lint pass.
+            Browser checks include both raised-door clicks, durable wheel saves,
+            actual blocked/reopened road, native gate poses and unchanged operator.
+            The acknowledged campaign was backed up and narrowly upgraded from
+            revision 68 to 69, with character revision still 1. Actor, camera,
+            combat, ordinary connections, map identities/dimensions and other
+            buildings were preserved; exact reopen and a portable backup validate.
+            No campaign regeneration, commit or push was performed.
+      - [x] **Gate-entry stone, visible gate motion and outdoor walk access**:
+            road-entry floors, boundary walls and authored partitions now match
+            the stone exterior, without obsolete timber floor skins or changes
+            to the upper timber machinery house. Outside host and public-player
+            views animate the original unscaled gate, including continuous
+            reversal and saved initial poses; the public static duplicate is
+            removed. Long snapshot/frame stalls no longer skip visible travel.
+            City-wall clicks target the actual exterior walk, with normal
+            climbing/flying and DM focus, never a wall interior. Gatehouse access
+            requires physically reaching its parapet/coping before entering the
+            existing detailed view, with a supported return. Full body clearance,
+            movement limits and partial-climb holds remain enforced.
+            Verified real pointer-triggered host climb/flight, staged 30-foot
+            gatehouse climbs, flight, DM focus, authoritative player commands,
+            both return landings, all affected unit suites, 17 targeted server
+            integration cases, contracts, layering and changed-file lint.
+            A real authenticated outside-player browser observed both gate
+            directions with many intermediate heights and no game errors.
+            With user approval, only the existing 53610 host was restarted.
+            The material-only save advanced revision 86 to 87 with character
+            revision 1. Normal browser reopening reaches revision 89 solely
+            through existing render-pool prop/cover ordering; exact multisets,
+            actors, camera, gate state, all seven maps and furnishings remain
+            preserved. Stored reopening and the refreshed portable backup validate.
+            No campaign regeneration, commit or push; visual acceptance remains pending.
+      - [ ] **Stable access - deferred to a later task**:
+            the user explicitly requested revisiting the stable's access later.
+            Do not include stable entrance or movement changes in the current
+            gate-entry stone materials, animated portcullis and clicked
+            city-wall/gatehouse-parapet access batch.
+      - [ ] **Gatehouse follow-up - stone middle rooms and actual exterior roof trial**:
+            user reports both middle floors are still timber, no clear way off
+            the detailed top, and no surrounding view from the exposed parapet.
+            Confirmed: both middle maps retained timber variants/skins; the
+            exterior-return hotspots are invisible; the enlarged top remains a
+            separate logical location. Actual native bounds are 51.33 x 30.67 ft,
+            compared with the 65 x 30 ft enlarged playing view. Native tower
+            platforms are about 13.5 ft wide versus 25 ft in the enlarged view.
+            **User chose a separate actual-scale exterior trial before changing
+            the saved layout.** The copy at http://127.0.0.1:61727 retains the
+            original actors and enlarged top, adds a flight-enabled roof-scale
+            guide on the actual exterior, and uses a close-up camera. Normal
+            takeoff/landing and surrounding terrain rendering pass real Chrome
+            checks without game errors. The middle floors are stone in this copy.
+            New generation now uses stone throughout the enclosed gatehouse;
+            the narrow tower updater preserves all other maps, props, actors,
+            gate state and the wooden machinery house. All 44 affected review
+            tests pass, including the saved-map shape regression, plus lint,
+            contracts and layering. The existing 53610 review was not changed.
+            **2026-12-10 review:** user accepts the actual exterior rooftop's
+            usable size. Keep this direction for the final conversion; the
+            existing copy remains a scale/view trial until access is completed.
+            Remaining gatehouse work:
+            - [ ] Add a visible, physically usable rooftop entrance, preferably
+                  hatch/trapdoor access over the tower stair landing(s).
+            - [ ] Add functioning machinery/control-room doors: proposed doors
+                  on both sides plus a central door onto the broader roof area.
+                  Fit their final positions to the source model before implementation.
+            - [ ] Finish the stair/exterior exits, gate-control binding and
+                  continuous rooftop ground traversal for the outside layout.
+            - [ ] Sprite, yellow selection-ring and blue movement-line sinking
+                  into the stone is being addressed separately. Do not duplicate
+                  or bundle those elevation/rendering fixes with gatehouse access.
+            **Implementation paused at the user's request for a local commit
+            checkpoint and branch synchronization.** Commit this session's work
+            first; the user will coordinate the other session's commit before
+            the branches are combined or pushed.
+      - [ ] **Character-on-map performance / live-movement integration**:
+            strict handled-error monitoring of the copied stable walkthrough
+            exposed repeated 409 live-actor conflicts followed by 422 finish-pose
+            errors, despite all twelve ordinary movement legs arriving. This
+            may contribute to the user's FPS report; it is not claimed fixed.
+            Evidence was forwarded to the existing movement session/preview
+            on port 52804, whose newer movement changes are not integrated into
+            this defence branch. The user is coordinating any separate work;
+            do not consult other chats, duplicate it or weaken live-pose validation.
+            Outside-player gate QA also observed long public-snapshot/frame
+            stalls. Gate travel now remains visible afterward, but the underlying
+            rendering/live-movement performance issue is not claimed fixed.
+            The separate
+            stale-read/acknowledged-save false-conflict race exposed by gate
+            saves is fixed and covered by the host-update regressions.
+      - [ ] Guardhouse (implemented; saved playable review awaiting acceptance).
+      - [ ] Public stable (implemented; saved playable review awaiting acceptance).
+      - [ ] Gatehouse (implemented; saved playable review awaiting acceptance).
+      - [ ] City walls (implemented; saved playable review awaiting acceptance).
             The Village, Modular Building, Market, Furniture, Crafting and Castle
             packs provide candidate pieces and props; each type still needs a
             kit-native layout, connected interiors and physical/visibility review.
@@ -886,8 +1405,8 @@ props, not just the four initial shelf finishes.
           the standards and actual-model regression checks; host/player
           rendering, movement, all window round trips and exact save/reopen
           pass. Saved a separate corrected review and portable backup without
-          altering any of the four existing campaigns. Visual acceptance
-          remains pending above.
+          altering any of the four existing campaigns. The final stock/yard
+          review was subsequently accepted, as recorded above.
     - [x] **Farm stock and yard revision** -
           The second review still found regimented sack directions, unused
           back corners, barrels away from walls, an implausibly duplicated
@@ -905,12 +1424,13 @@ props, not just the four initial shelf finishes.
           views. Separate review and portable backup pass exact database
           close/reopen; all five earlier campaigns are unchanged. Latest
           granary, stable hay and farmhouse yard were subsequently accepted.
-  - [ ] **Kit metadata and composition (in progress: HF-BIOMES)** - Catalog required Village, Modular
+  - [ ] **Kit metadata and composition (partial; broader rollout paused)** - Catalog required Village, Modular
         Building, Market, Castle and Furniture assets, pivots, dimensions,
         openings, collisions, compatible pieces and animation states. Secure the
         models for the private pilot and calibrate the different kit grids.
-        Cottage-specific modular and furnishing models are registered and
-        encrypted; animated door integration and broader kit families remain.
+        Approved starter, farm and source-native support-building assets are
+        registered, encrypted and calibrated. Broader kit-family metadata,
+        animation integration and automatic generation coverage remain.
   - [ ] **Village** - Generate varied cottages, landmarks, paths, yards and
         contextual props as a coherent settlement from the new building system.
   - [ ] **City** - Generate urban streets, blocks, shops, markets and varied
@@ -937,7 +1457,7 @@ props, not just the four initial shelf finishes.
         performance. Retire obsolete generators and archive old assets only when
         saved maps and remaining runtime dependencies are safely supported.
 
-- [ ] **Hearthfold biome rollout (in progress: HF-BIOMES)** - Audit the 15 packs, protect their licensed
+- [ ] **Hearthfold biome rollout (partial; visual/generation rollout paused)** - Audit the 15 packs, protect their licensed
       source files, and replace scenery, palettes and structures family by family.
       Resolve missing climate and exotic assets in the same visual style. Verify
       host/player rendering, support, collision, sight, performance, and every
@@ -948,7 +1468,8 @@ props, not just the four initial shelf finishes.
       Progress: all 48 selectable variants have private scenery previews using
       selected protected models, but the user rejected the constructed previews
       as reskins rather than a genuine Hearthfold-native rebuild. The broader
-      rollout is paused while the cottage pilot is reviewed. Intact and ruined building walls, gabled roofs,
+      rollout remains paused for the unfinished native generation and visual
+      acceptance work, not the already approved cottage pilot. Intact and ruined building walls, gabled roofs,
       eligible fortress walls, planned constructed-room walls and torches, and
       Dungeon floors and walls have Hearthfold previews. Planned-room walls render
       for both host and player. Constructed variants remain partial: other roof
@@ -1003,7 +1524,9 @@ props, not just the four initial shelf finishes.
       proof that those assets are integrated.
 - [x] **Retire six biome variants from new generation** - Remove Salt Flats,
       Pack Ice, Geyser Basin, Coral Reef, Petrified Forest and Bamboo Thicket
-      from generation choices while preserving existing maps and their appearance.
+      from generation choices. The subsequent approved test-purpose cleanup also
+      retired their old palette/readback preservation; disposable development
+      saves using those removed variants are no longer a compatibility obligation.
 - [ ] **Resolve biome asset gaps (paused: HF-BIOMES)** - The remaining nine
       variants without signature Hearthfold assets need individual visual review.
       Selectable variants have previews; Glacier and Obsidian Plain use recolored
@@ -1550,9 +2073,11 @@ props, not just the four initial shelf finishes.
       routes and landings, and wants existing generated rooms updated as well.
       Progress: new shaped caverns use seeded physical floor variation and
       rock-textured walls, reserving walkable routes and connector landings.
-      A guarded overview action upgrades unchanged, unoccupied older rooms;
-      recent generated scenery is preserved when it can be supported safely,
-      and legacy terrain remains reproducible.
+      The earlier guarded upgrade was a development-only step; it and the
+      historical planned recipes were subsequently retired in the purpose-driven
+      cleanup. Current natural/planned cavern recipes are 7/14. The following
+      paragraphs retain the review history, not a promise to restore retired
+      upgrade tools.
       The current test campaign was backed up and its eligible rooms upgraded
       without changing the layout or other room. User feedback: the new walls
       protrude inward as isolated blocks and the grid appears to float above
@@ -1604,7 +2129,7 @@ props, not just the four initial shelf finishes.
       Progress: circle masks match the reference grid; exterior physical walls
       now apply to planned rooms in every supported interior biome. Awaiting
       user review.
-- [ ] **Restore the test portal** - Include a usable portal in the disposable
+- [x] **Restore the test portal** - Include a usable portal in the disposable
       test layout and verify portal rendering and traversal after generation.
       Progress: bidirectional portal rendering and traversal pass browser
       checks, and the fresh test layout includes a visible portal.
@@ -1967,8 +2492,8 @@ do not equate passing physical tests with satisfying the artistic requirement.
       now pass; the 2026-11-29 audit passed that full 246-case suite. The previously
       reported descending-shaft `flight.drop` availability case in
       [ParticipantProjection.test.js](./tests/cloud/ParticipantProjection.test.js)
-      was not revalidated by this audit and remains a location/access validation
-      follow-up, not an assumed fix.
+      was subsequently revalidated by the complete 24-case native projection
+      run, including the descending-shaft availability/privacy assertions.
 - [ ] **S5b - DM location management and individual creature transfers** - After
       S5a, add a usable workflow to create, name, open and revisit locations,
       then send a selected creature to a chosen destination/arrival area.
@@ -2057,12 +2582,12 @@ do not equate passing physical tests with satisfying the artistic requirement.
       revalidate reach/ownership/access on the host, reject conflicting
       interactions, and refresh affected routes and visibility without resetting
       character resources, movement or turns.
-      Implemented for connected building doors: closed/unlocked defaults,
+      Implemented for connected building doors and current planned hatches: closed/unlocked defaults,
       open/close and DM-only locks, fitted opaque leaves in physical obstruction,
       host-validated five-foot reach and revisions, persistent per-player room
       visits, and hidden closed-room floors/walls/stairs. Native curved surfaces,
       strict room boundaries and single floor-surface ownership remove doorway
-      texture/cap artifacts. Gates, hatches, glass/shutters and unlock/pick/force
+      texture/cap artifacts. Gates, material-aware glass/shutters and unlock/pick/force
       adjudication remain pending.
 - [ ] **Reusable hidden doors and passages** - Explore hidden entrances usable
       across areas, including a chapel trap door concealed by a sliding altar.
@@ -2081,13 +2606,21 @@ do not equate passing physical tests with satisfying the artistic requirement.
       Acceptance: entrances and exits return to the correct location, generated
       rooms are reachable and playable, arrival points remain supported, and
       saves/Undo cannot replace current character state with old resources.
+  - [ ] **Castle archive / book vault** - Add a dedicated castle room densely
+        packed with books and full bookcases, not merely a small office with a
+        few shelves. Preserve usable routes through the packed collections.
+        This is separate from the city library's working upper archive; prepare
+        its source-native layout for approval with the castle interiors.
 
 ### Parked UX work and verification gates
 
-- [ ] **S7 - Creation-control refinement** - Revisit structure creation, selection
-      and direct manipulation after the generation/map workflows settle. Keep
-      this parked item visible; the current illustrated builder is a foundation,
-      not the final creation UX.
+- [ ] **S7 - A way to place and manipulate structures** - Provide a clear DM
+      workflow to choose an approved structure, place it on the map, then select,
+      move, rotate and adjust it. Preserve its doors, connected interiors,
+      furnishings and saved state. Revisit structure creation, selection and
+      direct manipulation after the generation/map workflows settle; the current
+      illustrated builder is a foundation, not the final creation UX. Keep this
+      control work separate from completing the structure designs.
 - [ ] **S8 - Representative-scene and performance gates** - Apply across S1-S7:
       compare village, dense city, flat/cliff/mountain castle and natural cave
       scenes at their intended sizes. Validate real input/pathfinding latency,
@@ -2128,6 +2661,97 @@ do not equate passing physical tests with satisfying the artistic requirement.
 Completed items have regression coverage and actual-FBX browser replays described
 in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
 
+- [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
+      fractional physical distance along the approved natural route, including
+      bends and 3D travel. Keep the five-foot grid for measurements, authoring and
+      indexing, not destinations or movement angles. Retain rule-sized occupied
+      spaces, separate physical body clearance, explicit squeezing and D&D costs.
+      A distant destination advances only to the furthest affordable safe point.
+      Supported stair stops and validated ladder/climb holds continue manually
+      across turns; saved poses never automatically replay an unfinished journey.
+      Reproduce the reported range-limit bypass in both Free Play and combat;
+      loading, missing or stale outlines must never remove movement restrictions.
+      Redirects retain one allowance and refund only the untravelled reserved tail.
+      Existing campaigns opt in without changing their positions, edition or
+      character/resources. Runtime authority, input, partial-hold persistence and
+      presentation must agree before this mode is exposed.
+      Development progress: the opt-in walking/flight preview now uses shared physical
+      planning, fractional budgets, affordable stop points, physical reachable-area
+      perimeters and supplied curve playback in DM/player movement. There is no
+      traversal-line overlay. Redirected live movement accepts matching durable
+      checkpoints without confusing movement-ledger progress with actor/resource
+      changes.
+      New combat/free-play turn context is now saved before its first live movement
+      forecast; pending destinations remain queued rather than publishing against
+      the previous turn and conflicting with a later movement checkpoint.
+      Door approaches resolve supported doorstep heights, wall approaches
+      retain the selected ground pace, and staged fall/catch saves acknowledge
+      their durable movement endpoints before continuation. Nearby entrances
+      approach required physical steps before crossing. The walking perimeter
+      remains drawn while a render worker updates its live origin and remaining
+      fractional budget; it hides at zero rather than at movement start.
+      Physical walking now shares continuously positioned rule-sized creature
+      spaces across local routing, host authority and worker perimeters.
+      Medium blockers exclude their own 5 by 5 feet, not an enlarged 10 by 10
+      centre-exclusion zone; do not add the moving creature's tactical footprint.
+      Contours retain the occupied square's corners instead of drawing across
+      blocked space. Dash reservations refresh on the next scene frame so the
+      guide does not mistake an approved route for distance already travelled.
+      Already-overlapping saved placements can separate incrementally without
+      relocation, deeper overlap or moving through another creature.
+      Flight now accepts precise destinations, measures fractional 3D routed
+      distance and clips to affordable air stops. Its current-altitude reach uses
+      a worker-computed circular/obstacle-aware perimeter projected onto support
+      below, while legacy campaigns retain grid flight.
+      Native straight stair routes now retain affordable intermediate treads with
+      sub-five-foot allowances and avoid zero-distance navigation aliases.
+      Supported same-map tread clicks use ordinary precise walking. Their saved
+      ground stops reopen safely and resume only on a new request.
+      Physical stair connections now plan from the current tread, spend measured
+      remaining distance and support affordable intermediate stops without the
+      legacy return-to-bottom/whole-flight confirmation. Their walking presentation
+      precedes the committed upstairs floor change. Base-floor clicks remain
+      ordinary movement; native top-tread/landing clicks complete the floor handoff
+      without requiring the legacy marker. Descent switches to the lower view at
+      its top tread and waits for another destination with the remaining range.
+      Native gait playback keeps its clock/weight across treads, and queued stair
+      redirects retain the original allowance. Native exterior entry treads expose
+      stair anchors, short risers select their tread, and preserved native walking
+      surfaces take picking priority over the door behind them.
+      Riser picking rejects out-of-board probes.
+      Physical stair and level-floor clearance now accepts supported off-centre
+      tread-edge poses without treating a legal adjacent riser as a wall;
+      real wall, ceiling and scenery blockers remain checked. Chair/bed interactions
+      retain their own endpoint and departing-collider allowances without blocking
+      other chairs in the same cell. Getting up precedes planning from the standing
+      pose; nearby floor clicks do not automatically reseat.
+      Existing owner-side wall climbing now uses fractional routed costs and
+      validated partial grips in the opt-in profile, with exact ground approaches
+      and measured safe-hold redirect costs. Saved grips remain stationary until a
+      new request, including after view restore or reload; mantles require their
+      complete landing cost. Legacy grid climbing is unchanged. This bounded slice
+      does not add ladder-specific hold attachments or new player climbing commands.
+      Remaining work includes the movement-rule/body-size audit, rough/difficult
+      terrain costs, connection occupancy, explicit squeezing, tread guides and
+      remaining ladder/climb integration.
+- [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
+      classification and charge the affected portions of the actual routed path,
+      rather than treating surface roughness or extra elevation distance as the
+      rules cost. Apply ruleset-correct interactions with crawling/prone movement,
+      climbing/swimming, squeezing, dedicated speeds and features that ignore
+      difficult terrain. Keep planner, reachable-area worker, playback/reservations
+      and host authority consistent. Verify mixed normal/difficult routes,
+      fractional affordable stops, Dash, redirects and save/reopen without changing
+      unmarked existing terrain.
+- [ ] **Whole-staircase targeting and reachable-tread guides** - Make the full
+      staircase selectable from the creature's current or mid-flight position,
+      not just its entrance marker. Destinations resolve to supported tread
+      points with correct connected-floor ownership and upward/downward travel.
+      While a creature is selected, use thin unfilled outlines on all visible,
+      authorized reachable stair treads. Keep whole-tread outlines on partly
+      reachable steps, distinguish their partial state and show the selected
+      destination's exact affordable endpoint without a traversal line. Verify long
+      stairs, switchbacks/spirals, partial stops, manual continuation and safe save/reload.
 - [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
       over a ledge and standing or walking. Verify the complete visible animation
       and supported landing during ordinary and redirected movement.
@@ -2200,6 +2824,26 @@ and the Hearthfold cave cases in
 
 ## Map View and Menus
 
+- [x] **Live performance tracker and default-off Settings toggle** - Restore the
+      top-right readout's connection to live renderer metrics. Show recent FPS,
+      average/peak frame intervals, retained slow-frame/worst-stall counters,
+      CPU render/update costs, draw/triangle/resource counts and existing
+      terrain-rebuild/scenery-sync timings. Exclude hidden-tab pauses.
+      **Settings > Show Performance Monitor** changes visibility immediately;
+      hidden by default, with explicit choices remembered in this browser rather
+      than campaign data. Measurements continue while hidden.
+      Complete 2026-12-04: 13 focused unit tests, two Chrome regressions, scoped
+      JS/CSS lint and pre-commit layering/format checks pass. Tracker-only commit
+      `e75f31f` is included in this integration. Building optimization work is
+      not closed by this task.
+- [ ] **Furniture animation cold-start and transition profiling** - **Not started.**
+      Profile first-use clip loading/retargeting and pose-curve preparation
+      separately from warm chair/bed/bunk entry and exit. Record before/after
+      frame-time spikes and CPU update/render costs in matching furnished scenes;
+      distinguish preview/browser throttling from application work. Optimize
+      confirmed bottlenecks while preserving alignment, berth occupancy, movement
+      costs, saved poses and shared movement. Resting contact is already cached;
+      cold-start and transition-time performance remain unverified.
 - [x] **Collapsible character sections and creation dialog** - Player Characters,
       NPCs and their disposition groups fold without losing state on live roster
       refresh/filtering. Create Character launches the existing DM-only fields
@@ -2212,9 +2856,9 @@ and the Hearthfold cave cases in
 - [x] **Retire the main-menu Dice Log** - Removed its tab, panel, renderer,
       listeners and global-log writes. Characters is the initial tab in the
       four-tab menu. Per-character histories, roll breakdowns and standalone
-      Roll Dice controls remain; autosave retains older shared-roll archives
-      without depending on the sidebar.
-- [ ] **User-selectable layout themes and colors (needs visual review)** -
+      Roll Dice controls remain. The obsolete global shared-roll archive was
+      subsequently retired during the purpose-driven cleanup.
+- [x] **User-selectable layout theme and color implementation** -
       Rebuilt from the supplied visual references: Monochrome, CRT Terminal,
       Aero, Windows 10, Windows 11, Pastel Desktop and Retro Desktop, plus
       Botanical Journal and Art Deco. Removed the superseded style renderer.
@@ -2235,8 +2879,8 @@ and the Hearthfold cave cases in
       Pickers preview live, without custom contrast substitutions. Preset
       selection disables Custom without discarding it; Start from preset is
       the explicit reset/copy action. No descriptive prose in the submenu.
-      Version-one/two preferences migrate on read, preserving custom colors,
-      light/dark mode and account revision without writing. Cloud choices remain
+      Current preferences use appearance schema 3; obsolete version-one/two
+      migration was retired during test cleanup. Cloud choices remain
       UID-scoped; local choices remain host/invitation-scoped across browsers
       and restarts. Save/Revert/Reload and conflict handling are unchanged.
       Popouts mirror all live feature attributes and color variables.
@@ -2254,8 +2898,13 @@ and the Hearthfold cave cases in
       including black/white backdrop, alpha and gradient extremes. Native option rows
       have separate normal/selected/disabled and opened-popup checks.
       Account/UI and real host/cloud tests cover mixed custom features,
-      unrestricted colors and persistence. Final visual/default acceptance
-      remains open; Monochrome is provisional for new accounts only.
+      unrestricted colors and persistence. The complete 21-case Chrome menu
+      suite passes, including live styling, painted transparency, readable
+      content and cross-browser account persistence.
+- [ ] **Final theme/default visual acceptance** - Confirm the final presentation
+      and new-account default for the implemented nine presets and Custom.
+      Monochrome remains provisional for new accounts only; this design choice
+      does not mean the appearance implementation is unfinished.
 - [x] **Compact compendium and two-stage copy warnings** - Show
       each selected destination name once. Keep class-table columns out of
       standalone feature search and retain readable progression under classes,
@@ -2361,7 +3010,7 @@ and the Hearthfold cave cases in
 
 ## Character Sheets
 
-- [ ] **Integrate completed NPC, sheet and dice changes** - **In progress.**
+- [x] **Integrate completed NPC, sheet and dice changes** - **Complete.**
       User approved all completed work from this chat for integration with the
       menu/Core-prose and CI repair release when possible, not just checkboxes.
       Coordinate against the publication owner's stable tested baseline.
@@ -2370,26 +3019,30 @@ and the Hearthfold cave cases in
       unrelated/private audit history. Future swim/burrow traversal stays queued.
       Local bundle verified: 615 cases across 35 suites, all 11 character-menu
       and multiplayer-dice Chrome workflows, scoped JS/CSS lint, formatting,
-      contract types and layering pass. Final combined validation must follow
-      reconciliation against the publisher's stable menu/CI baseline.
-- [ ] **Core protection checkbox alignment** - **Needs review.**
+      contract types and layering pass. Integration was completed in `1573296`
+      and is included in the published PR #30 head `92a44d6`. The subsequent
+      current-profile validation covers all 326 automatic Jest suites and the
+      complete 21-case Chrome menu file. PR approval/merge and the unpublished
+      test-cleanup candidate are separate delivery work below.
+- [x] **Core protection checkbox alignment** - **Complete.**
       Stack Can hover, Feather Fall active and Immune to Prone in one aligned
       column. Preserve automatic read-only hover and existing checkbox behavior.
       Reused existing sheet-check-row markup without CSS or behavior changes.
       Verified 35 UI cases and the native Chrome checkbox edge/center/row geometry
-      regression; lint and contract types pass. Release owner notified; no
-      publication or shared-worktree changes.
-- [ ] **Core movement speeds** - **Needs review.**
+      regression; lint and contract types pass. Included in the combined
+      integration; the current Chrome layout contract verifies checkbox
+      left edges, label centers and stacked rows.
+- [x] **Core movement speeds** - **Complete.**
       Make walking, flying, swimming, climbing and burrowing speeds editable
       together in Core > Movement, including zero-valued fields. Show only
-      positive speeds in the main overview. Preserve NPC source speeds for old
-      records, explicit zero overrides, replacements, copies and backups.
+      positive speeds in the main overview. Preserve current NPC source speeds,
+      explicit zero overrides, replacements, copies and current backups.
       Swim/climb/burrow remain reference rates; new traversal behavior is separate.
       Verified: 108 focused domain/UI cases and two Chrome workflows pass,
       including campaign reopening and replacement. Lint, contract types,
       layering and formatting pass. The backed-up review campaign is preserved
       on the updated server, with all five Core fields verified in live Chrome.
-- [ ] **Character-sheet fixed upper controls** - **Needs review.**
+- [x] **Character-sheet fixed upper controls** - **Complete.**
       Restore the overview, health/recovery, condition, movement/roll controls
       and turn tracking to the compact non-collapsible layout. Keep Pace, Style
       and Roll together horizontally. Only lower content sections remain
@@ -2398,7 +3051,7 @@ and the Hearthfold cave cases in
       Validated with 174 UI tests and two Chrome workflows, including horizontal
       movement controls, retained lower collapse preferences and recovery/turn
       behavior. The existing review session serves the updated controls.
-- [ ] **Character-sheet action grouping refinement** - **Needs review.**
+- [x] **Character-sheet action grouping refinement** - **Complete.**
       Stack general sections and Action subcategory headings vertically. Allow
       choice cards within each section/subcategory to use responsive columns,
       returning to one column when narrow. Show reactions in one
@@ -2411,8 +3064,8 @@ and the Hearthfold cave cases in
       stacked sections/category headings, columns within attack/spell/reaction
       lists, narrow single-column wrapping and unchanged check panels.
       JS/CSS lint passes. The existing review session serves the updated layout.
-- [ ] **Character-sheet review: disclosures, checks and dice preferences** -
-      **Needs review.** Group Legendary Resistance with legendary options while
+- [x] **Character-sheet disclosures, checks and dice preferences** -
+      **Complete.** Group Legendary Resistance with legendary options while
       preserving its independent daily uses and costs. Omit physical/digital
       provenance from roll tooltips without removing the actual roll details.
       Place saving throws, skills and ability checks in three responsive columns,
@@ -2428,9 +3081,9 @@ and the Hearthfold cave cases in
       workflows pass. Browser checks cover responsive single-column check
       lists, restored disclosures, independent history scrolling, two-player/DM
       visibility, both force modes, preserved preferences and actual trajectories.
-      Lint/format, contract types and layering pass. A fresh isolated review
-      campaign is ready; no publication performed.
-- [ ] **Character-sheet review: compact content and play workflow** - **Needs review.**
+      Lint/format, contract types and layering pass. Included in the combined
+      NPC/sheet/dice integration; not an outstanding private-branch handoff.
+- [x] **Character-sheet compact content and play workflow** - **Complete.**
       Remove nonessential explanatory prose throughout the sheet, retaining
       necessary rules, user notes, errors and warnings. Replace each completed
       history follow-up button with its roll result; keep unrolled/pending/failed
@@ -2451,7 +3104,8 @@ and the Hearthfold cave cases in
       measured adjacent categories,
       full-row Favorites and completed roll results after reopening. Lint,
       formatting, contract types and layering pass. An isolated review campaign
-      is ready with a dragon, a mage and a PC target; no publication performed.
+      is ready with a dragon, a mage and a PC target. The finished work,
+      including the final stacked layout, is included in the combined integration.
 - [ ] **Native burrowing/swimming traversal and visibility** - **Queued. Not this
       session.** Burrowing creatures travel beneath
       the grid and are visible only to their owning user. Add corresponding
@@ -2493,7 +3147,7 @@ and the Hearthfold cave cases in
       item/spell data, drag/drop and Add alternatives, inventory/equip/attune,
       derived checks/AC/attacks, prepared casting, slot/concentration/rest tracking
       and shared dice rolls. Reference-only effects are labeled explicitly.
-- [ ] **Populate NPC combat from compendium statblocks** - **Needs review.**
+- [x] **Populate NPC combat from compendium statblocks** - **Complete.**
       Verified Adult Black Dragon applied to an existing Neutral Trader through
       the actual compendium UI. Printed attacks/damage, action categories,
       Multiattack sequences, legendary/use/recharge pools and supported spells
@@ -2516,8 +3170,9 @@ and the Hearthfold cave cases in
       Verified: 205 affected Jest cases in seven suites and all nine real-Chrome
       character-menu workflows pass, including unavailable/valid targets,
       replacement, resource limits and reopening. Targeted lint/format, contract
-      types and layering pass. A separate corrected NPC review campaign is ready;
-      no shared workspace changes or publication were performed.
+      types and layering pass. The corrected NPC work is integrated in the
+      combined PR #30 candidate; the complete current Chrome menu suite also
+      verifies Multiattack, spell slots, resource replacement and reopening.
 - [x] **Minimal campaign system and immutable edition** - Startup Create/Open
       picker, campaign-owned characters, explicit 2014/2024 rule implementations,
       source settings and acknowledged board saves before returning to the picker.
@@ -2601,6 +3256,21 @@ and the Hearthfold cave cases in
       features, two-weapon fighting, rituals and conditional spell/ability effects.
 - [ ] **Targeting and automatic effect application** - Later stage; keep hit/save
       confirmation and damage/healing/effects manual during the initial combat pass.
+- [ ] **Continuous-distance rules after the movement migration** - Reuse the
+      physical measurement foundation without treating every range as a routed
+      creature journey.
+  - [ ] Migrate melee/Touch, normal/long and thrown attacks, spell ranges and
+        elevation; explicitly review centre versus occupied-space edge semantics.
+  - [ ] Review spheres/circles, cones, lines, cubes/cylinders/walls and aura
+        inclusion without cell-boundary assumptions; preserve manual resolution.
+  - [ ] Apply reviewed physical range/obstruction rules to movable spell effects
+        while preserving action costs, duration, concentration, history and Undo.
+  - [ ] Audit teleportation and forced-movement destination rules without charging
+        ordinary voluntary walking costs or ignoring profile-specific exceptions.
+  - [ ] Audit reach-dependent doors/windows/furniture, opportunity attacks,
+        grapples, cover and other implemented distance checks.
+  - [ ] Version saved profiles, public projections and validation consistently,
+        preserving opt-in legacy campaigns and preview/authority agreement.
 - [ ] **Initiative/encounter ordering** - Later than the manual-turn combat pass.
 
 ---
@@ -2966,16 +3636,18 @@ and the Hearthfold cave cases in
 - [ ] **Unintended biome transparency** — Fix trees and other biome assets appearing transparent in biomes where they should remain opaque.
       Several exotic biomes currently have explicitly documented translucent
       appearances; confirm the intended exceptions before changing them.
-- [ ] **Water visuals** — Add visual water rendering for water-type biome tiles
+- [x] **Core water-surface rendering** — Add visual water rendering for water-type biome tiles
       (rivers, lakes, swamps). Could include animated surface, transparency/depth
       effects, shoreline blending, and reflections.
-      Progress: rivers/lakes, coasts, oceans, legacy reefs, wetlands, swamps, marshes and
+      Implemented: rivers/lakes, coasts, oceans, wetlands, swamps, marshes and
       oases now render a translucent biome-coloured surface over below-zero
       terrain. It follows terrain edits and view opacity without changing physical
       movement, sight or picking; host/player and reopening are covered. Connected
       exterior water is projected through the same viewer sight mask, including
-      rotated interiors. Animated waves, reflections and user visual acceptance
-      remain open.
+      rotated interiors. All 19 current water-surface cases pass.
+- [ ] **Water visual acceptance and optional effects** - Review the implemented
+      water appearance. Animated waves, reflections and additional shoreline
+      effects remain optional follow-ups, not unfinished core surface rendering.
 - [x] **Player-selectable physical dice set** - Uses ghosted's
       [RPG Dice Set](https://sketchfab.com/3d-models/rpg-dice-set-2498c370c56842f89fa3d7096c72ed56)
       as the player set, retaining CC BY 4 attribution and all seven
@@ -3042,9 +3714,12 @@ tracked below; this is not a claim of production readiness.
       Retain records, assignments and appearances across reload, reconnect and
       JSON backups. Current saves are disposable tests; no legacy-token
       conversion is requested.
-- [x] **Explicit migration from browser-only storage** - Offer non-destructive
-      Copy to host and validated campaign import/export. Never overwrite browser
-      originals or claim that switching storage recovers lost in-memory data.
+- [x] **Retire browser-primary campaign authority and its migration workflow** -
+      The earlier Copy to host migration milestone was implemented, then
+      explicitly retired with disposable development data during purpose-driven
+      cleanup. Host/cloud are the supported authorities; current JSON
+      import/export remains. Browser resource/artwork caches are not campaign
+      authority.
 
 ### Implemented local session milestone
 
@@ -3092,7 +3767,7 @@ tracked below; this is not a claim of production readiness.
       expose the canonical private campaign snapshot as a shortcut.
       The initial publication policy has been replaced by S5a/S5c location access,
       not expanded into more per-area publication controls.
-- [ ] **Role-aware top-down tactical view (in progress)** - Let the DM see all characters and
+- [x] **Core role-aware top-down tactical view** - Let the DM see all characters and
       creatures across the map, including interiors and stacked floors, with
       at-a-glance structure names and floor/level labels. Players see their own
       assigned character and only other characters/creatures within that
@@ -3102,16 +3777,18 @@ tracked below; this is not a claim of production readiness.
       hiding tokens already sent to the client. Verify DM/player views, overlapping
       floors and clear/blocked sight lines.
       DM overview markers/location labels and authoritative active-character
-      physical sight filtering are being integrated with the multiplayer viewer.
+      physical sight filtering are implemented in the multiplayer viewer.
       The player Active character selector now sends the real authorized observer
       token ID, preserves it while browsing maps/opening sheets, and clears stale
       markers/responses when the selected viewpoint changes or is revoked.
       Keep DM markers within the viewed map and directly above/below its physical
       footprint, not unrelated campaign locations. Provide a Focus link beside
       each marker to open its actual map and center its creature.
-      Capture opaque tree/rock sight bounds; older maps need a DM reopen/save
-      before publishing their physical sight. The location-wide connected layout
-      is tracked separately above and may share this view's controls.
+      Opaque tree/rock sight bounds are captured; missing current physical sight
+      data fails explicitly rather than granting clear sight. The complete
+      local/cloud projection and player-gameplay suites cover the observer and
+      privacy boundaries. Remaining location-overview presentation/acceptance
+      and extended vision effects are tracked separately.
 - [ ] **Extended vision and exploration effects** - Add fog of war and explored
       terrain memory, lighting/darkness and vision distances, darkvision,
       invisibility/see-invisibility, Blinded and special senses after physical
@@ -3192,10 +3869,12 @@ tracked below; this is not a claim of production readiness.
       audit before adding particle-heavy VFX.
       Eager humanoid clips now load in bounded parallel batches; lazy action clips
       remain on demand and failed loads remain retryable.
-- [ ] **Cloud M5-06 - Ten-client full-session acceptance** - Run the
-      representative hosted full-session rehearsal for overlapping valid moves,
-      conflict rejection, facing/motion continuity, reconnects and animation
-      smoothness. Require the owner’s final foreground visual acceptance.
+- [x] **Cloud M5-06 - Reclassify the ten-client exercise as manual-only** -
+      Retired this standing release/automatic-test obligation at the user's
+      explicit request. The limited live-play rehearsal remains available only
+      through an explicitly started manual command, outside CI, hooks,
+      schedules, default discovery and automatic QA. This is completion of the
+      reclassification, not a claim that a new ten-client session was run or accepted.
 - [ ] **Cloud M5-08 - Production deployment approval** - Obtain an explicit
       owner decision to deploy the approved cloud release. Engineering evidence
       alone does not authorize production. Review any protected-model licenses,
@@ -3215,6 +3894,47 @@ tracked below; this is not a claim of production readiness.
 ---
 
 ## Developer Tooling and Delivery
+
+- [x] **Purpose-driven test review and cleanup implementation** - Completed
+      the approved 60-finding review: remove obsolete tests with their exclusive
+      implementations, strengthen actual behavioral oracles, factor repeated
+      rig/browser journeys and preserve current geometry/gameplay protections.
+      Design approvals, source-pack forensics, broad recovery/capacity/CPU
+      qualifications and live-play drills are explicit manual tools rather than
+      default automation. Service-independent checks use the native Node tier.
+      Automatic CI configuration targets pull requests and `main` pushes, with
+      manual dispatch elsewhere. No performance benchmark was requested or run.
+      Final current-profile local evidence: all 326 disjoint automatic Jest
+      suites cover 5,776 passing cases and six existing licensed-art skips;
+      the complete emulator tier passes 253 cases; native Node passes 55 with
+      13 existing real-art skips; 21 Chrome menu cases and the hosted
+      create/render/edit/save/reopen smoke pass. Formatting, JS/CSS/layering
+      checks and contract types pass. This is local implementation evidence,
+      not published CI success or complete licensed-art certification.
+- [x] **Publish the cleanup and restore PR #30 CI** - Published application
+      cleanup `41bfb20` and workflow documentation `1a48d33` through the normal
+      project hooks. [Exact-head CI](https://github.com/sandeand001/TavernTable/actions/runs/47284183364)
+      passed all 16 jobs on `1a48d33`, including all eight browser shards.
+      The offline-engine startup and
+      original preset workflow pass (2/2); two bounded real-host, same-map
+      observer/movement probes also pass with public models. These do not
+      revalidate the complete original private-art architecture journey or
+      establish a navigation fix for its recorded whole-test timeout.
+      Track unavailable full
+      artwork coverage and intermittent native Windows/Node exits explicitly.
+      The committed application candidate `41bfb20` passed all 11 selected local
+      gates and 5,902 tests without skips. The owner retired the experimental
+      blocking verifier for TavernTable; normal project hooks and required
+      GitHub CI remain; publication and CI recovery are complete.
+- [x] **Merge PR #30 after final approval** - Merged into `main` as `4295a43`
+      after explicit owner approval. Reconfirmed all 16 checks passed on
+      `1a48d33` and that it included current `main`; the normal merge matched
+      that exact head without bypassing protections.
+- [x] **Self-host pinned browser engines and verify offline startup** - Local
+      hosting serves the pinned browser engines/addons without exposing
+      dependency internals. Actual Chrome startup succeeds with external engine
+      CDNs blocked; the complete 21-case menu suite and hosted current-map
+      create/edit/save/reopen smoke pass. A Vite bundle remains a separate choice.
 
 - [x] **Codebase-wide obsolete-code audit (reviewed findings integrated; OBSOLETE-AUDIT)** - Reviewed application, tooling and
       tests for unused or superseded implementations and commented-out code.
@@ -3243,8 +3963,9 @@ tracked below; this is not a claim of production readiness.
       menu, centering and Hearthfold work. Original audit commits:
       `3d1e3db`, `c4afd4b`, `10e18ac`, `43dbf4c`, `6b2321e`, `516c3ab`,
       `e404409`, `a9c64f9`, `374d350`, `65c3c74`, `d66fb73`, `9901a01`.
-      The private baseline itself was not merged. Paused, unfinished NPC
-      statblock work remains outside this release.
+      The private baseline itself was not merged. NPC work was excluded from
+      that original release, then completed and integrated separately in
+      `1573296` for PR #30; it is no longer an unfinished audit handoff.
   - [x] **Audit A0 - Record findings and coordinate ownership** - The findings
         below are recorded. The active menu/camera and resumed Hearthfold-building
         sessions have been notified; their work and live Git index stay untouched.
@@ -3354,9 +4075,11 @@ tracked below; this is not a claim of production readiness.
       private keys, raw source packs and campaign data. CI had last run on
       the November 23 pushed commit while newer work remained local. Added
       a final **CI result** job that rejects failed/cancelled/skipped prerequisite
-      jobs and explicitly reports keyless hosted coverage limits. Current
-      checks and merge status are tracked in [integration PR #29](https://github.com/sandeand001/TavernTable/pull/29);
-      only its exact revision's full CI can authorize the merge.
+      jobs and explicitly reports keyless hosted coverage limits.
+      [Integration PR #29](https://github.com/sandeand001/TavernTable/pull/29)
+      subsequently merged; current combined-release delivery is tracked in
+      [PR #30](https://github.com/sandeand001/TavernTable/pull/30) and the open
+      publication task above, not as unfinished PR #29 integration.
       The first combined full-suite run also reproduced three integration gaps:
       Jest discovered Playwright-only specs; non-Hearthfold rebuilding read
       unused spatial context; and a cavern color fixture mixed feet with terrain
@@ -3469,7 +4192,8 @@ tracked below; this is not a claim of production readiness.
       assets before the CI workload partition, and 588 focused retained unit
       checks pass. The same browser coverage now registers as 120 independently
       scheduled cases instead of 116. Full exact-head CI
-      remains required before merging PR #29.
+      was required for PR #29, which subsequently merged into `7f4b9fe`.
+      Current pending release/CI work belongs to PR #30, as tracked above.
       A software-WebGL cross-check also exposed an old hardware-only assumption:
       scene checks treated the supported renderer-fallback warning as an
       application failure. Only that exact severity/category/context/message is
@@ -3490,9 +4214,11 @@ tracked below; this is not a claim of production readiness.
       and production delivery tool while retaining vanilla JavaScript and the
       Three.js/cannon-es runtime. Bundle pinned dependencies instead of loading
       them from jsDelivr, provide local development refresh, hash production
-      assets and wire the output into local and cloud hosting. Deferred: first
-      prove self-hosted dependencies against the existing release verifier and
-      rollback package. Vite is not expected to fix gameplay-frame latency.
+      assets and wire the output into local and cloud hosting. Deferred:
+      self-hosted pinned dependencies and offline startup are already proved
+      above; Vite bundling, development refresh and any delivery migration still
+      need their own decision and validation. Vite is not expected to fix
+      gameplay-frame latency.
 - [x] **Explicit runtime and tooling versions** - Declared the supported Node and
       npm versions in package metadata and a local version file. Keep tooling
       upgrades such as ESLint or Babel separate, compatibility-checked changes

@@ -15,7 +15,6 @@ import {
   isAssetAllowedInBiome,
 } from '../../../src/config/assets/BiomeAssetMatrix.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
-import { generateBiomeElevationField } from '../../../src/terrain/generation/BiomeElevationGenerator.js';
 
 const temporarilyHidden = [
   ['frozenLake', 'frozen'],
@@ -67,7 +66,7 @@ test.each(
 });
 
 test.each(temporarilyHidden)(
-  '%s is unavailable in generation choices while existing saves remain supported',
+  '%s has a declared asset policy but cannot be chosen for generation',
   (biomeKey, family) => {
     expect(ALL_BIOMES.some(({ key }) => key === biomeKey)).toBe(true);
     expect(getBiomeGenerationVariant(biomeKey)).toBeNull();
@@ -75,13 +74,6 @@ test.each(temporarilyHidden)(
       /valid terrain variant/i
     );
     expect(getBiomeAssetPolicy(biomeKey).familyKey).toBe(family);
-    const engine = new TerrainEngine(10, 10);
-    const saved = engine.save();
-    saved.biomeKey = biomeKey;
-    saved.heights[1][1] = -2;
-    saved.generationRecipe = { version: 1, biomeKey, values: { relief: 1 } };
-    engine.load(saved);
-    expect(engine.save()).toEqual(saved);
   }
 );
 
@@ -89,48 +81,6 @@ test.each(['glacier', 'bloodMarsh', 'obsidianPlain', 'astralPlateau'])(
   '%s remains selectable for recoloring',
   (biomeKey) => {
     expect(getBiomeGenerationVariant(biomeKey)).not.toBeNull();
-  }
-);
-
-test.each([
-  ['saltFlats', 'desert'],
-  ['packIce', 'frozen'],
-  ['geyserBasin', 'highlands'],
-  ['coralReef', 'water'],
-  ['petrifiedForest', 'forest'],
-  ['bambooThicket', 'forest'],
-])(
-  '%s is unavailable for new generation but remains readable in saved maps',
-  (biomeKey, family) => {
-    expect(ALL_BIOMES).toHaveLength(53);
-    expect(ALL_BIOMES.some(({ key }) => key === biomeKey)).toBe(false);
-    expect(getBiomeGenerationFamily(biomeKey)).toBeNull();
-    expect(() => normalizeBiomeGenerationChoices(biomeKey, { variant: biomeKey })).toThrow(
-      /valid biome family/i
-    );
-    const engine = new TerrainEngine(10, 10);
-    expect(() => engine.planBiomeGeneration(biomeKey, { seed: 42 })).toThrow(/supported biome/i);
-    expect(() => generateBiomeElevationField(biomeKey, 10, 10, { seed: 42 })).toThrow(
-      /supported biome/i
-    );
-    const saved = engine.save();
-    saved.biomeKey = biomeKey;
-    saved.heights[1][1] = 2;
-    if (biomeKey === 'saltFlats')
-      saved.generationRecipe = {
-        version: 1,
-        biomeKey,
-        values: { relief: 1, saltFlatReliefVersion: 1 },
-      };
-    engine.load(saved);
-    expect(engine.save()).toEqual(saved);
-    expect(getBiomeAssetPolicy(biomeKey).familyKey).toBe(family);
-    if (biomeKey === 'saltFlats') {
-      const invalid = JSON.parse(JSON.stringify(saved));
-      invalid.generationRecipe.values.saltFlatReliefVersion = 2;
-      expect(() => engine.load(invalid)).toThrow(/generation recipe/i);
-      expect(engine.save()).toEqual(saved);
-    }
   }
 );
 

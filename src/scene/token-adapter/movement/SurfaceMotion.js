@@ -7,159 +7,37 @@ import {
   buildSurfaceRange,
   getSurfaceRoute,
   isFloorSurface,
+  SURFACE_BODY_RADIUS_FEET,
 } from '../../../terrain/SurfaceNavigation.js';
 import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
-import {
-  boundsIntersectSolid,
-  sweptBodyCell,
-  cellIntersectsSolid,
-} from '../../../terrain/ConvexGeometry.js';
 import { campaignLandingForSupport } from '../SavedPlacements.js';
-import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
-import { sameBunkBed } from '../../../entities/creatures/BunkOccupancy.js';
-import { furnitureTraversal } from '../../../entities/creatures/FurnitureNavigation.js';
+import {
+  movementOccupants,
+  navigationGeometry,
+  prepareSurfacePoint,
+} from '../../../entities/creatures/movement/surfaceGeometry.js';
+import {
+  createWalkingSegment,
+  sampleWalkingSegment,
+  createApprovedWalkingSegment,
+} from '../../../entities/creatures/movement/walkingPath.js';
+import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import {
+  planPhysicalSurfaceMovement,
+  physicalSurfaceRoute,
+} from '../../../entities/creatures/movement/physicalSurfaceMovement.js';
+import {
+  furnitureAtFloor,
+  furnitureTraversal,
+} from '../../../entities/creatures/FurnitureNavigation.js';
 
-export function navigationGeometry(gm) {
-  const world = gm.campaignWorld;
-  const mapId = gm.campaignMapId;
-  const unit = gm.spatial.tileWorldSize / 5;
-  let foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
-  let worldRevision = world?.mapRevision;
-  let activeGeometry = gm.terrainEngine.geometry;
-  let activeRevision = activeGeometry.revision;
-  const foreignGeometries = () =>
-    world
-      ? world
-          .listLocationMaps(mapId)
-          .filter(({ id }) => id !== mapId)
-          .map(({ id }) => {
-            const geometry = world.getMapGeometry(id);
-            return { geometry, revision: geometry.revision };
-          })
-      : [];
-  let sources = foreignGeometries();
-  const supports = new Map();
-  const refresh = () => {
-    if (gm.campaignWorld !== world || gm.campaignMapId !== mapId)
-      throw new Error('The active map changed before movement could finish');
-    const geometry = gm.terrainEngine.geometry;
-    if (
-      geometry === activeGeometry &&
-      geometry.revision === activeRevision &&
-      world?.mapRevision === worldRevision &&
-      sources.every(({ geometry: source, revision }) => source.revision === revision)
-    )
-      return;
-    foreign = new FootprintIndex(world ? world.getObstacles({ excludeMapId: mapId }) : []);
-    worldRevision = world?.mapRevision;
-    activeGeometry = geometry;
-    activeRevision = geometry.revision;
-    sources = foreignGeometries();
-    supports.clear();
-  };
-  const local = (point) => ({ x: point.x * unit, y: point.y * unit, z: point.z * unit });
-  const foreignClear = (bounds) => {
-    if (!world) return true;
-    const body = world.toCampaignBounds(mapId, { min: local(bounds.min), max: local(bounds.max) });
-    return !foreign.inBounds(body).some((obstacle) => boundsIntersectSolid(body, obstacle, 1e-6));
-  };
-  return {
-    get widthFeet() {
-      return gm.terrainEngine.geometry.widthFeet;
-    },
-    get depthFeet() {
-      return gm.terrainEngine.geometry.depthFeet;
-    },
-    isCurvedSupport(id) {
-      refresh();
-      return gm.terrainEngine.geometry.isCurvedSupport(id);
-    },
-    getNavigationPoints() {
-      refresh();
-      return [
-        ...gm.terrainEngine.geometry.getNavigationPoints(),
-        ...(world?.getPlannedStairNavigationPoints?.(mapId) || []),
-      ];
-    },
-    isGroundSpaceClear(bounds, belowFeet) {
-      refresh();
-      return (
-        gm.terrainEngine.geometry.isGroundSpaceClear(bounds, belowFeet) && foreignClear(bounds)
-      );
-    },
-    findSupport(x, z, options) {
-      refresh();
-      const map = world?.getMapSnapshot?.(mapId);
-      if (
-        map?.grid.exteriorWalls === true &&
-        !map.grid.interiorMask[Math.floor(z / 5)]?.[Math.floor(x / 5)]
-      )
-        return null;
-      const key = `${x}:${z}:${options.belowFeet}:${options.clearanceFeet ?? 0}:${options.surfaceId ?? ''}`;
-      if (supports.has(key)) return supports.get(key);
-      let support = gm.terrainEngine.geometry.findSupport(x, z, options);
-      const point =
-        world && Number.isFinite(options.belowFeet)
-          ? world.toCampaignPosition(mapId, {
-              x: x * unit,
-              y: options.belowFeet * unit,
-              z: z * unit,
-            })
-          : null;
-      const higherForeign =
-        point &&
-        (!support ||
-          foreign
-            .atPoint(point.x, point.z)
-            .some(
-              (obstacle) =>
-                obstacle.min.x <= point.x + 1e-6 &&
-                obstacle.max.x >= point.x - 1e-6 &&
-                obstacle.min.z <= point.z + 1e-6 &&
-                obstacle.max.z >= point.z - 1e-6 &&
-                obstacle.min.y <= point.y + 1e-6 &&
-                obstacle.max.y > point.y - options.belowFeet + support.heightFeet + 1e-6
-            ));
-      const physical =
-        point && higherForeign
-          ? world.findSupportBelow(point, { mapId, geometry: gm.terrainEngine.geometry })
-          : null;
-      if (!support && physical) {
-        const local = world.toMapPosition(mapId, physical.positionFeet);
-        support = {
-          id: physical.surfaceId || 'terrain',
-          heightFeet: local.y / unit,
-          layerId: 'ground',
-          requiresTransfer: physical.mapId !== mapId,
-        };
-      }
-      if (
-        support &&
-        physical &&
-        world.toMapPosition(mapId, physical.positionFeet).y / unit > support.heightFeet + 1e-6
-      )
-        support = null;
-      supports.set(key, support);
-      return support;
-    },
-    isSpaceClear(bounds) {
-      refresh();
-      return gm.terrainEngine.geometry.isSpaceClear(bounds) && foreignClear(bounds);
-    },
-    isSweptSpaceClear(start, end, radius, bottom, top) {
-      refresh();
-      if (!gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top))
-        return false;
-      if (!world) return true;
-      const a = world.toCampaignPosition(mapId, local({ ...start, y: bottom }));
-      const b = world.toCampaignPosition(mapId, local({ ...end, y: top }));
-      const body = sweptBodyCell(a, b, radius, a.y + 1e-6, b.y - 1e-6);
-      return !foreign.inBounds(body.bounds).some((obstacle) => cellIntersectsSolid(body, obstacle));
-    },
-  };
-}
-
-function getTokenSurfaceRange(token, allowance = null, bunk = null) {
+function getTokenSurfaceRange(
+  token,
+  allowance = null,
+  roundingOffsetFeet = 0,
+  bunk = null,
+  { arrivingFurniture = null, departingFurniture = null } = {}
+) {
   const gm = this.gameManager;
   const publicAllowance = gm.playerInput?.movementAllowance(token);
   if (gm.playerInput && publicAllowance === null) return null;
@@ -168,6 +46,7 @@ function getTokenSurfaceRange(token, allowance = null, bunk = null) {
   gm.terrainEngine.configureGeometryScale(gm.spatial.elevationUnit * feetPerWorld);
   const combat = gm.characterServices?.combat;
   const settings = getTokenMovementSettings(token);
+  const distanceMetric = movementMetricFor(gm, token);
   const available = gm.playerInput
     ? publicAllowance
     : combat?.active
@@ -175,24 +54,29 @@ function getTokenSurfaceRange(token, allowance = null, bunk = null) {
       : combat && token.characterSheetId
         ? combat.freeMovementAllowance(token)
         : settings.speed;
-  const occupied = (gm.placedTokens || [])
-    .filter(
-      (other) =>
-        other !== token &&
-        !(sameBunkBed(other.bunk, bunk) && other.bunk.level !== bunk.level) &&
-        (!gm.campaignWorld || gm.campaignWorld.sharesLocation(other.mapId, gm.campaignMapId))
-    )
-    .map((other) => {
-      const position = this.getTokenViewPosition(other);
-      const remote = gm.campaignWorld && other.mapId !== gm.campaignMapId;
-      return {
-        gridX: remote ? Math.floor(position.x / gm.spatial.tileWorldSize) : other.gridX,
-        gridY: remote ? Math.floor(position.z / gm.spatial.tileWorldSize) : other.gridY,
-        heightFeet: position.y * feetPerWorld,
-      };
-    });
+  if (roundingOffsetFeet > 0) {
+    if (available === 0 && settings.speed === 0) return null;
+    if (combat && token.characterSheetId) {
+      const character = combat.movementCharacter(token, combat.library.get(token.characterSheetId));
+      if (combat.library.rules.movementImpaired(character)) return null;
+    }
+  }
+  const occupied = movementOccupants(gm, token, (other) => this.getTokenViewPosition(other), bunk);
+  const furniture = gm.placeableMeshPool?.furnitureTargets?.() ?? [];
   const range = buildSurfaceRange({
-    geometry: navigationGeometry(gm),
+    geometry: navigationGeometry(gm, departingFurniture ?? furnitureAtFloor(furniture, world), {
+      arrivingFurniture,
+      ...(distanceMetric === 'physical'
+        ? {
+            occupied,
+            origin: {
+              x: world.x * feetPerWorld,
+              y: world.y * feetPerWorld,
+              z: world.z * feetPerWorld,
+            },
+          }
+        : {}),
+    }),
     start: {
       gridX: token.gridX,
       gridY: token.gridY,
@@ -201,13 +85,23 @@ function getTokenSurfaceRange(token, allowance = null, bunk = null) {
       zFeet: world.z * feetPerWorld,
     },
     speedFeet: Math.min(available, allowance ?? Infinity),
+    roundingOffsetFeet: distanceMetric === 'physical' ? 0 : roundingOffsetFeet,
+    distanceMetric,
+    goal:
+      distanceMetric === 'physical' && arrivingFurniture
+        ? Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, arrivingFurniture.floor[axis] * feetPerWorld])
+          )
+        : null,
     prone: getTokenConditions(token).includes('prone'),
-    canTraverse: furnitureTraversal(gm.placeableMeshPool?.furnitureTargets?.() ?? [], {
+    canTraverse: furnitureTraversal(furniture, {
+      distanceMetric,
       start: { gridX: token.gridX, gridY: token.gridY, world },
       tileWorldSize: gm.spatial.tileWorldSize,
       bunk,
     }),
     isOccupied: (x, y, height, bodyHeight) =>
+      distanceMetric !== 'physical' &&
       occupied.some(
         (other) =>
           other.gridX === x &&
@@ -217,12 +111,7 @@ function getTokenSurfaceRange(token, allowance = null, bunk = null) {
       ),
   });
   for (const cell of range.tiles.values()) {
-    cell.world = {
-      x: (cell.xFeet ?? (cell.gridX + 0.5) * 5) / feetPerWorld,
-      y: cell.heightFeet / feetPerWorld,
-      z: (cell.zFeet ?? (cell.gridY + 0.5) * 5) / feetPerWorld,
-    };
-    cell.height = gm.spatial.elevationUnit > 0 ? cell.world.y / gm.spatial.elevationUnit : 0;
+    prepareSurfacePoint(cell, gm.spatial);
   }
   range.mode = settings.mode;
   range.visibleLayers = gm.terrainEngine.visibleLayers;
@@ -247,25 +136,63 @@ function requestSurfaceMovement(token, destination, range) {
     gridX = mapped.gridX;
     gridY = mapped.gridY;
   }
-  const route = getSurfaceRoute(
-    range,
-    gridX,
-    gridY,
-    picked
-      ? {
-          surfaceId: range.geometry.isCurvedSupport?.(picked.surfaceId) ? picked.surfaceId : null,
-          heightFeet: range.geometry.isCurvedSupport?.(picked.surfaceId)
-            ? null
-            : (picked.point.y * 5) / gm.spatial.tileWorldSize,
-          nearFeet: Object.fromEntries(
-            ['x', 'y', 'z'].map((axis) => [
-              axis,
-              (picked.point[axis] * 5) / gm.spatial.tileWorldSize,
-            ])
-          ),
-        }
-      : {}
-  );
+  const physical =
+    range.distanceMetric === 'physical' &&
+    !destination.bunk &&
+    !destination.furnitureId &&
+    !this._findDestinationFurniture(token, destination);
+  let route;
+  if (physical) {
+    if (range.speed <= 0) throw new Error('No movement remains this turn');
+    const x = picked ? (picked.point.x * 5) / gm.spatial.tileWorldSize : (gridX + 0.5) * 5;
+    const z = picked ? (picked.point.z * 5) / gm.spatial.tileWorldSize : (gridY + 0.5) * 5;
+    const support = picked
+      ? null
+      : range.geometry.findSupport(x, z, {
+          belowFeet: range.start.heightFeet + MAX_STEP_HEIGHT_FEET,
+          clearanceFeet: range.bodyHeightFeet,
+        });
+    const y = picked ? (picked.point.y * 5) / gm.spatial.tileWorldSize : support?.heightFeet;
+    if (!Number.isFinite(y)) throw new Error('The destination has no supported walking surface');
+    const plan = planPhysicalSurfaceMovement({
+      geometry: range.geometry,
+      start: {
+        x: range.start.xFeet ?? (range.start.gridX + 0.5) * 5,
+        y: range.start.heightFeet,
+        z: range.start.zFeet ?? (range.start.gridY + 0.5) * 5,
+      },
+      goal: { x, y, z },
+      allowanceFeet: range.speed,
+      mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
+      bodyHeightFeet: range.bodyHeightFeet,
+      prone: range.prone,
+      isOccupied: range.isOccupied,
+      canTraverse: range.canTraverse,
+      incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
+      surfaceRange: range,
+    });
+    if (plan.status === 'blocked') throw new Error('No affordable supported walking stop remains');
+    route = physicalSurfaceRoute(plan);
+  } else
+    route = getSurfaceRoute(
+      range,
+      gridX,
+      gridY,
+      picked
+        ? {
+            surfaceId: range.geometry.isCurvedSupport?.(picked.surfaceId) ? picked.surfaceId : null,
+            heightFeet: range.geometry.isCurvedSupport?.(picked.surfaceId)
+              ? null
+              : (picked.point.y * 5) / gm.spatial.tileWorldSize,
+            nearFeet: Object.fromEntries(
+              ['x', 'y', 'z'].map((axis) => [
+                axis,
+                (picked.point[axis] * 5) / gm.spatial.tileWorldSize,
+              ])
+            ),
+          }
+        : {}
+    );
   if (!route) {
     if (gm.campaignWorld && picked?.point.y > token.world.y + 1e-6)
       return this._requestSurfaceClimb(token, destination);
@@ -278,6 +205,7 @@ function requestSurfaceMovement(token, destination, range) {
     this.recordStablePlacement?.(token);
     return { goal: null, cost: 0, distance: 0, speedMode: range.mode };
   }
+  for (const cell of route) prepareSurfacePoint(cell, gm.spatial);
   if (furnitureTransfer)
     route.push({
       ...range.start,
@@ -305,12 +233,14 @@ function requestSurfaceMovement(token, destination, range) {
   const job = {
     token,
     layered: true,
+    physical,
     points: route,
     index: 0,
     current: null,
     settings: { ...getTokenMovementSettings(token), speed: range.speed },
     range,
     spent: 0,
+    rawSpent: 0,
     plannedCost: cost,
     combat,
     bunkDestination: destination.bunk,
@@ -372,27 +302,69 @@ function beginSurfaceSegment(state, job) {
   const riseFeet =
     ((point.world.y - start.y) * FEET_PER_GRID_SQUARE) / this.gameManager.spatial.tileWorldSize;
   const stepLimit = MAX_STEP_HEIGHT_FEET + 1e-7;
-  state.token.facingAngle = facingAngleFromDirection(dx, dz);
+  const followSurface =
+    job.range.geometry.isCurvedSupport?.(point.surfaceId) ||
+    job.range.geometry.isCurvedSupport?.(
+      job.index === 1 ? job.range.start.surfaceId : job.points[job.index - 2].surfaceId
+    );
+  const walking =
+    !followSurface && Math.abs(riseFeet) < 1e-6
+      ? point.physicalSegment
+        ? createApprovedWalkingSegment(point.physicalSegment, {
+            feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
+            speed: speed / (job.range.prone ? 2 : 1),
+            incomingDirection: {
+              x: Math.cos(state.token.facingAngle),
+              z: -Math.sin(state.token.facingAngle),
+            },
+          })
+        : createWalkingSegment(start, point.world, {
+            geometry: job.range.geometry,
+            feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
+            speed: speed / (job.range.prone ? 2 : 1),
+            bodyHeightFeet: job.range.bodyHeightFeet,
+            isOccupied: job.range.isOccupied,
+            incomingDirection: job.walkingDirection,
+          })
+      : null;
+  job.walkingDirection = walking?.direction ?? null;
+  const initial = walking ? sampleWalkingSegment(walking, 0) : null;
+  state.token.facingAngle =
+    initial?.facingAngle ??
+    (Math.hypot(dx, dz) > 1e-8 ? facingAngleFromDirection(dx, dz) : state.token.facingAngle);
   this._applyOrientationImmediate(state.token, state.token.facingAngle);
   state.surfaceMotion = {
     start,
     target: point.world,
     elapsed: 0,
-    duration: Math.max((Math.hypot(dx, dz) / speed) * (job.range.prone ? 2 : 1), 0.16),
-    followSurface:
-      job.range.geometry.isCurvedSupport?.(point.surfaceId) ||
-      job.range.geometry.isCurvedSupport?.(
-        job.index === 1 ? job.range.start.surfaceId : job.points[job.index - 2].surfaceId
-      ),
+    duration:
+      walking?.duration ?? Math.max((Math.hypot(dx, dz) / speed) * (job.range.prone ? 2 : 1), 0.16),
+    walking,
+    animationKey: clip,
+    followSurface,
     fall: riseFeet < -stepLimit,
+    spentFeet: 0,
   };
   state.phase = 'surface';
   this._setAnimation(state.token, clip, { fadeIn: 0.2, fadeOut: 0.2 });
+  if (initial) this._setAnimationTimeScale(state.token, clip, initial.timeScale);
   if (!state.surfaceMotion.followSurface && Math.abs(riseFeet) <= stepLimit)
     this.publishPlannedSharedMovement?.(state.token, point, { surfaceId: point.surfaceId });
 }
 
 function advanceSurfaceMotion(state, delta) {
+  let remaining = delta;
+  while (remaining > 0 && state.phase === 'surface') {
+    const motion = state.surfaceMotion;
+    if (!motion) throw new Error('Surface movement has no active segment');
+    const elapsed = Math.min(remaining, motion.duration - motion.elapsed);
+    advanceSurfaceSegment.call(this, state, elapsed);
+    remaining -= elapsed;
+    if (state.surfaceMotion === motion) break;
+  }
+}
+
+function advanceSurfaceSegment(state, delta) {
   const job = this._movementRoutes.get(state.token);
   const motion = state.surfaceMotion;
   if (!job?.layered || !motion) throw new Error('Surface movement has no approved route');
@@ -412,7 +384,34 @@ function advanceSurfaceMotion(state, delta) {
   }
   motion.elapsed += delta;
   const progress = Math.min(motion.elapsed / motion.duration, 1);
-  const world = this._lerp3(motion.start, motion.target, progress);
+  const sample = motion.walking ? sampleWalkingSegment(motion.walking, motion.elapsed) : null;
+  motion.spentFeet =
+    job.segmentCost * (sample ? sample.distanceWorld / motion.walking.length : progress);
+  const world = sample?.world ?? this._lerp3(motion.start, motion.target, progress);
+  if (sample) {
+    const scale = FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize;
+    const previous = this._resolveTokenWorldPosition(state.token);
+    const underfoot = geometry.findSupport(world.x * scale, world.z * scale, {
+      belowFeet: world.y * scale + 1e-6,
+      clearanceFeet: job.range.bodyHeightFeet,
+    });
+    if (
+      !underfoot ||
+      Math.abs(underfoot.heightFeet - world.y * scale) > 1e-5 ||
+      !geometry.isSweptSpaceClear(
+        { x: previous.x * scale, y: previous.y * scale, z: previous.z * scale },
+        { x: world.x * scale, y: world.y * scale, z: world.z * scale },
+        SURFACE_BODY_RADIUS_FEET,
+        world.y * scale,
+        world.y * scale + job.range.bodyHeightFeet,
+        job.range.distanceMetric === 'physical' ? world.y * scale + MAX_STEP_HEIGHT_FEET : null
+      )
+    )
+      throw new Error('The walking route no longer has clear, supported floor space');
+    state.token.facingAngle = sample.facingAngle;
+    this._applyOrientationImmediate(state.token, sample.facingAngle);
+    this._setAnimationTimeScale(state.token, motion.animationKey, sample.timeScale);
+  }
   if (motion.fall) world.y = motion.start.y;
   else if (motion.followSurface) {
     const scale = 5 / this.gameManager.spatial.tileWorldSize;

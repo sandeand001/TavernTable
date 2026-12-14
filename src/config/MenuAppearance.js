@@ -448,12 +448,6 @@ export function menuColorContrast(first, second) {
 }
 
 export function validateMenuAppearance(value) {
-  if (value?.version === 1) return upgradeLegacyAppearance(value);
-  if (value?.version === 2) {
-    if (!hasKeys(value, ['version', 'preset', 'mode', 'custom']))
-      throw new MenuAppearanceError('Stored appearance settings are invalid.');
-    return validateMenuAppearance({ ...value, version: 3, opacity: null });
-  }
   if (
     !hasKeys(value, ['version', 'preset', 'mode', 'opacity', 'custom']) ||
     value.version !== 3 ||
@@ -493,42 +487,6 @@ function validateColors(value, fields) {
     )
   )
     throw new MenuAppearanceError('Use six-digit hex colors for each custom palette.');
-}
-
-function upgradeLegacyAppearance(value) {
-  const replacements = {
-    current: 'windows11',
-    ledger: 'botanical',
-    forge: 'terminal',
-    ornamental: 'deco',
-    minimal: 'monochrome',
-  };
-  if (
-    !hasKeys(value, ['version', 'style', 'palette', 'mode', 'custom']) ||
-    !Object.hasOwn(replacements, value.style) ||
-    !['slate', 'ember', 'moss', 'tide', 'plum', 'monochrome', 'custom'].includes(value.palette) ||
-    !MENU_MODES.some(({ id }) => id === value.mode) ||
-    !hasKeys(value.custom, ['light', 'dark'])
-  )
-    throw new MenuAppearanceError('Stored appearance settings are invalid.');
-  const preset = replacements[value.style];
-  const custom = {
-    enabled: value.palette === 'custom',
-    features: { ...MENU_PRESETS[preset].features },
-  };
-  for (const mode of ['light', 'dark']) {
-    const palette = value.custom[mode];
-    validateColors(palette, ['background', 'surface', 'text', 'accent']);
-    custom[mode] = {
-      ...MENU_PRESETS[preset][mode],
-      ...palette,
-      onAccent: palette.text,
-      heading: palette.accent,
-      onHeading: palette.text,
-      border: palette.accent,
-    };
-  }
-  return validateMenuAppearance({ version: 2, preset, mode: value.mode, custom });
 }
 
 export function validateMenuAppearanceChange(value) {

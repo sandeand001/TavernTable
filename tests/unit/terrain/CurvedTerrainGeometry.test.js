@@ -1,5 +1,14 @@
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import {
+  boundsIntersectSolid,
+  cellIntersectsSolid,
+  clipCell,
+  clipCellToBounds,
+  createBoxCell,
+  sweptBodyCell,
+  sweptBodyIntersectsSolid,
+} from '../../../src/terrain/ConvexGeometry.js';
 
 const board = () =>
   new TerrainGeometry({
@@ -30,6 +39,37 @@ function dome(geometry) {
     },
   });
 }
+
+test('cached swept-box intervals match exact clipping through curved walls and roof corners', () => {
+  const geometry = board();
+  dome(geometry);
+  const solids = geometry.getSolidCells().filter((cell) => cell.bounds.max.y > 0);
+  const clipped = (body, solid) => {
+    let remaining = clipCellToBounds(body, solid);
+    for (const plane of solid.planes || []) {
+      remaining = clipCell(remaining, plane);
+      if (!remaining) return false;
+    }
+    return Boolean(remaining);
+  };
+  for (let index = 0; index < 24; index++) {
+    const start = { x: 8.13 + ((index * 7.17) % 24), y: 0.1, z: 8.27 + ((index * 3.91) % 24) };
+    const end = { x: 8.37 + ((index * 5.63) % 24), y: 0.1, z: 8.43 + ((index * 11.31) % 24) };
+    const bottom = 0.17 + (index % 4) * 1.13;
+    const top = bottom + 4.7;
+    const body = sweptBodyCell(start, end, 0.5, bottom, top);
+    for (const cell of solids) {
+      const solid = { ...cell.bounds, planes: cell.planes };
+      expect(sweptBodyIntersectsSolid(start, end, 0.5, bottom, top, solid)).toBe(
+        clipped(body, solid)
+      );
+      expect(cellIntersectsSolid(body, solid)).toBe(clipped(body, solid));
+      expect(boundsIntersectSolid(body.bounds, solid)).toBe(
+        clipped(createBoxCell(body.bounds), solid)
+      );
+    }
+  }
+});
 
 test('a hollow dome has a real floor and curved ceiling, not a hollow bounding box', () => {
   const geometry = board();

@@ -26,24 +26,6 @@ describe('ThreeSceneManager metrics', () => {
     manager.dispose();
   });
 
-  test('getRenderStats returns expected shape pre/post init', async () => {
-    const tsm = new ThreeSceneManager({});
-    let stats = tsm.getRenderStats();
-    expect(stats.initialized).toBe(false);
-    await tsm.initialize();
-    stats = tsm.getRenderStats();
-    expect(stats).toHaveProperty('frameCount');
-    expect(stats).toHaveProperty('averageFrameMs');
-    expect(stats).toHaveProperty('degraded');
-    if (stats.degraded) {
-      // In a Jest (non-browser or headless) env we may degrade; initialized may remain false.
-      expect(stats.initialized).toBe(false);
-    } else {
-      expect(stats.initialized).toBe(true);
-      expect(stats.degraded).toBe(false);
-    }
-  });
-
   test('coalesces per-frame metrics exports while publishing the first sample immediately', () => {
     const manager = new ThreeSceneManager({});
     manager.renderer = { render: jest.fn() };

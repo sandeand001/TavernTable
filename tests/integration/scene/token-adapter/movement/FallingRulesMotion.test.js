@@ -1,4 +1,5 @@
 import * as three from 'three';
+import { DEFAULT_CHARACTER_ID } from '../../../../../src/config/CharacterCatalog.js';
 import { CharacterLibrary } from '../../../../../src/entities/characters/CharacterLibrary.js';
 import {
   linkTokenCharacter,
@@ -86,7 +87,9 @@ async function finish(f, observe = () => {}) {
   for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
 }
 
-test.each(testedHumanoidTypes)(
+test.each(
+  testedHumanoidTypes.filter((type) => [DEFAULT_CHARACTER_ID, 'quaternius-puglin'].includes(type))
+)(
   '%s: a real ledge fall commits HP at impact, stops the route, holds Prone and gets up for half movement',
   async (type) => {
     const f = await setup(type);

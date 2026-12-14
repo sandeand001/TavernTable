@@ -12,7 +12,6 @@ export const PLAY_LAYOUT_SECTIONS = [
   'free',
   'utility',
   'items',
-  'recent',
   'saves',
   'skills',
   'abilities',

@@ -126,56 +126,6 @@ test('upper controls stay fixed while lower content retains independent disclosu
     ).not.toBeNull();
 });
 
-test('obsolete upper collapse preferences cannot hide controls or split movement and roll groups', async () => {
-  const gameManager = sheets.gameManager;
-  const services = gameManager.characterServices;
-  sheets.destroy();
-  localStorage.setItem(
-    'taverntable.character-sheet.sections.v1',
-    JSON.stringify({
-      identity: false,
-      statistics: false,
-      speeds: false,
-      health: false,
-      recovery: false,
-      resources: false,
-      falling: false,
-      'movement-controls': false,
-      'play:combat:turn': false,
-      'play:noncombat:turn': false,
-      'core-abilities': false,
-    })
-  );
-  sheets = new CharacterSheetWindow({ gameManager, characterServices: services }).attach();
-  await sheets.open(token);
-  const movement = button('Movement controls');
-  for (const label of ['Walk movement', 'Movement style', 'Normal rolls']) {
-    expect(movement.contains(button(label))).toBe(true);
-    expect(button(label).closest('details')).toBeNull();
-  }
-  for (const label of [
-    'Level',
-    'Damage hit points',
-    'Short rest',
-    'Long rest',
-    'Hit Dice remaining',
-  ])
-    expect(button(label).closest('details')).toBeNull();
-  sheets.root.querySelector('[data-rest-action="resources"]').click();
-  expect(sheets.root.querySelector('.sheet-rest-resource-list').closest('details')).toBeNull();
-  expect(sheets.root.querySelector('[data-sheet-disclosure="core-abilities"]').open).toBe(false);
-  sheets.root.querySelector('[data-sheet-section="combat"]').click();
-  expect(button('Start turn').closest('details')).toBeNull();
-  button('Start turn').click();
-  expect(button('Movement remaining').closest('details')).toBeNull();
-  expect(services.combat.status(token)).toMatchObject({
-    actions: 1,
-    bonusActions: 1,
-    reactions: 1,
-    movement: { spent: 0, remaining: 30 },
-  });
-});
-
 test('collapsed sections retain their state through turn updates, page switches and a reopened sheet', async () => {
   await sheets.open(token);
   const before = library.get(token.characterSheetId);

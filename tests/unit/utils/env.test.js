@@ -1,13 +1,34 @@
 import { isJest, getNodeEnv } from '../../../src/utils/env.js';
 
 describe('env helpers', () => {
-  test('isJest returns a boolean', () => {
-    expect(typeof isJest()).toBe('boolean');
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  test('getNodeEnv returns a string and defaults to development if missing', () => {
-    const env = getNodeEnv();
-    expect(typeof env).toBe('string');
-    expect(env.length).toBeGreaterThan(0);
+  test('isJest detects a worker ID instead of merely the presence of process', () => {
+    const env = jest.replaceProperty(process, 'env', { JEST_WORKER_ID: '2' });
+    expect(isJest()).toBe(true);
+    env.replaceValue({});
+    expect(isJest()).toBe(false);
+  });
+
+  test('getNodeEnv preserves an explicit environment and defaults when it is absent', () => {
+    const env = jest.replaceProperty(process, 'env', { NODE_ENV: 'production' });
+    expect(getNodeEnv()).toBe('production');
+    env.replaceValue({ NODE_ENV: '' });
+    expect(getNodeEnv()).toBe('development');
+    env.replaceValue({});
+    expect(getNodeEnv()).toBe('development');
+  });
+
+  test('browser globals without process use the documented non-Jest development defaults', () => {
+    const replacement = jest.replaceProperty(globalThis, 'process', undefined);
+    let result;
+    try {
+      result = [isJest(), getNodeEnv()];
+    } finally {
+      replacement.restore();
+    }
+    expect(result).toEqual([false, 'development']);
   });
 });

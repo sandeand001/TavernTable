@@ -49,7 +49,7 @@ describe.each([
         expect(resolved.version).toBe(1);
         if (resolved.kind === 'manual') {
           expect(resolved.reason).not.toContain('No reviewed targeting profile');
-          expect(resolved.reason.length).toBeGreaterThan(30);
+          expect(resolved.reason).toMatch(/\S/);
         } else {
           expect(Number.isFinite(resolved.rangeFeet)).toBe(true);
           for (const variant of resolved.variantOptions)

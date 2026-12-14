@@ -35,7 +35,7 @@ test('play layouts persist independently for each character and page without cha
   );
 });
 
-test('portable backups preserve layouts, legacy backups start with defaults, and deletion removes the companion', () => {
+test('current portable backups preserve layouts and deletion removes the companion', () => {
   const library = createLibrary();
   const id = library.create('Hero');
   library.layouts.savePage(id, 'combat', {
@@ -48,10 +48,6 @@ test('portable backups preserve layouts, legacy backups start with defaults, and
   const copy = library.import(JSON.stringify(backup));
   expect(library.layouts.snapshot(copy).characterId).toBe(copy);
   expect(library.layouts.page(copy, 'combat')).toEqual(library.layouts.page(id, 'combat'));
-  delete backup.layout;
-  backup.version = 3;
-  const legacy = library.import(JSON.stringify(backup));
-  expect(library.layouts.page(legacy, 'combat').favorites).toEqual([]);
   library.delete(copy);
   expect(localStorage.getItem(library.layouts.key(copy))).toBeNull();
 });

@@ -1,43 +1,27 @@
 import { placeNewToken } from '../../../../src/managers/token-manager/internals/placement.js';
-import { CoordinateUtils } from '../../../../src/utils/coordinates/CoordinateUtils.js';
-import { TerrainHeightUtils } from '../../../../src/utils/terrain/TerrainHeightUtils.js';
 
 describe('placeNewToken', () => {
-  test('creates creature, positions with elevation, and tracks in collection', () => {
-    const gridX = 3,
-      gridY = 2;
-    const tileWidth = 64,
-      tileHeight = 32;
-    const height = 1;
-
+  test('registers a sprite-free creature with its canonical grid and floor placement', () => {
+    const creature = { sprite: null };
+    const placement = { kind: 'ground', world: { x: 3.5, y: 1, z: 2.5 } };
     const c = {
       selectedTokenType: 'mannequin',
-      gameManager: {
-        tileWidth,
-        tileHeight,
-        getTerrainHeight: jest.fn(() => height),
-      },
+      gameManager: {},
       addTokenToCollection: jest.fn(),
-      createCreatureByType: jest.fn(() => ({ sprite: { x: 0, y: 0, zIndex: 0 } })),
+      createCreatureByType: jest.fn(() => creature),
     };
-
-    placeNewToken(c, gridX, gridY, null);
-
-    // ensure creature was created with selected type
+    expect(placeNewToken(c, 3, 2, null, placement)).toBe(true);
     expect(c.createCreatureByType).toHaveBeenCalledWith('mannequin');
-
-    // verify position and elevation applied to sprite
-    const iso = CoordinateUtils.gridToIsometric(gridX, gridY, tileWidth, tileHeight);
-    const elev = TerrainHeightUtils.calculateElevationOffset(height);
-    const sprite = c.createCreatureByType.mock.results[0].value.sprite;
-    expect(sprite.x).toBe(iso.x);
-    expect(sprite.y).toBe(iso.y + elev);
-
-    // collection tracking
-    expect(c.addTokenToCollection).toHaveBeenCalled();
-    const callArgs = c.addTokenToCollection.mock.calls[0];
-    expect(callArgs[1]).toBe(gridX);
-    expect(callArgs[2]).toBe(gridY);
+    expect(c.addTokenToCollection).toHaveBeenCalledTimes(1);
+    expect(c.addTokenToCollection).toHaveBeenCalledWith(
+      creature,
+      3,
+      2,
+      null,
+      null,
+      null,
+      placement
+    );
   });
 
   test('returns early when creature creation fails', () => {
@@ -52,7 +36,7 @@ describe('placeNewToken', () => {
       createCreatureByType: jest.fn(() => null),
     };
 
-    placeNewToken(c, 0, 0, null);
+    expect(placeNewToken(c, 0, 0, null)).toBe(false);
 
     expect(c.addTokenToCollection).not.toHaveBeenCalled();
   });

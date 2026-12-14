@@ -1,5 +1,3 @@
-import { CoordinateUtils } from '../../../utils/coordinates/CoordinateUtils.js';
-import { TerrainHeightUtils } from '../../../utils/terrain/TerrainHeightUtils.js';
 import { logger, LOG_CATEGORY } from '../../../utils/logger/Logger.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 // Depth utils no longer used for rendering order; we align to tile depth bands.
@@ -57,27 +55,6 @@ export function placeNewToken(c, gridX, gridY, _gridContainer, placement = null)
     const creature = c.createCreatureByType(c.selectedTokenType);
     if (!creature) {
       return false;
-    }
-
-    const iso = CoordinateUtils.gridToIsometric(
-      gridX,
-      gridY,
-      c.gameManager.tileWidth,
-      c.gameManager.tileHeight
-    );
-
-    let elevationOffset = 0;
-    try {
-      const height = c.gameManager?.getTerrainHeight?.(gridX, gridY) ?? 0;
-      elevationOffset = TerrainHeightUtils.calculateElevationOffset(height);
-    } catch (_) {
-      /* ignore */
-    }
-
-    if (creature.sprite) {
-      creature.sprite.x = iso.x;
-      creature.sprite.y = iso.y + elevationOffset;
-      // 2D sprite attachment removed; Token3DAdapter handles 3D mesh placement.
     }
 
     c.addTokenToCollection(creature, gridX, gridY, null, null, null, placement);

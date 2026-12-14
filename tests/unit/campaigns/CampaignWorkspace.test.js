@@ -1,3 +1,4 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { webcrypto } from 'node:crypto';
@@ -25,6 +26,14 @@ test('normal startup refuses browser-only fallback when the durable host is unav
   expect(fetch.mock.calls[0][0]).toContain('/api/host');
 });
 
+test('browser-primary authority is rejected before any resources or provider API are requested', async () => {
+  const fetch = jest.fn();
+  await expect(CampaignWorkspace.load({ storage: 'browser', fetch })).rejects.toThrow(
+    'Choose durable host storage or explicit verified cloud storage'
+  );
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 test('campaign workspaces reopen their edition and roundtrip validated boards with complete character state', async () => {
   const fetch = async (input) => {
     const url = new URL(input, window.location.href);
@@ -37,8 +46,7 @@ test('campaign workspaces reopen their edition and roundtrip validated boards wi
         bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
     };
   };
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -79,8 +87,7 @@ test('campaign workspaces reopen their edition and roundtrip validated boards wi
 }, 30000);
 
 test('disabling a source preserves owned spell instances and Favorites but blocks new domain additions', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -191,7 +198,6 @@ test('explicit cloud workspaces load real pinned resources and private state wit
   });
   try {
     expect(workspace.store.storageInfo.kind).toBe('cloud');
-    expect(workspace.browserStore).toBeNull();
     expect(await workspace.list()).toEqual([campaign]);
     const services = await workspace.open(campaign.id);
     expect(services.library.ruleset).toBe('2014');

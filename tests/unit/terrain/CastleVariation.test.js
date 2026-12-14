@@ -13,6 +13,7 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { openTraversalDoors } from '../../helpers/openTraversalDoors.js';
+import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
 
 const layout = (seed) =>
   createSettlementLayout({ biomeKey: 'castle', seed, width: 250, depth: 250 });
@@ -242,61 +243,168 @@ test('repeating a locked castle seed and reopening retain geometry, automatic wi
   expect(reopened.save()).toEqual(before);
 });
 
+function generatedWorld(biomeKey, size, seed, elevationUnit) {
+  localStorage.clear();
+  const engine = new TerrainEngine(size, size);
+  engine.generateBiomeElevation(biomeKey, { seed });
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const context = { ruleset: '2014', library };
+  const scene = sceneState();
+  scene.version = 2;
+  scene.grid = { cols: size, rows: size, tileWorldSize: 1 };
+  Object.assign(scene.terrain, {
+    heights: engine.save().heights,
+    geometry: engine.geometry.save(),
+    biome: biomeKey,
+    seed,
+    worldElevationUnit: elevationUnit,
+  });
+  scene.creatures = [];
+  const assembled = reconcileBuildingScene(scene, context);
+  return { engine, world: openTraversalDoors(CampaignWorld.fromScene(assembled, context)) };
+}
+
+function planFromEnd(world, connection, end = connection.ends[0]) {
+  const scale = world.getMap(end.mapId).grid.tileWorldSize / 5;
+  return world.planConnection(connection.id, end.mapId, {
+    x: end.positionFeet.x * scale,
+    y: end.positionFeet.y * scale,
+    z: end.positionFeet.z * scale,
+  });
+}
+
 test.each([
-  [50, 3],
-  [50, 4],
-  [50, 13],
-  [60, 42],
+  [50, 3, 0.3],
+  [50, 4, 0.3],
+  [50, 13, 0.3],
+  [60, 42, 0.3],
+  [50, 1, 0.5],
+  [50, 7, 0.5],
+  [60, 42, 0.5],
+  [40, 123, 0.5],
+  [25, 42, 0.5],
 ])(
-  'complex %i-square castle seed %i has usable connected entrances and every retained staircase',
-  (size, seed) => {
-    localStorage.clear();
-    const engine = new TerrainEngine(size, size);
-    engine.generateBiomeElevation('castle', { seed });
-    const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
-    const context = { ruleset: '2014', library },
-      scene = sceneState();
-    scene.version = 2;
-    scene.grid = { cols: size, rows: size, tileWorldSize: 1 };
-    scene.terrain.heights = engine.save().heights;
-    scene.terrain.geometry = engine.geometry.save();
-    scene.creatures = [];
-    const assembled = reconcileBuildingScene(scene, context),
-      world = openTraversalDoors(CampaignWorld.fromScene(assembled, context));
-    expect(assembled.maps.length).toBeLessThanOrEqual(65);
-    for (const connection of world
+  'Castle on %i squares with seed %i and elevation unit %s keeps every retained entrance, stair and join traversable',
+  (size, seed, elevationUnit) => {
+    const { engine, world } = generatedWorld('castle', size, seed, elevationUnit);
+    expect(world.save().maps.length).toBeLessThanOrEqual(65);
+    const connections = world
       .getConnections()
-      .filter((c) => ['entry', 'stairs'].includes(c.building?.kind))) {
-      const end = connection.ends[0],
-        map = world.getMap(end.mapId),
-        scale = map.grid.tileWorldSize / 5;
+      .filter(
+        (connection) =>
+          connection.enabled !== false &&
+          (connection.kind === 'opening' || ['entry', 'stairs'].includes(connection.building?.kind))
+      );
+    expect(connections.length).toBeGreaterThan(0);
+    for (const connection of connections) {
       let plan;
       try {
-        plan = world.planConnection(connection.id, end.mapId, {
-          x: end.positionFeet.x * scale,
-          y: end.positionFeet.y * scale,
-          z: end.positionFeet.z * scale,
-        });
+        plan = planFromEnd(world, connection);
       } catch (error) {
         const spec = engine.geometry
           .getStructures()
-          .find(({ id }) => id === connection.building.structureId);
-        error.message = `${spec?.name ?? connection.building.structureId} ${connection.building.kind}: ${error.message}`;
+          .find(({ id }) => id === connection.building?.structureId);
+        error.message = `${spec?.name ?? connection.name} ${connection.kind}: ${error.message}`;
         throw error;
       }
-      expect(plan.costFeet).toBe(connection.kind === 'stairs' ? 35 : 5);
+      if (connection.kind !== 'opening')
+        expect(plan.costFeet).toBe(connection.kind === 'stairs' ? 35 : 5);
+      else expect(plan.costFeet).toBeGreaterThan(0);
       if (connection.name === 'Stairs to battlement deck') {
-        const destination = connection.ends[1];
-        const destinationMap = world.getMap(destination.mapId);
-        const destinationScale = destinationMap.grid.tileWorldSize / 5;
-        const reverse = world.planConnection(connection.id, destination.mapId, {
-          x: destination.positionFeet.x * destinationScale,
-          y: destination.positionFeet.y * destinationScale,
-          z: destination.positionFeet.z * destinationScale,
-        });
+        const reverse = planFromEnd(world, connection, connection.ends[1]);
         expect(reverse.costFeet).toBeGreaterThan(0);
       }
     }
+  },
+  60000
+);
+
+test.each([
+  ['city', 25, 42],
+  ['ruinedUrban', 25, 42],
+  ['castle', 25, 42],
+  ['ruinedCastle', 25, 42],
+  ['castle', 20, 42],
+  ['ruinedCastle', 20, 42],
+  ['city', 45, 42],
+  ['castle', 50, 42],
+  ['ruinedCastle', 50, 42],
+])(
+  '%s on %i squares with seed %i retains the entry-to-stair route from its animated journey',
+  (biomeKey, size, seed) => {
+    const { world } = generatedWorld(biomeKey, size, seed, 0.3);
+    const connections = world.getConnections();
+    const entry = connections.find((connection) => connection.building?.kind === 'entry');
+    expect(entry).toBeDefined();
+    const entered = planFromEnd(world, entry);
+    expect(entered.costFeet).toBe(5);
+    const stairs = connections.find(
+      (connection) =>
+        connection.building?.structureId === entry.building.structureId &&
+        connection.building.kind === 'stairs' &&
+        connection.building.floor === 0
+    );
+    expect(stairs).toBeDefined();
+    const foot = stairs.ends.find(({ mapId }) => mapId === entered.targetMapId);
+    expect(foot).toBeDefined();
+    const unit = world.getMap(entered.targetMapId).grid.tileWorldSize / 5;
+    const start = {
+      x: entered.targetWorld.x / unit,
+      y: entered.targetWorld.y / unit,
+      z: entered.targetWorld.z / unit,
+    };
+    const range = buildSurfaceRange({
+      geometry: world.getMapGeometry(entered.targetMapId),
+      start: {
+        gridX: Math.floor(start.x / 5),
+        gridY: Math.floor(start.z / 5),
+        xFeet: start.x,
+        zFeet: start.z,
+        heightFeet: start.y,
+      },
+      speedFeet: 225,
+    });
+    const route = getSurfaceRoute(
+      range,
+      Math.floor(foot.positionFeet.x / 5),
+      Math.floor(foot.positionFeet.z / 5),
+      { heightFeet: foot.positionFeet.y, nearFeet: foot.positionFeet }
+    );
+    expect(route?.length).toBeGreaterThan(0);
+    const ascent = planFromEnd(world, stairs, foot);
+    expect(ascent.costFeet).toBeGreaterThanOrEqual(35);
+    expect(route.at(-1).cost + ascent.costFeet).toBeLessThanOrEqual(225);
+  },
+  60000
+);
+
+test.each([
+  ['cliffsideCastle', 60, 1],
+  ['cliffsideCastle', 60, 42],
+  ['mountainCastle', 60, 1],
+  ['mountainCastle', 60, 42],
+  ['cliffsideCastle', 50, 42],
+  ['mountainCastle', 50, 42],
+])(
+  '%s on %i squares with seed %i retains its raised-terrain entry',
+  (biomeKey, size, seed) => {
+    const { engine, world } = generatedWorld(biomeKey, size, seed, 0.5);
+    const spec = engine.geometry
+      .getStructures()
+      .find(
+        (structure) =>
+          structure.building &&
+          (biomeKey !== 'mountainCastle' || structure.name === 'Stoneheart Great Hall')
+      );
+    expect(spec).toBeDefined();
+    const entry = world
+      .getConnections()
+      .find(
+        (connection) =>
+          connection.building?.kind === 'entry' && connection.building.structureId === spec.id
+      );
+    expect(entry).toBeDefined();
+    expect(planFromEnd(world, entry).costFeet).toBe(5);
   },
   60000
 );

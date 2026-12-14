@@ -4,26 +4,49 @@ const { spawn } = require('node:child_process');
 const { parseArgs } = require('node:util');
 const { readEmulatorEnvironment } = require('./emulator-runtime.js');
 
+const manualProfiles = {
+  'live-play': 'WorldCommands.manual.js',
+  recovery: 'BackendRecovery.manual.js',
+  capacity: 'ImportCapacity.manual.js',
+};
+
+function cloudTestFiles(root, manualProfile) {
+  if (manualProfile !== undefined) {
+    if (!Object.hasOwn(manualProfiles, manualProfile))
+      throw new Error('Choose a manual cloud profile: live-play, recovery or capacity');
+    const file = path.join(root, 'tools', 'manual', manualProfiles[manualProfile]);
+    if (!fs.statSync(file).isFile()) throw new Error('The manual cloud workload is not a file');
+    return [file];
+  }
+  const directory = path.join(root, 'tests', 'cloud');
+  const tests = [...fs.globSync('**/*.test.js', { cwd: directory })]
+    .sort()
+    .map((file) => path.join(directory, file));
+  if (!tests.length) throw new Error('No cloud integration tests were found');
+  return tests;
+}
+
 function run() {
   const { values } = parseArgs({
     options: {
       'inside-emulators': { type: 'boolean', default: false },
       serve: { type: 'boolean', default: false },
+      manual: { type: 'string' },
     },
   });
   const root = path.resolve(__dirname, '..', '..');
   const environment = { ...process.env };
+  if (values.manual !== undefined) {
+    cloudTestFiles(root, values.manual);
+    if (values.serve) throw new Error('Manual cloud workloads cannot start the development host');
+  }
   let args;
   if (values['inside-emulators']) {
     readEmulatorEnvironment(environment);
     if (values.serve) {
       args = [path.join(__dirname, 'dev-host.js')];
     } else {
-      const directory = path.join(root, 'tests', 'cloud');
-      const tests = [...fs.globSync('**/*.test.js', { cwd: directory })]
-        .sort()
-        .map((file) => path.join(directory, file));
-      if (!tests.length) throw new Error('No cloud integration tests were found');
+      const tests = cloudTestFiles(root, values.manual);
       args = ['--test', '--test-concurrency=1', ...tests];
     }
   } else {
@@ -49,7 +72,8 @@ function run() {
       'auth,firestore,storage',
       '--non-interactive',
       'node tools/cloud/run-emulator-tests.js --inside-emulators' +
-        (values.serve ? ' --serve' : ''),
+        (values.serve ? ' --serve' : '') +
+        (values.manual !== undefined ? ` --manual=${values.manual}` : ''),
     ];
   }
   const child = spawn(process.execPath, args, {
@@ -72,9 +96,13 @@ function run() {
   });
 }
 
-try {
-  run();
-} catch (error) {
-  console.error('[cloud-emulators]', error.message);
-  process.exitCode = 1;
+module.exports = { cloudTestFiles };
+
+if (require.main === module) {
+  try {
+    run();
+  } catch (error) {
+    console.error('[cloud-emulators]', error.message);
+    process.exitCode = 1;
+  }
 }

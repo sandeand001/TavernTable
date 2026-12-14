@@ -14,12 +14,14 @@ import { validatePlayerAssets } from '../../../../src/campaigns/PlayerPublicProt
 import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
 
 test.each([
-  ['stairs', 10],
-  ['spiral-stairs', 10],
-  ['ramp', 7.3],
+  ['stairs', 10, null],
+  ['spiral-stairs', 10, null],
+  ['ramp', 7.3, null],
+  ['stairs', 10, 'hearthfold-straight'],
+  ['spiral-stairs', 40 / 3, 'hearthfold-compact-spiral'],
 ])(
-  'the upper opening depicts %s for the DM and player without exposing the lower room',
-  (kind, rise) => {
+  'the upper opening depicts %s (%s ft, profile %s) for the DM and player without exposing the lower room',
+  (kind, rise, stairProfile) => {
     const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
     const context = { ruleset: '2014', library };
     const original = sceneState();
@@ -40,6 +42,7 @@ test.each([
         {
           id: 'flight',
           kind,
+          ...(stairProfile ? { stairProfile } : {}),
           downDirection: 'north',
           ends: ['a', 'b'].map((areaId) => ({ areaId, xFeet: 25, zFeet: 25 })),
         },
@@ -71,14 +74,22 @@ test.each([
     expect(preview.userData.renderOnly).toBe(true);
     preview.children[0].geometry.computeBoundingBox();
     const bounds = preview.children[0].geometry.boundingBox;
-    const opening = world.getPlannedShaftOpening(prepared.connections[0].passageId, mapId, {
+    const openingVolume = world.getPlannedShaftOpening(prepared.connections[0].passageId, mapId, {
       geometry,
-    }).bounds;
+    });
+    const opening = openingVolume.bounds;
+    const edge =
+      openingVolume.shape?.kind === 'prism'
+        ? openingVolume.shape.points.slice(0, 2)
+        : [
+            { x: opening.min.x, z: opening.min.z },
+            { x: opening.min.x, z: opening.max.z },
+          ];
     const side = [
-      [opening.min.x, -5, opening.min.z],
-      [opening.min.x, 0, opening.min.z],
-      [opening.min.x, 0, opening.max.z],
-      [opening.min.x, -5, opening.max.z],
+      [edge[0].x, -5, edge[0].z],
+      [edge[0].x, 0, edge[0].z],
+      [edge[1].x, 0, edge[1].z],
+      [edge[1].x, -5, edge[1].z],
     ];
     const top = side.map(([x, , z]) => [x, 0, z]);
     const openings = interiorStairwellOpenings(gm);
@@ -87,7 +98,26 @@ test.each([
     expect(clipInteriorStairwellFace({ id: 'wall' }, side, openings)).toEqual([side]);
     expect(bounds.min.y).toBeLessThan(0);
     expect(bounds.max.y).toBeLessThanOrEqual(0.005);
-    expect(bounds.min.y).toBeGreaterThanOrEqual(-0.5 - 1e-5);
+    const depth = 0.5;
+    expect(bounds.min.y).toBeGreaterThanOrEqual(-depth - 1e-5);
+    if (stairProfile) {
+      const positions = preview.children[0].geometry.getAttribute('position');
+      const normals = preview.children[0].geometry.getAttribute('normal');
+      const treads = new Set();
+      for (let index = 0; index < positions.count; index++)
+        if (normals.getY(index) > 0.9 && positions.getY(index) < -1e-5)
+          treads.add(Math.round(positions.getY(index) * 100000));
+      const heights = [...treads].sort((a, b) => b - a).map((y) => y / 100000);
+      expect(heights.length).toBeGreaterThanOrEqual(3);
+      expect(heights.length).toBeLessThanOrEqual(4);
+      const physicalSteps = world.getPlannedStairLayout(prepared.connections[0].passageId).steps;
+      const expected = physicalSteps
+        .map((step) => (step.bounds.max.y - rise) / 5)
+        .filter((y) => y < -1e-5)
+        .sort((a, b) => b - a)
+        .slice(0, heights.length);
+      heights.forEach((height, index) => expect(height).toBeCloseTo(expected[index], 4));
+    }
     const heights = new Set(
       Array.from(preview.children[0].geometry.getAttribute('position').array)
         .filter((_value, index) => index % 3 === 1)
@@ -130,7 +160,7 @@ test.each([
     expect(publicPreview).toBeDefined();
     publicPreview.children[0].geometry.computeBoundingBox();
     expect(publicPreview.children[0].geometry.boundingBox.min.y).toBeGreaterThanOrEqual(
-      -0.5 - 1e-5
+      -depth - 1e-5
     );
     const malformed = JSON.parse(JSON.stringify(assets));
     malformed.logicalPassages.find(({ id }) => id === passage.id).stairRelief.positions[0] = 100000;

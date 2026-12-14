@@ -1,4 +1,5 @@
 import { availableBunks, sameBunkBed, validBunk } from '../../entities/creatures/BunkOccupancy.js';
+import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
 function getBunkAvailability(token, bunk) {
@@ -12,7 +13,7 @@ function getBunkAvailability(token, bunk) {
   return availableBunks(occupants, bunk, token.id);
 }
 
-function _findDestinationFurniture(token, destination) {
+function _findDestinationFurniture(token, destination, { exact = false } = {}) {
   if (token.flightActive) return null;
   const gm = this.gameManager;
   const point = destination.wallSurface?.point ?? destination.surface?.point;
@@ -22,6 +23,7 @@ function _findDestinationFurniture(token, destination) {
   )
     return null;
   const cell = point ? gm.spatial.worldToGrid(point.x, point.z) : destination;
+  const exactPoint = exact || movementMetricFor(gm, token) === 'physical';
   const candidates =
     gm.placeableMeshPool?.furnitureTargets?.().filter((target) => {
       const grid = gm.spatial.worldToGrid(target.floor.x, target.floor.z);
@@ -29,6 +31,12 @@ function _findDestinationFurniture(token, destination) {
         grid.gridX === cell.gridX &&
         grid.gridY === cell.gridY &&
         (!destination.furnitureId || destination.furnitureId === target.bedId) &&
+        (!exactPoint ||
+          destination.furnitureId ||
+          destination.bunk ||
+          (point &&
+            Math.abs(point.x - target.floor.x) <= 1e-4 &&
+            Math.abs(point.z - target.floor.z) <= 1e-4)) &&
         (!destination.bunk ||
           (sameBunkBed(target.bunk, destination.bunk) &&
             target.bunk.level === destination.bunk.level)) &&

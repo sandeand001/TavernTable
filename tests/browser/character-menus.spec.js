@@ -260,10 +260,18 @@ async function openNpcSheet(page, characterId) {
   if (!(await card.getByRole('button', { name: 'Open sheet', exact: true }).isVisible()))
     await card.locator(':scope > summary').click();
   await card.getByRole('button', { name: 'Open sheet', exact: true }).click();
-  const sheet = page.locator('.character-sheet-window');
+  const sheet = page.getByRole('dialog', { name: 'Character sheets', exact: true });
   await expect(sheet).toBeVisible();
   return sheet;
 }
+
+test('the local app opens a real campaign when external engine CDNs are unavailable', async ({
+  page,
+}) => {
+  await page.route('https://cdn.jsdelivr.net/**', (route) => route.abort('failed'));
+  await openCampaign(page, 'Offline engine bootstrap');
+  await expect(page.getByRole('tab', { name: 'Characters', exact: true })).toBeVisible();
+});
 
 test('NPC compendium statblocks populate playable attacks and explicit Multiattack choices', async ({
   page,
@@ -329,141 +337,7 @@ test('NPC compendium spell slots and resource controls survive replacement and r
   );
   await applyNpcBlock(page, id, 'Mage');
   let sheet = await openNpcSheet(page, id);
-  await sheet.locator('[data-sheet-section="combat"]').click();
-  const fixedIds = [
-    'identity',
-    'statistics',
-    'speeds',
-    'health',
-    'recovery',
-    'resources',
-    'falling',
-    'movement-controls',
-    'play:combat:turn',
-  ];
-  for (const fixedId of fixedIds)
-    await expect(sheet.locator(`[data-sheet-disclosure="${fixedId}"]`)).toHaveCount(0);
-  await expect(sheet.getByRole('button', { name: 'Short rest', exact: true })).toBeVisible();
-  await expect(sheet.getByRole('button', { name: 'Start turn', exact: true })).toBeVisible();
-  const movement = sheet.getByRole('group', { name: 'Movement controls', exact: true });
-  const upperGroups = await movement
-    .locator(':scope > .sheet-movement-pace')
-    .evaluateAll((groups) =>
-      groups.map((group) => {
-        const { x, right, bottom } = group.getBoundingClientRect();
-        return { x, right, bottom };
-      })
-    );
-  expect(upperGroups).toHaveLength(3);
-  for (let index = 1; index < upperGroups.length; index++) {
-    expect(upperGroups[index].x).toBeGreaterThanOrEqual(upperGroups[index - 1].right);
-    expect(Math.abs(upperGroups[0].bottom - upperGroups[index].bottom)).toBeLessThan(2);
-  }
-  const categories = await sheet
-    .locator('[data-play-section="action"] [data-play-category]')
-    .evaluateAll((groups) =>
-      groups.map((group) => {
-        const { x, y, width, height } = group.getBoundingClientRect();
-        return { x, y, width, height };
-      })
-    );
-  expect(categories).toHaveLength(3);
-  for (let index = 1; index < categories.length; index++) {
-    expect(Math.abs(categories[0].x - categories[index].x)).toBeLessThan(2);
-    expect(categories[index].y).toBeGreaterThanOrEqual(
-      categories[index - 1].y + categories[index - 1].height
-    );
-  }
-  const sections = await sheet.locator('.sheet-play-action-group').evaluateAll((groups) =>
-    groups.map((group) => {
-      const { x, y, width, bottom } = group.getBoundingClientRect();
-      return { x, y, width, bottom };
-    })
-  );
-  expect(sections.length).toBeGreaterThan(1);
-  for (let index = 1; index < sections.length; index++) {
-    expect(Math.abs(sections[0].x - sections[index].x)).toBeLessThan(2);
-    expect(Math.abs(sections[0].width - sections[index].width)).toBeLessThan(2);
-    expect(sections[index].y).toBeGreaterThanOrEqual(sections[index - 1].bottom);
-  }
-  const lists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
-    grids.map((grid) =>
-      [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
-        const { x, y, right } = card.getBoundingClientRect();
-        return { x, y, right };
-      })
-    )
-  );
-  const multiCardLists = lists.filter((list) => list.length > 1);
-  expect(multiCardLists.length).toBeGreaterThan(0);
-  expect(
-    await sheet.locator('[data-play-section="reaction"] [data-play-card]').count()
-  ).toBeGreaterThan(1);
-  for (const list of multiCardLists) {
-    expect(Math.abs(list[0].y - list[1].y)).toBeLessThan(2);
-    expect(list[1].x).toBeGreaterThanOrEqual(list[0].right);
-  }
-  await expect(sheet.locator('[data-play-card="reaction:manual"]')).toHaveCount(0);
-  for (const id of ['bonus', 'reaction'])
-    await expect(sheet.locator(`[data-play-section="${id}"] [data-play-category]`)).toHaveCount(0);
-  for (const id of ['saves', 'skills', 'abilities']) {
-    const disclosure = sheet.locator(`[data-play-section="${id}"] > details`);
-    if (!(await disclosure.evaluate((node) => node.open)))
-      await disclosure.locator(':scope > summary').click();
-  }
-  const checks = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
-    sections.map((section) => {
-      const { x, y, width } = section.getBoundingClientRect();
-      const rows = [...section.querySelectorAll('[data-play-card]')].map((row) => {
-        const { x, y } = row.getBoundingClientRect();
-        return { x, y };
-      });
-      return { x, y, width, rows };
-    })
-  );
-  expect(checks).toHaveLength(3);
-  for (let index = 1; index < checks.length; index++) {
-    expect(Math.abs(checks[0].y - checks[index].y)).toBeLessThan(2);
-    expect(checks[index].x).toBeGreaterThanOrEqual(checks[index - 1].x + checks[index - 1].width);
-  }
-  for (const panel of checks) {
-    expect(panel.rows.length).toBeGreaterThan(1);
-    for (let index = 1; index < panel.rows.length; index++) {
-      expect(Math.abs(panel.rows[0].x - panel.rows[index].x)).toBeLessThan(2);
-      expect(panel.rows[index].y).toBeGreaterThan(panel.rows[index - 1].y);
-    }
-  }
-  const play = sheet.locator('.sheet-play-view');
-  await play.evaluate((node) => {
-    node.style.width = '280px';
-  });
-  try {
-    const narrow = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
-      sections.map((section) => {
-        const { x, y } = section.getBoundingClientRect();
-        return { x, y };
-      })
-    );
-    for (let index = 1; index < narrow.length; index++) {
-      expect(Math.abs(narrow[0].x - narrow[index].x)).toBeLessThan(2);
-      expect(narrow[index].y).toBeGreaterThan(narrow[index - 1].y);
-    }
-    const narrowLists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
-      grids.map((grid) =>
-        [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
-          const { x, y, bottom } = card.getBoundingClientRect();
-          return { x, y, bottom };
-        })
-      )
-    );
-    for (const list of narrowLists)
-      for (let index = 1; index < list.length; index++) {
-        expect(Math.abs(list[0].x - list[index].x)).toBeLessThan(2);
-        expect(list[index].y).toBeGreaterThanOrEqual(list[index - 1].bottom);
-      }
-  } finally {
-    await play.evaluate((node) => node.style.removeProperty('width'));
-  }
+
   await sheet.locator('[data-sheet-section="core"]').click();
   const abilities = sheet.locator('[data-sheet-disclosure="core-abilities"]');
   await abilities.locator(':scope > summary').click();
@@ -629,28 +503,7 @@ test('Adult Black Dragon replaces an existing NPC with visible combat, passive t
   sheet = await openNpcSheet(page, id);
   await sheet.locator('[data-sheet-section="combat"]').click();
   await expect(sheet.getByRole('button', { name: 'Use Bite', exact: true })).toBeEnabled();
-  const categories = await sheet
-    .locator('[data-play-section="action"] [data-play-category]')
-    .evaluateAll((groups) =>
-      groups.map((group) => {
-        const { x, y, width, height } = group.getBoundingClientRect();
-        return { x, y, width, height };
-      })
-    );
-  expect(categories).toHaveLength(2);
-  expect(Math.abs(categories[0].x - categories[1].x)).toBeLessThan(2);
-  expect(categories[1].y).toBeGreaterThanOrEqual(categories[0].y + categories[0].height);
-  const attacks = await sheet
-    .locator('[data-play-category="attacks"] [data-play-card]')
-    .evaluateAll((cards) =>
-      cards.map((card) => {
-        const { x, y, right } = card.getBoundingClientRect();
-        return { x, y, right };
-      })
-    );
-  expect(attacks.length).toBeGreaterThan(1);
-  expect(Math.abs(attacks[0].y - attacks[1].y)).toBeLessThan(2);
-  expect(attacks[1].x).toBeGreaterThanOrEqual(attacks[0].right);
+
   const sectionOrder = await sheet
     .locator('[data-play-section]')
     .evaluateAll((sections) => sections.map((section) => section.dataset.playSection));
@@ -1206,6 +1059,217 @@ test('non-navigation menu controls share formatting with the character creation 
   expect(gold).not.toBe(normal);
   expect(frames.length).toBeGreaterThan(0);
   expect(frames.every((radius) => radius !== '0px')).toBe(true);
+
+  await page.getByRole('button', { name: 'Close character sheets', exact: true }).click();
+  const layoutCard = await createCharacter(page, 'Sheet layout', 'npc');
+  const layoutId = await layoutCard.getAttribute('data-roster-character');
+  await dragCard(page, layoutCard, await floorPoint(page, 12, 12));
+  await page.waitForFunction(
+    (id) =>
+      window.gameManager.placedTokens.some(
+        (token) => token.characterSheetId === id && token.__threeMesh
+      ),
+    layoutId
+  );
+  {
+    await applyNpcBlock(page, layoutId, 'Mage');
+    const sheet = await openNpcSheet(page, layoutId);
+    await sheet.locator('[data-sheet-section="combat"]').click();
+    const fixedIds = [
+      'identity',
+      'statistics',
+      'speeds',
+      'health',
+      'recovery',
+      'resources',
+      'falling',
+      'movement-controls',
+      'play:combat:turn',
+    ];
+    for (const fixedId of fixedIds)
+      await expect(sheet.locator(`[data-sheet-disclosure="${fixedId}"]`)).toHaveCount(0);
+    await expect(sheet.getByRole('button', { name: 'Short rest', exact: true })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Start turn', exact: true })).toBeVisible();
+    const movement = sheet.getByRole('group', { name: 'Movement controls', exact: true });
+    const upperGroups = await movement
+      .locator(':scope > .sheet-movement-pace')
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const { x, right, bottom } = group.getBoundingClientRect();
+          return { x, right, bottom };
+        })
+      );
+    expect(upperGroups).toHaveLength(3);
+    for (let index = 1; index < upperGroups.length; index++) {
+      expect(upperGroups[index].x).toBeGreaterThanOrEqual(upperGroups[index - 1].right);
+      expect(Math.abs(upperGroups[0].bottom - upperGroups[index].bottom)).toBeLessThan(2);
+    }
+    const categories = await sheet
+      .locator('[data-play-section="action"] [data-play-category]')
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const { x, y, width, height } = group.getBoundingClientRect();
+          return { x, y, width, height };
+        })
+      );
+    expect(categories).toHaveLength(3);
+    for (let index = 1; index < categories.length; index++) {
+      expect(Math.abs(categories[0].x - categories[index].x)).toBeLessThan(2);
+      expect(categories[index].y).toBeGreaterThanOrEqual(
+        categories[index - 1].y + categories[index - 1].height
+      );
+    }
+    const sections = await sheet.locator('.sheet-play-action-group').evaluateAll((groups) =>
+      groups.map((group) => {
+        const { x, y, width, bottom } = group.getBoundingClientRect();
+        return { x, y, width, bottom };
+      })
+    );
+    expect(sections.length).toBeGreaterThan(1);
+    for (let index = 1; index < sections.length; index++) {
+      expect(Math.abs(sections[0].x - sections[index].x)).toBeLessThan(2);
+      expect(Math.abs(sections[0].width - sections[index].width)).toBeLessThan(2);
+      expect(sections[index].y).toBeGreaterThanOrEqual(sections[index - 1].bottom);
+    }
+    const lists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
+      grids.map((grid) =>
+        [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
+          const { x, y, right } = card.getBoundingClientRect();
+          return { x, y, right };
+        })
+      )
+    );
+    const multiCardLists = lists.filter((list) => list.length > 1);
+    expect(multiCardLists.length).toBeGreaterThan(0);
+    expect(
+      await sheet.locator('[data-play-section="reaction"] [data-play-card]').count()
+    ).toBeGreaterThan(1);
+    for (const list of multiCardLists) {
+      expect(Math.abs(list[0].y - list[1].y)).toBeLessThan(2);
+      expect(list[1].x).toBeGreaterThanOrEqual(list[0].right);
+    }
+    await expect(sheet.locator('[data-play-card="reaction:manual"]')).toHaveCount(0);
+    for (const id of ['bonus', 'reaction'])
+      await expect(sheet.locator(`[data-play-section="${id}"] [data-play-category]`)).toHaveCount(
+        0
+      );
+    for (const id of ['saves', 'skills', 'abilities']) {
+      const disclosure = sheet.locator(`[data-play-section="${id}"] > details`);
+      if (!(await disclosure.evaluate((node) => node.open)))
+        await disclosure.locator(':scope > summary').click();
+    }
+    const checks = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
+      sections.map((section) => {
+        const { x, y, width } = section.getBoundingClientRect();
+        const rows = [...section.querySelectorAll('[data-play-card]')].map((row) => {
+          const { x, y } = row.getBoundingClientRect();
+          return { x, y };
+        });
+        return { x, y, width, rows };
+      })
+    );
+    expect(checks).toHaveLength(3);
+    for (let index = 1; index < checks.length; index++) {
+      expect(Math.abs(checks[0].y - checks[index].y)).toBeLessThan(2);
+      expect(checks[index].x).toBeGreaterThanOrEqual(checks[index - 1].x + checks[index - 1].width);
+    }
+    for (const panel of checks) {
+      expect(panel.rows.length).toBeGreaterThan(1);
+      for (let index = 1; index < panel.rows.length; index++) {
+        expect(Math.abs(panel.rows[0].x - panel.rows[index].x)).toBeLessThan(2);
+        expect(panel.rows[index].y).toBeGreaterThan(panel.rows[index - 1].y);
+      }
+    }
+    const play = sheet.locator('.sheet-play-view');
+    await play.evaluate((node) => {
+      node.style.width = '280px';
+    });
+    try {
+      const narrow = await sheet.locator('.sheet-play-checks').evaluateAll((sections) =>
+        sections.map((section) => {
+          const { x, y } = section.getBoundingClientRect();
+          return { x, y };
+        })
+      );
+      for (let index = 1; index < narrow.length; index++) {
+        expect(Math.abs(narrow[0].x - narrow[index].x)).toBeLessThan(2);
+        expect(narrow[index].y).toBeGreaterThan(narrow[index - 1].y);
+      }
+      const narrowLists = await sheet.locator('.sheet-play-action-grid').evaluateAll((grids) =>
+        grids.map((grid) =>
+          [...grid.querySelectorAll(':scope > [data-play-card]')].map((card) => {
+            const { x, y, bottom } = card.getBoundingClientRect();
+            return { x, y, bottom };
+          })
+        )
+      );
+      for (const list of narrowLists)
+        for (let index = 1; index < list.length; index++) {
+          expect(Math.abs(list[0].x - list[index].x)).toBeLessThan(2);
+          expect(list[index].y).toBeGreaterThanOrEqual(list[index - 1].bottom);
+        }
+    } finally {
+      await play.evaluate((node) => node.style.removeProperty('width'));
+    }
+  }
+  {
+    await applyNpcBlock(page, layoutId, 'Adult Black Dragon');
+    const sheet = await openNpcSheet(page, layoutId);
+    await sheet.locator('[data-sheet-section="combat"]').click();
+    const categories = await sheet
+      .locator('[data-play-section="action"] [data-play-category]')
+      .evaluateAll((groups) =>
+        groups.map((group) => {
+          const { x, y, width, height } = group.getBoundingClientRect();
+          return { x, y, width, height };
+        })
+      );
+    expect(categories).toHaveLength(2);
+    expect(Math.abs(categories[0].x - categories[1].x)).toBeLessThan(2);
+    expect(categories[1].y).toBeGreaterThanOrEqual(categories[0].y + categories[0].height);
+    const attacks = await sheet
+      .locator('[data-play-category="attacks"] [data-play-card]')
+      .evaluateAll((cards) =>
+        cards.map((card) => {
+          const { x, y, right } = card.getBoundingClientRect();
+          return { x, y, right };
+        })
+      );
+    expect(attacks.length).toBeGreaterThan(1);
+    expect(Math.abs(attacks[0].y - attacks[1].y)).toBeLessThan(2);
+    expect(attacks[1].x).toBeGreaterThanOrEqual(attacks[0].right);
+    await sheet.locator('[data-sheet-section="core"]').click();
+    const rows = [];
+    for (const name of ['Can hover', 'Feather Fall active', 'Immune to Prone']) {
+      const checkbox = sheet.getByLabel(name, { exact: true });
+      await expect(checkbox).toBeVisible();
+      rows.push(
+        await checkbox.evaluate((input) => {
+          const label = input.closest('label');
+          const text = [...label.childNodes].find(
+            (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()
+          );
+          if (!text) throw new Error('The checkbox has no visible text label');
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          const caption = range.getBoundingClientRect();
+          const box = input.getBoundingClientRect();
+          return {
+            x: box.x,
+            y: box.y,
+            bottom: box.bottom,
+            center: box.y + box.height / 2,
+            captionCenter: caption.y + caption.height / 2,
+          };
+        })
+      );
+    }
+    for (const row of rows) expect(Math.abs(row.center - row.captionCenter)).toBeLessThan(2);
+    for (let index = 1; index < rows.length; index++) {
+      expect(Math.abs(rows[0].x - rows[index].x)).toBeLessThan(1);
+      expect(rows[index].y).toBeGreaterThanOrEqual(rows[index - 1].bottom);
+    }
+  }
 });
 
 test('duplicate NPC placements offer copy, move and cancel, keep separate sheets and remember per-character warnings', async ({

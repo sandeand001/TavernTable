@@ -1,5 +1,6 @@
 import { UndergroundConstructionView } from '../../scene/terrain/UndergroundConstructionView.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import HearthfoldWallControls from './HearthfoldWallControls.js';
 
 export default class TerrainViewControls {
   constructor({ root, gameManager }) {
@@ -23,12 +24,18 @@ export default class TerrainViewControls {
     };
     this.toggle.addEventListener('change', this.update);
     this.unsubscribe = gameManager.terrainEngine.onEditorChanged(this.update);
+    if (gameManager.characterServices?.sessionRole !== 'player') {
+      const walls = document.createElement('div');
+      root.append(walls);
+      this.walls = new HearthfoldWallControls({ root: walls, gameManager });
+    }
   }
 
   dispose() {
     this.toggle.removeEventListener('change', this.update);
     this.unsubscribe();
     this.view.dispose();
+    this.walls?.dispose();
     this.root.replaceChildren();
   }
 }

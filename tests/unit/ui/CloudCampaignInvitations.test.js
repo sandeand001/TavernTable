@@ -1,3 +1,4 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto, createHash } from 'node:crypto';
 import { TextEncoder, TextDecoder } from 'node:util';
 import CloudCampaignInvitations from '../../../src/ui/campaigns/CloudCampaignInvitations.js';
@@ -184,8 +185,7 @@ test('the owner can issue and revoke a single-use link without exposing proof in
 });
 
 test('owner assignment errors restore current controls, and removing access retains characters without changing canonical save state', async () => {
-  const authority = await CampaignWorkspace.load({
-    storage: 'browser',
+  const authority = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
@@ -294,8 +294,7 @@ test('owner assignment errors restore current controls, and removing access reta
 }, 30000);
 
 test('the cloud owner form grants an assigned character an explicit arrival cell without changing its saved record', async () => {
-  const authority = await CampaignWorkspace.load({
-    storage: 'browser',
+  const authority = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

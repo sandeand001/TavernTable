@@ -108,6 +108,9 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     if (cached?.geometry !== geometry || cached.cells !== cells) {
       const obstacles = cells.map((cell) => ({
         ...mapSolidToCampaign(map, cell),
+        ...(map.grid.plannedInterior && cell.id?.endsWith(':shape:wall')
+          ? { interiorBoundary: true }
+          : {}),
         ...(hiddenExterior(
           cell.id,
           (cell.bounds.min.x + cell.bounds.max.x) / 2,

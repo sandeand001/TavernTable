@@ -46,12 +46,6 @@ import {
   _handleEmoteCommand as _handleEmoteCommandImpl,
   _playIdleEmote as _playIdleEmoteImpl,
 } from './game-manager/internals/tokenCommands.js';
-import {
-  startTokenDragByGrid as startTokenDragByGridImpl,
-  updateTokenDragToGrid as updateTokenDragToGridImpl,
-  commitTokenDrag as commitTokenDragImpl,
-  cancelTokenDrag as cancelTokenDragImpl,
-} from './game-manager/internals/tokenDrag.js';
 import { sync3DElevationScaling as sync3DElevationScalingImpl } from './game-manager/internals/elevation.js';
 
 import { logger, LOG_CATEGORY } from '../utils/logger/Logger.js';
@@ -308,58 +302,6 @@ class GameManager {
     return false;
   }
 
-  /**
-   * 3D Helper: place currently selected token at pointer screen coords using PickingService.
-   * Fails gracefully if not in hybrid mode or picking unavailable.
-   * @param {number} clientX
-   * @param {number} clientY
-   * @returns {Promise<boolean>} true if a placement was attempted
-   */
-  async placeTokenAtPointer(clientX, clientY) {
-    try {
-      if (!this.is3DModeActive()) return false;
-      if (!this.pickingService) return false;
-      const ground = await this.pickingService.pickGround(clientX, clientY);
-      if (!ground || !ground.grid) return false;
-      const gx = Math.round(ground.grid.gx);
-      const gy = Math.round(ground.grid.gy);
-      if (!Number.isFinite(gx) || !Number.isFinite(gy)) return false;
-      // Delegate to existing 2D pipeline (which handles validation/removal logic)
-      this.handleTokenInteraction(
-        gx,
-        gy,
-        ground.surface ||
-          (ground.world ? { kind: 'floor', point: ground.world, mapId: this.campaignMapId } : null)
-      );
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  /**
-   * 3D Drag API (public for tests): initiate a token drag by its grid coords.
-   * Records original position but does not mutate token grid yet.
-   */
-  startTokenDragByGrid(gx, gy) {
-    return startTokenDragByGridImpl(this, gx, gy);
-  }
-
-  /** Update drag preview (token mesh position only) without committing logical grid. */
-  updateTokenDragToGrid(gx, gy) {
-    return updateTokenDragToGridImpl(this, gx, gy);
-  }
-
-  /** Commit the drag (apply grid change) */
-  commitTokenDrag() {
-    return commitTokenDragImpl(this);
-  }
-
-  /** Cancel current drag reverting mesh to original grid (does not change logical token position) */
-  cancelTokenDrag() {
-    return cancelTokenDragImpl(this);
-  }
-
   /** Apply a quick command selected from the radial menu. */
   applyTokenCommand(tokenEntry, commandId) {
     return applyTokenCommandImpl(this, tokenEntry, commandId);
@@ -467,27 +409,12 @@ class GameManager {
   }
 
   /**
-   * Toggle token facing direction
-   */
-  toggleFacing() {
-    return this.inputCoordinator.toggleFacing();
-  }
-
-  /**
    * Create a creature instance by type
    * @param {string} type - Creature type identifier
    * @returns {Object|null} Creature instance or null if creation fails
    */
   createCreatureByType(type) {
     return this.inputCoordinator.createCreatureByType(type);
-  }
-
-  /**
-   * Snap a token to the nearest grid center
-   * @param {Object} token - Token sprite to snap
-   */
-  snapToGrid(token) {
-    return this.inputCoordinator.snapToGrid(token);
   }
 
   /**

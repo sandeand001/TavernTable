@@ -9,6 +9,9 @@ import {
   interiorFootprint,
   clipInteriorFootprint,
   clipInteriorFootprintLine,
+  interiorOpeningFootprint,
+  subtractInteriorFootprint,
+  subtractInteriorFootprintLine,
 } from '../terrain/InteriorFootprint.js';
 
 function subtractOpening(rectangle, opening) {
@@ -174,14 +177,16 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
   this._gridOverlayLineOffset = lineOffset;
   const openings = volumes
     .filter((volume) => volume.throughTerrain)
-    .map(({ bounds }) => ({
+    .map(({ bounds, shape }) => ({
       x0: (bounds.min.x * tileSize) / 5,
       x1: (bounds.max.x * tileSize) / 5,
       z0: (bounds.min.z * tileSize) / 5,
       z1: (bounds.max.z * tileSize) / 5,
       minY: bounds.min.y,
       maxY: bounds.max.y,
+      footprint: shape?.kind === 'prism' ? interiorOpeningFootprint({ bounds, shape }) : null,
     }));
+  const shapedOpenings = openings.some((opening) => opening.footprint);
   const openingBuckets = openings.length ? Array.from({ length: tileCount }, () => []) : null;
   for (const opening of openings) {
     const minX = Math.max(0, Math.floor(opening.x0 / tileSize));
@@ -210,7 +215,9 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
             z1: (gy + 1) * tileSize,
           },
         ];
-        for (const opening of openingsAt(tileHeights[index] || 0, openingBuckets[index]))
+        for (const opening of openingsAt(tileHeights[index] || 0, openingBuckets[index]).filter(
+          (opening) => !opening.footprint
+        ))
           fragments = fragments.flatMap((fragment) => subtractOpening(fragment, opening));
         return fragments;
       })
@@ -251,7 +258,7 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
       fillMaterial.depthTest = true;
       fillMaterial.toneMapped = false;
 
-      if (footprint) {
+      if (footprint || shapedOpenings) {
         const positions = [];
         const scale = 5 / tileSize;
         for (let gy = 0; gy < rows; gy++)
@@ -266,7 +273,15 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
                 { x: fragment.x1 * scale, y: height, z: fragment.z1 * scale },
                 { x: fragment.x1 * scale, y: height, z: fragment.z0 * scale },
               ];
-              for (const polygon of clipInteriorFootprint(footprint, points))
+              let polygons = footprint ? clipInteriorFootprint(footprint, points) : [points];
+              for (const opening of (openingBuckets
+                ? openingsAt(tileHeights[index] || 0, openingBuckets[index])
+                : []
+              ).filter((opening) => opening.footprint))
+                polygons = polygons.flatMap((polygon) =>
+                  subtractInteriorFootprint(opening.footprint, polygon)
+                );
+              for (const polygon of polygons)
                 for (let index = 1; index < polygon.length - 1; index++)
                   for (const point of [polygon[0], polygon[index], polygon[index + 1]])
                     positions.push(point.x / scale, point.y, point.z / scale);
@@ -365,6 +380,7 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
           ],
         ];
         for (const opening of localOpenings) {
+          if (opening.footprint) continue;
           const low = alongX ? opening.z0 : opening.x0;
           const high = alongX ? opening.z1 : opening.x1;
           if (constant <= low + 1e-8 || constant >= high - 1e-8) continue;
@@ -384,13 +400,16 @@ function _rebuildGridOverlay(metrics = null, options = {}) {
             ? { x: start, y: y1, z: constant }
             : { x: constant, y: y1, z: start };
           const second = alongX ? { x: end, y: y2, z: constant } : { x: constant, y: y2, z: end };
-          if (!footprint) {
-            segments.push(first.x, first.y, first.z, second.x, second.y, second.z);
-            continue;
-          }
           const scale = 5 / tileSize;
           const scaled = (point) => ({ x: point.x * scale, y: point.y, z: point.z * scale });
-          for (const [a, b] of clipInteriorFootprintLine(footprint, scaled(first), scaled(second)))
+          let lines = footprint
+            ? clipInteriorFootprintLine(footprint, scaled(first), scaled(second))
+            : [[scaled(first), scaled(second)]];
+          for (const opening of localOpenings.filter((opening) => opening.footprint))
+            lines = lines.flatMap(([a, b]) =>
+              subtractInteriorFootprintLine(opening.footprint, a, b)
+            );
+          for (const [a, b] of lines)
             segments.push(a.x / scale, a.y, a.z / scale, b.x / scale, b.y, b.z / scale);
         }
       };

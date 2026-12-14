@@ -295,6 +295,16 @@ export function attachHostSessionUpdates({
     try {
       const state = await store.readCharacters(services.campaign.id);
       if (closed) return;
+      const library = services.library;
+      // An in-flight read can finish behind this window's newly acknowledged save.
+      if (
+        (state.sceneRevision < library.sceneRevision && state.revision <= library.revision) ||
+        (state.revision < library.revision && state.sceneRevision <= library.sceneRevision)
+      ) {
+        pending = true;
+        pendingRequiresUpdate ||= !connectionOnly;
+        return;
+      }
       if (isCampaignActionInProgress(gameManager, { allowMovementCheckpoint: true })) {
         pending = true;
         pendingRequiresUpdate ||= !connectionOnly;

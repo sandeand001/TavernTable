@@ -15,6 +15,7 @@ import {
   HEARTHFOLD_VILLAGE_SHOP_KIT,
   HEARTHFOLD_CLOTH_PALETTES,
   HEARTHFOLD_TAILOR_KIT,
+  HEARTHFOLD_COTTAGE_KIT,
 } from '../../../../src/config/assets/HearthfoldAssets.js';
 
 function makePool(initialCapacity = 8) {
@@ -62,6 +63,62 @@ function materialFor(pool, handle) {
 }
 
 describe('Biome-specific model appearances', () => {
+  test('native floor cladding separates its drawn surface without changing stored placements, geometry or other materials', async () => {
+    const first = makePool();
+    const floor = {
+      ...placement('town'),
+      modelKey: HEARTHFOLD_COTTAGE_KIT.floor,
+      type: 'path',
+      renderProfile: 'model',
+      heightOffset: -0.006,
+      persistedScale: { x: 1, y: 1, z: 1 },
+    };
+    try {
+      const handle = await first.pool.addPlaceable(floor);
+      const mesh = first.pool._groups.get(handle.key).instancedMesh;
+      for (const material of materialFor(first.pool, handle)) {
+        const shader = {
+          vertexShader: '#include <begin_vertex>',
+          fragmentShader: '',
+          uniforms: {},
+        };
+        material.onBeforeCompile(shader, null);
+        expect(shader.vertexShader).toContain('transformed.y += 0.02;');
+        expect(material.customProgramCacheKey()).toContain('ground-overlay');
+      }
+      expect(mesh.receiveShadow).toBe(true);
+      expect(mesh.castShadow).toBe(false);
+      expect(first.bark.polygonOffset).toBe(false);
+      expect(first.leaves.polygonOffset).toBe(false);
+      expect(mesh.geometry.getAttribute('position').array).toEqual(
+        first.model.geometry.getAttribute('position').array
+      );
+      expect(mesh.geometry.getIndex().array).toEqual(first.model.geometry.getIndex().array);
+      const chair = await first.pool.addPlaceable({
+        ...floor,
+        modelKey: HEARTHFOLD_COTTAGE_KIT.chair,
+        type: 'structure',
+        gridX: 3,
+      });
+      expect(materialFor(first.pool, chair).every((material) => !material.polygonOffset)).toBe(
+        true
+      );
+      const saved = await first.pool.snapshotPlacements();
+      expect(saved.find((placement) => placement.modelKey === floor.modelKey).heightOffset).toBe(
+        floor.heightOffset
+      );
+      const second = makePool();
+      try {
+        await second.pool.restorePlacements(saved);
+        expect(await second.pool.snapshotPlacements()).toEqual(saved);
+      } finally {
+        second.pool.dispose();
+      }
+    } finally {
+      first.pool.dispose();
+    }
+  });
+
   test('cloth palettes own separate colors while retaining the crate texture and saved choices', async () => {
     const first = makePool();
     const cloth = (palette, gridX) => ({

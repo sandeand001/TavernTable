@@ -10,7 +10,10 @@ import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { reconcileCavernScene } from '../../../src/campaigns/CavernAssembly.js';
 import { reconcileBuildingScene } from '../../../src/campaigns/BuildingAssembly.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
-import { addBlankLocationMap } from '../../../src/campaigns/CampaignLocations.js';
+import {
+  addBlankLocationMap,
+  ensureCampaignLocations,
+} from '../../../src/campaigns/CampaignLocations.js';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 let gm, controls, creation;
@@ -59,6 +62,75 @@ afterEach(() => {
   for (const token of [...gm.placedTokens]) gm.tokenManager.removeToken(token);
   gm.token3DAdapter.disposeMovementRange();
   document.body.replaceChildren();
+});
+
+test('physical walking is an explicit saved choice that does not move existing actors', async () => {
+  gm.sceneAutosave = {
+    ready: true,
+    flush: jest.fn().mockResolvedValue(undefined),
+    changed: jest.fn(),
+  };
+  controls.render();
+  const actors = gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }));
+  await controls.changeWalkingMetric('physical');
+  expect(gm.campaignWorld.getMovementRules().walking).toBe('physical');
+  expect(gm.sceneAutosave.changed).toHaveBeenCalledWith('movement measurement rules');
+  expect(gm.placedTokens.map((token) => ({ id: token.id, world: { ...token.world } }))).toEqual(
+    actors
+  );
+});
+
+test('walking rules cannot change during combat or an unfinished move', async () => {
+  gm.sceneAutosave = { ready: true, flush: jest.fn(), changed: jest.fn() };
+  gm.characterServices.combat.active = true;
+  const report = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  try {
+    controls.render();
+    expect(controls.walking.disabled).toBe(true);
+    await controls.changeWalkingMetric('physical');
+    expect(gm.campaignWorld.getMovementRules().walking).toBe('grid');
+    expect(controls.status.textContent).toMatch(/combat/i);
+  } finally {
+    report.mockRestore();
+  }
+});
+
+test('a failed walking-rule save restores the previous rule instead of reporting success', async () => {
+  const failure = new Error('Save denied');
+  gm.sceneAutosave = {
+    ready: true,
+    flush: jest.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(failure),
+    changed: jest.fn(),
+  };
+  const report = jest.spyOn(GameErrors, 'input').mockImplementation(() => {});
+  try {
+    await controls.changeWalkingMetric('physical');
+    expect(gm.campaignWorld.getMovementRules().walking).toBe('grid');
+    expect(controls.status.textContent).toContain('Save denied');
+    expect(report).toHaveBeenCalled();
+  } finally {
+    report.mockRestore();
+  }
+});
+
+test('ordinary save notifications refresh controls without cloning the full campaign again', () => {
+  const save = jest.spyOn(gm.campaignWorld, 'save');
+  for (let index = 0; index < 10; index++) controls.render();
+  expect(save).not.toHaveBeenCalled();
+  expect(controls.focus.value).toBe('token-1');
+});
+
+test('site selectors refresh after map additions and location-only renames', () => {
+  const world = gm.campaignWorld;
+  world.addMap({ ...world.getMap('inside'), id: 'new-floor', name: 'New floor' });
+  controls.render();
+  expect([...controls.map.options].map((option) => option.textContent)).toContain('New floor');
+  const scene = world.save();
+  ensureCampaignLocations(scene);
+  scene.locations[0].name = 'Renamed location';
+  world.acceptCheckpoint(scene);
+  controls.render();
+  expect(controls.location.options[0].textContent).toBe('Renamed location');
 });
 
 test('the map selector browses the actual interior without moving or copying any creature', async () => {

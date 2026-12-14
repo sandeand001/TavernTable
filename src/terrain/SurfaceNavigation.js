@@ -1,8 +1,10 @@
 import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { pushMinCost, popMinCost } from '../utils/minCostQueue.js';
 
 export const WALKABLE_ROOF_NORMAL_Y =
   FEET_PER_GRID_SQUARE / Math.hypot(FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET);
 export const WALKABLE_RAMP_NORMAL_Y = 2 / Math.sqrt(5);
+export const SURFACE_BODY_RADIUS_FEET = 0.5;
 export function isFloorSurface(surface) {
   return (
     surface?.normal?.y > 0.9 ||
@@ -31,7 +33,10 @@ export function buildSurfaceRange({
   bodyHeightFeet = 5,
   prone = false,
   isOccupied = () => false,
+  roundingOffsetFeet = 0,
   canTraverse = () => true,
+  distanceMetric = 'grid',
+  goal = null,
 }) {
   if (
     !geometry ||
@@ -42,12 +47,22 @@ export function buildSurfaceRange({
     speedFeet < 0 ||
     !Number.isFinite(bodyHeightFeet) ||
     bodyHeightFeet <= 0 ||
+    !Number.isFinite(roundingOffsetFeet) ||
+    roundingOffsetFeet < 0 ||
     typeof prone !== 'boolean' ||
     typeof isOccupied !== 'function' ||
     typeof canTraverse !== 'function'
   ) {
     throw new Error('Surface navigation requires a valid start, allowance and body clearance');
   }
+  if (
+    !['grid', 'physical'].includes(distanceMetric) ||
+    (distanceMetric === 'physical' && roundingOffsetFeet !== 0) ||
+    (goal !== null &&
+      (distanceMetric !== 'physical' ||
+        !['x', 'y', 'z'].every((axis) => Number.isFinite(goal[axis]))))
+  )
+    throw new Error('Surface navigation requires a valid distance metric and physical goal');
   const cols = Math.floor(geometry.widthFeet / FEET_PER_GRID_SQUARE);
   const rows = Math.floor(geometry.depthFeet / FEET_PER_GRID_SQUARE);
   const center = (value) => (value + 0.5) * FEET_PER_GRID_SQUARE;
@@ -74,7 +89,8 @@ export function buildSurfaceRange({
     heightFeet: support.heightFeet,
     surfaceId: support.id,
     layerId: support.layerId,
-    cost,
+    rawCost: cost,
+    cost: surfaceCost(cost, roundingOffsetFeet, distanceMetric),
     distance,
   });
   const startKey = keyFor(start.gridX, start.gridY, initial);
@@ -83,10 +99,67 @@ export function buildSurfaceRange({
     first.xFeet = startX;
     first.zFeet = startZ;
   }
+  let goalTarget = null;
+  let goalKey = null;
+  if (goal) {
+    const gridX = Math.floor(goal.x / FEET_PER_GRID_SQUARE);
+    const gridY = Math.floor(goal.z / FEET_PER_GRID_SQUARE);
+    const support = geometry.findSupport(goal.x, goal.z, {
+      belowFeet: goal.y + 1e-6,
+      clearanceFeet: bodyHeightFeet,
+    });
+    if (
+      gridX < 0 ||
+      gridY < 0 ||
+      gridX >= cols ||
+      gridY >= rows ||
+      !support ||
+      Math.abs(support.heightFeet - goal.y) > 1e-5
+    )
+      throw new Error('The physical goal requires a clear supported map surface');
+    goalTarget = {
+      gridX,
+      gridY,
+      support,
+      xFeet: goal.x,
+      zFeet: goal.z,
+      navKey: 'goal',
+      clearance: true,
+    };
+    goalKey = `${keyFor(gridX, gridY, support)}#goal`;
+  }
   const tiles = new Map([[startKey, first]]);
   const previous = new Map();
-  const queue = [{ ...first, key: startKey }];
+  const queue = [];
+  let order = 0;
+  const priority = (cost, point) =>
+    cost +
+    (goalTarget
+      ? movementDistance(
+          physicalPoint(point),
+          { x: goalTarget.xFeet, y: goalTarget.support.heightFeet, z: goalTarget.zFeet },
+          'physical'
+        ) * (prone ? 2 : 1)
+      : 0);
+  pushMinCost(queue, {
+    key: startKey,
+    cost: priority(0, first),
+    rawCost: 0,
+    distance: 0,
+    order: order++,
+  });
   const stepCost = FEET_PER_GRID_SQUARE * (prone ? 2 : 1);
+  const paidOffset = surfaceCost(roundingOffsetFeet, 0);
+  const rawBudget =
+    distanceMetric === 'physical'
+      ? speedFeet
+      : Math.max(
+          0,
+          Math.floor((speedFeet + paidOffset + 1e-7) / FEET_PER_GRID_SQUARE) *
+            FEET_PER_GRID_SQUARE -
+            roundingOffsetFeet
+        );
+  const floorContext = { geometry, bodyHeightFeet, isOccupied, canTraverse };
   const supports = new Map();
   const supportAt = (x, y, height) => {
     if (x < 0 || y < 0 || x >= cols || y >= rows) return null;
@@ -102,9 +175,10 @@ export function buildSurfaceRange({
     return supports.get(key);
   };
   const navigation = new Map();
-  const horizon = (speedFeet * FEET_PER_GRID_SQUARE) / stepCost + FEET_PER_GRID_SQUARE;
-  if (speedFeet >= stepCost)
+  const horizon = (rawBudget * FEET_PER_GRID_SQUARE) / stepCost + FEET_PER_GRID_SQUARE;
+  if (rawBudget > 0)
     for (const [index, point] of (geometry.getNavigationPoints?.() || []).entries()) {
+      if (distanceMetric !== 'physical' && !point.clearance && rawBudget < stepCost) continue;
       const gridX = Math.floor(point.x / FEET_PER_GRID_SQUARE),
         gridY = Math.floor(point.z / FEET_PER_GRID_SQUARE);
       if (gridX < 0 || gridY < 0 || gridX >= cols || gridY >= rows) continue;
@@ -125,12 +199,23 @@ export function buildSurfaceRange({
         xFeet: point.x,
         zFeet: point.z,
         navKey: `nav-${index}`,
+        clearance: point.clearance === true,
+        ...(point.distanceCost === true ? { distanceCost: true } : {}),
       };
+      if (
+        (target.clearance || target.distanceCost) &&
+        Math.abs(point.x - startX) < 1e-7 &&
+        Math.abs(point.z - startZ) < 1e-7 &&
+        Math.abs(support.heightFeet - start.heightFeet) < 1e-7
+      )
+        Object.assign(first, { clearance: target.clearance, distanceCost: target.distanceCost });
       navigation.get(key).push(target);
     }
-  for (let cursor = 0; cursor < queue.length; cursor++) {
-    const current = queue[cursor];
-    if (current.cost + stepCost > speedFeet + 1e-7) continue;
+  while (queue.length) {
+    const entry = popMinCost(queue);
+    const current = tiles.get(entry.key);
+    if (current.rawCost !== entry.rawCost || current.distance !== entry.distance) continue;
+    if (entry.key === goalKey) break;
     const targets = OFFSETS.map(([dx, dy]) => {
       const x = current.gridX + dx,
         y = current.gridY + dy;
@@ -139,6 +224,22 @@ export function buildSurfaceRange({
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
         targets.push(...(navigation.get(`${current.gridX + dx},${current.gridY + dy}`) || []));
+    if (goalTarget) {
+      const from = physicalPoint(current);
+      const to = { x: goalTarget.xFeet, y: goalTarget.support.heightFeet, z: goalTarget.zFeet };
+      const flat =
+        Math.abs(from.y - to.y) < 1e-7 &&
+        !geometry.isCurvedSupport?.(current.surfaceId) &&
+        !geometry.isCurvedSupport?.(goalTarget.support.id);
+      if (
+        (flat && clearFloorSegment(floorContext, from, to)) ||
+        (!flat &&
+          Math.max(Math.abs(from.x - to.x), Math.abs(from.z - to.z)) <=
+            FEET_PER_GRID_SQUARE + 1e-7 &&
+          Math.abs(from.y - to.y) <= MAX_STEP_HEIGHT_FEET + 1e-7)
+      )
+        targets.push({ ...goalTarget, directGoal: flat });
+    }
     for (const target of targets) {
       const x = target.gridX,
         y = target.gridY,
@@ -146,16 +247,82 @@ export function buildSurfaceRange({
         dy = y - current.gridY;
       const support = target.support;
       if (!support || isOccupied(x, y, support.heightFeet, bodyHeightFeet)) continue;
-      if (!canTraverse(current, { ...target, heightFeet: support.heightFeet })) continue;
+      if (
+        !target.directGoal &&
+        !canTraverse(current, { ...target, heightFeet: support.heightFeet })
+      )
+        continue;
       const key = keyFor(x, y, support) + (target.navKey ? `#${target.navKey}` : '');
-      if (tiles.has(key)) continue;
       const currentX = current.xFeet ?? center(current.gridX),
         currentZ = current.zFeet ?? center(current.gridY);
       const targetX = target.xFeet ?? center(x),
         targetZ = target.zFeet ?? center(y);
       const distance = Math.max(Math.abs(targetX - currentX), Math.abs(targetZ - currentZ));
+      const curved =
+        geometry.isCurvedSupport?.(current.surfaceId) || geometry.isCurvedSupport?.(support.id);
+      const clearanceStep =
+        (target.clearance || current.clearance) &&
+        !curved &&
+        current.layerId !== 'stairs' &&
+        support.layerId !== 'stairs' &&
+        Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
+      const stepDistance = Math.max(distance, Math.abs(current.heightFeet - support.heightFeet));
+      let rawCost =
+        current.rawCost +
+        (distanceMetric === 'physical'
+          ? Math.hypot(
+              targetX - currentX,
+              support.heightFeet - current.heightFeet,
+              targetZ - currentZ
+            ) * (prone ? 2 : 1)
+          : target.distanceCost || current.distanceCost
+            ? stepDistance * (prone ? 2 : 1)
+            : clearanceStep
+              ? distance * (prone ? 2 : 1)
+              : stepCost);
+      let walkDistance =
+        current.distance +
+        Math.hypot(targetX - currentX, targetZ - currentZ) / FEET_PER_GRID_SQUARE;
+      const known = tiles.get(key);
+      let predecessor = entry.key;
+      const parentKey = distanceMetric === 'physical' ? previous.get(entry.key) : null;
+      const parent = parentKey ? tiles.get(parentKey) : null;
+      if (
+        parent &&
+        parent.layerId !== 'stairs' &&
+        support.layerId !== 'stairs' &&
+        Math.abs(parent.heightFeet - support.heightFeet) < 1e-7 &&
+        !geometry.isCurvedSupport?.(parent.surfaceId) &&
+        !geometry.isCurvedSupport?.(support.id)
+      ) {
+        const from = physicalPoint(parent);
+        const to = { x: targetX, y: support.heightFeet, z: targetZ };
+        const span = movementDistance(from, to, 'physical');
+        if (span < 1e-7) continue;
+        const shortcutCost = parent.rawCost + span * (prone ? 2 : 1);
+        if (
+          shortcutCost < rawCost - 1e-7 &&
+          shortcutCost <= speedFeet + 1e-7 &&
+          (!known || shortcutCost < known.rawCost - 1e-7) &&
+          clearFloorSegment(floorContext, from, to)
+        ) {
+          rawCost = shortcutCost;
+          walkDistance = parent.distance + Math.hypot(to.x - from.x, to.z - from.z) / 5;
+          predecessor = parentKey;
+        }
+      }
+      if (surfaceCost(rawCost, roundingOffsetFeet, distanceMetric) > speedFeet + 1e-7) continue;
+      if (
+        known &&
+        !(
+          rawCost < known.rawCost - 1e-7 ||
+          (Math.abs(known.rawCost - rawCost) <= 1e-7 && walkDistance < known.distance - 1e-7)
+        )
+      )
+        continue;
       // Regular grid steps keep their five-foot cost from fractional landings.
       if (
+        !target.directGoal &&
         (target.navKey || current.navKey) &&
         (distance > FEET_PER_GRID_SQUARE + 1e-7 ||
           (target.navKey &&
@@ -164,19 +331,26 @@ export function buildSurfaceRange({
       )
         continue;
       if (
-        !target.navKey &&
         current.layerId === 'stairs' &&
         current.heightFeet - support.heightFeet > MAX_STEP_HEIGHT_FEET + 1e-7
-      ) {
+      )
+        continue;
+      const followingStairs =
+        distanceMetric === 'physical' &&
+        !curved &&
+        (current.layerId === 'stairs' || support.layerId === 'stairs');
+      if (followingStairs) {
         const dxFeet = targetX - currentX;
         const dzFeet = targetZ - currentZ;
         const lengthSquared = dxFeet * dxFeet + dzFeet * dzFeet;
+        const low = Math.min(current.heightFeet, support.heightFeet);
+        const high = Math.max(current.heightFeet, support.heightFeet);
         const alongStairs = targets.some((point) => {
           if (
             !point.navKey ||
             point.support.layerId !== 'stairs' ||
-            point.support.heightFeet >= current.heightFeet - 1e-7 ||
-            point.support.heightFeet <= support.heightFeet + 1e-7 ||
+            point.support.heightFeet >= high - 1e-7 ||
+            point.support.heightFeet <= low + 1e-7 ||
             lengthSquared < 1e-7
           )
             return false;
@@ -211,9 +385,7 @@ export function buildSurfaceRange({
           continue;
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
-      const radius = 0.5;
-      const curved =
-        geometry.isCurvedSupport?.(current.surfaceId) || geometry.isCurvedSupport?.(support.id);
+      const radius = SURFACE_BODY_RADIUS_FEET;
       const body = {
         min: {
           x: Math.min(currentX, targetX) - radius,
@@ -226,21 +398,36 @@ export function buildSurfaceRange({
           z: Math.max(currentZ, targetZ) + radius,
         },
       };
-      const clear = curved
-        ? geometry.isGroundSpaceClear(body, standingHeight + MAX_STEP_HEIGHT_FEET)
-        : geometry.isSpaceClear(body);
+      const clear =
+        target.directGoal ||
+        (curved
+          ? geometry.isGroundSpaceClear(body, standingHeight + MAX_STEP_HEIGHT_FEET)
+          : geometry.isSpaceClear(body));
       if (
         !clear &&
         !(
-          !curved &&
-          Math.abs(targetX - currentX) > 1e-7 &&
-          Math.abs(targetZ - currentZ) > 1e-7 &&
+          (distanceMetric === 'physical' ||
+            (!curved &&
+              Math.abs(targetX - currentX) > 1e-7 &&
+              Math.abs(targetZ - currentZ) > 1e-7)) &&
           geometry.isSweptSpaceClear?.(
             { x: currentX, y: standingHeight, z: currentZ },
             { x: targetX, y: standingHeight, z: targetZ },
             radius,
             standingHeight,
-            standingHeight + bodyHeightFeet
+            standingHeight + bodyHeightFeet,
+            curved ? standingHeight + MAX_STEP_HEIGHT_FEET : null
+          )
+        ) &&
+        !(
+          (current.layerId === 'stairs' || support.layerId === 'stairs') &&
+          geometry.isSweptGroundSpaceClear?.(
+            { x: currentX, y: standingHeight, z: currentZ },
+            { x: targetX, y: standingHeight, z: targetZ },
+            radius,
+            standingHeight,
+            standingHeight + bodyHeightFeet,
+            standingHeight + MAX_STEP_HEIGHT_FEET
           )
         )
       )
@@ -266,18 +453,24 @@ export function buildSurfaceRange({
         }
         if (!continuous) continue;
       }
-      const next = cell(
-        x,
-        y,
-        support,
-        current.cost + stepCost,
-        current.distance + (dx && dy ? Math.SQRT2 : 1)
-      );
+      const next = cell(x, y, support, rawCost, walkDistance);
       if (target.navKey)
-        Object.assign(next, { xFeet: targetX, zFeet: targetZ, navKey: target.navKey });
+        Object.assign(next, {
+          xFeet: targetX,
+          zFeet: targetZ,
+          navKey: target.navKey,
+          clearance: target.clearance,
+          ...(target.distanceCost ? { distanceCost: true } : {}),
+        });
       tiles.set(key, next);
-      previous.set(key, current.key);
-      queue.push({ ...next, key });
+      previous.set(key, predecessor);
+      pushMinCost(queue, {
+        key,
+        cost: priority(rawCost, next),
+        rawCost,
+        distance: walkDistance,
+        order: order++,
+      });
     }
   }
   return {
@@ -289,6 +482,12 @@ export function buildSurfaceRange({
     previous,
     speed: speedFeet,
     prone,
+    bodyHeightFeet,
+    isOccupied,
+    canTraverse,
+    roundingOffsetFeet,
+    distanceMetric,
+    goalKey,
     walls: new Map(),
   };
 }
@@ -319,7 +518,122 @@ export function getSurfaceRoute(
       ([, a], [, b]) => (nearFeet ? distanceToPoint(a) - distanceToPoint(b) : 0) || a.cost - b.cost
     );
   let key = candidates[0]?.[0];
+  let destination = null;
+  const plannedGoal = range.goalKey ? range.tiles.get(range.goalKey) : null;
+  const goalMatches =
+    nearFeet &&
+    plannedGoal &&
+    distanceToPoint(plannedGoal) < 1e-7 &&
+    (surfaceId === null || surfaceId === plannedGoal.surfaceId) &&
+    (heightFeet === null || Math.abs(heightFeet - plannedGoal.heightFeet) < 1e-5);
+  if (goalMatches) key = range.goalKey;
+  if (nearFeet && !goalMatches) {
+    const support = range.geometry.findSupport(nearFeet.x, nearFeet.z, {
+      belowFeet: nearFeet.y + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: range.bodyHeightFeet ?? 5,
+      surfaceId,
+    });
+    if (
+      support &&
+      (surfaceId === null || support.id === surfaceId) &&
+      Math.abs(support.heightFeet - nearFeet.y) < 1e-5 &&
+      !range.geometry.isCurvedSupport?.(support.id)
+    ) {
+      if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
+        return null;
+      const radius = SURFACE_BODY_RADIUS_FEET;
+      const precise = [...range.tiles]
+        .flatMap(([entryKey, cell]) => {
+          const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
+          const z = cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE;
+          const distance = movementDistance(
+            { x, y: cell.heightFeet, z },
+            nearFeet,
+            range.distanceMetric
+          );
+          if (
+            distance > FEET_PER_GRID_SQUARE + 1e-7 ||
+            Math.abs(cell.heightFeet - support.heightFeet) > 1e-5
+          )
+            return [];
+          const rawCost = cell.rawCost + distance * (range.prone ? 2 : 1);
+          const cost = surfaceCost(rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
+          if (cost > range.speed + 1e-7) return [];
+          if (!canTraverseFloorSegment(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
+          const samples = Math.max(1, Math.ceil(Math.hypot(x - nearFeet.x, z - nearFeet.z)));
+          for (let i = 1; i < samples; i++)
+            if (
+              range.isOccupied?.(
+                Math.floor((x + ((nearFeet.x - x) * i) / samples) / FEET_PER_GRID_SQUARE),
+                Math.floor((z + ((nearFeet.z - z) * i) / samples) / FEET_PER_GRID_SQUARE),
+                support.heightFeet,
+                range.bodyHeightFeet ?? 5
+              )
+            )
+              return [];
+          const clear =
+            distance < 1e-7
+              ? range.geometry.isSpaceClear({
+                  min: { x: x - radius, y: support.heightFeet, z: z - radius },
+                  max: {
+                    x: x + radius,
+                    y: support.heightFeet + (range.bodyHeightFeet ?? 5),
+                    z: z + radius,
+                  },
+                })
+              : range.geometry.isSweptSpaceClear(
+                  { x, y: cell.heightFeet, z },
+                  nearFeet,
+                  radius,
+                  support.heightFeet,
+                  support.heightFeet + (range.bodyHeightFeet ?? 5)
+                );
+          return clear
+            ? [
+                {
+                  key: entryKey,
+                  cell,
+                  cost,
+                  rawCost,
+                  distance,
+                  walkDistance:
+                    cell.distance +
+                    Math.hypot(x - nearFeet.x, z - nearFeet.z) / FEET_PER_GRID_SQUARE,
+                },
+              ]
+            : [];
+        })
+        .sort((a, b) => a.rawCost - b.rawCost || a.walkDistance - b.walkDistance);
+      if (!precise.length) return null;
+      const best = precise[0];
+      key = best.key;
+      if (best.distance > 1e-7)
+        destination = {
+          gridX,
+          gridY,
+          heightFeet: support.heightFeet,
+          surfaceId: support.id,
+          layerId: support.layerId,
+          xFeet: nearFeet.x,
+          zFeet: nearFeet.z,
+          cost: best.cost,
+          rawCost: best.rawCost,
+          distance: best.walkDistance,
+          clearance: true,
+        };
+    }
+  }
   if (!key) return null;
+  const route = traceSurfaceRoute(range, key);
+  if (destination) route.push(destination);
+  return shapeSurfaceRoute(range, route);
+}
+
+export function getSurfaceRouteToNode(range, key) {
+  return shapeSurfaceRoute(range, traceSurfaceRoute(range, key));
+}
+
+function traceSurfaceRoute(range, key) {
   const route = [];
   while (key !== range.startKey) {
     const cell = range.tiles.get(key);
@@ -328,5 +642,216 @@ export function getSurfaceRoute(
     route.push(cell);
     key = range.previous.get(key);
   }
-  return route.reverse();
+  route.reverse();
+  return route;
+}
+
+// -- Route shaping and movement-cost rounding --
+
+function surfaceCost(rawCost, offset, distanceMetric = 'grid') {
+  if (distanceMetric === 'physical') return rawCost;
+  const round = (value) =>
+    value > 0
+      ? Math.ceil(Math.max(Number.EPSILON, value - 1e-7) / FEET_PER_GRID_SQUARE) *
+        FEET_PER_GRID_SQUARE
+      : 0;
+  return Math.max(0, round(rawCost + offset) - round(offset));
+}
+
+function physicalPoint(cell) {
+  return {
+    x: cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE,
+    y: cell.heightFeet,
+    z: cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE,
+  };
+}
+
+function movementDistance(from, to, distanceMetric = 'grid') {
+  return distanceMetric === 'physical'
+    ? Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z)
+    : Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z));
+}
+
+function canTraverseFloorSegment(range, start, end) {
+  if (!range.canTraverse) return true;
+  const span = Math.max(Math.abs(end.x - start.x), Math.abs(end.z - start.z));
+  const steps = Math.ceil(span / FEET_PER_GRID_SQUARE - 1e-7);
+  const point = (fraction) => {
+    const x = start.x + (end.x - start.x) * fraction;
+    const z = start.z + (end.z - start.z) * fraction;
+    return {
+      gridX: Math.floor(x / FEET_PER_GRID_SQUARE),
+      gridY: Math.floor(z / FEET_PER_GRID_SQUARE),
+      xFeet: x,
+      zFeet: z,
+      heightFeet: start.y + (end.y - start.y) * fraction,
+    };
+  };
+  let previous = point(0);
+  for (let step = 1; step <= steps; step++) {
+    const next = point(step / steps);
+    if (!range.canTraverse(previous, next)) return false;
+    previous = next;
+  }
+  return true;
+}
+
+export function clearFloorSegment(range, start, end) {
+  if (!canTraverseFloorSegment(range, start, end)) return false;
+  const geometry = range.geometry;
+  const height = range.bodyHeightFeet ?? 5;
+  const radius = SURFACE_BODY_RADIUS_FEET;
+  const bounds = {
+    min: { x: Math.min(start.x, end.x) - radius, y: start.y, z: Math.min(start.z, end.z) - radius },
+    max: {
+      x: Math.max(start.x, end.x) + radius,
+      y: start.y + height,
+      z: Math.max(start.z, end.z) + radius,
+    },
+  };
+  if (
+    !geometry.isSpaceClear(bounds) &&
+    !geometry.isSweptSpaceClear?.(start, end, radius, start.y, start.y + height) &&
+    !(
+      range.distanceMetric === 'physical' &&
+      geometry.isGroundSpaceClear?.(bounds, start.y + MAX_STEP_HEIGHT_FEET)
+    )
+  )
+    return false;
+  const partition = geometry.getPartition?.(bounds);
+  const fractions = new Set([0, 1]);
+  for (const axis of ['x', 'z']) {
+    const direction = end[axis] - start[axis];
+    if (Math.abs(direction) < 1e-7) continue;
+    const min = Math.min(start[axis], end[axis]);
+    const max = Math.max(start[axis], end[axis]);
+    for (
+      let cut = (Math.floor(min / FEET_PER_GRID_SQUARE) + 1) * FEET_PER_GRID_SQUARE;
+      cut < max;
+      cut += FEET_PER_GRID_SQUARE
+    )
+      fractions.add((cut - start[axis]) / direction);
+    for (const cut of partition?.[axis] || [])
+      if (cut > min && cut < max) fractions.add((cut - start[axis]) / direction);
+  }
+  const cuts = [...fractions].sort((a, b) => a - b);
+  const samples = [...cuts, ...cuts.slice(1).map((cut, index) => (cut + cuts[index]) / 2)];
+  // Grid/solid intervals prevent shortcuts through an occupied square or an unsupported gap.
+  return samples.every((fraction) => {
+    const x = start.x + (end.x - start.x) * fraction;
+    const z = start.z + (end.z - start.z) * fraction;
+    const support = geometry.findSupport(x, z, {
+      belowFeet: start.y + 1e-6,
+      clearanceFeet: height,
+    });
+    return (
+      support &&
+      !support.requiresTransfer &&
+      Math.abs(support.heightFeet - start.y) < 1e-5 &&
+      !geometry.isCurvedSupport?.(support.id) &&
+      !range.isOccupied?.(
+        Math.floor(x / FEET_PER_GRID_SQUARE),
+        Math.floor(z / FEET_PER_GRID_SQUARE),
+        start.y,
+        height
+      )
+    );
+  });
+}
+
+export function shapeSurfaceRoute(range, route) {
+  if (!route.length || (range.distanceMetric !== 'physical' && range.geometry.hasCurves))
+    return route;
+  const result = [];
+  let origin = range.start;
+  let previousRawCost = 0;
+  let rawCost = 0;
+  let distance = 0;
+  for (let index = 0; index < route.length;) {
+    const start = physicalPoint(origin);
+    let endIndex = index;
+    let clearance = origin.clearance === true;
+    for (let candidate = index; candidate < route.length; candidate++) {
+      const point = route[candidate];
+      if (
+        origin.layerId === 'stairs' ||
+        point.layerId === 'stairs' ||
+        Math.abs(point.heightFeet - origin.heightFeet) > 1e-7 ||
+        range.geometry.isCurvedSupport?.(point.surfaceId)
+      )
+        break;
+      clearance ||= point.clearance === true;
+      const end = physicalPoint(point);
+      const directCost = movementDistance(start, end, range.distanceMetric) * (range.prone ? 2 : 1);
+      const originalCost = point.rawCost - previousRawCost;
+      if (
+        range.distanceMetric !== 'physical' &&
+        !clearance &&
+        Math.abs(directCost - originalCost) > 1e-7
+      )
+        continue;
+      if (clearFloorSegment(range, start, end)) endIndex = candidate;
+    }
+    const destination = route[endIndex];
+    const end = physicalPoint(destination);
+    const shapedClearance =
+      origin.clearance || route.slice(index, endIndex + 1).some((point) => point.clearance);
+    const span = movementDistance(start, end, range.distanceMetric);
+    const canShape =
+      origin.layerId !== 'stairs' &&
+      destination.layerId !== 'stairs' &&
+      !(
+        range.distanceMetric === 'physical' &&
+        (range.geometry.isCurvedSupport?.(origin.surfaceId) ||
+          range.geometry.isCurvedSupport?.(destination.surfaceId))
+      ) &&
+      Math.abs(end.y - start.y) < 1e-7 &&
+      (range.distanceMetric === 'physical' ||
+        shapedClearance ||
+        Math.abs(span * (range.prone ? 2 : 1) - (destination.rawCost - previousRawCost)) < 1e-7) &&
+      clearFloorSegment(range, start, end);
+    const steps = canShape ? Math.max(1, Math.ceil(span / FEET_PER_GRID_SQUARE - 1e-7)) : 1;
+    const segmentCost =
+      canShape && (shapedClearance || range.distanceMetric === 'physical')
+        ? span * (range.prone ? 2 : 1)
+        : destination.rawCost - previousRawCost;
+    const segmentDistance = Math.hypot(end.x - start.x, end.z - start.z) / FEET_PER_GRID_SQUARE;
+    for (let step = 1; step <= steps; step++) {
+      const fraction = step / steps;
+      const x = start.x + (end.x - start.x) * fraction;
+      const z = start.z + (end.z - start.z) * fraction;
+      const support =
+        step === steps
+          ? null
+          : range.geometry.findSupport(x, z, {
+              belowFeet: start.y + 1e-6,
+              clearanceFeet: range.bodyHeightFeet ?? 5,
+            });
+      if (step < steps && !support)
+        throw new Error('A simplified walking checkpoint lost floor support');
+      const point =
+        step === steps
+          ? { ...destination }
+          : {
+              gridX: Math.floor(x / FEET_PER_GRID_SQUARE),
+              gridY: Math.floor(z / FEET_PER_GRID_SQUARE),
+              heightFeet: support.heightFeet,
+              surfaceId: support.id,
+              layerId: support.layerId,
+              xFeet: x,
+              zFeet: z,
+              clearance: shapedClearance === true,
+            };
+      point.rawCost = rawCost + segmentCost * fraction;
+      point.cost = surfaceCost(point.rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
+      point.distance = distance + segmentDistance * fraction;
+      result.push(point);
+    }
+    rawCost += segmentCost;
+    distance += segmentDistance;
+    previousRawCost = destination.rawCost;
+    origin = destination;
+    index = endIndex + 1;
+  }
+  return result;
 }

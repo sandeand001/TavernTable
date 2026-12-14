@@ -4,6 +4,7 @@ import {
 } from '../../../../src/entities/creatures/TokenMovement.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import CombatSession from '../../../../src/entities/characters/CombatSession.js';
+import { installSavedPlacementMethods } from '../../../../src/scene/token-adapter/SavedPlacements.js';
 import {
   createHumanoidFixture,
   finishHumanoid,
@@ -19,6 +20,38 @@ beforeAll(() => {
   restoreFiles = installHumanoidAssetFiles();
 });
 afterAll(() => restoreFiles());
+
+test('an off-map flying creature keeps its own support while another interior is viewed', () => {
+  const token = { id: 'flying-actor', mapId: 'map-main', gridX: 2, gridY: 20 };
+  const placement = {
+    gridX: 2,
+    gridY: 20,
+    facingAngle: 0,
+    pose: { kind: 'flight', world: { x: 2.5, y: 3, z: 20.5 } },
+  };
+  const findSupportBelow = jest.fn((_point, options) =>
+    options.mapId === token.mapId && options.geometry === undefined
+      ? { positionFeet: { x: 12.5, y: 0, z: 102.5 } }
+      : null
+  );
+  const adapter = {
+    gameManager: {
+      campaignMapId: 'merchant-interior',
+      terrainEngine: { geometry: { id: 'viewed-interior-geometry' } },
+      campaignWorld: {
+        toCampaignPosition: (_mapId, world) => world,
+        findSupportBelow,
+        toMapPosition: () => ({ x: 2.5, y: 0, z: 20.5 }),
+      },
+    },
+    _savedPlacements: new Map([[token, { placement }]]),
+  };
+  installSavedPlacementMethods(adapter);
+  expect(adapter.getStablePlacement(token)).toEqual(placement);
+  expect(findSupportBelow).toHaveBeenCalledWith(placement.pose.world, {
+    mapId: 'map-main',
+  });
+});
 
 test.each([
   [false, 4, 'climbWall'],

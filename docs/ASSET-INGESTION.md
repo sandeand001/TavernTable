@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Eleven Hearthfold packs have 222 selected encrypted models for
+local hosts. Fifteen Hearthfold packs have 443 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -29,6 +29,88 @@ envelope and adapt its geometry in memory; no separate plaintext models are
 distributed.
 Restart older local hosts to apply the source-folder restriction. Production
 delivery requires separate review of the included license and the VTT use case.
+The approved city storage/hospitality batch reuses 87 compatible source mappings
+and protects 41 missing originals from the existing seven-pack catalogue.
+Its warehouse, counting house, three-storey inn and two-height tavern use the
+shared modular composer and review/staging pipeline, with nine playing floors.
+The warehouse's open loading-platform variant removes only its front rails and
+posts through the existing component filter; the original envelope, plank faces
+and below-deck supports remain unchanged. No extra plaintext model is distributed.
+The inn has ten separately controlled guest-room doors, eight double beds and
+two single beds, a furnished middle-floor common room and separate stair columns.
+All seven newly used seat profiles use measured prepared-model contact heights
+in the existing furniture interaction catalogue.
+The tavern intentionally retains the approved orientation as drawn, rather than
+being mirrored. The user also retained six lower-roof climbing constraints: two
+counting-house upper front windows, two inn middle-floor side windows and two
+tavern upper side windows. Their visual apertures remain; roof collision and
+creature clearance are not disabled to permit climbing.
+The user accepted the separate playable walkthrough after save/reopen,
+portable-backup, interaction and player-floor qualification. This accepted
+private review does not modify existing campaigns or authorize production
+distribution. Publication remains a separate request.
+The approved civic concepts add guildhall, town hall, courthouse and temple
+through the same composer and staging pipeline. The complete nine-pack civic
+survey covers 925 static originals; 104 selected sources reuse 79 compatible
+mappings and require 25 newly protected originals. The temple reuses the
+established compact chapel corner post, including its measured collision bounds;
+the obsolete full-buttress alias is removed.
+Seven purposeful playing floors retain the approved capacities. Explicit window
+elevation bands and declared pane positions keep clerestories separate from
+lower glazing. The town hall has a 20-foot public hall and 10-foot administrative
+wing, not a phantom intermediate floor. Native side entrances retain their
+measured inset, threshold and supported steps. The temple reuses the established
+managed door frame rather than layering controls over baked closed leaves.
+The lord's chair and both pew lengths have nine-sample measured seating contacts.
+The separate civic review passes 124 available passage checks, seven isolated
+player-floor exports, all 90 window and seven same-floor room-door picks, all
+85 live seating picks and 63 intended wall mounts within 0.02 foot. No measured
+furniture, frame or approach conflicts remain. Four upper guildhall windows keep
+the actual lower assembly-roof constraint rather than weakening roof collision.
+Exact post-interaction reopen, portable backup, all 104 original/envelope
+fingerprints and 230 initially selected local tests pass, alongside lint, typed
+contracts and layering. Follow-up visual corrections pass 171 related tests with
+no skips. Shared Hearthfold timber cladding uses render-only surface separation
+and receives furnishing shadows without changing saved transforms or collision.
+Eight zoom levels on three representative interiors are checked with normal
+shadows; all 261 unobstructed temple floor samples match the native-floor
+reference. Only eight generated corner bounds were corrected in the latest
+saved civic campaign; other campaign state is preserved, with exact reopen and
+a freshly validated portable backup.
+The user accepted the corrected civic playable walkthrough. Existing campaigns
+are not regenerated and production distribution is not approved. Publication
+remains a separate request.
+The approved city-services batch adds the library, school, infirmary and barracks
+through the same composer and staging pipeline. Its complete twelve-pack survey
+covers 1,183 static originals; 94 selected sources reuse 78 compatible mappings
+and require 16 newly protected originals. The Armour archive contains 84 static
+originals, 16 separately inventoried animated variants and 201 model files.
+The full registered source catalogue now has 27 packs and 7,687 model files,
+excluding the separately counted AssetQuest entry. Only selected static display
+props are used; no character-equipment system is introduced.
+Six playing floors retain the approved capacities: 16 library readers with an
+upper archive/copying range, 24 pupils, eight ward beds plus two treatment cots,
+and 16 barracks berths with 16 mess seats. Two shared stair layouts serve only
+the declared upper ranges. Each bunk's personal chest sits at its foot facing
+the aisle, leaving side, ladder and window approaches clear.
+The treatment cot uses nine measured canvas contacts;
+the existing bunk exposes both mattress actions. Frame binding distinguishes
+parallel wall planes before elevation bands, and bunk picking selects the
+mattress nearest the actual geometry hit rather than always the lower berth.
+All 125 available passage checks, six isolated player-floor exports, 96 window
+and six same-floor door picks, and all 84 live furniture/rest picks pass.
+All 110 non-window wall mounts are within 0.02 foot of real backing, and all
+100 stock placements rest on their actual protected-model support surfaces.
+No measured furniture, frame or approach conflicts remain. One library and four
+barracks upper windows retain their actual lower-roof climbing constraints.
+The barracks drill court remains intentionally open; its dummy leaves the kitchen
+entrance clear. Exact post-interaction reopen, portable backup, all 94
+original/envelope/decrypted-original fingerprints and 229 selected local tests
+pass with no selected skips, alongside lint, typed contracts and layering.
+The user accepted the separate services playable walkthrough after the bunk-foot
+chest correction. Earlier campaigns and live previews are not regenerated or
+replaced. This private review does not authorize production distribution;
+publication remains a separate request.
 The [biome coverage list](./HEARTHFOLD-BIOME-COVERAGE.csv) records source-model
 candidates, gaps and current preview status; it does not imply visual approval
 or production distribution permission.
@@ -55,10 +137,126 @@ Village watchtower, Camps lookout/gate and new cargo/apsidal compositions.
 Native tower floors and external ladders use measured source elevations rather
 than ten-foot house stairs. Roof, door-frame and roof-junction derivatives adapt
 authenticated geometry in memory without distributing plaintext models.
+The approved family-cottage, longhouse, windmill and watermill concepts use their
+four dedicated Village source models under the existing Hearthfold key.
+The eight furnished floors include full-size static milling equipment, while the
+two external rotors retain their authored animation clips on host and player
+rendering paths. All authored entrances have separate saved door state.
+The 25 mapped windows preserve source aperture heights and creature-size limits;
+uniformly scaled interior panes are representations rather than copied exterior
+wall pieces. Stacked glazing retains its separating masonry. Physical access,
+building-specific host/player walkthroughs, real save/reopen and portable-backup
+checks pass. The four designs and their review corrections are accepted;
+packaging is not production distribution approval.
+The four new interiors use measured glazing derivatives of the protected sill
+model. Geometry fitting preserves uniform saved placement scale; interaction
+bounds cover the complete visible frame at its actual depth. Interior window
+representations do not cast opaque shadows. Native timber cladding leaves stair
+openings clear, and upper views clip the lower flight to three normal-sized
+descending treads within 2.5 feet of the floor. Lower rooms remain hidden.
+The mills retain their authored water and rotor motion without a second terrain
+water channel. Door representations retain source proportions, including the
+windmill arch/inset and the wider longhouse loading entrance. Flat-room cutaway
+queries avoid splitting curved solids at unrelated volume boundaries; nonflat
+floors and roof limits retain their existing clipping.
+Bunks and double beds support saved `hearthfold-bedding-*` palettes. Measured
+fabric UVs and model-space bounds isolate blankets from sheets, pillows and
+timber; finish-only changes preserve opaque bed shadows and cached materials.
+Window and stair interaction is shared across building generations. Interior
+window assets declare measured frame bounds once; both mapped and native windows
+publish the same placement-scaled, rotated frame view for host and player.
+Do not add per-building click planes or fixed inward hit offsets. Windows without
+a separate pane use their physical aperture at the wall. Straight stairways share
+the existing lower-entry/first-treads target whether their geometry is authored or
+generated; existing upper-opening and traversal behavior is unchanged.
+Cut-away window frames are excluded from physical and logical picking; opaque
+walls and other visible obstructions still block interactions.
+Interaction validation must also include visible same-floor room-door meshes
+alongside logical door and stair targets. Exercise the picker before traversal;
+successful passage planning alone does not verify that a user can select it.
+Solid furnishings reuse their existing saved cover bounds for movement. Layered
+surface navigation includes the active floor's furniture as well as connected-map
+obstacles, including swept diagonal clearance. Saved physical bounds do not vanish
+when a visual cutaway hides an object. Rugs and small surface clutter remain
+nonblocking through the existing placement classification; elevated bounds do not
+become floor-to-ceiling blockers.
+Planned and native interior floors select this surface-navigation path even when
+their terrain contains no authored volumes. Do not select the legacy flat-grid
+movement path solely because an interior's geometry is empty; click-to-walk must
+retain the same furniture collision behavior as multi-level interiors.
+Furniture is not a blocked five-foot square. Surface navigation reuses measured
+bounds to add clear perimeter waypoints with only the creature's physical
+half-width, permitting fitting gaps and exact supported stopping points beside
+objects. The authoritative player path does not add a whole-tile veto for models
+with measured cover geometry; unmeasured solid scenery retains its conservative
+fallback. The blue outer reachable-area perimeter remains visible; enclosed
+obstacle-hole contours are omitted so furnishings are not individually outlined.
 Public `nativeBuildingVolumeIds` identifies only existing additive collision
 volumes whose visible surfaces are supplied by ready native models. It is
 validated against the delivered geometry, does not remove physics, and retains
 physical picking; it must not expose a second proxy shell or roof to players.
+
+The approved city-craft concepts add a stone jewelhouse, brick T-plan bakery,
+native-scale forge/sales compound and stepped carpenter office/workhall.
+The seven-pack source survey covers 763 static originals, with 410 candidates
+rendered and verified. Seventy compatible mappings are reused and 54 missing
+originals are protected, including original-sized Loot & Items stock. Its 104
+static originals and 17 separate animated variants are inventoried; these
+interiors use static stock, not production or economy simulation.
+The playing programmes are two 35-by-35-foot jeweler floors, one 45-by-45-foot
+T-shaped bakehouse, the smithy's actual 33 1/3-by-26 2/3-foot site, and a
+45-by-55-foot L-ground with a 25-by-25-foot upper carpenter office. Native
+smithy stock uses matching indoor/outdoor physical placements rather than an
+expanded private workshop. Half-cell shape offsets preserve the centered oven
+wing; mapped windows carve real aperture/niche clearance while retaining their
+one-foot sills. Native display-window grips reference the physical wall faces,
+not the deeper decorative reveal.
+The shared review/staging helpers serve both commerce batches. All 37 intended
+wall fixtures use measured backs. The two new stool contacts are ray-measured
+and use existing seating actions. Physical cover snapshots retain canonical
+instance transforms across cutaways and terrain resync; native floors retain
+their measured scenery visibility even without logical passages. Earlier
+accepted campaigns are not regenerated. The user accepted the separate playable
+review and requested a local commit. Its 118 focused regressions, 76 passage
+checks, six isolated player floors, measured fixture placement and exact
+save/reopen/backup checks pass. Private-pilot acceptance does not imply production
+distribution approval.
+
+The approved city residences use four distinct compositions of original Modular
+Building components, not renamed village shells: a row house, railed-gallery
+tenement, six-flat apartment building and courtyard merchant residence. Their
+ten furnished floors include eight independently entered rented rooms and six
+self-contained flats, with 13 exterior door links, six stair flights and 95
+mapped windows. All 48 bounded door, stair and permitted-size window travel
+checks pass, as do isolated player assets on all ten floors and real save/reopen.
+The four designs and their current review corrections are accepted for now;
+the playable review is saved separately from existing user campaigns.
+The actual city apertures admit Tiny and Small creatures, not Medium creatures;
+their heights remain below the existing five-foot Medium requirement.
+Doorway support follows the successive physical treads within the unchanged
+step-height limit. Static clearance uses the existing small geometry tolerance.
+The native facade validates doorway crossing beyond a mapped floor mask; the
+full standing footprint, physical furnishings and occupants remain checked.
+Same-map room doors expose only their appropriate open/close and lock/unlock
+controls; entrances to other maps retain view/travel actions. The apartment's
+first flight and its upper landing guards are inset from the hall partition,
+with the stair opening and timber flooring kept aligned. Furnishing checks cover
+the full physical doorway and both approaches, not only a clear centreline.
+
+The dedicated Hearthfold Interiors pack is separate from Furniture & Interiors.
+Its full source survey covers 244 static originals and 18 animated variants in
+20 authored families. Sixteen suitable domestic and noble fixtures are protected
+and used selectively in the current city residences: hearths, dressers, larder
+shelves, hanging kitchen stock, boot racks, laundry, a wash stand and noble
+furnishings. Placement uses inspected functional faces, native pivots and measured
+support surfaces. The wash stand retains its authored water, material groups and
+normalized colour/UV data; the shared importer completes only missing optional
+attributes without discarding source geometry. Timber cladding follows the
+interior mask as well as stair openings, preserving the merchant courtyard void.
+Measured bounds show no furniture overlaps or blocked door/window approaches on
+the ten floors. Future buildings must consider the full source collection,
+including this pack. Review of previously completed buildings is separate pending
+work; existing user campaigns are not regenerated automatically.
 
 Standing shop shelves support saved `hearthfold-shelf-finish-*` variants:
 original green, natural wood, dusty blue and muted burgundy. The original
@@ -167,6 +365,7 @@ extraction, not determined access.
    Protect the file with the platform's permissions; Node's `mode` alone does
    not configure a Windows ACL. Never paste key contents into source, logs,
    chat, frontend configuration or deployment command arguments.
+
 3. Package an approved model using that private keyring:
 
    ```powershell
@@ -176,6 +375,7 @@ extraction, not determined access.
    The command refuses existing output, input or keys inside the checkout,
    malformed GLBs and externally referenced textures. AES-256-GCM uses a fresh
    random nonce and authenticates both the key ID and the stable asset ID.
+
 4. Register the matching literal path, `format: 'GLB'` and
    `protectedKeyId: 'cave-pack-v1'` under the same asset ID in
    [ModelAssetCache.js](../src/core/ModelAssetCache.js), then complete the normal
@@ -281,7 +481,7 @@ The repository catalog currently identifies these representative paths:
 | ---------------------- | ------------------------------------------------------------- |
 | Low Poly Mining/Cave   | Terrain-integrated entrances; mine/cavern props               |
 | Pure Poly Mining/Cave  | Candidate cave formations, mining sites and blacksmith props  |
-| Free Mine Assets       | Selected CC0 mine frame and stalagmite-cluster derivatives   |
+| Free Mine Assets       | Selected CC0 mine frame and stalagmite-cluster derivatives    |
 | Low Poly Cave Assets   | Selected CC0 stone-column derivative                          |
 | Modular Dungeon        | Dungeon walls, corridors, rooms, stairs, doors and cells      |
 | Fantasy Props          | Village/city/castle/dungeon furnishing and cover              |
@@ -406,25 +606,25 @@ difference from the 2,597 downloaded FBXs. The Unity package was not downloaded,
 so it is not verified whether those effects explain the publisher's total; they
 are not represented as inventoried models.
 
-| Candidate category | FBX files |
-| ------------------ | --------: |
-| Tools and weapons | 632 |
-| Crystals and gemstones | 420 |
-| Treasure and resources | 226 |
-| Construction and settlement props | 210 |
-| Ore and crystal stones | 180 |
-| Cave walls, including veined variants | 184 |
-| Rock formations | 126 |
-| Pebble clusters | 11 |
-| Forge apparatus and tools | 108 |
-| Light fixtures | 72 |
-| Rails and transport | 58 |
-| Trees | 39 |
-| Exposed tree roots | 10 |
-| Tree stumps | 2 |
-| Stalactites, stalagmites and connected columns | 26 |
-| Cave tunnel shells | 20 |
-| Water and lake surfaces | 18 |
+| Candidate category                             | FBX files |
+| ---------------------------------------------- | --------: |
+| Tools and weapons                              |       632 |
+| Crystals and gemstones                         |       420 |
+| Treasure and resources                         |       226 |
+| Construction and settlement props              |       210 |
+| Ore and crystal stones                         |       180 |
+| Cave walls, including veined variants          |       184 |
+| Rock formations                                |       126 |
+| Pebble clusters                                |        11 |
+| Forge apparatus and tools                      |       108 |
+| Light fixtures                                 |        72 |
+| Rails and transport                            |        58 |
+| Trees                                          |        39 |
+| Exposed tree roots                             |        10 |
+| Tree stumps                                    |         2 |
+| Stalactites, stalagmites and connected columns |        26 |
+| Cave tunnel shells                             |        20 |
+| Water and lake surfaces                        |        18 |
 
 These are filename-based planning categories, not gameplay assignments. In
 particular, human-made mining props and light fixtures are candidates for
@@ -454,17 +654,17 @@ generation. Existing placements are unchanged.
 The other 2,400 variants remain source-only candidates. Production distribution
 and user visual acceptance remain open.
 
-| Selected family | Models | Remaining review |
-| --------------- | -----: | ---------------- |
-| Stalagmites, rock columns and rocks | 33 | Ceiling-attached formations require actual ceiling support. |
-| Crystal clusters | 42 | Six shapes and seven colors; metallic colors are manual-only. |
-| Trees, cacti and fungi | 41 | Review additional vegetation and biome-specific colors. |
-| Grass | 6 | Small ground cover is passable and does not obstruct sight. |
-| Pebble clusters | 8 | Small ground cover is passable and does not obstruct sight. |
-| Mine, forge, storage and furnishing props | 28 | Chests are decorative; rails and equipment need interaction review. |
-| Small treasure decorations | 17 | Bags and ingots are passable; they are not inventory or loot. |
-| Ore stones | 21 | Three shapes and seven colors are manual-only; mined states need gameplay review. |
-| Lantern | 1 | Additional fixtures are for deliberate built sites only. |
+| Selected family                           | Models | Remaining review                                                                  |
+| ----------------------------------------- | -----: | --------------------------------------------------------------------------------- |
+| Stalagmites, rock columns and rocks       |     33 | Ceiling-attached formations require actual ceiling support.                       |
+| Crystal clusters                          |     42 | Six shapes and seven colors; metallic colors are manual-only.                     |
+| Trees, cacti and fungi                    |     41 | Review additional vegetation and biome-specific colors.                           |
+| Grass                                     |      6 | Small ground cover is passable and does not obstruct sight.                       |
+| Pebble clusters                           |      8 | Small ground cover is passable and does not obstruct sight.                       |
+| Mine, forge, storage and furnishing props |     28 | Chests are decorative; rails and equipment need interaction review.               |
+| Small treasure decorations                |     17 | Bags and ingots are passable; they are not inventory or loot.                     |
+| Ore stones                                |     21 | Three shapes and seven colors are manual-only; mined states need gameplay review. |
+| Lantern                                   |      1 | Additional fixtures are for deliberate built sites only.                          |
 
 Wall fungi, stalactites, tunnel shells and entrances remain source-only until
 their attachment and passage behavior is supported. Rails, structural modules,

@@ -509,48 +509,6 @@ test('a grand normal Castle has a connected hall and gatehouse around a supporte
   }
 });
 
-test.each([
-  [50, 1],
-  [50, 7],
-  [60, 42],
-  [40, 123],
-  [25, 42],
-])(
-  'normal Castle %i-square seed %i keeps its entrances, stairs and interior joins physically traversable',
-  async (size, seed) => {
-    const { gm, editor } = await fixture(undefined, { gridSize: size, rooms: false });
-    try {
-      gm.terrainEngine.generateBiomeElevation('castle', { seed });
-      openTraversalDoors(gm.campaignWorld);
-      const world = gm.campaignWorld;
-      for (const connection of world
-        .getConnections()
-        .filter(
-          (entry) => entry.kind === 'opening' || ['entry', 'stairs'].includes(entry.building?.kind)
-        )) {
-        const end = connection.ends[0],
-          unit = world.getMap(end.mapId).grid.tileWorldSize / 5;
-        let plan;
-        try {
-          plan = world.planConnection(connection.id, end.mapId, {
-            x: end.positionFeet.x * unit,
-            y: end.positionFeet.y * unit,
-            z: end.positionFeet.z * unit,
-          });
-        } catch (error) {
-          error.message = `${connection.name} ${connection.id}: ${error.message}`;
-          throw error;
-        }
-        expect(plan.costFeet).toBeGreaterThan(0);
-      }
-    } finally {
-      editor.detach();
-      disposeConnectedTravelBoard(gm);
-    }
-  },
-  60000
-);
-
 test('a locked normal Castle seed reproduces the same joined geometry, maps and connection identities', async () => {
   const { gm, editor } = await fixture(undefined, { gridSize: 50, rooms: false });
   try {

@@ -5,7 +5,6 @@ import { logicalPassageEndpoint, logicalStairLowerEntry } from './CampaignLogica
 import {
   INTERIOR_VERTICAL_CONNECTION_KINDS,
   interiorAreaBiome,
-  preserveLegacyInteriorBiomes,
   validateInteriorLayout,
   validateShaftAlignment,
 } from './InteriorLayoutPlan.js';
@@ -26,7 +25,7 @@ const copy = (value) => JSON.parse(JSON.stringify(value));
 const terrainOptions = (
   map,
   seed = map.terrain.seed,
-  connectorFixtureVersion = 0,
+  connectorFixtureVersion = 4,
   biomeKey = map.terrain.biome
 ) => ({
   biomeKey,
@@ -79,15 +78,7 @@ function fitCamera(camera, map, area) {
   }
 }
 
-export function prepareDungeonInteriorEdit(
-  input,
-  context,
-  layoutId,
-  nextPlan,
-  { upgradeShapedCaverns = false } = {}
-) {
-  if (typeof upgradeShapedCaverns !== 'boolean')
-    throw new Error('Choose whether to update generated cavern relief');
+export function prepareDungeonInteriorEdit(input, context, layoutId, nextPlan) {
   validateScene(input, context);
   validateInteriorLayout(nextPlan);
   const layout = input.interiorLayouts?.find(({ id }) => id === layoutId);
@@ -100,9 +91,8 @@ export function prepareDungeonInteriorEdit(
     throw new Error(
       'Editing an interior linked to a separate building doorway is not supported yet'
     );
-  nextPlan = preserveLegacyInteriorBiomes(nextPlan, layout, input.maps);
-  const defaultBiome =
-    layout.defaultBiome ?? input.maps.find(({ id }) => id === layout.areas[0].mapId).terrain.biome;
+  nextPlan = copy(nextPlan);
+  const defaultBiome = layout.defaultBiome;
   const nextFloors = new Map(nextPlan.floors.map((floor) => [floor.id, floor]));
   for (const floor of layout.plan.floors) {
     const next = nextFloors.get(floor.id);
@@ -142,8 +132,8 @@ export function prepareDungeonInteriorEdit(
       ? nextPlan.connections
       : nextPlan.connections.filter(({ id }) => changedConnections.has(id))
   );
-  if (layout.connectorFixtureVersion >= 3) validateShaftOpenings(nextPlan);
-  if (layout.connectorFixtureVersion >= 4) validateInteriorStairLayouts(nextPlan);
+  if (layout.connectorFixtureVersion === 4) validateShaftOpenings(nextPlan);
+  if (layout.connectorFixtureVersion === 4) validateInteriorStairLayouts(nextPlan);
   const changedAreas = new Set();
   for (const id of changedConnections)
     for (const connection of [oldConnections.get(id), newConnections.get(id)])
@@ -162,13 +152,13 @@ export function prepareDungeonInteriorEdit(
       })
       .map(({ areaId }) => areaId)
   );
-  if ([2, 3, 4].includes(layout.connectorFixtureVersion)) {
+  if (layout.connectorFixtureVersion === 4) {
     for (const connection of nextPlan.connections) {
       if (
         changedConnections.has(connection.id) ||
         !connection.ends.some((end) => resizedIds.has(end.areaId)) ||
         (!['ladder', 'rope'].includes(connection.kind) &&
-          !(layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door'))
+          !(layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door'))
       )
         continue;
       const previous = oldConnections.get(connection.id);
@@ -185,7 +175,7 @@ export function prepareDungeonInteriorEdit(
         for (const end of connection.ends) changedAreas.add(end.areaId);
     }
   }
-  if (layout.connectorFixtureVersion >= 4) {
+  if (layout.connectorFixtureVersion === 4) {
     for (const connection of nextPlan.connections) {
       if (
         changedConnections.has(connection.id) ||
@@ -226,28 +216,13 @@ export function prepareDungeonInteriorEdit(
       })
       .map(({ areaId }) => areaId)
   );
-  const upgradedCaverns = new Set(
-    upgradeShapedCaverns
-      ? layout.areas
-          .filter(({ areaId, mapId }) => {
-            const area = nextAreas.get(areaId);
-            const map = input.maps.find(({ id }) => id === mapId);
-            return (
-              area?.shape &&
-              CAVERN_BIOME_KEYS.includes(interiorAreaBiome(nextPlan, area, defaultBiome)) &&
-              map.terrain.cavern?.version < PLANNED_CAVERN_HEIGHTFIELD_VERSION
-            );
-          })
-          .map(({ areaId }) => areaId)
-      : []
-  );
+
   const affected = layout.areas.filter(
     ({ areaId }) =>
       resizedIds.has(areaId) ||
       reshapedIds.has(areaId) ||
       reclassifiedCaverns.has(areaId) ||
       changedBiomes.has(areaId) ||
-      upgradedCaverns.has(areaId) ||
       changedAreas.has(areaId) ||
       !nextAreas.has(areaId)
   );
@@ -280,7 +255,7 @@ export function prepareDungeonInteriorEdit(
     const expected = createInteriorAreaTerrain(
       layout.plan,
       areaId,
-      terrainOptions(map, undefined, layout.connectorFixtureVersion ?? 0)
+      terrainOptions(map, undefined, layout.connectorFixtureVersion)
     );
     if (
       input.creatures.some(
@@ -348,7 +323,7 @@ export function prepareDungeonInteriorEdit(
     const areaBiome = interiorAreaBiome(nextPlan, area, defaultBiome);
     const areaSeed = hash32(`${template.terrain.seed}:${area.id}`);
     const generated = createInteriorAreaTerrain(nextPlan, area.id, {
-      ...terrainOptions(template, areaSeed, layout.connectorFixtureVersion ?? 0, areaBiome),
+      ...terrainOptions(template, areaSeed, layout.connectorFixtureVersion, areaBiome),
       ...(area.shape && CAVERN_BIOME_KEYS.includes(areaBiome)
         ? { recipeVersion: PLANNED_CAVERN_HEIGHTFIELD_VERSION }
         : {}),
@@ -524,7 +499,7 @@ export function prepareDungeonInteriorEdit(
       map.grid.rows = area.depthFeet / 5;
     }
     const generated = createInteriorAreaTerrain(nextPlan, areaId, {
-      ...terrainOptions(map, undefined, layout.connectorFixtureVersion ?? 0, areaBiome),
+      ...terrainOptions(map, undefined, layout.connectorFixtureVersion, areaBiome),
       ...(area.shape && CAVERN_BIOME_KEYS.includes(areaBiome)
         ? { recipeVersion: PLANNED_CAVERN_HEIGHTFIELD_VERSION }
         : {}),

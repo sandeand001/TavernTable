@@ -81,13 +81,13 @@ export function validateShaftOpenings(plan) {
 }
 
 export function plannedInteriorHatches(scene, geometryForMap, { mapIds = null } = {}) {
-  if (!(scene.interiorLayouts || []).some((layout) => layout.connectorFixtureVersion >= 3))
+  if (!(scene.interiorLayouts || []).some((layout) => layout.connectorFixtureVersion === 4))
     return [];
   const maps = new Map((scene.maps || []).map((map) => [map.id, map]));
   const passages = new Map((scene.logicalPassages || []).map((passage) => [passage.id, passage]));
   const hatches = [];
   for (const layout of scene.interiorLayouts || []) {
-    if (![3, 4].includes(layout.connectorFixtureVersion)) continue;
+    if (!layout.connectorFixtureVersion === 4) continue;
     const areaMaps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
     const areas = new Map(layout.plan.areas.map((area) => [area.id, area]));
     const floors = new Map(layout.plan.floors.map((floor) => [floor.id, floor.elevationFeet]));

@@ -5,6 +5,33 @@ const EDGES = [
   { dx: -1, dy: 0, from: [0, 1], to: [0, 0] },
 ];
 
+function exteriorCells(cells) {
+  const occupied = new Set(cells.map((cell) => `${cell.gridX},${cell.gridY}`));
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const cell of cells) {
+    minX = Math.min(minX, cell.gridX - 1);
+    maxX = Math.max(maxX, cell.gridX + 1);
+    minY = Math.min(minY, cell.gridY - 1);
+    maxY = Math.max(maxY, cell.gridY + 1);
+  }
+  const queue = [[minX, minY]];
+  const outside = new Set([`${minX},${minY}`]);
+  for (let cursor = 0; cursor < queue.length; cursor++)
+    for (const { dx, dy } of EDGES) {
+      const x = queue[cursor][0] + dx,
+        y = queue[cursor][1] + dy;
+      const key = `${x},${y}`;
+      if (x < minX || x > maxX || y < minY || y > maxY || occupied.has(key) || outside.has(key))
+        continue;
+      outside.add(key);
+      queue.push([x, y]);
+    }
+  return outside;
+}
+
 export class MovementRangeOverlay {
   constructor(three, scene, capacity, tileSize) {
     this.three = three;
@@ -30,8 +57,27 @@ export class MovementRangeOverlay {
   update(range, spatial, getTerrainHeight = null, floorOffset = this.tileSize * 0.008) {
     if (!Number.isFinite(floorOffset) || floorOffset < 0)
       throw new Error('Movement outline floor clearance is invalid');
-    if (range.travelMode === 'fly' && typeof getTerrainHeight !== 'function') {
+    if (
+      range.travelMode === 'fly' &&
+      range.distanceMetric !== 'physical' &&
+      typeof getTerrainHeight !== 'function'
+    ) {
       throw new Error('A ground-projected flight outline requires terrain heights');
+    }
+    if (range.distanceMetric === 'physical') {
+      const contour = range.outlineSegmentsFeet;
+      if (!contour) {
+        this.hide();
+        return;
+      }
+      if (!Array.isArray(contour) || contour.length % 6 || !contour.every(Number.isFinite))
+        throw new Error('The physical movement perimeter has invalid coordinates');
+      const unit = this.tileSize / FEET_PER_GRID_SQUARE;
+      const positions = contour.map(
+        (coordinate, index) => coordinate * unit + (index % 3 === 1 ? floorOffset : 0)
+      );
+      this._updatePositions(positions);
+      return;
     }
     const positions = [];
     const stairStep = (cell) =>
@@ -47,6 +93,15 @@ export class MovementRangeOverlay {
         surfaceNeighbors.get(key).push(cell);
       }
     }
+    const levelKey = (cell) => (range.layered ? Math.round(cell.heightFeet * 1e6) : 'ground');
+    const levels = new Map();
+    for (const cell of range.tiles.values()) {
+      if (stairStep(cell)) continue;
+      const key = levelKey(cell);
+      if (!levels.has(key)) levels.set(key, []);
+      levels.get(key).push(cell);
+    }
+    const exterior = new Map([...levels].map(([key, cells]) => [key, exteriorCells(cells)]));
     const corners = new Map();
     const wallEdges = new Map();
     const wallCorners = new Set();
@@ -82,6 +137,7 @@ export class MovementRangeOverlay {
       if (!corners.has(key)) corners.set(key, { x: world.x, z: world.z, heights: new Set() });
       corners.get(key).heights.add(y);
     };
+    const drawnCells = new Set();
     for (const cell of range.tiles.values()) {
       if (
         range.layered &&
@@ -91,6 +147,9 @@ export class MovementRangeOverlay {
             !range.visibleLayers.includes(cell.layerId)))
       )
         continue;
+      const cellKey = `${cell.gridX},${cell.gridY}@${levelKey(cell)}`;
+      if (drawnCells.has(cellKey)) continue;
+      drawnCells.add(cellKey);
       const height =
         range.travelMode === 'fly' ? getTerrainHeight(cell.gridX, cell.gridY) : cell.height;
       if (!Number.isFinite(height)) throw new Error('Movement outline terrain height is invalid');
@@ -104,6 +163,7 @@ export class MovementRangeOverlay {
         )
           continue;
         const wall = wallEdges.get(`${cell.gridX},${cell.gridY}>${neighborKey}`);
+        if (!wall && !exterior.get(levelKey(cell))?.has(neighborKey)) continue;
         if (
           wall?.intervals.some(
             ([low, high]) => cell.height >= low - 1e-9 && cell.height <= high + 1e-9
@@ -159,6 +219,10 @@ export class MovementRangeOverlay {
         }
       }
     }
+    this._updatePositions(positions);
+  }
+
+  _updatePositions(positions) {
     const geometry = new this.three.BufferGeometry();
     geometry.setAttribute('position', new this.three.Float32BufferAttribute(positions, 3));
     if (positions.length) geometry.computeBoundingSphere();
@@ -199,3 +263,4 @@ function subtractIntervals([low, high], intervals) {
   if (cursor < high - 1e-9) result.push([cursor, high]);
   return result.filter(([start, end]) => end > start + 1e-9);
 }
+import { FEET_PER_GRID_SQUARE } from '../../config/TokenMovementConfig.js';

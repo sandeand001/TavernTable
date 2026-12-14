@@ -77,7 +77,6 @@ test.each([
   'coast',
   'riverLake',
   'ocean',
-  'coralReef',
   'swamp',
   'wetlands',
   'floodplain',

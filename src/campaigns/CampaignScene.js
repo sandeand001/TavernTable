@@ -1,6 +1,6 @@
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 import { restoreCombat } from '../entities/characters/combat/persistence.js';
-import { copyRollSummary } from '../systems/dice/rollSummary.js';
+import { validateMovementRules } from '../entities/creatures/movement/movementRules.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
@@ -17,6 +17,8 @@ import {
   buildingFloorId,
   buildingSignature,
   buildingDimensions,
+  buildingExteriorDoors,
+  buildingExteriorDoor,
   buildingLevels,
   buildingLevelElevation,
   buildingLocalToFeet,
@@ -216,22 +218,14 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     const visibility = terrain.sceneryVisibility;
     if (
       !record(visibility) ||
-      Object.keys(visibility).some(
-        (key) =>
-          !(
-            visibility.version === 2 ? ['version', 'models', 'sightOwners'] : ['version', 'models']
-          ).includes(key)
-      ) ||
-      ![1, 2].includes(visibility.version) ||
+      Object.keys(visibility).some((key) => !['version', 'models', 'sightOwners'].includes(key)) ||
+      visibility.version !== 2 ||
       !Array.isArray(visibility.models) ||
       visibility.models.length > 50000 ||
-      (visibility.version === 2 &&
-        (!Array.isArray(visibility.sightOwners) ||
-          visibility.sightOwners.length !== (terrain.sightBounds?.length ?? 0) ||
-          new Set(visibility.sightOwners).size !== visibility.sightOwners.length ||
-          visibility.sightOwners.some(
-            (index) => !integer(index, 0, terrain.placeables.length - 1)
-          )))
+      !Array.isArray(visibility.sightOwners) ||
+      visibility.sightOwners.length !== (terrain.sightBounds?.length ?? 0) ||
+      new Set(visibility.sightOwners).size !== visibility.sightOwners.length ||
+      visibility.sightOwners.some((index) => !integer(index, 0, terrain.placeables.length - 1))
     )
       failure('scenery visibility');
     const modelKeys = new Set();
@@ -298,6 +292,7 @@ export function reuseSceneGeometry(previousLibrary, nextLibrary) {
 export function validateScene(scene, { ruleset, library }) {
   if (!record(scene) || ![1, 2, 3].includes(scene.version) || scene.ruleset !== ruleset)
     failure('version or ruleset');
+  const movementRules = validateMovementRules(scene.movementRules);
   const boards = new Map();
   const previousGeometry = sceneGeometryByLibrary.get(library);
   let legacyBoard = null;
@@ -414,9 +409,23 @@ export function validateScene(scene, { ruleset, library }) {
             passage.building?.ownerMapId === owner.id &&
             passage.building.structureId === spec.id
         );
+        const primary = links.find(
+          ({ building }) => building.entryId === undefined || building.entryId === 'main'
+        );
+        const profile = getHearthfoldVillageSupport(spec);
+        const legacyRoadOnly =
+          primary?.kind === 'outside' &&
+          profile?.portcullis &&
+          links.every((link) => !profile.wallWalkEntrances.includes(link.building.entryId));
+        const entrances = buildingExteriorDoors(spec).filter(
+          (entry) => !legacyRoadOnly || !profile.wallWalkEntrances.includes(entry.id)
+        );
         if (
           owner.building ||
-          links.length !== 1 ||
+          links.length !== entrances.length ||
+          new Set(links.map(({ building }) => building.entryId ?? 'main')).size !==
+            entrances.length ||
+          !primary ||
           scene.maps.some(
             (map) =>
               map.building?.ownerMapId === owner.id &&
@@ -425,7 +434,26 @@ export function validateScene(scene, { ruleset, library }) {
           )
         )
           failure('separate building doorway');
-        const ground = byId.get(links[0].ends[1].mapId);
+        const ground = byId.get(primary.ends[1].mapId);
+        const layout = (scene.interiorLayouts || []).find(({ areas }) =>
+          areas.some(({ mapId }) => mapId === ground.id)
+        );
+        if (
+          links.some((link) => {
+            const target = byId.get(link.ends[1].mapId);
+            const entry = buildingExteriorDoor(spec, link.building.entryId);
+            return (
+              (target.id !== ground.id &&
+                !layout?.areas.some(({ mapId }) => mapId === target.id)) ||
+              Math.abs(
+                target.originFeet.y -
+                  ground.originFeet.y -
+                  buildingLevelElevation(spec, entry.floor)
+              ) > 1e-5
+            );
+          })
+        )
+          failure('separate building doorway destinations');
         for (const window of (scene.logicalPassages || []).filter(
           (passage) =>
             passage.version === 6 &&
@@ -461,16 +489,16 @@ export function validateScene(scene, { ruleset, library }) {
   }
   const shaftHoles = new Map();
   for (const layout of scene.interiorLayouts || []) {
-    if (![2, 3, 4].includes(layout.connectorFixtureVersion)) continue;
+    if (!layout.connectorFixtureVersion === 4) continue;
     const areaMaps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
     for (const connection of layout.plan.connections) {
       const flight =
-        layout.connectorFixtureVersion >= 4 &&
+        layout.connectorFixtureVersion === 4 &&
         ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind);
       if (
         !['ladder', 'rope'].includes(connection.kind) &&
         !flight &&
-        !(layout.connectorFixtureVersion >= 3 && connection.kind === 'trap-door')
+        !(layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door')
       )
         continue;
       for (const end of connection.ends) {
@@ -581,8 +609,11 @@ export function validateScene(scene, { ruleset, library }) {
     if (
       creature.pose.kind === 'flight' &&
       !geometry &&
-      creature.pose.world.y <=
-        terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit + 1e-7
+      (movementRules.walking === 'physical'
+        ? creature.pose.world.y <
+          terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit - 1e-7
+        : creature.pose.world.y <=
+          terrain.heights[creature.gridY][creature.gridX] * terrain.worldElevationUnit + 1e-7)
     ) {
       failure('flight altitude');
     }
@@ -609,14 +640,20 @@ export function validateScene(scene, { ruleset, library }) {
         if (!support || Math.abs(support.heightFeet - y) > 1e-4) failure('creature floor support');
       } else if (creature.pose.kind === 'flight') {
         const inset = 1e-5;
-        const square = {
-          min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
-          max: {
-            x: (creature.gridX + 1) * 5 - inset,
-            y: y + 5,
-            z: (creature.gridY + 1) * 5 - inset,
-          },
-        };
+        const square =
+          movementRules.walking === 'physical'
+            ? {
+                min: { x: x - 0.5, y, z: z - 0.5 },
+                max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+              }
+            : {
+                min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
+                max: {
+                  x: (creature.gridX + 1) * 5 - inset,
+                  y: y + 5,
+                  z: (creature.gridY + 1) * 5 - inset,
+                },
+              };
         const inShaft = shaftHoles
           .get(creature.mapId)
           ?.some(
@@ -733,22 +770,6 @@ export function validateScene(scene, { ruleset, library }) {
     scene.creatures.find((creature) => creature.id === selection).mapId !== scene.view.mapId
   )
     failure('focused creature map');
-  if (!Array.isArray(scene.rollLog) || scene.rollLog.length > 50) failure('shared roll log');
-  for (const entry of scene.rollLog) {
-    if (
-      !record(entry) ||
-      typeof entry.message !== 'string' ||
-      entry.message.length > 10000 ||
-      typeof entry.type !== 'string' ||
-      entry.type.length > 100 ||
-      typeof entry.timestamp !== 'string' ||
-      entry.timestamp.length > 100 ||
-      !Number.isFinite(entry.id)
-    )
-      failure('shared roll log');
-    if (entry.rollResult !== null && entry.rollResult !== undefined)
-      copyRollSummary(entry.rollResult);
-  }
   restoreCombat(scene.combat, placeholders, library);
   for (const effect of scene.combat.effects || [])
     if (
@@ -793,4 +814,7 @@ export function decodeScene(text, context) {
 }
 import { mapLocationId, validateCampaignLocations } from './CampaignLocations.js';
 import { mappedWindowConnection, validateLogicalPassages } from './CampaignLogicalPassages.js';
-import { hearthfoldVillageNativeLevels } from '../config/assets/HearthfoldVillageAssets.js';
+import {
+  hearthfoldVillageNativeLevels,
+  getHearthfoldVillageSupport,
+} from '../config/assets/HearthfoldVillageAssets.js';

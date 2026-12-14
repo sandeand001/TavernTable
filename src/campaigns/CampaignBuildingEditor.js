@@ -66,7 +66,7 @@ export class CampaignBuildingEditor {
       return null;
     if (gm.campaignWorld?.getMap(gm.campaignMapId).building)
       throw new Error('Return to the exterior map to edit the building assembly');
-    const options = { completedActionsOnly: true, rollLog: gm.sceneAutosave?.getRollLog() || [] };
+    const options = { completedActionsOnly: true };
     const capturedBefore = captureReadyCampaignScene(gm, library, {
       ...options,
       ...(restoreContext?.cavernGeneration

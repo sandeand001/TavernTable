@@ -663,6 +663,76 @@ const SOURCE_PACKS = [
     ],
   },
   {
+    id: 'hearthfold-interiors',
+    group: 'biome-structures',
+    name: 'Hearthfold Interiors',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-interiors-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 525,
+    distinctAssets: 244,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-interiors'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-building-furnishings',
+        consumer: 'src/campaigns/HearthfoldCityResidencesReview.js',
+        detail:
+          'Purpose-specific domestic storage, washing, kitchen fixtures and noble furnishings',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-loot-items',
+    group: 'biome-structures',
+    name: 'Hearthfold Loot & Items',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-loot-items-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 243,
+    distinctAssets: 104,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-loot-items'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-craft-stock',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale jewelry, metals, workshop samples, food and records',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-castle-fortress',
+    group: 'biome-structures',
+    name: 'Hearthfold Castle & Fortress',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/hearthfold-castle-fortress-pack',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 231,
+    distinctAssets: 92,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-castle-fortress'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-civic-furnishings',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Source-sized hall tables, council chairs, civic bell, high lighting and heraldry',
+      },
+    ],
+  },
+  {
     id: 'hearthfold-village',
     group: 'biome-structures',
     name: 'Hearthfold Village',
@@ -728,6 +798,35 @@ const SOURCE_PACKS = [
         role: 'private-pilot-native-defences',
         consumer: 'src/terrain/generation/HearthfoldVillageSupport.js',
         detail: 'Authored palisade lookout, gate, walls, campaign furniture and road equipment',
+      },
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-care-and-garrison',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale treatment cots, washstands, campaign storage and training props',
+      },
+    ],
+  },
+  {
+    id: 'hearthfold-armor-wearables',
+    group: 'biome-structures',
+    name: 'Hearthfold Armor & Wearables',
+    creator: 'Bluefrost Lowpoly',
+    sourceURL: 'https://bluefrost-lowpoly.itch.io/',
+    license: 'Hearthfold Asset License; no standalone redistribution',
+    noticeFile: 'assets/terrain/source-packs/hearthfold/SOURCE-NOTICE.txt',
+    modelFiles: 201,
+    distinctAssets: 84,
+    formats: ['fbx', 'glb', 'blend'],
+    runtimeAssets: HEARTHFOLD_SCENERY_ASSETS.filter(
+      ({ sourcePack }) => sourcePack === 'hearthfold-armor-wearables'
+    ).map(({ id }) => id),
+    use: [
+      {
+        variants: ['town', 'city'],
+        role: 'private-pilot-garrison-equipment',
+        consumer: 'src/campaigns/HearthfoldCityCommerceReview.js',
+        detail: 'Original-scale dressed armour stands, helmet racks and repair stock',
       },
     ],
   },
@@ -819,8 +918,4 @@ export const ASSET_SOURCE_CATALOG = Object.freeze(
 
 export function getSourcePack(id) {
   return ASSET_SOURCE_CATALOG.find((pack) => pack.id === id) || null;
-}
-
-export function getRepresentativeSourcePack(assetId) {
-  return ASSET_SOURCE_CATALOG.find((pack) => pack.runtimeAssets.includes(assetId)) || null;
 }

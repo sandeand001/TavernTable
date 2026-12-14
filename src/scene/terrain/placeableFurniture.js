@@ -30,6 +30,8 @@ export function furnitureTargets(pool) {
         Math.hypot(forward.x, forward.z) < 1e-6
       )
         throw new Error('Furniture requires a finite, upright instance transform');
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const bounds = mesh.geometry.boundingBox.clone().applyMatrix4(matrix);
       for (const berth of profile.bunks ?? [profile]) {
         const point = new three.Vector3(0, berth.surfaceY, 0).applyMatrix4(matrix);
         if (![point.x, point.y, point.z].every(Number.isFinite))
@@ -40,6 +42,7 @@ export function furnitureTargets(pool) {
           kind: profile.kind,
           modelKey: model,
           floor: { x: floor.x, y: floor.y, z: floor.z },
+          bounds: { min: { ...bounds.min }, max: { ...bounds.max } },
           point: { x: point.x, y: point.y, z: point.z },
           heading: Math.atan2(forward.x, forward.z) + (profile.kind === 'sleep' ? Math.PI : 0),
           ...(berth.level
@@ -115,8 +118,8 @@ export function pickFurnitureByRay(pool, raycaster) {
     .filter((mesh) => mesh && isVisible(mesh));
   const hit = raycaster.intersectObjects(meshes, false)[0];
   if (!hit) return null;
-  const target = targets.find(
-    (entry) => entry.mesh === hit.object && entry.index === hit.instanceId
-  );
+  const target = targets
+    .filter((entry) => entry.mesh === hit.object && entry.index === hit.instanceId)
+    .sort((a, b) => Math.abs(a.point.y - hit.point.y) - Math.abs(b.point.y - hit.point.y))[0];
   return target ? { target, distance: hit.distance } : null;
 }

@@ -11,6 +11,7 @@ const { PrivateCampaignAssets } = require('./campaign-assets.js');
 const { createCloudHttpHandler } = require('./cloud-http.js');
 const { HostResources } = require('../host-resources.js');
 const { resolvePublicFile } = require('../public-files.js');
+const { localBrowserImports } = require('../browser-modules.js');
 const { validateApplicationRuntime } = require('../../src/campaigns/CloudRuntime.js');
 const { loadProtectedAssetKeys } = require('./protected-assets.js');
 const { SceneryModels } = require('../scenery-models.js');
@@ -56,7 +57,7 @@ async function createCloudDevHost({
       process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
     );
     sceneryModels = new SceneryModels({ root, protectedAssetKeys });
-    const index = await fs.readFile(path.join(root, 'index.html'), 'utf8');
+    const index = localBrowserImports(await fs.readFile(path.join(root, 'index.html'), 'utf8'));
     if ([...index.matchAll(runtimeTag)].length !== 1)
       throw new Error('The application shell requires exactly one JSON runtime tag');
     const manifest = JSON.parse(
@@ -105,7 +106,11 @@ async function createCloudDevHost({
           throw error;
         }
         const first = pathname.split('/').filter(Boolean)[0];
-        if (pathname !== '/' && pathname !== '/index.html' && !['src', 'assets'].includes(first))
+        if (
+          pathname !== '/' &&
+          pathname !== '/index.html' &&
+          !['src', 'assets', 'vendor'].includes(first)
+        )
           throw denied(404, 'not-found', 'File not found.');
         const file = await resolvePublicFile(root, pathname);
         const shell = pathname === '/' || pathname === '/index.html';

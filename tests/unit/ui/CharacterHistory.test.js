@@ -193,15 +193,14 @@ test('a separate history rail stays outside customizable sections and switches b
   expect(labels()).toEqual(['Dodge']);
   history().querySelector('[data-history-filter="all"]').click();
   expect(labels()).toEqual(['Dodge', 'Dash']);
-  const legacyLayout = {
-    sectionOrder: ['recent', 'skills', 'action'],
+  const layout = {
+    sectionOrder: ['favorites', 'action'],
     cardOrder: {},
     favorites: [],
   };
-  library.layouts.savePage(token.characterSheetId, 'combat', legacyLayout);
+  library.layouts.savePage(token.characterSheetId, 'combat', layout);
   sheets.root.querySelector('[data-sheet-section="combat"]').click();
-  expect(sheets.root.querySelector('[data-play-section="recent"]')).toBeNull();
-  expect(library.layouts.page(token.characterSheetId, 'combat')).toEqual(legacyLayout);
+  expect(history().closest('.sheet-editor-primary')).toBeNull();
   sheets.root.querySelector('[data-sheet-section="noncombat"]').click();
   expect(labels()).toEqual(['Dodge', 'Dash']);
 });

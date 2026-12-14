@@ -244,7 +244,7 @@ test('Wizard Arcane Recovery is optional, budgeted and once per declared game da
   ).toBe(1);
 });
 
-test('portable backups preserve rest usage under a new ID and legacy backups start with unspent dice', () => {
+test('current portable backups preserve rest usage under a new ID', () => {
   const characters = library();
   const id = characters.create('Nora');
   characters.edit(id, { classId: 'fighter', level: 5, hp: { max: 30, current: 5 } });
@@ -259,18 +259,6 @@ test('portable backups preserve rest usage under a new ID and legacy backups sta
     characters.rest.status(copy).resources.find((resource) => resource.id === 'second-wind')
       .remaining
   ).toBe(0);
-  const legacy = characters.import(
-    JSON.stringify({
-      format: 'taverntable-character',
-      version: 1,
-      character: characters.get(id),
-    })
-  );
-  expect(characters.rest.status(legacy).hitDice.spent).toBe(0);
-  expect(
-    characters.rest.status(legacy).resources.find((resource) => resource.id === 'second-wind')
-      .remaining
-  ).toBe(1);
 });
 
 test.each([{ 6: 1 }, { 3: 2 }, { 1: 4 }, { 1: -1 }, { 1: 0.5 }, {}])(

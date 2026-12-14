@@ -82,6 +82,25 @@ test('clicking the actual seat selects its floor cell, not ground projected behi
   expect(result.world.z).toBeCloseTo(4.8, 6);
 });
 
+test.each([
+  ['hearthfold-crafts-stool-log-smith-01', 0.225],
+  ['hearthfold-crafts-stool-noble-cushion-01', 0.23972069],
+])(
+  'the authored %s seat is pickable and enterable at its measured contact height',
+  (modelKey, surfaceY) => {
+    const { gm, pool, mesh } = fixture();
+    pool._metadata.get('chair').get(0).source.modelKey = modelKey;
+    mesh.geometry.dispose();
+    mesh.geometry = new three.BoxGeometry(0.25, 0.02, 0.25).translate(0, surfaceY - 0.01, 0);
+    const picked = new PickingService({ gameManager: gm }).pickGroundSync(100, 100);
+    expect(picked.furnitureId).toBe('chair:0');
+    expect(pool.furnitureTargets()[0].point.y).toBeCloseTo(2 + surfaceY * 2, 6);
+    expect(blocksCreatureMovement({ type: 'structure', modelKey })).toBe(false);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
+  }
+);
+
 test('one bunk instance exposes two separately transformed mattress targets', () => {
   const { pool } = fixture();
   pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-inn-bunk-bed';
@@ -93,6 +112,54 @@ test('one bunk instance exposes two separately transformed mattress targets', ()
   expect(upper.id).not.toBe(lower.id);
   expect(upper.point.y - lower.point.y).toBeGreaterThan(0.8);
   expect(upper.bunk.world).toEqual(lower.bunk.world);
+});
+
+test('ray hits select the matching bunk mattress instead of always choosing the lower berth', () => {
+  const { pool, mesh } = fixture();
+  pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-inn-bunk-bed';
+  pool._revision++;
+  mesh.geometry.dispose();
+  const mattresses = [0.25012, 0.66504].map((height) =>
+    new three.BoxGeometry(0.5, 0.02, 0.9).translate(0, height - 0.01, 0).toNonIndexed()
+  );
+  mesh.geometry = new three.BufferGeometry();
+  mesh.geometry.setAttribute(
+    'position',
+    new three.Float32BufferAttribute(
+      mattresses.flatMap((geometry) => [...geometry.getAttribute('position').array]),
+      3
+    )
+  );
+  for (const target of pool.furnitureTargets()) {
+    const ray = new three.Raycaster(
+      new three.Vector3(target.point.x, target.point.y + 0.15, target.point.z),
+      new three.Vector3(0, -1, 0)
+    );
+    expect(pool.pickFurnitureByRay(ray).target.id).toBe(target.id);
+  }
+  for (const geometry of mattresses) geometry.dispose();
+  mesh.geometry.dispose();
+  mesh.material.dispose();
+});
+
+test('the treatment cot is pickable and enterable at its measured canvas rather than its raised frame', () => {
+  const { gm, pool, mesh } = fixture();
+  pool._metadata.get('chair').get(0).source.modelKey = 'hearthfold-services-cot-camp-01';
+  pool._revision++;
+  mesh.geometry.dispose();
+  mesh.geometry = new three.BoxGeometry(0.25, 0.02, 0.6).translate(0, 0.18566225, 0);
+  const picked = new PickingService({ gameManager: gm }).pickGroundSync(100, 100);
+  expect(picked.furnitureId).toBe('chair:0');
+  const [target] = pool.furnitureTargets();
+  expect(target.point.y).toBeCloseTo(2 + 0.19566225 * 2, 6);
+  expect(
+    blocksCreatureMovement({
+      type: 'structure',
+      modelKey: 'hearthfold-services-cot-camp-01',
+    })
+  ).toBe(false);
+  mesh.geometry.dispose();
+  mesh.material.dispose();
 });
 
 test('scenery and foreground creatures occlude furniture destinations', () => {

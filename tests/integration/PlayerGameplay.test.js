@@ -1,11 +1,13 @@
+/** @jest-environment node */
+import { createTestWorkspace } from '../helpers/campaignWorkspace.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { webcrypto, randomUUID } from 'node:crypto';
-import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../src/campaigns/CampaignWorkspace.js';
+import { promisify, TextDecoder } from 'node:util';
+
 import CombatSession from '../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.js';
 import { testIndexedDB } from '../helpers/indexedDB.js';
@@ -22,13 +24,11 @@ import {
 import { prepareDungeonInteriorScene } from '../../src/campaigns/InteriorDungeonAssembly.js';
 import { prepareDungeonInteriorEdit } from '../../src/campaigns/InteriorDungeonEditing.js';
 import { createShapedInteriorAreaWalls } from '../../src/campaigns/InteriorDungeonWalls.js';
-import { createInteriorAreaTerrain } from '../../src/campaigns/InteriorAreaTerrain.js';
 import { interiorStairLayout } from '../../src/campaigns/InteriorStairGeometry.js';
 import {
   buildingJoinConnections,
   reconcileBuildingScene,
 } from '../../src/campaigns/BuildingAssembly.js';
-import { DatabaseSync } from 'node:sqlite';
 import {
   decodePlayerTerrainBuffer,
   validatePlayerState,
@@ -36,6 +36,8 @@ import {
 } from '../../src/campaigns/PlayerPublicProtocol.js';
 import { facingAngleFromDirection } from '../../src/entities/creatures/TokenMovement.js';
 import { validateAuthoritativeRoll } from '../../src/systems/dice/AuthoritativeDiceReplay.js';
+import { createStructure, structureVolumes } from '../../src/terrain/ConstructionBlueprints.js';
+import { createHearthfoldCityWall } from '../../src/terrain/HearthfoldCityWalls.js';
 
 const root = path.resolve(__dirname, '..', '..');
 globalThis.TextDecoder ??= TextDecoder;
@@ -213,11 +215,12 @@ async function table(
     sceneTransform,
   } = {}
 ) {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
-    fetch: fetchBundledResource,
+  const baseURL = host.url + '/';
+  const workspace = await createTestWorkspace({
+    fetch: (input) => fetchBundledResource(input, { baseURL }),
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
+    baseURL,
   });
   let records;
   let scene;
@@ -469,12 +472,105 @@ test.each(['2014', '2024'])(
       },
     ]);
     expect(lateDecision.status).toBe(400);
-    expect(result.state.publicScene.updates.filter((entry) => entry.kind === 'emote')).toEqual([
+    expect(
+      result.state.publicScene.updates.filter(
+        (entry) => entry.kind === 'emote' && entry.commandId === command.commandId
+      )
+    ).toEqual([
       expect.objectContaining({
+        commandId: command.commandId,
         tokenId: 'token-1',
         ...result.receipt.attackResponse.visual,
       }),
     ]);
+  },
+  30000
+);
+
+test.each(['climb', 'fly'])(
+  'an authenticated player uses real %s movement onto a native exterior wall without an interior or free teleport',
+  async (mode) => {
+    let access;
+    const { campaignId, player } = await table('2024', {
+      gridSize: 20,
+      npcPosition: { gridX: 19, gridY: 19 },
+      characterUpdates: {
+        speed: 60,
+        ...(mode === 'fly' ? { fallTraits: { flySpeed: 60, hover: true } } : {}),
+      },
+      sceneTransform: (scene, library) => {
+        const spec = createStructure(
+          createHearthfoldCityWall({ id: 'outside-wall', xFeet: 32.5, zFeet: 50, bays: 2 })
+        );
+        scene.version = 2;
+        scene.terrain.geometry = {
+          version: 4,
+          volumes: structureVolumes(spec),
+          structures: [spec],
+        };
+        const saved = CampaignWorld.fromScene(scene, { ruleset: '2024', library }).save();
+        const world = CampaignWorld.fromScene(saved, { ruleset: '2024', library });
+        access = world.getOutdoorWalkAccesses('map-main')[3];
+        const point = {
+          x: access.pointFeet.x / 5,
+          y: mode === 'fly' ? 1 : 0,
+          z: (spec.zFeet - (mode === 'fly' ? 6.6 : 4.6)) / 5,
+        };
+        Object.assign(saved.creatures[0], {
+          gridX: Math.floor(point.x),
+          gridY: Math.floor(point.z),
+          pose: { kind: mode === 'fly' ? 'flight' : 'ground', world: point },
+        });
+        saved.view.camera.target = { ...point };
+        return saved;
+      },
+    });
+    const state = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    expect(state.body.error).toBeUndefined();
+    expect(state.status).toBe(200);
+    const before = state.body.result;
+    expect(() => validatePlayerState(before)).not.toThrow();
+    expect(
+      before.publicScene.assets.outdoorWalkAccesses.some((entry) => entry.id === access.id)
+    ).toBe(true);
+    const commandId = randomUUID();
+    const traverse = (connectionId) =>
+      player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId,
+          sceneRevision: before.sceneRevision,
+          charactersRevision: before.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'traverse',
+          payload: { connectionId },
+          view: { mapId: 'map-main', assetKey: before.publicScene.assetKey },
+        },
+      ]);
+    const denied = await traverse(`${access.id}-forged`);
+    expect(denied.status).toBe(422);
+    const moved = await traverse(access.id);
+    expect(moved.body.error).toBeUndefined();
+    expect(moved.status).toBe(200);
+    expect(() => validatePlayerCommandResult(moved.body.result)).not.toThrow();
+    const receipt = moved.body.result.receipt;
+    expect(receipt.placement).toMatchObject({ mapId: 'map-main', pose: { kind: 'ground' } });
+    expect(receipt.placement.pose.world.y * 5).toBeCloseTo(14);
+    expect(receipt.costFeet).toBeGreaterThanOrEqual(mode === 'climb' ? 28 : 9);
+    expect(receipt.costFeet).toBeLessThanOrEqual(60);
+    expect(receipt.motion.route.length).toBeGreaterThan(1);
+    expect(
+      receipt.motion.route.some(
+        (point) => point.pose.kind === (mode === 'climb' ? 'grip' : 'flight')
+      )
+    ).toBe(true);
+    const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+    expect(canonical.maps).toHaveLength(1);
+    expect(canonical.creatures.find((actor) => actor.id === 'token-1').pose).toEqual(
+      receipt.placement.pose
+    );
   },
   30000
 );
@@ -834,11 +930,9 @@ test('a player cannot spoof the reverse direction of a one-way portal', async ()
   expect(saved.creatures.find(({ id }) => id === 'token-1')).toMatchObject({ gridX: 3, gridY: 3 });
 }, 30000);
 
-test.each(
-  ['ladder', 'rope'].flatMap((kind) => [1, 2, 3].map((fixtureVersion) => [kind, fixtureVersion]))
-)(
-  'a generated multi-floor Dungeon preserves private rooms during %s travel with fixture version %s after reopening',
-  async (kind, fixtureVersion) => {
+test.each(['ladder', 'rope'])(
+  'a current multi-floor Dungeon preserves private rooms during %s travel after reopening',
+  async (kind) => {
     let shaftId;
     let upperId;
     const { campaignId, player, invite } = await table('2024', {
@@ -899,19 +993,6 @@ test.each(
           mapId: 'map-main',
           seed: 42,
         });
-        const layout = prepared.scene.interiorLayouts[0];
-        if (layout.connectorFixtureVersion !== fixtureVersion) {
-          layout.connectorFixtureVersion = fixtureVersion;
-          for (const { areaId, mapId } of layout.areas) {
-            const map = prepared.scene.maps.find(({ id }) => id === mapId);
-            map.terrain.geometry = createInteriorAreaTerrain(plan, areaId, {
-              biomeKey: 'dungeon',
-              seed: map.terrain.seed,
-              feetPerLevel: (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize,
-              connectorFixtureVersion: fixtureVersion,
-            }).geometry;
-          }
-        }
         if (kind === 'rope') {
           const edited = JSON.parse(JSON.stringify(plan));
           edited.connections[0].kind = 'rope';
@@ -971,12 +1052,11 @@ test.each(
         .find(({ id }) => id === 'map-main')
         .terrain.geometry.volumes.some(({ id }) => id.includes(`:shaft:${kind}:`))
     ).toBe(true);
-    if (fixtureVersion >= 2)
-      expect(
-        savedScene.maps
-          .find(({ id }) => id === upperId)
-          .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
-      ).toBe(true);
+    expect(
+      savedScene.maps
+        .find(({ id }) => id === upperId)
+        .terrain.geometry.volumes.some(({ throughTerrain }) => throughTerrain)
+    ).toBe(true);
     await stopFixtureHost();
     await startFixtureHost();
     const joined = await request(
@@ -2896,6 +2976,110 @@ test.each([
     gridY: 1,
   });
 });
+
+test.each([
+  ['clear floor beside furniture', null, 200],
+  ['a solid part away from its interaction anchor', { id: 'terrain', x: 11.25, y: 0, z: 6 }, 422],
+  ['the registered furniture interaction', { id: 'terrain', x: 11, y: 0, z: 6 }, 200],
+  ['a chair beside another blocking chair', { id: 'terrain', x: 11, y: 0, z: 6 }, 200, true],
+])(
+  'measured furniture permits %s without blocking its entire tile',
+  async (_label, surface, status, blockExit = false) => {
+    const { campaignId, player } = await table('2024', {
+      sceneTransform: (scene) => {
+        scene.terrain.placeables.push({
+          type: 'structure',
+          modelKey: 'hearthfold-cottage-chair',
+          gridX: 2,
+          gridY: 1,
+          gridOffsetX: -0.3,
+          gridOffsetY: -0.3,
+          angleRadians: 0,
+          persistedScale: { x: 1, y: 1, z: 1 },
+        });
+        scene.terrain.coverBounds = [
+          {
+            min: { x: 2.1, y: 0, z: 1.1 },
+            max: { x: 2.3, y: 0.6, z: 1.3 },
+          },
+        ];
+        scene.terrain.sceneryVisibility = {
+          version: 2,
+          sightOwners: [],
+          models: [
+            {
+              modelKey: 'hearthfold-cottage-chair',
+              supportMinY: 0,
+              bounds: { min: { x: -0.1, y: 0, z: -0.1 }, max: { x: 0.1, y: 0.6, z: 0.1 } },
+            },
+          ],
+        };
+        if (blockExit) {
+          scene.terrain.placeables.push({
+            ...scene.terrain.placeables.at(-1),
+            gridX: 2,
+            gridY: 2,
+            gridOffsetX: 0,
+            gridOffsetY: 0,
+          });
+          scene.terrain.coverBounds.push({
+            min: { x: 2.4, y: 0, z: 2.4 },
+            max: { x: 2.6, y: 0.6, z: 2.6 },
+          });
+        }
+        return scene;
+      },
+    });
+    const before = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+    const moved = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: before.body.result.sceneRevision,
+        charactersRevision: before.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'move',
+        payload: {
+          target: { mapId: 'map-main', gridX: 2, gridY: 1, ...(surface ? { surface } : {}) },
+        },
+      },
+    ]);
+    expect(moved.status).toBe(status);
+    if (surface && status === 200) {
+      expect(moved.body.result.receipt.placement.pose.world).toEqual({ x: 2.2, y: 0, z: 1.2 });
+      const seated = await player.request('playerState', [{ observerTokenId: 'token-1' }]);
+      const savedBeforeDeparture = (await host.request('readScene', [campaignId])).body.result;
+      const departed = await player.request('playerCommand', [
+        campaignId,
+        {
+          version: 1,
+          commandId: randomUUID(),
+          sceneRevision: seated.body.result.sceneRevision,
+          charactersRevision: seated.body.result.revision,
+          observerTokenId: 'token-1',
+          tokenId: 'token-1',
+          kind: 'move',
+          payload: {
+            target: {
+              mapId: 'map-main',
+              gridX: 2,
+              gridY: 2,
+              surface: { id: 'terrain', x: 12.6, y: 0, z: 12.5 },
+            },
+          },
+        },
+      ]);
+      expect(departed.status).toBe(blockExit ? 422 : 200);
+      if (blockExit)
+        expect((await host.request('readScene', [campaignId])).body.result).toEqual(
+          savedBeforeDeparture
+        );
+      else expect(departed.body.result.receipt.placement).toMatchObject({ gridX: 2, gridY: 2 });
+    }
+  }
+);
 
 test.each([
   ['source-cave-stalagmite', 'source-cave-stalagmite', 200],
@@ -6003,28 +6187,52 @@ test('a real receipt persistence failure rolls back scene, character conditions 
     kind: 'stand',
     payload: {},
   };
-  const database = new DatabaseSync(path.join(dataDirectory, 'campaigns.sqlite'));
-  try {
-    database.exec(
-      "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  const receiptFixture = async (sql) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [
+        '-e',
+        `
+          const { DatabaseSync } = require('node:sqlite');
+          const database = new DatabaseSync(process.argv[1]);
+          try {
+            database.exec(process.argv[2]);
+            process.stdout.write(JSON.stringify(
+              database.prepare('SELECT count(*) AS count FROM player_commands').get()
+            ));
+          } finally {
+            database.close();
+          }
+        `,
+        path.join(dataDirectory, 'campaigns.sqlite'),
+        sql,
+      ],
+      { cwd: root, timeout: 15000, maxBuffer: 100000 }
     );
+    return JSON.parse(stdout).count;
+  };
+  // Keep native SQLite fixture handles outside Jest's VM.
+  await receiptFixture(
+    "CREATE TRIGGER authority_fixture_receipt_failure BEFORE INSERT ON player_commands BEGIN SELECT RAISE(ABORT, 'Fixture receipt persistence failed'); END"
+  );
+  try {
     const failed = await player.request('playerCommand', [campaignId, command]);
     expect(failed.status).toBe(500);
     expect(failed.body.error).toBe(
       'The host could not save/read campaign data. Check its terminal and retry.'
     );
     expect((await host.request('readCharacters', [campaignId])).body.result).toEqual(saved);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(0);
-    database.exec('DROP TRIGGER authority_fixture_receipt_failure');
+    expect(await receiptFixture('')).toBe(0);
+    await receiptFixture('DROP TRIGGER authority_fixture_receipt_failure');
     const applied = await player.request('playerCommand', [campaignId, command]);
     expect(applied.status).toBe(200);
     const replay = await player.request('playerCommand', [campaignId, command]);
     expect(replay.body.result.outcome).toBe('duplicate');
     const canonical = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
     expect(canonical.combat.states[0].movementSpent).toBe(15);
-    expect(database.prepare('SELECT count(*) AS count FROM player_commands').get().count).toBe(1);
+    expect(await receiptFixture('')).toBe(1);
   } finally {
-    database.close();
+    await receiptFixture('DROP TRIGGER IF EXISTS authority_fixture_receipt_failure');
   }
 }, 30000);
 
@@ -6230,9 +6438,10 @@ test('a grounded grappled player still presents a committed attack', async () =>
     expect(used.status).toBe(200);
     if (!used.body.result.receipt.rerollRequired) break;
   }
-  expect(used.body.result.receipt.visual).toEqual({
-    actionId: 'action-punch',
-    animationKey: 'actionPunch',
+  expect(used.body.result.receipt.visual).toMatchObject({
+    actionId: 'combat-unarmed-right',
+    animationKey: 'combatUnarmedRight',
+    resolution: { targetId: 'token-2', result: expect.stringMatching(/^(hit|miss)$/) },
   });
 }, 30000);
 

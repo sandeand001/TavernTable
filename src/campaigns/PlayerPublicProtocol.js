@@ -13,7 +13,6 @@ import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisio
 import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
-  SHAPED_CAVERN_EXTERIOR_VERSION,
   SHAPED_CAVERN_RECIPE_VERSION,
 } from '../terrain/generation/CavernInteriors.js';
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
@@ -109,7 +108,14 @@ export function sealPlayerAssets(assets) {
 export function validatePlayerAssets(assets) {
   if (sealedAssets.has(assets)) return assets;
   if (
-    !only(assets, ['location', 'maps', 'connections', 'doorPanels', 'logicalPassages']) ||
+    !only(assets, [
+      'location',
+      'maps',
+      'connections',
+      'doorPanels',
+      'logicalPassages',
+      'outdoorWalkAccesses',
+    ]) ||
     !only(assets.location, ['id', 'name']) ||
     !id(assets.location.id) ||
     typeof assets.location.name !== 'string' ||
@@ -162,7 +168,9 @@ export function validatePlayerAssets(assets) {
         'renderStyle',
         'exteriorCavern',
         'exteriorWallModelKey',
+        'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
+        'portcullises',
       ])
     )
       invalid();
@@ -173,7 +181,9 @@ export function validatePlayerAssets(assets) {
         map.stairNavigationPoints.length > 10000 ||
         map.stairNavigationPoints.some(
           (entry) =>
-            !point(entry) ||
+            !only(entry, ['x', 'y', 'z', 'distanceCost']) ||
+            !['x', 'y', 'z'].every((axis) => Number.isFinite(entry[axis])) ||
+            (entry.distanceCost !== undefined && entry.distanceCost !== true) ||
             entry.x < 0 ||
             entry.z < 0 ||
             entry.x >= map.grid.cols * 5 ||
@@ -182,6 +192,38 @@ export function validatePlayerAssets(assets) {
         ))
     )
       invalid('The public stair navigation is invalid');
+    if (map.terrain.portcullises !== undefined) {
+      if (!Array.isArray(map.terrain.portcullises) || map.terrain.portcullises.length > 256)
+        invalid('The public portcullis models are invalid');
+      const gates = new Set();
+      for (const gate of map.terrain.portcullises) {
+        if (
+          !only(gate, [
+            'id',
+            'modelKey',
+            'positionFeet',
+            'angleRadians',
+            'scaleFeet',
+            'dropFeet',
+            'center',
+          ]) ||
+          !id(gate.id) ||
+          gates.has(gate.id) ||
+          gate.modelKey !== 'hearthfold-defences-portcullis-large-01' ||
+          !point(gate.positionFeet) ||
+          !point(gate.center) ||
+          !Number.isFinite(gate.angleRadians) ||
+          !Number.isFinite(gate.scaleFeet) ||
+          gate.scaleFeet <= 0 ||
+          gate.scaleFeet > 1000000 ||
+          !Number.isFinite(gate.dropFeet) ||
+          gate.dropFeet <= 0 ||
+          gate.dropFeet > 1000000
+        )
+          invalid('The public portcullis model is invalid');
+        gates.add(gate.id);
+      }
+    }
     const geometry = map.terrain.geometry;
     if (
       geometry &&
@@ -234,6 +276,14 @@ export function validatePlayerAssets(assets) {
       invalid('The public interior wall models are invalid');
     if (map.terrain.renderStyle !== undefined && map.terrain.renderStyle !== 'cavern') invalid();
     if (
+      map.terrain.exteriorWallHeightFeet !== undefined &&
+      (map.grid.exteriorWalls !== true ||
+        !Number.isFinite(map.terrain.exteriorWallHeightFeet) ||
+        map.terrain.exteriorWallHeightFeet < 10 ||
+        map.terrain.exteriorWallHeightFeet > 100)
+    )
+      invalid('The public interior wall height is invalid');
+    if (
       map.terrain.exteriorWallModelKey !== undefined &&
       (!Object.hasOwn(HEARTHFOLD_INTERIOR_WALLS, map.terrain.biome) ||
         map.terrain.exteriorWallModelKey !== HEARTHFOLD_INTERIOR_WALLS[map.terrain.biome] ||
@@ -267,10 +317,7 @@ export function validatePlayerAssets(assets) {
       (!only(exterior, ['areaId', 'shape', 'version']) ||
         !id(exterior.areaId) ||
         !exterior.shape ||
-        (exterior.version !== undefined &&
-          ![SHAPED_CAVERN_EXTERIOR_VERSION, SHAPED_CAVERN_RECIPE_VERSION].includes(
-            exterior.version
-          )) ||
+        exterior.version !== SHAPED_CAVERN_RECIPE_VERSION ||
         map.grid.plannedInterior !== true ||
         map.quarterTurns !== 0 ||
         map.terrain.renderStyle !== 'cavern' ||
@@ -321,9 +368,36 @@ export function validatePlayerAssets(assets) {
         invalid();
     }
   const doorIds = new Set();
+  if (assets.outdoorWalkAccesses !== undefined) {
+    if (!Array.isArray(assets.outdoorWalkAccesses) || assets.outdoorWalkAccesses.length > 10000)
+      invalid('The public outdoor walk access is invalid');
+    const accessIds = new Set();
+    for (const access of assets.outdoorWalkAccesses) {
+      const map = maps.get(access.mapId);
+      if (
+        !only(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail']) ||
+        !id(access.id) ||
+        accessIds.has(access.id) ||
+        !map ||
+        typeof access.name !== 'string' ||
+        !['wall-walk', 'gate-parapet', 'parapet-return'].includes(access.kind) ||
+        !point(access.pointFeet) ||
+        typeof access.detail !== 'boolean' ||
+        !(access.surfaceId === null || id(access.surfaceId)) ||
+        access.pointFeet.x < 0 ||
+        access.pointFeet.z < 0 ||
+        access.pointFeet.x >= map.grid.cols * 5 ||
+        access.pointFeet.z >= map.grid.rows * 5 ||
+        Math.abs(access.pointFeet.y) > 1000000
+      )
+        invalid('The public outdoor walk access is invalid');
+      accessIds.add(access.id);
+    }
+  }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render']) ||
+      (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
       !Array.isArray(door.mapIds) ||
@@ -401,9 +475,7 @@ export function validatePlayerAssets(assets) {
       wallArea && CAVERN_SIDES.includes(passage?.side)
         ? side +
           interiorWallSlotSuffix(wallArea, passage) +
-          (passage.kind === 'window' && passage.window?.exterior
-            ? `:window:${passage.window.sillFeet}`
-            : '')
+          (passage.kind === 'window' && passage.window?.exterior ? ':window' : '')
         : side;
     if (portal) {
       if (
@@ -513,11 +585,49 @@ export function validatePlayerAssets(assets) {
         'kind',
         'open',
         'window',
+        'door',
       ]) ||
       !id(passage.id) ||
       passageIds.has(passage.id) ||
       !map ||
       !CAVERN_SIDES.includes(passage.side) ||
+      (passage.door !== undefined &&
+        (passage.kind !== 'door' ||
+          !only(passage.door, [
+            'widthFeet',
+            'heightFeet',
+            'center',
+            'outlineFeet',
+            'mechanism',
+            'openPassage',
+          ]) ||
+          (passage.door.openPassage !== undefined && passage.door.openPassage !== true) ||
+          (passage.door.mechanism !== undefined && passage.door.mechanism !== 'portcullis') ||
+          (passage.door.outlineFeet !== undefined &&
+            (!Array.isArray(passage.door.outlineFeet) ||
+              passage.door.outlineFeet.length < 3 ||
+              passage.door.outlineFeet.length > 64 ||
+              passage.door.outlineFeet.some(
+                (p) =>
+                  !Array.isArray(p) ||
+                  p.length !== 2 ||
+                  !p.every(Number.isFinite) ||
+                  Math.abs(p[0]) > passage.door.widthFeet / 2 + 1e-5 ||
+                  p[1] < 0 ||
+                  p[1] > passage.door.heightFeet + 1e-5
+              ))) ||
+          !Number.isFinite(passage.door.widthFeet) ||
+          passage.door.widthFeet < 0.5 ||
+          passage.door.widthFeet > 100 ||
+          !Number.isFinite(passage.door.heightFeet) ||
+          passage.door.heightFeet < 5 ||
+          passage.door.heightFeet > 100 ||
+          !point(passage.door.center) ||
+          passage.door.center.x < 0 ||
+          passage.door.center.x > map.grid.cols * 5 ||
+          passage.door.center.z < 0 ||
+          passage.door.center.z > map.grid.rows * 5 ||
+          Math.abs(passage.door.center.y) > 1000000)) ||
       passageSides.has(side) ||
       (passage.kind === 'window'
         ? !positioned ||
@@ -534,8 +644,26 @@ export function validatePlayerAssets(assets) {
             'insideFaceFeet',
             'maxCreatureSize',
             'openingOutlineFeet',
+            'frameBoundsFeet',
           ]) ||
           typeof passage.window.exterior !== 'boolean' ||
+          (passage.window.frameBoundsFeet !== undefined &&
+            (passage.window.exterior ||
+              !only(passage.window.frameBoundsFeet, ['min', 'max']) ||
+              !point(passage.window.frameBoundsFeet.min) ||
+              !point(passage.window.frameBoundsFeet.max) ||
+              ['x', 'y', 'z'].some(
+                (axis) =>
+                  passage.window.frameBoundsFeet.min[axis] >=
+                    passage.window.frameBoundsFeet.max[axis] ||
+                  passage.window.frameBoundsFeet.max[axis] -
+                    passage.window.frameBoundsFeet.min[axis] >
+                    100
+              ) ||
+              passage.window.frameBoundsFeet.min.x < -2 ||
+              passage.window.frameBoundsFeet.min.z < -2 ||
+              passage.window.frameBoundsFeet.max.x > map.grid.cols * 5 + 2 ||
+              passage.window.frameBoundsFeet.max.z > map.grid.rows * 5 + 2)) ||
           !Number.isFinite(passage.window.sillFeet) ||
           !Number.isFinite(passage.window.heightFeet) ||
           !Number.isFinite(passage.window.widthFeet) ||
@@ -575,7 +703,11 @@ export function validatePlayerAssets(assets) {
           passage.window.centerFeet < 0 ||
           passage.window.centerFeet >=
             5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
-          (!passage.window.exterior && passage.window.sillFeet + passage.window.heightFeet > 100)
+          (!passage.window.exterior &&
+            (passage.window.sillFeet + passage.window.heightFeet > 100 ||
+              (map.terrain.exteriorWallHeightFeet !== undefined &&
+                passage.window.sillFeet + passage.window.heightFeet >
+                  map.terrain.exteriorWallHeightFeet + 1e-5)))
         : Object.hasOwn(passage, 'window') ||
           ((Object.hasOwn(passage, 'kind') || Object.hasOwn(passage, 'open')) &&
             (passage.kind !== 'door' || typeof passage.open !== 'boolean' || !positioned))) ||
@@ -592,16 +724,40 @@ export function validatePlayerAssets(assets) {
           passage.offsetFeet < 0 ||
           passage.offsetFeet % 5 !== 0 ||
           passage.offsetFeet >=
-            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows) ||
-          passageSlots.get(slot)?.has(passage.offsetFeet))) ||
+            5 * (['north', 'south'].includes(passage.side) ? map.grid.cols : map.grid.rows))) ||
       (!positioned && positionedSides.has(side))
     )
       invalid('The public cavern entrance is invalid');
     passageIds.add(passage.id);
     if (positioned) {
       positionedSides.add(side);
-      if (!passageSlots.has(slot)) passageSlots.set(slot, new Set());
-      passageSlots.get(slot).add(passage.offsetFeet);
+      if (!passageSlots.has(slot)) passageSlots.set(slot, new Map());
+      const offsets = passageSlots.get(slot);
+      if (!offsets.has(passage.offsetFeet)) offsets.set(passage.offsetFeet, []);
+      const ranges = offsets.get(passage.offsetFeet);
+      const bottom =
+        passage.kind === 'window'
+          ? passage.window.sillFeet + (passage.window.exterior ? 0 : (passage.heightFeet ?? 0))
+          : null;
+      const range =
+        passage.kind === 'window'
+          ? { min: bottom, max: bottom + passage.window.heightFeet }
+          : passage.door
+            ? {
+                min: passage.door.center.y,
+                max: passage.door.center.y + passage.door.heightFeet,
+              }
+            : null;
+      if (
+        ranges.some(
+          (other) =>
+            !range || !other || (range.min < other.max - 1e-5 && range.max > other.min + 1e-5)
+        )
+      )
+        invalid(
+          range ? 'The public wall openings overlap' : 'The public cavern entrance is invalid'
+        );
+      ranges.push(range);
     } else passageSides.add(side);
   }
   return assets;
@@ -643,6 +799,37 @@ export function validateBudget(budget) {
     invalid('The public command budget is invalid');
 }
 
+function validateMotionWaypoint(step, previous, kind, maps) {
+  if (step.trajectory === undefined) return validatePlayerPlacement(step, maps);
+  if (
+    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory']) ||
+    kind !== 'walk'
+  )
+    invalid('The physical walking waypoint is invalid');
+  const { trajectory, ...placement } = step;
+  validatePlayerPlacement(placement, maps);
+  if (
+    !only(trajectory, ['kind', 'control1', 'control2']) ||
+    !['line', 'cubic'].includes(trajectory.kind)
+  )
+    invalid('The physical walking trajectory is invalid');
+  if (trajectory.kind === 'line') {
+    if (!only(trajectory, ['kind'])) invalid('A straight trajectory cannot contain controls');
+  } else if (
+    !point(trajectory.control1) ||
+    !point(trajectory.control2) ||
+    previous.mapId !== step.mapId ||
+    previous.pose.kind !== 'ground' ||
+    step.pose.kind !== 'ground' ||
+    Math.abs(previous.pose.world.y - step.pose.world.y) > 1e-6 ||
+    [trajectory.control1, trajectory.control2].some(
+      (point) => Math.abs(point.y - step.pose.world.y) > 1e-6
+    )
+  )
+    invalid('The physical walking curve requires flat same-map controls');
+  return step;
+}
+
 export function validatePlayerMotion(motion, maps = null) {
   if (
     !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
@@ -655,7 +842,11 @@ export function validatePlayerMotion(motion, maps = null) {
   )
     invalid('The public completed motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -673,7 +864,11 @@ export function validateLivePlayerMotion(motion, maps = null) {
   )
     invalid('The public live motion is invalid');
   validatePlayerPlacement(motion.from, maps);
-  for (const step of motion.route) validatePlayerPlacement(step, maps);
+  let previous = motion.from;
+  for (const step of motion.route) {
+    validateMotionWaypoint(step, previous, motion.kind, maps);
+    previous = step;
+  }
   return motion;
 }
 
@@ -836,11 +1031,13 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
   }
   if (receipt.motion) {
     validatePlayerMotion(receipt.motion, maps);
+    const endpoint = { ...receipt.route.at(-1) };
+    delete endpoint.trajectory;
     if (
       !feet(receipt.costFeet) ||
       !receipt.budget ||
       JSON.stringify(receipt.route) !== JSON.stringify(receipt.motion.route) ||
-      JSON.stringify(receipt.placement) !== JSON.stringify(receipt.route.at(-1))
+      JSON.stringify(receipt.placement) !== JSON.stringify(endpoint)
     )
       invalid('The approved route, destination, cost and motion do not agree');
   }
@@ -1186,7 +1383,19 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       new Set(state.doors.map((door) => door?.id)).size !== state.doors.length ||
       state.doors.some(
         (door) =>
-          !only(door, ['id', 'name', 'open', 'locked']) ||
+          !only(door, ['id', 'name', 'open', 'locked', 'control']) ||
+          (door.control !== undefined &&
+            (!only(door.control, ['kind', 'mapId', 'bounds']) ||
+              door.control.kind !== 'portcullis' ||
+              !id(door.control.mapId) ||
+              !only(door.control.bounds, ['min', 'max']) ||
+              !point(door.control.bounds.min) ||
+              !point(door.control.bounds.max) ||
+              ['x', 'y', 'z'].some(
+                (axis) =>
+                  door.control.bounds.max[axis] <= door.control.bounds.min[axis] ||
+                  door.control.bounds.max[axis] - door.control.bounds.min[axis] > 100
+              ))) ||
           !id(door.id) ||
           typeof door.name !== 'string' ||
           typeof door.open !== 'boolean' ||
@@ -1403,6 +1612,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'canUndo',
         'armorClass',
         'movement',
+        'walkingMetric',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1413,7 +1623,8 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       typeof token.canUndo !== 'boolean' ||
       (token.armorClass !== undefined && !Number.isFinite(token.armorClass)) ||
       !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
-      !Object.values(token.movement).every(feet)
+      !Object.values(token.movement).every(feet) ||
+      (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )
       invalid();
     for (const availability of Object.values(token.availability)) {

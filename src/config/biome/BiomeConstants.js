@@ -101,14 +101,14 @@ export const BIOME_GROUPS = {
 
 // ── Derived Lookups ───────────────────────────────────────────
 export const ALL_BIOMES = Object.values(BIOME_GROUPS).flat();
-export const RETIRED_BIOME_FAMILIES = Object.freeze({
-  saltFlats: 'desert',
-  packIce: 'frozen',
-  geyserBasin: 'highlands',
-  coralReef: 'water',
-  petrifiedForest: 'forest',
-  bambooThicket: 'forest',
-});
+export const RETIRED_BIOME_KEYS = Object.freeze([
+  'saltFlats',
+  'packIce',
+  'geyserBasin',
+  'coralReef',
+  'petrifiedForest',
+  'bambooThicket',
+]);
 export const BLOOD_MARSH_MIN_PLANT_LEVEL = -2;
 export const SETTLEMENT_BIOME_KEYS = Object.freeze(BIOME_GROUPS.Settlements.map(({ key }) => key));
 export const CAVERN_BIOME_KEYS = Object.freeze(

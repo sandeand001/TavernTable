@@ -35,7 +35,6 @@ function sameMovementWorld(left, right) {
         combat: null,
         camera: null,
         selection: null,
-        rollLog: null,
         tokenCounters: null,
       }) ===
         JSON.stringify({
@@ -44,7 +43,6 @@ function sameMovementWorld(left, right) {
           combat: null,
           camera: null,
           selection: null,
-          rollLog: null,
           tokenCounters: null,
         });
 }
@@ -126,8 +124,6 @@ export default class CampaignAutosave {
     this.gameManager = gameManager;
     this.library = library;
     this.combat = combat;
-    // Keep saved shared-roll archives independent of the retired sidebar display.
-    this.rollLog = [];
     this.generation = 0;
     this.acknowledged = 0;
     this.ready = false;
@@ -144,15 +140,6 @@ export default class CampaignAutosave {
     this.liveTask = null;
     this.closed = false;
     gameManager.sceneAutosave = this;
-  }
-
-  getRollLog() {
-    return copyJson(this.rollLog);
-  }
-
-  restoreRollLog(entries) {
-    if (!Array.isArray(entries)) throw new Error('The saved shared-roll archive is invalid.');
-    this.rollLog = copyJson(entries);
   }
 
   get dirty() {
@@ -202,7 +189,6 @@ export default class CampaignAutosave {
     try {
       if (scene) {
         await restoreCampaignScene(this.gameManager, scene, this.library, this.combat);
-        this.restoreRollLog(scene.rollLog);
       }
       this.library.bindScene({
         capture: (engine, context) => this._capture(engine, context),
@@ -285,6 +271,24 @@ export default class CampaignAutosave {
     if (this.livePresentations.length > 256)
       this.livePresentations.splice(0, this.livePresentations.length - 256);
     this._scheduleLivePublication();
+  }
+
+  flushCombatTurn() {
+    if (
+      !this.ready ||
+      this.closed ||
+      typeof this.library.store?.publishLivePresentations !== 'function'
+    )
+      return null;
+    const saved = this.library.savedScene ? JSON.parse(this.library.savedScene).combat : null;
+    if (
+      saved?.active === this.combat.active &&
+      saved?.turn === this.combat.turn &&
+      saved?.activeTokenId === (this.combat.activeToken?.id ?? null)
+    )
+      return null;
+    // The queued intent has not moved; saving must not wait for that intent.
+    return this._save({ allowMovementCheckpoint: true });
   }
 
   _scheduleLivePublication() {
@@ -519,7 +523,6 @@ export default class CampaignAutosave {
       await reconcileCampaignScene(gm, scene, this.library, this.combat, {
         preserveMovingActors,
       });
-      this.restoreRollLog(scene.rollLog);
       gm.campaign = this.library.campaign;
       if (gm.campaignContext) gm.campaignContext.campaign = this.library.campaign;
       if (discardLocal) {
@@ -601,14 +604,16 @@ export default class CampaignAutosave {
     const scene = await captureCampaignScene(this.gameManager, engine, {
       ...context,
       combat: context.combat || this.combat,
-      rollLog: this.getRollLog(),
     });
     if (this.sharedConflict) throw this.sharedConflict;
+    const stagedPlacements = context.combat?.scenePlacements ?? null;
     const presentations =
       this.library.store.storageInfo?.kind === 'host' ||
       this.library.store.wantsSharedPresentations?.(this.library.campaign.id) === true
         ? [
-            ...this.gameManager.token3DAdapter.getSharedPresentations(scene),
+            ...this.gameManager.token3DAdapter.getSharedPresentations(scene, {
+              placements: stagedPlacements,
+            }),
             ...this.dicePresentations.values(),
           ]
         : [];
@@ -617,6 +622,7 @@ export default class CampaignAutosave {
       capturedAt,
       scene,
       value: encodeScene(scene, { ruleset: this.library.ruleset, library: engine }),
+      ...(stagedPlacements?.size ? { stagedTokenIds: [...stagedPlacements.keys()] } : {}),
       ...(presentations.length ? { presentations } : {}),
     };
   }
@@ -632,7 +638,10 @@ export default class CampaignAutosave {
         })
       );
     this.gameManager.campaignWorld?.acceptCheckpoint(captured.scene);
-    this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations);
+    this.gameManager.token3DAdapter.acknowledgeSharedPresentations?.(captured.presentations, {
+      scene: captured.scene,
+      stagedTokenIds: captured.stagedTokenIds,
+    });
     for (const entry of captured.presentations || [])
       if (entry.kind === 'dice') this.dicePresentations.delete(entry.commandId);
     this.gameManager.token3DAdapter.clearSharedActorPatches?.();

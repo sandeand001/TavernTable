@@ -2,6 +2,37 @@ import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
 
+test('local support partitions exclude distant boundaries and update after terrain edits', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 100,
+    depthFeet: 100,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'local-wall',
+    bounds: { min: { x: 12.3, y: 0, z: 12.3 }, max: { x: 16.7, y: 5, z: 16.7 } },
+  });
+  geometry.addSolid({
+    id: 'distant-wall',
+    bounds: { min: { x: 12.8, y: 0, z: 80 }, max: { x: 17.2, y: 5, z: 90 } },
+  });
+  const bounds = { min: { x: 10, y: 0, z: 10 }, max: { x: 20, y: 5, z: 20 } };
+  const full = geometry.getPartition();
+  expect(geometry.getPartition(bounds)).toEqual({
+    x: [10, 12.3, 15, 16.7, 20],
+    z: [10, 12.3, 15, 16.7, 20],
+  });
+  expect(geometry.getPartition()).toEqual(full);
+  const clear = { min: { x: 10.1, y: 0, z: 10.1 }, max: { x: 11, y: 5, z: 11 } };
+  expect(geometry.isSpaceClear(clear)).toBe(true);
+  geometry.addSolid({
+    id: 'new-wall',
+    bounds: { min: { x: 10.2, y: 0, z: 10.2 }, max: { x: 10.4, y: 5, z: 10.4 } },
+  });
+  expect(geometry.getPartition(bounds).x).toContain(10.2);
+  expect(geometry.isSpaceClear(clear)).toBe(false);
+});
+
 test('a bridge preserves ground support below its independent upper walkable surface', () => {
   const geometry = new TerrainGeometry({
     widthFeet: 100,
@@ -79,6 +110,72 @@ test('a through-terrain shaft has no artificial bottom and survives save and reo
       bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
     })
   ).toThrow(/rectangular cut/i);
+});
+
+test('a convex through-terrain opening preserves its bounding corners in physics and saved meshes', () => {
+  const options = { widthFeet: 10, depthFeet: 10, getTerrainHeightFeet: () => 0 };
+  const geometry = new TerrainGeometry(options);
+  geometry.carve({
+    id: 'shaped-shaft',
+    throughTerrain: true,
+    bounds: { min: { x: 1, y: -1, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+    shape: {
+      kind: 'prism',
+      points: [
+        { x: 2, z: 1 },
+        { x: 3, z: 2 },
+        { x: 2, z: 3 },
+        { x: 1, z: 2 },
+      ],
+    },
+  });
+  const saved = geometry.save();
+  const reopened = new TerrainGeometry(options);
+  reopened.load(saved);
+  expect(reopened.findSupport(2, 2, { belowFeet: 0 })).toBeNull();
+  expect(reopened.findSupport(1.1, 1.1, { belowFeet: 0 }).heightFeet).toBe(0);
+  const cells = reopened.getSolidCells({ floorFeet: -2000 });
+  const contains = (x, z) =>
+    cells.some((cell) =>
+      pointInsideSolid({ x, y: -1500, z }, { ...cell.bounds, planes: cell.planes })
+    );
+  expect(contains(2, 2)).toBe(false);
+  expect(contains(1.1, 1.1)).toBe(true);
+  expect(() =>
+    reopened.carve({
+      id: 'invalid-shaped-shaft',
+      throughTerrain: true,
+      bounds: { min: { x: 5, y: -1, z: 5 }, max: { x: 7, y: 1, z: 7 } },
+      shape: { kind: 'ellipsoid' },
+    })
+  ).toThrow(/rectangular cut|convex prism/i);
+});
+
+test('a normal stair riser fits the swept body without discarding raised headroom', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 10,
+    depthFeet: 10,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'lower-step',
+    layerId: 'stairs',
+    bounds: { min: { x: 1, y: 0, z: 1 }, max: { x: 3.3, y: 1, z: 3 } },
+  });
+  geometry.addSolid({
+    id: 'next-step',
+    layerId: 'stairs',
+    bounds: { min: { x: 3.3, y: 0, z: 1 }, max: { x: 5, y: 1.5, z: 3 } },
+  });
+  const start = { x: 2, y: 1, z: 2 };
+  const end = { x: 3, y: 1, z: 2 };
+  expect(geometry.isSweptSpaceClear(start, end, 0.5, 1, 6)).toBe(false);
+  expect(geometry.isSweptGroundSpaceClear(start, end, 0.5, 1, 6, 2.5)).toBe(true);
+  geometry.addSolid({
+    id: 'low-headroom',
+    bounds: { min: { x: 1, y: 6.4, z: 1 }, max: { x: 5, y: 7, z: 3 } },
+  });
+  expect(geometry.isSweptGroundSpaceClear(start, end, 0.5, 1, 6, 2.5)).toBe(false);
 });
 
 test('a shaft stays open below the finite mesh range when curved terrain is present', () => {

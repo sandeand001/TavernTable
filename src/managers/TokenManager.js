@@ -13,16 +13,13 @@ import {
   findExistingTokenAt as _findExistingTokenAt,
   selectToken as _selectToken,
 } from './token-manager/internals/selection.js';
-// Internals for positioning helpers
-import { snapTokenToGrid as _snapTokenToGrid } from './token-manager/internals/positioning.js';
 // Internals for collection management
 import { addTokenToCollection as _addTokenToCollection } from './token-manager/internals/collection.js';
 // Internals for creature creation
 import { createCreatureByType as _createCreatureByType } from './token-manager/internals/creatures.js';
 // Internals for validation
 import { validateTokenPositions as _validateTokenPositions } from './token-manager/internals/validation.js';
-// Internals for simple state toggles and removal
-import { toggleFacing as _toggleFacing } from './token-manager/internals/facing.js';
+// Internals for removal
 import { removeToken as _removeToken } from './token-manager/internals/removal.js';
 // Internals for placement
 import { placeNewToken as _placeNewToken } from './token-manager/internals/placement.js';
@@ -161,13 +158,6 @@ export class TokenManager {
     }
   }
 
-  /**
-   * Toggle token facing direction
-   */
-  toggleFacing() {
-    return _toggleFacing(this);
-  }
-
   rotateToken(tokenEntry, deltaRadians) {
     return _rotateToken(this, tokenEntry, deltaRadians);
   }
@@ -222,17 +212,9 @@ export class TokenManager {
     }
   }
 
-  // ── Creature Creation & Snapping ───────────────────────
+  // Creature creation
   createCreatureByType(type) {
     return _createCreatureByType(this, type);
-  }
-
-  /**
-   * Snap a token to the nearest grid center
-   * @param {Object} token - Token sprite to snap
-   */
-  snapToGrid(token, pointerLocalX = null, pointerLocalY = null) {
-    return _snapTokenToGrid(this, token, pointerLocalX, pointerLocalY);
   }
 
   // ── Collection & Interactions ──────────────────────────

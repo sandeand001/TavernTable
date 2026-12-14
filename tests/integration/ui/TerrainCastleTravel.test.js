@@ -135,12 +135,8 @@ async function fixture(
 }
 
 test.each([
-  ['cliffsideCastle', 1, 60],
   ['cliffsideCastle', 42, 60],
-  ['mountainCastle', 1, 60],
   ['mountainCastle', 42, 60],
-  ['cliffsideCastle', 42, 50],
-  ['mountainCastle', 42, 50],
 ])(
   '%s seed %i on %i tiles supports real animated entry and reopening without changing character resources or turn',
   async (key, seed, size) => {

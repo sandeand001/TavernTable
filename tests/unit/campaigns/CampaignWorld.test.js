@@ -45,6 +45,32 @@ test('connected-map checkpoints round-trip through the campaign scene format', (
   expect(decodeScene(encodeScene(saved, validation), validation)).toEqual(saved);
 });
 
+test('physical walking is an explicit persisted opt-in without resnapping existing actors', () => {
+  const validation = context();
+  const world = CampaignWorld.fromScene(sceneState(), validation);
+  const before = world.save();
+  expect(world.getMovementRules().walking).toBe('grid');
+  world.setWalkingMetric('physical');
+  const saved = world.save();
+  expect(saved.movementRules).toEqual({ version: 1, walking: 'physical' });
+  expect(saved.creatures).toEqual(before.creatures);
+  expect(saved.combat).toEqual(before.combat);
+  const reopened = CampaignWorld.fromScene(
+    decodeScene(encodeScene(saved, validation), validation),
+    validation
+  );
+  expect(reopened.getMovementRules().walking).toBe('physical');
+});
+
+test('unknown movement rules fail rather than silently selecting another distance policy', () => {
+  const validation = context();
+  const saved = CampaignWorld.fromScene(sceneState(), validation).save();
+  saved.movementRules = { version: 1, walking: 'unknown' };
+  expect(() => encodeScene(saved, validation)).toThrow(/movement/i);
+  saved.movementRules = { version: 2, walking: 'physical' };
+  expect(() => encodeScene(saved, validation)).toThrow(/movement/i);
+});
+
 test('warm scene validation reuses static geometry but still checks each actor against current terrain', () => {
   const validation = context();
   const checkpoint = CampaignWorld.fromScene(sceneState(), validation).save();

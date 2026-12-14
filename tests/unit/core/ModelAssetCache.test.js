@@ -103,6 +103,48 @@ test('GLTF/GLB descriptors use the scene root and keep later variants retryable'
   expect(cache._pruneFBXArtifacts).not.toHaveBeenCalled();
 });
 
+test.each([false, true])(
+  'authored GLB motion survives model caching without sharing instance poses (protected: %s)',
+  async (protectedModel) => {
+    const cache = new ModelAssetCache();
+    cache._three = three;
+    cache._postProcess = jest.fn();
+    cache._centerAndGround = jest.fn();
+    cache._registry.mill = {
+      path: 'mill.glb',
+      format: 'GLB',
+      ...(protectedModel ? { protectedKeyId: 'fixture-key' } : {}),
+    };
+    const scene = new three.Group();
+    const wheel = new three.Object3D();
+    wheel.name = 'MillWheel';
+    scene.add(wheel);
+    const clip = new three.AnimationClip('Loop', 1, [
+      new three.QuaternionKeyframeTrack('MillWheel.quaternion', [0, 1], [0, 0, 0, 1, 0, 0, 1, 0]),
+    ]);
+    const gltf = { scene, animations: [clip] };
+    cache.loadProtectedGltf = jest.fn().mockResolvedValue(gltf);
+    cache._ensureGLTFLoaderCtor = jest.fn().mockResolvedValue(
+      class {
+        load(_url, done) {
+          done(gltf);
+        }
+      }
+    );
+    const first = await cache.getModel('mill');
+    const second = await cache.getModel('mill');
+    expect(first.animations).toHaveLength(1);
+    const mixer = new three.AnimationMixer(first);
+    mixer.clipAction(first.animations[0]).play();
+    mixer.setTime(0.5);
+    expect(first.getObjectByName('MillWheel').quaternion.z).toBeGreaterThan(0.5);
+    expect(second.getObjectByName('MillWheel').quaternion.z).toBe(0);
+    expect(scene.getObjectByName('MillWheel').quaternion.z).toBe(0);
+    mixer.stopAllAction();
+    mixer.uncacheRoot(first);
+  }
+);
+
 test('Hearthfold modular floors retain their authored pivot and two-square footprint', () => {
   const cache = new ModelAssetCache();
   const model = new three.Group();

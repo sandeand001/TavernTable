@@ -1,6 +1,7 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
+
 import { campaignRecordCharacterId } from '../../../src/campaigns/CampaignCharacters.js';
 import PlayerCharacterSheets from '../../../src/ui/sessions/PlayerCharacterSheets.js';
 import { fetchBundledResource } from '../../helpers/bundledResources.js';
@@ -9,8 +10,7 @@ import { testIndexedDB } from '../../helpers/indexedDB.js';
 globalThis.TextDecoder ??= TextDecoder;
 
 test('a returning player opens and edits an assigned saved sheet without creating a character or gaining gameplay controls', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

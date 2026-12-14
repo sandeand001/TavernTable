@@ -112,30 +112,6 @@ test.each(['residential', 'civic', 'fortress'])(
   }
 );
 
-test('version-one spacing and pre-layout saved buildings keep exactly their old dimensions', () => {
-  for (const windowLayout of [undefined, createWindowLayout('fortress')]) {
-    const spec = createStructure({
-      id: 'old',
-      kind: 'building',
-      xFeet: 100,
-      zFeet: 100,
-      lengthFeet: 60,
-      widthFeet: 45,
-      heightFeet: 30,
-      building: { version: 2, ...(windowLayout ? { windowLayout } : {}) },
-    });
-    const before = buildingWindows(spec);
-    expect(before.every((w) => w.widthFeet === 5 && w.heightFeet === 5 && w.sillFeet === 2)).toBe(
-      true
-    );
-    const engine = new TerrainEngine(50, 50);
-    engine.placeStructure(spec);
-    const restored = new TerrainEngine(1, 1);
-    restored.load(engine.save());
-    expect(buildingWindows(restored.geometry.getStructures()[0])).toEqual(before);
-  }
-});
-
 test('a generated tall hall window remains one editable feature with real per-floor connections and intact floor slabs', () => {
   const engine = new TerrainEngine(50, 50),
     spec = hall();

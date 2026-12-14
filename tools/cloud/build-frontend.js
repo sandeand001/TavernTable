@@ -386,7 +386,6 @@ async function verifyCloudFrontend(output) {
   const manifest = JSON.parse(
     await fs.readFile(path.join(publicRoot, 'frontend-manifest.json'), 'utf8')
   );
-  const retired = manifest.retiredReleases === undefined ? [] : manifest.retiredReleases;
   if (
     manifest.version !== 1 ||
     !validDigest(manifest.release) ||
@@ -394,14 +393,11 @@ async function verifyCloudFrontend(output) {
     JSON.stringify(manifest.compatibility) !== JSON.stringify(COMPATIBILITY) ||
     JSON.stringify(manifest.assetProvenance) !== JSON.stringify(PROVENANCE) ||
     !Array.isArray(manifest.releases) ||
-    manifest.releases.length < 1 ||
-    manifest.releases.length > 2 ||
+    manifest.releases.length !== 1 ||
     manifest.releases[0] !== manifest.release ||
     manifest.releases.some((value) => !validDigest(value)) ||
     new Set(manifest.releases).size !== manifest.releases.length ||
-    !Array.isArray(retired) ||
-    retired.some((value) => !validDigest(value) || manifest.releases.includes(value)) ||
-    new Set(retired).size !== retired.length ||
+    manifest.retiredReleases !== undefined ||
     !Array.isArray(manifest.files) ||
     !manifest.files.length
   )
@@ -431,30 +427,14 @@ async function verifyCloudFrontend(output) {
       !validDigest(file.sha256) ||
       !Number.isSafeInteger(file.bytes) ||
       file.bytes < 0 ||
-      (file.rewrite !== undefined &&
-        (typeof file.rewrite !== 'string' ||
-          file.source === 'index.html' ||
-          file.rewrite !== `releases/${manifest.release}/${file.source}`)) ||
+      file.rewrite !== undefined ||
       names.has(file.path)
     )
       throw invalid('A package file is outside the declared public release');
     names.add(file.path);
   }
-  const filesByPath = new Map(manifest.files.map((file) => [file.path, file]));
   const physicalNames = new Set();
   for (const file of manifest.files) {
-    if (file.rewrite) {
-      const target = filesByPath.get(file.rewrite);
-      if (
-        !target ||
-        target.rewrite !== undefined ||
-        target.source !== file.source ||
-        target.sha256 !== file.sha256 ||
-        target.bytes !== file.bytes
-      )
-        throw invalid('A retained package rewrite does not resolve to identical content');
-      continue;
-    }
     const filename = diskPath(publicRoot, file.path);
     if ((await fs.realpath(filename)) !== filename || !(await fs.lstat(filename)).isFile())
       throw invalid('A public package file is not a regular contained file');
@@ -470,7 +450,7 @@ async function verifyCloudFrontend(output) {
   }
   for (const release of manifest.releases) {
     const entry = `releases/${release}/index.html`;
-    if (!names.has(entry)) throw invalid('Every retained release requires its own entry shell');
+    if (!names.has(entry)) throw invalid('The current release requires its own entry shell');
     const dom = new JSDOM(await fs.readFile(diskPath(publicRoot, entry), 'utf8'));
     try {
       const tags = dom.window.document.querySelectorAll('[id="taverntable-runtime"]');
@@ -480,10 +460,10 @@ async function verifyCloudFrontend(output) {
         tags[0].type !== 'application/json' ||
         dom.window.document.querySelector('meta[name="taverntable-build"]')?.content !== release
       )
-        throw invalid('A retained entry shell has invalid runtime/build metadata');
+        throw invalid('The current entry shell has invalid runtime/build metadata');
       const runtime = productionRuntime(JSON.parse(tags[0].textContent));
       if (digest(JSON.stringify(runtime)) !== manifest.runtimeDigest)
-        throw invalid('A retained entry shell changed its account/API runtime');
+        throw invalid('The current entry shell changed its account/API runtime');
     } finally {
       dom.window.close();
     }
@@ -495,24 +475,22 @@ async function verifyCloudFrontend(output) {
   )
     throw invalid('The public output contains an undeclared file');
   const hosting = JSON.parse(await fs.readFile(path.join(root, 'firebase.json'), 'utf8'));
-  const expected = hostingConfiguration(manifest.release, retired, manifest.releases.slice(1));
+  const expected = hostingConfiguration(manifest.release);
   if (JSON.stringify(hosting) !== JSON.stringify(expected))
     throw invalid('The Hosting configuration does not match the reviewed static-only package');
   return manifest;
 }
 
-function hostingConfiguration(release, retired = [], retained = []) {
+function hostingConfiguration(release) {
   const configuration = {
     hosting: {
       public: 'public',
       ignore: [],
-      redirects: ['/', '/index.html', ...retired.map((id) => `/releases/${id}/index.html`)].map(
-        (source) => ({
-          source,
-          destination: `/releases/${release}/index.html`,
-          type: 302,
-        })
-      ),
+      redirects: ['/', '/index.html'].map((source) => ({
+        source,
+        destination: `/releases/${release}/index.html`,
+        type: 302,
+      })),
       headers: [
         {
           source: '**',
@@ -533,16 +511,10 @@ function hostingConfiguration(release, retired = [], retained = []) {
       ],
     },
   };
-  if (retained.length) {
-    configuration.hosting.rewrites = retained.map((previous) => ({
-      source: `/releases/${previous}/:path*`,
-      destination: `/releases/${release}/:path`,
-    }));
-  }
   return configuration;
 }
 
-async function buildCloudFrontend({ root, output, runtime, previous = null }) {
+async function buildCloudFrontend({ root, output, runtime }) {
   root = await fs.realpath(root);
   output = path.resolve(output);
   const parentOfRoot = path.relative(output, root);
@@ -601,13 +573,6 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
     Buffer.from('\n\n'),
     await fs.readFile(await sourceFile(root, 'assets/FRONTEND-NOTICES.txt')),
   ]);
-  const old = previous === null ? null : await verifyCloudFrontend(previous);
-  if (old && old.runtimeDigest !== runtimeDigest)
-    throw invalid('A retained release must use the same explicit account/API runtime');
-  const releases = old && old.release !== release ? [release, old.release] : [release];
-  const retiredReleases = [...new Set([...(old?.retiredReleases || []), ...(old?.releases || [])])]
-    .filter((id) => !releases.includes(id))
-    .sort();
   await fs.mkdir(path.dirname(output), { recursive: true });
   let staging = await fs.mkdtemp(path.join(path.dirname(output), '.frontend-package-'));
   try {
@@ -628,27 +593,10 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
       }
       records.push({ path: relative, source: file.source, ...(await fileDigest(target)) });
     }
-    const currentBySource = new Map(records.map((record) => [record.source, record]));
-    if (old && old.release !== release) {
-      for (const file of old.files.filter((file) =>
-        file.path.startsWith(`releases/${old.release}/`)
-      )) {
-        const current = currentBySource.get(file.source);
-        if (current && current.bytes === file.bytes && current.sha256 === file.sha256) {
-          records.push({ ...file, rewrite: current.path });
-        } else {
-          const target = diskPath(publicRoot, file.path);
-          await fs.mkdir(path.dirname(target), { recursive: true });
-          await fs.copyFile(diskPath(path.join(previous, 'public'), file.path), target);
-          records.push(file);
-        }
-      }
-    }
     const manifest = {
       version: 1,
       release,
-      releases,
-      retiredReleases,
+      releases: [release],
       runtimeDigest,
       compatibility: COMPATIBILITY,
       externalModules: application.externals,
@@ -662,8 +610,7 @@ async function buildCloudFrontend({ root, output, runtime, previous = null }) {
     );
     await fs.writeFile(
       path.join(staging, 'firebase.json'),
-      JSON.stringify(hostingConfiguration(release, retiredReleases, releases.slice(1)), null, 2) +
-        '\n'
+      JSON.stringify(hostingConfiguration(release), null, 2) + '\n'
     );
     await verifyCloudFrontend(staging);
     await fs.rename(staging, output);
@@ -690,7 +637,6 @@ async function main() {
       'firebase-config': { type: 'string' },
       'api-origin': { type: 'string' },
       out: { type: 'string' },
-      previous: { type: 'string' },
       verify: { type: 'string' },
     },
   });
@@ -712,13 +658,11 @@ async function main() {
         apiOrigin: values['api-origin'],
         firebase: JSON.parse(await fs.readFile(path.resolve(values['firebase-config']), 'utf8')),
       },
-      previous: values.previous ? path.resolve(values.previous) : null,
     });
   }
   console.log(
     JSON.stringify({
       release: manifest.release,
-      retainedReleases: manifest.releases.length,
       files: manifest.files.length,
       bytes: manifest.files.reduce((sum, file) => sum + file.bytes, 0),
       excludedAssetFiles: manifest.assetSelection?.excludedFiles ?? 0,

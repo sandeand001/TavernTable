@@ -215,9 +215,7 @@ const BIOME_BASE_TRIADS = {
   screeSlope: [0x1d1d1d, 0x595959, 0xdadada],
   glacier: [0x0a1422, 0x2f6e9d, 0xffffff],
   frozenLake: [0x0b1820, 0x2a80a6, 0xbef1ff],
-  packIce: [0x0a1016, 0x3f5f77, 0xe9f6ff],
   beach: [0x6e5e49, 0xbba47b, 0xf2e6c9],
-  coralReef: [0x0b3a44, 0x18b3cf, 0xffc1cf],
   oasis: [0x074339, 0x1aa28e, 0x7ff0e3],
   volcanic: [0x1b0600, 0x8a2a07, 0xffc27a],
   ashWastes: [0x141212, 0x4c4646, 0xccc7c4],
@@ -226,15 +224,11 @@ const BIOME_BASE_TRIADS = {
   savanna: [0x4a2a0f, 0xb88a2e, 0xf1dda3],
   steppe: [0x39452a, 0x768f5e, 0xcfd7b0],
   cedarHighlands: [0x152418, 0x2f6d46, 0x97d7ab],
-  geyserBasin: [0x1a2422, 0x3d877c, 0xf5e089],
-  saltFlats: [0x2a2c2f, 0xcfd6dd, 0xfff3f0],
   thornscrub: [0x2e2216, 0x7e5f3a, 0xdab875],
   bloodMarsh: [0x2a0a0e, 0x70242b, 0xf58b98],
   mysticGrove: [0x1a0e2c, 0x6a37a6, 0xe2c0ff],
   feywildBloom: [0x1f0038, 0x8520b0, 0xffd5ff],
   shadowfellForest: [0x07080b, 0x2a2e37, 0x95a0b0],
-  petrifiedForest: [0x18110e, 0x614b40, 0xd9bea9],
-  bambooThicket: [0x0b2a12, 0x169245, 0x7cef9b],
   orchard: [0x13220b, 0x449636, 0xb2f074],
   deadForest: [0x1a0f07, 0x4a3a2e, 0xa28d7e],
   fungalGrove: [0x120a19, 0x5b2d7a, 0xc59ce8],
@@ -270,13 +264,6 @@ const BIOME_STOP_MAP = {
     { h: 0, color: 0xcfa767 },
     { h: 4, color: 0xebd7a8 },
     { h: 10, color: 0xf7edd3 },
-  ],
-  saltFlats: [
-    { h: -10, color: 0x2a2c2f },
-    { h: -2, color: 0x9fa8b0 },
-    { h: 0, color: 0xdde3e8 },
-    { h: 6, color: 0xfff3f0 },
-    { h: 10, color: 0xffffff },
   ],
   thornscrub: [
     { h: -10, color: 0x2e2216 },
@@ -379,13 +366,6 @@ const BIOME_STOP_MAP = {
     { h: 6, color: 0x83d3eb },
     { h: 10, color: 0xbef1ff },
   ],
-  packIce: [
-    { h: -10, color: 0x0a1016 },
-    { h: -3, color: 0x2f4a5e },
-    { h: 0, color: 0x3f5f77 },
-    { h: 6, color: 0xbfe6fb },
-    { h: 10, color: 0xe9f6ff },
-  ],
   mountain: [
     { h: -10, color: 0x242a30 },
     { h: -4, color: 0x4a5159 },
@@ -433,14 +413,6 @@ const BIOME_STOP_MAP = {
     { h: 0, color: 0x46cbd2 },
     { h: 1, color: 0xd7c5a6 },
     { h: 3, color: 0xf2e6c9 },
-  ],
-  coralReef: [
-    { h: -10, color: 0x0b3a44 },
-    { h: -3, color: 0x14a9cf },
-    { h: -1, color: 0x35d0d4 },
-    { h: 0, color: 0x88efe0 },
-    { h: 2, color: 0xf7b3c6 },
-    { h: 4, color: 0xffeadd },
   ],
   beach: [
     { h: -2, color: 0x6e5e49 },
@@ -533,7 +505,6 @@ export function normalizeBiomeKey(biomeKey) {
   if (lc === 'moor' || lc === 'heath') return 'steppe';
   if (lc === 'chaparral' || lc === 'maquis') return 'savanna';
   if (lc === 'rainforest' || lc === 'tropicalforest') return 'forestTemperate';
-  if (lc === 'monsoonforest') return 'bambooThicket';
   if (lc === 'riparian' || lc === 'delta') return 'floodplain';
   if (lc === 'badlands') return 'screeSlope';
   if (lc === 'karst' || lc === 'limestone') return 'cavern';
@@ -652,11 +623,7 @@ function computePainterlyColor(biomeKey, height, x = 0, y = 0, opts = {}) {
     waterBlend = clamp01(depth * (0.6 * flatness + 0.4 * wetness));
 
     const waterKey =
-      key === 'coast' || key === 'ocean' || key === 'coralReef'
-        ? key
-        : slope < 0.15
-          ? 'riverLake'
-          : 'coast';
+      key === 'coast' || key === 'ocean' ? key : slope < 0.15 ? 'riverLake' : 'coast';
     const shallowHex = getBiomeHeightColor(waterKey, Math.max(hIndex, -2));
     const lchWater = hexToOklch(shallowHex);
 
@@ -686,8 +653,7 @@ function computePainterlyColor(biomeKey, height, x = 0, y = 0, opts = {}) {
     key === 'beach' ||
     key === 'riverLake' ||
     key === 'mangrove' ||
-    key === 'floodplain' ||
-    key === 'coralReef';
+    key === 'floodplain';
   if (beachCandidates) {
     const dist = Math.abs(height - 0.6);
     const band = clamp01(1 - dist / 2.2);
@@ -726,11 +692,7 @@ function computePainterlyColor(biomeKey, height, x = 0, y = 0, opts = {}) {
     const isWetlandish =
       key === 'swamp' || key === 'wetlands' || key === 'mangrove' || key === 'floodplain';
     const isDesertish =
-      key === 'desertHot' ||
-      key === 'desertCold' ||
-      key === 'sandDunes' ||
-      key === 'saltFlats' ||
-      key === 'thornscrub';
+      key === 'desertHot' || key === 'desertCold' || key === 'sandDunes' || key === 'thornscrub';
     if (isWetlandish) {
       lch.L = clamp01(lch.L - 0.04 * moisture);
       lch.C = Math.max(0, lch.C - 0.05 * moisture);
@@ -745,7 +707,6 @@ function computePainterlyColor(biomeKey, height, x = 0, y = 0, opts = {}) {
     key === 'alpine' ||
     key === 'glacier' ||
     key === 'tundra' ||
-    key === 'packIce' ||
     key === 'frozenLake';
   if (coldFamily && height >= SNOW_START_BASE && !belowSea) {
     const northness = Math.cos(aspectRad || 0);

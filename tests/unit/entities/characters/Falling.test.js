@@ -233,7 +233,7 @@ describe.each([
     expect(session.history(token)).toHaveLength(1);
   });
 
-  test('Prone and flight round-trip through backups; old records still load', () => {
+  test('Prone and flight round-trip through current backups', () => {
     prone();
     library.edit(token.characterSheetId, { fallTraits: { flySpeed: 40, hover: true } });
     const imported = library.import(library.export(token.characterSheetId));
@@ -241,10 +241,5 @@ describe.each([
       conditions: ['prone'],
       fallTraits: { flySpeed: 40, hover: true },
     });
-    const old = library.get(token.characterSheetId);
-    delete old.conditions;
-    delete old.fallTraits;
-    localStorage.setItem(`taverntable.character.v1.${old.id}`, JSON.stringify(old));
-    expect(library.get(old.id).name).toBe('Nora');
   });
 });

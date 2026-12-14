@@ -1,26 +1,20 @@
 import { TerrainHeightUtils } from '../../../../src/utils/terrain/TerrainHeightUtils.js';
+import { TERRAIN_CONFIG } from '../../../../src/config/terrain/TerrainConstants.js';
 
 describe('TerrainHeightUtils', () => {
   test('createHeightArray builds correct dimensions and clamps default', () => {
-    const rows = 3,
-      cols = 4,
-      def = 999;
-    const arr = TerrainHeightUtils.createHeightArray(rows, cols, def);
-    expect(arr.length).toBe(rows);
-    expect(arr[0].length).toBe(cols);
-    // Should clamp to internal MIN/MAX range; but at least ensure numbers
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < cols; c++) {
-        expect(Number.isFinite(arr[r][c])).toBe(true);
-      }
-    }
-  });
-
-  test('setSafeHeight respects bounds', () => {
-    const arr = TerrainHeightUtils.createHeightArray(2, 2, 0);
-    const ok = TerrainHeightUtils.setSafeHeight(arr, 1, 1, 3);
-    const bad = TerrainHeightUtils.setSafeHeight(arr, 5, 5, 3);
-    expect(ok).toBe(true);
-    expect(bad).toBe(false);
+    const arr = TerrainHeightUtils.createHeightArray(3, 4, 999);
+    const high = TERRAIN_CONFIG.MAX_HEIGHT;
+    expect(arr).toEqual([
+      [high, high, high, high],
+      [high, high, high, high],
+      [high, high, high, high],
+    ]);
+    arr[0][0] = TERRAIN_CONFIG.MIN_HEIGHT;
+    expect(arr[1][0]).toBe(high);
+    expect(arr[2][0]).toBe(high);
+    expect(TerrainHeightUtils.createHeightArray(1, 2, -999)).toEqual([
+      [TERRAIN_CONFIG.MIN_HEIGHT, TERRAIN_CONFIG.MIN_HEIGHT],
+    ]);
   });
 });

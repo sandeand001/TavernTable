@@ -1,6 +1,7 @@
+import { createTestWorkspace } from '../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import CampaignWorkspace from '../../../src/campaigns/CampaignWorkspace.js';
+
 import { campaignRecordCharacterId } from '../../../src/campaigns/CampaignCharacters.js';
 import CloudAssignedCharacterSheets from '../../../src/ui/sessions/CloudAssignedCharacterSheets.js';
 import { fetchBundledResource } from '../../helpers/bundledResources.js';
@@ -17,8 +18,7 @@ async function until(predicate) {
 }
 
 test('joined sheets use short scoped cloud saves without opening a world or displaying private saved characters', async () => {
-  const seed = await CampaignWorkspace.load({
-    storage: 'browser',
+  const seed = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,

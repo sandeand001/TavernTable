@@ -36,7 +36,7 @@ test.each(CAVERN_BIOME_KEYS)(
     const map = {
       id: 'cavern',
       grid: { tileWorldSize: 1 },
-      terrain: { biome, cavern: { version: 2 }, worldElevationUnit: 0.3 },
+      terrain: { biome, cavern: { version: 7 }, worldElevationUnit: 0.3 },
     };
     const appearance = getMapTerrainAppearance({ getMap: () => map }, map);
     const feetPerLevel = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
@@ -144,7 +144,6 @@ function fixture({ roof = false } = {}) {
     creatures: [observer],
     tokenCounters: base.tokenCounters,
     combat: base.combat,
-    rollLog: [],
     view: { mapId: 'current', focusTokenId: null, camera: base.camera },
     connections: [
       {
@@ -309,7 +308,6 @@ test('a generated castle retains its gabled roof in the exterior player projecti
     creatures: [observer],
     tokenCounters: base.tokenCounters,
     combat: base.combat,
-    rollLog: [],
     view: { mapId: map.id, focusTokenId: observer.id, camera: base.camera },
     connections: [],
   };

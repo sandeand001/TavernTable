@@ -1,7 +1,46 @@
 import { FURNITURE_POSES } from '../../config/FurniturePoseCatalog.js';
 
+function placedFurnitureBounds(model, floor, scale, angle) {
+  // Match the renderer's quaternion composition and Float32 instance matrices.
+  const halfSine = Math.sin(angle / 2);
+  const twiceSine = halfSine + halfSine;
+  const cosine = 1 - halfSine * twiceSine;
+  const sine = Math.cos(angle / 2) * twiceSine;
+  const xx = Math.fround(cosine * scale.x);
+  const xz = Math.fround(sine * scale.z);
+  const zx = Math.fround(-sine * scale.x);
+  const zz = Math.fround(cosine * scale.z);
+  const yy = Math.fround(scale.y);
+  const translation = {
+    x: Math.fround(floor.x),
+    y: Math.fround(floor.y - model.supportMinY * scale.y),
+    z: Math.fround(floor.z),
+  };
+  const bounds = {
+    min: { x: Infinity, y: Infinity, z: Infinity },
+    max: { x: -Infinity, y: -Infinity, z: -Infinity },
+  };
+  for (const x of [model.bounds.min.x, model.bounds.max.x])
+    for (const y of [model.bounds.min.y, model.bounds.max.y])
+      for (const z of [model.bounds.min.z, model.bounds.max.z]) {
+        const point = {
+          x: xx * x + xz * z + translation.x,
+          y: yy * y + translation.y,
+          z: zx * x + zz * z + translation.z,
+        };
+        for (const axis of ['x', 'y', 'z']) {
+          bounds.min[axis] = Math.min(bounds.min[axis], point[axis]);
+          bounds.max[axis] = Math.max(bounds.max[axis], point[axis]);
+        }
+      }
+  return bounds;
+}
+
 export function placedFurniture(map) {
   const tile = map.grid.tileWorldSize;
+  const models = new Map(
+    (map.terrain.sceneryVisibility?.models ?? []).map((model) => [model.modelKey, model])
+  );
   return map.terrain.placeables.flatMap((source) => {
     const profile = Object.hasOwn(FURNITURE_POSES, source.modelKey)
       ? FURNITURE_POSES[source.modelKey]
@@ -20,6 +59,7 @@ export function placedFurniture(map) {
       y: (tile * 4) / 3,
       z: (tile * 4) / 3,
     };
+    const model = models.get(source.modelKey);
     return [
       {
         kind: profile.kind,
@@ -27,6 +67,7 @@ export function placedFurniture(map) {
         floor,
         heading: (source.angleRadians ?? 0) + (profile.kind === 'sleep' ? Math.PI : 0),
         source,
+        ...(model ? { bounds: placedFurnitureBounds(model, floor, scale, angle) } : {}),
         ...(profile.kind === 'sleep' ? { halfWidth: profile.halfWidth * scale.x } : {}),
         ...(profile.ladder
           ? {
@@ -51,9 +92,18 @@ export function placedFurniture(map) {
   });
 }
 
+export function furnitureAtFloor(targets, point) {
+  if (!point) return null;
+  return (
+    targets.find((target) =>
+      ['x', 'y', 'z'].every((axis) => Math.abs(target.floor[axis] - point[axis]) <= 1e-4)
+    ) ?? null
+  );
+}
+
 export function furnitureTraversal(
   targets,
-  { start, tileWorldSize: tile, elevationUnit = 0, bunk = null }
+  { start, tileWorldSize: tile, elevationUnit = 0, bunk = null, distanceMetric = 'grid' }
 ) {
   const cells = new Map();
   for (const target of targets) {
@@ -69,7 +119,11 @@ export function furnitureTraversal(
     };
   const at = (cell) =>
     (cells.get(`${cell.gridX},${cell.gridY}`) ?? []).filter(
-      (target) => Math.abs(target.floor.y - point(cell).y) <= tile * 0.05
+      (target) =>
+        Math.abs(target.floor.y - point(cell).y) <= tile * 0.05 &&
+        (distanceMetric !== 'physical' ||
+          (Math.abs(target.floor.x - point(cell).x) <= 1e-4 &&
+            Math.abs(target.floor.z - point(cell).z) <= 1e-4))
     );
   const inFront = (target, cell, entering) => {
     const world = point(cell);

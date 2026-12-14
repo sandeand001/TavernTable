@@ -135,44 +135,12 @@ test.each([15, 20, 30, 60])(
 );
 
 test('invalid stair settings and offsets outside the actual wall are explicit errors', () => {
+  expect(() => wall({ wallStairVersion: 1 })).toThrow(/stair/i);
   expect(() => wall({ wallStairSide: 'invalid' })).toThrow(/stair/i);
   expect(() => wall({ wallStairDirection: 'invalid' })).toThrow(/stair/i);
   expect(() => wall({ wallStairOffsetFeet: -1 })).toThrow(/stair/i);
   expect(() => wall({ wallStairOffsetFeet: 60 })).toThrow(/stair/i);
   expect(() => wall({ wallStairLayout: 'switchback', heightFeet: 10 })).toThrow(/straight/i);
-});
-
-test('saved pre-layout tall walls retain their original straight stairs until explicitly edited', () => {
-  const spec = createStructure(
-    {
-      id: 'old',
-      kind: 'wall',
-      style: 'battlement',
-      wallStairs: true,
-      xFeet: 160,
-      zFeet: 80,
-      heightFeet: 60,
-      lengthFeet: 245,
-      widthFeet: 15,
-    },
-    { legacy: true }
-  );
-  expect(spec.wallStairLayout).toBeUndefined();
-  expect(wallStairLayout(spec).mode).toBe('straight');
-  expect(structureVolumes(spec).filter((v) => /^old-stair-\d+$/.test(v.id))).toHaveLength(48);
-  const engine = new TerrainEngine(65, 30);
-  engine.load({
-    ...engine.save(),
-    geometry: { version: 3, structures: [spec], volumes: structureVolumes(spec) },
-  });
-  expect(engine.geometry.getStructures()[0].wallStairLayout).toBeUndefined();
-  expect(engine.geometry.save().volumes.filter((v) => /^old-stair-\d+$/.test(v.id))).toHaveLength(
-    48
-  );
-  const saved = engine.save(),
-    restored = new TerrainEngine(65, 30);
-  restored.load(saved);
-  expect(restored.save()).toEqual(saved);
 });
 
 test.each([

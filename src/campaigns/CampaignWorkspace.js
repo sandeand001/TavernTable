@@ -1,4 +1,3 @@
-import CampaignStore from './CampaignStore.js';
 import HostCampaignStore from './HostCampaignStore.js';
 import CloudCampaignClientStore from './CloudCampaignClientStore.js';
 import CampaignCharacters from './CampaignCharacters.js';
@@ -18,10 +17,8 @@ export default class CampaignWorkspace {
     connection: cloudConnection = null,
     uid = null,
   } = {}) {
-    if (!['host', 'browser', 'cloud'].includes(storage))
-      throw new Error(
-        'Choose host or browser campaign storage, or explicit verified cloud storage'
-      );
+    if (!['host', 'cloud'].includes(storage))
+      throw new Error('Choose durable host storage or explicit verified cloud storage');
     if (
       storage === 'cloud' &&
       (typeof cloudConnection?.request !== 'function' || typeof uid !== 'string' || !uid)
@@ -52,19 +49,14 @@ export default class CampaignWorkspace {
             crypto,
             packs: manifest.packs,
           })
-        : host
-          ? new HostCampaignStore({ fetch, baseURL, host, packs: manifest.packs })
-          : new CampaignStore({ indexedDB, packs: manifest.packs });
-    const browserStore =
-      host && indexedDB ? new CampaignStore({ indexedDB, packs: manifest.packs }) : null;
-    return new CampaignWorkspace({ manifest, resources, store, browserStore });
+        : new HostCampaignStore({ fetch, baseURL, host, packs: manifest.packs });
+    return new CampaignWorkspace({ manifest, resources, store });
   }
 
-  constructor({ manifest, resources, store, browserStore = null }) {
+  constructor({ manifest, resources, store }) {
     this.manifest = manifest;
     this.resources = resources;
     this.store = store;
-    this.browserStore = browserStore;
     this.active = null;
   }
 
@@ -124,15 +116,6 @@ export default class CampaignWorkspace {
     return this.importBackup(await this.store.readBackup(id, name));
   }
 
-  browserCampaigns() {
-    return this.browserStore ? this.browserStore.list() : Promise.resolve([]);
-  }
-
-  async copyBrowserCampaign(id) {
-    if (!this.browserStore) throw new Error('No browser campaign storage is connected');
-    return this.importBackup(await this.browserStore.exportBackup(id));
-  }
-
   async finishSession() {
     if (!this.active) return { backupError: null };
     const active = this.active;
@@ -165,6 +148,5 @@ export default class CampaignWorkspace {
     this.active?.autosave?.dispose();
     this.resources.close();
     this.store.close();
-    this.browserStore?.close();
   }
 }

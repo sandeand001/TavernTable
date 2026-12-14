@@ -32,6 +32,76 @@
   placeable removal, dice rolls, character actions or movement.
 - **Creature token**: one logical gameplay instance with a stable ID, grid/world
   position, facing, movement settings and character-sheet tab.
+- **Physical movement (walking/flight preview)**: available movement pays fractional feet
+  along approved routes: supported natural curves when walking and measured
+  3D line segments when flying. The existing 1e-7-foot budget tolerance treats
+  numerical remaining-allowance residue as exhausted without rounding the
+  saved spent-distance ledger. Cubic walking uses analytic tangents for timing;
+  finite differences on microscopic clipped paths can create spurious heading
+  changes and long-lived movement reservations. The grid remains
+  a measurement/authoring aid, not a destination boundary. The unfilled reachable
+  area uses the same routed costs; it is render-only, not movement authority or
+  a traversal-line preview. Its worker uses an immutable terrain/topology snapshot
+  and returns only perimeter coordinates, never permissions or actor state.
+  The perimeter stays visible while its live origin and allowance update.
+  Between interpolated risers it uses the next supported stopping point with
+  that step's remaining cost reserved; the live spent-distance ledger stays
+  continuous. Complete indoor contours must visibly update during movement,
+  not merely queue new worker requests. Ground clearance rejects obstacles in
+  the body band shared by every permitted step-up before clipping support;
+  exact axis-aligned support cells do not need polygon clipping.
+  Destinations exclude each other creature's own footprint at its actual
+  fractional position: 5 by 5 feet for Medium, extending 2.5 feet from its centre.
+  Do not inflate this exclusion by the moving creature's tactical space.
+  Preserve sharp excluded corners; contour interpolation must not cut across them.
+  Perimeters reject impossible standing positions before routed-cost searches,
+  while retaining supported incremental departures from existing overlaps.
+  Physical body/scenery clearance remains separate.
+  Existing overlaps may separate incrementally without automatic relocation,
+  deeper overlap or travel through the other creature.
+  Flight contours describe the current-altitude horizontal reach and project onto
+  physical support below; clear air yields a circle, not a grid square.
+  The version-1 `walking` save/wire key is retained for compatibility and selects
+  this measurement profile for walking and flight.
+  A reserved route is not distance already travelled: combat-triggered guide
+  refreshes wait for the next frame, after the movement playback job is installed.
+  Native stair routes retain intermediate tread checkpoints even below five feet
+  of allowance. A supported same-map tread click uses precise walking, not a
+  whole-connection confirmation. Saved supported ground stops continue only on a
+  new request. Physical stair-connection clicks continue from that pose, measure
+  only the remaining 3D flight, and clip to supported treads without returning to
+  the entrance or offering the legacy whole-flight price. Walking is presented
+  before the committed floor ownership/view changes when ascending. Selecting
+  the highest native tread or landing completes the upstairs handoff, even outside
+  the legacy hit marker. Base-floor and intermediate-tread clicks remain ordinary
+  walking destinations. Native ground-layer landings retain their stair identity.
+  Beginning descent switches to the lower view and stops on its top supported
+  tread with the remaining range; further descent requires a new destination.
+  Gait time and animation weight continue across physical tread checkpoints.
+  Queued stair redirects retain the original walking allowance.
+  Existing owner-side physical wall climbing charges measured 3D segment distance,
+  including its climbing multiplier, without five-foot rounding. Exact ground
+  approaches and safe-hold redirects share that profile. Partial wall grips remain
+  validated saved poses and resume only on a new request. A mantle and its supported
+  landing must be affordable together. Grid climbing keeps its historical pricing;
+  ladder-specific holds and new player climbing commands are not supplied by this slice.
+  Physical level-floor planning, playback and stair checkpoints share the walker's
+  supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
+  raised-body headroom, real walls, unsupported floor and scenery still block.
+  Native exterior treads keep
+  their navigation anchors and picking precedence over door targets; a short
+  riser selects its supported tread rather than a wall climb. Riser probes must
+  remain inside the active board's geometry bounds.
+  Physical furniture endpoints use exact floor positions, not shared grid cells.
+  Only the selected arrival and departing furniture colliders are exempted from
+  navigation; other scenery and creature blockers remain. Finish getting up
+  before planning from the actual standing pose, retaining the departed
+  furniture context. A rejected departure restores the saved resting pose.
+  Furniture search uses the exact selected floor anchor as its goal; do not
+  reject an affordable route because a grid-centre candidate costs more.
+  Standing beside a chair must not automatically reseat.
+  Other connection costs and ladder/climb holds remain pending.
+  Explicit connection/climb traversal and other rule ranges remain separate migrations.
 - **Creature interaction**: a short left-click selects a creature and opens its
   radial menu; right-click also opens the menu. Left-drag turns an idle creature
   without opening a menu, while right-drag retains camera orbit.
@@ -75,7 +145,7 @@
   character/resource/fall transactions still include their safe scene and cost.
   Finite-floor maps retain an explicit geometry snapshot even with no volume
   edits, so cellar access survives capture, focus changes and reopening.
-  Completed rolls and turn
+  Completed per-character rolls and turn
   budgets resume; unfinished rolls/routes are not replayed. Undo receipts and open
   sheet windows remain session-local. A creature's linked character and sheet tab
   share its name.
@@ -92,9 +162,11 @@
   workspace opens without creating or asking for a host key. Public origins and
   production cannot enable that mode; hosted Firebase authentication is unchanged.
   Reload after a host restart; development reconnects automatically, while secured
-  hosts require sign-in again. Browser-only storage remains
-  explicit for tests and migration, with non-destructive Copy to host and JSON
-  backup import/export. Agent-created browser tabs may have in-memory storage;
+  hosts require sign-in again. Runtime authority is host or
+  explicit cloud storage, never browser-only campaigns or automatic IndexedDB
+  fallback. Tests inject lightweight stores through the workspace constructor;
+  browser catalogs, artwork and private participant caches remain separate.
+  JSON backup import/export remains supported. Agent-created browser tabs may have in-memory storage;
   flushing such a profile does not make it survive an editor restart.
 - **Hosted account (development sign-in/linking verified; hosting pending)**: Google and
   Firebase-managed email/password are supported sign-in choices. Password
@@ -155,8 +227,9 @@
   a private, immutable, standalone complete JSON file, not just canonical
   snapshot references or an import envelope. Owner-only history retains twenty
   points ordered by captured canonical generation/time, not upload completion.
-  First-use accounting precedes any new intent claim; existing legacy bytes are
-  inventoried before allocating a complete file. A UID-bound claim, captured
+  Current quota-ledger validation precedes any new intent claim. Empty new
+  accounts initialize directly; owned data without a valid ledger fails closed
+  rather than reconstructing pre-quota storage. A UID-bound claim, captured
   source job and durable receipt keep manual retries on their original point.
   Due/error/pending work survives process loss and runs in bounded owner or
   currently authorized assigned-sheet requests after natural wake, never a
@@ -253,7 +326,7 @@
   a delayed reply cannot reuse an already retired generation's reservation.
   Charges remain for at least seven days and until bounded current/
   noncurrent/soft-deleted inventory proves that exact generation absent.
-  Incomplete inventory, ambiguous reservations and legacy retained accounting
+  Incomplete inventory, ambiguous reservations and retained accounting
   without retirement evidence never receive speculative refunds. Intent and
   receipt tombstones survive source-part cleanup. Maintenance errors are logged
   and retained separately from successful canonical receipts.
@@ -917,6 +990,10 @@
   advancing canonical scene revisions, while a durable checkpoint coalesces safe
   placements/combat state and remains the recovery authority. A route-finish
   event closes the live animation; reloads never resume historical live motion.
+  A local combat/free-play or active-turn transition is durable before its first
+  live movement forecast. Queue the latest movement intent behind that turn save;
+  ordinary movement checkpoints do not pause streaming. Keep server actor/turn
+  conflict checks strict rather than accepting forecasts in an obsolete turn.
   Exact command/actor/origin/route presentations are idempotent, and contiguous
   same-journey checkpoints coalesce under one presentation identity that is
   retained by the durable checkpoint. Late canonical echoes therefore cannot
@@ -1248,7 +1325,7 @@ allowances and visual actions are not silently converted into turn enforcement.
 
 Campaign settings, characters and scene checkpoints use acknowledged,
 revision-checked host transactions. The same campaign rules support an explicit
-IndexedDB adapter for legacy migration and tests. Session-local Undo receipts and
+IndexedDB adapter for storage fixtures and tests. Session-local Undo receipts and
 unfinished visuals are not substituted for committed scene/combat history.
 
 ## Connected-grid map-building direction (foundation implemented)
@@ -1620,11 +1697,12 @@ and doorway. Flat/gabled/hipped/conical/domed/open roofs use the same physical
 geometry as support, collision and sight. Convex polyhedra represent pitched roofs.
 Turret apertures use the four cardinal wall directions. Stair voids and landing
 clearance constrain automatic openings and balcony doors.
-Optional `building.windowLayout` version 1 records residential/civic/fortress
-spacing and allowed local wall sides. Version 2 adds a saved composition seed
+Optional `building.windowLayout` version 2 records residential/civic/fortress
+spacing, allowed local wall sides and a saved composition seed,
 and deterministic dimensions, sill heights, staggered arrangements, blank rows
-and tall hall features. New construction/generation opts into version 2; old
-version-1 recipes and saved profiles without the field keep their previous grid.
+and tall hall features. Version 3 supports symmetric fortress compositions.
+Version-1 spacing recipes are retired; current profiles without the field use
+the default automatic layout.
 Sparse layouts cap automatic windows at two per facade/floor, and generated
 castle turret sides are chosen by their physical inward normals. Manual window
 definitions override the automatic pattern and remain editable on any wall.

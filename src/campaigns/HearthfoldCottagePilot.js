@@ -9,6 +9,8 @@ import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 import { createStructure, structureVolumes } from '../terrain/ConstructionBlueprints.js';
 import {
   buildingEntryDoor,
+  buildingExteriorDoor,
+  buildingExteriorDoorLocalPoint,
   buildingLevelElevation,
   buildingLevels,
   buildingLocalToFeet,
@@ -22,20 +24,18 @@ import {
   HEARTHFOLD_INTERIOR_WINDOW,
   HEARTHFOLD_INTERIOR_WINDOWS,
   HEARTHFOLD_SMITHY_VERSION,
-  HEARTHFOLD_VILLAGE_SHOP_KIT,
 } from '../config/assets/HearthfoldAssets.js';
 import {
   HEARTHFOLD_VILLAGE_SUPPORT,
   getHearthfoldVillageSupport,
 } from '../config/assets/HearthfoldVillageAssets.js';
-import { boundsOverlap } from '../terrain/ConvexGeometry.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
+import { mapFeetToCampaign, campaignToMapFeet } from './CampaignCoordinates.js';
 import {
   getConstructionAppearance,
   getConstructionPalette,
 } from '../config/biome/ConstructionPalettes.js';
 import { darkenColor, lightenColor } from '../utils/color/ColorUtils.js';
-import { sameJsonMultiset } from '../utils/JsonValue.js';
 import {
   createHearthfoldBakery,
   createHearthfoldBarn,
@@ -105,6 +105,162 @@ export function blankPilot(input, context, { ownerMapId } = {}, { cols, rows, su
   return { scene, owner, id };
 }
 
+export function connectHearthfoldInteriorDoor(
+  scene,
+  ownerMapId,
+  interiorMapId,
+  building,
+  offsetFeet,
+  wallFeet,
+  { entryId, side = 'south', kind = 'door' } = {}
+) {
+  if (!['door', 'outside'].includes(kind))
+    throw new Error('Choose a mapped door or open building entrance');
+  const entry = buildingExteriorDoor(building, entryId);
+  const point = buildingLocalToFeet(building, buildingExteriorDoorLocalPoint(building, entry.id));
+  const sides = ['north', 'east', 'south', 'west'];
+  const quarter = ((Math.round(building.angleRadians / (Math.PI / 2)) % 4) + 4) % 4;
+  const exteriorSide = sides[(sides.indexOf(entry.side) + 2 + quarter) % 4];
+  const along = ['north', 'south'].includes(exteriorSide) ? 'x' : 'z';
+  const normal = along === 'x' ? 'z' : 'x';
+  scene.logicalPassages.push({
+    version: 5,
+    id: entryId ? `${building.id}-${entryId}-door` : `${building.id}-door`,
+    kind,
+    ...(kind === 'door' ? { open: false, locked: false } : {}),
+    building: { ownerMapId, structureId: building.id, ...(entryId ? { entryId } : {}) },
+    ends: [
+      {
+        mapId: ownerMapId,
+        side: exteriorSide,
+        offsetFeet: Math.floor(point[along] / 5) * 5,
+        wallFeet: point[normal],
+        heightFeet: point.y,
+      },
+      { mapId: interiorMapId, side, offsetFeet, wallFeet, heightFeet: 0 },
+    ],
+  });
+}
+
+export function bindHearthfoldOutsideEntrance(scene, layout, outsideId, ownerId, passage) {
+  const outside = scene.maps.find(({ id }) => id === outsideId);
+  const connection = layout.connections[0];
+  if (
+    !outside ||
+    !connection ||
+    !layout.outsideMaps.includes(outsideId) ||
+    !scene.maps.some(({ id }) => id === ownerId) ||
+    !passage.ends.some(({ mapId }) => mapId === ownerId)
+  )
+    throw new Error('A native interior entrance needs its generated outside map and real owner');
+  scene.maps = scene.maps.filter(({ id }) => id !== outsideId);
+  scene.locations = scene.locations.filter(({ id }) => id !== outside.locationId);
+  scene.logicalPassages = scene.logicalPassages.filter(
+    (entry) => entry.id !== connection.passageId && entry !== passage
+  );
+  connection.passageId = passage.id;
+  layout.outsideMaps = [ownerId];
+  scene.logicalPassages.push(passage);
+}
+
+export function connectHearthfoldNativeDoor(
+  scene,
+  owner,
+  inside,
+  spec,
+  entry,
+  { sameMap = false, kind = 'door', name = entry.id } = {}
+) {
+  const local = buildingExteriorDoorLocalPoint(spec, entry.id);
+  const wall = buildingLocalToFeet(spec, local);
+  const direction = {
+    north: { x: 0, z: -1 },
+    east: { x: 1, z: 0 },
+    south: { x: 0, z: 1 },
+    west: { x: -1, z: 0 },
+  }[entry.side];
+  const interior = {
+    x: inside.building.offsetX + spec.lengthFeet / 2 + local.x,
+    y: 0,
+    z: inside.building.offsetZ + spec.widthFeet / 2 + local.z,
+  };
+  const apertures = owner.terrain.geometry.volumes.filter(
+    (volume) =>
+      volume.operation === 'subtract' &&
+      volume.bounds.min.y >= -0.01 &&
+      ['x', 'y', 'z'].every(
+        (axis) =>
+          wall[axis] >= volume.bounds.min[axis] - 1e-5 &&
+          wall[axis] <= volume.bounds.max[axis] + 1e-5
+      )
+  );
+  if (apertures.length !== 1)
+    throw new Error(
+      `Native doorway ${spec.id}/${entry.id} requires one physical aperture; found ${apertures.length}`
+    );
+  const featureMap = sameMap ? inside : owner;
+  let aperture = apertures[0];
+  if (sameMap) {
+    const transform = (point) => campaignToMapFeet(inside, mapFeetToCampaign(owner, point));
+    const corners = [aperture.bounds.min.x, aperture.bounds.max.x].flatMap((x) =>
+      [aperture.bounds.min.z, aperture.bounds.max.z].flatMap((z) =>
+        [aperture.bounds.min.y, aperture.bounds.max.y].map((y) => transform({ x, y, z }))
+      )
+    );
+    aperture = {
+      ...aperture,
+      id: `${spec.id}-native-${entry.id}-aperture`,
+      bounds: Object.fromEntries(
+        ['min', 'max'].map((edge) => [
+          edge,
+          Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [
+              axis,
+              Math[edge](...corners.map((point) => point[axis])),
+            ])
+          ),
+        ])
+      ),
+      ...(aperture.shape
+        ? {
+            shape: {
+              ...aperture.shape,
+              vertices: aperture.shape.vertices.map(transform),
+            },
+          }
+        : {}),
+    };
+    delete aperture.structureId;
+    inside.terrain.geometry.volumes.push(aperture);
+  }
+  const outer = sameMap
+    ? { ...interior, x: interior.x + direction.x * 2.5, z: interior.z + direction.z * 2.5 }
+    : buildingLocalToFeet(spec, {
+        ...local,
+        x: local.x + direction.x * 2.5,
+        z: local.z + direction.z * 2.5,
+      });
+  scene.connections.push({
+    id: `${spec.id}-native-${entry.id}`,
+    name,
+    kind,
+    ...(kind === 'door' ? { open: false, locked: false } : {}),
+    feature: { mapId: featureMap.id, volumeIds: [aperture.id] },
+    ends: [
+      { mapId: featureMap.id, positionFeet: outer },
+      {
+        mapId: inside.id,
+        positionFeet: {
+          ...interior,
+          x: interior.x - direction.x * 2.5,
+          z: interior.z - direction.z * 2.5,
+        },
+      },
+    ],
+    pathFeet: [],
+  });
+}
+
 function assemblePilot(scene, owner, id, context, structures, name) {
   const xFeet = (Math.floor(owner.grid.cols / 2) + 0.5) * 5;
   const zFeet = (Math.floor(owner.grid.rows / 2) + 0.5) * 5;
@@ -141,7 +297,15 @@ function alignShowcaseEntrance(input) {
   return createStructure({ ...spec, zFeet });
 }
 
-function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening = false) {
+export function hearthfoldInteriorPartition(
+  id,
+  x,
+  z,
+  length,
+  angleRadians = 0,
+  opening = false,
+  appearance = getConstructionAppearance('town')
+) {
   return createStructure({
     id,
     kind: 'wall',
@@ -153,12 +317,70 @@ function hearthfoldInteriorPartition(id, x, z, length, angleRadians = 0, opening
     lengthFeet: length,
     widthFeet: 1,
     angleRadians,
-    appearance: getConstructionAppearance('town'),
+    appearance,
     ...(opening ? { opening: true, openingWidthFeet: 5, openingHeightFeet: 8 } : {}),
   });
 }
 
-function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'ground' } = {}) {
+export function addHearthfoldInteriorPartition(
+  scene,
+  map,
+  id,
+  name,
+  x,
+  z,
+  length,
+  angle = 0,
+  door = false,
+  appearance = getConstructionAppearance('town')
+) {
+  if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(angle))
+    throw new Error('A room partition requires a positive length and a finite angle');
+  if (length < 5 && !door) {
+    // Short wall returns are authored geometry, not standalone editor structures.
+    const horizontal = Math.abs(Math.sin(angle)) < 1e-6;
+    if (!horizontal && Math.abs(Math.cos(angle)) >= 1e-6)
+      throw new Error('A short room partition must align with its wall');
+    map.terrain.geometry.volumes.push({
+      id,
+      layerId: 'ground',
+      operation: 'add',
+      source: 'generated',
+      bounds: {
+        min: { x: x - (horizontal ? length : 1) / 2, y: 0, z: z - (horizontal ? 1 : length) / 2 },
+        max: { x: x + (horizontal ? length : 1) / 2, y: 10, z: z + (horizontal ? 1 : length) / 2 },
+      },
+      materialRole: 'masonry',
+      materialColor: appearance.wallColor,
+      materialStyle: appearance.wallMaterial,
+    });
+    return;
+  }
+  const wall = hearthfoldInteriorPartition(id, x, z, length, angle, door, appearance);
+  map.terrain.geometry.structures.push(wall);
+  map.terrain.geometry.volumes.push(...structureVolumes(wall));
+  if (!door) return;
+  const horizontal = Math.abs(Math.sin(angle)) < 0.5;
+  scene.connections.push({
+    id: `${id}-door`,
+    name,
+    kind: 'door',
+    open: false,
+    locked: false,
+    feature: { mapId: map.id, volumeIds: [`${id}-door`] },
+    ends: [-1, 1].map((sign) => ({
+      mapId: map.id,
+      positionFeet: {
+        x: x + (horizontal ? 0 : sign * 2.5),
+        y: 0,
+        z: z + (horizontal ? sign * 2.5 : 0),
+      },
+    })),
+    pathFeet: [],
+  });
+}
+
+export function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'ground' } = {}) {
   map.terrain.geometry.volumes.push({
     id,
     layerId,
@@ -172,12 +394,47 @@ function addHearthfoldTimber(map, id, min, max, { shape = null, layerId = 'groun
   });
 }
 
-function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
+export function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
   const top = flight.lowerPath.at(-2);
   const bottom = flight.lowerPath[1];
   const landing = flight.lowerPath.at(-1);
-  if (flight.turns !== 0 || Math.abs(top.x - bottom.x) > 1e-6 || top.z >= bottom.z)
+  if (
+    ![0, 2].includes(flight.turns) ||
+    Math.abs(top.x - bottom.x) > 1e-6 ||
+    Math.abs(top.z - bottom.z) < 1e-6
+  )
     throw new Error('The Hearthfold staircase no longer fits its landing');
+  if (top.z > bottom.z) {
+    const reflect = (point, map) => ({ ...point, z: map.grid.rows * 5 - point.z });
+    return guardHearthfoldStairs(
+      ground,
+      upper,
+      {
+        ...flight,
+        turns: 0,
+        lowerPath: flight.lowerPath.map((point) => reflect(point, ground)),
+        upperPath: flight.upperPath.map((point) => reflect(point, upper)),
+      },
+      (map, id, min, max, shape) => {
+        const first = reflect(max, map),
+          last = reflect(min, map);
+        addTimber(
+          map,
+          id,
+          { ...min, z: first.z },
+          { ...max, z: last.z },
+          shape
+            ? {
+                ...shape,
+                vertices: shape.vertices.map((point) => reflect(point, map)),
+                faces: shape.faces.map((face) => [...face].reverse()),
+              }
+            : null
+        );
+      },
+      prefix
+    );
+  }
   const stairX = top.x;
   const railStart = Math.max(0.2, landing.z - 2.5);
   addTimber(
@@ -253,10 +510,12 @@ function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
       { x: x - 0.2, y: index < 2 ? 0 : 10, z: z - 0.2 },
       { x: x + 0.2, y: 12.8, z: z + 0.2 }
     );
+  const upperTop = flight.upperPath.at(-2);
+  const upperX = upperTop.x;
   for (const [index, [x1, z1, x2, z2]] of [
-    [stairX - 2.63, top.z, stairX - 2.63, top.z + 5],
-    [stairX + 2.63, top.z, stairX + 2.63, top.z + 5],
-    [stairX - 2.5, top.z + 5.13, stairX + 2.5, top.z + 5.13],
+    [upperX - 2.63, upperTop.z, upperX - 2.63, upperTop.z + 5],
+    [upperX + 2.63, upperTop.z, upperX + 2.63, upperTop.z + 5],
+    [upperX - 2.5, upperTop.z + 5.13, upperX + 2.5, upperTop.z + 5.13],
   ].entries())
     addTimber(
       upper,
@@ -265,10 +524,10 @@ function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
       { x: Math.max(x1, x2) + 0.12, y: 2.8, z: Math.max(z1, z2) + 0.12 }
     );
   for (const [index, [x, z]] of [
-    [stairX - 2.7, top.z],
-    [stairX + 2.7, top.z],
-    [stairX - 2.7, top.z + 5.2],
-    [stairX + 2.7, top.z + 5.2],
+    [upperX - 2.7, upperTop.z],
+    [upperX + 2.7, upperTop.z],
+    [upperX - 2.7, upperTop.z + 5.2],
+    [upperX + 2.7, upperTop.z + 5.2],
   ].entries())
     addTimber(
       upper,
@@ -278,7 +537,7 @@ function guardHearthfoldStairs(ground, upper, flight, addTimber, prefix) {
     );
 }
 
-function colorHearthfoldStairs(ground, areaId, connectionId, timber) {
+export function colorHearthfoldStairs(ground, areaId, connectionId, timber) {
   for (const volume of ground.terrain.geometry.volumes)
     if (volume.id.startsWith(`${areaId}:stairs:${connectionId}:`) && volume.operation === 'add') {
       const trim = volume.id.includes(':trim:');
@@ -1151,26 +1410,7 @@ function prepareHearthfoldResidenceLayout(
     addTimber,
     kind
   );
-  const entry = buildingEntryDoor(building);
-  const point = buildingLocalToFeet(building, buildingWallPoint(building, entry.side, entry.u));
-  next.logicalPassages.push({
-    version: 5,
-    id: `playable-${kind}-door`,
-    kind: 'door',
-    open: false,
-    locked: false,
-    building: { ownerMapId: id, structureId: building.id },
-    ends: [
-      {
-        mapId: id,
-        side: 'north',
-        offsetFeet: Math.floor(point.x / 5) * 5,
-        wallFeet: point.z,
-        heightFeet: building.baseFeet,
-      },
-      { mapId: groundId, side: 'south', offsetFeet: 15, wallFeet: rows * 5, heightFeet: 0 },
-    ],
-  });
+  connectHearthfoldInteriorDoor(next, id, groundId, building, 15, rows * 5);
   next.interiorLayouts.at(-1).scenery = { densityMultiplier: 0, assetPack: 'hearthfold' };
   next.view = view;
   next.view.mapId = id;
@@ -1554,7 +1794,7 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
     const horizontal = Math.abs(Math.sin(pane.angleRadians)) < 0.5;
     const normal = horizontal ? 'z' : 'x';
     const along = horizontal ? 'x' : 'z';
-    const alongFeet = ((horizontal ? pane.gridX : pane.gridY) + 0.5) * 5;
+    const alongFeet = point[along];
     const inward = horizontal ? Math.cos(pane.angleRadians) : Math.sin(pane.angleRadians);
     if (!Number.isFinite(inward) || Math.abs(Math.abs(inward) - 1) > 1e-6)
       throw new Error('A Hearthfold interior window requires a wall-aligned rotation');
@@ -1563,7 +1803,7 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
       const side = horizontal ? (inward > 0 ? 'north' : 'south') : inward > 0 ? 'west' : 'east';
       const passage = world
         .getLogicalPassages(map.id)
-        .find(
+        .filter(
           (passage) =>
             passage.version === 6 &&
             passage.ends.some(
@@ -1572,7 +1812,10 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
                 end.side === side &&
                 Math.floor(end.offsetFeet / 5) === Math.floor(alongFeet / 5)
             )
-        );
+        )
+        .sort(
+          (a, b) => Math.abs(a.window.sillFeet - point.y) - Math.abs(b.window.sillFeet - point.y)
+        )[0];
       if (!passage) throw new Error('A shaped Hearthfold window requires its mapped opening');
       const width = mappedWindowView(world, passage, map.id).widthFeet;
       samples = [alongFeet - width / 2 - 0.25, alongFeet + width / 2 + 0.25];
@@ -1614,12 +1857,10 @@ function mountHearthfoldInteriorWindows(map, placements, { world = null } = {}) 
     };
     if (horizontal) {
       next.gridY = index;
-      next.gridOffsetX = 0;
       next.gridOffsetY = value / 5 - index - 0.5;
     } else {
       next.gridX = index;
       next.gridOffsetX = value / 5 - index - 0.5;
-      next.gridOffsetY = 0;
     }
     next.heightOffset =
       (point.y * map.grid.tileWorldSize) / 5 -
@@ -1671,7 +1912,8 @@ export function addHearthfoldWindows(
   owner,
   inside,
   floor = 0,
-  spec = owner.terrain.geometry.structures[0]
+  spec = owner.terrain.geometry.structures[0],
+  { areaIndex = null } = {}
 ) {
   const chapel =
     spec.appearance.kit === HEARTHFOLD_CHAPEL_VERSION ||
@@ -1683,12 +1925,17 @@ export function addHearthfoldWindows(
     south: { x: 0, z: 1, angle: Math.PI, opposite: 'north' },
     west: { x: -1, z: 0, angle: Math.PI / 2, opposite: 'east' },
   };
-  const parts = hearthfoldBuildingWindowFacades(spec, floor);
-  const panes = inside.terrain.placeables.filter(
-    (entry) =>
-      entry.modelKey ===
-      (chapel ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW)
+  const parts = hearthfoldBuildingWindowFacades(spec, floor).filter(
+    (part) => areaIndex === null || part.areaIndex === undefined || part.areaIndex === areaIndex
   );
+  const paneKeys = new Set(
+    parts.map(
+      (part) =>
+        part.interiorModelKey ??
+        (chapel ? HEARTHFOLD_CHAPEL_KIT.interiorWindow : HEARTHFOLD_INTERIOR_WINDOW)
+    )
+  );
+  const panes = inside.terrain.placeables.filter((entry) => paneKeys.has(entry.modelKey));
   if (!parts.length || parts.length !== panes.length)
     throw new Error('Every Hearthfold window needs its matching interior pane');
   const position = (pane, axis) =>
@@ -1698,25 +1945,47 @@ export function addHearthfoldWindows(
     const normal = direction.x ? 'x' : 'z';
     const exterior = parts
       .filter((part) => part.side === side)
-      .sort((a, b) => a.wall[along] - b.wall[along]);
+      .sort((a, b) => a.wall[along] - b.wall[along] || a.sillFeet - b.sillFeet);
     const interior = panes
       .filter((pane) => Math.abs(pane.angleRadians - direction.angle) < 1e-6)
-      .sort((a, b) => position(a, along) - position(b, along));
+      .sort(
+        (a, b) =>
+          position(a, along) - position(b, along) || (a.heightOffset ?? 0) - (b.heightOffset ?? 0)
+      );
     if (exterior.length !== interior.length)
       throw new Error(`The Hearthfold ${side} windows do not match their interior panes`);
+    const remaining = new Set(interior);
+    const paneHeight = (pane) =>
+      ((inside.terrain.heights[pane.gridY][pane.gridX] * inside.terrain.worldElevationUnit +
+        (pane.heightOffset ?? 0)) *
+        5) /
+      inside.grid.tileWorldSize;
     for (const [index, part] of exterior.entries()) {
+      const pane =
+        part.interiorModelKey && part.insideAlong !== undefined
+          ? interior.find(
+              (pane) =>
+                remaining.has(pane) &&
+                Math.abs(position(pane, along) - part.insideAlong) < 1e-5 &&
+                (part.insideWallFeet === undefined ||
+                  Math.abs(position(pane, normal) - part.insideWallFeet) < 1e-5) &&
+                Math.abs(paneHeight(pane) - part.sillFeet) < 1e-5
+            )
+          : interior[index];
+      if (!pane || !remaining.delete(pane))
+        throw new Error(
+          `The Hearthfold ${side} window requires its declared position and elevation`
+        );
       const { wall, thickness } = part;
-      const insideOffset = Math.floor(position(interior[index], along) / 5) * 5;
-      const insideAlong = part.maxCreatureSize
-        ? position(interior[index], along)
-        : insideOffset + 2.5;
-      const insideWall = Math.round(position(interior[index], normal) / 5) * 5;
+      const insideOffset = Math.floor(position(pane, along) / 5) * 5;
+      const insideAlong = part.maxCreatureSize ? position(pane, along) : insideOffset + 2.5;
+      const insideWall = part.insideWallFeet ?? Math.round(position(pane, normal) / 5) * 5;
       const interiorPoint = {
         x: normal === 'x' ? insideWall - direction.x * 2.5 : insideAlong,
         y: 0,
         z: normal === 'z' ? insideWall - direction.z * 2.5 : insideAlong,
       };
-      const id = `${spec.id}:window:${floor}:${side}:${index}`;
+      const id = `${spec.id}:window:${floor}:${areaIndex === null ? '' : `${areaIndex}:`}${side}:${index}`;
       const apertureId = `${id}:aperture`;
       const nicheId = `${id}:niche`;
       const outside = {
@@ -1743,7 +2012,7 @@ export function addHearthfoldWindows(
         );
         return { id, layerId: 'ground', operation: 'subtract', bounds: { min, max } };
       };
-      owner.terrain.geometry.volumes.push(
+      const cuts = [
         volume(
           apertureId,
           part.sillFeet,
@@ -1751,8 +2020,61 @@ export function addHearthfoldWindows(
           part.exteriorRevealFeet ?? 0.1,
           -thickness - 0.5
         ),
-        volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1)
-      );
+        volume(nicheId, 0, part.sillFeet + part.heightFeet, -thickness - 0.5, -thickness - 3.1),
+      ];
+      owner.terrain.geometry.volumes.push(...cuts);
+      // Clear the half-cell mask outside the opening while retaining the one-foot sill.
+      if (insideWall % 5 !== 0) {
+        const min = {
+          x: insideAlong - part.widthFeet / 2,
+          y: part.sillFeet,
+          z: insideAlong - part.widthFeet / 2,
+        };
+        const max = {
+          x: insideAlong + part.widthFeet / 2,
+          y: part.sillFeet + part.heightFeet,
+          z: insideAlong + part.widthFeet / 2,
+        };
+        min[normal] = Math.min(
+          insideWall - direction[normal] * 0.5,
+          insideWall + direction[normal] * 5
+        );
+        max[normal] = Math.max(
+          insideWall - direction[normal] * 0.5,
+          insideWall + direction[normal] * 5
+        );
+        inside.terrain.geometry.volumes.push({
+          id: `${id}:interior-aperture`,
+          layerId: 'ground',
+          operation: 'subtract',
+          bounds: { min, max },
+        });
+        const nicheMin = { ...min, y: 0 },
+          nicheMax = { ...max };
+        nicheMin[normal] = Math.min(
+          insideWall + direction[normal],
+          insideWall + direction[normal] * 5
+        );
+        nicheMax[normal] = Math.max(
+          insideWall + direction[normal],
+          insideWall + direction[normal] * 5
+        );
+        inside.terrain.geometry.volumes.push({
+          id: `${id}:interior-niche`,
+          layerId: 'ground',
+          operation: 'subtract',
+          bounds: { min: nicheMin, max: nicheMax },
+        });
+      }
+      if (part.roofOpening)
+        owner.terrain.geometry.volumes.push(
+          ...cuts.map((cut) => ({
+            ...cut,
+            id: `${cut.id}:roof`,
+            layerId: 'roof',
+            bounds: { min: { ...cut.bounds.min }, max: { ...cut.bounds.max } },
+          }))
+        );
       scene.logicalPassages.push({
         version: 6,
         id,
@@ -2329,323 +2651,6 @@ export async function prepareHearthfoldPlayableTavern(input, context, gameManage
     hearthfoldPlayableTavernPlacements(inside, options)
   );
   if (options.accessibleWindows) addHearthfoldWindows(scene, owner, inside);
-  return validateScene(scene, context);
-}
-
-const near = (a, b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) < 1e-6;
-const samePosition = (a, b) =>
-  a.gridX === b.gridX &&
-  a.gridY === b.gridY &&
-  near(a.gridOffsetX, b.gridOffsetX) &&
-  near(a.gridOffsetY, b.gridOffsetY);
-
-async function updateInteriorWindowsAndShelf(gameManager, map, placements, subject, updateShelf) {
-  const isOriginalShelfPosition = (placement) =>
-    near(5 * (placement.gridX + 0.5 + placement.gridOffsetX), 57) &&
-    near(5 * (placement.gridY + 0.5 + placement.gridOffsetY), 12);
-  const shelfTemplate = updateShelf
-    ? placements.find(({ modelKey }) => modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves)
-    : null;
-  const shelves = shelfTemplate
-    ? map.terrain.placeables.filter(
-        (placement) =>
-          placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-          (samePosition(placement, shelfTemplate) || isOriginalShelfPosition(placement))
-      )
-    : [];
-  if (
-    updateShelf &&
-    (!shelfTemplate ||
-      shelves.length !== 1 ||
-      (!near(shelves[0].angleRadians, 0) &&
-        !near(shelves[0].angleRadians, shelfTemplate.angleRadians)))
-  )
-    throw new Error(
-      `The original ${subject} shelf was changed; review it before updating this room`
-    );
-  const alignedWindows = mountHearthfoldInteriorWindows(map, map.terrain.placeables);
-  mountHearthfoldInteriorWindows(map, placements);
-  const shelf = shelves[0];
-  const previous = map.terrain.placeables.filter((placement) => placement !== shelf);
-  let changed =
-    alignedWindows ||
-    (!!shelf &&
-      (!samePosition(shelf, shelfTemplate) ||
-        !near(shelf.angleRadians, shelfTemplate.angleRadians)));
-  if (shelf)
-    for (const key of ['gridX', 'gridY', 'gridOffsetX', 'gridOffsetY', 'angleRadians'])
-      shelf[key] = shelfTemplate[key];
-  const addedWindows = [];
-  for (const window of placements.filter(
-    ({ modelKey }) => modelKey === HEARTHFOLD_INTERIOR_WINDOW
-  )) {
-    const matches = map.terrain.placeables.filter(
-      (placement) =>
-        placement.modelKey === HEARTHFOLD_INTERIOR_WINDOW && samePosition(placement, window)
-    );
-    if (
-      matches.length > 1 ||
-      (matches.length === 1 &&
-        (!near(matches[0].angleRadians, window.angleRadians) ||
-          !near(matches[0].heightOffset, window.heightOffset)))
-    )
-      throw new Error(`A ${subject} window was changed; review it before updating this room`);
-    if (!matches.length) {
-      map.terrain.placeables.push(window);
-      addedWindows.push(window);
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  const expectedShelf = shelf ? { ...shelf } : null;
-  const modelAssetCache = nativePilotModelCache(gameManager, map);
-  await stagePilotFurniture(gameManager, modelAssetCache, map, map.terrain.placeables);
-  const stagedShelf = map.terrain.placeables.filter(
-    (placement) =>
-      shelfTemplate &&
-      placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-      samePosition(placement, shelfTemplate)
-  );
-  const retained = map.terrain.placeables.filter(
-    (placement) =>
-      !(
-        shelfTemplate &&
-        placement.modelKey === HEARTHFOLD_VILLAGE_SHOP_KIT.shelves &&
-        samePosition(placement, shelfTemplate)
-      ) &&
-      !addedWindows.some(
-        (window) => placement.modelKey === window.modelKey && samePosition(placement, window)
-      )
-  );
-  if (
-    !sameJsonMultiset(previous, retained) ||
-    !sameJsonMultiset(expectedShelf ? [expectedShelf] : [], stagedShelf)
-  )
-    throw new Error(
-      `The ${subject} update would change other scenery; the saved room was not changed`
-    );
-}
-
-export async function prepareHearthfoldPlayableChapelUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const inside = scene.maps.find((map) => map.id === scene.view.mapId);
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-chapel' &&
-      passage.ends[1].mapId === inside?.id
-  );
-  if (!door) throw new Error('Open the separate Hearthfold chapel before updating it');
-  const templates = hearthfoldPlayableChapelPlacements(inside);
-  const newPews = templates.filter(({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.pew);
-  const newCandles = templates.filter(({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.candles);
-  const atFeet = (placement, x, z) =>
-    near(5 * (placement.gridX + 0.5 + placement.gridOffsetX), x) &&
-    near(5 * (placement.gridY + 0.5 + placement.gridOffsetY), z);
-  const matching = (template) =>
-    inside.terrain.placeables.filter(
-      (placement) => placement.modelKey === template.modelKey && samePosition(placement, template)
-    );
-  const legacyMatches = [9, 31].flatMap((z) =>
-    [17, 26, 35].map((x) =>
-      inside.terrain.placeables.filter(
-        (placement) => placement.modelKey === HEARTHFOLD_CHAPEL_KIT.pew && atFeet(placement, x, z)
-      )
-    )
-  );
-  const updatedMatches = newPews.map(matching);
-  const legacy =
-    legacyMatches.every((matches) => matches.length === 1) &&
-    updatedMatches.every((matches) => matches.length === 0);
-  const current =
-    legacyMatches.every((matches) => matches.length === 0) &&
-    updatedMatches.every((matches) => matches.length === 1);
-  const sameModelShape = (placement, template) =>
-    placement.type === template.type &&
-    placement.placeableId === template.placeableId &&
-    placement.renderProfile === template.renderProfile &&
-    near(placement.heightOffset, template.heightOffset) &&
-    ['x', 'y', 'z'].every((axis) =>
-      near(placement.persistedScale?.[axis], template.persistedScale[axis])
-    );
-  const selectedPews = (legacy ? legacyMatches : updatedMatches).flat();
-  if (
-    (!legacy && !current) ||
-    selectedPews.some(
-      (pew) => !sameModelShape(pew, newPews[0]) || !near(pew.angleRadians, Math.PI / 2)
-    )
-  )
-    throw new Error('The original chapel pews were changed; review them before updating');
-  const candleMatches = newCandles.map(matching);
-  if (
-    candleMatches.some(
-      (matches, index) =>
-        matches.length !== 1 ||
-        !sameModelShape(matches[0], newCandles[index]) ||
-        (!near(matches[0].angleRadians, 0) &&
-          !near(matches[0].angleRadians, newCandles[index].angleRadians))
-    )
-  )
-    throw new Error('The original chapel candles were changed; review them before updating');
-  const candles = candleMatches.flat();
-  const changed =
-    legacy ||
-    candles.some((candle, index) => !near(candle.angleRadians, newCandles[index].angleRadians));
-  if (!changed) return scene;
-  const previous = inside.terrain.placeables.filter(
-    (placement) => !(legacy && selectedPews.includes(placement)) && !candles.includes(placement)
-  );
-  for (const [index, candle] of candles.entries())
-    candle.angleRadians = newCandles[index].angleRadians;
-  const expectedCandles = candles.map((candle) => ({ ...candle }));
-  const modelAssetCache = nativePilotModelCache(gameManager, inside);
-  if (legacy) {
-    const prepare = (placements) =>
-      prepareBiomePlacements(
-        gameManager,
-        {
-          biomeKey: 'town',
-          seed: inside.terrain.seed,
-          heights: inside.terrain.heights,
-          placements,
-        },
-        { modelAssetCache }
-      );
-    const [seats, other] = await Promise.all([
-      prepare(newPews),
-      prepare(
-        inside.terrain.placeables.filter(
-          (placement) =>
-            !selectedPews.includes(placement) && ['structure', 'building'].includes(placement.type)
-        )
-      ),
-    ]);
-    if (
-      seats.coverBounds.some((seat, index) =>
-        seats.coverBounds.slice(index + 1).some((otherSeat) => boundsOverlap(seat, otherSeat))
-      ) ||
-      seats.coverBounds.some((seat) => other.coverBounds.some((item) => boundsOverlap(seat, item)))
-    )
-      throw new Error('The new chapel pews would overlap existing furnishings');
-    const tile = inside.grid.tileWorldSize;
-    const geometry = CampaignWorld.fromScene(scene, context).getMapGeometry(inside.id);
-    for (const seat of seats.coverBounds) {
-      const bounds = {
-        min: {
-          x: (seat.min.x * 5) / tile,
-          y: Math.max(0, (seat.min.y * 5) / tile) + 1e-4,
-          z: (seat.min.z * 5) / tile,
-        },
-        max: { x: (seat.max.x * 5) / tile, y: (seat.max.y * 5) / tile, z: (seat.max.z * 5) / tile },
-      };
-      if (!geometry.isSpaceClear(bounds))
-        throw new Error('The new chapel pews would overlap existing construction');
-      for (const actor of scene.creatures.filter(({ mapId }) => mapId === inside.id)) {
-        const point = actor.pose.world;
-        const body = {
-          min: { x: point.x - 0.4 * tile, y: point.y + 0.002 * tile, z: point.z - 0.4 * tile },
-          max: { x: point.x + 0.4 * tile, y: point.y + 0.998 * tile, z: point.z + 0.4 * tile },
-        };
-        if (boundsOverlap(seat, body))
-          throw new Error('A creature occupies the new chapel pews; move it before updating');
-      }
-    }
-    inside.terrain.placeables = inside.terrain.placeables.filter(
-      (placement) => !selectedPews.includes(placement)
-    );
-    inside.terrain.placeables.push(...newPews);
-  }
-  await stagePilotFurniture(gameManager, modelAssetCache, inside, inside.terrain.placeables);
-  const retained = inside.terrain.placeables.filter(
-    (placement) =>
-      !newCandles.some(
-        (candle) => placement.modelKey === candle.modelKey && samePosition(placement, candle)
-      ) &&
-      !(
-        legacy &&
-        newPews.some((pew) => placement.modelKey === pew.modelKey && samePosition(placement, pew))
-      )
-  );
-  const stagedCandles = inside.terrain.placeables.filter((placement) =>
-    newCandles.some(
-      (candle) => placement.modelKey === candle.modelKey && samePosition(placement, candle)
-    )
-  );
-  if (!sameJsonMultiset(previous, retained) || !sameJsonMultiset(expectedCandles, stagedCandles))
-    throw new Error('The chapel update would change other scenery; the saved room was not changed');
-  return validateScene(scene, context);
-}
-
-export async function prepareHearthfoldPlayableTavernUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const inside = scene.maps?.find((map) => map.id === scene.view.mapId);
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-tavern' &&
-      passage.ends[1].mapId === inside?.id
-  );
-  if (!door) throw new Error('Open the separate Hearthfold tavern interior before updating it');
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    inside,
-    hearthfoldPlayableTavernPlacements(inside),
-    'tavern',
-    true
-  );
-  return validateScene(scene, context);
-}
-
-export async function prepareHearthfoldPlayableInnUpdate(input, context, gameManager) {
-  validateScene(input, context);
-  const scene = JSON.parse(JSON.stringify(input));
-  const layouts = (scene.interiorLayouts || []).filter((layout) => {
-    const ground = layout.areas.find(({ areaId }) => areaId === 'common');
-    const upper = layout.areas.find(({ areaId }) => areaId === 'guests');
-    return ground && upper && [ground.mapId, upper.mapId].includes(scene.view.mapId);
-  });
-  if (layouts.length !== 1)
-    throw new Error('Open a separate Hearthfold inn floor before updating it');
-  const layout = layouts[0];
-  const ground = scene.maps.find(
-    (map) => map.id === layout.areas.find(({ areaId }) => areaId === 'common').mapId
-  );
-  const upper = scene.maps.find(
-    (map) => map.id === layout.areas.find(({ areaId }) => areaId === 'guests').mapId
-  );
-  const door = scene.logicalPassages?.find(
-    (passage) =>
-      passage.version === 5 &&
-      passage.building?.structureId === 'playable-inn' &&
-      passage.ends[1].mapId === ground?.id
-  );
-  const stair = layout.connections.find(({ connectionId }) => connectionId === 'guest-stairs');
-  const flight =
-    stair && CampaignWorld.fromScene(scene, context).getPlannedStairLayout(stair.passageId);
-  if (!door || !ground || !upper || !flight)
-    throw new Error('The original inn doorway or staircase was changed; review it before updating');
-  const exterior = scene.maps.find((map) => map.id === door.building.ownerMapId);
-  const facade = exterior?.terrain.geometry.structures.find(
-    ({ id }) => id === door.building.structureId
-  );
-  if (!facade) throw new Error('The original inn exterior is unavailable');
-  facade.building.facadeWindowLayout = HEARTHFOLD_INN_FACADE_WINDOWS;
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    ground,
-    hearthfoldPlayableInnPlacements(ground, 0, flight),
-    'inn',
-    true
-  );
-  await updateInteriorWindowsAndShelf(
-    gameManager,
-    upper,
-    hearthfoldPlayableInnPlacements(upper, 1, flight),
-    'inn',
-    false
-  );
   return validateScene(scene, context);
 }
 

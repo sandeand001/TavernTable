@@ -1,5 +1,9 @@
 import { sampleTraversalMotion } from './TraversalMotion.js';
-import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
+import {
+  facingAngleFromDirection,
+  getTokenConditions,
+  getTokenMovementSettings,
+} from '../../../entities/creatures/TokenMovement.js';
 
 const EPSILON = 1e-8;
 const clamp = (value) => Math.max(0, Math.min(1, value));
@@ -88,7 +92,8 @@ function playOpeningCrossing(token, plan, source) {
   return startConnectionPresentation.call(this, token, plan, start, end, phases, held, sill.y);
 }
 
-function playConnectionRoute(token, plan, source) {
+function playConnectionRoute(token, plan, source, options = {}) {
+  if (plan.physicalMovement) return playPhysicalStairRoute.call(this, token, plan, options);
   const gm = this.gameManager,
     data = this._tokenAnimationData.get(token);
   if (
@@ -149,6 +154,74 @@ function playConnectionRoute(token, plan, source) {
   );
 }
 
+function playPhysicalStairRoute(token, plan, { range = null } = {}) {
+  const gm = this.gameManager;
+  const data = this._tokenAnimationData.get(token);
+  const prone = getTokenConditions(token).includes('prone');
+  const key = !prone && getTokenMovementSettings(token).mode === 'run' ? 'run' : 'walk';
+  const speed = data?.profile?.[key === 'run' ? 'runSpeed' : 'walkSpeed'] / (prone ? 2 : 1);
+  if (!data?.actions?.[key] || !data.mixer || !Number.isFinite(speed) || speed <= 0)
+    throw new Error('Wait for the walking animations before using the staircase');
+  if (token.mapId !== gm.campaignMapId)
+    throw new Error('Physical stair walking requires the creature own map');
+  const points = plan.routeFeet.map((point) => gm.campaignWorld.toMapPosition(token.mapId, point));
+  const duration = this._extractClipDuration(data.actions[key]);
+  const phases = points.slice(1).map((to, index) => {
+    const from = points[index];
+    const segment = plan.physicalMovement.segments[index];
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    return {
+      key,
+      points: [from, to],
+      ...(Math.hypot(dx, dz) > EPSILON ? { facing: facingAngleFromDirection(dx, dz) } : {}),
+      begin: 0,
+      end: duration,
+      duration: distance(from, to) / speed,
+      costFeet: segment.lengthFeet * segment.costMultiplier,
+      loop: true,
+    };
+  });
+  phases.push({
+    key: 'idle',
+    points: [plan.presentationWorld],
+    begin: 0,
+    end: 0,
+    duration: 0.18,
+    terminal: true,
+    costFeet: 0,
+  });
+  const result = startConnectionPresentation.call(
+    this,
+    token,
+    plan,
+    points[0],
+    plan.presentationWorld,
+    phases,
+    false,
+    plan.presentationWorld.y
+  );
+  const job = range
+    ? {
+        physical: true,
+        layered: true,
+        connection: true,
+        range,
+        settings: { speed: plan.physicalMovement.allowanceFeet },
+        spent: 0,
+      }
+    : null;
+  if (job) {
+    this._movementRoutes.set(token, job);
+    this._movementStates.get(token).openingCrossing.physicalJob = job;
+    this.refreshMovementRange();
+  }
+  return result.finally(() => {
+    if (job && this._movementRoutes.get(token) === job) this._movementRoutes.delete(token);
+    this._movementRangeDirty = true;
+  });
+}
+
 function startConnectionPresentation(token, plan, start, end, phases, held, lipY) {
   const state = this._ensureMovementState(token);
   this._clearPathState(state);
@@ -175,6 +248,7 @@ function startConnectionPresentation(token, plan, start, end, phases, held, lipY
       end,
       held,
       lipY,
+      physicalSpent: 0,
     };
   });
   this._syncTokenAndMeshWorld(state, start);
@@ -208,7 +282,12 @@ function advanceOpeningCrossing(state, delta) {
     const phase = motion.phases[motion.index];
     if (!motion.started) {
       motion.started = true;
-      if (Number.isFinite(phase.facing)) this._applyOrientationImmediate(token, phase.facing);
+      const continuing = motion.plan.physicalMovement && phase.loop && motion.clip === phase.key;
+      motion.clipStart = continuing ? data.actions[phase.key].time : phase.begin;
+      if (Number.isFinite(phase.facing)) {
+        if (motion.plan.physicalMovement) token.facingAngle = phase.facing;
+        this._applyOrientationImmediate(token, phase.facing);
+      }
       motion.clip = phase.key;
       if (phase.key === 'ledgeHang') {
         token.surfaceHold = this.gameManager.campaignWorld.openingSurfaceGrip(
@@ -230,8 +309,9 @@ function advanceOpeningCrossing(state, delta) {
           motion.index === 0 || wallLoop.includes(phase.key) || wallLoop.includes(data.current)
             ? 0
             : 0.18;
-        this._setAnimation(token, phase.key, { force: true, fadeIn: fade, fadeOut: fade });
-        if (phase.key !== 'idle') {
+        if (!continuing)
+          this._setAnimation(token, phase.key, { force: true, fadeIn: fade, fadeOut: fade });
+        if (phase.key !== 'idle' && !continuing) {
           data.actions[phase.key].paused = true;
           data.actions[phase.key].time = phase.begin;
           data.mixer.update(0);
@@ -245,11 +325,11 @@ function advanceOpeningCrossing(state, delta) {
     let pathProgress = progress;
     if (!phase.terminal) {
       const time = phase.loop
-        ? motion.elapsed % phase.end
+        ? (motion.clipStart + motion.elapsed) % phase.end
         : phase.begin + (phase.end - phase.begin) * progress;
       data.actions[phase.key].time = time;
       data.mixer.update(0);
-      const source = data.traversal.motions[phase.key];
+      const source = !motion.plan.physicalMovement && data.traversal?.motions?.[phase.key];
       if (source) {
         const first = sampleTraversalMotion(source, phase.begin);
         const last = sampleTraversalMotion(source, phase.end);
@@ -260,11 +340,14 @@ function advanceOpeningCrossing(state, delta) {
       }
     }
     if (progress === 1) pathProgress = 1;
+    if (motion.physicalJob)
+      motion.physicalJob.spent = motion.physicalSpent + (phase.costFeet ?? 0) * pathProgress;
     this._syncTokenAndMeshWorld(state, pointOnPath(this, phase.points, pathProgress));
     if (phase.key === 'ledgeHang') this.syncSurfaceGripVisual(token, 'ledgeHang', 0, motion.lipY);
     this._neutralizeRootMotion(token);
     token.__threeMesh.updateMatrixWorld(true);
     if (progress < 1) return;
+    motion.physicalSpent += phase.costFeet ?? 0;
     if (++motion.index === motion.phases.length) {
       state.openingCrossing = null;
       state.phase = motion.held ? 'climb-hold' : 'idle';

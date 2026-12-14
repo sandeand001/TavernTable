@@ -6,10 +6,7 @@ import {
 import { encodeScene } from '../../../src/campaigns/CampaignScene.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import CombatSession from '../../../src/entities/characters/CombatSession.js';
-import {
-  linkTokenCharacter,
-  unlinkTokenCharacter,
-} from '../../../src/entities/creatures/TokenMovement.js';
+import { linkTokenCharacter } from '../../../src/entities/creatures/TokenMovement.js';
 import { Token3DAdapter } from '../../../src/scene/Token3DAdapter.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { sceneState } from '../../helpers/sceneState.js';
@@ -294,31 +291,7 @@ test('campaign checkpoints retain constructed volumes and the creature support f
   }
 });
 
-test('capture refreshes legacy automatic Monk names without reusing deleted instance numbers', async () => {
-  localStorage.clear();
-  const library = new CharacterLibrary({ catalog: [], ruleset: '2014', storage: localStorage });
-  const { gm, adapter, token } = createWorld(library, library.create('Monk'));
-  unlinkTokenCharacter(token, { mode: 'walk', type: 'default', speed: 30 });
-  token.type = 'monk';
-  token.name = 'Monk 1';
-  token.nameMode = 'automatic';
-  gm.tokenManager._tokenTypeCounts = new Map([['monk', 3]]);
-  try {
-    const scene = await captureCampaignScene(gm, library);
-    expect(scene.creatures[0]).toMatchObject({
-      id: 'token-1',
-      type: 'monk',
-      instanceNumber: 1,
-      name: 'Zombie 1',
-      nameMode: 'automatic',
-    });
-    expect(scene.tokenCounters.types).toEqual([['monk', 3]]);
-  } finally {
-    adapter.disposeMovementRange();
-  }
-});
-
-test('restore updates automatic zombie names but preserves custom and saved character names', async () => {
+test('restore preserves current automatic, custom and linked-character names', async () => {
   localStorage.clear();
   const library = new CharacterLibrary({ catalog: [], ruleset: '2014', storage: localStorage });
   const characterId = library.create('Monk');
@@ -340,7 +313,7 @@ test('restore updates automatic zombie names but preserves custom and saved char
     id: `token-${index + 1}`,
     type: 'monk',
     instanceNumber: index + 1,
-    name: index === 0 ? 'Monk 1' : 'Monk',
+    name: index === 0 ? 'Zombie 1' : 'Monk',
     nameMode,
     characterId: nameMode === 'character' ? characterId : null,
     gridX: index + 1,
@@ -401,7 +374,6 @@ test('autosave acknowledges a complete board and rejects conflicting scene/chara
   });
   try {
     await autosave.start();
-    autosave.restoreRollLog([{ message: 'Check: 17', type: 'roll', timestamp: '12:01', id: 1 }]);
     expect(autosave.status.state).toBe('saved');
     terrain.setHeightAt(2, 2, 9);
     await library.edit(id, { name: 'Saved name' });
@@ -415,7 +387,6 @@ test('autosave acknowledges a complete board and rejects conflicting scene/chara
     expect(saved.creatures[0].name).toBe('Saved name');
     expect(saved.combat.histories[0].entries).toHaveLength(1);
     expect(saved.combat.states[0].budget.actions).toBe(0);
-    expect(saved.rollLog[0].message).toBe('Check: 17');
     expect(autosave.status.state).toBe('saved');
     await store.commitScene(campaign.id, {
       ruleset: '2014',

@@ -134,7 +134,6 @@ export async function enableHybridRender(gm) {
           tileWorldSize: gm.spatial.tileWorldSize,
           elevationUnit: gm.spatial.elevationUnit,
           enableBiomeVertexColors: true,
-          hardEdges: true,
         });
         gm.terrainRebuilder = new TerrainRebuilder({ gameManager: gm, builder });
         const threeNS = (await import('three')).default || (await import('three'));

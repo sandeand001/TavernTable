@@ -156,7 +156,6 @@ export function createTwoFloorTravelScene({ ruleset, characters }) {
     ],
     tokenCounters: { nextId: 3, types: [[DEFAULT_CHARACTER_ID, 3]] },
     combat: { version: 1, active: false, turn: 0, activeTokenId: null, states: [], histories: [] },
-    rollLog: [],
     view: {
       mapId: 'map-main',
       focusTokenId: 'token-1',

@@ -2,18 +2,13 @@ import CampaignWorld from '../../campaigns/CampaignWorld.js';
 import { campaignSiteGroups } from '../../campaigns/CampaignLocations.js';
 import { captureCampaignScene } from '../../campaigns/SceneWorld.js';
 import { buildLocationOverview } from '../../campaigns/LocationOverview.js';
-import {
-  CAVERN_FLOOR_MAX_LEVEL,
-  PLANNED_CAVERN_HEIGHTFIELD_VERSION,
-} from '../../terrain/generation/CavernInteriors.js';
+import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 import { editCampaignDungeonInterior } from '../../campaigns/CampaignBiomeGeneration.js';
 import { openInteriorLayoutPlanner } from './InteriorLayoutPlanner.js';
-import { preserveLegacyInteriorBiomes } from '../../campaigns/InteriorLayoutPlan.js';
 import { interiorAreaBoundary, interiorAreaParts } from '../../campaigns/InteriorAreaShape.js';
 import { isSightPlaceable } from '../../campaigns/CreatureVisibility.js';
-import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
 import { getTokenPortraitSource } from '../../entities/creatures/creatureHelpers.js';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -316,7 +311,6 @@ export default class LocationOverviewView {
         <button type="button" aria-label="Fit overview">Fit</button>
         <button type="button" aria-label="Refresh overview">Refresh</button>
         <button type="button" aria-label="Edit interior layout" hidden>Edit layout</button>
-        <button type="button" aria-label="Update cavern relief" hidden>Update cavern relief</button>
       </div>
       <p>Use the mouse wheel to zoom and drag to pan. Select an area to browse without moving creatures. Gold marks connections; refresh updates this snapshot.</p>
       <p data-scenery-visibility hidden></p>
@@ -340,7 +334,6 @@ export default class LocationOverviewView {
     this.status = this.root.querySelector('output');
     this.closeButton = this.root.querySelector('[aria-label="Close location overview"]');
     this.editButton = this.root.querySelector('[aria-label="Edit interior layout"]');
-    this.upgradeButton = this.root.querySelector('[aria-label="Update cavern relief"]');
     this.closeButton.addEventListener('click', () => this.close());
     this.location.addEventListener('change', () => {
       try {
@@ -436,7 +429,6 @@ export default class LocationOverviewView {
       .querySelector('[aria-label="Refresh overview"]')
       .addEventListener('click', () => void this.refresh());
     this.editButton.addEventListener('click', () => void this.editLayout());
-    this.upgradeButton.addEventListener('click', () => void this.upgradeCavernRelief());
     this.root.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -551,19 +543,6 @@ export default class LocationOverviewView {
     this.editButton.title = this.editButton.disabled
       ? 'Browse a room in this interior and finish current actions before editing.'
       : 'Edit the saved interior layout.';
-    const oldCavern = this.layout?.areas.some(({ areaId, mapId }) => {
-      const area = this.layout.plan.areas.find(({ id }) => id === areaId);
-      const map = this.scene.maps.find(({ id }) => id === mapId);
-      return (
-        area?.shape &&
-        CAVERN_BIOME_KEYS.includes(map.terrain.biome) &&
-        map.terrain.cavern?.version < PLANNED_CAVERN_HEIGHTFIELD_VERSION
-      );
-    });
-    this.upgradeButton.hidden = !oldCavern || player || !gm.characterServices?.library?.saveScene;
-    this.upgradeButton.disabled = this.editButton.disabled;
-    this.upgradeButton.title =
-      'Update unchanged, empty shaped cavern rooms while protecting their generated scenery.';
     const svg = element('svg', {
       viewBox: `0 0 ${overview.width} ${overview.height}`,
       'aria-label': 'Top-down connected areas',
@@ -645,16 +624,14 @@ export default class LocationOverviewView {
       const areaMaps = new Set(this.layout.areas.map(({ mapId }) => mapId));
       const plan = await openInteriorLayoutPlanner({
         gridSize: { cols, rows },
-        initialPlan: preserveLegacyInteriorBiomes(expectedPlan, this.layout, scene.maps),
-        defaultBiome:
-          this.layout.defaultBiome ??
-          this.gameManager.campaignWorld.getMap(this.layout.areas[0].mapId).terrain.biome,
+        initialPlan: JSON.parse(JSON.stringify(expectedPlan)),
+        defaultBiome: this.layout.defaultBiome,
         assetPack: this.layout.scenery?.assetPack ?? 'standard',
         portalMaps: scene.maps
           .filter((map) => !areaMaps.has(map.id))
           .map((map) => ({ id: map.id, name: map.name, cols: map.grid.cols, rows: map.grid.rows })),
-        checkShaftOpenings: this.layout.connectorFixtureVersion >= 3,
-        checkStairLayouts: this.layout.connectorFixtureVersion >= 4,
+        checkShaftOpenings: this.layout.connectorFixtureVersion === 4,
+        checkStairLayouts: this.layout.connectorFixtureVersion === 4,
       });
       if (generation !== this.generation || this.root.hidden) return;
       if (!plan) {
@@ -670,38 +647,6 @@ export default class LocationOverviewView {
       if (generation !== this.generation || this.root.hidden) return;
       this.status.textContent = error.message;
       GameErrors.input(error, { component: 'LocationOverviewView', operation: 'editLayout' });
-    } finally {
-      this.editing = false;
-      if (!this.root.hidden && this.scene) this.render();
-    }
-  }
-
-  async upgradeCavernRelief() {
-    if (this.editing || !this.layout || this.upgradeButton.disabled) return;
-    if (
-      !this.root.ownerDocument.defaultView.confirm(
-        'Update the generated shaped cavern rooms with natural relief? Existing scenery is preserved when it can safely fit; older rooms may refresh generated scenery. Occupied or authored rooms cannot be changed.'
-      )
-    )
-      return;
-    const generation = this.generation;
-    const expectedPlan = JSON.parse(JSON.stringify(this.layout.plan));
-    const layoutId = this.layout.id;
-    this.editing = true;
-    this.upgradeButton.disabled = true;
-    try {
-      this.status.textContent = 'Updating cavern relief...';
-      await editCampaignDungeonInterior(this.gameManager, layoutId, expectedPlan, {
-        expectedPlan,
-        upgradeShapedCaverns: true,
-      });
-      if (await this.refresh()) this.status.textContent = 'Cavern relief updated.';
-      else if (!this.root.hidden)
-        this.status.textContent = `Cavern relief was saved, but the overview could not refresh: ${this.status.textContent}`;
-    } catch (error) {
-      if (generation !== this.generation || this.root.hidden) return;
-      this.status.textContent = error.message;
-      GameErrors.input(error, { component: 'LocationOverviewView', operation: 'upgradeCavern' });
     } finally {
       this.editing = false;
       if (!this.root.hidden && this.scene) this.render();

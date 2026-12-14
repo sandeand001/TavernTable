@@ -1,6 +1,4 @@
-// TerrainMeshBuilder.js - Phase 2 scaffold
-// Responsible for constructing a heightfield mesh (initially flat) from grid elevation data.
-// Future: will incorporate smoothing, normals, materials, biome-driven vertex color.
+// Builds per-cell terrain tops and exposed walls from the authoritative heightfield.
 
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 
@@ -12,10 +10,6 @@ export class TerrainMeshBuilder {
     this.elevationUnit = opts.elevationUnit || 0.5; // world Y per elevation level
     // When true, attempts to sample biome palette for vertex coloring.
     this.enableBiomeVertexColors = opts.enableBiomeVertexColors !== false; // default on
-    // Hard edges mode: duplicate vertices per tile so each tile is a flat-colored quad (no interpolation)
-    this.hardEdges = !!opts.hardEdges;
-    // Force the advanced per-tile + wall geometry path even if legacy path available.
-    this.forceAdvanced = !!opts.forceAdvanced;
   }
 
   // ── Build: Geometry Generation ────────────────────────────────────
@@ -36,47 +30,6 @@ export class TerrainMeshBuilder {
     if (!Number.isInteger(cols) || !Number.isInteger(rows)) {
       throw new Error('cols/rows must be integers');
     }
-    // Legacy shared-vertex plane path (used by older tests expecting (cols+1)*(rows+1) vertices).
-    const canLegacy =
-      !this.forceAdvanced &&
-      !this.hardEdges &&
-      typeof getCellVisible !== 'function' &&
-      typeof getWallVisible !== 'function' &&
-      typeof getBoundaryWallCell !== 'function' &&
-      typeof getWallColor !== 'function' &&
-      three.PlaneGeometry;
-    if (canLegacy) {
-      const ts = this.tileWorldSize;
-      const plane = new three.PlaneGeometry(cols * ts, rows * ts, cols, rows);
-      if (plane.rotateX) plane.rotateX(-Math.PI / 2); // make Y up
-      const pos = plane.attributes.position;
-      const vertsPerRow = cols + 1;
-      const getElev = (x, y) => (typeof getHeight === 'function' ? getHeight(x, y) : 0);
-      for (let zi = 0; zi <= rows; zi++) {
-        for (let xi = 0; xi <= cols; xi++) {
-          const sampleX = xi < cols ? xi : cols - 1;
-          const sampleZ = zi < rows ? zi : rows - 1;
-          const h = getElev(sampleX, sampleZ) * this.elevationUnit;
-          const idx = zi * vertsPerRow + xi;
-          if (typeof pos.setY === 'function') pos.setY(idx, h);
-          else if (pos.array) pos.array[idx * 3 + 1] = h;
-        }
-      }
-      if (pos.needsUpdate !== undefined) pos.needsUpdate = true;
-      // Ensure lighting materials have normals; legacy PlaneGeometry may have outdated normals after height edits.
-      try {
-        if (!plane.getAttribute('normal') || plane.attributes.normal.count !== pos.count) {
-          plane.computeVertexNormals?.();
-        } else if (plane.computeVertexNormals) {
-          // Recompute anyway because heights changed.
-          plane.computeVertexNormals();
-        }
-      } catch (_) {
-        /* ignore normal generation errors */
-      }
-      return plane;
-    }
-
     // Revised: still build per-tile hard-edge top quads, but now also generate vertical "wall" faces
     // wherever a neighboring tile is lower (or missing / out of bounds). This removes the floating
     // sheet look by visually connecting height steps and perimeter edges down to the neighbor level.

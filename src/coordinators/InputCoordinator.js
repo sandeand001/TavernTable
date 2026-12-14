@@ -587,17 +587,6 @@ export class InputCoordinator {
   }
 
   /**
-   * Toggle token facing direction
-   */
-  toggleFacing() {
-    if (this.gameManager.tokenManager) {
-      this.gameManager.tokenManager.toggleFacing();
-      // Update global variable for backward compatibility
-      window.tokenFacingRight = this.gameManager.tokenFacingRight;
-    }
-  }
-
-  /**
    * Create a creature instance by type
    * @param {string} type - Creature type identifier
    * @returns {Object|null} Creature instance or null if creation fails
@@ -607,16 +596,6 @@ export class InputCoordinator {
       return this.gameManager.tokenManager.createCreatureByType(type);
     }
     return null;
-  }
-
-  /**
-   * Snap a token to the nearest grid center
-   * @param {Object} token - Token sprite to snap
-   */
-  snapToGrid(token) {
-    if (this.gameManager.tokenManager) {
-      this.gameManager.tokenManager.snapToGrid(token);
-    }
   }
 
   // ── Batch Operations ──────────────────────────────────

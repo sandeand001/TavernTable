@@ -298,47 +298,6 @@ export class TerrainHeightUtils {
   }
 
   /**
-   * Set height value in array with bounds checking and validation
-   * @param {number[][]} heightArray - The height array to modify
-   * @param {number} x - X coordinate
-   * @param {number} y - Y coordinate
-   * @param {number} height - New height value
-   * @returns {boolean} True if height was set successfully
-   */
-  static setSafeHeight(heightArray, x, y, height) {
-    try {
-      if (!this.isValidHeightArray(heightArray)) {
-        return false;
-      }
-
-      const rows = heightArray.length;
-      const cols = heightArray[0].length;
-
-      if (!this.isValidCoordinate(x, y, cols, rows)) {
-        return false;
-      }
-
-      if (!Number.isFinite(height)) {
-        return false;
-      }
-
-      // Clamp height to valid range
-      const clampedHeight = this.clampHeight(height);
-      heightArray[y][x] = clampedHeight;
-
-      return true;
-    } catch (error) {
-      logger.log(LOG_LEVEL.ERROR, 'Error setting height', LOG_CATEGORY.SYSTEM, {
-        context: 'TerrainHeightUtils.setSafeHeight',
-        error: error.message,
-        coordinates: { x, y },
-        requestedHeight: height,
-      });
-      return false;
-    }
-  }
-
-  /**
    * Calculate height statistics for an area
    * @param {number[][]} heightArray - The height array
    * @param {number} startX - Start X coordinate

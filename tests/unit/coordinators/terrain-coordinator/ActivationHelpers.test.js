@@ -24,7 +24,7 @@ describe('Terrain editing color lifecycle through the authoritative engine', () 
     gm.threeSceneManager.three = three;
     gm.terrainRebuilder = new TerrainRebuilder({
       gameManager: gm,
-      builder: new TerrainMeshBuilder({ forceAdvanced: true, hardEdges: true }),
+      builder: new TerrainMeshBuilder({}),
       debounceMs: 120,
     });
     gm.notifyTerrainHeightsChanged = () => gm.terrainRebuilder.request({ three });

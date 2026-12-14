@@ -24,7 +24,7 @@ function fixture() {
   );
   const position = { x: 10.8, y: 3.4, z: 6.5 };
   const grip = openingSurfaceGrip(world, 'map-main', position, 'high-window');
-  return { world, position, grip };
+  return { world, position, grip, library };
 }
 
 test.each([
@@ -237,6 +237,70 @@ test('a partial climb stops on the wall at its allowance rather than teleporting
   expect(plan.costFeet).toBe(5);
   expect(plan.targetWorld.y).toBeCloseTo(2.9);
   expect(plan.points.at(-1).pose.kind).toBe('grip');
+});
+
+test('physical climbing spends fractional feet and resumes from a validated saved grip', () => {
+  const { world, position, grip, library } = fixture();
+  world.setWalkingMetric('physical');
+  const destination = {
+    point: { x: 10.9, y: 3.8, z: 6.5 },
+    normal: { x: -1, y: 0, z: 0 },
+  };
+  const full = planSurfaceClimb(world, 'map-main', position, grip, destination, {
+    allowanceFeet: 30,
+  });
+  expect(full.costFeet).toBeCloseTo(6, 8);
+  const partial = planSurfaceClimb(world, 'map-main', position, grip, destination, {
+    allowanceFeet: 3.25,
+  });
+  expect(partial.costFeet).toBeCloseTo(3.25, 8);
+  expect(partial.targetWorld.y).toBeCloseTo(3.075, 8);
+  const stop = partial.points.at(-1);
+  expect(world.isSurfaceGripValid('map-main', stop.world, stop.pose.grip)).toBe(true);
+  const saved = world.save();
+  const actor = saved.creatures[0];
+  actor.mapId = 'map-main';
+  actor.gridX = Math.floor(stop.world.x);
+  actor.gridY = Math.floor(stop.world.z);
+  actor.pose = stop.pose;
+  saved.view.mapId = actor.mapId;
+  saved.view.focusTokenId = actor.id;
+  expect(() => validateScene(saved, { ruleset: '2014', library })).not.toThrow();
+  const reopened = CampaignWorld.fromScene(saved, { ruleset: '2014', library });
+  const held = reopened.getCreature(actor.id);
+  expect(held.pose).toEqual(stop.pose);
+  const continuation = planSurfaceClimb(
+    reopened,
+    held.mapId,
+    held.pose.world,
+    held.pose.grip,
+    destination,
+    { allowanceFeet: 30 }
+  );
+  expect(continuation.costFeet).toBeCloseTo(2.75, 8);
+  expect(partial.costFeet + continuation.costFeet).toBeCloseTo(full.costFeet, 8);
+  expect(continuation.targetWorld).toEqual(full.targetWorld);
+});
+
+test('a physical mantle requires its complete landing cost without grid rounding', () => {
+  const { world } = fixture();
+  world.setWalkingMetric('physical');
+  const position = { x: 10.8, y: 5, z: 5.4 };
+  const grip = openingSurfaceGrip(world, 'map-main', position, 'high-window');
+  const roof = {
+    kind: 'floor',
+    point: { x: 11.5, y: 6, z: 5.4 },
+    normal: { x: 0, y: 1, z: 0 },
+  };
+  expect(() =>
+    planSurfaceClimb(world, 'map-main', position, grip, roof, { allowanceFeet: 13.25 })
+  ).toThrow(/movement|climb/i);
+  const plan = planSurfaceClimb(world, 'map-main', position, grip, roof, {
+    allowanceFeet: 13.5,
+  });
+  expect(plan.costFeet).toBeCloseTo(13.5, 8);
+  expect(plan.points.at(-1).pose.kind).toBe('ground');
+  expect(plan.targetWorld).toEqual(roof.point);
 });
 
 test('a floor click cannot teleport a held creature through a wall onto a different map', () => {

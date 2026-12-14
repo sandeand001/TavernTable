@@ -7,6 +7,13 @@ import {
 import { FALL_GRAVITY_FEET_PER_SECOND_SQUARED } from '../../../config/token-adapter/MannequinConfig.js';
 import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
+import { navigationGeometry } from '../../../entities/creatures/movement/surfaceGeometry.js';
+import {
+  createWalkingSegment,
+  sampleWalkingSegment,
+  createApprovedWalkingSegment,
+} from '../../../entities/creatures/movement/walkingPath.js';
+import { createPhysicalMovementPlan } from '../../../entities/creatures/physicalMovementPath.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 const CONTINUATION_GRACE_SECONDS = 0.5;
@@ -93,10 +100,14 @@ function furniturePlan(adapter, token, motion) {
         world: mapPoint(adapter, endpoint.pose.bunk.world, endpoint.mapId, mapId),
       }
     : null;
-  const target = adapter._findDestinationFurniture(token, {
-    surface: { point, normal: { x: 0, y: 1, z: 0 } },
-    ...(bunk ? { bunk } : {}),
-  });
+  const target = adapter._findDestinationFurniture(
+    token,
+    {
+      surface: { point, normal: { x: 0, y: 1, z: 0 } },
+      ...(bunk ? { bunk } : {}),
+    },
+    { exact: true }
+  );
   if (!target) return null;
   return (async () => {
     const metrics = await adapter._prepareFurniturePose(token, target.kind);
@@ -162,6 +173,74 @@ function beginSegment(adapter, job) {
   const speed = job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
   if (!(speed > 0) || !Number.isFinite(speed) || !data?.actions[key])
     throw new Error('The approved movement animation is not available');
+  const walking =
+    job.kind === 'walk' &&
+    job.sourceKind === 'ground' &&
+    target.pose.kind === 'ground' &&
+    target.mapId === token.mapId &&
+    Math.abs(dy) < 1e-6 &&
+    Math.hypot(dx, dz) > 1e-6 &&
+    adapter.gameManager.terrainEngine &&
+    (!world || token.mapId === adapter.gameManager.campaignMapId);
+  job.walkingSegment = walking
+    ? target.trajectory
+      ? createApprovedWalkingSegment(
+          createPhysicalMovementPlan({
+            segments: [
+              {
+                kind: target.trajectory.kind,
+                from: {
+                  x: (start.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  y: (start.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  z: (start.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                },
+                to: {
+                  x: (endpoint.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  y: (endpoint.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                  z: (endpoint.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                },
+                ...(target.trajectory.kind === 'cubic'
+                  ? Object.fromEntries(
+                      ['control1', 'control2'].map((key) => {
+                        const control = mapPoint(
+                          adapter,
+                          target.trajectory[key],
+                          target.mapId,
+                          token.mapId
+                        );
+                        return [
+                          key,
+                          {
+                            x: (control.x * 5) / adapter.gameManager.spatial.tileWorldSize,
+                            y: (control.y * 5) / adapter.gameManager.spatial.tileWorldSize,
+                            z: (control.z * 5) / adapter.gameManager.spatial.tileWorldSize,
+                          },
+                        ];
+                      })
+                    )
+                  : {}),
+                stopState: { kind: 'ground', mapId: token.mapId },
+              },
+            ],
+            allowanceFeet: Number.MAX_SAFE_INTEGER,
+            startState: { kind: 'ground', mapId: token.mapId },
+          }).segments[0],
+          {
+            feetPerWorld: 5 / adapter.gameManager.spatial.tileWorldSize,
+            speed,
+            incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
+          }
+        )
+      : createWalkingSegment(start, endpoint, {
+          geometry: (job.walkingGeometry ??= navigationGeometry(adapter.gameManager)),
+          feetPerWorld: FEET_PER_GRID_SQUARE / adapter.gameManager.spatial.tileWorldSize,
+          speed,
+          incomingDirection: job.walkingDirection,
+        })
+    : null;
+  job.walkingDirection = job.walkingSegment?.direction ?? null;
+  job.walkingFacingOffset = direction < 0 ? Math.PI : 0;
+  job.animationKey = key;
   const gravity =
     (FALL_GRAVITY_FEET_PER_SECOND_SQUARED * adapter.gameManager.spatial.tileWorldSize) /
     FEET_PER_GRID_SQUARE;
@@ -181,17 +260,22 @@ function beginSegment(adapter, job) {
     Math.abs(dy) < 1e-6
       ? Math.min(LIVE_GROUND_PLAYOUT_MARGIN_SECONDS, duration / 2)
       : 0;
-  job.duration = duration + pad;
+  job.duration = (job.walkingSegment?.duration ?? duration) + pad;
   if (!Number.isFinite(job.duration)) throw new Error('The approved movement duration is invalid');
-  const timeScale = duration / job.duration;
+  const sample = job.walkingSegment ? sampleWalkingSegment(job.walkingSegment, 0) : null;
+  const timeScale = sample
+    ? sample.timeScale * (job.walkingSegment.duration / job.duration)
+    : duration / job.duration;
   token.flightActive = flying || job.falling;
-  if (data.current === key) adapter._setAnimationTimeScale(token, key, timeScale);
-  else adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
-  const groundFacing =
-    job.kind === 'walk' &&
-    job.sourceKind === 'ground' &&
-    target.pose.kind === 'ground' &&
-    Math.hypot(dx, dz) > 1e-6
+  if (data.current !== key)
+    adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
+  adapter._setAnimationTimeScale(token, key, timeScale);
+  const groundFacing = sample
+    ? sample.facingAngle + job.walkingFacingOffset
+    : job.kind === 'walk' &&
+        job.sourceKind === 'ground' &&
+        target.pose.kind === 'ground' &&
+        Math.hypot(dx, dz) > 1e-6
       ? facingAngleFromDirection(dx, dz) + (direction < 0 ? Math.PI : 0)
       : target.facingAngle;
   adapter._applyOrientationImmediate(token, groundFacing);
@@ -551,7 +635,18 @@ function advanceApprovedMovement(delta) {
         job.elapsed += elapsed;
         remaining -= elapsed;
         const progress = Math.min(1, job.elapsed / job.duration);
-        const position = this._lerp3(job.start, job.target, progress);
+        const sample = job.walkingSegment
+          ? sampleWalkingSegment(job.walkingSegment, progress * job.walkingSegment.duration)
+          : null;
+        const position = sample?.world ?? this._lerp3(job.start, job.target, progress);
+        if (sample) {
+          this._applyOrientationImmediate(token, sample.facingAngle + job.walkingFacingOffset);
+          this._setAnimationTimeScale(
+            token,
+            job.animationKey,
+            sample.timeScale * (job.walkingSegment.duration / job.duration)
+          );
+        }
         if (job.falling) position.y = job.start.y + (job.target.y - job.start.y) * progress ** 2;
         this._syncTokenAndMeshWorld(job.state, position);
         this._applyTokenGridFromWorld(token, token.world);

@@ -21,6 +21,7 @@ import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDung
 import { changeCampaignDoor } from '../../../src/campaigns/CampaignDoorActions.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import { installControlledFlightAnimations } from '../../helpers/controlledFlightAnimations.js';
 
 let restoreFiles;
 beforeAll(() => {
@@ -341,163 +342,416 @@ test.each([
   60000
 );
 
+async function createOffsetShaftFixture(landing, { realRig = false } = {}) {
+  const hatch = landing.startsWith('hatch');
+  const occupied =
+    landing === 'occupied' || landing === 'controlled occupied' || landing === 'hatch occupied';
+  const narrow = landing === 'narrow';
+  const hasBlocker =
+    occupied ||
+    landing === 'occupied during fall' ||
+    landing === 'hatch occupied during fall' ||
+    landing === 'controlled interrupted';
+  const shaftX = narrow ? 0 : 5;
+  const gridX = narrow ? 0 : 1;
+  const store = new CampaignStore({
+    indexedDB: testIndexedDB(),
+    packs: [{ id: 'srd-2014', ruleset: '2014', version: '5.1', core: true }],
+  });
+  const catalog = {
+    ...classic,
+    entries: classic.entries.map((entry) => ({ ...entry, sourcePack: 'srd-2014' })),
+    enabledEntryIds: classic.entries.map((entry) => entry.id),
+  };
+  let gm;
+
+  try {
+    const campaign = await store.create({ name: 'Offset shaft fall', ruleset: '2014' });
+    const library = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
+    const characterId = await library.create('Shaft flyer');
+    await library.edit(characterId, {
+      hp: { max: 40, current: 40 },
+      fallTraits: { flySpeed: 60 },
+    });
+    const blockerId = hasBlocker ? await library.create('Shaft blocker') : null;
+    const original = sceneState({ characterId, name: 'Shaft flyer' });
+    original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
+    const context = { ruleset: '2014', library };
+    const input = CampaignWorld.fromScene(original, context).save();
+    const creature = input.creatures.pop();
+    input.view.focusTokenId = null;
+    const plan = {
+      version: 1,
+      floors: [
+        { id: 'lower', elevationFeet: 0 },
+        { id: 'upper', elevationFeet: 10 },
+      ],
+      areas: [
+        {
+          id: 'a',
+          floorId: 'lower',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: narrow ? 5 : 15,
+          depthFeet: 15,
+        },
+        {
+          id: 'b',
+          floorId: 'upper',
+          xFeet: 0,
+          zFeet: 0,
+          widthFeet: narrow ? 5 : 15,
+          depthFeet: 15,
+        },
+      ],
+      connections: [
+        {
+          id: 'shaft',
+          kind: hatch ? 'trap-door' : 'rope',
+          ends: [
+            { areaId: 'a', xFeet: shaftX, zFeet: 5 },
+            { areaId: 'b', xFeet: shaftX, zFeet: 5 },
+          ],
+        },
+      ],
+    };
+    const prepared = prepareDungeonInteriorScene(input, context, plan, {
+      mapId: 'map-main',
+      seed: 42,
+    });
+    expect(prepared.scene.interiorLayouts[0].connectorFixtureVersion).toBe(4);
+    const lowerId = prepared.areas[0].mapId;
+    const upperId = prepared.areas[1].mapId;
+    const lower = prepared.scene.maps.find(({ id }) => id === lowerId);
+    lower.originFeet.x += 50;
+    lower.originFeet.z += 30;
+    const upper = prepared.scene.maps.find(({ id }) => id === upperId);
+    const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
+    const x = (hole.bounds.min.x + hole.bounds.max.x) / 10;
+    const z = (hole.bounds.min.z + hole.bounds.max.z) / 10;
+    Object.assign(creature, {
+      mapId: upperId,
+      gridX,
+      gridY: 1,
+      pose: { kind: 'ground', world: { x: gridX + 0.5, y: 0, z: 1.5 } },
+    });
+    prepared.scene.creatures.push(creature);
+    if (hasBlocker) {
+      prepared.scene.creatures.push({
+        ...creature,
+        id: 'token-2',
+        instanceNumber: 2,
+        characterId: blockerId,
+        name: 'Shaft blocker',
+        mapId: hatch ? upperId : lowerId,
+        gridX: occupied ? 1 : 2,
+        gridY: occupied ? 1 : 2,
+        pose: {
+          kind: 'ground',
+          world: occupied ? { x, y: 0, z } : { x: 2.5, y: 0, z: 2.5 },
+        },
+      });
+      prepared.scene.tokenCounters = { nextId: 2, types: [[creature.type, 2]] };
+    }
+    prepared.scene.view.mapId = upperId;
+    prepared.scene.view.focusTokenId = landing === 'controlled unfocused' ? null : creature.id;
+    prepared.scene.view.camera.target = { x, y: 1, z };
+    gm = await createConnectedTravelBoard({ library, scene: prepared.scene });
+    const actor = gm.placedTokens[0];
+
+    const adapter = gm.token3DAdapter;
+    if (realRig) {
+      delete gm.__threeTestDouble;
+      adapter.releaseTokenVisual(actor);
+      await adapter.onTokenAdded(actor);
+      await actor.__threeMeshPromise;
+    } else installControlledFlightAnimations(adapter, actor);
+    await adapter.restoreStablePlacement(actor, {
+      gridX,
+      gridY: 1,
+      facingAngle: 0,
+      pose: { kind: 'flight', world: { x, y: 1, z } },
+    });
+    const session = gm.characterServices.combat;
+    const autosave = new CampaignAutosave({ gameManager: gm, library, combat: session });
+    await autosave.start();
+    if (landing !== 'controlled free roam') session.startTurn(actor);
+    await autosave.flush();
+
+    const ground = adapter.getTokenGroundPosition(actor);
+    expect(ground.x).toBeCloseTo(x);
+    expect(ground.y).toBeCloseTo(hatch ? 0 : -2);
+    expect(ground.z).toBeCloseTo(z);
+    return {
+      gm,
+      actor,
+      adapter,
+      session,
+      autosave,
+      store,
+      catalog,
+      campaign,
+      library,
+      characterId,
+      prepared,
+      upperId,
+      lowerId,
+      x,
+      z,
+      hatch,
+      hasBlocker,
+      dispose() {
+        if (gm) disposeConnectedTravelBoard(gm);
+        store.close();
+      },
+    };
+  } catch (error) {
+    if (gm) disposeConnectedTravelBoard(gm);
+    store.close();
+    throw error;
+  }
+}
+test.each(['occupied', 'hatch occupied', 'controlled occupied', 'controlled scenery'])(
+  'an offset shaft refuses a %s command without spending movement or replacing the actor',
+  async (landing) => {
+    const fixture = await createOffsetShaftFixture(landing);
+    const { gm, actor, adapter, session, upperId, library, characterId } = fixture;
+    const feet = 15;
+    try {
+      if (landing === 'controlled scenery') {
+        const previous = gm.terrainManager;
+        gm.terrainManager = {
+          ...previous,
+          placeables: new Map([['1,1', [{ placeableType: 'plant', modelKey: 'tree-oak' }]]]),
+        };
+        try {
+          expect(adapter.getFlightCommandAvailability(actor, 'lower', feet).allowed).toBe(false);
+          expect(adapter.getFlightCommandAvailability(actor, 'drop').allowed).toBe(false);
+          await expect(adapter.applyFlightCommand(actor, 'lower', feet)).rejects.toThrow(/clear/i);
+          expect(actor.mapId).toBe(upperId);
+          expect(session.status(actor).movement.spent).toBe(0);
+        } finally {
+          gm.terrainManager = previous;
+        }
+      } else if (landing === 'controlled occupied') {
+        expect(adapter.getFlightCommandAvailability(actor, 'lower', feet)).toMatchObject({
+          allowed: false,
+          reason: expect.stringMatching(/landing/i),
+        });
+        await expect(adapter.applyFlightCommand(actor, 'lower', feet)).rejects.toThrow(/landing/i);
+        expect(actor.mapId).toBe(upperId);
+        expect(session.status(actor).movement.spent).toBe(0);
+      } else {
+        expect(adapter.getFlightCommandAvailability(actor, 'drop').allowed).toBe(false);
+        await expect(adapter.applyFlightCommand(actor, 'drop')).rejects.toThrow(/landing/i);
+        expect(actor.mapId).toBe(upperId);
+        expect(library.get(characterId).hp.current).toBe(40);
+      }
+    } finally {
+      fixture.dispose();
+    }
+  },
+  60000
+);
 test.each([
-  'clear',
-  'narrow',
-  'occupied',
-  'occupied during fall',
-  'hatch clear',
-  'hatch occupied',
-  'hatch occupied during fall',
-  'hatch opened during fall',
   'controlled descent',
   'controlled partial descent',
   'controlled ascent',
-  'controlled occupied',
-  'controlled scenery',
   'controlled interrupted',
   'controlled save failure',
   'controlled view failure',
   'controlled free roam',
   'controlled unfocused',
 ])(
-  'a DM drop through an offset shaft keeps its source-frame animation and handles a %s landing',
+  'controlled offset-shaft flight preserves the %s transaction and reopened state',
   async (landing) => {
-    const hatch = landing.startsWith('hatch');
-    const occupied =
-      landing === 'occupied' || landing === 'controlled occupied' || landing === 'hatch occupied';
-    const narrow = landing === 'narrow';
-    const hasBlocker =
-      occupied ||
-      landing === 'occupied during fall' ||
-      landing === 'hatch occupied during fall' ||
-      landing === 'controlled interrupted';
-    const shaftX = narrow ? 0 : 5;
-    const gridX = narrow ? 0 : 1;
-    const store = new CampaignStore({
-      indexedDB: testIndexedDB(),
-      packs: [{ id: 'srd-2014', ruleset: '2014', version: '5.1', core: true }],
+    const fixture = await createOffsetShaftFixture(landing, {
+      realRig: ['controlled descent', 'controlled ascent', 'controlled interrupted'].includes(
+        landing
+      ),
     });
-    const catalog = {
-      ...classic,
-      entries: classic.entries.map((entry) => ({ ...entry, sourcePack: 'srd-2014' })),
-      enabledEntryIds: classic.entries.map((entry) => entry.id),
-    };
-    let gm;
+    const {
+      gm,
+      actor,
+      adapter,
+      session,
+      autosave,
+      store,
+      catalog,
+      campaign,
+      library,
+      characterId,
+      upperId,
+      lowerId,
+      x,
+      z,
+      hatch,
+    } = fixture;
+    const ascent = landing === 'controlled ascent';
+    const partial = landing === 'controlled partial descent' || ascent;
+    const fails = landing === 'controlled save failure';
+    const viewFailure = landing === 'controlled view failure';
+    const interrupted = landing === 'controlled interrupted';
+    const free = landing === 'controlled free roam';
+    const unfocused = landing === 'controlled unfocused';
+    const feet = partial ? 10 : 15;
     try {
-      const campaign = await store.create({ name: 'Offset shaft fall', ruleset: '2014' });
-      const library = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
-      const characterId = await library.create('Shaft flyer');
-      await library.edit(characterId, {
-        hp: { max: 40, current: 40 },
-        fallTraits: { flySpeed: 60 },
-      });
-      const blockerId = hasBlocker ? await library.create('Shaft blocker') : null;
-      const original = sceneState({ characterId, name: 'Shaft flyer' });
-      original.terrain.heights = original.terrain.heights.map((row) => row.map(() => 0));
-      const context = { ruleset: '2014', library };
-      const input = CampaignWorld.fromScene(original, context).save();
-      const creature = input.creatures.pop();
-      input.view.focusTokenId = null;
-      const plan = {
-        version: 1,
-        floors: [
-          { id: 'lower', elevationFeet: 0 },
-          { id: 'upper', elevationFeet: 10 },
-        ],
-        areas: [
-          {
-            id: 'a',
-            floorId: 'lower',
-            xFeet: 0,
-            zFeet: 0,
-            widthFeet: narrow ? 5 : 15,
-            depthFeet: 15,
-          },
-          {
-            id: 'b',
-            floorId: 'upper',
-            xFeet: 0,
-            zFeet: 0,
-            widthFeet: narrow ? 5 : 15,
-            depthFeet: 15,
-          },
-        ],
-        connections: [
-          {
-            id: 'shaft',
-            kind: hatch ? 'trap-door' : 'rope',
-            ends: [
-              { areaId: 'a', xFeet: shaftX, zFeet: 5 },
-              { areaId: 'b', xFeet: shaftX, zFeet: 5 },
-            ],
-          },
-        ],
-      };
-      const prepared = prepareDungeonInteriorScene(input, context, plan, {
-        mapId: 'map-main',
-        seed: 42,
-      });
-      expect(prepared.scene.interiorLayouts[0].connectorFixtureVersion).toBe(4);
-      const lowerId = prepared.areas[0].mapId;
-      const upperId = prepared.areas[1].mapId;
-      const lower = prepared.scene.maps.find(({ id }) => id === lowerId);
-      lower.originFeet.x += 50;
-      lower.originFeet.z += 30;
-      const upper = prepared.scene.maps.find(({ id }) => id === upperId);
-      const hole = upper.terrain.geometry.volumes.find(({ throughTerrain }) => throughTerrain);
-      const x = (hole.bounds.min.x + hole.bounds.max.x) / 10;
-      const z = (hole.bounds.min.z + hole.bounds.max.z) / 10;
-      Object.assign(creature, {
-        mapId: upperId,
-        gridX,
-        gridY: 1,
-        pose: { kind: 'ground', world: { x: gridX + 0.5, y: 0, z: 1.5 } },
-      });
-      prepared.scene.creatures.push(creature);
-      if (hasBlocker) {
-        prepared.scene.creatures.push({
-          ...creature,
-          id: 'token-2',
-          instanceNumber: 2,
-          characterId: blockerId,
-          name: 'Shaft blocker',
-          mapId: hatch ? upperId : lowerId,
-          gridX: occupied ? 1 : 2,
-          gridY: occupied ? 1 : 2,
-          pose: {
-            kind: 'ground',
-            world: occupied ? { x, y: 0, z } : { x: 2.5, y: 0, z: 2.5 },
-          },
+      const errors =
+        fails || interrupted || viewFailure ? jest.spyOn(GameErrors, 'gameState') : null;
+      const commit = fails
+        ? jest.spyOn(store, 'commitScene').mockRejectedValueOnce(new Error('Landing save failed'))
+        : null;
+      const projection = viewFailure
+        ? jest
+            .spyOn(adapter, 'syncMapProjections')
+            .mockRejectedValueOnce(new Error('Landing view failed'))
+        : null;
+      try {
+        expect(adapter.getFlightCommandAvailability(actor, 'lower', feet)).toMatchObject({
+          allowed: true,
+          cost: feet,
         });
-        prepared.scene.tokenCounters = { nextId: 2, types: [[creature.type, 2]] };
+        await adapter.applyFlightCommand(actor, 'lower', feet);
+        if (interrupted) {
+          const blocker = gm.placedTokens.find(({ id }) => id === 'token-2');
+          Object.assign(blocker, { gridX: 1, gridY: 1, world: { x, y: 0, z } });
+        }
+        await finishMotion(gm, actor);
+        if (viewFailure) {
+          expect(gm.campaignMapFailure.message).toMatch(/landing was committed/i);
+          expect(actor.mapId).toBe(hatch ? upperId : lowerId);
+          expect(session.status(actor).movement.spent).toBe(15);
+          expect(errors.mock.calls.some(([error]) => error === gm.campaignMapFailure)).toBe(true);
+          const reopened = await CampaignCharacters.open({
+            store,
+            campaignId: campaign.id,
+            catalog,
+          });
+          const saved = decodeScene(reopened.savedScene, {
+            ruleset: '2014',
+            library: reopened,
+          });
+          expect(saved.creatures[0]).toMatchObject({
+            mapId: lowerId,
+            pose: { kind: 'ground' },
+          });
+          expect(
+            saved.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent
+          ).toBe(15);
+        } else if (fails || interrupted) {
+          expect(actor.mapId).toBe(upperId);
+          expect(actor.world).toEqual({ x, y: 1, z });
+          expect(session.status(actor).movement.spent).toBe(0);
+          expect(
+            errors.mock.calls.some(
+              ([error]) =>
+                error.message ===
+                (fails ? 'Landing save failed' : 'The shaft descent is no longer clear')
+            )
+          ).toBe(true);
+          const reopened = await CampaignCharacters.open({
+            store,
+            campaignId: campaign.id,
+            catalog,
+          });
+          const saved = decodeScene(reopened.savedScene, {
+            ruleset: '2014',
+            library: reopened,
+          });
+          expect(saved.creatures[0]).toMatchObject({
+            mapId: upperId,
+            pose: { kind: 'flight', world: { x, y: 1, z } },
+          });
+        } else {
+          if (partial) {
+            expect(actor.mapId).toBe(upperId);
+            expect(actor.world.y).toBeCloseTo(-1);
+            expect(session.status(actor).movement.spent).toBe(10);
+            await autosave.flush();
+            const reopened = await CampaignCharacters.open({
+              store,
+              campaignId: campaign.id,
+              catalog,
+            });
+            const saved = decodeScene(reopened.savedScene, {
+              ruleset: '2014',
+              library: reopened,
+            });
+            expect(saved.creatures[0]).toMatchObject({
+              mapId: upperId,
+              pose: { kind: 'flight', world: { y: -1 } },
+            });
+            await adapter.applyFlightCommand(actor, ascent ? 'raise' : 'lower', ascent ? 10 : 5);
+            await finishMotion(gm, actor);
+          }
+          expect(actor.mapId).toBe(ascent ? upperId : lowerId);
+          expect(actor.world.x).toBeCloseTo(x);
+          expect(actor.world.y).toBeCloseTo(ascent ? 1 : 0);
+          expect(actor.world.z).toBeCloseTo(z);
+          expect(gm.campaignMapId).toBe(unfocused || ascent ? upperId : lowerId);
+          expect(session.status(actor).movement.spent).toBe(free ? 0 : ascent ? 20 : 15);
+          expect(library.get(characterId).hp.current).toBe(40);
+          expect(diceSpy).not.toHaveBeenCalled();
+          await autosave.flush();
+          const reopened = await CampaignCharacters.open({
+            store,
+            campaignId: campaign.id,
+            catalog,
+          });
+          const saved = decodeScene(reopened.savedScene, {
+            ruleset: '2014',
+            library: reopened,
+          });
+          expect(saved.creatures[0]).toMatchObject({
+            mapId: ascent ? upperId : lowerId,
+            pose: { kind: ascent ? 'flight' : 'ground' },
+          });
+          if (!free)
+            expect(
+              saved.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent
+            ).toBe(ascent ? 20 : 15);
+        }
+      } finally {
+        commit?.mockRestore();
+        projection?.mockRestore();
+        errors?.mockRestore();
       }
-      prepared.scene.view.mapId = upperId;
-      prepared.scene.view.focusTokenId = landing === 'controlled unfocused' ? null : creature.id;
-      prepared.scene.view.camera.target = { x, y: 1, z };
-      gm = await createConnectedTravelBoard({ library, scene: prepared.scene });
-      const actor = gm.placedTokens[0];
-      delete gm.__threeTestDouble;
-      const adapter = gm.token3DAdapter;
-      adapter.releaseTokenVisual(actor);
-      await adapter.onTokenAdded(actor);
-      await actor.__threeMeshPromise;
-      await adapter.restoreStablePlacement(actor, {
-        gridX,
-        gridY: 1,
-        facingAngle: 0,
-        pose: { kind: 'flight', world: { x, y: 1, z } },
-      });
-      const session = gm.characterServices.combat;
-      const autosave = new CampaignAutosave({ gameManager: gm, library, combat: session });
-      await autosave.start();
-      if (landing !== 'controlled free roam') session.startTurn(actor);
-      await autosave.flush();
-
-      const ground = adapter.getTokenGroundPosition(actor);
-      expect(ground.x).toBeCloseTo(x);
-      expect(ground.y).toBeCloseTo(hatch ? 0 : -2);
-      expect(ground.z).toBeCloseTo(z);
+    } finally {
+      fixture.dispose();
+    }
+  },
+  60000
+);
+test.each([
+  'clear',
+  'narrow',
+  'occupied during fall',
+  'hatch clear',
+  'hatch occupied during fall',
+  'hatch opened during fall',
+])(
+  'a real animated offset-shaft drop preserves source frames and resolves a %s landing',
+  async (landing) => {
+    const fixture = await createOffsetShaftFixture(landing, { realRig: true });
+    const {
+      gm,
+      actor,
+      adapter,
+      autosave,
+      store,
+      catalog,
+      campaign,
+      library,
+      characterId,
+      prepared,
+      upperId,
+      lowerId,
+      x,
+      z,
+      hatch,
+      hasBlocker,
+    } = fixture;
+    try {
       if (landing === 'hatch clear') {
         expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
         expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(1);
@@ -526,239 +780,64 @@ test.each([
         expect(adapter.getFlightCommandAvailability(actor, 'raise', 5).allowed).toBe(true);
         expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(1);
       }
-      if (landing.startsWith('controlled')) {
-        const ascent = landing === 'controlled ascent';
-        const partial = landing === 'controlled partial descent' || ascent;
-        const scenery = landing === 'controlled scenery';
-        const fails = landing === 'controlled save failure';
-        const viewFailure = landing === 'controlled view failure';
-        const interrupted = landing === 'controlled interrupted';
-        const free = landing === 'controlled free roam';
-        const unfocused = landing === 'controlled unfocused';
-        const feet = partial ? 10 : 15;
-        if (scenery) {
-          const previous = gm.terrainManager;
-          gm.terrainManager = {
-            ...previous,
-            placeables: new Map([['1,1', [{ placeableType: 'plant', modelKey: 'tree-oak' }]]]),
-          };
-          try {
-            expect(adapter.getFlightCommandAvailability(actor, 'lower', feet).allowed).toBe(false);
-            expect(adapter.getFlightCommandAvailability(actor, 'drop').allowed).toBe(false);
-            await expect(adapter.applyFlightCommand(actor, 'lower', feet)).rejects.toThrow(
-              /clear/i
-            );
-            expect(actor.mapId).toBe(upperId);
-            expect(session.status(actor).movement.spent).toBe(0);
-          } finally {
-            gm.terrainManager = previous;
-          }
-        } else if (occupied) {
-          expect(adapter.getFlightCommandAvailability(actor, 'lower', feet)).toMatchObject({
-            allowed: false,
-            reason: expect.stringMatching(/landing/i),
-          });
-          await expect(adapter.applyFlightCommand(actor, 'lower', feet)).rejects.toThrow(
-            /landing/i
+      await adapter.applyFlightCommand(actor, 'drop');
+      if (hasBlocker || landing === 'hatch opened during fall') {
+        const blocker = gm.placedTokens.find(({ id }) => id === 'token-2');
+        const hatchId = prepared.connections[0].passageId;
+        if (blocker) Object.assign(blocker, { gridX: 1, gridY: 1, world: { x, y: 0, z } });
+        else gm.campaignWorld.setDoorState(hatchId, { open: true });
+        const retry = () =>
+          [...document.querySelectorAll('[role="dialog"] button')].find(
+            (button) => button.textContent === 'Retry fall resolution'
           );
-          expect(actor.mapId).toBe(upperId);
-          expect(session.status(actor).movement.spent).toBe(0);
-        } else {
-          const errors =
-            fails || interrupted || viewFailure ? jest.spyOn(GameErrors, 'gameState') : null;
-          const commit = fails
-            ? jest
-                .spyOn(store, 'commitScene')
-                .mockRejectedValueOnce(new Error('Landing save failed'))
-            : null;
-          const projection = viewFailure
-            ? jest
-                .spyOn(adapter, 'syncMapProjections')
-                .mockRejectedValueOnce(new Error('Landing view failed'))
-            : null;
-          try {
-            expect(adapter.getFlightCommandAvailability(actor, 'lower', feet)).toMatchObject({
-              allowed: true,
-              cost: feet,
-            });
-            await adapter.applyFlightCommand(actor, 'lower', feet);
-            if (interrupted) {
-              const blocker = gm.placedTokens.find(({ id }) => id === 'token-2');
-              Object.assign(blocker, { gridX: 1, gridY: 1, world: { x, y: 0, z } });
-            }
-            await finishMotion(gm, actor);
-            if (viewFailure) {
-              expect(gm.campaignMapFailure.message).toMatch(/landing was committed/i);
-              expect(actor.mapId).toBe(hatch ? upperId : lowerId);
-              expect(session.status(actor).movement.spent).toBe(15);
-              expect(errors.mock.calls.some(([error]) => error === gm.campaignMapFailure)).toBe(
-                true
-              );
-              const reopened = await CampaignCharacters.open({
-                store,
-                campaignId: campaign.id,
-                catalog,
-              });
-              const saved = decodeScene(reopened.savedScene, {
-                ruleset: '2014',
-                library: reopened,
-              });
-              expect(saved.creatures[0]).toMatchObject({
-                mapId: lowerId,
-                pose: { kind: 'ground' },
-              });
-              expect(
-                saved.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent
-              ).toBe(15);
-            } else if (fails || interrupted) {
-              expect(actor.mapId).toBe(upperId);
-              expect(actor.world).toEqual({ x, y: 1, z });
-              expect(session.status(actor).movement.spent).toBe(0);
-              expect(
-                errors.mock.calls.some(
-                  ([error]) =>
-                    error.message ===
-                    (fails ? 'Landing save failed' : 'The shaft descent is no longer clear')
-                )
-              ).toBe(true);
-              const reopened = await CampaignCharacters.open({
-                store,
-                campaignId: campaign.id,
-                catalog,
-              });
-              const saved = decodeScene(reopened.savedScene, {
-                ruleset: '2014',
-                library: reopened,
-              });
-              expect(saved.creatures[0]).toMatchObject({
-                mapId: upperId,
-                pose: { kind: 'flight', world: { x, y: 1, z } },
-              });
-            } else {
-              if (partial) {
-                expect(actor.mapId).toBe(upperId);
-                expect(actor.world.y).toBeCloseTo(-1);
-                expect(session.status(actor).movement.spent).toBe(10);
-                await autosave.flush();
-                const reopened = await CampaignCharacters.open({
-                  store,
-                  campaignId: campaign.id,
-                  catalog,
-                });
-                const saved = decodeScene(reopened.savedScene, {
-                  ruleset: '2014',
-                  library: reopened,
-                });
-                expect(saved.creatures[0]).toMatchObject({
-                  mapId: upperId,
-                  pose: { kind: 'flight', world: { y: -1 } },
-                });
-                await adapter.applyFlightCommand(
-                  actor,
-                  ascent ? 'raise' : 'lower',
-                  ascent ? 10 : 5
-                );
-                await finishMotion(gm, actor);
-              }
-              expect(actor.mapId).toBe(ascent ? upperId : lowerId);
-              expect(actor.world.x).toBeCloseTo(x);
-              expect(actor.world.y).toBeCloseTo(ascent ? 1 : 0);
-              expect(actor.world.z).toBeCloseTo(z);
-              expect(gm.campaignMapId).toBe(unfocused || ascent ? upperId : lowerId);
-              expect(session.status(actor).movement.spent).toBe(free ? 0 : ascent ? 20 : 15);
-              expect(library.get(characterId).hp.current).toBe(40);
-              expect(diceSpy).not.toHaveBeenCalled();
-              await autosave.flush();
-              const reopened = await CampaignCharacters.open({
-                store,
-                campaignId: campaign.id,
-                catalog,
-              });
-              const saved = decodeScene(reopened.savedScene, {
-                ruleset: '2014',
-                library: reopened,
-              });
-              expect(saved.creatures[0]).toMatchObject({
-                mapId: ascent ? upperId : lowerId,
-                pose: { kind: ascent ? 'flight' : 'ground' },
-              });
-              if (!free)
-                expect(
-                  saved.combat.states.find(({ tokenId }) => tokenId === actor.id).movementSpent
-                ).toBe(ascent ? 20 : 15);
-            }
-          } finally {
-            commit?.mockRestore();
-            projection?.mockRestore();
-            errors?.mockRestore();
-          }
-        }
-      } else if (occupied) {
-        expect(adapter.getFlightCommandAvailability(actor, 'drop').allowed).toBe(false);
-        await expect(adapter.applyFlightCommand(actor, 'drop')).rejects.toThrow(/landing/i);
-        expect(actor.mapId).toBe(upperId);
-        expect(library.get(characterId).hp.current).toBe(40);
-      } else {
-        await adapter.applyFlightCommand(actor, 'drop');
-        if (hasBlocker || landing === 'hatch opened during fall') {
-          const blocker = gm.placedTokens.find(({ id }) => id === 'token-2');
-          const hatchId = prepared.connections[0].passageId;
-          if (blocker) Object.assign(blocker, { gridX: 1, gridY: 1, world: { x, y: 0, z } });
-          else gm.campaignWorld.setDoorState(hatchId, { open: true });
-          const retry = () =>
-            [...document.querySelectorAll('[role="dialog"] button')].find(
-              (button) => button.textContent === 'Retry fall resolution'
-            );
-          await advanceUntil(
-            gm,
-            actor,
-            () => !!retry() || (!adapter.isMovementInProgress(actor) && !gm.campaignViewBusy)
-          );
-          expect(retry()).toBeDefined();
-          expect(retry().closest('[role="dialog"]').textContent).toMatch(/landing|hatch/i);
-          const paused = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
-          const checkpoint = decodeScene(paused.savedScene, { ruleset: '2014', library: paused });
-          expect(checkpoint.creatures[0]).toMatchObject({
-            mapId: upperId,
-            pose: { kind: 'flight', world: { x, y: 1, z } },
-          });
-          expect(paused.get(characterId).hp.current).toBe(40);
-          if (blocker)
-            Object.assign(blocker, {
-              gridX: 2,
-              gridY: 2,
-              world: { x: 2.5, y: 0, z: 2.5 },
-            });
-          else gm.campaignWorld.setDoorState(hatchId, { open: false });
-          retry().click();
-        }
-        await finishMotion(gm, actor);
-        expect(actor.mapId).toBe(hatch ? upperId : lowerId);
-        expect(actor.world.x).toBeCloseTo(x);
-        expect(actor.world.y).toBeCloseTo(0);
-        expect(actor.world.z).toBeCloseTo(z);
-        expect(gm.campaignMapId).toBe(hatch ? upperId : lowerId);
-        expect(library.get(characterId)).toMatchObject(
-          hatch
-            ? { hp: { current: 40 }, lastFall: { distanceFeet: 5, damage: 0 } }
-            : { hp: { current: 36 }, lastFall: { distanceFeet: 15, damage: 4 } }
+        await advanceUntil(
+          gm,
+          actor,
+          () => !!retry() || (!adapter.isMovementInProgress(actor) && !gm.campaignViewBusy)
         );
-        expect(diceSpy).toHaveBeenCalledTimes(hatch ? 0 : 1);
-        await autosave.flush();
-        const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
-        const saved = decodeScene(reopened.savedScene, { ruleset: '2014', library: reopened });
-        expect(saved.creatures[0]).toMatchObject({
-          mapId: hatch ? upperId : lowerId,
-          pose: { kind: 'ground' },
+        expect(retry()).toBeDefined();
+        expect(retry().closest('[role="dialog"]').textContent).toMatch(/landing|hatch/i);
+        const paused = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
+        const checkpoint = decodeScene(paused.savedScene, { ruleset: '2014', library: paused });
+        expect(checkpoint.creatures[0]).toMatchObject({
+          mapId: upperId,
+          pose: { kind: 'flight', world: { x, y: 1, z } },
         });
-        if (hatch) expect(saved.creatures[0].pose.surfaceId).toMatch(/^hatch:/);
-        expect(saved.creatures[0].pose.world.x).toBeCloseTo(x);
-        expect(saved.creatures[0].pose.world.y).toBeCloseTo(0);
-        expect(saved.creatures[0].pose.world.z).toBeCloseTo(z);
+        expect(paused.get(characterId).hp.current).toBe(40);
+        if (blocker)
+          Object.assign(blocker, {
+            gridX: 2,
+            gridY: 2,
+            world: { x: 2.5, y: 0, z: 2.5 },
+          });
+        else gm.campaignWorld.setDoorState(hatchId, { open: false });
+        retry().click();
       }
+      await finishMotion(gm, actor);
+      expect(actor.mapId).toBe(hatch ? upperId : lowerId);
+      expect(actor.world.x).toBeCloseTo(x);
+      expect(actor.world.y).toBeCloseTo(0);
+      expect(actor.world.z).toBeCloseTo(z);
+      expect(gm.campaignMapId).toBe(hatch ? upperId : lowerId);
+      expect(library.get(characterId)).toMatchObject(
+        hatch
+          ? { hp: { current: 40 }, lastFall: { distanceFeet: 5, damage: 0 } }
+          : { hp: { current: 36 }, lastFall: { distanceFeet: 15, damage: 4 } }
+      );
+      expect(diceSpy).toHaveBeenCalledTimes(hatch ? 0 : 1);
+      await autosave.flush();
+      const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
+      const saved = decodeScene(reopened.savedScene, { ruleset: '2014', library: reopened });
+      expect(saved.creatures[0]).toMatchObject({
+        mapId: hatch ? upperId : lowerId,
+        pose: { kind: 'ground' },
+      });
+      if (hatch) expect(saved.creatures[0].pose.surfaceId).toMatch(/^hatch:/);
+      expect(saved.creatures[0].pose.world.x).toBeCloseTo(x);
+      expect(saved.creatures[0].pose.world.y).toBeCloseTo(0);
+      expect(saved.creatures[0].pose.world.z).toBeCloseTo(z);
     } finally {
-      if (gm) disposeConnectedTravelBoard(gm);
-      store.close();
+      fixture.dispose();
     }
   },
   60000

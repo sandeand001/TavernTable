@@ -283,11 +283,7 @@ test('a tiled heightfield wall is removed visually without removing its floor or
     [{ ...wall, gridX: 0, gridY: 1, persistedScale: { x: 0.5, y: 1, z: 1 } }],
     1
   );
-  const builder = new TerrainMeshBuilder({
-    tileWorldSize: 1,
-    elevationUnit: 1,
-    forceAdvanced: true,
-  });
+  const builder = new TerrainMeshBuilder({ tileWorldSize: 1, elevationUnit: 1 });
   const geometry = builder.build({
     cols: 2,
     rows: 2,

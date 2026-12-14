@@ -82,7 +82,7 @@ test('limited custom uses participate in their declared rest policy without ente
   expect(library.actions.list(id)[0].remaining).toBe(2);
 });
 
-test('new backups preserve custom definitions and usage while version-2 backups still import', () => {
+test('current backups preserve custom definitions and usage and deletion removes their companion', () => {
   const library = createLibrary();
   const id = library.create('Nora');
   const actionId = library.actions.upsert(id, {
@@ -98,8 +98,4 @@ test('new backups preserve custom definitions and usage while version-2 backups 
   expect(library.actions.list(copy)[0]).toMatchObject({ name: 'Veil', remaining: 1 });
   library.delete(copy);
   expect(localStorage.getItem(`taverntable.character-actions.v1.${copy}`)).toBeNull();
-  delete data.actions;
-  data.version = 2;
-  const legacy = library.import(JSON.stringify(data));
-  expect(library.actions.list(legacy)).toHaveLength(0);
 });

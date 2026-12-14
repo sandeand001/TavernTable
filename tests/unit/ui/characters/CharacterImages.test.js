@@ -1,9 +1,10 @@
+import { createTestWorkspace } from '../../../helpers/campaignWorkspace.js';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
 import { readCharacterImage } from '../../../../src/ui/characters/characterImages.js';
 import CharacterImagesEditor from '../../../../src/ui/characters/CharacterImagesEditor.js';
 import CharacterSheetContent from '../../../../src/ui/components/CharacterSheetContent.js';
-import CampaignWorkspace from '../../../../src/campaigns/CampaignWorkspace.js';
+
 import { fetchBundledResource } from '../../../helpers/bundledResources.js';
 import { testIndexedDB } from '../../../helpers/indexedDB.js';
 import { CHARACTER_IMAGE_FILE_LIMIT } from '../../../../src/config/characters/CharacterImages.js';
@@ -149,8 +150,7 @@ test('removing a portrait is independent of artwork and disables changes until t
 });
 
 test('a real campaign sheet saves images, updates linked tokens, displays artwork on Bio, and restores after reopening', async () => {
-  const workspace = await CampaignWorkspace.load({
-    storage: 'browser',
+  const workspace = await createTestWorkspace({
     fetch: fetchBundledResource,
     indexedDB: testIndexedDB(),
     crypto: webcrypto,
