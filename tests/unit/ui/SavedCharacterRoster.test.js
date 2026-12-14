@@ -162,6 +162,7 @@ test('collapsed PC, NPC and disposition groups survive refreshes and filtering',
 });
 
 test('Remove from map removes only the placement and saves without deleting the character', async () => {
+  records.get('npc').tokenAppearance = 'knight';
   roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="remove"]').click();
   await settle();
   expect(gm.inputCoordinator.removeToken).toHaveBeenCalledWith(
@@ -169,10 +170,21 @@ test('Remove from map removes only the placement and saves without deleting the 
   );
   expect(gm.sceneAutosave.flush).toHaveBeenCalledTimes(2);
   expect(gm.placedTokens).toHaveLength(0);
-  expect(records.get('npc').hp.current).toBe(7);
+  expect(records.get('npc')).toMatchObject({ hp: { current: 7 }, tokenAppearance: 'knight' });
   expect(
     roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="place"]')
   ).not.toBeNull();
+});
+
+test('a failed appearance save leaves the only known sprite on the map', async () => {
+  records.get('npc').tokenAppearance = '';
+  const error = new Error('Character appearance could not be saved');
+  library.edit.mockRejectedValueOnce(error);
+  roster.list.querySelector('[data-roster-character="npc"] [data-roster-action="remove"]').click();
+  await settle();
+  expect(gm.inputCoordinator.removeToken).not.toHaveBeenCalled();
+  expect(gm.placedTokens).toHaveLength(1);
+  expect(roster.status.textContent).toBe(error.message);
 });
 
 test('the creature picker names the model Zombie while retaining legacy saved appearance compatibility', async () => {

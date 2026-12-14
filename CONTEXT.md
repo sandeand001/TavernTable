@@ -1067,11 +1067,11 @@
   then creates a linked sprite without resetting character resources. Existing
   actors are focused/opened, not duplicated or moved. Removing a sprite retains
   its record. Unplaced sheets cannot spend world actions or stand without movement.
-  A next-placement model choice is explicit UI-local state for this workspace
-  session; placed actor `type` and character portraits keep their existing
-  persistence. No serialized saved-character model preference is introduced.
-  Unknown unplaced records require an explicit canonical next-sprite choice;
-  neither a portrait nor the current palette default supplies a saved model.
+  The saved `tokenAppearance` is separate from the placed actor's `type`.
+  Roster removal saves a placed actor's known model before removing it if the
+  character has no appearance, without replacing an existing choice. Unknown
+  unplaced records cannot be placed from the roster; neither a portrait nor the
+  current palette default supplies a saved model.
 - **Character images**: optional embedded raster images owned by the saved
   character and shared by its linked tokens. The center-cropped portrait is used
   for tactical tokens and sheet identity; separate proportional artwork belongs

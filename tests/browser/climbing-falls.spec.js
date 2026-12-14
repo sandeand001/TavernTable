@@ -177,9 +177,12 @@ function outdoorGatehouseFixture() {
   return { scene: upgraded, actor, spec, mapId: ownerMapId };
 }
 
-async function restoreRoofActor(page, { scene, actor, startFeet, mapId, speed = 30 }) {
+async function restoreRoofActor(
+  page,
+  { scene, actor, startFeet, mapId, speed = 30, tokenAppearance = 'mannequin' }
+) {
   return page.evaluate(
-    async ({ scene, actor, startFeet, mapId, speed }) => {
+    async ({ scene, actor, startFeet, mapId, speed, tokenAppearance }) => {
       const [{ restoreCampaignScene }, { default: CampaignWorld }] = await Promise.all([
         import('/src/campaigns/SceneWorld.js'),
         import('/src/campaigns/CampaignWorld.js'),
@@ -187,7 +190,7 @@ async function restoreRoofActor(page, { scene, actor, startFeet, mapId, speed = 
       const gm = window.gameManager;
       const library = gm.characterServices.library;
       await gm.sceneAutosave.flush();
-      const characterId = await library.create('Outdoor gatehouse climber');
+      const characterId = await library.create('Outdoor gatehouse climber', { tokenAppearance });
       await library.edit(characterId, {
         speed,
         climbSpeed: 60,
@@ -224,9 +227,77 @@ async function restoreRoofActor(page, { scene, actor, startFeet, mapId, speed = 
       await gm.sceneAutosave.flush();
       return start;
     },
-    { scene, actor, startFeet, mapId, speed }
+    { scene, actor, startFeet, mapId, speed, tokenAppearance }
   );
 }
+
+test('a saved scout without a stored appearance can be removed and placed back on the native roof', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  test.setTimeout(75000);
+  await openClimbingCampaign(page, 'Gatehouse saved sprite placement');
+  const fixture = outdoorGatehouseFixture();
+  await restoreRoofActor(page, {
+    ...fixture,
+    startFeet: gatehouseRoofPoint(fixture.spec, { x: 0, y: 8.085, z: -0.174 }),
+    tokenAppearance: '',
+  });
+  const card = page
+    .locator('[data-roster-character]')
+    .filter({ hasText: 'Outdoor gatehouse climber' });
+  const characterId = await card.getAttribute('data-roster-character');
+  await card.locator('summary').first().click();
+  await card.getByRole('button', { name: 'Remove from map', exact: true }).click();
+  const place = card.getByRole('button', { name: 'Place', exact: true });
+  await expect(place).toBeEnabled({ timeout: 5000 });
+  await expect(card).toHaveAttribute('draggable', 'true');
+  await place.click();
+  await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
+  await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+  const point = await page.evaluate(() => {
+    const gm = window.gameManager;
+    const geometry = gm.terrainEngine.geometry;
+    const x = 14.5;
+    const z = 41.5;
+    const support = geometry.findSupport(x * 5, z * 5, { belowFeet: 27, clearanceFeet: 5 });
+    if (!support?.id.endsWith('-native-vault-top'))
+      throw new Error('Expected the supported gatehouse deck cell');
+    const target = { x, y: support.heightFeet / 5, z };
+    const { camera } = gm.threeSceneManager;
+    camera.position.set(x + 2, target.y + 10, z - 7);
+    camera.lookAt(x, target.y, z);
+    camera.zoom = 3;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    return target;
+  });
+  await clickSurface(page, point);
+  await page.waitForFunction(
+    () =>
+      window.gameManager.placedTokens.length === 1 &&
+      window.gameManager.sceneAutosave.status.state === 'saved',
+    null,
+    { timeout: 20000 }
+  );
+  const result = await page.evaluate(() => {
+    const gm = window.gameManager;
+    const token = gm.placedTokens[0];
+    return {
+      world: token.world,
+      appearance: gm.characterServices.library.get(token.characterSheetId).tokenAppearance,
+      characterId: token.characterSheetId,
+      type: token.type,
+    };
+  });
+  expect(result).toMatchObject({ characterId, appearance: 'mannequin', type: 'mannequin' });
+  expect(
+    Math.hypot(result.world.x - point.x, result.world.y - point.y, result.world.z - point.z)
+  ).toBeLessThan(1e-8);
+});
 
 async function crownTargets(page) {
   return page.evaluate(() => {

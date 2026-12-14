@@ -1946,14 +1946,11 @@ their assigned records; opening a sheet never changes their active observer.
   existing actor rather than copying or teleporting it.
 - Unplaced sheets edit saved character data, not world movement, targeting,
   standing, rolls, rests or combat actions. Place the character to use those controls.
-- **Next sprite** chooses a canonical palette appearance for placement. A placed
-  sprite or a choice made in this workspace supplies its known model; otherwise
-  explicitly choose **Next sprite** before **Place** is enabled. Portraits do not
-  select a 3D model. A placed
-  sprite's appearance and saved character portraits/artwork retain their existing
-  scene and backup persistence. An unplaced next-placement choice is **workspace
-  session only**, not a permanent character-model preference or a field in character
-  JSON. No existing sprite or portrait is replaced by changing that choice.
+- **Creature type** sets the saved appearance when creating a character.
+  **Remove from map** saves the current sprite's model if the character lacks a
+  saved appearance. It never replaces an existing choice. An unplaced record with
+  no saved appearance cannot use **Place**; neither its portrait nor the current
+  palette selection supplies a model.
 
 The **System Reference Document (SRD)** is published, reusable D&D rules content,
 not the complete paid rulebooks. The local **2014 SRD** compendium contains
