@@ -5,6 +5,7 @@ const { expect } = require('@playwright/test');
 const {
   test,
   setBrowserTestTimeout,
+  modelOpeningTimeout,
   createBrowserContext,
   launchHearthfoldHost,
   openPlayerPage,
@@ -21,6 +22,10 @@ const {
 const { gatehouseRoofPoint } = require('../../src/terrain/HearthfoldGatehouseRoof.js');
 
 let host, directory, url, key;
+
+// Leave CPU headroom for animation sampling on hosted software WebGL.
+// Pixel assertions still render to a full-size offscreen target.
+if (process.env.CI) test.use({ deviceScaleFactor: 0.35 });
 
 test.beforeAll(async () => {
   directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-climbing-falls-'));
@@ -86,7 +91,7 @@ async function waitForSavedIdle(page) {
       );
     },
     null,
-    { timeout: 90000 }
+    { timeout: Math.max(90000, modelOpeningTimeout) }
   );
 }
 
@@ -135,7 +140,9 @@ async function openClimbingCampaign(page, name) {
   await picker.getByLabel('Campaign name', { exact: true }).fill(name);
   await picker.getByLabel('Campaign ruleset').selectOption('2014');
   await picker.getByRole('button', { name: 'Create & open campaign' }).click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
 }
 
 async function reopenClimbingCampaign(page, name) {
@@ -145,7 +152,9 @@ async function reopenClimbingCampaign(page, name) {
     .filter({ has: page.getByRole('heading', { name, exact: true }) })
     .getByRole('button', { name: 'Open', exact: true })
     .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready, null, {
+    timeout: modelOpeningTimeout,
+  });
 }
 
 function outdoorGatehouseFixture() {
