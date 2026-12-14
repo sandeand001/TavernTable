@@ -419,10 +419,12 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   if (samePlacement(from, next)) return;
   adapter._sharedMovementPresentations ??= new Map();
   let pending = adapter._sharedMovementPresentations.get(token);
+  let newPresentationId;
   if (!pending) {
+    newPresentationId =
+      adapter._liveMovementJourneys?.get(token)?.commandId || globalThis.crypto.randomUUID();
     pending = {
-      commandId:
-        adapter._liveMovementJourneys?.get(token)?.commandId || globalThis.crypto.randomUUID(),
+      commandId: newPresentationId,
       tokenId: token.id,
       kind: 'move',
       motion: { kind: 'walk', completed: true, from, route: [] },
@@ -437,7 +439,7 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   )
     pending.motion.kind = 'traverse';
   if (adapter._movementStates.get(token)?.phase === 'fall-resolve') pending.motion.kind = 'fall';
-  publishStableSharedMovement(adapter, token, from, next, pending.motion.kind);
+  publishStableSharedMovement(adapter, token, from, next, pending.motion.kind, newPresentationId);
 }
 
 function recordSharedVisual(token, { actionId, animationKey, cover }) {
@@ -666,7 +668,7 @@ function advanceSharedMovementForecast(adapter, state) {
   }
 }
 
-function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') {
+function publishStableSharedMovement(adapter, token, from, next, kind, newPresentationId) {
   if (!canPublishSharedMovement(adapter)) return false;
   adapter._liveMovementJourneys ??= new Map();
   let journey = adapter._liveMovementJourneys.get(token);
@@ -677,9 +679,8 @@ function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') 
   if (journey?.planned) return false;
   if (!journey) {
     journey = {
-      commandId:
-        adapter._sharedMovementPresentations?.get(token)?.commandId ||
-        globalThis.crypto.randomUUID(),
+      // The pending save can still contain a previous, finished live journey.
+      commandId: newPresentationId ?? globalThis.crypto.randomUUID(),
       endpoint: liveMovementOrigin(adapter, token, from),
     };
     adapter._liveMovementJourneys.set(token, journey);

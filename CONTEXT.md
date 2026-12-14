@@ -155,10 +155,19 @@
   damaging drop. Legal approach steps are not flat walking curves. An in-place
   release from a supported ground-level grip preserves facing.
   At a projecting crown, the hands can use the recessed tower face only when the
-  extended grip is on solid stone and the body clears the coping. A lower floor
-  click from the crown requests a controlled climb even in Run mode. Explicit
-  Step off inside/outside actions still resolve the first real lower support;
-  only the approach to the edge is charged, with normal fall rules at impact.
+  extended grip is on solid stone and the body clears the coping. Moving out to
+  that grip is paid climbing; a short allowance leaves a valid partial hold.
+  A click on a low authored wall uses its supported crown for the short mantle,
+  even when the face is too short for a hanging pose. Recovery uses the exact
+  physical support height, not the rounded intersection from the render mesh.
+  The mantle carries its pose into recovery and eases onto the toe's correctly
+  rotated support anchor before locking it; the final grounded pose is unchanged.
+  A grounded Physical click that would leave a ledge offers Climb down or Fall
+  before moving, including in Run mode. Ordinary supported steps and stairs
+  remain direct. Falling charges only the grounded approach and action of stepping
+  out, not vertical distance. The host checks a player's explicit choice and
+  resolves normal damage at the first legal lower support. Explicit Step off
+  inside/outside actions remain available at authored crowns.
   An approved Step off plays an upright approach and an airborne descent; the
   committed Prone pose is presented only on the supported landing.
   Ground approach/landing portions use the shared difficult-terrain query, never
@@ -1178,6 +1187,8 @@
   advancing canonical scene revisions, while a durable checkpoint coalesces safe
   placements/combat state and remains the recovery authority. A route-finish
   event closes the live animation; reloads never resume historical live motion.
+  A follow-up route gets a new live identity even if the previous route's
+  checkpoints are still waiting for a durable save.
   A local combat/free-play or active-turn transition is durable before its first
   live movement forecast. Queue the latest movement intent behind that turn save;
   ordinary movement checkpoints do not pause streaming. Keep server actor/turn

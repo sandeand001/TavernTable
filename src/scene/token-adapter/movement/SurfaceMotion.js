@@ -46,7 +46,7 @@ function getTokenSurfaceRange(
 ) {
   const gm = this.gameManager;
   const publicAllowance = gm.playerInput?.movementAllowance(token);
-  if (gm.playerInput && publicAllowance === null) return null;
+  if (gm.playerInput && publicAllowance === null && allowance !== 0) return null;
   const world = this._resolveTokenWorldPosition(token);
   const feetPerWorld = 5 / gm.spatial.tileWorldSize;
   gm.terrainEngine.configureGeometryScale(gm.spatial.elevationUnit * feetPerWorld);
@@ -59,7 +59,7 @@ function getTokenSurfaceRange(
   });
   const policy = movementTerrainPolicy(token, { ruleset });
   const available = gm.playerInput
-    ? publicAllowance
+    ? (publicAllowance ?? 0)
     : combat?.active
       ? combat.movementAllowance(token)
       : combat && token.characterSheetId
@@ -138,6 +138,70 @@ function getTokenSurfaceRange(
   return range;
 }
 
+function physicalGroundPlan(range, goal, mapId, facingAngle) {
+  return planPhysicalSurfaceMovement({
+    geometry: range.geometry,
+    start: {
+      x: range.start.xFeet ?? (range.start.gridX + 0.5) * 5,
+      y: range.start.heightFeet,
+      z: range.start.zFeet ?? (range.start.gridY + 0.5) * 5,
+    },
+    goal,
+    allowanceFeet: range.speed,
+    mapId,
+    bodyHeightFeet: range.bodyHeightFeet,
+    bodyRadiusFeet: range.bodyRadiusFeet,
+    prone: range.prone,
+    costMultiplier: range.costMultiplier,
+    isOccupied: range.isOccupied,
+    canTraverse: range.canTraverse,
+    incomingDirection: { x: Math.cos(facingAngle), z: -Math.sin(facingAngle) },
+    surfaceRange: range,
+  });
+}
+
+const leavesWalkingSurface = (plan) =>
+  plan.segments.some((segment) => segment.from.y - segment.to.y > MAX_STEP_HEIGHT_FEET + 1e-7);
+
+function needsSurfaceDescentChoice(token, surface) {
+  const gm = this.gameManager;
+  const scale = FEET_PER_GRID_SQUARE / gm.spatial.tileWorldSize;
+  if (
+    !surface?.point ||
+    !isFloorSurface(surface) ||
+    token.flightActive ||
+    token.swimActive ||
+    token.burrowActive ||
+    token.surfaceHold ||
+    token.openingHold ||
+    token.mapId !== gm.campaignMapId ||
+    (surface.mapId && surface.mapId !== token.mapId) ||
+    movementMetricFor(gm, token) !== 'physical' ||
+    (token.world.y - surface.point.y) * scale <= MAX_STEP_HEIGHT_FEET + 1e-7
+  )
+    return false;
+  if (requiresCrownDescent(gm.campaignWorld, token, surface, gm.spatial.tileWorldSize)) return true;
+  const range = this.getTokenSurfaceRange(token);
+  if (!range?.speed) return false;
+  const { x, y, z } = surface.point;
+  try {
+    return leavesWalkingSurface(
+      physicalGroundPlan(
+        range,
+        { x: x * scale, y: y * scale, z: z * scale },
+        token.mapId,
+        token.facingAngle
+      )
+    );
+  } catch (error) {
+    if (!(error instanceof PhysicalRouteUnavailableError)) throw error;
+    return true;
+  }
+}
+
+const descentChoiceRequired = () =>
+  new ConnectionUnavailableError('Choose Climb down or Fall before leaving this edge');
+
 function requestSurfaceMovement(token, destination, range) {
   const gm = this.gameManager;
   const picked = destination.surface;
@@ -173,7 +237,7 @@ function requestSurfaceMovement(token, destination, range) {
     route = plan.route;
   } else if (physical) {
     if (requiresCrownDescent(gm.campaignWorld, token, picked, gm.spatial.tileWorldSize))
-      return this._requestSurfaceClimb(token, destination);
+      throw descentChoiceRequired();
     if (range.speed <= 0) throw new Error('No movement remains this turn');
     const x = picked ? (picked.point.x * 5) / gm.spatial.tileWorldSize : (gridX + 0.5) * 5;
     const z = picked ? (picked.point.z * 5) / gm.spatial.tileWorldSize : (gridY + 0.5) * 5;
@@ -187,43 +251,25 @@ function requestSurfaceMovement(token, destination, range) {
     if (!Number.isFinite(y)) throw new Error('The destination has no supported walking surface');
     let plan;
     try {
-      plan = planPhysicalSurfaceMovement({
-        geometry: range.geometry,
-        start: {
-          x: range.start.xFeet ?? (range.start.gridX + 0.5) * 5,
-          y: range.start.heightFeet,
-          z: range.start.zFeet ?? (range.start.gridY + 0.5) * 5,
-        },
-        goal: { x, y, z },
-        allowanceFeet: range.speed,
-        mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
-        bodyHeightFeet: range.bodyHeightFeet,
-        bodyRadiusFeet: range.bodyRadiusFeet,
-        prone: range.prone,
-        costMultiplier: range.costMultiplier,
-        isOccupied: range.isOccupied,
-        canTraverse: range.canTraverse,
-        incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
-        surfaceRange: range,
-      });
+      plan = physicalGroundPlan(
+        range,
+        { x, y, z },
+        token.mapId ?? gm.campaignMapId ?? 'map-main',
+        token.facingAngle
+      );
     } catch (error) {
       if (
         error instanceof PhysicalRouteUnavailableError &&
         gm.campaignWorld &&
         Math.abs(y - range.start.heightFeet) > 1e-6
-      )
-        return this._requestSurfaceClimb(token, destination, {
-          fallFromEdge: range.mode === 'run' && y < range.start.heightFeet,
-        });
+      ) {
+        if (range.start.heightFeet - y > MAX_STEP_HEIGHT_FEET + 1e-7) throw descentChoiceRequired();
+        return this._requestSurfaceClimb(token, destination);
+      }
       throw error;
     }
     if (plan.status === 'blocked') throw new Error('No affordable supported walking stop remains');
-    if (
-      range.mode === 'walk' &&
-      gm.campaignWorld &&
-      plan.segments.some((segment) => segment.from.y - segment.to.y > MAX_STEP_HEIGHT_FEET + 1e-7)
-    )
-      return this._requestSurfaceClimb(token, destination);
+    if (gm.campaignWorld && leavesWalkingSurface(plan)) throw descentChoiceRequired();
     route = physicalSurfaceRoute(plan);
   } else
     route = getSurfaceRoute(
@@ -636,6 +682,7 @@ export function installSurfaceMotionMethods(prototype) {
     });
   };
   prototype.getTokenSurfaceRange = getTokenSurfaceRange;
+  prototype.needsSurfaceDescentChoice = needsSurfaceDescentChoice;
   prototype._requestSurfaceMovement = requestSurfaceMovement;
   prototype._beginSurfaceSegment = beginSurfaceSegment;
   prototype._advanceSurfaceMotion = advanceSurfaceMotion;

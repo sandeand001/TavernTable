@@ -220,6 +220,8 @@ async function restoreRoofActor(page, { scene, actor, startFeet, mapId, speed = 
       await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
       await gm.placedTokens[0].__threeMeshPromise;
       gm.campaignView.focus(null);
+      gm.sceneAutosave.changed('native roof fixture');
+      await gm.sceneAutosave.flush();
       return start;
     },
     { scene, actor, startFeet, mapId, speed }
@@ -292,6 +294,150 @@ function turretPoint(radius, degrees, y) {
   return { x: 4.6 + radius * Math.cos(angle), y, z: 3.3 + radius * Math.sin(angle) };
 }
 
+for (const { name, start, steps } of [
+  {
+    name: 'the inner face of the connecting gatehouse parapet',
+    start: { x: 0, y: 8.085, z: -0.174 },
+    steps: [{ point: { x: 0, y: 8.85, z: -1.45 }, kind: 'wall' }],
+  },
+  {
+    name: 'the top of the connecting gatehouse parapet',
+    start: { x: 0, y: 8.085, z: -0.174 },
+    steps: [{ point: { x: 0, y: 9.2, z: -1.75 }, kind: 'floor' }],
+  },
+  {
+    name: 'the outward gatehouse face and up over its projecting coping',
+    start: { x: 2.91, y: 0, z: -3.25 },
+    steps: [
+      { point: { x: 2.91, y: 5, z: -1.974 }, kind: 'wall', outside: true, hold: true },
+      { point: { x: 2.91, y: 9.2, z: -1.75 }, kind: 'floor', outside: true },
+    ],
+  },
+]) {
+  test(`climbing ${name} completes with a planted foot`, async ({ page }) => {
+    test.skip(
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+      'The private Hearthfold preview key is not configured'
+    );
+    test.setTimeout(120000);
+    await openClimbingCampaign(page, name);
+    const fixture = outdoorGatehouseFixture();
+    await restoreRoofActor(page, {
+      ...fixture,
+      startFeet: gatehouseRoofPoint(fixture.spec, start),
+    });
+    await page.evaluate(async () => {
+      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
+      const gm = window.gameManager,
+        adapter = gm.token3DAdapter;
+      const token = gm.placedTokens[0];
+      await adapter.setSelectedToken(token);
+      const trace = (window.climbingTrace = {
+        started: false,
+        planted: 0,
+        unplanted: 0,
+        handoffs: [],
+        errors: [],
+      });
+      const firstError = errorHandler.errorLog.length;
+      const rig = adapter._rootBones.get(token)[0];
+      let previous;
+      gm.threeSceneManager.addAnimationCallback(() => {
+        if (adapter.isMovementInProgress(token)) trace.started = true;
+        const motion = adapter._movementStates.get(token)?.surfaceClimb;
+        const hip = rig.bone.getWorldPosition(token.__threeMesh.position.clone());
+        const pose = { clip: motion?.clip, recovering: motion?.recovering === true, hip };
+        if (
+          previous &&
+          ((pose.recovering && ['climb', 'climbShort'].includes(previous.clip)) ||
+            (previous.recovering && !pose.recovering))
+        )
+          trace.handoffs.push({
+            from: previous.clip,
+            to: pose.clip ?? 'idle',
+            distanceFeet: hip.distanceTo(previous.hip) * (5 / gm.spatial.tileWorldSize),
+            dyFeet: (hip.y - previous.hip.y) * (5 / gm.spatial.tileWorldSize),
+          });
+        previous = pose;
+        if (motion?.recovering && motion.elapsed >= motion.contactBlendSeconds) {
+          const world = gm.campaignWorld;
+          const landed = world.toMapPosition(token.mapId, motion.landing.anchorFeet);
+          const foot = rig.footBones.find((bone) => bone.name.endsWith(motion.landing.footName));
+          const contact = foot.getWorldPosition(token.__threeMesh.position.clone());
+          const support = world.findLocalSupport(token.mapId, landed);
+          if (
+            contact.distanceTo(landed) < 1e-4 &&
+            support &&
+            Math.abs(support.heightWorld - landed.y) < 1e-8
+          )
+            trace.planted++;
+          else trace.unplanted++;
+        }
+        trace.errors = errorHandler.errorLog.slice(firstError).map(({ message }) => message);
+      });
+    });
+    for (const { point, kind, outside, hold } of steps) {
+      const target = await page.evaluate(
+        ({ feet, outside }) => {
+          const gm = window.gameManager;
+          const point = gm.campaignWorld.toMapPosition(gm.campaignMapId, feet);
+          const { camera } = gm.threeSceneManager;
+          camera.position.set(point.x + 2, point.y + 6, point.z + (outside ? 7 : -7));
+          camera.lookAt(point.x, point.y, point.z);
+          camera.zoom = 3;
+          camera.updateProjectionMatrix();
+          camera.updateMatrixWorld(true);
+          window.climbingTrace.started = false;
+          return point;
+        },
+        { feet: gatehouseRoofPoint(fixture.spec, point), outside }
+      );
+      await clickSurface(page, target, kind);
+      await page.waitForFunction(
+        () => {
+          const gm = window.gameManager;
+          const trace = window.climbingTrace;
+          if (trace.errors.length) throw new Error(trace.errors.join('; '));
+          return trace.started && !gm.token3DAdapter.isMovementInProgress(gm.placedTokens[0]);
+        },
+        null,
+        { timeout: 35000 }
+      );
+      if (hold) {
+        expect(
+          await page.evaluate(() => {
+            const gm = window.gameManager;
+            const token = gm.placedTokens[0];
+            return (
+              !!token.surfaceHold &&
+              gm.campaignWorld.isSurfaceGripValid(token.mapId, token.world, token.surfaceHold)
+            );
+          })
+        ).toBe(true);
+      }
+    }
+    const landed = await page.evaluate(() => {
+      const gm = window.gameManager;
+      const actor = gm.placedTokens[0];
+      return {
+        y: actor.world.y,
+        support: gm.campaignWorld.findLocalSupport(actor.mapId, actor.world),
+        held: !!actor.surfaceHold,
+        trace: window.climbingTrace,
+      };
+    });
+    expect(landed.held).toBe(false);
+    expect(landed.support.id).toMatch(/-roof-outer-parapet-front$/);
+    expect(landed.y).toBeCloseTo(landed.support.heightWorld, 10);
+    expect(landed.trace.planted).toBeGreaterThan(1);
+    expect(landed.trace.unplanted).toBe(0);
+    expect(landed.trace.errors).toEqual([]);
+    expect(landed.trace.handoffs.length).toBeGreaterThan(0);
+    for (const handoff of landed.trace.handoffs)
+      expect(handoff.distanceFeet, JSON.stringify(landed.trace.handoffs)).toBeLessThan(1.25);
+  });
+}
+
 test('a grounded creature climbs down the actual outer gatehouse wall instead of walking or falling', async ({
   page,
 }) => {
@@ -330,7 +476,21 @@ test('a grounded creature climbs down the actual outer gatehouse wall instead of
   });
   const targets = await crownTargets(page);
   await aimAtCrown(page, targets, true);
+  const popup = page.getByRole('dialog', { name: 'Traversal options' });
+  const departure = await page.evaluate(() => window.gameManager.placedTokens[0].world);
+  await clickSurface(page, targets.ground);
+  await expect(popup.getByRole('button', { name: /^Climb down/ })).toBeVisible({ timeout: 5000 });
+  await expect(popup.getByRole('button', { name: /^Fall/ })).toBeEnabled();
+  await popup.getByRole('button', { name: 'Cancel' }).click();
+  const stationary = await page.evaluate(() => {
+    const gm = window.gameManager;
+    const token = gm.placedTokens[0];
+    return { world: token.world, moving: gm.token3DAdapter.isMovementInProgress(token) };
+  });
+  expect(stationary.moving).toBe(false);
+  expect(stationary.world).toEqual(departure);
   const clicked = await clickSurface(page, targets.ground);
+  await popup.getByRole('button', { name: /^Climb down/ }).click();
   await waitForSavedIdle(page);
   const result = await page.evaluate(() => {
     const gm = window.gameManager;
@@ -358,7 +518,7 @@ test('a grounded creature climbs down the actual outer gatehouse wall instead of
   expect(errors).toEqual([]);
 });
 
-test('an assigned player climbs and walks on the native crown, then deliberately steps off outside', async ({
+test('an assigned player climbs and walks on the native crown, then chooses to fall', async ({
   page,
   browser,
 }) => {
@@ -445,9 +605,12 @@ test('an assigned player climbs and walks on the native crown, then deliberately
     await aimAtCrown(player, targets);
     popup = await clickCrownAccess(player, targets);
     await expect(popup.getByRole('button', { name: /^Step off inside/ })).toBeVisible();
-    const confirmation = player.waitForEvent('dialog').then((dialog) => dialog.accept());
-    await popup.getByRole('button', { name: /^Step off outside/ }).click();
-    await confirmation;
+    await expect(popup.getByRole('button', { name: /^Step off outside/ })).toBeEnabled();
+    await popup.getByRole('button', { name: 'Cancel' }).click();
+    await aimAtCrown(player, targets, true);
+    await clickSurface(player, targets.ground);
+    await expect(popup.getByRole('button', { name: /^Climb down/ })).toBeEnabled();
+    await popup.getByRole('button', { name: /^Fall/ }).click();
     await waitForPlayerCheckpoint(player, page);
     await page.waitForFunction(() => {
       const gm = window.gameManager;
@@ -659,7 +822,8 @@ test('native floor clicks complete supported climbs, controlled descents and pos
       const data = adapter._tokenAnimationData.get(actor);
       if (adapter.isMovementInProgress(actor)) trace.started = true;
       if (data?.current && !trace.clips.includes(data.current)) trace.clips.push(data.current);
-      if (state?.surfaceClimb?.recovering) {
+      const recovery = state?.surfaceClimb;
+      if (recovery?.recovering && recovery.elapsed >= recovery.contactBlendSeconds) {
         trace.recoveries++;
         const supported = adapter._rootBones.get(actor)[0].footBones.some((bone) => {
           const point = bone.getWorldPosition(new manager.three.Vector3());
@@ -706,6 +870,10 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     window.climbingTrace.clips = [];
   });
   const ground = await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
+  await page
+    .getByRole('dialog', { name: 'Traversal options' })
+    .getByRole('button', { name: /^Climb down/ })
+    .click();
   await waitForSavedIdle(page);
   state = await page.evaluate(() => ({
     world: window.gameManager.placedTokens[0].world,
@@ -773,6 +941,10 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     await gm.sceneAutosave.flush();
   });
   await clickSurface(page, { x: 9.5, y: 0, z: 6.5 });
+  await page
+    .getByRole('dialog', { name: 'Traversal options' })
+    .getByRole('button', { name: /^Fall/ })
+    .click();
   await waitForSavedIdle(page);
   state = await page.evaluate(() => {
     const gm = window.gameManager,
@@ -955,7 +1127,8 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
         const state = adapter._movementStates.get(token);
         const data = adapter._tokenAnimationData.get(token);
         if (data?.current && !trace.clips.includes(data.current)) trace.clips.push(data.current);
-        if (state?.surfaceClimb?.recovering) {
+        const recovery = state?.surfaceClimb;
+        if (recovery?.recovering && recovery.elapsed >= recovery.contactBlendSeconds) {
           trace.recoveries++;
           const planted = adapter._rootBones.get(token)[0].footBones.some((bone) => {
             const point = bone.getWorldPosition(new manager.three.Vector3());
@@ -1018,6 +1191,11 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
       { kind, targets }
     );
     const clicked = await clickSurface(page, targets[kind], kind === 'wall' ? 'wall' : 'floor');
+    if (kind === 'ground')
+      await page
+        .getByRole('dialog', { name: 'Traversal options' })
+        .getByRole('button', { name: /^Climb down/ })
+        .click();
     await waitForSavedIdle(page);
     const result = await page.evaluate(() => {
       const gm = window.gameManager,

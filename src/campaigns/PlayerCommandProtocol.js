@@ -99,7 +99,12 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'move' &&
-    (!only(command.payload, ['target', 'useSlowFall', 'closest', 'diceColor']) ||
+    (!only(command.payload, ['target', 'useSlowFall', 'closest', 'diceColor', 'fallFromEdge']) ||
+      (command.payload.fallFromEdge !== undefined &&
+        (command.payload.fallFromEdge !== true ||
+          !command.payload.target?.surface ||
+          command.payload.target.surface.id === 'flight' ||
+          command.payload.target.bunk !== undefined)) ||
       (command.payload.closest !== undefined && typeof command.payload.closest !== 'boolean') ||
       (command.payload.useSlowFall !== undefined &&
         typeof command.payload.useSlowFall !== 'boolean') ||

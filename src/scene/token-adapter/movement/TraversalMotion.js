@@ -97,13 +97,19 @@ function plantedRecoveryFoot(motion, tile) {
 export function supportedLandingFoot(adapter, token, mapId, point, facing, motion) {
   const gm = adapter.gameManager;
   const preferred = plantedRecoveryFoot(motion, gm.spatial.tileWorldSize);
+  const yaw =
+    facing +
+    (token.__threeMesh.userData.__ttBaseYaw ?? 0) +
+    (adapter._getGlobalFacingRight() ? 0 : Math.PI);
+  const cosine = Math.cos(yaw);
+  const sine = Math.sin(yaw);
   for (const index of [preferred, 1 - preferred]) {
     const foot = motion.samples.at(-1).feet[index];
     if (foot.y > gm.spatial.tileWorldSize * 0.03) continue;
     const anchorFeet = gm.campaignWorld.toCampaignPosition(token.mapId, {
-      x: point.x + Math.cos(facing) * foot.z + Math.sin(facing) * foot.x,
+      x: point.x + cosine * foot.x + sine * foot.z,
       y: point.y,
-      z: point.z + Math.sin(facing) * foot.z - Math.cos(facing) * foot.x,
+      z: point.z - sine * foot.x + cosine * foot.z,
     });
     const target = gm.campaignWorld.toMapPosition(mapId, anchorFeet);
     const support = gm.campaignWorld.findLocalSupport(mapId, target);

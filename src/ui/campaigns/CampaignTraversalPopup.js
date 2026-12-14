@@ -91,6 +91,7 @@ export default class CampaignTraversalPopup {
     this.controlOnly = controlOnly;
     this.notice = null;
     this.surfaceTarget = null;
+    this.edgeChoice = false;
     this.point = { clientX, clientY };
     this.error = null;
     const connection = this._connection();
@@ -247,11 +248,12 @@ export default class CampaignTraversalPopup {
     }
   }
 
-  openSurface(surface, event, actor) {
+  openSurface(surface, event, actor, { edgeChoice = false } = {}) {
     this._cancelApproachOffer();
     this.actor = actor;
     this.connectionId = null;
     this.surfaceTarget = surface;
+    this.edgeChoice = edgeChoice;
     this.controlOnly = false;
     this.notice = null;
     this.point = { clientX: event.clientX, clientY: event.clientY };
@@ -360,13 +362,13 @@ export default class CampaignTraversalPopup {
     let hit = gm.pickingService?.pickConnectionSync(event.clientX, event.clientY);
     if (!hit || ['stairs', 'spiral-stairs', 'ramp'].includes(hit.connection.kind)) {
       const actor = this._actingCreature();
-      if (
-        actor &&
-        !actor.flightActive &&
-        (!gm.playerInput || actor.owned === true) &&
-        movementMetricFor(gm, actor) === 'physical'
-      ) {
-        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
+      const canChoose = actor && (!gm.playerInput || actor.owned === true);
+      const physical =
+        canChoose && !actor.flightActive && movementMetricFor(gm, actor) === 'physical';
+      const held = canChoose && (actor.openingHold || actor.surfaceHold);
+      const ground =
+        physical || held ? gm.pickingService.pickGroundSync(event.clientX, event.clientY) : null;
+      if (physical) {
         const surface = ground?.surface;
         const point = surface?.point;
         if (
@@ -398,29 +400,36 @@ export default class CampaignTraversalPopup {
         }
       }
       if (!hit) {
-        const actor = this._actingCreature();
-        if (!actor || (!actor.openingHold && !actor.surfaceHold)) return;
-        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
         if (!ground || ground.token) return;
-        const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
-        const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
-        const descending =
-          isFloorSurface(surface) &&
-          ((actor.world.y - surface.point.y) * 5) / gm.spatial.tileWorldSize > 1e-7;
-        if (
-          option.allowed &&
-          !descending &&
-          isFloorSurface(surface) &&
-          movementMetricFor(gm, actor) === 'physical' &&
-          option.plan.points.every((point) => point.mapId === actor.mapId) &&
-          !option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
-        )
-          return;
-        if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
+        const surface = ground.surface || {
+          kind: 'floor',
+          point: ground.world,
+          normal: { x: 0, y: 1, z: 0 },
+          surfaceId: 'terrain',
+        };
+        const edgeChoice = !held;
+        if (edgeChoice) {
+          if (!gm.token3DAdapter.needsSurfaceDescentChoice?.(actor, surface)) return;
+        } else {
+          const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
+          const descending =
+            isFloorSurface(surface) &&
+            ((actor.world.y - surface.point.y) * 5) / gm.spatial.tileWorldSize > 1e-7;
+          if (
+            option.allowed &&
+            !descending &&
+            isFloorSurface(surface) &&
+            movementMetricFor(gm, actor) === 'physical' &&
+            option.plan.points.every((point) => point.mapId === actor.mapId) &&
+            !option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
+          )
+            return;
+          if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
+        }
         this.suppressCanvasClick = true;
         event.preventDefault();
         event.stopImmediatePropagation();
-        this.openSurface(surface, event, actor);
+        this.openSurface(surface, event, actor, { edgeChoice });
         return;
       }
     }
@@ -477,6 +486,8 @@ export default class CampaignTraversalPopup {
       const option = actions[0];
       const displayedDistance = (action) => {
         if (action.manualMovementCost && !action.viewOnly) return ' (manual cost)';
+        if (action.action === 'fall' && action.fallDistanceFeet !== undefined)
+          return ` (${Math.round(action.fallDistanceFeet)} ft drop, ${Math.round(action.costFeet)} ft move)`;
         if (action.action === 'drop')
           return action.fallDistanceFeet === undefined
             ? ''
@@ -515,11 +526,13 @@ export default class CampaignTraversalPopup {
       this.title.textContent = controlsOnly
         ? option.name
         : this.surfaceTarget
-          ? option.gapFalls?.length
-            ? 'Climb and re-grab?'
-            : actions.length > 1
-              ? 'Climb or drop?'
-              : 'Climb?'
+          ? this.edgeChoice
+            ? 'Climb down or fall?'
+            : option.gapFalls?.length
+              ? 'Climb and re-grab?'
+              : actions.length > 1
+                ? 'Climb or drop?'
+                : 'Climb?'
           : option.viewOnly
             ? `View ${option.targetName}?`
             : option.kind === 'window'
@@ -559,6 +572,29 @@ export default class CampaignTraversalPopup {
   _surfaceActions() {
     const gm = this.gameManager;
     const adapter = gm.token3DAdapter;
+    if (this.edgeChoice) {
+      const climb = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        avoidGapDrops: true,
+      });
+      const fall = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        fallFromEdge: true,
+      });
+      return [
+        {
+          ...climb,
+          action: 'cross',
+          actionLabel: 'Climb down',
+          name: 'Edge',
+          targetName: 'the lower surface',
+        },
+        {
+          ...fall,
+          action: 'fall',
+          actionLabel: 'Fall',
+          fallDistanceFeet: fall.plan?.points.at(-1)?.fallFeet,
+        },
+      ];
+    }
     const option = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget);
     const actions = [
       {
@@ -761,10 +797,15 @@ export default class CampaignTraversalPopup {
         if (action === 'drop') {
           gm.token3DAdapter.requestSurfaceDrop(actor, this.surfaceTarget);
         } else {
-          const result = gm.token3DAdapter.requestClimbToSurface(actor, this.surfaceTarget, {
-            confirmGapDrops: true,
-            avoidGapDrops: action === 'go-around',
-          });
+          const result = gm.playerInput
+            ? action === 'fall'
+              ? await gm.playerInput.requestEdgeFall(actor, this.surfaceTarget)
+              : await gm.playerInput.requestSurfaceClimb(actor, this.surfaceTarget)
+            : gm.token3DAdapter.requestClimbToSurface(actor, this.surfaceTarget, {
+                confirmGapDrops: !this.edgeChoice,
+                avoidGapDrops: this.edgeChoice || action === 'go-around',
+                ...(action === 'fall' ? { fallFromEdge: true } : {}),
+              });
           if (!result) throw new Error('The requested climbing route could not start');
         }
         this.hide();

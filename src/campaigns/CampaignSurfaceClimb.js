@@ -282,6 +282,11 @@ function wallColumns(world, attachment, point, options) {
   return [...new Set(candidates)];
 }
 
+function* longerGripOffsets(offsetFeet) {
+  const limit = Math.min(offsetFeet + MAX_STEP_HEIGHT_FEET, 2 * Math.SQRT2);
+  for (let next = offsetFeet + 0.125; next <= limit; next += 0.125) yield next;
+}
+
 export function wallClimbStarts(world, mapId, startWorld, surface, options = {}) {
   const dimensions = windowCreatureDimensions(options.creatureSize);
   const radius = dimensions.width / 2;
@@ -319,12 +324,11 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
   if (surface.recessedFace) {
     // Keep the body clear of a projecting coping while the hands stay on the
     // same supported wall below it.
-    const increment = 0.125;
-    const limit = Math.min(offsetFeet + MAX_STEP_HEIGHT_FEET, 2 * Math.SQRT2);
-    while (!clear && attachment.offsetFeet + increment <= limit) {
-      attachment.offsetFeet += increment;
-      target.x += normal.x * increment;
-      target.z += normal.z * increment;
+    for (const offset of longerGripOffsets(offsetFeet)) {
+      if (clear) break;
+      attachment.offsetFeet = offset;
+      target.x = hit.x + normal.x * offset;
+      target.z = hit.z + normal.z * offset;
       clear = validAt(world, mapId, target, attachment, options);
     }
   }
@@ -624,6 +628,7 @@ export function planGroundMantle(world, mapId, startWorld, grip, destination, op
   const support = world.findSupportBelow({ ...target, y: target.y + EPSILON }, options);
   if (!support || support.mapId !== mapId || Math.abs(support.positionFeet.y - target.y) > EPSILON)
     unavailable('The wall crown has no supported landing');
+  target.y = support.positionFeet.y;
   const raised = { ...start, y: target.y };
   const obstacles = world.getObstacles(options);
   assertBodyRoute(world, start, raised, options, obstacles);
@@ -898,6 +903,84 @@ function raisedPlatformRoute(world, mapId, start, end, attachment, options, obst
   unavailable('No supported wall route clears this platform and its railings');
 }
 
+function mantleRoute(world, mapId, start, end, target, support, attachment, options, obstacles) {
+  const { height } = windowCreatureDimensions(options.creatureSize);
+  const lip = { ...end, y: target.y - height };
+  if (!validAt(world, mapId, lip, attachment, options))
+    unavailable('This platform needs a reachable solid climbing face, not an unsupported overhang');
+  const route = attachedRoute(world, mapId, start, lip, attachment, options);
+  let landing = target;
+  if (options.climbAllowanceFeet > 0) {
+    landing = {
+      ...end,
+      y: target.y,
+      x: end.x - attachment.normal.x * (attachment.offsetFeet + EPSILON * 2),
+      z: end.z - attachment.normal.z * (attachment.offsetFeet + EPSILON * 2),
+    };
+    support = world.findSupportBelow({ ...landing, y: landing.y + EPSILON }, options);
+    if (
+      !support ||
+      support.mapId !== mapId ||
+      Math.abs(support.positionFeet.y - landing.y) > EPSILON
+    )
+      unavailable('The climbing recovery needs a supported landing beside the wall');
+    landing.y = support.positionFeet.y;
+  }
+  route.push(
+    { point: { ...lip, y: target.y }, kind: 'mantle', support },
+    { point: landing, kind: 'ground', support }
+  );
+  let previous = start;
+  for (const segment of route) {
+    assertBodyRoute(world, previous, segment.point, options, obstacles);
+    previous = segment.point;
+  }
+  return route;
+}
+
+function recessedMantleRoute(world, mapId, start, end, target, support, grip, options, obstacles) {
+  const { height } = windowCreatureDimensions(options.creatureSize);
+  const lip = target.y - height;
+  if (
+    !columnIntervals(world, grip, end, options).some(
+      ({ low, high }) => lip >= low && lip <= high + EPSILON
+    )
+  )
+    return null;
+  for (const offsetFeet of longerGripOffsets(grip.offsetFeet)) {
+    const change = offsetFeet - grip.offsetFeet;
+    const shifted = (point) => ({
+      ...point,
+      x: point.x + grip.normal.x * change,
+      z: point.z + grip.normal.z * change,
+    });
+    const outset = shifted(start);
+    const attachment = { ...grip, offsetFeet };
+    if (!validAt(world, mapId, outset, attachment, options)) continue;
+    try {
+      assertBodyRoute(world, start, outset, options, obstacles);
+      const route = mantleRoute(
+        world,
+        mapId,
+        outset,
+        shifted(end),
+        target,
+        support,
+        attachment,
+        options,
+        obstacles
+      );
+      return {
+        attachment,
+        route: [{ point: outset, kind: 'climb', gripOffsetFromFeet: grip.offsetFeet }, ...route],
+      };
+    } catch (error) {
+      if (!(error instanceof ConnectionUnavailableError)) throw error;
+    }
+  }
+  return null;
+}
+
 export function planSurfaceClimb(world, mapId, startWorld, grip, destination, options = {}) {
   options = { mapId, ...options };
   const { height: bodyHeight } = windowCreatureDimensions(options.creatureSize);
@@ -916,7 +999,7 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     throw new Error('Physical climbing requires a valid wall attachment');
   if (grip.connectionId !== undefined)
     unavailable('Use the ladder up or down controls before climbing another surface');
-  const attachment = frame(mapsOf(world, mapId), grip, options.creatureSize);
+  let attachment = frame(mapsOf(world, mapId), grip, options.creatureSize);
   if (!attachment) throw new Error('The climbing wall no longer exists');
   const start = world.toCampaignPosition(mapId, startWorld);
   if (!validAt(world, mapId, start, attachment, options))
@@ -932,19 +1015,27 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
       attachment.offsetFeet + 0.1
   )
     unavailable('Choose a destination on the attached wall');
-  const end = acrossTo(start, target, attachment);
-  let support = supported ? world.findSupportBelow(target, options) : null;
+  let support = supported
+    ? world.findSupportBelow({ ...target, y: target.y + EPSILON }, options)
+    : null;
   if (supported && (!support || Math.abs(support.positionFeet.y - target.y) > EPSILON))
     unavailable('Choose a real supported destination');
+  if (support) target.y = support.positionFeet.y;
+  const end = acrossTo(start, target, attachment);
   if (supported && target.y < start.y + EPSILON) {
     support = world.findSupportBelow({ ...end, y: target.y + EPSILON }, options);
     if (!support || Math.abs(support.positionFeet.y - target.y) > EPSILON)
       unavailable(
         'The clicked floor is not beside this wall; choose an opening or another supported route'
       );
+    target.y = end.y = support.positionFeet.y;
   }
   if (support && support.mapId !== mapId)
     unavailable('Use the physical opening to enter the floor on another map');
+  const metric = options.distanceMetric ?? world.getMovementRules?.().walking;
+  if (!['grid', 'physical'].includes(metric))
+    throw new Error('Climbing requires a valid movement metric');
+  const physical = metric === 'physical';
   const obstacles = world.getObstacles(options);
   let route;
   try {
@@ -967,56 +1058,50 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
           support,
         });
       else route.push({ point: { ...previous, y: target.y }, kind: 'ground', support });
-    } else if (supported) {
-      const lip = { ...end, y: target.y - bodyHeight };
-      if (!validAt(world, mapId, lip, attachment, options))
-        unavailable(
-          'This platform needs a reachable solid climbing face, not an unsupported overhang'
-        );
-      route = attachedRoute(world, mapId, start, lip, attachment, options);
-      let landing = target;
-      if (options.climbAllowanceFeet > 0) {
-        landing = {
-          ...end,
-          y: target.y,
-          x: end.x - attachment.normal.x * (attachment.offsetFeet + EPSILON * 2),
-          z: end.z - attachment.normal.z * (attachment.offsetFeet + EPSILON * 2),
-        };
-        support = world.findSupportBelow({ ...landing, y: landing.y + EPSILON }, options);
-        if (
-          !support ||
-          support.mapId !== mapId ||
-          Math.abs(support.positionFeet.y - landing.y) > EPSILON
-        )
-          unavailable('The climbing recovery needs a supported landing beside the wall');
+      let before = start;
+      for (const segment of route) {
+        assertBodyRoute(world, before, segment.point, options, obstacles);
+        before = segment.point;
       }
-      route.push(
-        { point: { ...lip, y: target.y }, kind: 'mantle', support },
-        { point: landing, kind: 'ground', support }
+    } else if (supported) {
+      route = mantleRoute(
+        world,
+        mapId,
+        start,
+        end,
+        target,
+        support,
+        attachment,
+        options,
+        obstacles
       );
     } else {
       if (!validAt(world, mapId, end, attachment, options))
         unavailable('Choose a wall point with a solid grip and clear body space');
       route = attachedRoute(world, mapId, start, end, attachment, options);
     }
-    if (supported) {
-      let previous = start;
-      for (const segment of route) {
-        assertBodyRoute(world, previous, segment.point, options, obstacles);
-        previous = segment.point;
-      }
-    }
   } catch (error) {
     if (!supported || !(error instanceof ConnectionUnavailableError)) throw error;
-    route = raisedPlatformRoute(world, mapId, start, end, attachment, options, obstacles);
+    const adjusted =
+      physical && target.y > start.y + EPSILON
+        ? recessedMantleRoute(
+            world,
+            mapId,
+            start,
+            end,
+            target,
+            support,
+            attachment,
+            options,
+            obstacles
+          )
+        : null;
+    if (adjusted) ({ route, attachment } = adjusted);
+    else route = raisedPlatformRoute(world, mapId, start, end, attachment, options, obstacles);
   }
   const allowance = options.allowanceFeet ?? Infinity;
   if ((allowance !== Infinity && !Number.isFinite(allowance)) || allowance < 0)
     throw new Error('Climbing requires a valid movement allowance');
-  const metric = options.distanceMetric ?? world.getMovementRules?.().walking;
-  if (!['grid', 'physical'].includes(metric))
-    throw new Error('Climbing requires a valid movement metric');
-  const physical = metric === 'physical';
   const distanceBetween = (a, b) =>
     physical ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : length(a, b);
   const movementTerrain =
@@ -1087,14 +1172,23 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
     for (let index = 1; index <= count; index++) {
       const feet = lerp(previous, point, index / count);
       const landed = ratio === 1 && index === count && ['ground', 'drop'].includes(segment.kind);
+      const hold =
+        segment.gripOffsetFromFeet === undefined
+          ? attachment
+          : {
+              ...attachment,
+              offsetFeet:
+                segment.gripOffsetFromFeet +
+                (attachment.offsetFeet - segment.gripOffsetFromFeet) * ratio * (index / count),
+            };
       const pose = landed
         ? {
             kind: 'ground',
             world: world.toMapPosition(segment.support.mapId, feet),
             surfaceId: segment.support.surfaceId,
           }
-        : poseAt(world, mapId, feet, attachment);
-      if (!landed && segment.kind !== 'mantle' && !validAt(world, mapId, feet, attachment, options))
+        : poseAt(world, mapId, feet, hold);
+      if (!landed && segment.kind !== 'mantle' && !validAt(world, mapId, feet, hold, options))
         unavailable('The route has no safe physical wall hold');
       points.push({
         world: world.toMapPosition(mapId, feet),

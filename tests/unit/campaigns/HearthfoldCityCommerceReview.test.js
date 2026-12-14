@@ -1047,6 +1047,95 @@ test.each([-1, 1])(
   }
 );
 
+test('a saved exterior hold can reach the projecting connecting parapet without crossing stone', () => {
+  const { scene, context } = furnishedGatehouseFixture();
+  const mapId = 'map-main';
+  const world = CampaignWorld.fromScene(
+    upgradeHearthfoldCityGatehouseOutdoorRoof(scene, context, {
+      ownerMapId: mapId,
+      structureId: 'playable-commerce-cityGatehouse',
+    }),
+    context
+  );
+  world.setWalkingMetric('physical');
+  const geometry = world.getMapGeometry(mapId);
+  const spec = geometry.getStructures().find(({ id }) => id === 'playable-commerce-cityGatehouse');
+  const point = (y, z) => world.toMapPosition(mapId, gatehouseRoofPoint(spec, { x: 2.91, y, z }));
+  const ground = point(0, -3.25);
+  const wall = { kind: 'wall', mapId, point: point(5, -1.974), normal: { x: 0, y: 0, z: 1 } };
+  const crown = { kind: 'floor', point: point(9.2, -1.75), normal: { x: 0, y: 1, z: 0 } };
+  const options = {
+    mapId,
+    geometry,
+    creatureSize: 'medium',
+    allowanceFeet: 60,
+    climbAllowanceFeet: 60,
+  };
+  const entry = wallClimbStarts(world, mapId, ground, wall, options)[0];
+  const lower = planSurfaceClimb(world, mapId, entry.world, entry.grip, wall, options).points.at(
+    -1
+  );
+  expect(lower.pose.kind).toBe('grip');
+  const plan = planSurfaceClimb(world, mapId, lower.world, lower.pose.grip, crown, options);
+  const upper = plan.points.at(-1);
+  expect(upper.pose).toMatchObject({
+    kind: 'ground',
+    surfaceId: 'playable-commerce-cityGatehouse-native-roof-outer-parapet-front',
+  });
+  expect(upper.world.y).toBeCloseTo(crown.point.y, 10);
+  expect(plan.gapFalls).toEqual([]);
+  expect(plan.costFeet).toBeGreaterThan((upper.world.y - lower.world.y) * 5);
+  for (const step of plan.points.filter(
+    ({ transient, pose }) => !transient && pose.kind === 'grip'
+  ))
+    expect(world.isSurfaceGripValid(mapId, step.world, step.pose.grip, options)).toBe(true);
+
+  const partial = planSurfaceClimb(world, mapId, lower.world, lower.pose.grip, crown, {
+    ...options,
+    allowanceFeet: 0.2,
+    climbAllowanceFeet: 0.2,
+  });
+  const checkpoint = partial.points.at(-1);
+  expect(checkpoint.pose.kind).toBe('grip');
+  expect(checkpoint.pose.grip.offsetFeet - lower.pose.grip.offsetFeet).toBeCloseTo(0.2, 7);
+  expect(world.isSurfaceGripValid(mapId, checkpoint.world, checkpoint.pose.grip, options)).toBe(
+    true
+  );
+  expect(partial.costFeet).toBeCloseTo(0.2, 7);
+
+  const spatial = {
+    tileWorldSize: 1,
+    worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+  };
+  const range = buildSurfaceRange({
+    geometry: navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: mapId,
+      terrainEngine: { geometry },
+      spatial,
+    }),
+    start: {
+      ...spatial.worldToGrid(ground.x, ground.z),
+      xFeet: ground.x * 5,
+      zFeet: ground.z * 5,
+      heightFeet: ground.y * 5,
+    },
+    speedFeet: 50,
+    distanceMetric: 'physical',
+  });
+  const direct = planSurfaceClimbApproach(
+    world,
+    { mapId, world: ground, facingAngle: Math.PI / 2 },
+    crown,
+    { ...options, groundAllowanceFeet: 50, range, spatial }
+  );
+  expect(direct.points.at(-1).pose).toMatchObject({
+    kind: 'ground',
+    surfaceId: upper.pose.surfaceId,
+  });
+  expect(direct.targetWorld.y).toBeCloseTo(crown.point.y, 10);
+});
+
 test('the native outer crown has a paid, supported climb down for both the owner and player', async () => {
   const { scene, context } = furnishedGatehouseFixture();
   const mapId = 'map-main';

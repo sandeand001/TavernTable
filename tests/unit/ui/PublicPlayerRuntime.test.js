@@ -754,7 +754,7 @@ test('player movement preserves the selected supported surface', async () => {
   }
 });
 
-test('a player ground click from the crown requests a controlled climb, but a crown walk stays a move', async () => {
+test('player edge actions request a fall or a climb only when chosen', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
   await runtime.update(state);
   const send = jest.fn();
@@ -767,26 +767,29 @@ test('a player ground click from the crown requests a controlled climb, but a cr
     state.gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id).walkingMetric =
       'physical';
     token.world.y = 6;
-    jest.spyOn(gameManager.campaignWorld, 'getOutdoorWalkAccesses').mockReturnValue([
-      {
-        pointFeet: { x: token.world.x * 5, y: 30, z: token.world.z * 5 },
-        stepOffFeet: { outside: { x: token.world.x * 5 + 2, y: 30, z: token.world.z * 5 } },
-      },
-    ]);
     const surface = {
       kind: 'floor',
-      surfaceId: 'native-wall',
+      surfaceId: 'terrain',
       mapId: token.mapId,
-      point: { x: 4.5, y: 6, z: 1.5 },
+      point: { x: 4.5, y: 0, z: 1.5 },
       normal: { x: 0, y: 1, z: 0 },
     };
     input.requestMove(token, { gridX: 4, gridY: 1, wallSurface: surface });
     expect(send.mock.lastCall[0]).toBe('move');
-    input.requestMove(token, {
-      gridX: 4,
-      gridY: 1,
-      wallSurface: { ...surface, surfaceId: 'terrain', point: { ...surface.point, y: 0 } },
+    expect(send.mock.lastCall[2]).not.toHaveProperty('fallFromEdge');
+    input.requestEdgeFall(token, surface);
+    expect(send).toHaveBeenLastCalledWith('move', token.id, {
+      target: {
+        mapId: 'main',
+        gridX: 4,
+        gridY: 1,
+        surface: { id: 'terrain', x: 22.5, y: 0, z: 7.5 },
+      },
+      fallFromEdge: true,
+      useSlowFall: false,
+      diceColor: PLAYER_DICE_DEFAULT_COLOR,
     });
+    input.requestSurfaceClimb(token, surface);
     expect(send).toHaveBeenLastCalledWith('surface.climb', token.id, {
       surface: {
         kind: 'floor',

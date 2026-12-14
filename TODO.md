@@ -1349,10 +1349,9 @@ props, not just the four initial shelf finishes.
             native indoor outline gate. Formatting, lint, type contracts,
             layering and whitespace checks pass.
             On the actual roof, the yellow ring and blue contour now clear the
-            stone without changing the saved pose or wall occlusion. Clicking a
-            lower floor from the crown uses controlled climbing; deliberate falls
-            retain separate Step off inside/outside actions. Sprite elevation
-            itself was not changed.
+            stone without changing the saved pose or wall occlusion. A click
+            that would leave the crown offers Climb down or Fall before movement;
+            explicit Step off inside/outside actions remain available.
             Apply the same actual-structure climbing acceptance to other
             already-authored buildings in their existing reviews. Separately
             deferred stable access remains deferred above.

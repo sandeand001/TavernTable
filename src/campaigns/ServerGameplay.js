@@ -267,6 +267,7 @@ export function playerGameplayState(
         );
         const permittedTurn = !status.active || status.isTurn;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
+        const climbing = runtime.combat.climbingMovementBudget(actor);
         const canEmote = canPlayerEmote(
           saved,
           library.get(actor.characterSheetId),
@@ -442,7 +443,7 @@ export function playerGameplayState(
                 !status.downed &&
                 ['ground', 'grip', 'ledge'].includes(saved.pose.kind) &&
                 !getTokenConditions(actor).includes('prone') &&
-                runtime.combat.climbingMovementBudget(actor).allowanceFeet > 0,
+                climbing.allowanceFeet > 0,
               code: 'climb-availability',
               reason:
                 'The host checks the authored wall, body clearance and declared climbing allowance',
@@ -536,6 +537,13 @@ export function playerGameplayState(
             spentFeet: movement.spent,
             remainingFeet: movement.remaining,
             allowanceFeet: movement.total,
+            ...(runtime.world.getMovementRules().walking === 'physical' &&
+            ['ground', 'grip', 'ledge'].includes(saved.pose.kind)
+              ? {
+                  groundAllowanceFeet: climbing.groundAllowanceFeet,
+                  climbAllowanceFeet: climbing.climbAllowanceFeet,
+                }
+              : {}),
             ...(['swim', 'burrow'].includes(saved.pose.kind)
               ? (() => {
                   const budget = runtime.combat.specialMovementBudget(actor, saved.pose.kind);
@@ -562,6 +570,7 @@ export async function movePlayerActor(
     useSlowFall,
     diceColor,
     closest = false,
+    fallFromEdge = false,
     world,
     ownerFreeRoam = false,
     groundBatch = false,
@@ -580,6 +589,16 @@ export async function movePlayerActor(
     throw gameplayError('Choose a valid destination on this actor map', 'invalid-destination');
   if (groundBatch && (runtime.combat.active || saved.pose.kind !== 'ground'))
     throw gameplayError('This route requires a separate world command', 'ground-batch-unavailable');
+  if (
+    fallFromEdge &&
+    (ownerFreeRoam ||
+      groundBatch ||
+      saved.pose.kind !== 'ground' ||
+      runtime.world.getMovementRules().walking !== 'physical' ||
+      !target.surface ||
+      target.bunk)
+  )
+    throw gameplayError('Choose a lower floor from a grounded Physical pose', 'edge-unavailable');
   if (
     target.bunk !== undefined &&
     (!validBunk(target.bunk) || saved.pose.kind !== 'ground' || closest)
@@ -788,7 +807,53 @@ export async function movePlayerActor(
     : target;
   const physical = range.distanceMetric === 'physical' && !requestedFurniture && !bunk;
   let route;
-  if (physical) {
+  if (fallFromEdge && physical) {
+    const goal = {
+      x: selectedSurface.x * unit,
+      y: selectedSurface.y * unit,
+      z: selectedSurface.z * unit,
+    };
+    if ((actor.world.y - goal.y) / unit <= MAX_STEP_HEIGHT_FEET)
+      throw gameplayError('Choose a floor below the ledge to fall', 'edge-unavailable');
+    let plan;
+    try {
+      plan = planSurfaceClimbApproach(
+        runtime.world,
+        actor,
+        { kind: 'floor', point: goal, normal: { x: 0, y: 1, z: 0 } },
+        {
+          range,
+          spatial: {
+            tileWorldSize: map.grid.tileWorldSize,
+            elevationUnit: map.terrain.worldElevationUnit,
+            worldToGrid: (x, z) => ({
+              gridX: Math.floor(x / map.grid.tileWorldSize),
+              gridY: Math.floor(z / map.grid.tileWorldSize),
+            }),
+          },
+          mapId: actor.mapId,
+          geometry: runtime.world.getMapGeometry(actor.mapId),
+          allowanceFeet: range.speed,
+          creatureSize: actor.creatureSize,
+          fallFromEdge: true,
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof ConnectionUnavailableError)) throw error;
+      throw gameplayError(error.message, 'edge-unavailable');
+    }
+    route = plan.points.map(({ world, cost, pose }) => ({
+      gridX: Math.floor(world.x / map.grid.tileWorldSize),
+      gridY: Math.floor(world.z / map.grid.tileWorldSize),
+      xFeet: world.x / unit,
+      heightFeet: world.y / unit,
+      zFeet: world.z / unit,
+      surfaceId: pose.surfaceId,
+      cost,
+    }));
+  } else if (fallFromEdge) {
+    throw gameplayError('Leave furniture before stepping off a ledge', 'edge-unavailable');
+  } else if (physical) {
     if (range.speed <= 0) throw gameplayError('No movement remains', 'unreachable');
     const x = selectedSurface?.x ?? (goal.gridX + 0.5) * 5;
     const z = selectedSurface?.z ?? (goal.gridY + 0.5) * 5;
@@ -927,6 +992,11 @@ export async function movePlayerActor(
       'This fall requires a separate world command',
       ownerFreeRoam ? 'owner-movement-unavailable' : 'ground-batch-unavailable'
     );
+  if (physical && distanceFeet > 0 && !fallFromEdge)
+    throw gameplayError(
+      'Choose Climb down or Fall before leaving the edge',
+      'edge-choice-required'
+    );
   if (!unlinked && last.cost > 0) {
     const ticket = runtime.combat.beginConnectionMovement(actor, last.cost);
     runtime.combat.finishMovement(ticket, last.cost);
@@ -973,6 +1043,17 @@ export async function movePlayerActor(
       costFeet: last.cost,
       route: approvedRoute,
       ...(fall ? { fall: fall.outcome, roll: fall.roll } : {}),
+      ...(fallFromEdge
+        ? {
+            motion: {
+              kind: 'fall',
+              completed: true,
+              from: sceneActorPlacement(scene, saved),
+              route: approvedRoute,
+              stepOff: true,
+            },
+          }
+        : {}),
       placement: {
         mapId: actor.mapId,
         gridX: moved.gridX,
@@ -1589,6 +1670,7 @@ export async function executePlayerCommand(
       useSlowFall: command.payload.useSlowFall,
       diceColor: command.payload.diceColor,
       closest: command.payload.closest,
+      fallFromEdge: command.payload.fallFromEdge,
       world,
       ownerFreeRoam,
       groundBatch,

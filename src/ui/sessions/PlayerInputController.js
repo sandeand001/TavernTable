@@ -3,7 +3,6 @@ import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
 import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
-import { requiresCrownDescent } from '../../campaigns/OutdoorWallAccess.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../terrain/SurfaceNavigation.js';
 
 const protocolKind = (action) =>
@@ -85,7 +84,7 @@ export default class PlayerInputController {
     }
   }
 
-  requestMove(token, target, { closest = false } = {}) {
+  requestMove(token, target, { closest = false, fallFromEdge = false, useSlowFall = false } = {}) {
     if (token.swimActive || token.burrowActive) {
       const point = target.wallSurface?.point ?? {
         x: (target.gridX + 0.5) * this.gameManager.spatial.tileWorldSize,
@@ -107,15 +106,7 @@ export default class PlayerInputController {
       !activeToken.flightActive &&
       this.movementMetric(activeToken) === 'physical' &&
       target.wallSurface &&
-      (activeToken.surfaceHold ||
-        activeToken.openingHold ||
-        target.wallSurface.kind !== 'floor' ||
-        requiresCrownDescent(
-          this.gameManager.campaignWorld,
-          activeToken,
-          target.wallSurface,
-          this.gameManager.spatial.tileWorldSize
-        ))
+      (activeToken.surfaceHold || activeToken.openingHold || target.wallSurface.kind !== 'floor')
     )
       return this.requestSurfaceClimb(activeToken, target.wallSurface);
     if (!Number.isInteger(target?.gridX) || !Number.isInteger(target?.gridY))
@@ -160,8 +151,25 @@ export default class PlayerInputController {
           : {}),
       },
       ...(resolveClosest ? { closest: true } : {}),
+      ...(fallFromEdge ? { fallFromEdge: true, useSlowFall } : {}),
       diceColor: readPlayerDiceColor(),
     });
+  }
+
+  requestEdgeFall(token, surface) {
+    const gm = this.gameManager;
+    const grid = gm.spatial.worldToGrid(surface.point.x, surface.point.z);
+    const character = gm.characterServices.library.get(token.characterSheetId);
+    const useSlowFall =
+      character.classId === 'monk' &&
+      character.level >= 4 &&
+      this.ownedToken(token).economy.reactions > 0 &&
+      window.confirm('Use your available Slow Fall reaction for this fall?');
+    return this.requestMove(
+      token,
+      { ...grid, wallSurface: surface },
+      { fallFromEdge: true, useSlowFall }
+    );
   }
 
   async rollDice(sides, count, mode = 'normal') {
@@ -390,6 +398,19 @@ export default class PlayerInputController {
     )
       throw new Error('The host returned an invalid movement budget');
     return { ...movement };
+  }
+
+  climbingMovementBudget(token) {
+    const { climbAllowanceFeet, groundAllowanceFeet } = this.movementBudget(token);
+    if (
+      ![climbAllowanceFeet, groundAllowanceFeet].every((feet) => Number.isFinite(feet) && feet >= 0)
+    )
+      throw new Error('The host returned an invalid climbing budget');
+    return {
+      allowanceFeet: Math.max(climbAllowanceFeet, groundAllowanceFeet),
+      groundAllowanceFeet,
+      climbAllowanceFeet,
+    };
   }
 
   movementMetric(token) {

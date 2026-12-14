@@ -40,14 +40,18 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
     return planSurfaceDescentApproach(world, token, surface, { range, spatial, ...query });
   if (
     range.distanceMetric === 'physical' &&
-    isFloorSurface(surface) &&
-    ((surface.point.y - token.world.y) * 5) / spatial.tileWorldSize > MAX_STEP_HEIGHT_FEET
+    ((surface.kind === 'wall' && surface.gripOffsetFeet === undefined) ||
+      (isFloorSurface(surface) &&
+        ((surface.point.y - token.world.y) * 5) / spatial.tileWorldSize > MAX_STEP_HEIGHT_FEET))
   ) {
     const short = shortSurfaceApproach(world, token, surface, { range, spatial, ...query });
     if (short) return short;
   }
   const walls = isFloorSurface(surface)
-    ? platformClimbWalls(world, token.mapId, surface, query)
+    ? platformClimbWalls(world, token.mapId, surface, {
+        ...query,
+        includeRecessedFaces: range.distanceMetric === 'physical',
+      })
     : [surface];
   const starts = [];
   const rise = ((surface.point.y - token.world.y) * 5) / spatial.tileWorldSize;
@@ -402,23 +406,49 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
   );
 }
 
+function clickedMantleFace(world, token, surface, query, scale, height) {
+  const viewedId = query.mapId ?? token.mapId;
+  if (viewedId !== token.mapId || (surface.mapId && surface.mapId !== token.mapId)) return null;
+  const point = surface.point;
+  const length = Math.hypot(surface.normal.x, surface.normal.z);
+  if (!Number.isFinite(length) || length < 1e-5 || Math.abs(surface.normal.y) >= 0.45) return null;
+  const normal = { x: surface.normal.x / length, y: 0, z: surface.normal.z / length };
+  const geometry = query.geometry ?? world.getMapGeometry(token.mapId);
+  const x = point.x * scale - normal.x * 1e-4;
+  const z = point.z * scale - normal.z * 1e-4;
+  if (x < 0 || z < 0 || x >= geometry.widthFeet || z >= geometry.depthFeet) return null;
+  const y = point.y * scale;
+  const span = geometry
+    .getSolidSpansAt(x, z)
+    .find((solid) => solid.id !== 'terrain' && solid.bottom < y && solid.top >= y - 1e-5);
+  if (!span) return null;
+  const rise = span.top - token.world.y * scale;
+  if (rise <= MAX_STEP_HEIGHT_FEET || rise > height + 1e-5) return null;
+  return { ...surface, mapId: token.mapId, point: { ...point, y: span.top / scale }, normal };
+}
+
 function shortSurfaceApproach(world, token, surface, { range, spatial, ...query }) {
   const scale = 5 / spatial.tileWorldSize;
   const dimensions = windowCreatureDimensions(query.creatureSize);
-  const ascending = surface.point.y > token.world.y;
-  const high = ascending ? surface.point : token.world;
-  const riseToGoal = Math.abs(surface.point.y - token.world.y) * scale;
+  const wall = isFloorSurface(surface)
+    ? null
+    : clickedMantleFace(world, token, surface, query, scale, dimensions.height);
+  if (!wall && !isFloorSurface(surface)) return null;
+  const target = wall?.point ?? surface.point;
+  const ascending = target.y > token.world.y;
+  const high = ascending ? target : token.world;
+  const riseToGoal = Math.abs(target.y - token.world.y) * scale;
   if (riseToGoal > dimensions.height + 1e-5) return null;
-  const walls = platformClimbWalls(
-    world,
-    token.mapId,
-    {
-      kind: 'floor',
-      point: high,
-      normal: { x: 0, y: 1, z: 0 },
-    },
-    query
-  ).filter((wall) => wall.mapId === token.mapId && Math.abs(wall.point.y - high.y) * scale < 1e-5);
+  const walls = wall
+    ? [wall]
+    : platformClimbWalls(
+        world,
+        token.mapId,
+        { kind: 'floor', point: high, normal: { x: 0, y: 1, z: 0 } },
+        query
+      ).filter(
+        ({ mapId, point }) => mapId === token.mapId && Math.abs(point.y - high.y) * scale < 1e-5
+      );
   const feet = (point) => ({ x: point.x * scale, y: point.y * scale, z: point.z * scale });
   for (const wall of walls) {
     const offset = (dimensions.width / 2) * (Math.abs(wall.normal.x) + Math.abs(wall.normal.z));
@@ -432,7 +462,10 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
       y: high.y,
       z: wall.point.z + (wall.normal.z * (offset + 1e-4)) / scale,
     };
-    const upper = world.findSupportBelow(world.toCampaignPosition(token.mapId, crest), query);
+    const upper = world.findSupportBelow(
+      world.toCampaignPosition(token.mapId, { ...crest, y: crest.y + 1e-5 / scale }),
+      query
+    );
     const lower = world.findSupportBelow(
       world.toCampaignPosition(token.mapId, {
         ...lip,
@@ -442,13 +475,15 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
     );
     if (!upper || !lower || upper.mapId !== token.mapId || lower.mapId !== token.mapId) continue;
     const low = world.toMapPosition(token.mapId, lower.positionFeet);
-    const rise = (high.y - low.y) * scale;
+    const height = world.toMapPosition(token.mapId, upper.positionFeet).y;
+    const rise = (height - low.y) * scale;
     if (
       rise <= MAX_STEP_HEIGHT_FEET ||
       rise > dimensions.height + 1e-5 ||
-      Math.abs(upper.positionFeet.y - world.toCampaignPosition(token.mapId, crest).y) > 1e-5
+      Math.abs(height - high.y) * scale > 1e-5
     )
       continue;
+    crest.y = lip.y = height;
     if (
       !range.geometry.isSpaceClear({
         min: {
@@ -458,10 +493,17 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         },
         max: {
           x: lip.x * scale + dimensions.width / 2,
-          y: high.y * scale + dimensions.height - 1e-6,
+          y: height * scale + dimensions.height - 1e-6,
           z: lip.z * scale + dimensions.width / 2,
         },
-      })
+      }) ||
+      !range.geometry.isSweptSpaceClear(
+        feet(lip),
+        feet(crest),
+        dimensions.width / 2,
+        height * scale + 1e-6,
+        height * scale + dimensions.height - 1e-6
+      )
     )
       continue;
     try {
@@ -472,10 +514,11 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         spatial,
         query.groundAllowanceFeet ?? query.allowanceFeet
       );
-      const contact = world.toCampaignPosition(token.mapId, wall.point);
+      const contact = world.toCampaignPosition(token.mapId, { ...wall.point, y: height });
       const outward = world.toCampaignPosition(token.mapId, {
         ...wall.point,
         x: wall.point.x + wall.normal.x / scale,
+        y: height,
         z: wall.point.z + wall.normal.z / scale,
       });
       const normal = { x: outward.x - contact.x, y: 0, z: outward.z - contact.z };
@@ -531,7 +574,7 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
           mapId: token.mapId,
           pose: held,
           transient: true,
-          gripHeight: high.y,
+          gripHeight: height,
           cost: spent,
         });
         spent += across;
@@ -562,7 +605,7 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
           mountRiseFeet: rise,
           world: low,
           mapId: token.mapId,
-          gripHeight: high.y,
+          gripHeight: height,
           cost: spent,
           pose: { kind: 'ground', world: { ...low }, surfaceId: lower.surfaceId },
         });
@@ -583,6 +626,7 @@ function planSurfaceFallApproach(world, token, surface, walls, { range, spatial,
   const scale = 5 / spatial.tileWorldSize;
   const dimensions = windowCreatureDimensions(query.creatureSize);
   const radius = dimensions.width / 2;
+  const feet = (point) => ({ x: point.x * scale, y: point.y * scale, z: point.z * scale });
   const candidates = walls
     .map((wall) => {
       const offset = radius * (Math.abs(wall.normal.x) + Math.abs(wall.normal.z));
@@ -607,6 +651,12 @@ function planSurfaceFallApproach(world, token, surface, walls, { range, spatial,
     })
     .sort((a, b) => a.score - b.score);
   for (const { wall, crest, air } of candidates) {
+    if (
+      (surface.point.x - wall.point.x) * wall.normal.x +
+        (surface.point.z - wall.point.z) * wall.normal.z <=
+      1e-6
+    )
+      continue;
     const support = world.findSupportBelow(
       world.toCampaignPosition(token.mapId, { ...air, y: air.y - 1e-5 }),
       query
@@ -620,49 +670,50 @@ function planSurfaceFallApproach(world, token, surface, walls, { range, spatial,
       !range.geometry.isSpaceClear({
         min: { x: x - radius, y: landing.y * scale + 1e-6, z: z - radius },
         max: { x: x + radius, y: token.world.y * scale + dimensions.height - 1e-6, z: z + radius },
-      })
+      }) ||
+      !range.geometry.isSweptSpaceClear(
+        feet(crest),
+        feet(air),
+        radius,
+        air.y * scale + 1e-6,
+        air.y * scale + dimensions.height - 1e-6
+      )
     )
       continue;
     try {
       const approach = physicalApproach(token, crest, range, spatial, query.allowanceFeet);
-      const points = [...approach.points];
-      let spent = approach.costFeet;
-      const result = () => ({
-        points,
-        costFeet: spent,
-        grip: null,
-        targetWorld: points.at(-1).world,
-        gapFalls: [],
-        fallFromEdge: true,
-      });
-      const feet = (point) => ({ x: point.x * scale, y: point.y * scale, z: point.z * scale });
       const exitCost =
         surfaceMovementCost(range, feet(crest), feet(wall.point)) +
         Math.hypot(air.x - wall.point.x, air.z - wall.point.z) * scale;
-      if (!approach.complete || spent + exitCost > query.allowanceFeet + 1e-7) {
-        if (points.length) return result();
-        continue;
-      }
-      spent += exitCost;
-      points.push(
+      const costFeet = approach.costFeet + exitCost;
+      if (!approach.complete || costFeet > query.allowanceFeet + 1e-7) continue;
+      const points = [
+        ...approach.points,
         {
           kind: 'approach',
           transient: true,
           world: air,
           mapId: token.mapId,
-          cost: spent,
+          cost: costFeet,
           pose: { kind: 'ground', world: air, surfaceId: 'terrain' },
         },
         {
           kind: 'drop',
           world: { ...landing },
           mapId: token.mapId,
-          cost: spent,
+          cost: costFeet,
           fallFeet: (air.y - landing.y) * scale,
           pose: { kind: 'ground', world: { ...landing }, surfaceId: support.surfaceId },
-        }
-      );
-      return result();
+        },
+      ];
+      return {
+        points,
+        costFeet,
+        grip: null,
+        targetWorld: landing,
+        gapFalls: [],
+        fallFromEdge: true,
+      };
     } catch (error) {
       if (!(error instanceof PhysicalRouteUnavailableError)) throw error;
     }

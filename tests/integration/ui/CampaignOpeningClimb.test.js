@@ -838,7 +838,7 @@ test('a same-map physical floor click approaches, climbs and recovers onto the r
 }, 60000);
 
 test.each([0, 1 / 3])(
-  'walking from a supported roof climbs down a real wall instead of falling (coping %s ft above deck)',
+  'choosing Climb down from a roof uses the real wall without falling (coping %s ft above deck)',
   async (copingFeet) => {
     const context = await fixture({
       sceneFactory: (options) => {
@@ -874,7 +874,8 @@ test.each([0, 1 / 3])(
         point: { x: 9.5, y: 0, z: 6.5 },
         normal: { x: 0, y: 1, z: 0 },
       };
-      const request = adapter.requestMoveToSurface(actor, surface);
+      expect(adapter.needsSurfaceDescentChoice(actor, surface)).toBe(true);
+      const request = adapter.requestClimbToSurface(actor, surface);
       expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
       expect(request?.goal).toBeTruthy();
       const clips = new Set();
@@ -928,7 +929,7 @@ test('a fractional controlled descent saves a safe grip and resumes only on a ne
       point: { x: 9.5, y: 0, z: 6.5 },
       normal: { x: 0, y: 1, z: 0 },
     };
-    expect(adapter.requestMoveToSurface(actor, surface)?.goal).toBeTruthy();
+    expect(adapter.requestClimbToSurface(actor, surface)?.goal).toBeTruthy();
     await finishPhysicalClimb(context);
     expect(adapter.isWallAttached(actor)).toBe(true);
     expect(session.status(actor).movement.spent).toBeCloseTo(18.25, 7);
@@ -957,7 +958,7 @@ test('a fractional controlled descent saves a safe grip and resumes only on a ne
   }
 }, 60000);
 
-test('running off a roof reaches the prone landing before requesting damage dice', async () => {
+test('choosing Fall from a roof while running lands prone before requesting damage dice', async () => {
   const context = await fixture({
     sceneFactory: physicalOpeningsScene,
     mapId: 'map-main',
@@ -984,11 +985,15 @@ test('running off a roof reaches the prone landing before requesting damage dice
       rolledAt = { ...actor.world };
       return realRoll(request, { random: () => 0.5 });
     });
-    const request = adapter.requestMoveToSurface(actor, {
-      kind: 'floor',
-      point: { x: 9.5, y: 0, z: 6.5 },
-      normal: { x: 0, y: 1, z: 0 },
-    });
+    const request = adapter.requestClimbToSurface(
+      actor,
+      {
+        kind: 'floor',
+        point: { x: 9.5, y: 0, z: 6.5 },
+        normal: { x: 0, y: 1, z: 0 },
+      },
+      { fallFromEdge: true }
+    );
     expect(request?.goal).toBeTruthy();
     await finishPhysicalClimb(context);
     expect(errors).not.toHaveBeenCalled();
@@ -1007,7 +1012,7 @@ test('running off a roof reaches the prone landing before requesting damage dice
 }, 60000);
 
 test.each(['solid', 'heightfield'])(
-  'ordinary short %s ledges support continuous upward and controlled downward movement',
+  'short %s ledges support a mantle up and a chosen controlled descent',
   async (shape) => {
     const sceneFactory = (options) => {
       const scene = physicalOpeningsScene(options);
@@ -1038,11 +1043,15 @@ test.each(['solid', 'heightfield'])(
         { x: 5.5, y: 0.5, z: 2.5 },
         { x: 4.5, y: 0, z: 2.5 },
       ]) {
-        const request = adapter.requestMoveToSurface(actor, {
+        const surface = {
           kind: 'floor',
           point,
           normal: { x: 0, y: 1, z: 0 },
-        });
+        };
+        const request =
+          point.y > actor.world.y
+            ? adapter.requestMoveToSurface(actor, surface)
+            : adapter.requestClimbToSurface(actor, surface);
         expect(errors.mock.calls.map(([error]) => error.message)).toEqual([]);
         expect(request?.goal).toBeTruthy();
         await finishPhysicalClimb(context);

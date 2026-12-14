@@ -1661,6 +1661,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'allowanceFeet',
         'groundAllowanceFeet',
         'specialAllowanceFeet',
+        'climbAllowanceFeet',
       ]) ||
       !Object.values(token.movement).every(feet) ||
       (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
