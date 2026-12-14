@@ -4,8 +4,8 @@
   "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
   "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
   "output": "assets/animated-sprites/UAL1-CombatStances.glb",
-  "bytes": 698552,
-  "sha256": "85b587addbe7843500fc6d4173501360025ef07431b0fccba20c1b0a5998c361",
+  "bytes": 736172,
+  "sha256": "05468677f59f6b2946a41b7533b08628b13bf207a6804a475f254cc52bf86ae7",
   "clips": [
     {
       "name": "Sword_Idle",
@@ -28,14 +28,14 @@
       "duration": 0.6666666865348816
     },
     {
-      "name": "Spell_Simple_Idle_Loop",
+      "name": "Idle_Loop",
       "sources": [
-        "Spell_Simple_Idle_Loop"
+        "Idle_Loop"
       ],
       "sourceDurations": [
-        2.0999999046325684
+        2.5
       ],
-      "duration": 2.0999999046325684
+      "duration": 2.5
     }
   ]
 }

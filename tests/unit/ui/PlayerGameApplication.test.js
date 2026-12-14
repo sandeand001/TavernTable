@@ -1472,6 +1472,66 @@ test('a rebased emote still plays when its final assigned placement matches', as
   await app.destroy();
 });
 
+test('a finalized missed attack forwards its committed defender response to native shared playback', async () => {
+  const { app, state, gameManager } = fixture();
+  const target = {
+    ...copy(state.publicScene.actors[0]),
+    id: 'visible-dodge-defender',
+    name: 'Defender',
+    owned: false,
+    characterId: null,
+    gridX: 2,
+    pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+  };
+  state.publicScene.actors.push(target);
+  await app.start();
+  const defence = {
+    targetId: target.id,
+    result: 'miss',
+    origin: { ...target.pose.world },
+    mapId: target.mapId,
+    facingAngle: target.facingAngle,
+    weapon: 'sword',
+    actionId: 'combat-evasion',
+    profile: 'upper',
+  };
+  const visual = {
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    resolution: { targetId: target.id, result: 'miss' },
+    defence,
+  };
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const next = copy(state);
+  next.sceneRevision++;
+  try {
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+        receipt: { kind: 'action.use', tokenId: state.observerTokenId, visual },
+      },
+      {
+        animate: true,
+        command: {
+          commandId: 'committed-dodge-playback',
+          kind: 'action.use',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+        },
+      }
+    );
+    expect(play).toHaveBeenCalledWith(
+      expect.objectContaining({ id: state.observerTokenId }),
+      expect.objectContaining({ defence, resolution: visual.resolution })
+    );
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {
   const { app, state, gameManager } = fixture();
   await app.start();

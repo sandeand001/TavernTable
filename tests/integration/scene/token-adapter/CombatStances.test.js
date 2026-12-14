@@ -83,7 +83,7 @@ test('all map actors guard during combat, recover to guard after attacks and rel
   expect(otherData.current).toBe('idle');
 });
 
-test('equipment/class changes update the guard and empty-handed spellcasting remains animated', async () => {
+test('a caster waits with lowered hands and casts only during the spell action', async () => {
   const f = await fixture();
   f.gm.characterServices.combat.active = true;
   await f.adapter.syncCombatStances();
@@ -93,6 +93,18 @@ test('equipment/class changes update the guard and empty-handed spellcasting rem
   await f.adapter.refreshTokenWeapon(f.token);
   await f.adapter.syncCombatStances();
   expect(f.data.current).toBe('combatMagicIdle');
+  const chest = f.mesh.getObjectByName('mixamorigSpine2');
+  let highestWrist = -Infinity;
+  for (let frame = 0; frame < 90; frame++) {
+    stepHumanoid(f, 1 / 30);
+    const height = chest.getWorldPosition(f.mesh.position.clone()).y;
+    for (const hand of f.bones)
+      highestWrist = Math.max(
+        highestWrist,
+        hand.getWorldPosition(f.mesh.position.clone()).y - height
+      );
+  }
+  expect(highestWrist).toBeLessThan(-0.06);
   await f.adapter.playTokenAction(f.token, 'action-cast-quick');
   await f.adapter.syncCombatStances();
   expect(f.data.current).toBe('actionCastQuick');

@@ -649,6 +649,87 @@ test('committed blade variants reach player receipts once and survive duplicate 
   }
 }, 30000);
 
+test.each(['2014', '2024'])(
+  '%s ordinary blade misses persist and share one matched dodge without changing placements or defender resources',
+  async (ruleset) => {
+    const { campaignId, player, characterId } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      npcUpdates: { abilities: { dexterity: 30 } },
+      equipment: ['item:dagger'],
+    });
+    let state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const character = JSON.parse(
+      state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+    const before = state.publicScene.actors.map(({ id, pose }) => ({ id, pose }));
+    const records = state.records;
+    let assets = state.publicScene.assets;
+    let missed;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const accepted = await settleFallCommand(player, campaignId, {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `attack:${dagger.id}`,
+          targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      });
+      expect(accepted.status).toBe(200);
+      const result = accepted.body.result;
+      expect(() => validatePlayerCommandResult(result, { cachedAssets: assets })).not.toThrow();
+      state = result.state;
+      assets = state.publicScene.assets || assets;
+      if (result.receipt.visual.defence && result.receipt.visual.defence.profile !== 'whiff') {
+        missed = accepted;
+        break;
+      }
+    }
+    expect(missed).toBeDefined();
+    const result = missed.body.result;
+    const visual = result.receipt.visual;
+    expect(visual.resolution).toEqual({ targetId: 'token-2', result: 'miss' });
+    expect(visual.contact).toBeUndefined();
+    expect(visual.defence).toEqual({
+      targetId: 'token-2',
+      result: 'miss',
+      origin: { x: 2.5, y: 0, z: 1.5 },
+      mapId: 'map-main',
+      facingAngle: 0,
+      weapon: 'dagger',
+      actionId: 'combat-evasion',
+      profile: 'upper',
+    });
+    expect(state.publicScene.actors.map(({ id, pose }) => ({ id, pose }))).toEqual(before);
+    expect(state.records).toEqual(records);
+    expect(
+      state.publicScene.updates.find(
+        (entry) => entry.kind === 'emote' && entry.commandId === result.commandId
+      )
+    ).toMatchObject(visual);
+    const saved = await host.request('readScene', [campaignId]);
+    const scene = JSON.parse(saved.body.result.scene);
+    expect(
+      scene.combat.histories
+        .find((entry) => entry.characterId === characterId)
+        .entries.find((entry) => entry.sequence === result.receipt.sequence).visual
+    ).toEqual(visual);
+    const duplicate = await player.request('playerCommand', [campaignId, missed.submittedCommand]);
+    expect(duplicate.body.result.outcome).toBe('duplicate');
+    expect(duplicate.body.result.receipt.visual).toEqual(visual);
+    expect(duplicate.body.result.state.publicScene.updates).toEqual([]);
+  },
+  30000
+);
+
 test('a committed dagger uses the stepping cycle on the authoritative player path', async () => {
   const { campaignId, player } = await table('2024', {
     activeTurn: false,

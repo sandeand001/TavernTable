@@ -594,6 +594,7 @@ export default class PlayerGameApplication {
             actionId: visual.actionId,
             animationKey: visual.animationKey,
             ...(visual.contact ? { contact: visual.contact } : {}),
+            ...(visual.defence ? { defence: visual.defence } : {}),
             ...(visual.resolution ? { resolution: visual.resolution } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {

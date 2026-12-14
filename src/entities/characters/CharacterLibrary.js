@@ -663,6 +663,14 @@ export class CharacterLibrary {
       bonus += entry.effects?.ac || 0;
       saveBonus += entry.effects?.saves || 0;
     }
+    const armorClassBreakdown = {
+      source: armor ? 'armor' : npc ? 'statblock' : 'unarmored',
+      base: armor ? armor.base : (npc?.armor_class ?? 10),
+      dexterity: armor ? armorDexterity : npc ? 0 : dexterity,
+      shield: shield ? this.catalog.get(shield.entryId).armor.base : 0,
+      equipment: bonus,
+      adjustment: character.acBonus,
+    };
     const saveProficiencies = Object.fromEntries(
       ABILITIES.map((ability) => [
         ability,
@@ -784,10 +792,12 @@ export class CharacterLibrary {
         (item) => !Number.isFinite(this.catalog.get(item.entryId).weight)
       ).length,
       armorClass:
-        (armor ? armor.base + armorDexterity : (npc?.armor_class ?? 10 + dexterity)) +
-        (shield ? this.catalog.get(shield.entryId).armor.base : 0) +
-        bonus +
-        character.acBonus,
+        armorClassBreakdown.base +
+        armorClassBreakdown.dexterity +
+        armorClassBreakdown.shield +
+        armorClassBreakdown.equipment +
+        armorClassBreakdown.adjustment,
+      armorClassBreakdown,
       armorName: armorItem
         ? this.catalog.get(armorItem.entryId).name
         : npc

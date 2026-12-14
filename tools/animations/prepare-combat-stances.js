@@ -11,7 +11,7 @@ const packs = [
   {
     pack: 'universal-animation-library-quaternius',
     name: 'UAL1',
-    clips: ['Sword_Idle', 'PunchKick_Enter', 'Spell_Simple_Idle_Loop'],
+    clips: ['Sword_Idle', 'PunchKick_Enter', 'Idle_Loop'],
   },
   {
     pack: 'universal-animation-library-2-quaternius',

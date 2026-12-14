@@ -294,6 +294,7 @@ export async function presentCommittedCombatVisual(context, used) {
     await adapter.playTokenAction(visualToken, visual.actionId, {
       animationKey: visual.animationKey,
       ...(visual.contact ? { contact: visual.contact } : {}),
+      ...(visual.defence ? { defence: visual.defence } : {}),
       ...(visual.resolution ? { resolution: visual.resolution } : {}),
     });
     if (visual.resolution?.result === 'hit' && !visual.contact)

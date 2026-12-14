@@ -1,4 +1,4 @@
-import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
+import { COMBAT_EVASION, getManualAction } from '../../../config/HumanoidActionCatalog.js';
 import {
   equippedWeaponVisual,
   unarmedStrikeLimb,
@@ -26,7 +26,7 @@ const COMBAT_ACTIONS = new Set([
   'action-cast-quick',
 ]);
 
-export function isCombatContact(contact) {
+function isMeleePlacement(contact, result, additionalKeys = []) {
   const identifier = (value) =>
     typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
   return !!(
@@ -34,11 +34,20 @@ export function isCombatContact(contact) {
     typeof contact === 'object' &&
     !Array.isArray(contact) &&
     Object.keys(contact).every((key) =>
-      ['targetId', 'result', 'origin', 'mapId', 'facingAngle', 'weapon', 'limb'].includes(key)
+      [
+        'targetId',
+        'result',
+        'origin',
+        'mapId',
+        'facingAngle',
+        'weapon',
+        'limb',
+        ...additionalKeys,
+      ].includes(key)
     ) &&
     identifier(contact.targetId) &&
     identifier(contact.mapId) &&
-    contact.result === 'hit' &&
+    contact.result === result &&
     (contact.limb === undefined
       ? ONE_HANDED_BLADES.has(contact.weapon)
       : contact.weapon === undefined &&
@@ -54,9 +63,37 @@ export function isCombatContact(contact) {
   );
 }
 
+export function isCombatContact(contact) {
+  return isMeleePlacement(contact, 'hit');
+}
+
 export function copyCombatContact(contact) {
   if (!isCombatContact(contact)) throw new Error('The committed melee contact is invalid');
   return { ...contact, origin: { ...contact.origin } };
+}
+
+export function isCombatDefence(defence) {
+  return (
+    isMeleePlacement(defence, 'miss', ['actionId', 'profile']) &&
+    (defence.actionId === 'action-dodge'
+      ? defence.profile === undefined
+      : defence.actionId === COMBAT_EVASION.id &&
+        ['upper', 'low', 'whiff'].includes(defence.profile))
+  );
+}
+
+export function matchesCombatDefence(defence, definition) {
+  return (
+    definition.strike?.defence === COMBAT_EVASION.id &&
+    (defence.actionId === 'action-dodge' ||
+      (defence.actionId === COMBAT_EVASION.id &&
+        (defence.profile === 'whiff' || defence.profile === definition.strike.evasion)))
+  );
+}
+
+export function copyCombatDefence(defence) {
+  if (!isCombatDefence(defence)) throw new Error('The committed melee defence is invalid');
+  return { ...defence, origin: { ...defence.origin } };
 }
 
 export function supportsMeleeContact(visual) {
@@ -70,7 +107,7 @@ export function isCombatVisual(visual) {
     typeof visual === 'object' &&
     !Array.isArray(visual) &&
     Object.keys(visual).every((key) =>
-      ['actionId', 'animationKey', 'contact', 'resolution'].includes(key)
+      ['actionId', 'animationKey', 'contact', 'defence', 'resolution'].includes(key)
     ) &&
     COMBAT_ACTIONS.has(visual.actionId) &&
     definition?.animation?.key &&
@@ -84,7 +121,17 @@ export function isCombatVisual(visual) {
           ? visual.contact.limb === definition.strike?.limb
           : visual.contact.limb === undefined) &&
         visual.resolution?.result === 'hit' &&
-        visual.resolution.targetId === visual.contact.targetId))
+        visual.resolution.targetId === visual.contact.targetId)) &&
+    (visual.defence === undefined ||
+      (visual.contact === undefined &&
+        supportsMeleeContact(visual) &&
+        isCombatDefence(visual.defence) &&
+        matchesCombatDefence(visual.defence, definition) &&
+        (UNARMED_ACTIONS.includes(visual.actionId)
+          ? visual.defence.limb === definition.strike?.limb
+          : visual.defence.limb === undefined) &&
+        visual.resolution?.result === 'miss' &&
+        visual.resolution.targetId === visual.defence.targetId))
   );
 }
 
@@ -95,6 +142,7 @@ export function copyCombatVisual(visual) {
     animationKey: visual.animationKey,
     ...(visual.resolution ? { resolution: copyAttackResolution(visual.resolution) } : {}),
     ...(visual.contact ? { contact: copyCombatContact(visual.contact) } : {}),
+    ...(visual.defence ? { defence: copyCombatDefence(visual.defence) } : {}),
   };
 }
 

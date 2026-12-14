@@ -30,8 +30,8 @@
           },
           {
             "path": "assets/animated-sprites/UAL1-CombatStances.glb",
-            "clips": ["Sword_Idle", "PunchKick_Enter", "Spell_Simple_Idle_Loop"],
-            "sha256": "85b587addbe7843500fc6d4173501360025ef07431b0fccba20c1b0a5998c361",
+            "clips": ["Sword_Idle", "PunchKick_Enter", "Idle_Loop"],
+            "sha256": "05468677f59f6b2946a41b7533b08628b13bf207a6804a475f254cc52bf86ae7",
             "sourceTier": "Source",
             "manifest": "assets/animated-sprites/UAL1-CombatStances.manifest.json"
           },

@@ -70,6 +70,114 @@ test('AC-zero targets receive a pinned contact snapshot without changing HP or r
   expect(JSON.stringify(result)).not.toMatch(/armorClass|spell|hp|equipment/);
 });
 
+test('a Dexterity-range miss commits an arc-matched dodge without inventing a hit or spending resources', () => {
+  const defender = library.get(target.characterSheetId);
+  library.edit(defender.id, {
+    acBonus: 0,
+    abilities: { ...defender.abilities, dexterity: 20 },
+  });
+  const action = {
+    ...attack(9, 14),
+    visual: { actionId: 'combat-blade-cycle-a', animationKey: 'combatBladeCycleStep' },
+  };
+  const before = library.get(defender.id);
+  const result = resolveMeleeAttack({ action, library, actor, target });
+  expect(result.resolution).toEqual({ targetId: target.id, result: 'miss' });
+  expect(result.contact).toBeUndefined();
+  expect(result.defence).toEqual({
+    targetId: target.id,
+    result: 'miss',
+    origin: { ...target.world },
+    mapId: 'map-main',
+    facingAngle: Math.PI,
+    weapon: 'sword',
+    actionId: 'combat-evasion',
+    profile: 'upper',
+  });
+  expect(resolveMeleeAttack({ action, library, actor, target })).toEqual(result);
+  expect(library.get(defender.id)).toEqual(before);
+  expect(JSON.stringify(result)).not.toMatch(/armorClass|abilities|hp|equipment/);
+});
+
+test.each(['armor', 'shield', 'magic', 'adjustment'])(
+  'an %s-only AC contribution does not masquerade as an agile dodge',
+  (source) => {
+    library.edit(target.characterSheetId, { acBonus: source === 'adjustment' ? 5 : 0 });
+    if (source === 'armor')
+      library.add(target.characterSheetId, 'item:chain-mail', { equip: true });
+    if (source === 'shield') library.add(target.characterSheetId, 'item:shield', { equip: true });
+    const effects =
+      source === 'magic'
+        ? [
+            {
+              kind: 'targets',
+              defence: 'shield',
+              characterId: target.characterSheetId,
+              targetTokenIds: [target.id],
+            },
+          ]
+        : [];
+    const result = resolveMeleeAttack({
+      action: {
+        ...attack(6, 11),
+        visual: { actionId: 'combat-blade-cycle-a', animationKey: 'combatBladeCycleStep' },
+      },
+      library,
+      actor,
+      target,
+      effects,
+    });
+    expect(result.resolution.result).toBe('miss');
+    expect(result.defence.profile).toBe('whiff');
+  }
+);
+
+test('Shield does not turn an AC-zero training target into an agile dodger', () => {
+  const result = resolveMeleeAttack({
+    action: {
+      ...attack(2, 2),
+      visual: { actionId: 'combat-blade-cycle-a', animationKey: 'combatBladeCycleStep' },
+    },
+    library,
+    actor,
+    target,
+    effects: [
+      {
+        kind: 'targets',
+        defence: 'shield',
+        characterId: target.characterSheetId,
+        targetTokenIds: [target.id],
+      },
+    ],
+  });
+  expect(result.resolution).toEqual({ targetId: target.id, result: 'miss' });
+  expect(result.defence.profile).toBe('whiff');
+});
+
+test.each(['prone', 'incapacitated', 'grappled', 'immobile'])(
+  'a %s defender cannot receive a cosmetic sidestep',
+  (condition) => {
+    const defender = library.get(target.characterSheetId);
+    library.edit(defender.id, {
+      acBonus: 0,
+      abilities: { ...defender.abilities, dexterity: 20 },
+      ...(condition === 'immobile' ? { speed: 0 } : { conditions: [condition] }),
+    });
+    const result = resolveMeleeAttack({
+      action: {
+        ...attack(9, 14),
+        visual: { actionId: 'combat-blade-cycle-a', animationKey: 'combatBladeCycleStep' },
+      },
+      library,
+      actor,
+      target,
+    });
+    expect(result.resolution).toEqual({ targetId: target.id, result: 'miss' });
+    if (condition === 'prone') expect(result.defence).toBeUndefined();
+    else expect(result.defence.profile).toBe('whiff');
+  }
+);
+
 test.each([
   ['left', 'left-hand'],
   ['right', 'right-hand'],

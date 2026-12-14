@@ -382,12 +382,15 @@ and flight retain their existing handling.
 
 The two new rig-only bundles contain six source motions:
 
-- `UAL1-CombatStances.glb`, 698,552 bytes: `Sword_Idle`, `PunchKick_Enter`,
-  `Spell_Simple_Idle_Loop`.
+- `UAL1-CombatStances.glb`, 736,172 bytes: `Sword_Idle`, `PunchKick_Enter`,
+  `Idle_Loop`.
 - `UAL2-CombatStances.glb`, 824,368 bytes: `Sword_Heavy_A`, `Bow_Aim_Neutral`,
   `Idle_Shield_Loop`.
 
-Melee, magic, ranged and shield profiles use authored loops. Unarmed guard
+Melee, caster ready, ranged and shield profiles use authored loops. The caster
+ready stance keeps the hands lowered; the removed `Spell_Simple_Idle_Loop`
+remains in the source library for active casting, not a held combat idle. The
+committed quick spell still plays `Spell_Simple_Shoot`. Unarmed guard
 holds the entry endpoint, and heavy guard holds the attack opening; neither
 plays an extra attack or claims an absent idle loop. The original attack GLB
 remains byte-identical. Reproduce/check with
@@ -494,8 +497,9 @@ conditions, move the canonical actor or interrupt protected traversal states.
 
 The following choreography requirements were clarified and confirmed with the
 user on 2026-12-11. Attacker variation, uncontested blade hits and the first
-Shield/Pass finalization increment above are implemented; broader outcomes and
-paired defender motions remain pending. Coverage is all
+Shield/Pass finalization increment above are implemented, as are stationary
+responses to reviewed blade misses. Other attack families and defence
+presentations remain pending. Coverage is all
 attack rolls, delivered as melee/unarmed first, then
 ranged weapons and spell attacks. Saving-throw spells need separate presentation
 rules and must not be resolved against AC.
@@ -514,6 +518,34 @@ dagger and polearm attacks. Build eligible pools by slash/thrust trajectory,
 grip/handedness, weapon size/reach, stance and the actual equipped visual model;
 do not give every bladed weapon every sword animation or use a cutting motion
 indiscriminately for non-bladed weapons.
+
+The next candidate batches are cataloged, not automatically enabled:
+
+- **UAL2 light cuts:** pair `Sword_Light_A`, `_B` and `_C` with their
+  corresponding `_Rec` clips for compatible one-handed swords. Review
+  `Sword_Light_D` as a separate complete candidate. The existing `Sword_Regular`
+  and complete UAL1 cycles stay available. Extend the existing committed
+  variation pool only after measuring the guard transition, impact and
+  stationary miss clearance for each added cut.
+- **UAL2 heavy cuts:** start with `Sword_Heavy_A`, `_B` and `_C` and their
+  `_Rec` clips for greatswords and greataxes. Review `Sword_Heavy_D` separately.
+  Battleaxes can use the heavy family when the committed use is two-handed,
+  not merely because the item permits it. Verify both grips, long-weapon
+  clearance and recovery before replacing the current generic attack.
+- **UAL2 close strikes:** review `Melee_Hook` with `Melee_Hook_Rec` and
+  `Melee_Uppercut` for empty-handed punches. Measure `Melee_Knee` with its
+  recovery as a separate candidate; do not silently replace the existing
+  equipped-weapon kick policy. Combo clips do not authorize extra strikes.
+- **UAL2 archery:** review `Bow_Notch`, neutral/up/down aim and `Bow_Shoot`
+  together with the actual bow, attached arrow and release timing. Use
+  `Bow_RapidShoot_Loop` only for separately authorized shots, not for a
+  single attack or a thrown melee weapon.
+- **UAL1 spellcasting:** the simple/double casting sets are in UAL1, not UAL2.
+  Review `Spell_Simple_Enter/Shoot/Exit` for quick casts and
+  `Spell_Double_Enter/Shoot_Loop/Exit` for supported two-handed casts or
+  channels. Use spell presentation and level to choose among compatible
+  clips; upcasting alone must not invent a channel, additional releases
+  or an attack roll for a saving-throw spell.
 
 Choose pseudo-randomly within the eligible pool, avoiding immediate repetition
 when suitable alternatives exist. Select once per committed strike/projectile
@@ -548,6 +580,74 @@ a miss. Death, knockback, prone and other condition presentations still require
 their own authoritative outcomes.
 
 #### AC-aware defence attribution
+
+**Stationary blade evasion and caster idle accepted for this slice (2026-12-13).**
+The first travelling dodge/walk-back slice was rejected in visual review.
+The existing character-stat owner now exposes the contributions already used by
+its AC calculation. A supported ordinary miss below the lesser of base total AC
+and `10 + applicable Dexterity` may commit stationary evasion; unknown statblock
+AC, natural ones and incapable/immobile defenders do not acquire an invented dodge.
+Supported standing cases without active evasion use a collision-checked attacker
+whiff. Physical armor/shield/magic presentations remain separate future work.
+
+The four automatic blade variants use directional sways or an in-place hop,
+selected deterministically from the actual threat height, target proportions and
+complete weapon path. The sway measures the incoming blade motion before
+impact, then biases the lean and torso turn away from that side. The hips
+lower slightly and the knees absorb the shift while the feet and horizontal
+root stay planted. Hops use coordinated
+whole-body takeoff, tuck and landing poses from the existing `Jumping` clip.
+The arms and torso leave the entering guard during the hop. The arms return
+toward guard as the knees absorb the landing. A bounded vertical flight curve
+replaces authored horizontal root movement; there is no walk-back, flight
+activation or paid movement action.
+The nominal trajectory profile is committed with the miss; fitting the rendered
+response does not introduce another defensive roll or client-side randomness.
+Actual weapon geometry and posed defender skin are checked through the complete
+approach, strike and recovery with conservative swept volumes and adaptive
+refinement, retaining at least 0.02 tile of clearance. Bounds refit to the posed
+skin cull distant triangle groups during aim fitting and swept tests without
+changing the triangles, the exact intersection test or the margin. The planner
+checks the high-risk impact and landing intervals first to reject bad candidates,
+but certifies the entire path before starting playback. It reuses map clearance
+queries during fitting, then rechecks the chosen path and defender envelope
+against the current scene. Miss aiming is a close near-miss rather than a forced
+damaging contact at the old body location.
+Headroom and supported stationary space are checked without moving either
+canonical actor. Both actors return through the original attack timeline.
+No extra AC, Reaction, Dodge action, movement cost or automatic damage/HP is added.
+
+The missing-hit regression also covers all four variants from either side of
+the target after real-map relocation and guard changes: skinned snapshots must
+update bind inverses as well as bone world matrices. Pose copies preserve
+individual bone identity because imported rigs can contain duplicate bone names.
+
+The initial stationary correction passed 438 focused rule/UI/actual-rig/host
+cases and three frontend-packaging cases. The whole-body follow-up was
+previewed in the same AC-20 review campaign: the target rose 0.35 tile without
+horizontal travel, moved both wrists relative to its hips, and returned to the
+same space and original guard. Preparation for four sword variants measured
+0.40–1.86 seconds, down from a prior 14.17-second preview of the stepping variant
+on the same map. These were cosmetic previews, not committed rolls or changes
+to resources. Polish verification passed 56 final actual-rig cases, 11
+actual-host cases, 205 related guard/rules/UI cases and three packaging cases.
+The user accepted the subsequent directional-sway and caster-idle polish.
+This does not approve any of the unimplemented block or attack families.
+
+The directional-sway and caster-idle follow-up passed 263 combat cases and 11
+actual-host cases. All 14 affected paired-miss cases passed again after slightly
+shortening the miss approach to preserve clearance through recovery against the
+neutral caster. The native review measured a 0.034-tile hip dip, roughly
+15 degrees of torso turn, and no perceptible foot movement. Four sword
+previews prepared in 0.47–1.94 seconds. The caster waited with lowered hands and
+returned to the same guard, without committing rolls or changing resources.
+
+The new Source-library rolling dodges and their ending crouches were measured,
+not enabled by name: full rolls exceed this cosmetic range, and the proposed
+planted-foot crouch did not clear the reviewed blade arcs. The discarded runtime
+prototype was removed. Source coverage counts are unchanged by this increment.
+Physical shield blocks, deflections and matched unarmed
+defences remain open; the queued shove remains last.
 
 Use known AC contributions and the attack's margin below effective AC to choose
 a plausible cause of a miss, then apply contextual fallback when the breakdown
