@@ -278,9 +278,9 @@ test('rope use is instant, explicitly manual-cost, and preserves an already exha
 });
 
 test.each([
-  [3.25, 3, 23],
-  [3.5, 4, 23],
-  [3.75, 4, 22],
+  [3.25, 3, 10],
+  [3.5, 4, 10],
+  [3.75, 4, 9],
 ])(
   'ladder labels round %s feet without rounding the actual movement',
   async (allowance, shown, up) => {

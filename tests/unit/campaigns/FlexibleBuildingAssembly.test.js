@@ -147,7 +147,8 @@ test.each(['none', 'stairs', 'ladder'])(
       expect(access.kind).toBe(kind);
       expect(world.getMap(access.ends[1].mapId).building.structureId).toBe('hall');
       expect(route(world, access).targetMapId).toBe(access.ends[1].mapId);
-      expect(route(world, access).costFeet).toBeGreaterThanOrEqual(20);
+      if (kind === 'ladder') expect(route(world, access).costFeet).toBe(15);
+      else expect(route(world, access).costFeet).toBeGreaterThanOrEqual(20);
     }
     expect(decodeScene(encodeScene(scene, context), context)).toEqual(scene);
   }

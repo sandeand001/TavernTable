@@ -3519,7 +3519,7 @@ test.each(
     for (const coordinate of [0.5, 2.5]) {
       const start = horizontal ? { x: coordinate, y: 0, z: 0.5 } : { x: 0.5, y: 0, z: coordinate };
       expect(world.planLogicalPassage(passageId, mapId, start).costFeet).toBe(
-        kind === 'rope' ? 0 : 25
+        kind === 'rope' ? 0 : 15
       );
     }
 });
