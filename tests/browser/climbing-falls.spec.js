@@ -76,6 +76,12 @@ async function clickSurface(page, point, kind = 'floor') {
   return screen.point;
 }
 
+function expectRecoverySpan(samples) {
+  // Six samples at 60 Hz span five intervals. Hosted WebGL can render fewer frames.
+  expect(samples.length).toBeGreaterThan(1);
+  expect(samples.at(-1) - samples[0]).toBeGreaterThanOrEqual(5 / 60 - 1e-6);
+}
+
 async function waitForSavedIdle(page) {
   await page.waitForFunction(
     () => {
@@ -898,7 +904,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     window.climbingTrace = {
       started: false,
       clips: [],
-      recoveries: 0,
+      recoveries: [],
       unsupported: 0,
       landedWaiting: false,
       airWaiting: false,
@@ -911,7 +917,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
       if (data?.current && !trace.clips.includes(data.current)) trace.clips.push(data.current);
       const recovery = state?.surfaceClimb;
       if (recovery?.recovering && recovery.elapsed >= recovery.contactBlendSeconds) {
-        trace.recoveries++;
+        trace.recoveries.push(recovery.elapsed);
         const supported = adapter._rootBones.get(actor)[0].footBones.some((bone) => {
           const point = bone.getWorldPosition(new manager.three.Vector3());
           const support = gm.campaignWorld.findLocalSupport(actor.mapId, {
@@ -949,7 +955,7 @@ test('native floor clicks complete supported climbs, controlled descents and pos
     Math.hypot(...['x', 'y', 'z'].map((axis) => state.world[axis] - roof[axis])) * 5
   ).toBeLessThan(1e-7);
   expect(state.trace.clips).toContain('recoverShort');
-  expect(state.trace.recoveries).toBeGreaterThan(5);
+  expectRecoverySpan(state.trace.recoveries);
   expect(state.trace.unsupported).toBe(0);
   await page.screenshot({ path: test.info().outputPath('supported-roof-landing.png') });
   await page.evaluate(() => {
@@ -1207,7 +1213,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
       await token.__threeMeshPromise;
       await adapter.setSelectedToken(token);
       gm.campaignView.focus(null);
-      window.climbingTrace = { started: false, clips: [], recoveries: 0, unsupported: 0 };
+      window.climbingTrace = { started: false, clips: [], recoveries: [], unsupported: 0 };
       manager.addAnimationCallback(() => {
         const trace = window.climbingTrace;
         if (adapter.isMovementInProgress(token)) trace.started = true;
@@ -1216,7 +1222,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
         if (data?.current && !trace.clips.includes(data.current)) trace.clips.push(data.current);
         const recovery = state?.surfaceClimb;
         if (recovery?.recovering && recovery.elapsed >= recovery.contactBlendSeconds) {
-          trace.recoveries++;
+          trace.recoveries.push(recovery.elapsed);
           const planted = adapter._rootBones.get(token)[0].footBones.some((bone) => {
             const point = bone.getWorldPosition(new manager.three.Vector3());
             const support = gm.campaignWorld.findLocalSupport(token.mapId, {
@@ -1271,7 +1277,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
         Object.assign(window.climbingTrace, {
           started: false,
           clips: [],
-          recoveries: 0,
+          recoveries: [],
           unsupported: 0,
         });
       },
@@ -1310,7 +1316,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
       expect(
         Math.hypot(...['x', 'y', 'z'].map((axis) => result.world[axis] - clicked[axis])) * 5
       ).toBeLessThan(1e-6);
-      expect(result.trace.recoveries).toBeGreaterThan(5);
+      expectRecoverySpan(result.trace.recoveries);
       if (kind === 'ground') {
         ground = clicked;
         expect(result.trace.clips).toContain('climbWallDown');
@@ -1344,7 +1350,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
     Object.assign(window.climbingTrace, {
       started: false,
       clips: [],
-      recoveries: 0,
+      recoveries: [],
       unsupported: 0,
     });
     gm.sceneAutosave.changed('native prone clearance fixture');
