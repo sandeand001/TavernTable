@@ -1,4 +1,5 @@
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
+import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
 import * as three from 'three';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
 import { encodeScene, decodeScene } from '../../../src/campaigns/CampaignScene.js';
@@ -33,7 +34,7 @@ import { getMapTerrainAppearance } from '../../../src/scene/terrain/TerrainMater
 
 import { buildPlayerTerrainView } from '../../../src/scene/terrain/PlayerTerrainView.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 import { logicalPassageSight } from '../../../src/campaigns/LogicalPassageSight.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
 import {
@@ -3517,9 +3518,27 @@ test.each(
   for (const { mapId } of prepared.areas)
     for (const coordinate of [0.5, 2.5]) {
       const start = horizontal ? { x: coordinate, y: 0, z: 0.5 } : { x: 0.5, y: 0, z: coordinate };
-      expect(world.planLogicalPassage(passageId, mapId, start).costFeet).toBe(25);
+      expect(world.planLogicalPassage(passageId, mapId, start).costFeet).toBe(
+        kind === 'rope' ? 0 : 15
+      );
     }
 });
+
+test.each(['grid', 'physical'])(
+  'rope movement is manually charged in %s measurement',
+  (walking) => {
+    const { context } = fixture();
+    const world = CampaignWorld.fromScene(createRopeTravelScene({ walking }), context);
+    const rope = world.getLogicalPassages().find(({ kind }) => kind === 'rope');
+    for (const end of rope.ends) {
+      const start = logicalPassageEndpoint(world.getMap(end.mapId), end).world;
+      const plan = world.planLogicalPassage(rope.id, end.mapId, start, { allowanceFeet: 0 });
+      expect(plan.costFeet).toBe(0);
+      expect(plan.targetMapId).toBe(rope.ends.find(({ mapId }) => mapId !== end.mapId).mapId);
+      expect(plan.targetPose.kind).toBe('ground');
+    }
+  }
+);
 
 test('a fall follows aligned shafts across multiple independent floors, not unrelated overlapping maps', () => {
   const { scene, context } = fixture();

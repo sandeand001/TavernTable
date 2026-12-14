@@ -4,10 +4,25 @@ export const TOKEN_MOVEMENT_DEFAULTS = Object.freeze({
   type: 'default',
 });
 
+export const MOVEMENT_MODIFIER_DEFAULTS = Object.freeze({
+  speedBonusFeet: 0,
+  speedMultiplier: 1,
+  ignoreDifficultTerrain: false,
+  ignoreNonmagicalDifficultTerrain: false,
+});
+
 export const FEET_PER_GRID_SQUARE = 5;
 export const CREATURE_SPACE_FEET = Object.freeze({
   tiny: 2.5,
   small: 5,
+  medium: 5,
+  large: 10,
+  huge: 15,
+  gargantuan: 20,
+});
+export const CREATURE_BODY_HEIGHT_FEET = Object.freeze({
+  tiny: 1.25,
+  small: 2.5,
   medium: 5,
   large: 10,
   huge: 15,

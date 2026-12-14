@@ -44,6 +44,8 @@ function _registerRootBones(tokenEntry, container) {
 function _neutralizeRootMotion(tokenEntry) {
   const roots = this._rootBones.get(tokenEntry);
   if (!roots || !roots.length) return;
+  const pair = this._combatContacts?.get(tokenEntry);
+  if (pair?.playing && pair.defence && pair.target === tokenEntry) return;
   const state = this._movementStates.get(tokenEntry);
   if (state?.openingCrossing && state.openingCrossing.clip !== 'ledgeHang') {
     for (const { bone, basePosition } of roots) {
@@ -54,7 +56,10 @@ function _neutralizeRootMotion(tokenEntry) {
     }
     return;
   }
-  if (tokenEntry.openingHold || tokenEntry.surfaceHold) {
+  if (
+    (tokenEntry.openingHold || tokenEntry.surfaceHold) &&
+    state?.surfaceClimb?.clip !== 'climbShort'
+  ) {
     for (const { bone, basePosition } of roots) bone.position.y = basePosition.y;
   }
   if (
@@ -79,6 +84,7 @@ function _neutralizeRootMotion(tokenEntry) {
         bone.position.z = basePosition?.z || 0;
       }
     }
+    if (manualState.combatPlacement) this._advanceCombatContact(tokenEntry, manualState);
     return;
   }
   if (this._neutralizeProneRoot(tokenEntry, roots)) return;
@@ -86,6 +92,7 @@ function _neutralizeRootMotion(tokenEntry) {
   const mesh = state?.mesh || tokenEntry.__threeMesh;
   const wallClip =
     state?.wallMotion?.clip ||
+    state?.surfaceClimb?.clip ||
     (tokenEntry.openingHold || tokenEntry.surfaceHold
       ? this._tokenAnimationData.get(tokenEntry)?.openingHoldClip || 'ledgeHang'
       : null);

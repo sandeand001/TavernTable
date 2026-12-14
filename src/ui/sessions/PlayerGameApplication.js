@@ -16,6 +16,7 @@ import CampaignTraversalPopup from '../campaigns/CampaignTraversalPopup.js';
 import { samePlacement } from '../../scene/token-adapter/SavedPlacements.js';
 import { getCharacterDefinition } from '../../config/CharacterCatalog.js';
 import { readDice3DPreference, dicePreferenceParticipant } from '../../config/DicePreferences.js';
+import DefencePrompt from '../characters/DefencePrompt.js';
 
 const samePresentedPlacement = (left, right) =>
   samePlacement(left, right) &&
@@ -143,6 +144,17 @@ export default class PlayerGameApplication {
       onDoor: (id, open) => this.changeDoor(id, open),
       onPassage: (id, point) => this.traversalPopup?.open(id, point),
     });
+    this.defencePrompt = new DefencePrompt({
+      getRequest: () =>
+        this.destroyed || this.accessEnded
+          ? null
+          : (this.state.gameplay?.defenceRequests?.[0] ?? null),
+      respond: (request, option, choice) => this.respondToDefence(request, option, choice),
+      onError: (error) => {
+        this.controls.status.textContent = `Reaction: ${error.message}`;
+        GameErrors.input(error, { component: 'PlayerDefencePrompt', operation: 'respond' });
+      },
+    }).attach();
     if (connection.kind === 'cloud-player' && connection.cache) {
       this.cacheControls = new CloudCacheControls({
         cache: connection.cache,
@@ -415,6 +427,7 @@ export default class PlayerGameApplication {
     if (artwork) this._applyArtwork(artwork, { defer: false });
     this._updateCommandReadiness();
     this.controls.update(state, { placementGrantId: this.placementGrantId });
+    this.defencePrompt?.refresh();
     if (this.traversalPopup && previous.observerTokenId !== state.observerTokenId) {
       this.traversalPopup.dispose();
       this.traversalPopup = null;
@@ -516,10 +529,12 @@ export default class PlayerGameApplication {
           ...receipt.receipt.motion,
         }
       : null;
+    const visualTokenId = receipt.receipt.attackResponse?.tokenId ?? command.tokenId;
     const visual =
-      receipt.receipt.kind === 'emote'
+      receipt.receipt.attackResponse?.visual ??
+      (receipt.receipt.kind === 'emote'
         ? { actionId: receipt.receipt.actionId, animationKey: receipt.receipt.animationKey }
-        : receipt.receipt.visual;
+        : receipt.receipt.visual);
     const alreadyRenderedVisual =
       this.connection.kind === 'cloud-player' &&
       visual &&
@@ -562,17 +577,25 @@ export default class PlayerGameApplication {
       }
       return result;
     }
-    if (animate && visual && samePresentedPlacement(after, receipt.receipt.placement || after)) {
-      const actor = receipt.state.publicScene.actors.find((actor) => actor.id === command.tokenId);
+    if (
+      animate &&
+      visual &&
+      visual.resolution?.result !== 'pending' &&
+      samePresentedPlacement(after, receipt.receipt.placement || after)
+    ) {
+      const actor = receipt.state.publicScene.actors.find((actor) => actor.id === visualTokenId);
       try {
         const presented = await this.gameManager.token3DAdapter.playApprovedVisual(
-          this.gameManager.placedTokens.find((token) => token.id === command.tokenId),
+          this.gameManager.placedTokens.find((token) => token.id === visualTokenId),
           {
             commandId: command.commandId,
-            tokenId: command.tokenId,
+            tokenId: visualTokenId,
             kind: 'emote',
             actionId: visual.actionId,
             animationKey: visual.animationKey,
+            ...(visual.contact ? { contact: visual.contact } : {}),
+            ...(visual.defence ? { defence: visual.defence } : {}),
+            ...(visual.resolution ? { resolution: visual.resolution } : {}),
             ...(receipt.receipt.from ? { from: receipt.receipt.from } : {}),
             placement: receipt.receipt.placement || {
               mapId: actor.mapId,
@@ -583,6 +606,12 @@ export default class PlayerGameApplication {
             },
           }
         );
+        if (visual.resolution?.result === 'pending')
+          this.controls.status.textContent =
+            'Action saved. Contact animation awaits finalized attack/defence details.';
+        else if (visual.resolution?.result === 'hit' && !visual.contact)
+          this.controls.status.textContent =
+            'Action saved. Paired contact is unavailable for this pose or location.';
         if (receipt.receipt.kind === 'emote') return presented;
       } catch (error) {
         if (receipt.receipt.kind === 'emote') throw error;
@@ -682,6 +711,7 @@ export default class PlayerGameApplication {
     this.state = next;
     this.sheets.refresh(next);
     this.controls.update(next, { placementGrantId: this.placementGrantId });
+    this.defencePrompt?.refresh();
     if (!animate) return { applied: true };
     this.presentationRevision = acknowledgement.applied.sceneRevision;
     const presenting = this.gameManager.token3DAdapter.playApprovedMovement(token, {
@@ -705,6 +735,10 @@ export default class PlayerGameApplication {
         if (this.presentationRevision === acknowledgement.applied.sceneRevision)
           this.presentationRevision = undefined;
       });
+    Object.defineProperty(acknowledgement, 'presentation', {
+      value: presenting,
+      configurable: true,
+    });
     return { applied: true, presentation: presenting };
   }
 
@@ -953,6 +987,27 @@ export default class PlayerGameApplication {
       throw new Error('Recover the original command online before changing player views.');
   }
 
+  async respondToDefence(request, option, choice) {
+    const current = () =>
+      this.state.gameplay?.defenceRequests?.find(
+        (entry) =>
+          entry.sequence === request.sequence &&
+          entry.tokenId === request.tokenId &&
+          entry.characterId === request.characterId &&
+          entry.options.some((entry) => entry.actionId === option.actionId)
+      );
+    if (!current()) throw new Error('This defensive decision has already ended');
+    if (this.observerId !== request.tokenId) await this.chooseObserver(request.tokenId);
+    if (!current()) throw new Error('This defensive decision changed while opening the target');
+    return this.commands.send('action.use', request.tokenId, {
+      actionId: option.actionId,
+      choice,
+      ...(option.decision === 'shield'
+        ? { targeting: { targets: [{ tokenId: request.tokenId, count: 1 }] } }
+        : {}),
+    });
+  }
+
   async chooseObserver(id) {
     this._selectionReady();
     if (!this.state.observers.some((observer) => observer.id === id))
@@ -1080,6 +1135,7 @@ export default class PlayerGameApplication {
     let closing;
     if (error.status === 401 || endAccess) {
       this.accessEnded = true;
+      this.defencePrompt?.dispose();
       this.unsubscribe?.();
       closing = this.connection.close();
       this.sheets.destroy();
@@ -1130,6 +1186,7 @@ export default class PlayerGameApplication {
   async destroy() {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.defencePrompt?.dispose();
     this.traversalPopup?.dispose();
     this.pendingArtwork = null;
     this.refreshQueued = false;

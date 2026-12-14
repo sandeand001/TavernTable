@@ -30,6 +30,8 @@ import {
   HEARTHFOLD_COMPACT_STAIR_FLOOR_CUTS,
 } from '../config/assets/HearthfoldVillageAssets.js';
 import { hearthfoldCityDefenceInteriorPlan } from './HearthfoldCityDefencePlans.js';
+import { HEARTHFOLD_GATEHOUSE_ROOF as GATEHOUSE_ROOF } from '../config/assets/HearthfoldGatehouseRoof.js';
+import { gatehouseRoofPoint } from '../terrain/HearthfoldGatehouseRoof.js';
 import {
   HEARTHFOLD_DEFENCE_FURNISHINGS,
   HEARTHFOLD_DEFENCE_YARD_FURNISHINGS,
@@ -1000,9 +1002,160 @@ export function updateHearthfoldCityGatehouseTowerMaterials(input, context, bind
   return validateScene(scene, context);
 }
 
+function restoreGatehouseRoofSupport(owner, spec) {
+  const ids = new Set([-1, 1].map((side) => `${spec.id}-native-tower-${side}-patrol-floor`));
+  const caps = structureVolumes(spec).filter(({ id }) => ids.has(id));
+  if (caps.length !== 2)
+    throw new Error('The native gatehouse must provide both measured curved roof decks');
+  const volumes = owner.terrain.geometry.volumes;
+  const missing = caps.filter((cap) => !volumes.some(({ id }) => id === cap.id));
+  if (!missing.length) return;
+  const index = volumes.findIndex(({ structureId }) => structureId === spec.id);
+  if (index < 0) throw new Error('The saved gatehouse must retain its authored physical volumes');
+  // Later hatch and user cuts must still subtract the restored slabs.
+  volumes.splice(index, 0, ...missing);
+}
+
+export function updateHearthfoldCityGatehouseRoofSupport(input, context, binding) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { owner, spec } = savedGatehouseMaps(scene, binding);
+  restoreGatehouseRoofSupport(owner, spec);
+  return validateScene(scene, context);
+}
+
+function addGatehouseRoofVolumes(owner, spec) {
+  restoreGatehouseRoofSupport(owner, spec);
+  const ids = new Set(owner.terrain.geometry.volumes.map((volume) => volume.id));
+  owner.terrain.geometry.volumes.push(
+    ...structureVolumes(spec).filter(
+      (volume) =>
+        !ids.has(volume.id) &&
+        (volume.id.startsWith(`${spec.id}-native-roof-`) ||
+          volume.id.startsWith(`${spec.id}-roof-step-`))
+    )
+  );
+}
+
+export function upgradeHearthfoldCityGatehouseOutdoorRoof(input, context, binding) {
+  const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
+  const { owner, spec, maps } = savedGatehouseMaps(scene, binding);
+  if (spec.building.nativeRoofAccess === GATEHOUSE_ROOF.version) {
+    addGatehouseRoofVolumes(owner, spec);
+    for (const door of GATEHOUSE_ROOF.doors) {
+      const connection = scene.connections.find(
+        (connection) => connection.id === `${spec.id}:control-room:${door.id}`
+      );
+      if (!connection)
+        throw new Error('The saved gatehouse must retain each physical control-room door');
+      connection.walkThrough = true;
+    }
+    return validateScene(scene, context);
+  }
+  if (scene.creatures.some((actor) => actor.mapId === maps[3].id))
+    throw new Error(
+      'Move creatures off the legacy enlarged gatehouse roof before upgrading its outdoor access'
+    );
+  const upgraded = createStructure({
+    ...spec,
+    building: { ...spec.building, nativeRoofAccess: GATEHOUSE_ROOF.version },
+  });
+  owner.terrain.geometry.structures = owner.terrain.geometry.structures.map((entry) =>
+    entry.id === spec.id ? upgraded : entry
+  );
+  addGatehouseRoofVolumes(owner, upgraded);
+  for (const definition of GATEHOUSE_ROOF.hatches) {
+    const center = gatehouseRoofPoint(upgraded, definition.landing);
+    scene.logicalPassages.push({
+      version: 3,
+      id: `${spec.id}:roof-hatch:${definition.id}`,
+      kind: 'trap-door',
+      open: false,
+      locked: false,
+      ends: [
+        { mapId: maps[definition.roomIndex].id, xFeet: 0, zFeet: 20 },
+        { mapId: owner.id, xFeet: center.x - 2.5, zFeet: center.z - 2.5, heightFeet: center.y },
+      ],
+    });
+  }
+  for (const { id, center, normal } of GATEHOUSE_ROOF.doors) {
+    scene.connections.push({
+      id: `${spec.id}:control-room:${id}`,
+      name: `Gate control room ${id} door`,
+      kind: 'door',
+      walkThrough: true,
+      enabled: true,
+      open: false,
+      locked: false,
+      feature: { mapId: owner.id, volumeIds: [`${spec.id}-native-roof-door-${id}-opening`] },
+      ends: [-1, 1].map((side) => ({
+        mapId: owner.id,
+        positionFeet: gatehouseRoofPoint(upgraded, {
+          x: center.x + side * normal.x * 0.22,
+          y: center.y,
+          z: center.z + side * normal.z * 0.22,
+        }),
+      })),
+      pathFeet: [],
+    });
+  }
+  const capstanKey = 'hearthfold-defences-windlass-capstan-01';
+  const savedCapstans = maps[3].terrain.placeables.filter(
+    (placement) => placement.modelKey === capstanKey
+  );
+  if (savedCapstans.length !== 1)
+    throw new Error('The saved gatehouse must retain its single approved capstan');
+  const placement = hearthfoldAuthoredPlacement(
+    owner,
+    capstanKey,
+    gatehouseRoofPoint(upgraded, GATEHOUSE_ROOF.capstan),
+    Math.PI - spec.angleRadians,
+    'structure'
+  );
+  owner.terrain.placeables.push({ ...savedCapstans[0], ...placement });
+  const capstanBounds = getHearthfoldVillageSupport(upgraded).portcullis.controlBoundsMetres;
+  const corners = [0, 1].flatMap((x) =>
+    [0, 1].flatMap((y) =>
+      [0, 1].map((z) =>
+        gatehouseRoofPoint(
+          upgraded,
+          Object.fromEntries(
+            ['x', 'y', 'z'].map((axis, index) => [
+              axis,
+              GATEHOUSE_ROOF.capstan[axis] + capstanBounds[[x, y, z][index] ? 'max' : 'min'][index],
+            ])
+          )
+        )
+      )
+    )
+  );
+  const unit = owner.grid.tileWorldSize / 5;
+  owner.terrain.coverBounds = [
+    ...(owner.terrain.coverBounds || []),
+    {
+      min: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [
+          axis,
+          Math.min(...corners.map((point) => point[axis])) * unit,
+        ])
+      ),
+      max: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [
+          axis,
+          Math.max(...corners.map((point) => point[axis])) * unit,
+        ])
+      ),
+    },
+  ];
+  for (const index of [1, 2]) stoneGatehouseFloor(maps[index], index);
+  if (maps[3].name === HEARTHFOLD_DEFENCE_PROGRAMMES.cityGatehouse[3].name)
+    maps[3].name = 'Legacy enlarged gatehouse roof (reference)';
+  return validateScene(scene, context);
+}
+
 export function upgradeHearthfoldCityGatehouse(input, context, { ownerMapId, structureId }) {
   const scene = JSON.parse(JSON.stringify(validateScene(input, context)));
   const { owner, spec, main, maps } = savedGatehouseMaps(scene, { ownerMapId, structureId });
+  restoreGatehouseRoofSupport(owner, spec);
   for (const index of [0, 1, 2]) stoneGatehouseFloor(maps[index], index);
   if (main.kind === 'outside') {
     main.kind = 'door';

@@ -1,0 +1,1278 @@
+import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+import {
+  copyCombatContact,
+  copyCombatDefence,
+  matchesCombatDefence,
+} from '../../entities/characters/combat/ActionVisuals.js';
+import { captureBonePose, restoreBonePose, stationaryEvasionOptions } from './StationaryEvasion.js';
+import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import { boundsIntersectSolid } from '../../terrain/ConvexGeometry.js';
+
+const samePoint = (a, b) =>
+  a && b && ['x', 'y', 'z'].every((axis) => Math.abs(a[axis] - b[axis]) < 1e-6);
+const normalizedAngle = (angle) => Math.atan2(Math.sin(angle), Math.cos(angle));
+const smooth = (value) => {
+  const t = Math.min(1, Math.max(0, value));
+  return t * t * (3 - 2 * t);
+};
+const collisionLayouts = new WeakMap();
+
+function alignmentWeight(plan, time) {
+  const returnTime =
+    plan.alignmentEnd *
+    (1 - Math.min(1, (time - plan.recoveryStart) / (plan.duration - plan.recoveryStart)));
+  return time <= plan.impactTime
+    ? smooth((time - plan.alignmentStart) / (plan.alignmentEnd - plan.alignmentStart))
+    : time <= plan.recoveryStart
+      ? 1
+      : plan.reverseStep
+        ? smooth((returnTime - plan.alignmentStart) / (plan.alignmentEnd - plan.alignmentStart))
+        : 1 - smooth((time - plan.recoveryStart) / (plan.duration - plan.recoveryStart));
+}
+
+function neutralizePreviewRoots(adapter, token, model) {
+  for (const { bone, basePosition } of adapter._rootBones.get(token)) {
+    const root = model.getObjectByName(bone.name);
+    root.position.x = basePosition.x;
+    root.position.z = basePosition.z;
+  }
+}
+
+// -- Geometry --
+function bladeVertices(weapon, three) {
+  const model = weapon.children[0];
+  const toModel = model.matrixWorld.clone().invert();
+  const points = [];
+  model.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const positions = mesh.geometry.getAttribute('position');
+    const basis = toModel.clone().multiply(mesh.matrixWorld);
+    for (let index = 0; index < positions.count; index++) {
+      const local = new three.Vector3().fromBufferAttribute(positions, index);
+      points.push({ mesh, local, model: local.clone().applyMatrix4(basis) });
+    }
+  });
+  if (!points.length) throw new Error('The equipped weapon has no strike geometry');
+  const bounds = new three.Box3().setFromPoints(points.map((point) => point.model));
+  const axe = ['axe', 'handaxe'].includes(weapon.userData.weaponVisual);
+  // Use the authored cutting region, not the grip or sword guard.
+  const cutting = points.filter((point) =>
+    axe
+      ? point.model.x <= bounds.min.x + (bounds.max.x - bounds.min.x) * 0.05
+      : point.model.y >= bounds.min.y + (bounds.max.y - bounds.min.y) * 0.45
+  );
+  return [...new Map(cutting.map((point) => [point.model.toArray().join(','), point])).values()];
+}
+
+function strikingVertices(root, contact, three, tile) {
+  if (!contact.limb) return bladeVertices(root.getObjectByName('EquippedWeapon'), three);
+  const prefix =
+    contact.limb === 'left-hand'
+      ? 'LeftHand'
+      : contact.limb === 'right-hand'
+        ? 'RightHand'
+        : 'RightFoot';
+  const points = [];
+  root.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const bones = new Set(
+      mesh.skeleton.bones.flatMap((bone, index) =>
+        bone.name.startsWith(`mixamorig${prefix}`) ||
+        (contact.limb === 'right-foot' && bone.name.startsWith('mixamorigRightToeBase'))
+          ? [index]
+          : []
+      )
+    );
+    const indices = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    for (let index = 0; index < indices.count; index++) {
+      let influence = 0;
+      for (let slot = 0; slot < 4; slot++)
+        if (bones.has(indices.getComponent(index, slot)))
+          influence += weights.getComponent(index, slot);
+      if (influence < 0.5) continue;
+      const local = mesh.getVertexPosition(index, new three.Vector3());
+      const world = local.clone().applyMatrix4(mesh.matrixWorld);
+      points.push({ mesh, local, reach: Math.hypot(world.x, world.z) });
+    }
+  });
+  if (!points.length) throw new Error('The unarmed strike has no posed skin surface');
+  const reach = Math.max(...points.map((point) => point.reach));
+  // Keep the leading skin surface without raycasting every dense finger/boot vertex.
+  return points
+    .filter((point) => point.reach >= reach - tile * 0.025)
+    .sort((a, b) => b.reach - a.reach)
+    .slice(0, 24);
+}
+
+function bodySize(mesh, three) {
+  const at = (name) => {
+    const bone = mesh.getObjectByName(`mixamorig${name}`);
+    if (!bone?.isBone) throw new Error(`Melee alignment needs the ${name} bone`);
+    return bone.getWorldPosition(new three.Vector3());
+  };
+  const radius = at('LeftArm').distanceTo(at('RightArm')) * 0.5;
+  const hips = at('Hips');
+  const neck = at('Neck');
+  const head = at('Head');
+  return {
+    radius,
+    center: at('Spine2'),
+    minimumY: Math.min(hips.y - radius, at('LeftLeg').y, at('RightLeg').y),
+    maximumY: neck.y + radius,
+    top: head.y + head.distanceTo(neck),
+  };
+}
+
+function collisionLayout(mesh) {
+  const geometry = mesh.geometry;
+  const attributes = [
+    geometry.getAttribute('position'),
+    geometry.getAttribute('skinIndex'),
+    geometry.getAttribute('skinWeight'),
+    ...(geometry.morphAttributes.position ?? []),
+  ];
+  if (attributes.slice(0, 3).some((attribute) => !attribute))
+    throw new Error('Combat skin geometry is missing its skinning attributes');
+  const cached = collisionLayouts.get(geometry);
+  if (
+    cached &&
+    cached.attributes.length === attributes.length &&
+    cached.attributes.every(
+      (attribute, index) =>
+        attribute === attributes[index] && cached.versions[index] === attribute.version
+    ) &&
+    cached.sourceIndex === geometry.index &&
+    cached.sourceIndexVersion === geometry.index?.version
+  )
+    return cached;
+  const unique = new Map();
+  const vertices = [];
+  const remap = new Uint32Array(attributes[0].count);
+  for (let index = 0; index < remap.length; index++) {
+    const key = attributes
+      .flatMap((attribute) =>
+        Array.from({ length: attribute.itemSize }, (_, slot) => attribute.getComponent(index, slot))
+      )
+      .join(',');
+    if (!unique.has(key)) {
+      unique.set(key, vertices.length);
+      vertices.push(index);
+    }
+    remap[index] = unique.get(key);
+  }
+  const count = geometry.index?.count ?? remap.length;
+  const indices = new Uint32Array(count);
+  for (let index = 0; index < count; index++)
+    indices[index] = remap[geometry.index?.getX(index) ?? index];
+  // Weld only collision data: skinning, morphs, triangle order and winding stay exact.
+  const layout = {
+    attributes,
+    versions: attributes.map((attribute) => attribute.version),
+    sourceIndex: geometry.index,
+    sourceIndexVersion: geometry.index?.version,
+    vertices,
+    indices,
+  };
+  collisionLayouts.set(geometry, layout);
+  return layout;
+}
+
+function skinTree(position, layout) {
+  const index = layout.indices;
+  const centers = new Float64Array(index.length);
+  const faces = Array.from({ length: index.length / 3 }, (_, face) => face * 3);
+  for (const face of faces)
+    for (let axis = 0; axis < 3; axis++)
+      for (let corner = 0; corner < 3; corner++)
+        centers[face + axis] += position.getComponent(layout.vertices[index[face + corner]], axis);
+  const nodes = [];
+  const partition = (start, end) => {
+    if (end - start <= 16) {
+      const vertices = new Set();
+      for (let at = start; at < end; at++)
+        for (let corner = 0; corner < 3; corner++) vertices.add(index[faces[at] + corner]);
+      return nodes.push({ start, end, vertices: Uint32Array.from(vertices) }) - 1;
+    }
+    const min = [Infinity, Infinity, Infinity];
+    const max = [-Infinity, -Infinity, -Infinity];
+    for (let face = start; face < end; face++)
+      for (let axis = 0; axis < 3; axis++) {
+        const value = centers[faces[face] + axis];
+        min[axis] = Math.min(min[axis], value);
+        max[axis] = Math.max(max[axis], value);
+      }
+    let axis = 0;
+    for (let next = 1; next < 3; next++)
+      if (max[next] - min[next] > max[axis] - min[axis]) axis = next;
+    const sorted = faces.slice(start, end).sort((a, b) => centers[a + axis] - centers[b + axis]);
+    for (let at = start; at < end; at++) faces[at] = sorted[at - start];
+    const middle = Math.floor((start + end) / 2);
+    const left = partition(start, middle);
+    const right = partition(middle, end);
+    return nodes.push({ left, right }) - 1;
+  };
+  const root = partition(0, faces.length);
+  return { index, faces, nodes, root };
+}
+
+function posedTreeBounds({ tree: { nodes }, points }) {
+  const bounds = new Float64Array(nodes.length * 6);
+  for (let at = 0; at < nodes.length; at++) {
+    const { left, right, vertices } = nodes[at];
+    const offset = at * 6;
+    if (left !== undefined) {
+      for (let axis = 0; axis < 3; axis++) {
+        bounds[offset + axis] = Math.min(bounds[left * 6 + axis], bounds[right * 6 + axis]);
+        bounds[offset + axis + 3] = Math.max(
+          bounds[left * 6 + axis + 3],
+          bounds[right * 6 + axis + 3]
+        );
+      }
+    } else {
+      let minX = Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      let maxZ = -Infinity;
+      for (let vertex = 0; vertex < vertices.length; vertex++) {
+        const { x, y, z } = points[vertices[vertex]];
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (z < minZ) minZ = z;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+        if (z > maxZ) maxZ = z;
+      }
+      bounds[offset] = minX;
+      bounds[offset + 1] = minY;
+      bounds[offset + 2] = minZ;
+      bounds[offset + 3] = maxX;
+      bounds[offset + 4] = maxY;
+      bounds[offset + 5] = maxZ;
+    }
+  }
+  return bounds;
+}
+
+function sampleSkin(root, three) {
+  const meshes = [];
+  const bounds = new three.Box3();
+  root.updateWorldMatrix(true, false);
+  // SkinnedMesh refreshes its bind inverse through updateMatrixWorld.
+  root.updateMatrixWorld(true);
+  root.traverse((mesh) => {
+    if (!mesh.isSkinnedMesh || !mesh.visible) return;
+    const layout = collisionLayout(mesh);
+    layout.tree ??= skinTree(mesh.geometry.getAttribute('position'), layout);
+    const points = layout.vertices.map((vertex) =>
+      mesh.getVertexPosition(vertex, new three.Vector3()).applyMatrix4(mesh.matrixWorld)
+    );
+    const worldBounds = new three.Box3().setFromPoints(points);
+    bounds.union(worldBounds);
+    meshes.push({
+      points,
+      tree: layout.tree,
+      worldBounds,
+      material: mesh.material,
+      groups: mesh.geometry.groups,
+      mirrored: mesh.matrixWorld.determinant() < 0,
+    });
+  });
+  if (!meshes.length) throw new Error('The defender has no posed skin for dodge clearance');
+  const hip = root.getObjectByName('mixamorigHips');
+  if (!hip?.isBone) throw new Error('Dodge clearance requires the defender motion root');
+  return { meshes, bounds, root: hip.getWorldPosition(new three.Vector3()) };
+}
+
+function anySkinFace(mesh, touchesBounds, hitsFace) {
+  const { index, faces, nodes, root } = mesh.tree;
+  const bounds = (mesh.bounds ??= posedTreeBounds(mesh));
+  const intersects = (node) => {
+    if (!touchesBounds(bounds, node * 6)) return false;
+    const { left, right, start, end } = nodes[node];
+    if (left !== undefined) return intersects(left) || intersects(right);
+    for (let at = start; at < end; at++) {
+      const face = faces[at];
+      if (
+        hitsFace(
+          mesh.points[index[face]],
+          mesh.points[index[face + 1]],
+          mesh.points[index[face + 2]],
+          face
+        )
+      )
+        return true;
+    }
+    return false;
+  };
+  return intersects(root);
+}
+
+function firstSkinContact(skin, ray, three) {
+  let distance = Infinity;
+  const box = new three.Box3();
+  const hit = new three.Vector3();
+  for (const mesh of skin.meshes) {
+    if (!ray.intersectsBox(mesh.worldBounds)) continue;
+    const check = (a, b, c, material) => {
+      const reverse = (material.side === three.BackSide) !== mesh.mirrored;
+      if (
+        ray.intersectTriangle(
+          reverse ? c : a,
+          b,
+          reverse ? a : c,
+          material.side !== three.DoubleSide,
+          hit
+        )
+      )
+        distance = Math.min(distance, hit.distanceTo(ray.origin));
+    };
+    anySkinFace(
+      mesh,
+      (bounds, at) => {
+        box.min.fromArray(bounds, at);
+        box.max.fromArray(bounds, at + 3);
+        return ray.intersectsBox(box);
+      },
+      (a, b, c, face) => {
+        if (Array.isArray(mesh.material)) {
+          for (const { start, count, materialIndex } of mesh.groups)
+            if (face >= start && face < start + count) check(a, b, c, mesh.material[materialIndex]);
+        } else check(a, b, c, mesh.material);
+        return false;
+      }
+    );
+  }
+  return distance;
+}
+
+function sampleWeaponTriangles(weapon, three) {
+  const triangles = [];
+  weapon.updateWorldMatrix(true, true);
+  weapon.traverse((mesh) => {
+    if (!mesh.isMesh || !mesh.visible) return;
+    const positions = mesh.geometry.getAttribute('position');
+    const indices = mesh.geometry.index;
+    const count = indices?.count ?? positions.count;
+    for (let index = 0; index < count; index += 3)
+      triangles.push(
+        [0, 1, 2].map((offset) =>
+          new three.Vector3()
+            .fromBufferAttribute(positions, indices?.getX(index + offset) ?? index + offset)
+            .applyMatrix4(mesh.matrixWorld)
+        )
+      );
+  });
+  if (!triangles.length) throw new Error('The attacking weapon has no swept strike surface');
+  return { triangles, frame: weapon.matrixWorld.clone() };
+}
+
+function weaponRegions(weapon, tile, three) {
+  const sampled = sampleWeaponTriangles(weapon, three);
+  const inverse = sampled.frame.clone().invert();
+  const triangles = sampled.triangles.map((points) =>
+    points.map((point) => point.applyMatrix4(inverse))
+  );
+  const bounds = new three.Box3().setFromPoints(triangles.flat());
+  const size = bounds.getSize(new three.Vector3());
+  const axis = ['x', 'y', 'z'].sort((a, b) => size[b] - size[a])[0];
+  const count = Math.max(
+    1,
+    Math.min(48, Math.ceil((size[axis] * sampled.frame.getMaxScaleOnAxis()) / (tile * 0.04)))
+  );
+  const width = size[axis] / count;
+  if (!(width > 0)) throw new Error('The equipped weapon has no usable strike extent');
+  const regions = Array.from({ length: count }, () => new three.Box3());
+  const clip = (polygon, value, sign) => {
+    const result = [];
+    for (let index = 0; index < polygon.length; index++) {
+      const a = polygon[index];
+      const b = polygon[(index + 1) % polygon.length];
+      const inside = sign * (a[axis] - value) >= 0;
+      if (inside) result.push(a);
+      if (inside !== sign * (b[axis] - value) >= 0)
+        result.push(a.clone().lerp(b, (value - a[axis]) / (b[axis] - a[axis])));
+    }
+    return result;
+  };
+  for (const triangle of triangles) {
+    const band = (value) =>
+      Math.max(0, Math.min(count - 1, Math.floor((value - bounds.min[axis]) / width)));
+    const first = band(Math.min(...triangle.map((point) => point[axis])));
+    const last = band(Math.max(...triangle.map((point) => point[axis])));
+    for (let index = first; index <= last; index++) {
+      const low = bounds.min[axis] + index * width;
+      const polygon = clip(clip(triangle, low, 1), low + width, -1);
+      for (const point of polygon) regions[index].expandByPoint(point);
+    }
+  }
+  // Clip actual metal triangles into narrow bands; these bounds enclose every
+  // blade, guard and handle surface without a costly box for every tiny facet.
+  return regions
+    .filter((region) => !region.isEmpty())
+    .map((region) =>
+      Array.from(
+        { length: 8 },
+        (_, corner) =>
+          new three.Vector3(
+            corner & 1 ? region.max.x : region.min.x,
+            corner & 2 ? region.max.y : region.min.y,
+            corner & 4 ? region.max.z : region.min.z
+          )
+      )
+    );
+}
+
+function sampleWeaponRegions(weapon, regions) {
+  weapon.updateWorldMatrix(true, true);
+  return {
+    regions: regions.map((points) =>
+      points.map((point) => point.clone().applyMatrix4(weapon.matrixWorld))
+    ),
+    frame: weapon.matrixWorld.clone(),
+  };
+}
+
+function maximumMotion(current, previous) {
+  if (!previous || current === previous) return 0;
+  let distanceSquared = 0;
+  for (let index = 0; index < current.length; index++)
+    distanceSquared = Math.max(distanceSquared, current[index].distanceToSquared(previous[index]));
+  return Math.sqrt(distanceSquared);
+}
+
+function triangleBoundsOverlap(a, b, c, { min, max }) {
+  return !(
+    (a.x > max.x && b.x > max.x && c.x > max.x) ||
+    (a.x < min.x && b.x < min.x && c.x < min.x) ||
+    (a.y > max.y && b.y > max.y && c.y > max.y) ||
+    (a.y < min.y && b.y < min.y && c.y < min.y) ||
+    (a.z > max.z && b.z > max.z && c.z > max.z) ||
+    (a.z < min.z && b.z < min.z && c.z < min.z)
+  );
+}
+
+function sweepClearsSkin(strike, previousStrike, skin, previousSkin, margin, three) {
+  const motion =
+    maximumMotion(strike.regions.flat(), previousStrike?.regions.flat()) +
+    Math.max(
+      ...skin.meshes.map((mesh, index) =>
+        maximumMotion(mesh.points, previousSkin?.meshes[index].points)
+      )
+    );
+  // Swept metal regions plus pose-motion padding conservatively enclose the metal,
+  // the intervening skin poses and the required body clearance, not just impact points.
+  const basis = strike.frame.clone().invert();
+  const padding = (margin + motion) * basis.getMaxScaleOnAxis();
+  const sweeps = strike.regions.map((points, index) =>
+    new three.Box3()
+      .setFromPoints(
+        [...points, ...(previousStrike?.regions[index] ?? [])].map((point) =>
+          point.clone().applyMatrix4(basis)
+        )
+      )
+      .expandByScalar(padding)
+  );
+  const bodyBounds = skin.bounds.clone().applyMatrix4(basis);
+  const relevant = sweeps.filter((bounds) => bounds.intersectsBox(bodyBounds));
+  if (!relevant.length) return true;
+  const triangle = new three.Triangle();
+  for (const sweep of relevant) {
+    // Test only nearby triangles. Bounds are refit from the exact current skin;
+    // the final intersection still uses the original triangle in weapon space.
+    const world = sweep.clone().applyMatrix4(strike.frame);
+    world.expandByScalar(32 * Number.EPSILON * Math.max(1, world.min.length(), world.max.length()));
+    for (const mesh of skin.meshes) {
+      if (!world.intersectsBox(mesh.worldBounds)) continue;
+      if (
+        anySkinFace(
+          mesh,
+          (bounds, at) =>
+            bounds[at] <= world.max.x &&
+            bounds[at + 3] >= world.min.x &&
+            bounds[at + 1] <= world.max.y &&
+            bounds[at + 4] >= world.min.y &&
+            bounds[at + 2] <= world.max.z &&
+            bounds[at + 5] >= world.min.z,
+          (a, b, c) => {
+            if (!triangleBoundsOverlap(a, b, c, world)) return false;
+            triangle.a.copy(a).applyMatrix4(basis);
+            triangle.b.copy(b).applyMatrix4(basis);
+            triangle.c.copy(c).applyMatrix4(basis);
+            return (
+              triangleBoundsOverlap(triangle.a, triangle.b, triangle.c, sweep) &&
+              sweep.intersectsTriangle(triangle)
+            );
+          }
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+export async function verifyStationaryEvasion(
+  adapter,
+  plan,
+  preview,
+  defence,
+  three,
+  {
+    clearance = lungeClearance(adapter, plan.contact.mapId, three),
+    regions = weaponRegions(
+      preview.getObjectByName('EquippedWeapon'),
+      adapter.gameManager.spatial.tileWorldSize,
+      three
+    ),
+    skinCache = new Map(),
+  } = {}
+) {
+  plan.prepareDuration = defence.preparation;
+  plan.defence = defence;
+  const totalDuration = plan.prepareDuration + plan.duration;
+  if (defence.endAt > totalDuration + 1e-6)
+    return 'The stationary evasion cannot finish within the authored attack recovery';
+  const defender = defence.preview;
+  const attackerMixer = new three.AnimationMixer(preview);
+  const attackerAction = attackerMixer
+    .clipAction(adapter._tokenAnimationData.get(plan.attacker).actions[plan.key].getClip())
+    .setLoop(three.LoopOnce, 1);
+  attackerAction.clampWhenFinished = true;
+  const origin = plan.mesh.getWorldPosition(new three.Vector3());
+  const facing = preview.quaternion.clone();
+  const yaw = new three.Quaternion();
+  const worldOffset = plan.worldOffset;
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const frames = Math.ceil(totalDuration * 30);
+  let radius = 0;
+  let height = 0;
+  const weapon = preview.getObjectByName('EquippedWeapon');
+  const stationary = new three.Vector3();
+  const defenderIsClear = () =>
+    clearance(plan.target, plan.contact.origin, stationary, radius, height);
+  let samples = 0;
+  let yieldedAt = performance.now();
+  const sample = async (elapsed, reusable = false) => {
+    if (++samples > 768)
+      throw new Error('This dodge exceeds the supported swept-clearance complexity');
+    if (performance.now() - yieldedAt >= 8) {
+      if (globalThis.scheduler?.yield) await globalThis.scheduler.yield();
+      else await new Promise((resolve) => setTimeout(resolve, 0));
+      if (!stillCurrent(adapter, plan))
+        throw new Error('The melee participants changed during dodge preparation');
+      yieldedAt = performance.now();
+    }
+    const time = Math.max(0, elapsed - plan.prepareDuration);
+    attackerAction.reset().play();
+    attackerMixer.setTime(time);
+    neutralizePreviewRoots(adapter, plan.attacker, preview);
+    const weight = alignmentWeight(plan, time);
+    preview.position.copy(origin).addScaledVector(worldOffset, weight);
+    preview.quaternion
+      .copy(facing)
+      .premultiply(yaw.setFromAxisAngle(new three.Vector3(0, 1, 0), plan.yawDelta * weight));
+    preview.updateMatrixWorld(true);
+    const poseKey = defence.poseKey(elapsed);
+    let skin = skinCache.get(poseKey);
+    if (!skin) {
+      defence.pose(defender, elapsed);
+      skin = sampleSkin(defender, three);
+      if (reusable || poseKey === 0 || poseKey === 1) skinCache.set(poseKey, skin);
+    }
+    const offset = new three.Vector3(
+      skin.root.x - defence.hipOrigin.x,
+      0,
+      skin.root.z - defence.hipOrigin.z
+    );
+    if (offset.length() > tile * 0.00001)
+      throw new Error('A stationary evasion moved the defender horizontally');
+    radius = Math.max(
+      radius,
+      Math.hypot(
+        Math.max(
+          Math.abs(skin.bounds.min.x - skin.root.x),
+          Math.abs(skin.bounds.max.x - skin.root.x)
+        ),
+        Math.max(
+          Math.abs(skin.bounds.min.z - skin.root.z),
+          Math.abs(skin.bounds.max.z - skin.root.z)
+        )
+      )
+    );
+    height = Math.max(height, skin.bounds.max.y - plan.contact.origin.y);
+    const strike = sampleWeaponRegions(weapon, regions);
+    return { elapsed, strike, skin };
+  };
+  let failureTime = null;
+  const clear = async (before, after, depth = 0) => {
+    if (
+      sweepClearsSkin(
+        after.strike,
+        before?.strike,
+        after.skin,
+        before?.skin,
+        adapter.gameManager.spatial.tileWorldSize * 0.02,
+        three
+      )
+    )
+      return true;
+    if (!before || depth === 8) {
+      failureTime = after.elapsed;
+      return false;
+    }
+    const midpoint = await sample((before.elapsed + after.elapsed) / 2);
+    return (await clear(before, midpoint, depth + 1)) && (await clear(midpoint, after, depth + 1));
+  };
+  try {
+    const checkpoints = [
+      0,
+      defence.peak - 1 / 30,
+      defence.peak,
+      defence.peak + 1 / 120,
+      plan.prepareDuration + plan.recoveryStart,
+      defence.settle,
+      defence.endAt,
+    ].filter((time) => time >= 0 && time <= totalDuration);
+    for (const time of checkpoints) {
+      const current = await sample(time, true);
+      if (!sweepClearsSkin(current.strike, null, current.skin, null, tile * 0.02, three))
+        return `The ${defence.kind} intersects the full weapon sweep at ${time.toFixed(3)}s`;
+      if (!defenderIsClear())
+        return 'The defender has no clear supported space for stationary evasion';
+    }
+    const checked = new Set();
+    const timeAt = (frame) => (totalDuration * frame) / frames;
+    const checkRange = async (start, end, reusable) => {
+      let before;
+      for (let frame = start; frame <= end; frame++) {
+        if (checked.has(frame)) {
+          before = null;
+          continue;
+        }
+        before ??= await sample(timeAt(frame - 1), reusable);
+        const after = await sample(timeAt(frame), reusable);
+        if (!(await clear(before, after))) return false;
+        checked.add(frame);
+        before = after;
+      }
+      return true;
+    };
+    // Reject near-impact and landing crossings first, then certify every remaining interval.
+    for (const time of [defence.peak, defence.settle, plan.prepareDuration + plan.recoveryStart]) {
+      const frame = Math.ceil((time / totalDuration) * frames);
+      if (!(await checkRange(Math.max(1, frame - 2), Math.min(frames, frame + 2), true)))
+        return `The ${defence.kind} does not clear the full weapon sweep at ${failureTime.toFixed(3)}s`;
+    }
+    if (!(await checkRange(1, frames, false)))
+      return `The ${defence.kind} does not clear the full weapon sweep at ${failureTime.toFixed(3)}s`;
+    if (!defenderIsClear())
+      return 'The defender has no clear supported space for stationary evasion';
+    plan.defenderClearance = { radius, height };
+    return null;
+  } finally {
+    attackerMixer.stopAllAction();
+    attackerMixer.uncacheRoot(preview);
+  }
+}
+
+function _startCombatDefence(plan) {
+  plan.defence?.pose(plan.targetMesh, 0);
+}
+
+function _poseCombatDefence(plan, elapsed) {
+  plan.defence.pose(plan.targetMesh, elapsed);
+}
+
+function lungeClearance(adapter, mapId, three) {
+  const gm = adapter.gameManager;
+  const tile = gm.spatial.tileWorldSize;
+  const scale = 5 / tile;
+  const covers = gm.placeableMeshPool?.targetingCoverBounds() || [];
+  const world = gm.campaignWorld;
+  const geometry = gm.terrainEngine?.geometry;
+  const obstacles = world
+    ? world.getObstacles({
+        mapId: gm.campaignMapId,
+        geometry,
+        coverBounds: covers,
+      })
+    : covers;
+  const occupants = gm.placedTokens.flatMap((token) => {
+    const mesh = token.__threeMesh;
+    if (!mesh || (token.mapId ?? 'map-main') !== mapId) return [];
+    mesh.updateWorldMatrix(true, true);
+    const position = mesh.getWorldPosition(new three.Vector3());
+    if (mesh.userData?.__tt3DToken) {
+      const { radius, top } = bodySize(mesh, three);
+      return [{ token, position, radius, top }];
+    }
+    const bounds = new three.Box3().setFromObject(mesh);
+    return [
+      {
+        token,
+        position,
+        radius: Math.max(
+          tile * 0.2,
+          (bounds.max.x - bounds.min.x) / 2,
+          (bounds.max.z - bounds.min.z) / 2
+        ),
+        top: bounds.max.y,
+      },
+    ];
+  });
+  return (actor, start, offset, radius, height) => {
+    const steps = offset.lengthSq() > 0 ? 8 : 0;
+    const point = new three.Vector3();
+    for (let index = 0; index <= steps; index++) {
+      point.set(start.x, start.y, start.z).addScaledVector(offset, steps ? index / steps : 0);
+      const bounds = {
+        min: { x: point.x - radius, y: point.y + tile * 0.002, z: point.z - radius },
+        max: { x: point.x + radius, y: point.y + height, z: point.z + radius },
+      };
+      if (geometry) {
+        const belowFeet = point.y * scale + 0.01;
+        const support = geometry.findSupport(point.x * scale, point.z * scale, {
+          belowFeet,
+          clearanceFeet: height * scale,
+        });
+        if (!support || Math.abs(support.heightFeet - point.y * scale) > 0.05) return false;
+        const feet = {
+          min: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, bounds.min[axis] * scale])),
+          max: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, bounds.max[axis] * scale])),
+        };
+        if (!geometry.isGroundSpaceClear(feet, belowFeet)) return false;
+      } else {
+        const grid = gm.spatial.worldToGrid(point.x, point.z);
+        if (
+          grid.gridX < 0 ||
+          grid.gridY < 0 ||
+          grid.gridX >= gm.cols ||
+          grid.gridY >= gm.rows ||
+          Math.abs(
+            gm.getTerrainHeight(grid.gridX, grid.gridY) * gm.spatial.elevationUnit - point.y
+          ) >
+            tile * 0.01
+        )
+          return false;
+      }
+      const physical = world ? world.toCampaignBounds(gm.campaignMapId, bounds) : bounds;
+      if (obstacles.some((obstacle) => boundsIntersectSolid(physical, obstacle, 1e-6)))
+        return false;
+      if (
+        occupants.some(
+          (other) =>
+            other.token !== actor &&
+            point.y < other.top &&
+            point.y + height > other.position.y &&
+            Math.hypot(point.x - other.position.x, point.z - other.position.z) <
+              radius + other.radius
+        )
+      )
+        return false;
+    }
+    return true;
+  };
+}
+
+function stillCurrent(adapter, plan) {
+  const gm = adapter.gameManager;
+  return (
+    adapter._combatContacts?.get(plan.attacker) === plan &&
+    adapter._combatContacts.get(plan.target) === plan &&
+    gm.placedTokens.includes(plan.attacker) &&
+    gm.placedTokens.includes(plan.target) &&
+    plan.attacker.__threeMesh === plan.mesh &&
+    plan.target.__threeMesh === plan.targetMesh &&
+    plan.mesh.visible &&
+    plan.targetMesh.visible &&
+    samePoint(plan.attacker.world, plan.attackerWorld) &&
+    samePoint(plan.target.world, plan.contact.origin) &&
+    (plan.attacker.facingAngle ?? 0) === plan.attackerFacing &&
+    (plan.target.facingAngle ?? 0) === plan.contact.facingAngle &&
+    !plan.attacker.flightActive &&
+    !plan.target.flightActive &&
+    !gm.campaignMapFailure &&
+    (gm.terrainEngine?.geometry ?? null) === plan.geometry &&
+    (gm.terrainEngine?.geometry.revision ?? null) === plan.geometryRevision &&
+    (gm.placeableMeshPool?._revision ?? null) === plan.sceneryRevision &&
+    samePoint(plan.mesh.scale, plan.scale) &&
+    (!plan.targetScale || samePoint(plan.targetMesh.scale, plan.targetScale)) &&
+    (!plan.playing || plan.mesh.getObjectByName('EquippedWeapon') === plan.weapon) &&
+    ![...getTokenConditions(plan.attacker), ...getTokenConditions(plan.target)].some((condition) =>
+      [
+        'prone',
+        'unconscious',
+        'petrified',
+        'paralyzed',
+        ...(plan.defence && plan.defence.kind !== 'whiff'
+          ? ['incapacitated', 'stunned', 'restrained', 'grappled']
+          : []),
+      ].includes(condition)
+    )
+  );
+}
+
+// -- Preparation and ownership --
+async function _waitForCombatContact(token, targetId) {
+  const target = this.gameManager.placedTokens.find((entry) => entry.id === targetId);
+  const pending = new Set([this._combatContacts?.get(token), this._combatContacts?.get(target)]);
+  await Promise.all([...pending].filter(Boolean).map((plan) => plan.finished));
+}
+
+async function _prepareCombatContact(token, definition, key, requested) {
+  const contact =
+    requested.result === 'miss' ? copyCombatDefence(requested) : copyCombatContact(requested);
+  const target = this.gameManager.placedTokens.find((entry) => entry.id === contact.targetId);
+  if (
+    !definition.strike ||
+    !target ||
+    target === token ||
+    (token.mapId ?? 'map-main') !== contact.mapId ||
+    (target.mapId ?? 'map-main') !== contact.mapId ||
+    !samePoint(target.world, contact.origin) ||
+    (target.facingAngle ?? 0) !== contact.facingAngle
+  )
+    throw new Error('The committed melee target no longer matches this placement');
+  const tile = this.gameManager.spatial.tileWorldSize;
+  if (
+    Math.hypot(
+      target.world.x - token.world.x,
+      target.world.y - token.world.y,
+      target.world.z - token.world.z
+    ) >
+    tile + 1e-6
+  )
+    throw new Error('The melee target is outside the supported five-foot presentation range');
+  const data = this._tokenAnimationData.get(token);
+  let finish;
+  const plan = {
+    attacker: token,
+    target,
+    contact,
+    attackerWorld: { ...token.world },
+    attackerFacing: token.facingAngle ?? 0,
+    mesh: token.__threeMesh,
+    weapon: token.__threeMesh.getObjectByName('EquippedWeapon'),
+    targetMesh: target.__threeMesh,
+    scale: token.__threeMesh.scale.clone(),
+    targetScale: target.__threeMesh?.scale.clone() ?? null,
+    geometry: this.gameManager.terrainEngine?.geometry ?? null,
+    geometryRevision: this.gameManager.terrainEngine?.geometry.revision ?? null,
+    sceneryRevision: this.gameManager.placeableMeshPool?._revision ?? null,
+    impactTime: definition.strike.impactTime,
+    alignmentStart: definition.strike.alignmentStart ?? 0,
+    alignmentEnd: definition.strike.alignmentEnd ?? definition.strike.impactTime,
+    recoveryStart: definition.strike.recoveryStart ?? definition.strike.impactTime + 0.05,
+    reverseStep: definition.strike.reverseStep === true,
+    duration: data.clips[key],
+    key,
+    playing: false,
+    finished: new Promise((resolve) => {
+      finish = resolve;
+    }),
+    finish: () => finish(),
+  };
+  this._combatContacts ??= new Map();
+  this._combatContacts.set(token, plan);
+  this._combatContacts.set(target, plan);
+  try {
+    await target.__threeMeshPromise;
+    plan.targetMesh = target.__threeMesh;
+    plan.targetScale ??= target.__threeMesh?.scale.clone() ?? null;
+    const targetData = this._tokenAnimationData.get(target);
+    if (!targetData || !stillCurrent(this, plan))
+      throw new Error('The melee target changed while loading its appearance');
+    plan.targetData = targetData;
+    const availability = this.getManualActionAvailability(target, 'action-hit', { approved: true });
+    if (!availability.allowed) throw new Error(availability.reason);
+    this.recordStablePlacement(token);
+    this.recordStablePlacement(target);
+    const reaction = contact.result === 'miss' ? null : getManualAction('action-hit');
+    if (contact.result === 'miss' && !matchesCombatDefence(contact, definition))
+      throw new Error('The committed dodge does not match the reviewed attack arc');
+    if (contact.result === 'miss' && this._getManualAnimationState(target))
+      throw new Error('Finish the defender visual action before playing its matched dodge');
+    if (reaction) await this._ensureTokenAnimation(target, reaction.animation);
+    const three = await this._getThree();
+    const model = await this._cloneTemplate(data.templateRoot);
+    if (!model || !stillCurrent(this, plan))
+      throw new Error('The melee participants changed while loading their animation');
+    const weapon = token.__threeMesh.getObjectByName('EquippedWeapon');
+    if (contact.weapon && weapon?.userData.weaponVisual !== contact.weapon)
+      throw new Error('The displayed weapon changed before melee contact');
+    plan.weapon = weapon;
+    const preview = new three.Group();
+    const origin = new three.Vector3();
+    const rotation = new three.Quaternion();
+    const scale = new three.Vector3();
+    token.__threeMesh.updateWorldMatrix(true, true);
+    token.__threeMesh.matrixWorld.decompose(origin, rotation, scale);
+    preview.quaternion.copy(rotation);
+    preview.scale.copy(scale);
+    preview.add(model);
+    if (weapon) model.getObjectByName('mixamorigRightHand').add(weapon.clone(true));
+    const mixer = new three.AnimationMixer(preview);
+    const action = mixer.clipAction(data.actions[key].getClip()).setLoop(three.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.play();
+    mixer.setTime(plan.impactTime);
+    for (const root of this._rootBones.get(token)) {
+      const bone = model.getObjectByName(root.bone.name);
+      bone.position.x = root.basePosition.x;
+      bone.position.z = root.basePosition.z;
+    }
+    preview.updateMatrixWorld(true);
+    const ownBody = bodySize(preview, three);
+    const clearanceHeight = Math.max(
+      ownBody.top,
+      bodySize(token.__threeMesh, three).top - origin.y
+    );
+    const targetBody = bodySize(target.__threeMesh, three);
+    const direction = targetBody.center.clone().sub(origin);
+    direction.y = 0;
+    if (direction.lengthSq() < 1e-8)
+      throw new Error('Melee participants have no usable separation');
+    direction.normalize();
+    const side = new three.Vector3(-direction.z, 0, direction.x);
+    const body = sampleSkin(target.__threeMesh, three);
+    const ray = new three.Ray();
+    const strikeWeapon = preview.getObjectByName('EquippedWeapon');
+    const regions = contact.result === 'miss' ? weaponRegions(strikeWeapon, tile, three) : null;
+    const cutting = strikingVertices(preview, contact, three, tile);
+    const positions = cutting.map((point) =>
+      point.local.clone().applyMatrix4(point.mesh.matrixWorld)
+    );
+    plan.strikeHeight =
+      positions.reduce((sum, point) => sum + origin.y + point.y, 0) / positions.length;
+    const impactPose = captureBonePose(preview);
+    const incomingTime = Math.max(0, plan.impactTime - 2 / 30);
+    let incomingCenter;
+    if (contact.result === 'miss' && contact.profile !== 'whiff') {
+      action.reset().play();
+      mixer.setTime(incomingTime);
+      neutralizePreviewRoots(this, token, preview);
+      preview.updateMatrixWorld(true);
+      incomingCenter = new three.Vector3();
+      const point = new three.Vector3();
+      for (const { local, mesh } of cutting)
+        incomingCenter.add(point.copy(local).applyMatrix4(mesh.matrixWorld));
+      incomingCenter.divideScalar(cutting.length);
+    }
+    mixer.stopAllAction();
+    mixer.uncacheRoot(preview);
+    plan.position = token.__threeMesh.position.clone();
+    plan.yaw = token.__threeMesh.rotation.y;
+    plan.previousTimeScale = targetData.mixer.timeScale;
+    if (!(plan.previousTimeScale > 0)) throw new Error('Target animation playback is paused');
+    targetData.mixer.timeScale = 0;
+    plan.frozen = true;
+    const clearance = lungeClearance(this, contact.mapId, three);
+    const aimGroups = new Map();
+    const lateralOptions =
+      contact.profile === 'whiff'
+        ? [-2, 2, -1.4, 1.4, 0]
+        : contact.result === 'miss'
+          ? [-1.4, 1.4, 0, -0.7, 0.7]
+          : [0, -0.7, 0.7];
+    for (const position of positions) {
+      const height = origin.y + position.y;
+      if (height < targetBody.minimumY || height > targetBody.maximumY) continue;
+      const reach = Math.hypot(position.x, position.z);
+      if (!(reach > 0)) continue;
+      for (const lateral of lateralOptions) {
+        const from = new three.Vector3(origin.x, height, origin.z);
+        const aim = targetBody.center.clone().addScaledVector(side, targetBody.radius * lateral);
+        aim.y = height;
+        const toward = aim.sub(from).normalize();
+        const distanceToSkin = firstSkinContact(body, ray.set(from, toward), three);
+        if (distanceToSkin === Infinity && contact.result === 'hit') continue;
+        const approach =
+          distanceToSkin === Infinity
+            ? targetBody.center.clone().sub(from).dot(toward) - targetBody.radius
+            : distanceToSkin;
+        const gap = contact.result === 'miss' ? -tile * 0.11 : tile * 0.002;
+        const distance = approach + gap - reach;
+        if (Math.abs(distance) > tile * 0.6) continue;
+        const offset = toward.clone().multiplyScalar(distance);
+        const yaw = normalizedAngle(
+          Math.atan2(position.z, position.x) - Math.atan2(toward.z, toward.x)
+        );
+        if (!clearance(token, plan.attackerWorld, offset, ownBody.radius, clearanceHeight))
+          continue;
+        const entry = {
+          lateral,
+          offset,
+          yaw,
+          score: Math.abs(distance) + Math.abs(yaw) * tile * 0.05,
+          outside: Math.abs(lateral) > 1,
+        };
+        if (!aimGroups.has(lateral)) aimGroups.set(lateral, []);
+        aimGroups.get(lateral).push(entry);
+      }
+    }
+    const aims = [...aimGroups.values()].flatMap((group) => {
+      group.sort((a, b) => a.score - b.score);
+      const indices =
+        contact.result === 'hit'
+          ? [0]
+          : [...new Set([0, Math.floor((group.length - 1) / 2), group.length - 1])];
+      return indices.map((index) => group[index]);
+    });
+    if (incomingCenter && aims.length) {
+      const reference = aims.reduce((best, aim) => (aim.score < best.score ? aim : best));
+      const up = new three.Vector3(0, 1, 0);
+      const approach = alignmentWeight(plan, incomingTime);
+      const impact = positions
+        .reduce((sum, point) => sum.add(point), new three.Vector3())
+        .divideScalar(positions.length)
+        .applyAxisAngle(up, reference.yaw)
+        .add(reference.offset);
+      plan.strikeTravel = impact.sub(
+        incomingCenter
+          .applyAxisAngle(up, reference.yaw * approach)
+          .addScaledVector(reference.offset, approach)
+      );
+    }
+    const options =
+      contact.result === 'miss'
+        ? await stationaryEvasionOptions(this, plan, definition, three)
+        : [null];
+    const failures = [];
+    let accepted = false;
+    for (const defence of options) {
+      if (!stillCurrent(this, plan))
+        throw new Error('The melee participants changed during stationary evasion preparation');
+      plan.defence = defence;
+      const skinCache = new Map();
+      let avoidedSkin = null;
+      if (defence) {
+        defence.pose(defence.preview, defence.peak);
+        avoidedSkin = sampleSkin(defence.preview, three);
+        skinCache.set(defence.poseKey(defence.peak), avoidedSkin);
+        const bounds = avoidedSkin.bounds;
+        const radius = Math.hypot(
+          Math.max(
+            Math.abs(bounds.min.x - contact.origin.x),
+            Math.abs(bounds.max.x - contact.origin.x)
+          ),
+          Math.max(
+            Math.abs(bounds.min.z - contact.origin.z),
+            Math.abs(bounds.max.z - contact.origin.z)
+          )
+        );
+        if (
+          !clearance(
+            target,
+            contact.origin,
+            new three.Vector3(),
+            radius,
+            bounds.max.y - contact.origin.y
+          )
+        ) {
+          failures.push('The defender has no clear supported space for stationary evasion');
+          continue;
+        }
+      }
+      restoreBonePose(preview, impactPose);
+      preview.position.set(0, 0, 0);
+      preview.quaternion.copy(rotation);
+      preview.updateMatrixWorld(true);
+      const goals = new Map();
+      for (const candidate of aims) {
+        const { lateral, offset, yaw, score } = candidate;
+        if (goals.has(lateral) && score >= goals.get(lateral).score) continue;
+        if (avoidedSkin) {
+          preview.position.copy(origin).add(offset);
+          preview.quaternion
+            .copy(rotation)
+            .premultiply(new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), yaw));
+          preview.updateMatrixWorld(true);
+          if (
+            !sweepClearsSkin(
+              sampleWeaponRegions(strikeWeapon, regions),
+              null,
+              avoidedSkin,
+              null,
+              tile * 0.02,
+              three
+            )
+          )
+            continue;
+        }
+        goals.set(lateral, candidate);
+      }
+      preview.position.set(0, 0, 0);
+      preview.quaternion.copy(rotation);
+      if (!goals.size) {
+        failures.push(`${defence?.kind ?? 'hit'} has no clear supported body-aligned approach`);
+        continue;
+      }
+      for (const best of [...goals.values()]
+        .sort(
+          (a, b) =>
+            (defence?.kind === 'hop'
+              ? Number(a.outside) - Number(b.outside)
+              : Number(b.outside) - Number(a.outside)) || a.score - b.score
+        )
+        .slice(0, 3)) {
+        preview.position.set(0, 0, 0);
+        preview.quaternion.copy(rotation);
+        const end = origin.clone().add(best.offset);
+        const parent = token.__threeMesh.parent;
+        plan.offset = parent
+          ? parent.worldToLocal(end).sub(parent.worldToLocal(origin.clone()))
+          : best.offset;
+        plan.yawDelta = best.yaw;
+        plan.worldOffset = best.offset;
+        if (defence) {
+          const failure = await verifyStationaryEvasion(this, plan, preview, defence, three, {
+            clearance,
+            regions,
+            skinCache,
+          });
+          if (failure) {
+            failures.push(failure);
+            continue;
+          }
+        }
+        accepted = true;
+        break;
+      }
+      if (accepted) break;
+    }
+    if (!accepted)
+      throw new Error(
+        contact.result === 'miss'
+          ? `No stationary evasion clears this attack: ${failures.join('; ')}`
+          : 'There is no clear supported lunge that reaches the target body'
+      );
+    if (contact.result === 'miss') {
+      // Another creature or door can move while the full sweep yields.
+      const currentClearance = lungeClearance(this, contact.mapId, three);
+      const { radius, height } = plan.defenderClearance;
+      if (
+        !stillCurrent(this, plan) ||
+        !currentClearance(
+          token,
+          plan.attackerWorld,
+          plan.worldOffset,
+          ownBody.radius,
+          clearanceHeight
+        ) ||
+        !currentClearance(target, contact.origin, new three.Vector3(), radius, height)
+      )
+        throw new Error('The melee space changed during stationary evasion preparation');
+      return plan;
+    }
+    const raw = targetData.actions[reaction.animation.key].getClip();
+    const reactionKey =
+      targetData.current === 'combatHitReaction0' ? 'combatHitReaction1' : 'combatHitReaction0';
+    if (!targetData.actions[reactionKey]) {
+      const clipped = three.AnimationUtils.subclip(
+        raw,
+        reactionKey,
+        3,
+        Math.round(raw.duration * 30) + 1,
+        30
+      );
+      const prepared = targetData.mixer.clipAction(clipped);
+      this._configureAction(prepared, reaction.animation, three);
+      targetData.actions[reactionKey] = prepared;
+      targetData.clips[reactionKey] = clipped.duration;
+    }
+    plan.reaction = {
+      ...reaction,
+      animation: { ...reaction.animation, key: reactionKey },
+      playback: { ...reaction.playback, fadeIn: 0.04, fadeOut: 0.16 },
+    };
+    return plan;
+  } catch (error) {
+    this._releaseCombatContact(plan);
+    throw error;
+  }
+}
+
+function _releaseCombatContact(plan) {
+  if (plan.released) return;
+  plan.released = true;
+  plan.playing = false;
+  if (this._combatContacts?.get(plan.attacker) === plan) this._combatContacts.delete(plan.attacker);
+  if (this._combatContacts?.get(plan.target) === plan) this._combatContacts.delete(plan.target);
+  if (plan.frozen && plan.defence) plan.defence.restore(plan.targetMesh);
+  if (plan.frozen) plan.targetData.mixer.timeScale = plan.previousTimeScale;
+  plan.frozen = false;
+  try {
+    if (plan.attacker.__threeMesh === plan.mesh) {
+      this._positionMesh(plan.mesh, plan.attacker);
+      this._applyOrientationImmediate(plan.attacker, plan.attacker.facingAngle ?? 0);
+    }
+    if (plan.target.__threeMesh === plan.targetMesh)
+      this._applyOrientationImmediate(plan.target, plan.target.facingAngle ?? 0);
+  } finally {
+    plan.finish();
+  }
+}
+
+function _cancelCombatContact(token) {
+  const plan = this._combatContacts?.get(token);
+  if (!plan) return;
+  const manual = this._getManualAnimationState(plan.attacker);
+  if (manual?.combatPlacement === plan) {
+    this._clearManualAnimationState(plan.attacker);
+    this._setAnimation(plan.attacker, 'idle', { force: true, __releaseManual: true });
+  } else this._releaseCombatContact(plan);
+}
+
+function _advanceCombatContact(token, manual) {
+  const plan = manual.combatPlacement;
+  if (!plan?.playing) return;
+  if (!stillCurrent(this, plan)) {
+    this._cancelCombatContact(token);
+    return;
+  }
+  const data = this._tokenAnimationData.get(token);
+  const action = data.actions[plan.key];
+  if (!plan.impacted && action.time >= plan.impactTime - 1e-6) {
+    // Render the actual contact pose even when a frame steps over its marker.
+    action.time = plan.impactTime;
+    data.mixer.update(0);
+    for (const { bone, basePosition } of this._rootBones.get(token)) {
+      bone.position.x = basePosition.x;
+      bone.position.z = basePosition.z;
+    }
+  }
+  const time = action.time;
+  const weight = alignmentWeight(plan, time);
+  plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, weight);
+  plan.mesh.rotation.y = plan.yaw + plan.yawDelta * weight;
+  plan.mesh.updateMatrixWorld(true);
+  if (plan.defence) {
+    this._poseCombatDefence(
+      plan,
+      manual.preparation?.elapsed ?? plan.prepareDuration + action.time
+    );
+    if (time >= plan.impactTime - 1e-6) plan.impacted = true;
+    return;
+  }
+  if (!plan.impacted && time >= plan.impactTime - 1e-6) {
+    plan.impacted = true;
+    plan.targetData.mixer.timeScale = plan.previousTimeScale;
+    plan.frozen = false;
+    this._startPreparedTokenAction(plan.target, plan.reaction, plan.reaction.animation.key);
+  }
+}
+
+export function installMeleeContactMethods(prototype) {
+  Object.assign(prototype, {
+    _waitForCombatContact,
+    _prepareCombatContact,
+    _releaseCombatContact,
+    _cancelCombatContact,
+    _advanceCombatContact,
+    _startCombatDefence,
+    _poseCombatDefence,
+  });
+}

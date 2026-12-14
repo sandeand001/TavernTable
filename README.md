@@ -39,10 +39,18 @@ Run the focused real-browser smoke test with `npm run test:browser`. It starts
 an isolated loopback host, uses the installed Chrome channel, and leaves the
 normal campaign data untouched.
 
-Sign in as the DM with the private key in the host's `host-access-key` file.
-The terminal prints that file's location; on Windows the default is
-`%LOCALAPPDATA%\TavernTable\host-access-key`. Do not send this key to players.
-Players use their own invitation links instead.
+Development commands open the DM workspace automatically, without creating or
+requesting a host access key. Player invitation links still open player sessions.
+Session cookies, CSRF checks and player permissions remain enforced.
+For an ad-hoc development port, use
+`node tools/local-host.js --dev --port 3005`.
+Keyless development accepts only direct loopback access and cannot be combined
+with a public origin or `NODE_ENV=production`. Hosted Firebase sign-in is unchanged.
+
+Standalone/shared hosts started without `--dev` retain host-key sign-in.
+Their terminal prints the private `host-access-key` file's location; on Windows
+the default is `%LOCALAPPDATA%\TavernTable\host-access-key`.
+Do not send this key to players; they use their invitation links instead.
 
 There is no application build step. The Node host serves the application and
 acknowledges campaign saves only after committing them to disk. Open the app
@@ -112,8 +120,9 @@ Restart the local host after changing server code or bundled resource manifests.
   received curve trajectories are replayed rather than fitted again. Selection
   displays an unfilled reachable-area perimeter using actual routed distance,
   including obstacle circumvention, rather than whole-cell bounds or a traversal
-  line. A render worker progressively builds the perimeter without blocking
-  animation. It remains visible and recentres/shrinks while movement consumes
+  line. A render worker builds complete perimeters without blocking animation.
+  The last complete outline remains visible until its replacement is ready;
+  unfinished fragments are never drawn. It recentres/shrinks while movement consumes
   fractional movement, disappearing when the allowance reaches zero. Free Play
   retains its existing allowance refresh after a completed journey. Perimeters
   between unstoppable tread checkpoints preview the next supported stop, reserving
@@ -146,14 +155,46 @@ Restart the local host after changing server code or bundled resource manifests.
   exact supported approaches, paid partial grips, saved manual continuation and
   redirects retain the original allowance. Mantles reserve the complete supported
   landing before starting. Legacy grid climbing retains its rounded costs.
-  This does not add ladder-specific holds or new player climbing commands.
+  Native cellar-ladder connections also measure their remaining route, including
+  fractional supported approaches and the existing climbing multiplier. Affordable
+  partial climbs save a real rail-backed grip, not a fictional wall attachment;
+  select the ladder's **Climb up** or **Climb down** control to continue, including
+  after reopening or starting another turn. Approaches walk around the opening
+  to the supported rim on the actual ladder side; proximity to another side of
+  the hole is not permission to cross it. Dismounting uses that same ladder-side
+  floor, including in saves with an old opposite-side exit marker. The landing
+  must support the creature's full physical footprint and clearance. Unsupported upper
+  entry/exit portions use mounting/dismounting animation and climbing costs, not
+  walking over empty space; they cannot become partial stops. The climbing visual
+  keeps a supporting hand at the ladder face while climbing. Ascent changes to
+  the upper-floor view at the top of the shaft, before stepping out; recovery
+  plants a supported foot on that floor instead of pulling the creature back
+  over the opening. Ladder action labels round distances to the nearest whole
+  foot for display only; routed costs and saved spending remain fractional.
+  A partial descending hold belongs
+  to the lower room, so the focused view and continuation controls follow it.
+  Owner and host-approved player traversal share the
+  same attachment and spending checks. Finish a ladder hold before switching back
+  to grid measurement. Grid ladder pricing is unchanged.
+  Other authored/generated ladder fixtures, broader geometry/body-size
+  coverage and new generic player wall-climbing commands remain separate work.
+  Rope passages deliberately use instant, door-like transfers in both measurement
+  profiles while a dedicated rope-climbing animation is unavailable. Rope movement
+  costs must be calculated and adjusted manually: using the rope does not deduct
+  movement or restore previously spent movement. The confirmation says **manual
+  cost**, not zero-foot/free travel. Normal approach, landing and occupancy checks
+  still apply to owner and host-approved player use.
+  Click the visible rope itself or the ground at its base; from the upper floor,
+  click its shaft opening. These targets do not require top-down access markers
+  and remain usable with no movement remaining. Walls and creatures still occlude
+  interaction.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
   poses before the next live movement chunk. A nearby building entrance still
   approaches a required physical doorstep before offering the crossing.
-  Full tread guides, remaining traversal rules and persistent partial
-  ladder/climb traversal remain in
+  Full tread guides, remaining traversal rules, other partial ladder
+  attachments and the strict indoor-outline timing acceptance remain in
   [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
   remain separate migration work.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**
@@ -437,8 +478,9 @@ Use **JSON backups** in the campaign picker or above an open board to:
 Snapshots include saved characters, source pins, layouts, resources, terrain,
 creatures and committed combat/history. They do not include bundled catalogs,
 host credentials, player invitation secrets or access assignments. Those access
-records are durable separately in `access.sqlite`; the host key is a separate
-private file. Protect the entire host data directory when making a whole-host
+records are durable separately in `access.sqlite`; secured hosts keep their host
+key in a separate private file, while keyless development does not need one.
+Protect the entire host data directory when making a whole-host
 backup, and stop the host before copying its SQLite files.
 
 The primary SQLite save and a JSON snapshot are separate acknowledgments.
@@ -693,7 +735,8 @@ node tools/local-host.js --port 3000 --public-origin https://table.example.com
 
 `TAVERNTABLE_PUBLIC_ORIGIN` provides the same setting. The proxy must preserve the
 public Host header and set `X-Forwarded-Proto: https`; proxy requests without the
-configured HTTPS origin are rejected. The actual Node listener stays bound to
+configured HTTPS origin are rejected. Do not use the development commands or
+`--dev` for this shared host. The actual Node listener stays bound to
 loopback. Player cookies are HttpOnly/SameSite and Secure for the public origin;
 host administration sign-in is allowed only directly on the host computer.
 Private invitation secrets use URL fragments and are removed from the address
@@ -811,6 +854,30 @@ Open **Map creation**, scroll to **Terrain Tools** and enable **Terrain Mode**.
 Elevation colors are an editing
 aid only: turning the mode off restores the normal grid color or the selected
 biome palette while keeping the edited heights.
+
+**Difficult ground** paints explicit five-foot map cells; **Erase difficulty**
+removes those manual markings. The ochre tint follows existing terrain faces:
+it does not change heights or fill openings. Painting supports the same
+preview, cancel, Undo/Redo and automatic saving as other terrain edits.
+Appearance or biome alone never implies a movement penalty.
+
+Physical walking charges one extra movement foot for each foot actually inside
+difficult ground, including curved paths and fractional affordable stops.
+Grid movement charges the entered difficult cells and keeps existing wall routes.
+Overlapping paint and spell areas do not stack this penalty. Crawling adds its
+own cost rather than doubling the terrain penalty. Ordinary flight and the
+instant, manually charged rope policy are unchanged.
+
+New casts of Grease, Entangle, Ice Storm, Black Tentacles, Blade Barrier,
+Earthquake, Insect Plague, Sleet Storm, Spike Growth and Web automatically
+contribute their reviewed area on the **targeted map only**. Existing templates
+show the temporary area. Expiry, concentration ending/replacement, **End spell**
+and Undo remove only the appropriate spell-owned coverage, never DM paint.
+Older untagged saved visuals remain visual-only; recast or mark their ground
+explicitly. Manual erasing does not cancel an active spell's coverage.
+Cross-room/floor propagation, partial/conditional changes, nonstandard costs such
+as Plant Growth, and remaining climbing/swimming/squeezing, dedicated-speed and
+terrain-ignoring feature rules require manual adjudication pending the rules audit.
 
 Raise, Lower and Wall now preview the complete gesture without changing
 gameplay heights. Release on the board to commit it as one edit. Escape, losing
@@ -971,10 +1038,21 @@ still block obscured openings.
 - Click solid wall to choose a handhold and climb to that point. Actual wall-climb/down
   clips play through intermediate positions; long climbs stop at paid safe
   holds and can continue on later turns.
-- While held, click ground or a supported platform for **Climb down/onto surface**
+- In grid mode while held, click ground or a supported platform for **Climb down/onto surface**
   or **Drop**. After reaching the ground, any remaining approach uses ordinary
   movement. A new wall or ground destination can redirect the current climb at
   its next safe checkpoint, without resetting movement or revisiting a window.
+- In the physical preview, owner-side same-map floor clicks automatically approach,
+  climb, play the complete supported mantle/recovery and continue to the exact
+  selected floor point. Short solid and sculpted ledges use the authored short
+  climb rather than requiring a full-height hanging pose. Walking down a real
+  supported wall reverses the recovery/mantle and uses the downward climbing cycle;
+  running off an edge uses a clear physical fall and landing instead.
+  Mandatory mounts and supported landings must be affordable as a unit. Otherwise
+  stop on supported ground or at a real fractional grip. Reopening or starting a
+  turn never replays the unfinished journey: select a new destination to continue.
+  Cross-area/window transfers remain separately confirmed. Generic player
+  wall-climbing commands and wider elevated-surface guides remain separate work.
 - Same-wall lateral routes currently reuse the available climbing clips; dedicated
   sideways animations and general corner traversal remain future work.
 - Window gaps are not imaginary handholds. A downward route can explicitly
@@ -988,6 +1066,9 @@ still block obscured openings.
   Prompts keep only the action confirmation and movement/error feedback, without
   explanatory falling-rule paragraphs.
   Upward/sideways gaps still require a supported route.
+  For damaging physical gaps, **Go around** is offered when a validated paid
+  solid-wall detour exists. Harmless physical gaps do not add another confirmation;
+  grid mode retains its existing confirmations.
 
 Stable grips reference physical geometry, not an original window, and survive
 save/reopen and map-focus changes. A following view switches to the destination
@@ -1005,6 +1086,11 @@ release does not use flying speed itself to cancel the fall. Existing flight
 **Drop** uses that same pipeline. Falls through upper-floor holes find real
 support on lower maps, committing the landing and damage together. A failed
 landing save stays unresolved and offers Retry without rolling or damaging twice.
+Owner-side ordinary falls complete the physical landing and impact/prone
+presentation before requesting damage dice. Only an available supported
+pre-descent protection choice, such as Slow Fall, pauses the descent. Landing
+resolution uses the existing atomic HP/condition/placement commit; a failed save
+reuses the same roll and does not charge movement twice.
 
 Balconies are clickable elevated slabs with physical railings, not cosmetic
 attachments. Existing surface navigation handles walking on them; valid wall
@@ -1224,7 +1310,7 @@ or a building in **Connect to**. Access coordinates are relative to the cellar
 centre; after placement, **Place access on map** positions the hatch on the
 ground-floor plane. The landing/hatch and stair run must fit their connected maps
 and have real body clearance. A failed edit leaves the previous geometry intact.
-Ladders use the climbing animations and normal doubled vertical movement cost;
+Ladders use climbing animations and cost one foot of movement per foot of travel;
 long routes may need more movement or Dash.
 
 **Show underground** is available under **Map creation > Terrain Tools > View**
@@ -1561,7 +1647,9 @@ top-down view; doors, hatches and access points remain usable without visible
 indicators. Without a selected creature, the DM can use an
 access point to view its destination, even through a closed or locked door,
 without moving creatures or changing the door. Players still need an authorized
-character to travel. New ladders and ropes have lower-floor fixtures;
+character to travel. Ropes transfer instantly, without a climbing animation;
+calculate and adjust their movement cost manually. Rope use itself neither spends
+nor replenishes movement. New ladders and ropes have lower-floor fixtures;
 they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and
@@ -1703,11 +1791,139 @@ avoid duplicate weapons.
 
 Successful standing, grounded weapon attacks and spells also play the matching
 visual action after their rules and resource costs are committed. Unarmed
-strikes use Punch, melee weapons use a generic sword strike, ranged weapons use
-a generic ranged gesture, and spells use Quick Spell. These are presentation
-only; the chosen displayed weapon does not change which attack is used.
+strikes use a kick whenever any weapon is equipped; punches are reserved for
+weaponless combatants. A carried but unequipped weapon does not count.
+Previously committed left-hand strikes remain compatible with saved/shared
+playback, but are no longer chosen for new armed unarmed attacks.
+Occupied arms retain their entering guard. Equipment and unarmed attack costs/damage
+do not change, and the chosen motion is committed once for shared playback.
+Compatible one-handed sword and axe appearances
+use a four-variant pool: complete UAL1 `Sword_Attack` and
+`Sword_Attack_Standing` cycles plus distinct UAL2 B/C cuts with authored
+recovery. Modular cuts blend into their opening poses while their strike
+clocks remain paused, then play the complete strike; the transition no longer
+consumes the opening attack frames. Short blades (daggers and handaxes) use the
+stepping cycle rather than translating a standing attack across the floor.
+The generic Sword Strike
+preview also uses the complete standing cycle. The incompatible UAL2 A cut
+remains readable for saved visuals but is not selected automatically.
+Each committed use saves one variant, avoids the
+previous variant when alternatives exist, and shares that exact choice with
+players; duplicate requests and reopening do not choose it again. Other melee
+weapons retain the generic strike, ranged weapons use a generic ranged gesture,
+and spells use Quick Spell. A weapon's first configured mode wins when any
+candidate is viable in that mode, so an adjacent melee target takes precedence
+over an earlier distant thrown candidate for a dagger. Explicit thrown modes
+remain selectable and still use the generic ranged presentation; dedicated
+throw/projectile animation remains future work.
+These are presentation only; the chosen displayed weapon does not change which
+attack is used.
+
+While combat is active, all eligible humanoid sprites on the map use a
+weapon/class-appropriate ready guard, not just the creature taking its turn.
+Selected equipment takes precedence: melee, two-handed, ranged and shield
+profiles are available. Empty-handed casters wait in a neutral, hands-down
+stance and raise their hands when they cast; other unarmed creatures use a
+fighting guard. Attacks and hit reactions return to
+that guard. Ending a turn does not relax the map; ending combat does.
+Movement, prone recovery, furniture and flight keep their own pose handling.
+The visible weapon hand also uses an authored, retargeted finger grip outside
+combat; empty hands retain their animation and unequipping restores it.
+The handle is centred on its actual mesh cross-section and fitted into the
+posed hand's grasp cavity, outside the palm volume with opposing skin contact.
+Handle girth is fitted separately from blade length, including for daggers.
+Only handle geometry is adjusted: blade/axe/pick heads retain their authored
+width, and a minimum useful shaft size prevents needle-thin weapon silhouettes.
+These are visual poses, not the Ready action or an AC/resource bonus.
+Guard/model availability are separate: this does not add missing weapon models.
+Dedicated combat-entry/draw and exit sequences remain tracked in the TODO.
+
+Single-target, single-strike blade and supported unarmed attacks retain the kept natural d20 and
+compare the attack total against the target's current effective AC. Natural 1
+misses, natural 20 hits, and ties hit. An available Shield spell, custom defensive
+reaction or readied decision can leave a hit pending. The defender's sheet then
+offers **React or Pass**; the strike waits rather than playing premature contact.
+An attention-catching reaction popout also opens automatically for the assigned
+target owner and the DM, including player-owned targets, without opening the
+target's sheet. The popout confirms the reaction and any spell slot directly.
+Later/Escape only snoozes the popout; the pending-reaction button reopens it.
+It closes when another controller resolves the same decision. Owners of multiple
+characters are notified for an eligible target even when observing another
+character; control changes to that defender only after they confirm a choice,
+through the existing observer authorization.
+Confirming Shield pays its normal Reaction and spell-slot/resource cost, adds
+non-stacking +5 effective AC, updates the sheet and finalizes against that AC.
+The bonus expires when the caster starts their next turn, or can be ended early
+without refunding resources. Higher slots do not increase the bonus. Passing
+spends no Reaction or movement; unsupported defensive effects must be resolved
+manually before passing. Irrelevant reaction spells such as Counterspell do not
+delay a weapon hit.
+Finalization reuses the original kept roll and selected animation, persists one
+outcome and shares one final strike across clients/retries. Resolve the decision
+before moving, advancing turns or making another attack. Finalized defensive
+exchanges are not reversible with action Undo; manual DM corrections remain
+available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
+Removing a participant cancels the unplayed exchange explicitly in history,
+without inventing a hit/miss or leaving the decision window stuck.
+Broader attack families and matched shield/deflection choreography are still pending.
+For supported adjacent, standing, grounded hits, the displayed cutting edge or
+actual striking hand/foot skin is aligned to the target's posed skin using a bounded, clearance-checked visual
+lunge/turn. The authored impact pose is rendered even at uneven frame rates,
+then a trimmed hit reaction begins. Neither canonical placement/facing nor
+movement or Reaction resources change. Misses receive no paired hit reaction.
+The four reviewed automatic blade variants can pair a confirmed ordinary miss
+with stationary, height-matched evasion. The existing stat owner exposes AC
+contributions: avoidance is selected only below the known base/Dexterity threshold,
+not for a miss caused only by armor, a shield, magic or an unknown statblock AC.
+Natural ones, incapacitated/prone/restrained/grappled defenders and zero walking
+speed never invent an active dodge; supported standing misses can instead use a
+checked attacker whiff while the target remains still. The stationary intent and
+nominal attack profile are committed once, saved and shared. A deterministic
+planner fits a lean and torso turn away from the incoming swing for a higher
+threat, with a small knee bend and planted feet, or an in-place hop for a
+lower sweep. Both are fitted to the actual weapon and defender proportions. The hop uses a
+whole-body takeoff, tuck and landing, temporarily leaving the entering guard
+before blending back to it.
+Both actors use one timeline; the actual metal sweep must clear the posed skin
+by at least 0.02 tile throughout. Posed bounds filter out distant skin triangles
+before exact intersection tests. Misses aim close past the body rather than
+forcing a hit trajectory and then requiring a large escape. The defender's
+horizontal anchor never moves: sway feet remain planted, hops have only cosmetic
+vertical height, and neither uses a sidestep or walk-back. Supported floor/body
+space and headroom are checked, including a fresh space check before playback
+starts. Canonical placement, AC, movement, Reaction,
+damage and HP remain unchanged.
+An unsafe or stale pair reports unavailable instead of playing false contact.
+Posed skin snapshots refresh skeletal bind matrices after relocation, so all
+reviewed hit variants can align and trigger their timed reaction on the real map
+rather than aiming at stale body coordinates.
+For complete cycles, alignment waits through planted anticipation, moves during
+the authored step, holds through the post-strike plant and returns during
+recovery footwork rather than continuously sliding throughout the animation.
+The stepping cycle's lower-body return retraces its working approach; upper-body
+recovery continues forward. This avoids driving the body backward against
+forward-travelling recovery feet. These are retargeted playback adaptations;
+the original animation assets remain unchanged.
+Connected punches use the reviewed authored lower-body approach, the complete
+punch at the reached stance, and the same step reversed for recovery. The body
+finishes approaching before the fist strikes. Impact markers are measured from
+the real limb extension, and the defender flinches at the exact contact frame.
+Unpaired misses keep the in-place strike and never borrow a hit lunge or hit reaction.
+Targeting rings/range outlines use depth-tested indicators beneath creature
+artwork, not foreground overlays; airborne/projection heights are retained.
+Damage/HP application remains manual. Other dodge directions, physical shield
+blocks, deflections, matched unarmed defences, unsupported natural attack families,
+ranged outcomes and spell-attack choreography remain future work.
+AC-0 training targets still do not flinch on natural-1 misses; ordinary
+confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet
-available for prone or airborne attacks. Authorized players see visible
+available for prone or airborne attacks.
+Restart an already running local host and reload its clients after this update
+so both sides load the new command registrations.
+Automatic animation playback checks pose availability first; an unavailable
+grounded animation is reported in the sheet without turning a valid airborne
+spell cast into a rendering error or ending inherent flight.
+Authorized players see visible
 creatures' weapon appearances and committed animations without receiving their
 private inventories.
 
@@ -1858,14 +2074,11 @@ their assigned records; opening a sheet never changes their active observer.
   existing actor rather than copying or teleporting it.
 - Unplaced sheets edit saved character data, not world movement, targeting,
   standing, rolls, rests or combat actions. Place the character to use those controls.
-- **Next sprite** chooses a canonical palette appearance for placement. A placed
-  sprite or a choice made in this workspace supplies its known model; otherwise
-  explicitly choose **Next sprite** before **Place** is enabled. Portraits do not
-  select a 3D model. A placed
-  sprite's appearance and saved character portraits/artwork retain their existing
-  scene and backup persistence. An unplaced next-placement choice is **workspace
-  session only**, not a permanent character-model preference or a field in character
-  JSON. No existing sprite or portrait is replaced by changing that choice.
+- **Creature type** sets the saved appearance when creating a character.
+  **Remove from map** saves the current sprite's model if the character lacks a
+  saved appearance. It never replaces an existing choice. An unplaced record with
+  no saved appearance cannot use **Place**; neither its portrait nor the current
+  palette selection supplies a model.
 
 The **System Reference Document (SRD)** is published, reusable D&D rules content,
 not the complete paid rulebooks. The local **2014 SRD** compendium contains
@@ -2043,6 +2256,11 @@ larger; their edition-specific contest/save and outcomes remain manual.
   Allocate all Magic Missile darts, Scorching Ray rays or Eldritch Blast beams
   before confirming. Each attack projectile rolls separately; damage rolls and
   applying the results remain manual.
+- **Applicable choices:** the DM target popout lists only legal creature targets
+  for the selected attack/spell mode, grouped as Hostile, Friendly and Neutral.
+  Legal long-range targets remain available with their disadvantage warning;
+  valid beneficial self targets remain available too. Targets that become invalid
+  are removed from the selection with an explanation, without spending the use.
 - **Choose casting level:** levelled spells select their slot in this same popup,
   not on the spell card. Existing targets and locked areas are retained while the
   preview updates. If changing level makes an allocation too large or incomplete,
@@ -2170,9 +2388,11 @@ points rather than full creature volumes. Cover checks use terrain columns and
 transformed structure bounds, not doors/openings, partial-cover AC/save bonuses or
 other creatures as cover. Confirm boundary cases and large-creature emanation
 coverage manually. 2014 Fireball/Fog Cloud corner-spreading coverage is explicitly
-flagged for manual confirmation, not simulated propagation. Lingering areas are
-**visual only**: they do not automatically obscure vision, alter movement, deal
-damage, make saves or apply/end conditions. Spell-wall templates do not create
+flagged for manual confirmation, not simulated propagation. Most lingering areas
+are **visual only**. Reviewed difficult-terrain sources additionally affect ground
+movement on their targeted map as described under Terrain editing. Areas do not
+automatically obscure vision, deal damage, make saves or apply/end conditions.
+Spell-wall templates do not create
 terrain, collision, physical cover or openings. Summoning markers do not instantiate
 creature stat blocks or automate commands; multiple creature positions and counts
 remain manual. Later Sunbeam/Call Lightning attacks, automatic cloud drift and
@@ -2489,6 +2709,12 @@ creatures. Solid plant/structure corners and cliff corners remain blocked;
 cliffs require a face-on approach. Flight uses the same distinction at the
 creatures' actual overlapping altitude. The opt-in physical preview instead uses
 the routed-distance contours described above, not cell-priced steps.
+
+Connections, window/wall climbs and logical landings use the same size-based
+blocked-space calculation as physical walking. A Small creature still occupies
+five feet despite its shorter body; a Large creature occupies ten feet.
+This is separate from physical body clearance. Size-dependent ground-body
+dimensions and explicit squeezing remain follow-ups in [TODO.md](./TODO.md).
 
 **Facing:** left-click and drag directly on an idle creature to turn it to one of
 eight grid-relative directions. The heading follows the drag in both perspective

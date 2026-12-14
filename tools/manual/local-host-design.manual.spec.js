@@ -6575,6 +6575,443 @@ test('the native open smithy has usable entrances and a roofless workshop for ho
   }
 });
 
+test('Alder Court keeps the revised hall, native archives and playable stairs after reopening', async ({
+  page,
+  browser,
+}) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  setBrowserTestTimeout(360000);
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-alder-court-'));
+  const campaignName = 'Alder Court playable fixture';
+  let protectedHost;
+  let playerContext;
+  async function signInToHost() {
+    const host = launchHearthfoldHost(directory);
+    protectedHost = host.childProcess;
+    const url = await host.ready;
+    await page.goto(url);
+    const login = page.getByRole('dialog', { name: 'Sign in to TavernTable' });
+    await login
+      .getByLabel('Host access key')
+      .fill((await fs.readFile(path.join(directory, 'host-access-key'), 'utf8')).trim());
+    await login.getByRole('button', { name: 'Sign in as host' }).click();
+    return url;
+  }
+  try {
+    await signInToHost();
+    const picker = page.getByRole('dialog', { name: 'Choose your campaign' });
+    await picker.getByLabel('Campaign name', { exact: true }).fill(campaignName);
+    await picker.getByLabel('Campaign ruleset').selectOption('2014');
+    await picker.getByRole('button', { name: 'Create & open campaign' }).click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    await page.evaluate(async () => {
+      const { generateAlderCourtReview } =
+        await import('/src/campaigns/CampaignBiomeGeneration.js');
+      await generateAlderCourtReview(window.gameManager);
+      await window.gameManager.placeableMeshPool.whenSettled();
+    });
+    const maps = page.locator('.campaign-map-controls');
+    await maps.locator('summary').click();
+    const movement = maps.getByLabel('Movement measurement');
+    await movement.selectOption('physical');
+    await expect(movement).toBeEnabled();
+    await expect(movement).toHaveValue('physical');
+    await maps.locator('summary').click();
+
+    const fixture = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      const { changeCampaignDoor } = await import('/src/campaigns/CampaignDoorActions.js');
+      const { changeCampaignView, travelCampaignConnection } =
+        await import('/src/campaigns/SceneWorld.js');
+      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+      const { placementPose, CharacterPlacementError } =
+        await import('/src/campaigns/CharacterPlacementGeometry.js');
+      const { ConnectionUnavailableError } =
+        await import('/src/campaigns/CampaignConnectionGeometry.js');
+      const { loadRevisedAlderCourt } = await import('/src/campaigns/HearthfoldCastleSources.js');
+      const source = await loadRevisedAlderCourt();
+      const shelfKey = source.models.find(
+        ({ source }) => source === 'HF_Fur_Bookshelf_Full_01'
+      ).modelKey;
+      const world = gm.campaignWorld;
+      const door = world.getConnections().find(({ name }) => name === 'Great Hall door');
+      const [{ mapId: receptionId }, { mapId: hallId }] = door.ends;
+      const groundId = world
+        .listMaps()
+        .find(({ name }) => name === 'Round library and archive intake').id;
+      const stair = world.getConnections().find(({ name }) => name === 'Round library stairs');
+      const upperId = stair.ends.find(({ mapId }) => mapId !== groundId).mapId;
+      const library = gm.characterServices.library;
+      async function placeAtApproach(connection, characterId) {
+        const mapId = gm.campaignMapId;
+        const { positionFeet: origin } = connection.ends.find((end) => end.mapId === mapId);
+        const cells = [-1, 0, 1]
+          .flatMap((dx) =>
+            [-1, 0, 1].map((dz) => [Math.floor(origin.x / 5) + dx, Math.floor(origin.z / 5) + dz])
+          )
+          .sort(
+            (a, b) =>
+              Math.hypot(a[0] * 5 + 2.5 - origin.x, a[1] * 5 + 2.5 - origin.z) -
+              Math.hypot(b[0] * 5 + 2.5 - origin.x, b[1] * 5 + 2.5 - origin.z)
+          );
+        const scene = world.save();
+        const geometry = gm.terrainEngine.geometry;
+        const failures = [];
+        for (const [gridX, gridY] of cells) {
+          try {
+            const pose = placementPose(gm, scene, world, mapId, gridX, gridY, null, {
+              activeGeometry: geometry,
+            });
+            world.planConnection(connection.id, mapId, pose.world, { geometry });
+          } catch (error) {
+            if (
+              !(error instanceof CharacterPlacementError) &&
+              !(error instanceof ConnectionUnavailableError)
+            )
+              throw error;
+            failures.push(error.message);
+            continue;
+          }
+          const { token } = await placeSavedCharacter(gm, characterId, gridX, gridY, {
+            appearance: 'knight',
+          });
+          return token;
+        }
+        throw new Error(`${connection.name} has no actor approach: ${failures.join('; ')}`);
+      }
+
+      await changeCampaignView(gm, { mapId: receptionId });
+      const { scene: renderScene } = gm.threeSceneManager;
+      const leafSizes = () =>
+        ['left', 'right'].map((side) => {
+          const mesh = renderScene.getObjectByName(`MapDoors:${door.id}:${side}`);
+          if (!mesh?.visible || !mesh.material.map)
+            throw new Error(`The Great Hall door lost its native ${side} leaf`);
+          mesh.geometry.computeBoundingBox();
+          const { min, max } = mesh.geometry.boundingBox;
+          return { x: max.x - min.x, z: max.z - min.z };
+        });
+      if (!leafSizes().every(({ x, z }) => x > z * 2))
+        throw new Error('Both closed leaves must span the ceremonial opening');
+      await changeCampaignDoor(gm, door.id, { open: true });
+      if (!leafSizes().every(({ x, z }) => z > x * 2))
+        throw new Error('Both native leaves must turn away from the passage when opened');
+      const characterId = await library.create('Visiting archivist');
+      await library.flush();
+      const reader = await placeAtApproach(door, characterId);
+      const doorTravel = await travelCampaignConnection(gm, reader, door.id);
+      if (gm.campaignMapId !== hallId || doorTravel.mapId !== hallId)
+        throw new Error('The receiving door did not load the separate Great Hall');
+      await gm.placeableMeshPool.whenSettled();
+      const instances = (name) => {
+        const key = source.models.find(({ source }) => source === name).modelKey;
+        return gm.placeableMeshPool._metadata.get(key)?.size;
+      };
+      const tables = instances('HF_Cas_Table_Feast_Long_01');
+      const hallLights = instances('HF_Cas_Chandelier_Iron_Ring_01');
+      const ties = world
+        .getMapSnapshot(hallId)
+        .terrain.geometry.volumes.filter(({ id }) => id.startsWith(`${hallId}:tie:`));
+      if (ties.length !== 5 || ties.some(({ bounds }) => Math.abs(bounds.min.y - 34) > 1e-6))
+        throw new Error('The Great Hall lost its measured roof clearance');
+      gm.terrainRebuilder.rebuild();
+      const { _boundaryWallCutaway: hallCutaway, three, camera } = gm.threeSceneManager;
+      if (!hallCutaway?.hidden.some(Boolean))
+        throw new Error('The Great Hall foreground walls did not use the wall cutaway');
+      const huntKey = source.models.find(
+        ({ source }) => source === 'HF_Cas_Tapestry_Hunt_01'
+      ).modelKey;
+      const hangings = hallCutaway.wallModels.find(({ key }) => key === huntKey);
+      if (hangings?.instances.length !== 4)
+        throw new Error('The loaded hunting tapestries did not join the room cutaway');
+      const hallBounds = gm.terrainEngine.geometry.getVolume(`${hallId}:hall:floor`).bounds;
+      const unit = gm.spatial.tileWorldSize / 5;
+      const middle = new three.Vector3(
+        ((hallBounds.min.x + hallBounds.max.x) / 2) * unit,
+        0,
+        (hallBounds.min.z + (hallBounds.max.z - hallBounds.min.z) * 0.55) * unit
+      );
+      const halfWidth = ((hallBounds.max.x - hallBounds.min.x) / 2) * unit;
+      const orbit = new three.OrthographicCamera(
+        -22 * unit * 5,
+        22 * unit * 5,
+        22 * unit * 5,
+        -22 * unit * 5,
+        0.1,
+        halfWidth * 12
+      );
+      const matrix = new three.Matrix4();
+      try {
+        for (const side of [-1, 1]) {
+          orbit.position.set(middle.x + side * halfWidth * 3, halfWidth * 2, middle.z);
+          orbit.lookAt(middle);
+          hallCutaway.update(orbit);
+          const direction = new three.Vector3(-side, 0, 0);
+          const origin = middle.clone().addScaledVector(direction, -halfWidth * 1.1);
+          origin.y = 5 * unit;
+          const firstWall = new three.Raycaster(origin, direction).intersectObject(
+            hallCutaway.mesh
+          )[0];
+          if (!firstWall || Math.sign(firstWall.point.x - middle.x) !== -side)
+            throw new Error('Orbiting did not hide only the hall wall in front of the camera');
+          for (const { index, position } of hangings.instances) {
+            hangings.object.getMatrixAt(index, matrix);
+            if ((matrix.determinant() === 0) !== (Math.sign(position.x - middle.x) === side))
+              throw new Error('A tapestry did not follow its own wall during the cutaway');
+          }
+        }
+      } finally {
+        hallCutaway.update(camera);
+      }
+      await changeCampaignView(gm, { mapId: groundId });
+      await gm.placeableMeshPool.whenSettled();
+      const projectionScene = gm.threeSceneManager.scene;
+      if (
+        ['MapProjectionTerrain', 'MapInteriorWalls'].some(
+          (name) => projectionScene.getObjectByName(name)?.visible
+        )
+      )
+        throw new Error('Other floors are still projected over the active archive');
+      const shelves = [...gm.placeableMeshPool._metadata.get(shelfKey).values()].filter(
+        ({ source }) => source?.modelKey === shelfKey
+      ).length;
+      const token = await placeAtApproach(stair, characterId);
+      if (reader.id !== token.id) throw new Error('The approach did not preserve the same sprite');
+      const ascent = await travelCampaignConnection(gm, token, stair.id);
+      if (gm.campaignMapId !== upperId || ascent.mapId !== upperId)
+        throw new Error('The archivist did not reach the upper library');
+      await gm.placeableMeshPool.whenSettled();
+      const stairRelief = gm.threeSceneManager.scene.getObjectByName(
+        `MapInteriorWalls:${groundId}:stairs`
+      );
+      if (!stairRelief?.visible || !stairRelief.geometry.getAttribute('position').count)
+        throw new Error('The separate upper library lost the real stairwell treads');
+      await gm.sceneAutosave.flush();
+      const invite = await library.store.sessionCall('createInvite', [
+        gm.campaign.id,
+        { name: 'Alder Court player' },
+      ]);
+      await library.store.sessionCall('assignCharacter', [
+        gm.campaign.id,
+        invite.id,
+        characterId,
+        true,
+      ]);
+      const porchDoor = world
+        .getConnections()
+        .find(({ name }) => name === 'Receiving & waiting door');
+      const porchId = porchDoor.ends[0].mapId;
+      await changeCampaignView(gm, { mapId: porchId });
+      await changeCampaignDoor(gm, porchDoor.id, { open: true });
+      const guestId = await library.create('Visiting envoy');
+      await library.flush();
+      const envoy = await placeAtApproach(porchDoor, guestId);
+      await changeCampaignDoor(gm, porchDoor.id, { open: false });
+      const guestInvite = await library.store.sessionCall('createInvite', [
+        gm.campaign.id,
+        { name: 'Alder Court visitor' },
+      ]);
+      await library.store.sessionCall('assignCharacter', [
+        gm.campaign.id,
+        guestInvite.id,
+        guestId,
+        true,
+      ]);
+      await changeCampaignView(gm, { focusTokenId: token.id });
+      await gm.sceneAutosave.flush();
+      return {
+        groundId,
+        upperId,
+        porchId,
+        receptionId,
+        hallId,
+        porchDoorId: porchDoor.id,
+        envoyId: envoy.id,
+        guestId,
+        guestInvitation: guestInvite.invite,
+        tokenId: token.id,
+        upstairs: { ...token.world },
+        doorId: door.id,
+        stairId: stair.id,
+        shelves,
+        shelfKey,
+        tables,
+        hallLights,
+        invitation: invite.invite,
+      };
+    });
+    expect(fixture.shelves).toBe(60);
+    expect(fixture.tables).toBe(8);
+    expect(fixture.hallLights).toBe(4);
+    await stopFixtureHost(protectedHost);
+    const url = await signInToHost();
+    await picker
+      .locator('article', { hasText: campaignName })
+      .getByRole('button', { name: 'Open', exact: true })
+      .click();
+    await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+    const restored = await page.evaluate(({ tokenId, doorId }) => {
+      const gm = window.gameManager;
+      const scene = gm.campaignWorld.save();
+      return {
+        mapId: gm.campaignMapId,
+        actor: scene.creatures.find(({ id }) => id === tokenId),
+        open: scene.connections.find(({ id }) => id === doorId)?.open,
+        walking: gm.campaignWorld.getMovementRules().walking,
+      };
+    }, fixture);
+    expect(restored).toMatchObject({
+      mapId: fixture.upperId,
+      actor: { mapId: fixture.upperId },
+      open: true,
+      walking: 'physical',
+    });
+    for (const axis of ['x', 'y', 'z'])
+      expect(restored.actor.pose.world[axis]).toBeCloseTo(fixture.upstairs[axis], 7);
+
+    playerContext = await createBrowserContext(browser);
+    const player = await playerContext.newPage();
+    await openPlayerPage(
+      player,
+      `${url}/player.html#invite=${encodeURIComponent(fixture.invitation)}`
+    );
+    await player.waitForFunction(
+      ({ upperId, tokenId, shelfKey }) => {
+        const gm = window.gameManager;
+        return (
+          gm.campaignMapId === upperId &&
+          gm.placedTokens.some(({ id }) => id === tokenId) &&
+          gm.placeableMeshPool._metadata.get(shelfKey)?.size >= 24
+        );
+      },
+      fixture,
+      { timeout: 60000 }
+    );
+    expect(
+      await player.evaluate(
+        (id) =>
+          window.gameManager.threeSceneManager.scene.getObjectByName(`LogicalPassage:${id}`) !==
+          undefined,
+        fixture.stairId
+      )
+    ).toBe(false);
+    await clickLogicalStair(player, fixture.stairId);
+    const useStairs = player
+      .getByRole('dialog', { name: 'Traversal options' })
+      .getByRole('button', { name: /^Use stairs/ });
+    await expect(useStairs).toBeEnabled();
+    await useStairs.click();
+    await player.waitForFunction(
+      ({ groundId, tokenId }) => {
+        const gm = window.gameManager;
+        return (
+          gm.campaignMapId === groundId &&
+          gm.placedTokens.some(({ id, mapId }) => id === tokenId && mapId === groundId)
+        );
+      },
+      fixture,
+      { timeout: 60000 }
+    );
+    await waitForPlayerCheckpoint(player, page);
+    await expectNoSceneErrors(player);
+    await playerContext.close();
+    playerContext = await createBrowserContext(browser);
+    const visitor = await playerContext.newPage();
+    await openPlayerPage(
+      visitor,
+      `${url}/player.html#invite=${encodeURIComponent(fixture.guestInvitation)}`
+    );
+    const beforeOpening = await visitor.evaluate(({ porchDoorId }) => {
+      const gm = window.gameManager;
+      return {
+        maps: gm.campaignWorld.listMaps().map(({ id }) => id),
+        hit: !!gm.threeSceneManager.scene.getObjectByName(
+          `LogicalPassageOpeningHit:${porchDoorId}`
+        ),
+      };
+    }, fixture);
+    expect(beforeOpening).toEqual({ maps: [fixture.porchId], hit: true });
+    await visitor.evaluate((id) => {
+      window.gameManager.playerApplication.traversalPopup.open(id, { clientX: 350, clientY: 300 });
+    }, fixture.porchDoorId);
+    const localDoor = visitor.getByRole('dialog', { name: 'Traversal options' });
+    await localDoor.getByRole('button', { name: 'Open door', exact: true }).click();
+    const enter = localDoor.getByRole('button', { name: /^(Enter|Go through)/ });
+    await expect(enter).toBeEnabled();
+    await enter.click();
+    await visitor.waitForFunction(
+      ({ receptionId, envoyId }) =>
+        window.gameManager.campaignMapId === receptionId &&
+        window.gameManager.placedTokens.some(
+          ({ id, mapId }) => id === envoyId && mapId === receptionId
+        ),
+      fixture
+    );
+    await page.evaluate(async ({ doorId, envoyId, guestId, receptionId }) => {
+      const gm = window.gameManager;
+      const { changeCampaignDoor } = await import('/src/campaigns/CampaignDoorActions.js');
+      const { changeCampaignView } = await import('/src/campaigns/SceneWorld.js');
+      const { placeSavedCharacter } = await import('/src/campaigns/SavedCharacterPlacement.js');
+      await changeCampaignDoor(gm, doorId, { open: false });
+      await changeCampaignView(gm, { mapId: receptionId, focusTokenId: envoyId });
+      const door = gm.campaignWorld.getConnections().find(({ id }) => id === doorId);
+      const { positionFeet } = door.ends.find(({ mapId }) => mapId === receptionId);
+      await placeSavedCharacter(
+        gm,
+        guestId,
+        Math.floor(positionFeet.x / 5),
+        Math.floor(positionFeet.z / 5),
+        { appearance: 'knight' }
+      );
+      await gm.sceneAutosave.flush();
+    }, fixture);
+    await visitor.waitForFunction(({ doorId, envoyId, hallId, receptionId }) => {
+      const gm = window.gameManager;
+      const actor = gm.placedTokens.find(({ id }) => id === envoyId);
+      if (
+        !actor ||
+        gm.campaignMapId !== receptionId ||
+        gm.campaignWorld.listMaps().some(({ id }) => id === hallId)
+      )
+        return false;
+      const door = gm.campaignWorld.getLogicalPassages(receptionId).find(({ id }) => id === doorId);
+      return (
+        door?.open === false &&
+        Math.abs(actor.world.z - (door.pointFeet.z * gm.spatial.tileWorldSize) / 5) <=
+          gm.spatial.tileWorldSize &&
+        ['left', 'right'].every(
+          (side) =>
+            gm.threeSceneManager.scene.getObjectByName(`MapDoors:${doorId}:${side}`)?.visible
+        )
+      );
+    }, fixture);
+    await visitor.evaluate((id) => {
+      window.gameManager.playerApplication.traversalPopup.open(id, { clientX: 350, clientY: 300 });
+    }, fixture.doorId);
+    await localDoor.getByRole('button', { name: 'Open door', exact: true }).click();
+    await localDoor.getByRole('button', { name: /^(Enter|Go through)/ }).click();
+    await visitor.waitForFunction(({ doorId, hallId }) => {
+      const gm = window.gameManager;
+      return (
+        gm.campaignMapId === hallId &&
+        ['left', 'right'].every(
+          (side) =>
+            gm.threeSceneManager.scene.getObjectByName(`MapDoors:${doorId}:${side}`)?.visible
+        )
+      );
+    }, fixture);
+    await expectNoSceneErrors(visitor);
+    await expectNoSceneErrors(page);
+  } finally {
+    await playerContext?.close();
+    await stopFixtureHost(protectedHost);
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
 const sceneryCases = BIOME_GENERATION_FAMILIES.flatMap((family) =>
   family.key === 'underground'
     ? family.variants.map((variant) => ({

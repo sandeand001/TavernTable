@@ -308,7 +308,11 @@ function isFacingLocked(token) {
 
 function _isManualMotionInProgress(token) {
   const state = this._getManualAnimationState(token);
-  return !!(state?.blocksMovement || (state?.coverPlacement && !state.coverPlacement.held));
+  return !!(
+    this._combatContacts?.get(token)?.playing ||
+    state?.blocksMovement ||
+    (state?.coverPlacement && !state.coverPlacement.held)
+  );
 }
 
 function releaseManualActionForFacing(token) {

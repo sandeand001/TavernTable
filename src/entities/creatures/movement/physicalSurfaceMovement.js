@@ -8,6 +8,8 @@ import {
   clearFloorSegment,
   shapeSurfaceRoute,
   SURFACE_BODY_RADIUS_FEET,
+  surfaceMovementCost,
+  surfaceMovementMultiplier,
 } from '../../../terrain/SurfaceNavigation.js';
 import { createPhysicalMovementPlan } from '../physicalMovementPath.js';
 import { createWalkingCurveGeometry } from './walkingCurve.js';
@@ -21,7 +23,9 @@ export function planPhysicalSurfaceMovement({
   allowanceFeet,
   mapId,
   bodyHeightFeet = 5,
+  bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   prone = false,
+  costMultiplier = prone ? 2 : 1,
   isOccupied = () => false,
   canTraverse = () => true,
   incomingDirection = null,
@@ -29,6 +33,8 @@ export function planPhysicalSurfaceMovement({
 }) {
   if (!Number.isFinite(allowanceFeet) || allowanceFeet < 0)
     throw new Error('Physical movement requires a finite non-negative allowance');
+  if (!Number.isFinite(costMultiplier) || costMultiplier <= 0)
+    throw new Error('Physical movement requires a finite positive cost multiplier');
   if (typeof mapId !== 'string' || !mapId)
     throw new Error('Physical movement requires the owning map');
   if (
@@ -50,7 +56,9 @@ export function planPhysicalSurfaceMovement({
     },
     distanceMetric: 'physical',
     bodyHeightFeet,
+    bodyRadiusFeet,
     prone,
+    costMultiplier,
     isOccupied,
     canTraverse,
   };
@@ -60,9 +68,12 @@ export function planPhysicalSurfaceMovement({
       surfaceRange.geometry !== geometry ||
       surfaceRange.speed !== allowanceFeet ||
       surfaceRange.prone !== prone ||
+      surfaceMovementMultiplier(surfaceRange) !== costMultiplier ||
       surfaceRange.bodyHeightFeet !== bodyHeightFeet ||
+      (surfaceRange.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET) !== bodyRadiusFeet ||
       surfaceRange.isOccupied !== isOccupied ||
       surfaceRange.canTraverse !== canTraverse ||
+      surfaceRange.movementTerrain !== geometry.movementTerrain ||
       Math.hypot(
         surfacePoint(surfaceRange.start).x - start.x,
         surfacePoint(surfaceRange.start).y - start.y,
@@ -107,6 +118,7 @@ function surfacePoint(cell) {
 }
 
 function destinationCell(range, goal) {
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   const support = range.geometry.findSupport(goal.x, goal.z, {
     belowFeet: goal.y + 1e-6,
     clearanceFeet: range.bodyHeightFeet,
@@ -115,10 +127,10 @@ function destinationCell(range, goal) {
   const gridY = Math.floor(goal.z / FEET_PER_GRID_SQUARE);
   if (
     !support ||
-    goal.x < SURFACE_BODY_RADIUS_FEET ||
-    goal.z < SURFACE_BODY_RADIUS_FEET ||
-    goal.x > range.geometry.widthFeet - SURFACE_BODY_RADIUS_FEET ||
-    goal.z > range.geometry.depthFeet - SURFACE_BODY_RADIUS_FEET ||
+    goal.x < radius ||
+    goal.z < radius ||
+    goal.x > range.geometry.widthFeet - radius ||
+    goal.z > range.geometry.depthFeet - radius ||
     support.requiresTransfer ||
     Math.abs(support.heightFeet - goal.y) > 1e-5 ||
     range.isOccupied(gridX, gridY, goal.y, range.bodyHeightFeet)
@@ -152,7 +164,7 @@ function clearSurfaceConnector(range, from, target) {
   )
     return false;
   const height = Math.max(start.y, goal.y);
-  const radius = SURFACE_BODY_RADIUS_FEET;
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   return range.geometry.isSpaceClear({
     min: {
       x: Math.min(start.x, goal.x) - radius,
@@ -173,7 +185,12 @@ function directSurfacePlan(range, goal, options) {
   const start = surfacePoint(range.start);
   const span = Math.hypot(goal.x - start.x, goal.y - start.y, goal.z - start.z);
   if (span < 1e-8) return null;
-  target.rawCost = span * (range.prone ? 2 : 1);
+  target.rawCost = surfaceMovementCost(range, start, goal, span);
+  if (
+    range.geometry.movementTerrain?.active &&
+    target.rawCost > span * surfaceMovementMultiplier(range) + 1e-7
+  )
+    return null;
   target.cost = target.rawCost;
   target.distance = Math.hypot(goal.x - start.x, goal.z - start.z) / FEET_PER_GRID_SQUARE;
   return planSurfaceRoute(range, shapeSurfaceRoute(range, [target]), options);
@@ -183,7 +200,7 @@ function affordableConnector(range, from, target, incomingDirection, allowanceFe
   const start = surfacePoint(from);
   const goal = surfacePoint(target);
   const span = Math.hypot(goal.x - start.x, goal.y - start.y, goal.z - start.z);
-  const multiplier = range.prone ? 2 : 1;
+  const multiplier = surfaceMovementMultiplier(range);
   if (span * multiplier > allowanceFeet) return false;
   if (span < 1e-8 || Math.abs(goal.y - start.y) > 1e-7) return true;
   const steps =
@@ -199,9 +216,40 @@ function affordableConnector(range, from, target, incomingDirection, allowanceFe
     geometry: range.geometry,
     feetPerWorld: 1,
     bodyHeightFeet: range.bodyHeightFeet,
+    bodyRadiusFeet: range.bodyRadiusFeet,
     isOccupied: range.isOccupied,
     incomingDirection,
   });
+  if (range.geometry.movementTerrain?.active) {
+    /** @type {import('../physicalMovementPath.js').PhysicalStopState} */
+    const state = { kind: 'ground', mapId, surfaceId: target.surfaceId };
+    const firstSegment = {
+      from: { ...start },
+      to: { ...first },
+      costMultiplier: multiplier,
+      stopState: state,
+    };
+    /** @type {import('../physicalMovementPath.js').PhysicalSegmentInput[]} */
+    const raw = [
+      curve.kind === 'cubic'
+        ? { ...firstSegment, kind: 'cubic', control1: curve.control1, control2: curve.control2 }
+        : { ...firstSegment, kind: 'line' },
+    ];
+    if (steps > 1)
+      raw.push({
+        kind: 'line',
+        from: { ...first },
+        to: { ...goal },
+        costMultiplier: multiplier,
+        stopState: state,
+      });
+    const measured = createPhysicalMovementPlan({
+      segments: raw.flatMap((segment) => range.geometry.movementTerrain.split(segment)),
+      allowanceFeet: Number.MAX_SAFE_INTEGER,
+      startState: state,
+    });
+    return measured.costFeet <= allowanceFeet + 1e-7;
+  }
   if (curve.kind !== 'cubic') return true;
   const remaining = span * (1 - 1 / steps);
   const upper =
@@ -231,7 +279,8 @@ function affordableConnector(range, from, target, incomingDirection, allowanceFe
 }
 
 function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirection = null }) {
-  const { geometry, bodyHeightFeet, prone, isOccupied } = range;
+  const { geometry, bodyHeightFeet, bodyRadiusFeet, isOccupied } = range;
+  const costMultiplier = surfaceMovementMultiplier(range);
   const start = surfacePoint(range.start);
   /** @type {import('../physicalMovementPath.js').PhysicalSegmentInput[]} */
   const segments = [];
@@ -245,14 +294,16 @@ function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirectio
     };
     /** @type {import('../physicalMovementPath.js').PhysicalStopState} */
     const stopState = { kind: 'ground', mapId, surfaceId: cell.surfaceId };
-    const costMultiplier = prone ? 2 : 1;
     if (Math.abs(to.y - from.y) > MAX_STEP_HEIGHT_FEET + 1e-7)
-      throw new Error('This physical walking route needs a separate climb or fall');
+      throw new PhysicalRouteUnavailableError(
+        'This physical walking route needs a separate climb or fall'
+      );
     if (Math.abs(to.y - from.y) < 1e-7 && !geometry.isCurvedSupport?.(cell.surfaceId)) {
       const path = createWalkingCurveGeometry(from, to, {
         geometry,
         feetPerWorld: 1,
         bodyHeightFeet,
+        bodyRadiusFeet,
         isOccupied,
         incomingDirection: incoming,
       });
@@ -282,7 +333,9 @@ function planSurfaceRoute(range, route, { mapId, allowanceFeet, incomingDirectio
     from = to;
   }
   return createPhysicalMovementPlan({
-    segments,
+    segments: geometry.movementTerrain?.active
+      ? segments.flatMap((segment) => geometry.movementTerrain.split(segment))
+      : segments,
     allowanceFeet,
     startState: { kind: 'ground', mapId, surfaceId: range.start.surfaceId },
   });
@@ -330,7 +383,7 @@ export function createPhysicalSurfaceReachability(range, { mapId, incomingDirect
         const bound =
           (Math.hypot(point.x - origin.x, point.y - origin.y, point.z - origin.z) +
             Math.hypot(goal.x - point.x, goal.y - point.y, goal.z - point.z)) *
-          (range.prone ? 2 : 1);
+          surfaceMovementMultiplier(range);
         return bound <= range.speed + 1e-7;
       })
       .sort(
@@ -354,7 +407,7 @@ export function createPhysicalSurfaceReachability(range, { mapId, incomingDirect
       const prefix = prefixFor(seed);
       if (!prefix) continue;
       const span = Math.hypot(goal.x - seed.point.x, goal.y - seed.point.y, goal.z - seed.point.z);
-      const lowerBound = prefix.plan.costFeet + span * (range.prone ? 2 : 1);
+      const lowerBound = prefix.plan.costFeet + span * surfaceMovementMultiplier(range);
       if (
         lowerBound > range.speed + 1e-7 ||
         (best && lowerBound >= best.cost - 1e-7) ||
@@ -368,7 +421,7 @@ export function createPhysicalSurfaceReachability(range, { mapId, incomingDirect
       const suffixRange = { ...range, start: seed.cell };
       const suffixTarget = {
         ...target,
-        rawCost: span * (range.prone ? 2 : 1),
+        rawCost: surfaceMovementCost(range, seed.point, goal, span),
         distance: Math.hypot(goal.x - seed.point.x, goal.z - seed.point.z) / FEET_PER_GRID_SQUARE,
       };
       const suffix = planSurfaceRoute(suffixRange, shapeSurfaceRoute(suffixRange, [suffixTarget]), {
@@ -388,14 +441,14 @@ export function createPhysicalSurfaceReachability(range, { mapId, incomingDirect
         throw new Error('Physical reachability requires a finite supported destination');
       if (
         Math.hypot(goal.x - origin.x, goal.y - origin.y, goal.z - origin.z) *
-          (range.prone ? 2 : 1) >
+          surfaceMovementMultiplier(range) >
         range.speed
       )
         return false;
       const target = destinationCell(range, goal);
       if (!target) return false;
-      if (clearSurfaceConnector(range, range.start, target))
-        return affordableConnector(
+      if (clearSurfaceConnector(range, range.start, target)) {
+        const affordable = affordableConnector(
           range,
           range.start,
           target,
@@ -403,13 +456,15 @@ export function createPhysicalSurfaceReachability(range, { mapId, incomingDirect
           range.speed,
           mapId
         );
+        if (affordable || !range.geometry.movementTerrain?.active) return affordable;
+      }
       for (const seed of candidateSeeds(goal)) {
         const prefix = prefixFor(seed);
         if (
           !prefix ||
           prefix.plan.costFeet +
             Math.hypot(goal.x - seed.point.x, goal.y - seed.point.y, goal.z - seed.point.z) *
-              (range.prone ? 2 : 1) >
+              surfaceMovementMultiplier(range) >
             range.speed ||
           !clearSurfaceConnector(range, seed.cell, target)
         )

@@ -5,6 +5,59 @@ import { mappedWindowView } from '../../../../src/campaigns/CampaignLogicalPassa
 import { hearthfoldCityDefenceInteriorPlan } from '../../../../src/campaigns/HearthfoldCityDefencePlans.js';
 import { interiorStairLayout } from '../../../../src/campaigns/InteriorStairGeometry.js';
 
+test('public rope body and base targets stay bound to the correct visible fixture', () => {
+  const volumes = [5.5, 8.5].map((x, index) => ({
+    id: `rope-volume-${index}`,
+    operation: 'add',
+    bounds: { min: { x, y: 0, z: x }, max: { x: x + 0.2, y: 10, z: x + 0.1 } },
+  }));
+  const passages = volumes.map(({ id }, index) => ({
+    id: `rope-${index}`,
+    mapId: 'room',
+    kind: 'rope',
+    xFeet: 5,
+    zFeet: 5,
+    floorDistanceFeet: 10,
+    direction: 'up',
+    ropeVolumeId: id,
+  }));
+  const map = {
+    id: 'room',
+    grid: { cols: 4, rows: 4, tileWorldSize: 1 },
+    terrain: {
+      heights: Array.from({ length: 4 }, () => Array(4).fill(0)),
+      worldElevationUnit: 0.3,
+    },
+  };
+  const mesh = new three.Group();
+  updateLogicalPassageMarkers(
+    mesh,
+    {
+      campaignMapId: map.id,
+      publicPlayerPresentation: true,
+      campaignWorld: { getMap: () => map, getLogicalPassages: () => passages },
+      terrainEngine: { getHeightAt: () => 0, geometry: { save: () => ({ volumes }) } },
+    },
+    three
+  );
+  mesh.updateMatrixWorld(true);
+  const targets = mesh.getObjectByName('LogicalPassageHitTargets').children;
+  for (const [index, volume] of volumes.entries()) {
+    for (const body of [true, false]) {
+      const target = new three.Vector3(
+        (volume.bounds.min.x + volume.bounds.max.x) / 10 + (body ? 0 : 0.07),
+        body ? 1 : 0.005,
+        (volume.bounds.min.z + volume.bounds.max.z) / 10
+      );
+      const origin = target.clone().add(new three.Vector3(0, 7, 3));
+      const ray = new three.Raycaster(origin, target.clone().sub(origin).normalize());
+      expect(ray.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe(
+        passages[index].id
+      );
+    }
+  }
+});
+
 test('compact spiral traversal is clickable on its actual lower treads, not only the top landing', () => {
   const plan = hearthfoldCityDefenceInteriorPlan('cityGuardhouse');
   const flight = {
@@ -57,6 +110,55 @@ test('compact spiral traversal is clickable on its actual lower treads, not only
     expect(oblique.intersectObjects(targets, false)[0]?.object.userData.passageId).toBe(passage.id);
   }
 });
+
+test.each(['host', 'player'])(
+  'compact castle stairs are clickable without a spiral icon for the %s',
+  (role) => {
+    const map = {
+      id: 'upper',
+      grid: { cols: 9, rows: 10, tileWorldSize: 1 },
+      originFeet: { x: 10, y: 15, z: 20 },
+      quarterTurns: 0,
+      terrain: {},
+    };
+    const approach = {
+      id: 'archive-stairs',
+      mapId: map.id,
+      kind: 'spiral-stairs',
+      stairProfile: 'hearthfold-compact-spiral',
+      pointFeet: { x: 19, y: 0, z: 24 },
+      markerFeet: { x: 15, y: 0, z: 24 },
+    };
+    const flight = {
+      id: approach.id,
+      kind: 'stairs',
+      stairProfile: approach.stairProfile,
+      ends: [{ mapId: 'lower' }, { mapId: map.id, positionFeet: approach.pointFeet }],
+      pathFeet: [{ x: 25, y: 15, z: 44 }],
+    };
+    const root = new three.Group();
+    updateLogicalPassageMarkers(
+      root,
+      {
+        campaignMapId: map.id,
+        campaignWorld: {
+          getMap: () => map,
+          getMapSnapshot: () => map,
+          getConnections: () => (role === 'host' ? [flight] : []),
+          getLogicalPassages: () => (role === 'player' ? [approach] : []),
+        },
+        threeSceneManager: { _topDownView: role === 'host' },
+        ...(role === 'player' ? { playerInput: {} } : {}),
+      },
+      three
+    );
+    expect(root.getObjectByName(`LogicalPassage:${approach.id}`)).toBeUndefined();
+    root.updateMatrixWorld(true);
+    const ray = new three.Raycaster(new three.Vector3(3, 5, 4.8), new three.Vector3(0, -1, 0));
+    const hits = ray.intersectObjects(root.getObjectByName('LogicalPassageHitTargets').children);
+    expect(hits[0]?.object.userData.passageId).toBe(approach.id);
+  }
+);
 
 test.each([
   ['hearthfold-tavern-interior-window', 'north', 0],

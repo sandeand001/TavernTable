@@ -348,6 +348,70 @@ test('a saved closed gate initializes closed and an observer rebuild preserves i
   }
 });
 
+test('a public control-room roof cuts away only for a creature above its actual room floor', async () => {
+  const roof = {
+    id: 'gate:roof:0',
+    modelKey: 'hearthfold-defences-gatehouse-access-roof',
+    positionFeet: { x: 70, y: 0, z: 208.42 },
+    angleRadians: Math.PI,
+    scaleFeet: 20 / 3,
+    roofVolume: {
+      id: 'roof',
+      operation: 'add',
+      layerId: 'roof',
+      bounds: { min: { x: 60, y: 34.76, z: 185 }, max: { x: 80, y: 40.26, z: 200 } },
+    },
+    floorVolume: {
+      id: 'floor',
+      operation: 'add',
+      layerId: 'ground',
+      bounds: { min: { x: 61, y: 28, z: 186 }, max: { x: 79, y: 28.3333333333, z: 199 } },
+    },
+  };
+  const source = new three.Group().add(
+    new three.Mesh(new three.BoxGeometry(1, 6, 1).translate(0, 3, 0), new three.MeshBasicMaterial())
+  );
+  const assets = await buildConstructionAssets({
+    roofCutaways: [roof],
+    three,
+    worldUnitsPerFoot: unit,
+    modelAssetCache: { getModel: async () => source },
+    strict: true,
+  });
+  const sprite = { mapId: 'outside', world: { x: 70 * unit, y: 27 * unit, z: 192 * unit } };
+  const gm = {
+    campaignMapId: 'outside',
+    spatial: { tileWorldSize: 1 },
+    token3DAdapter: { getSelectedToken: () => sprite },
+  };
+  try {
+    const objects = () =>
+      assets.children.filter((object) => object.userData.roofCutawayId === roof.id);
+    expect(objects().length).toBeGreaterThan(0);
+    expect(
+      clipConstructionReplacementFace({
+        source: roof.roofVolume,
+        points: [
+          [60, 34.76, 185],
+          [80, 34.76, 185],
+          [80, 34.76, 200],
+        ],
+        replacements: assets.userData.replacements,
+      })
+    ).toEqual([]);
+    advanceConstructionAnimations(assets, 0, gm);
+    expect(objects().every((object) => object.visible)).toBe(true);
+    sprite.world.y = 28.3333333333 * unit;
+    advanceConstructionAnimations(assets, 16, gm);
+    expect(objects().every((object) => !object.visible)).toBe(true);
+    sprite.world.x = 90 * unit;
+    advanceConstructionAnimations(assets, 32, gm);
+    expect(objects().every((object) => object.visible)).toBe(true);
+  } finally {
+    releaseConstructionAssets(assets);
+  }
+});
+
 test.each([0, Math.PI / 2])(
   'an outdoor native stable at rotation %s cuts only the selected or focused sprite roof range',
   async (rotation) => {

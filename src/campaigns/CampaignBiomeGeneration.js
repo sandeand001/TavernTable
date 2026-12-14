@@ -56,6 +56,7 @@ import {
 import { prepareHearthfoldVillageSupportReview } from './HearthfoldVillageSupportReview.js';
 import { prepareHearthfoldVillageHomesReview } from './HearthfoldVillageHomesReview.js';
 import { prepareHearthfoldCityResidencesReview } from './HearthfoldCityResidencesReview.js';
+import { prepareAlderCourtReview } from './HearthfoldCastleAssembly.js';
 import {
   prepareHearthfoldCityCommerceReview,
   prepareHearthfoldCityCraftsReview,
@@ -222,6 +223,10 @@ export async function generateHearthfoldCityDefencesReview(gm) {
     prepareHearthfoldCityDefencesReview,
     'city guardhouse, public stable, gatehouse and modular walls review'
   );
+}
+
+export async function generateAlderCourtReview(gm) {
+  return generateHearthfoldPilot(gm, prepareAlderCourtReview, 'Alder Court linked-room review');
 }
 
 export async function generateHearthfoldBuildingShowcase(gm) {

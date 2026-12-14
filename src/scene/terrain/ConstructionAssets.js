@@ -28,6 +28,7 @@ import {
   HEARTHFOLD_VILLAGE_SHOP_KIT,
 } from '../../config/assets/HearthfoldAssets.js';
 import { getBiomeSceneryAsset } from '../../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_GATEHOUSE_ROOF } from '../../config/assets/HearthfoldGatehouseRoof.js';
 import { isHearthfoldVillageRenderedVolume } from '../../terrain/HearthfoldVillageModel.js';
 import {
   HEARTHFOLD_VILLAGE_KIT,
@@ -89,6 +90,7 @@ export function publicNativeBuildingModelsReady(map, pool) {
       HEARTHFOLD_VILLAGE_KIT.watchRoofless,
       HEARTHFOLD_VILLAGE_KIT.lookoutRoofless,
       HEARTHFOLD_VILLAGE_KIT.gateFrame,
+      HEARTHFOLD_GATEHOUSE_ROOF.baseModelKey,
       ...Object.values(HEARTHFOLD_VILLAGE_SUPPORT)
         .map((profile) => profile.sourceShell)
         .filter(Boolean),
@@ -418,9 +420,10 @@ export function clipConstructionReplacementFace({ source, points, replacements }
     typeof source?.id === 'string' &&
     replacements?.some(
       (entry) =>
-        entry.nativeInterior &&
-        entry.nativeVolumePrefix &&
-        source.id.startsWith(entry.nativeVolumePrefix)
+        entry.volumeIds?.includes(source.id) ||
+        (entry.nativeInterior &&
+          entry.nativeVolumePrefix &&
+          source.id.startsWith(entry.nativeVolumePrefix))
     )
   )
     return [];
@@ -553,7 +556,12 @@ export function releaseConstructionAssets(group) {
 }
 
 function outdoorRoofRegions(spec) {
-  if (!getHearthfoldVillageSupport(spec)?.exteriorOnly) return [];
+  if (!getHearthfoldVillageSupport(spec)?.exteriorOnly && spec.building?.nativeRoofAccess !== 1)
+    return [];
+  const floor =
+    spec.building?.nativeRoofAccess === 1
+      ? structureVolumes(spec).find((volume) => volume.id === `${spec.id}-native-roof-house-floor`)
+      : null;
   const regions = [];
   const overlaps = (a, b) =>
     a.min.x <= b.max.x + 1e-6 &&
@@ -577,6 +585,7 @@ function outdoorRoofRegions(spec) {
     ...region,
     id: `${spec.id}:roof:${index}`,
     objects: [],
+    ...(floor ? { floor: { volume: floor, cell: volumeCell(floor) } } : {}),
   }));
 }
 
@@ -603,8 +612,13 @@ function updateOutdoorRoofCutaways(group, gm) {
     }
   }
   for (const region of group._roofCutaways) {
+    const floor =
+      point && region.floor
+        ? volumeIntervalAt(region.floor.volume, region.floor.cell, point.x, point.z)
+        : null;
     const hidden =
       !!point &&
+      (!region.floor || (floor && point.y >= floor.top - 1e-5)) &&
       region.roofs.some(({ volume, cell }) => {
         const interval = volumeIntervalAt(volume, cell, point.x, point.z);
         return interval && interval.bottom > point.y + 1e-5;
@@ -1110,6 +1124,7 @@ function addWallSide({ group, three, panel, spec, side, levels, apertures, world
 export async function buildConstructionAssets({
   specs = [],
   portcullises = [],
+  roofCutaways = [],
   three,
   worldUnitsPerFoot,
   visibleLayers = null,
@@ -1125,6 +1140,7 @@ export async function buildConstructionAssets({
     if (
       strict &&
       (portcullises.length ||
+        roofCutaways.length ||
         specs.some(
           (spec) =>
             isVillageExterior(spec) ||
@@ -1142,6 +1158,7 @@ export async function buildConstructionAssets({
   const balconyVisible = !visibleLayers || visibleLayers.includes('balcony');
   const dungeonVisible = !visibleLayers || visibleLayers.includes('castle');
   const publicGates = wallVisible ? portcullises : [];
+  const publicRoofs = roofVisible ? roofCutaways : [];
   if (!wallVisible && !roofVisible && !balconyVisible && !dungeonVisible) return group;
 
   const exteriors = specs.filter(isVillageExterior);
@@ -1169,7 +1186,8 @@ export async function buildConstructionAssets({
     !dungeonWalls.length &&
     !hearthfoldWalls.length &&
     !nativeBuildings.length &&
-    !publicGates.length
+    !publicGates.length &&
+    !publicRoofs.length
   )
     return group;
   const dungeonKeys = [...new Set(dungeonWalls.map((spec) => spec.appearance.facadeModelKey))];
@@ -1190,6 +1208,7 @@ export async function buildConstructionAssets({
     ...new Set([
       ...nativeBuildings.flatMap(({ parts }) => parts.map(({ modelKey }) => modelKey)),
       ...publicGates.map((gate) => gate.modelKey),
+      ...publicRoofs.map((roof) => roof.modelKey),
     ]),
   ];
   const [modules, dungeonEntries, hearthfoldEntries, nativeEntries] = await Promise.all([
@@ -1244,6 +1263,32 @@ export async function buildConstructionAssets({
       drop: gate.dropFeet * worldUnitsPerFoot,
       center: gate.center,
     });
+    group.add(model);
+  }
+  for (const roof of publicRoofs) {
+    if (!roof.roofVolume || !roof.floorVolume)
+      throw new Error('The roof cutaway requires its published physical roof and floor');
+    const source = nativeModels.get(roof.modelKey);
+    source.updateMatrixWorld(true);
+    const prepared = createPlaceableModelGeometry(three, source, roof.modelKey);
+    const model = new three.Mesh(prepared.geometry, prepared.material);
+    model.name = `ConstructionAsset:${roof.id}:${roof.modelKey}`;
+    model.userData.ownedConstructionGeometry = true;
+    model.userData.roofCutawayId = roof.id;
+    model.scale.setScalar(roof.scaleFeet * worldUnitsPerFoot);
+    model.rotation.y = roof.angleRadians;
+    model.position.set(
+      roof.positionFeet.x * worldUnitsPerFoot,
+      roof.positionFeet.y * worldUnitsPerFoot,
+      roof.positionFeet.z * worldUnitsPerFoot
+    );
+    (group._roofCutaways ??= []).push({
+      id: roof.id,
+      roofs: [{ volume: roof.roofVolume, cell: volumeCell(roof.roofVolume) }],
+      floor: { volume: roof.floorVolume, cell: volumeCell(roof.floorVolume) },
+      objects: [],
+    });
+    group.userData.replacements.push({ volumeIds: [roof.roofVolume.id] });
     group.add(model);
   }
   const panel =
@@ -1375,6 +1420,7 @@ export async function buildConstructionAssets({
         asset.meshClipPlanes ||
         asset.meshComponentBounds ||
         asset.meshComponentExclusions ||
+        asset.meshCutouts ||
         asset.meshNode
       ) {
         source.updateMatrixWorld(true);

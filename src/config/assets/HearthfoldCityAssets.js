@@ -624,7 +624,21 @@ export function composeHearthfoldCityBuilding(kind, definition, models = sourceM
     cell(name, min, max, {
       subtract,
       layer,
-      ...(shape ? { shape: { ...shape, vertices: shape.vertices.map(local) } } : {}),
+      ...(shape
+        ? {
+            shape: {
+              ...shape,
+              ...(shape.kind === 'prism'
+                ? {
+                    points: shape.points.map(([x, z]) => {
+                      const point = local([x, 0, z]);
+                      return [point[0], point[2]];
+                    }),
+                  }
+                : { vertices: shape.vertices.map(local) }),
+            },
+          }
+        : {}),
     });
   }
   if (definition.interiorWindowLayouts) {

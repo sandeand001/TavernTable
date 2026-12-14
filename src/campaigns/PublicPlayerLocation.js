@@ -2,30 +2,34 @@ import {
   campaignToLocalWorld,
   localWorldToCampaign,
   campaignFeetBounds,
-} from '../../campaigns/CampaignCoordinates.js';
-import { TerrainGeometry } from '../../terrain/TerrainGeometry.js';
+  campaignToMapFeet,
+} from './CampaignCoordinates.js';
+import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import {
   mapGeometryObstacles,
   mapSolidToCampaign,
   localMapSupport,
   supportBelowMaps,
   physicalCreatureSight,
-} from '../../campaigns/PhysicalMapQueries.js';
-import { isOpeningHoldValid } from '../../campaigns/CampaignOpeningClimb.js';
-import { isSurfaceGripValid, openingSurfaceGrip } from '../../campaigns/CampaignSurfaceClimb.js';
-import { createBoxCell, clipCell, createConvexCell } from '../../terrain/ConvexGeometry.js';
-import { planConnection } from '../../campaigns/CampaignConnections.js';
-import { plannedHatchSupport } from '../../campaigns/InteriorShaftGeometry.js';
-import { interiorAreaFootprintPlanes } from '../../campaigns/InteriorAreaShape.js';
-import { createInteriorExteriorWalls } from '../../campaigns/InteriorExteriorWalls.js';
-import { HEARTHFOLD_INTERIOR_WALLS } from '../../config/assets/HearthfoldAssets.js';
+} from './PhysicalMapQueries.js';
+import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
+import { isSurfaceGripValid, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
+import { createBoxCell, clipCell, createConvexCell } from '../terrain/ConvexGeometry.js';
+import { planConnection } from './CampaignConnections.js';
+import { plannedHatchSupport } from './InteriorShaftGeometry.js';
+import { interiorAreaFootprintPlanes } from './InteriorAreaShape.js';
+import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
+import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import {
   createExteriorCavernAreaWalls,
   EXTERIOR_CAVERN_WALL_PADDING_FEET,
   publicCavernLayout,
-} from '../../campaigns/InteriorDungeonWalls.js';
-import { CAVERN_FLOOR_LEVEL } from '../../terrain/generation/CavernInteriors.js';
-import { planOutdoorWallAccess } from '../../campaigns/OutdoorWallAccess.js';
+} from './InteriorDungeonWalls.js';
+import { CAVERN_FLOOR_LEVEL } from '../terrain/generation/CavernInteriors.js';
+import { planOutdoorWallAccess } from './OutdoorWallAccess.js';
+import { normalizeDifficultTerrainAreas } from '../terrain/DifficultTerrain.js';
+
+const EMPTY_TERRAIN_AREAS = Object.freeze([]);
 
 export default class PublicPlayerLocation {
   constructor(assets) {
@@ -39,6 +43,18 @@ export default class PublicPlayerLocation {
     this.exteriorCavernWalls = new Map();
     this.obstacles = new Map();
     this.mapRevision = 0;
+    this.difficultTerrainAreas = new Map();
+  }
+
+  getNavigationAssets() {
+    return {
+      location: this.location,
+      maps: [...this.maps.values()],
+      connections: this.connections,
+      logicalPassages: this.logicalPassages,
+      doorPanels: this.doorPanels,
+      outdoorWalkAccesses: this.outdoorWalkAccesses,
+    };
   }
 
   getMap(id) {
@@ -60,6 +76,19 @@ export default class PublicPlayerLocation {
 
   getMapSnapshot(id) {
     return this.getMap(id);
+  }
+
+  setDifficultTerrainAreas(entries) {
+    this.difficultTerrainAreas = new Map(
+      [...entries]
+        .filter(([id]) => this.maps.has(id))
+        .map(([id, areas]) => [id, normalizeDifficultTerrainAreas(areas)])
+    );
+  }
+
+  getDifficultTerrainAreas(id) {
+    this.getMap(id);
+    return this.difficultTerrainAreas.get(id) ?? EMPTY_TERRAIN_AREAS;
   }
 
   listMaps() {
@@ -116,6 +145,7 @@ export default class PublicPlayerLocation {
       geometry = new TerrainGeometry({
         widthFeet: map.grid.cols * 5,
         depthFeet: map.grid.rows * 5,
+        difficultTerrain: map.terrain.difficultTerrain,
         terrainThicknessFeet:
           map.floorContext?.terrainThicknessFeet ?? (map.base === 'floor' ? 0.5 : null),
         getTerrainHeightFeet: (x, z) =>
@@ -227,23 +257,34 @@ export default class PublicPlayerLocation {
         id: door.id,
         map,
         local: door.mapIds.includes(mapId),
-        cells: door.cells.map((solid) => {
-          let cell = createBoxCell(solid);
-          for (const plane of solid.planes || []) cell = clipCell(cell, plane);
-          if (!cell) throw new Error('The public door panel has empty physical geometry');
-          const polygons = cell.faces.map((face) =>
-            face.vertices.map((point) => {
-              const local = this.toMapPosition(mapId, point);
-              return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
-            })
-          );
-          const result = createConvexCell(polygons, {
-            materialColor: 0x795438,
-            materialStyle: 'timber',
-          });
-          if (!result) throw new Error('The public door panel cannot be rendered');
-          return result;
-        }),
+        ...(door.hallDoor
+          ? {
+              hallDoor: {
+                ...door.hallDoor,
+                pointFeet: campaignToMapFeet(map, door.hallDoor.pointFeet),
+                angleRadians: door.hallDoor.angleRadians + (map.quarterTurns * Math.PI) / 2,
+              },
+            }
+          : {}),
+        cells: door.hallDoor
+          ? []
+          : door.cells.map((solid) => {
+              let cell = createBoxCell(solid);
+              for (const plane of solid.planes || []) cell = clipCell(cell, plane);
+              if (!cell) throw new Error('The public door panel has empty physical geometry');
+              const polygons = cell.faces.map((face) =>
+                face.vertices.map((point) => {
+                  const local = this.toMapPosition(mapId, point);
+                  return { x: local.x * scale, y: local.y * scale, z: local.z * scale };
+                })
+              );
+              const result = createConvexCell(polygons, {
+                materialColor: 0x795438,
+                materialStyle: 'timber',
+              });
+              if (!result) throw new Error('The public door panel cannot be rendered');
+              return result;
+            }),
       }));
   }
 
@@ -437,7 +478,8 @@ export default class PublicPlayerLocation {
     return isSurfaceGripValid(
       [...this.maps.values()],
       { mapId: id, creatureSize, pose: { kind: 'grip', world: point, grip } },
-      (source) => (source === mapId && geometry ? geometry : this.getMapGeometry(source))
+      (source) => (source === mapId && geometry ? geometry : this.getMapGeometry(source)),
+      this.connections
     );
   }
 

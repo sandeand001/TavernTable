@@ -454,6 +454,97 @@ test('walking, flying and Dash share spent movement while each speed keeps its o
   expect(restored.status(token).movement).toMatchObject({ total: 120, spent: 10, remaining: 110 });
 });
 
+test.each(['2014', '2024'])(
+  'climbing speeds share walking, flight and Dash costs without lending movement to the ground (%s)',
+  (ruleset) => {
+    localStorage.clear();
+    library = new CharacterLibrary({ ruleset, catalog: [], storage: localStorage });
+    token = { id: 'climber', characterSheetId: library.create('Climber') };
+    session = new CombatSession({ library });
+    library.edit(token.characterSheetId, {
+      speed: 30,
+      climbSpeed: 60,
+      fallTraits: { flySpeed: 40 },
+    });
+    session.startTurn(token);
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 60,
+      groundAllowanceFeet: 30,
+      climbAllowanceFeet: 60,
+    });
+    const move = session.beginMovement(token, 40, 'climb');
+    session.finishMovement(move, 40);
+    token.surfaceHold = {};
+    expect(session.status(token).movement.remaining).toBe(20);
+    expect(session.status(token, 'ground').movement.remaining).toBe(0);
+    expect(session.status(token, 'fly').movement.remaining).toBe(0);
+    delete token.surfaceHold;
+    expect(() => session.beginMovement(token, 1)).toThrow('Not enough movement');
+    session.useAction(token, 'dash');
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 80,
+      groundAllowanceFeet: 20,
+      climbAllowanceFeet: 80,
+    });
+    const restored = new CombatSession({ library });
+    restored.restore(session.snapshot(), [token]);
+    expect(restored.climbingMovementBudget(token)).toEqual(session.climbingMovementBudget(token));
+    expect(library.get(token.characterSheetId).speed).toBe(30);
+  }
+);
+
+test.each(['2014', '2024'])(
+  '%s effective movement modifiers apply once to mixed speeds, Dash and standing',
+  async (ruleset) => {
+    localStorage.clear();
+    library = new CharacterLibrary({ ruleset, catalog: [], storage: localStorage });
+    token = { id: 'modified-mover', characterSheetId: library.create('Modified mover') };
+    session = new CombatSession({ library });
+    library.edit(token.characterSheetId, {
+      speed: 35,
+      climbSpeed: 20,
+      swimSpeed: 30,
+      burrowSpeed: 10,
+      fallTraits: { flySpeed: 60 },
+      movementModifiers: { speedBonusFeet: 10, speedMultiplier: 0.5 },
+    });
+    session.startTurn(token);
+    const move = session.beginMovement(token, 10, 'swim');
+    session.finishMovement(move, 10);
+    expect(session.specialMovementBudget(token, 'swim')).toEqual({
+      allowanceFeet: 12,
+      groundAllowanceFeet: 12,
+      specialAllowanceFeet: 10,
+    });
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 12,
+      groundAllowanceFeet: 12,
+      climbAllowanceFeet: 5,
+    });
+    expect(session.movementAllowance(token, 'fly')).toBe(25);
+    session.useAction(token, 'dash');
+    expect(session.specialMovementBudget(token, 'swim')).toEqual({
+      allowanceFeet: 34,
+      groundAllowanceFeet: 34,
+      specialAllowanceFeet: 30,
+    });
+    expect(session.specialMovementBudget(token, 'burrow')).toEqual({
+      allowanceFeet: 10,
+      groundAllowanceFeet: 34,
+      specialAllowanceFeet: 10,
+    });
+    library.edit(token.characterSheetId, { conditions: ['prone'] });
+    expect(session.standingAvailability(token)).toMatchObject({
+      allowed: true,
+      cost: 11,
+      maxSpeed: 22,
+    });
+    await session.standUp(token);
+    expect(session.status(token).movement).toMatchObject({ spent: 21, remaining: 23 });
+    expect(library.get(token.characterSheetId).speed).toBe(35);
+  }
+);
+
 test('Extra Attack commits the action to attacks without spending bonus actions or reactions', () => {
   library.edit(token.characterSheetId, { classId: 'barbarian', level: 5 });
   const sword = library.add(token.characterSheetId, 'item:longsword');

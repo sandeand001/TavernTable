@@ -1,3 +1,9 @@
+import {
+  HEARTHFOLD_GATEHOUSE_ROOF as ROOF,
+  gatehouseRoofDoorCut,
+  gatehouseRoofHatchCut,
+} from './HearthfoldGatehouseRoof.js';
+
 export const HEARTHFOLD_CITY_WALL_KIT = 'hearthfold-city-wall-v1';
 
 export const HEARTHFOLD_DEFENCE_SOURCE_MODELS = Object.freeze(
@@ -3273,7 +3279,7 @@ export const HEARTHFOLD_DEFENCE_FITTING_SOLIDS = Object.freeze(
   ])
 );
 
-export const HEARTHFOLD_DEFENCE_ASSETS = Object.freeze(
+const DEFENCE_SOURCES = Object.freeze(
   [
     {
       source: 'HF_Cas_Body_Corner_01',
@@ -3468,4 +3474,43 @@ export const HEARTHFOLD_DEFENCE_ASSETS = Object.freeze(
       unitScale: 0.5,
     })
   )
+);
+
+export const HEARTHFOLD_DEFENCE_ASSETS = Object.freeze(
+  DEFENCE_SOURCES.flatMap((asset) => {
+    if (asset.id !== ROOF.modelKey) return [asset];
+    const meshCutouts = [
+      ...ROOF.doors.map((door) => {
+        // Clear the adjoining stone rail without cutting away the original floor.
+        const bounds = gatehouseRoofDoorCut(door, 0.65);
+        return { ...bounds, min: { ...bounds.min, y: bounds.min.y + 0.002 } };
+      }),
+      ...ROOF.hatches.map(gatehouseRoofHatchCut),
+    ].map((bounds) =>
+      Object.fromEntries(
+        ['min', 'max'].map((side) => [
+          side,
+          Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, bounds[side][axis] * asset.unitScale])
+          ),
+        ])
+      )
+    );
+    return [
+      asset,
+      ...[
+        { id: ROOF.baseModelKey, side: 'below', meshCutouts },
+        { id: ROOF.roofModelKey, side: 'above' },
+      ].map(({ id, side, ...options }) =>
+        Object.freeze({
+          ...asset,
+          id,
+          protectedAssetId: asset.id,
+          geometrySource: asset.id,
+          meshClipY: { side, height: ROOF.roofCutMetres * asset.unitScale },
+          ...options,
+        })
+      ),
+    ];
+  })
 );

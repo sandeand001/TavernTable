@@ -5,6 +5,8 @@ import {
   planPhysicalFlightMovement,
 } from '../../../../../src/entities/creatures/movement/physicalFlightMovement.js';
 import { samplePhysicalMovement } from '../../../../../src/entities/creatures/physicalMovementPath.js';
+import { PhysicalRouteUnavailableError } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import { createDifficultTerrainContext } from '../../../../../src/terrain/DifficultTerrain.js';
 
 function fixture() {
   const terrain = new TerrainGeometry({
@@ -20,6 +22,49 @@ function fixture() {
     }),
   };
 }
+
+test.each([
+  { x: 0.9, y: 10, z: 10 },
+  { x: 99.1, y: 10, z: 10 },
+  { x: 10, y: 10, z: 0.9 },
+  { x: 10, y: 10, z: 99.1 },
+])('physical flight cannot put its body beyond the map at %p', (goal) => {
+  expect(() =>
+    planPhysicalFlightMovement({
+      geometry: fixture().geometry,
+      start: { x: 10, y: 10, z: 10 },
+      goal,
+      allowanceFeet: 100,
+      mapId: 'map-main',
+      bodyHeightFeet: 10,
+      bodyRadiusFeet: 1,
+    })
+  ).toThrow(PhysicalRouteUnavailableError);
+});
+
+test('flight prices aerial terrain and squeezing once, including an exact affordable stop', () => {
+  const { geometry } = fixture();
+  const movementTerrain = createDifficultTerrainContext({
+    widthFeet: 100,
+    depthFeet: 100,
+    forceDifficult: true,
+  });
+  const flight = { ...geometry, movementTerrain };
+  const options = {
+    geometry: flight,
+    start: { x: 10, y: 10, z: 10 },
+    goal: { x: 15, y: 10, z: 10 },
+    mapId: 'map-main',
+    costMultiplier: 2,
+  };
+  const funded = planPhysicalFlightMovement({ ...options, allowanceFeet: 15 });
+  expect(funded.status).toBe('complete');
+  expect(funded.costFeet).toBeCloseTo(15, 8);
+  const clipped = planPhysicalFlightMovement({ ...options, allowanceFeet: 14.5 });
+  expect(clipped.status).toBe('partial');
+  expect(clipped.costFeet).toBeCloseTo(14.5, 8);
+  expect(clipped.endpoint.x).toBeCloseTo(10 + 14.5 / 3, 8);
+});
 
 test('physical flight measures and clips the complete three-dimensional line', () => {
   const { geometry } = fixture();

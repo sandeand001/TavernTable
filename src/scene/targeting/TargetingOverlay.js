@@ -126,12 +126,13 @@ export default class TargetingOverlay {
         });
     }
     if (!actor || !profile || profile.kind === 'manual') return;
+    const indicators = this.indicatorGroup('ActiveTargetingIndicators');
     const mode = profile.modes?.find((entry) => entry.id === selection?.mode);
     const maximum = mode?.long ?? profile.rangeFeet;
     if (maximum > 0) {
-      this.range(actor.world, (maximum * board.tileSize) / 5, 0x67e8f9);
+      this.range(actor.world, (maximum * board.tileSize) / 5, 0x67e8f9, indicators);
       if (mode && mode.normal < mode.long)
-        this.range(actor.world, (mode.normal * board.tileSize) / 5, 0x34d399);
+        this.range(actor.world, (mode.normal * board.tileSize) / 5, 0x34d399, indicators);
     }
     const selected = new Set((selection?.targets || []).map((target) => target.tokenId));
     const previewArea =
@@ -163,12 +164,16 @@ export default class TargetingOverlay {
             ? 0xa78bfa
             : viable
               ? COLORS[targetRelation(actor, token)]
-              : 0x64748b
+              : 0x64748b,
+        { depthTest: true, group: indicators }
       );
     }
     if (previewArea) this.area(previewArea, 0xfbbf24, 0.18);
     if (profile.kind === 'point' && selection?.origin)
-      this.ring(selection.origin, board.tileSize * 0.2, 0xfbbf24);
+      this.ring(selection.origin, board.tileSize * 0.2, 0xfbbf24, {
+        depthTest: true,
+        group: indicators,
+      });
   }
 
   indicatorGroup(name) {
@@ -181,7 +186,7 @@ export default class TargetingOverlay {
     return group;
   }
 
-  range(origin, distance, color) {
+  range(origin, distance, color, group = this.group) {
     const three = this.three;
     const points = [
       [-distance, -distance],
@@ -196,12 +201,13 @@ export default class TargetingOverlay {
         color,
         transparent: true,
         opacity: 0.85,
-        depthTest: false,
+        depthTest: true,
+        depthWrite: false,
         toneMapped: false,
       })
     );
     line.raycast = () => {};
-    this.group.add(line);
+    group.add(line);
   }
 
   ring(origin, radius, color, { depthTest = false, group = this.group, yOffset = 0.025 } = {}) {

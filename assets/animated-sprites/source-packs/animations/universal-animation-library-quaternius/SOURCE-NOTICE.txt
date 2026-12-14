@@ -1,11 +1,54 @@
 Universal Animation Library
 Creator: Quaternius
 Source: https://quaternius.itch.io/universal-animation-library
-Acquired: 2026-11-20
-Acquired tier: Standard
+Standard acquired: 2026-11-20
+Source acquired: 2026-12-11
+Current acquired tier: Source
 License: CC0 1.0 Universal
 License URL: https://creativecommons.org/publicdomain/zero/1.0/
-Included license: contents/Universal Animation Library[Standard]/License.txt
+Source archive: Universal Animation Library[Source].zip
+Source contents: contents/Source/
+Included Source license: contents/Source/License.txt
+Retained Standard license: contents/Universal Animation Library[Standard]/License.txt
 
-Standard is a partial free tier. Selected in-place spell and ranged clips
-are included in UAL1-Combat.glb and mapped to the humanoid rig at runtime.
+The Source archive has 12 files, including Blender sources, in-place and
+root-motion GLB/FBX exports, setup images and the author's optional Blender
+addon. The addon was retained, not installed or executed. All ZIP entries
+passed CRC validation; all extracted files match their archive-entry SHA-256.
+
+The main GLB contains 120 named entries: 119 motion clips and one A_TPose
+reference. This adds 77 clips beyond the retained 43-entry Standard export.
+Exact archive/file fingerprints and retained Standard provenance are recorded
+in assets/animated-sprites/source-packs/SOURCE-PACK-MANIFEST.json.
+Clip paths, durations, categories,
+runtime use and implementation tasks are in docs/ANIMATION-INVENTORY.csv.
+
+The existing UAL1-Combat.glb and UAL-Furniture.glb runtime subsets retain
+their Standard provenance and unchanged bytes. The full Source pack is
+cataloged, not automatically enabled. Raw archives and contents remain
+Git-ignored and excluded from frontend delivery by project policy, not by a
+CC0 redistribution restriction. See docs/proposals/quaternius-animation-rollout.md.
+
+Source-derived guard subset: assets/animated-sprites/UAL1-CombatStances.glb.
+It contains Sword_Idle, PunchKick_Enter and Spell_Simple_Idle_Loop, without
+character geometry or textures. The unarmed guard holds the authored entry's
+last pose; this does not add a gameplay action. Source/output fingerprints
+are recorded in assets/animated-sprites/UAL1-CombatStances.manifest.json.
+
+Complete-cycle subset: assets/animated-sprites/UAL1-BladeCycles.glb contains
+Sword_Attack and Sword_Attack_Standing with their complete authored timelines.
+Its matching .manifest.json records provenance and fingerprints. The RM export
+is a root-motion variant of the same motion, not an extra unique animation.
+
+Unarmed subset: assets/animated-sprites/UAL1-Unarmed.glb contains Punch_Jab,
+Punch_Cross and Kick. Posed rigs verify the actual striking left/right hand
+and extended leg, not just clip names. Equipment-aware selection preserves
+equipped items and uses a kick whenever any weapon is equipped. Weaponless
+combatants punch; the earlier left-hand strike remains for saved visuals. Its matching
+manifest records source/output fingerprints. It contains no textures or
+character geometry; the source GLB remains unchanged.
+Runtime retargeted playback keeps occupied arms in their entering guard so
+preparing an off-hand strike does not swing the held weapon.
+Connected punches reuse the already-integrated Sword_Attack lower-body approach
+and its reverse around the full punch timeline. This is a runtime retargeted
+composition; the Source files and derivative GLB bytes remain unchanged.

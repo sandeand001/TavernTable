@@ -129,6 +129,7 @@ export default class RollHistory {
       <article data-history-entry="${entry.sequence}" data-sheet-key="history:${entry.sequence}">
         <strong>${summary}${entry.undone ? ' (costs undone)' : ''}</strong>
         <small class="sheet-history-meta">${entry.turn === null ? 'Free play' : `Turn ${entry.turn}`} | ${entry.type === 'roll' ? 'Roll' : 'Use'}</small>
+        ${entry.visual?.resolution ? `<p class="sheet-history-meta">${escape(entry.defenceCancelled ? 'Defensive exchange cancelled: a creature was removed' : { hit: 'Hit', miss: 'Miss', pending: entry.attackTokenId ? 'Awaiting React/Pass on the defender sheet' : 'Attack/defence resolution pending' }[entry.visual.resolution.result])}</p>` : ''}
         ${entry.rollText && !entry.rollResult ? `<p>${escape(withoutCharacterName(entry.rollText, name))}</p>` : ''}
         <div class="sheet-history-followups">${entry.followups
           .map((roll, index) => {

@@ -20,6 +20,11 @@ export const PLAYER_COMMAND_KINDS = Object.freeze([
   'movement.settings',
   'emote',
   'action.undo',
+  'medium.enter',
+  'medium.move',
+  'medium.exit',
+  'medium.depth',
+  'surface.climb',
 ]);
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -94,7 +99,12 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'move' &&
-    (!only(command.payload, ['target', 'useSlowFall', 'closest', 'diceColor']) ||
+    (!only(command.payload, ['target', 'useSlowFall', 'closest', 'diceColor', 'fallFromEdge']) ||
+      (command.payload.fallFromEdge !== undefined &&
+        (command.payload.fallFromEdge !== true ||
+          !command.payload.target?.surface ||
+          command.payload.target.surface.id === 'flight' ||
+          command.payload.target.bunk !== undefined)) ||
       (command.payload.closest !== undefined && typeof command.payload.closest !== 'boolean') ||
       (command.payload.useSlowFall !== undefined &&
         typeof command.payload.useSlowFall !== 'boolean') ||
@@ -125,13 +135,45 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
+    command.kind === 'medium.enter' &&
+    (!only(command.payload, ['mode']) || !['swim', 'burrow'].includes(command.payload.mode))
+  )
+    invalid();
+  if (
+    command.kind === 'medium.move' &&
+    (!only(command.payload, ['point']) ||
+      !only(command.payload.point, ['x', 'y', 'z']) ||
+      !['x', 'y', 'z'].every((axis) => Number.isFinite(command.payload.point[axis])))
+  )
+    invalid();
+  if (
+    command.kind === 'medium.exit' &&
+    (!only(command.payload, []) || Object.keys(command.payload).length)
+  )
+    invalid();
+  if (
+    command.kind === 'medium.depth' &&
+    (!only(command.payload, ['feet', 'surface']) ||
+      (command.payload.surface === true
+        ? command.payload.feet !== undefined
+        : command.payload.surface !== undefined ||
+          !Number.isFinite(command.payload.feet) ||
+          command.payload.feet === 0 ||
+          Math.abs(command.payload.feet) > 1000))
+  )
+    invalid();
+  if (
     ['turn.end', 'stand', 'remove', 'flight.takeoff', 'action.undo'].includes(command.kind) &&
     !only(command.payload, [])
   )
     invalid();
   if (
     command.kind === 'flight.drop' &&
-    (!only(command.payload, ['useSlowFall', 'diceColor']) ||
+    (!only(command.payload, ['useSlowFall', 'diceColor', 'stepOff']) ||
+      (command.payload.stepOff !== undefined &&
+        (!only(command.payload.stepOff, ['accessId', 'side']) ||
+          !identifier(command.payload.stepOff.accessId) ||
+          !['inside', 'outside'].includes(command.payload.stepOff.side))) ||
       typeof command.payload.useSlowFall !== 'boolean' ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )
@@ -150,16 +192,37 @@ export function validatePlayerCommand(command) {
   )
     invalid();
   if (
+    command.kind === 'surface.climb' &&
+    (!only(command.payload, ['surface']) ||
+      !only(command.payload.surface, ['kind', 'point', 'normal', 'surfaceId', 'walkableRamp']) ||
+      !['floor', 'wall'].includes(command.payload.surface.kind) ||
+      !['point', 'normal'].every(
+        (key) =>
+          only(command.payload.surface[key], ['x', 'y', 'z']) &&
+          ['x', 'y', 'z'].every((axis) => Number.isFinite(command.payload.surface[key][axis]))
+      ) ||
+      Math.abs(
+        Math.hypot(...['x', 'y', 'z'].map((axis) => command.payload.surface.normal[axis])) - 1
+      ) > 0.01 ||
+      (command.payload.surface.surfaceId !== undefined &&
+        !identifier(command.payload.surface.surfaceId)) ||
+      (command.payload.surface.walkableRamp !== undefined &&
+        typeof command.payload.surface.walkableRamp !== 'boolean'))
+  )
+    invalid();
+  if (
     command.kind === 'facing' &&
     (!only(command.payload, ['angle']) || !Number.isFinite(command.payload.angle))
   )
     invalid();
   if (
     command.kind === 'movement.settings' &&
-    (!only(command.payload, ['mode', 'type']) ||
+    (!only(command.payload, ['mode', 'type', 'squeezing']) ||
       !Object.keys(command.payload).length ||
       (command.payload.mode !== undefined && !['walk', 'run'].includes(command.payload.mode)) ||
-      (command.payload.type !== undefined && !['default', 'drunk'].includes(command.payload.type)))
+      (command.payload.type !== undefined &&
+        !['default', 'drunk'].includes(command.payload.type)) ||
+      (command.payload.squeezing !== undefined && typeof command.payload.squeezing !== 'boolean'))
   )
     invalid();
   if (

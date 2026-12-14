@@ -65,13 +65,23 @@ test('Slow Fall prompts before descent, spends one reaction and requests slower 
   expect(session.status(token).reactions).toBe(1);
   button('Use Slow Fall (reaction)').click();
   const context = await preparing;
-  expect(context).toMatchObject({ slowFall: true, reduction: 20, damage: 0, prone: false });
+  expect(context).toMatchObject({ slowFall: true, reduction: 20, landingProne: false });
   expect(session.status(token)).toMatchObject({ actions: 1, bonusActions: 1, reactions: 0 });
   await controller.land(token, context);
   expect(library.get(token.characterSheetId)).toMatchObject({
     hp: { current: 100 },
     conditions: [],
   });
+});
+
+test('ordinary fall preparation does not request damage dice before the descent', async () => {
+  const roll = jest.spyOn(dice, 'rollDiceExpression');
+  const context = await controller.begin(token, 20);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(roll).not.toHaveBeenCalled();
+  await controller.land(token, context);
+  expect(roll).toHaveBeenCalledTimes(1);
+  expect(library.get(token.characterSheetId).hp.current).toBe(92);
 });
 
 test('declining preserves the reaction; damage is applied only by the landing commit', async () => {
@@ -81,7 +91,7 @@ test('declining preserves the reaction; damage is applied only by the landing co
   await flush();
   button('Fall normally').click();
   const context = await preparing;
-  expect(context).toMatchObject({ slowFall: false, damage: 8, prone: true });
+  expect(context).toMatchObject({ slowFall: false, landingProne: true });
   expect(library.get(token.characterSheetId).hp.current).toBe(100);
   await controller.land(token, context);
   expect(library.get(token.characterSheetId)).toMatchObject({
@@ -97,21 +107,21 @@ test('a spent reaction or a fall below ten feet does not offer Slow Fall', async
   session.useSlowFall(token, 'previous-fall');
   const context = await controller.begin(token, 20);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(context).toMatchObject({ slowFall: false, reduction: 0, damage: 8 });
+  expect(context).toMatchObject({ slowFall: false, reduction: 0, landingProne: true });
   await controller.land(token, context);
   const short = await controller.begin(token, 9.999);
-  expect(short).toMatchObject({ damage: 0, slowFall: false });
+  expect(short).toMatchObject({ dice: 0, slowFall: false, landingProne: false });
   await controller.land(token, short);
 });
 
 test('a deliberate flight drop falls, but active Feather Fall protects and ends on landing', async () => {
   library.edit(token.characterSheetId, { fallTraits: { flySpeed: 40 } });
   const dropped = await controller.begin(token, 20, { ignoreFlight: true });
-  expect(dropped).toMatchObject({ avoidDamage: false, damage: 8, prone: true });
+  expect(dropped).toMatchObject({ avoidDamage: false, landingProne: true });
   await controller.land(token, dropped);
   library.edit(token.characterSheetId, { fallTraits: { featherFall: true } });
   const feather = await controller.begin(token, 20, { ignoreFlight: true });
-  expect(feather).toMatchObject({ avoidDamage: true, featherFall: true, damage: 0 });
+  expect(feather).toMatchObject({ avoidDamage: true, featherFall: true, landingProne: false });
   await controller.land(token, feather);
   expect(library.get(token.characterSheetId).fallTraits.featherFall).toBe(false);
 });
@@ -120,7 +130,8 @@ test('a failed landing save exposes Retry without rerolling or spending HP twice
   const roll = jest.spyOn(dice, 'rollDiceExpression');
   const context = await controller.begin(token, 20);
   jest.spyOn(library, 'applyFall').mockRejectedValueOnce(new Error('Storage full'));
-  const landing = controller.land(token, context);
+  const beforeCommit = jest.fn();
+  const landing = controller.land(token, context, { beforeCommit });
   await flush();
   expect(document.querySelector('[role="dialog"]').textContent).toContain('Storage full');
   expect(library.get(token.characterSheetId).hp.current).toBe(100);
@@ -128,6 +139,8 @@ test('a failed landing save exposes Retry without rerolling or spending HP twice
   await landing;
   expect(library.get(token.characterSheetId).hp.current).toBe(92);
   expect(roll).toHaveBeenCalledTimes(1);
+  expect(beforeCommit).toHaveBeenCalledTimes(1);
+  expect(beforeCommit).toHaveBeenCalledWith(expect.objectContaining({ damage: 8, prone: true }));
   expect(session.history(token)).toHaveLength(1);
 });
 

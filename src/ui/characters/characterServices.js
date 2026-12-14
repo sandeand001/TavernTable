@@ -11,6 +11,14 @@ import CombatSession from '../../entities/characters/CombatSession.js';
 import FallingController from './FallingController.js';
 import TargetingController from './TargetingController.js';
 import { chooseFurnitureBunk } from './FurnitureChoice.js';
+import DefencePrompt from './DefencePrompt.js';
+import {
+  defenceRequestFor,
+  pendingBladeDefence,
+} from '../../entities/characters/combat/DefensiveDecisions.js';
+import { presentCommittedCombatVisual } from './playActions.js';
+import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { postureChangeAvailability } from '../../entities/creatures/movement/postureClearance.js';
 
 const pendingCharacters = new WeakMap();
 
@@ -23,6 +31,7 @@ export function connectCharacterServices(gameManager, services) {
     throw new Error('Character services require a matching campaign ruleset and catalog');
   }
   if (services.sessionRole === 'player' && gameManager.playerInput) {
+    gameManager.characterServices?.defencePrompt?.dispose();
     gameManager.characterServices?.falling?.dispose();
     gameManager.characterServices?.targeting?.dispose();
     const connected = {
@@ -44,10 +53,13 @@ export function connectCharacterServices(gameManager, services) {
   gameManager.characterServices?.falling?.dispose();
   gameManager.characterServices?.targeting?.dispose();
   gameManager.characterServices?.combat?.dispose();
+  gameManager.characterServices?.defencePrompt?.dispose();
   gameManager.campaignRequests?.dispose();
   gameManager.campaignRequests = null;
   const combat = new CombatSession({
     library: services.library,
+    standingClearance: (token, character) =>
+      postureChangeAvailability(gameManager, token, { standing: true, character }),
     getLocationId: (token) => gameManager.campaignWorld?.getLocationId(token.mapId) ?? null,
     hasToken: (token) => gameManager.placedTokens.includes(token),
     isMoving: (token) =>
@@ -92,7 +104,36 @@ export function connectCharacterServices(gameManager, services) {
     // Reservations publish before their playback job is installed.
     if (gameManager.token3DAdapter) gameManager.token3DAdapter._movementRangeDirty = true;
     window.dispatchEvent(new CustomEvent('taverntable:combatChanged', { detail: { gameManager } }));
+    connected.defencePrompt?.refresh();
   });
+  connected.defencePrompt = new DefencePrompt({
+    isReady: () => !gameManager.campaignViewBusy && gameManager.sceneAutosave?.ready !== false,
+    getRequest: () => {
+      const pending = pendingBladeDefence(combat);
+      const target = gameManager.placedTokens.find(
+        (token) => token.id === pending?.visual.resolution.targetId
+      );
+      return target ? defenceRequestFor(combat, target) : null;
+    },
+    respond: async (request, option, choice) => {
+      const token = gameManager.placedTokens.find(
+        (token) => token.id === request.tokenId && token.characterSheetId === request.characterId
+      );
+      if (!token || pendingBladeDefence(combat)?.sequence !== request.sequence)
+        throw new Error('This defensive decision has already ended');
+      const used = await combat.runWhenReady(token, () =>
+        combat.respondToDefence(token, option.actionId, choice)
+      );
+      const warning = await presentCommittedCombatVisual(
+        { gameManager, services: connected, token, characterId: token.characterSheetId },
+        used
+      );
+      notifyCharacterChanged(gameManager, token.characterSheetId);
+      return { warning };
+    },
+    onError: (error) =>
+      GameErrors.input(error, { component: 'DefencePrompt', operation: 'respond' }),
+  }).attach();
   return connected;
 }
 
@@ -141,6 +182,7 @@ export function getTokenCharacter(gameManager, token, services) {
 export function notifyCharacterChanged(gameManager, characterId, entryKind = null, origin = null) {
   gameManager.characterServices?.targeting?.beginQuery();
   gameManager.characterServices?.combat?.syncEffects();
+  gameManager.characterServices?.defencePrompt?.refresh();
   syncLinkedCreatureNames(gameManager, characterId);
   for (const token of gameManager.placedTokens) {
     if (token.characterSheetId === characterId) {

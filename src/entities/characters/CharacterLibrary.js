@@ -3,6 +3,7 @@ import CharacterActions from './CharacterActions.js';
 import CharacterPlayLayout from './CharacterPlayLayout.js';
 import { rulesFor } from '../../rules/rulesets.js';
 import { validateMovementEffects } from '../../rules/falling.js';
+import { movementSpeeds, validateMovementModifiers } from '../../rules/flight.js';
 import { FALL_TRAITS_DEFAULTS } from '../../config/TokenMovementConfig.js';
 import {
   CHARACTER_BACKUP_LIMIT,
@@ -245,6 +246,7 @@ export class CharacterLibrary {
       'swimSpeed',
       'climbSpeed',
       'burrowSpeed',
+      'movementModifiers',
       'conditions',
       'fallTraits',
       'initiativeBonus',
@@ -263,7 +265,15 @@ export class CharacterLibrary {
       'npcStatBlock',
       ...CHARACTER_IMAGE_FIELDS,
     ];
-    const merged = ['abilities', 'hp', 'skills', 'saveOverrides', 'slotOverrides', 'fallTraits'];
+    const merged = [
+      'abilities',
+      'hp',
+      'skills',
+      'saveOverrides',
+      'slotOverrides',
+      'fallTraits',
+      'movementModifiers',
+    ];
     for (const [field, value] of Object.entries(updates)) {
       if (!fields.includes(field))
         throw new Error(`Unknown or read-only character field: ${field}`);
@@ -663,6 +673,14 @@ export class CharacterLibrary {
       bonus += entry.effects?.ac || 0;
       saveBonus += entry.effects?.saves || 0;
     }
+    const armorClassBreakdown = {
+      source: armor ? 'armor' : npc ? 'statblock' : 'unarmored',
+      base: armor ? armor.base : (npc?.armor_class ?? 10),
+      dexterity: armor ? armorDexterity : npc ? 0 : dexterity,
+      shield: shield ? this.catalog.get(shield.entryId).armor.base : 0,
+      equipment: bonus,
+      adjustment: character.acBonus,
+    };
     const saveProficiencies = Object.fromEntries(
       ABILITIES.map((ability) => [
         ability,
@@ -746,6 +764,7 @@ export class CharacterLibrary {
         };
       });
     attacks.push(...npcData.attacks);
+    const travelSpeeds = movementSpeeds(character);
     return {
       abilityScores,
       abilityModifiers,
@@ -766,11 +785,11 @@ export class CharacterLibrary {
       npcCombat: npcData,
       movementSpeeds: Object.fromEntries(
         Object.entries({
-          walk: character.speed,
-          fly: character.fallTraits?.flySpeed ?? 0,
-          swim: character.swimSpeed,
-          climb: character.climbSpeed,
-          burrow: character.burrowSpeed,
+          walk: travelSpeeds.ground,
+          fly: travelSpeeds.fly,
+          swim: travelSpeeds.swim,
+          climb: travelSpeeds.climb,
+          burrow: travelSpeeds.burrow,
         }).filter(([, speed]) => speed > 0)
       ),
       spellSlots: this._slots(character),
@@ -784,10 +803,12 @@ export class CharacterLibrary {
         (item) => !Number.isFinite(this.catalog.get(item.entryId).weight)
       ).length,
       armorClass:
-        (armor ? armor.base + armorDexterity : (npc?.armor_class ?? 10 + dexterity)) +
-        (shield ? this.catalog.get(shield.entryId).armor.base : 0) +
-        bonus +
-        character.acBonus,
+        armorClassBreakdown.base +
+        armorClassBreakdown.dexterity +
+        armorClassBreakdown.shield +
+        armorClassBreakdown.equipment +
+        armorClassBreakdown.adjustment,
+      armorClassBreakdown,
       armorName: armorItem
         ? this.catalog.get(armorItem.entryId).name
         : npc
@@ -849,6 +870,7 @@ export class CharacterLibrary {
       'swimSpeed',
       'climbSpeed',
       'burrowSpeed',
+      'movementModifiers',
       'conditions',
       'fallTraits',
       'lastFall',
@@ -897,6 +919,7 @@ export class CharacterLibrary {
       validateNpcStatBlock(character.npcStatBlock, this.ruleset);
     }
     validateMovementEffects(character);
+    validateMovementModifiers(character.movementModifiers);
     for (const field of CHARACTER_IMAGE_FIELDS) validateCharacterImage(character[field]);
     for (const field of ['skills', 'saveOverrides', 'slotOverrides']) {
       if (

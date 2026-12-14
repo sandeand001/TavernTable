@@ -14,12 +14,15 @@ import {
   getTokenConditions,
   getTokenFallTraits,
   getTokenMovementSettings,
+  creatureBodyDimensions,
+  squeezingMovementTax,
+  movementTerrainPolicy,
 } from '../../../entities/creatures/TokenMovement.js';
 import { flightAvailability, movementSpeed } from '../../../rules/flight.js';
 import { canRemainAirborne } from '../../../rules/falling.js';
 import { boundsIntersectSolid } from '../../../terrain/ConvexGeometry.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
-import { isFloorSurface, SURFACE_BODY_RADIUS_FEET } from '../../../terrain/SurfaceNavigation.js';
+import { isFloorSurface } from '../../../terrain/SurfaceNavigation.js';
 import {
   planOutdoorWallAccess,
   assertOutdoorFlightSegment,
@@ -60,7 +63,13 @@ function physicalFlightGeometry(token) {
   const world = this._resolveTokenWorldPosition(token);
   const origin = { x: world.x * scale, y: world.y * scale, z: world.z * scale };
   const occupied = movementOccupants(gm, token, (other) => this.getTokenViewPosition(other));
-  const key = JSON.stringify(occupied);
+  const size = token.creatureSize ?? 'medium';
+  const dimensions = creatureBodyDimensions(size);
+  const policy = movementTerrainPolicy(token, {
+    ruleset: this.gameManager.characterServices?.library?.ruleset ?? '2014',
+    travelMode: 'fly',
+  });
+  const key = JSON.stringify([size, occupied, policy]);
   this._physicalFlightGeometryCache ??= new WeakMap();
   const cached = this._physicalFlightGeometryCache.get(token);
   if (
@@ -75,7 +84,15 @@ function physicalFlightGeometry(token) {
     return cached.geometry;
   const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
   const blockedCells = unmeasuredMovementCells(map, gm.terrainManager?.placeables);
-  const geometry = navigationGeometry(gm, null, { occupied, origin, blockedCells });
+  const geometry = navigationGeometry(gm, null, {
+    movementPolicy: policy,
+    avoidWater: true,
+    occupied,
+    origin,
+    blockedCells,
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
+  });
   this._physicalFlightGeometryCache.set(token, {
     world: gm.campaignWorld,
     mapId: gm.campaignMapId,
@@ -93,9 +110,10 @@ function physicalFlightStepClear(token, target, groundSupportBelow) {
   const world = this._resolveTokenWorldPosition(token);
   const start = { x: world.x * scale, y: world.y * scale, z: world.z * scale };
   const end = { x: target.x * scale, y: target.y * scale, z: target.z * scale };
-  const radius = SURFACE_BODY_RADIUS_FEET;
+  const dimensions = creatureBodyDimensions(token.creatureSize ?? 'medium');
+  const radius = dimensions.width / 2;
   const bottom = Math.min(start.y, end.y);
-  const top = Math.max(start.y, end.y) + 5;
+  const top = Math.max(start.y, end.y) + dimensions.height;
   const geometry = physicalFlightGeometry.call(this, token);
   if (groundSupportBelow != null)
     return geometry.isGroundSpaceClear(
@@ -158,6 +176,8 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     (kind === 'takeoff' ? !flying : flying);
   const unavailable = (reason) => ({ visible, allowed: false, reason });
   if (!visible) return unavailable('This flight command is not available.');
+  if (token.swimActive || token.burrowActive)
+    return unavailable('Leave the movement medium before flying.');
   if (this.gameManager.campaignWorld && token.mapId !== this.gameManager.campaignMapId)
     return unavailable('Focus this creature on its own map before changing elevation.');
   if (this.gameManager.campaignMapFailure)
@@ -219,15 +239,42 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
   const physicalHold = !!token.openingHold || !!token.surfaceHold;
   if (this.isWallAttached(token) && !physicalHold)
     return unavailable('Reach the ground before taking flight.');
-  const cost = kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet;
+  const distanceFeet = kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet;
+  let cost =
+    distanceFeet *
+    (1 +
+      squeezingMovementTax(token, this.gameManager.characterServices?.library?.ruleset ?? '2014'));
   if (flightAllowance.call(this, token) + 1e-7 < cost) {
     return unavailable(`Not enough flying movement remains for ${cost} feet.`);
   }
   const world = this._resolveTokenWorldPosition(token);
   const targetY =
     world.y +
-    ((kind === 'lower' ? -cost : cost) * this.gameManager.spatial.tileWorldSize) /
+    ((kind === 'lower' ? -distanceFeet : distanceFeet) * this.gameManager.spatial.tileWorldSize) /
       FEET_PER_GRID_SQUARE;
+  if (movementMetricFor(this.gameManager, token) === 'physical') {
+    const scale = FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize;
+    const geometry = physicalFlightGeometry.call(this, token);
+    const from = { x: world.x * scale, y: world.y * scale, z: world.z * scale };
+    const to = { ...from, y: targetY * scale };
+    const multiplier =
+      1 +
+      squeezingMovementTax(token, this.gameManager.characterServices?.library?.ruleset ?? '2014');
+    cost = geometry.movementTerrain?.active
+      ? geometry.movementTerrain.lineCost(from, to, distanceFeet, multiplier)
+      : distanceFeet * multiplier;
+    if (flightAllowance.call(this, token) + 1e-7 < cost)
+      return unavailable(
+        `Not enough flying movement remains for this ${distanceFeet}-foot change.`
+      );
+  }
+  const dimensions = creatureBodyDimensions(
+    movementMetricFor(this.gameManager, token) === 'physical'
+      ? (token.creatureSize ?? 'medium')
+      : 'medium'
+  );
+  const bodyHeightWorld =
+    (dimensions.height * this.gameManager.spatial.tileWorldSize) / FEET_PER_GRID_SQUARE;
   if (['lower', 'raise'].includes(kind) && this.gameManager.campaignWorld) {
     const gm = this.gameManager;
     const support = gm.campaignWorld.findSupportBelow(
@@ -267,7 +314,7 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     const scale = 5 / this.gameManager.spatial.tileWorldSize;
     const support = geometry.findSupport(world.x * scale, world.z * scale, {
       belowFeet: world.y * scale + 1e-6,
-      clearanceFeet: 5,
+      clearanceFeet: dimensions.height,
     });
     if (!support) return unavailable('There is not enough clearance at that elevation.');
     if (geometry.isCurvedSupport(support.id))
@@ -281,7 +328,7 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
       token.gridY,
       Math.min(world.y, targetY),
       true,
-      Math.max(world.y, targetY) + this.gameManager.spatial.tileWorldSize,
+      Math.max(world.y, targetY) + bodyHeightWorld,
       groundSupportBelow
     )
   ) {
@@ -480,12 +527,13 @@ function flightCellBlocked(
   if (movementMetricFor(gm, token) === 'physical') {
     const world = this._resolveTokenWorldPosition(token);
     const scale = 5 / gm.spatial.tileWorldSize;
-    const radius = SURFACE_BODY_RADIUS_FEET;
+    const dimensions = creatureBodyDimensions(token.creatureSize ?? 'medium');
+    const radius = dimensions.width / 2;
     const bounds = {
       min: { x: world.x * scale - radius, y: worldY * scale, z: world.z * scale - radius },
       max: {
         x: world.x * scale + radius,
-        y: (sweptTopY ?? worldY + gm.spatial.tileWorldSize) * scale,
+        y: sweptTopY === null ? worldY * scale + dimensions.height : sweptTopY * scale,
         z: world.z * scale + radius,
       },
     };
@@ -522,12 +570,23 @@ function getTokenFlightRange(token, allowance = null, { worldY = null } = {}) {
   const world = worldY === null ? origin : { ...origin, y: worldY };
   if (movementMetricFor(gm, token) === 'physical') {
     const scale = 5 / gm.spatial.tileWorldSize;
+    const dimensions = creatureBodyDimensions(token.creatureSize ?? 'medium');
     const range = createPhysicalFlightRange(
       physicalFlightGeometry.call(this, token),
       { x: world.x * scale, y: world.y * scale, z: world.z * scale },
-      Math.min(flightAllowance.call(this, token), allowance ?? Infinity)
+      Math.min(flightAllowance.call(this, token), allowance ?? Infinity),
+      {
+        bodyHeightFeet: dimensions.height,
+        bodyRadiusFeet: dimensions.width / 2,
+        costMultiplier:
+          1 + squeezingMovementTax(token, gm.characterServices?.library?.ruleset ?? '2014'),
+      }
     );
     range.flightWorldY = world.y;
+    range.movementPolicy = movementTerrainPolicy(token, {
+      ruleset: gm.characterServices?.library?.ruleset ?? '2014',
+      travelMode: 'fly',
+    });
     return range;
   }
   const start = this._mapWorldToGrid(world) || token;
@@ -551,6 +610,8 @@ function getTokenFlightRange(token, allowance = null, { worldY = null } = {}) {
     getHeight: (x, y) => gm.getTerrainHeight(x, y),
     blocked,
     occupied,
+    costMultiplier:
+      1 + squeezingMovementTax(token, gm.characterServices?.library?.ruleset ?? '2014'),
     flightWorldY: world.y,
   };
   if (gm.terrainEngine?.geometry.hasVolumes) {
@@ -644,7 +705,9 @@ async function applyFlightCommand(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     ...world,
     y:
       world.y +
-      ((kind === 'lower' ? -cost : cost) * this.gameManager.spatial.tileWorldSize) /
+      ((kind === 'lower' ? -1 : 1) *
+        (kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet) *
+        this.gameManager.spatial.tileWorldSize) /
         FEET_PER_GRID_SQUARE,
   };
   beginFlightMove.call(this, token, [
@@ -775,10 +838,11 @@ function requestFlyingMovement(token, destination, range, options = {}) {
       z: point.z * scale,
     };
     if (picked?.normal && Math.abs(picked.normal.y) < 0.45) {
+      const offset = range.bodyRadiusFeet * (Math.abs(picked.normal.x) + Math.abs(picked.normal.z));
       goal = {
-        x: goal.x + picked.normal.x * 0.5,
+        x: goal.x + picked.normal.x * offset,
         y: point.y * scale,
-        z: goal.z + picked.normal.z * 0.5,
+        z: goal.z + picked.normal.z * offset,
       };
     }
     const plan = planPhysicalFlightMovement({
@@ -787,6 +851,9 @@ function requestFlyingMovement(token, destination, range, options = {}) {
       goal,
       allowanceFeet: range.speed,
       mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
+      bodyHeightFeet: range.bodyHeightFeet,
+      bodyRadiusFeet: range.bodyRadiusFeet,
+      costMultiplier: range.costMultiplier,
     });
     if (plan.status === 'blocked') throw new Error('No flying movement remains');
     const points = physicalFlightRoute(plan, scale);
@@ -1239,6 +1306,8 @@ function dropFlight(state, { point = null } = {}) {
     fallTriggered: false,
     fallTriggerProgress: 0,
     ignoreFlight: true,
+    // A vertical drop must keep the sampled support point, including on sloped roofs.
+    fixedLanding: !!support,
     landingVariant: 'fall',
     ...(releaseGripVisualOffset ? { releaseGripVisualOffset: { ...releaseGripVisualOffset } } : {}),
     ...(campaignLanding ? { campaignLanding } : {}),

@@ -42,8 +42,8 @@ export class PhysicalAreaWorker {
     if (this.failed) return;
     if (this.failedKey === contextKey) return;
     if (this.contextKey !== contextKey) {
-      this.contextKey = contextKey;
       this.snapshot = snapshot();
+      this.contextKey = contextKey;
       this.epoch++;
     }
     this.pending = { contextKey, snapshot: this.snapshot, query, epoch: this.epoch };

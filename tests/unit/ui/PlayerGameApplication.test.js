@@ -57,6 +57,53 @@ afterEach(() => {
   delete document.body.dataset.sessionRole;
 });
 
+test('an assigned off-view target gets a reaction popout and switches control only after confirmation', async () => {
+  const { app, state, wizardId } = fixture();
+  const targetId = 'owned-defender-off-view';
+  state.observers.push({
+    ...state.observers[0],
+    id: targetId,
+    characterId: wizardId,
+    name: 'Other owned defender',
+  });
+  state.gameplay.defenceRequests = [
+    {
+      sequence: 'pending-owner-hit',
+      tokenId: targetId,
+      characterId: wizardId,
+      name: 'Other owned defender',
+      options: [
+        {
+          actionId: 'defence:pending-owner-hit:pass',
+          decision: 'pass',
+          label: 'Pass',
+          slotLevel: null,
+          slots: [],
+        },
+      ],
+    },
+  ];
+  const choose = jest.spyOn(app, 'chooseObserver').mockImplementation(async (id) => {
+    app.observerId = id;
+  });
+  const send = jest.spyOn(app.commands, 'send').mockResolvedValue({});
+  try {
+    await app.start();
+    expect(choose).not.toHaveBeenCalled();
+    const popup = document.querySelector('[data-defence-prompt]');
+    expect(popup.textContent).toContain('Other owned defender');
+    popup.querySelector('[data-reaction="pass"]').click();
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(choose).toHaveBeenCalledWith(targetId);
+    expect(send).toHaveBeenCalledWith('action.use', targetId, {
+      actionId: 'defence:pending-owner-hit:pass',
+      choice: {},
+    });
+  } finally {
+    await app.destroy();
+  }
+});
+
 test('a compact committed command starts own motion without waiting for full projection hydration', async () => {
   let notify;
   let command;
@@ -73,9 +120,13 @@ test('a compact committed command starts own motion without waiting for full pro
     },
   });
   state.profile.id = 'player-session';
+  let finishPresentation;
+  const presentation = new Promise((resolve) => {
+    finishPresentation = resolve;
+  });
   const play = jest
     .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
-    .mockResolvedValue({ completed: true });
+    .mockReturnValue(presentation);
   try {
     await app.start();
     const actor = state.publicScene.actors[0];
@@ -139,11 +190,22 @@ test('a compact committed command starts own motion without waiting for full pro
         motion,
       },
     });
-    await expect(moving).resolves.toMatchObject({
+    const accepted = await moving;
+    expect(accepted).toMatchObject({
       commandId: command.commandId,
       outcome: 'applied',
     });
     expect(app.commands.pending).toBe(false);
+    expect(accepted.presentation).toBe(presentation);
+    let presented = false;
+    accepted.presentation.then(() => {
+      presented = true;
+    });
+    await Promise.resolve();
+    expect(presented).toBe(false);
+    finishPresentation({ completed: true });
+    await accepted.presentation;
+    expect(presented).toBe(true);
     expect(play).toHaveBeenCalledTimes(1);
     expect(app.state.sceneRevision).toBe(state.sceneRevision + 1);
     expect(app.state.publicScene.actors[0]).toMatchObject({
@@ -152,6 +214,7 @@ test('a compact committed command starts own motion without waiting for full pro
       pose: destination.pose,
     });
   } finally {
+    finishPresentation({ completed: false });
     play.mockRestore();
     await app.destroy();
   }
@@ -1423,6 +1486,66 @@ test('a rebased emote still plays when its final assigned placement matches', as
   );
   expect(play).toHaveBeenCalledTimes(1);
   await app.destroy();
+});
+
+test('a finalized missed attack forwards its committed defender response to native shared playback', async () => {
+  const { app, state, gameManager } = fixture();
+  const target = {
+    ...copy(state.publicScene.actors[0]),
+    id: 'visible-dodge-defender',
+    name: 'Defender',
+    owned: false,
+    characterId: null,
+    gridX: 2,
+    pose: { kind: 'ground', world: { x: 2.5, y: 0, z: 1.5 } },
+  };
+  state.publicScene.actors.push(target);
+  await app.start();
+  const defence = {
+    targetId: target.id,
+    result: 'miss',
+    origin: { ...target.pose.world },
+    mapId: target.mapId,
+    facingAngle: target.facingAngle,
+    weapon: 'sword',
+    actionId: 'combat-evasion',
+    profile: 'upper',
+  };
+  const visual = {
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    resolution: { targetId: target.id, result: 'miss' },
+    defence,
+  };
+  const play = jest
+    .spyOn(gameManager.token3DAdapter, 'playApprovedVisual')
+    .mockResolvedValue({ completed: true });
+  const next = copy(state);
+  next.sceneRevision++;
+  try {
+    await app.receiveReceipt(
+      {
+        state: next,
+        applied: { sceneRevision: next.sceneRevision, charactersRevision: next.revision },
+        receipt: { kind: 'action.use', tokenId: state.observerTokenId, visual },
+      },
+      {
+        animate: true,
+        command: {
+          commandId: 'committed-dodge-playback',
+          kind: 'action.use',
+          tokenId: state.observerTokenId,
+          observerTokenId: state.observerTokenId,
+        },
+      }
+    );
+    expect(play).toHaveBeenCalledWith(
+      expect.objectContaining({ id: state.observerTokenId }),
+      expect.objectContaining({ defence, resolution: visual.resolution })
+    );
+  } finally {
+    await app.destroy();
+  }
 });
 
 test('a committed attack presents both its animation and authoritative roll, but not on retry', async () => {

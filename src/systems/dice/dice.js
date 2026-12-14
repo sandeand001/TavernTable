@@ -306,6 +306,7 @@ export function rollDice(sides, options = {}) {
           const summary = {
             label,
             total,
+            ...(sides === 20 && diceCount === 1 ? { naturalD20: results[0] } : {}),
             breakdown: buildRollBreakdown({
               expression,
               terms: [{ count: diceCount, sides, sign: 1, values: results }],
@@ -587,6 +588,16 @@ export async function rollDiceExpression(
     const summary = {
       label,
       total,
+      ...(d20Check
+        ? {
+            naturalD20:
+              mode === 'advantage'
+                ? Math.max(...diceTerms[0].values)
+                : mode === 'disadvantage'
+                  ? Math.min(...diceTerms[0].values)
+                  : diceTerms[0].values[0],
+          }
+        : {}),
       breakdown: buildRollBreakdown({
         expression: notation,
         terms,

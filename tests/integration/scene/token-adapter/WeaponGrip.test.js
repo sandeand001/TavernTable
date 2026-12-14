@@ -1,0 +1,103 @@
+import * as three from 'three';
+import { WEAPON_VISUALS } from '../../../../src/config/WeaponVisualCatalog.js';
+import {
+  createHumanoidFixture,
+  installHumanoidAssetFiles,
+  stepHumanoid,
+} from '../../../helpers/humanoid-fixture.js';
+
+let restoreFiles;
+const fixtures = [];
+beforeAll(() => {
+  restoreFiles = installHumanoidAssetFiles();
+});
+afterEach(() => {
+  for (const fixture of fixtures.splice(0)) fixture.adapter.disposeMovementRange();
+});
+afterAll(() => restoreFiles());
+
+test('fitting the battleaxe handle preserves its visible axe head width', async () => {
+  const f = await createHumanoidFixture({ type: 'mutant', height: 0, animationKeys: ['idle'] });
+  fixtures.push(f);
+  f.token.publicWeaponVisual = 'axe';
+  await f.adapter.refreshTokenWeapon(f.token);
+  f.mesh.updateMatrixWorld(true);
+  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+  const template = await f.adapter._loadWeaponTemplate(WEAPON_VISUALS.axe.path);
+  const source = new three.Box3().setFromObject(template);
+  const inverse = weapon.matrixWorld.clone().invert();
+  const points = [];
+  weapon.traverse((mesh) => {
+    if (!mesh.isMesh) return;
+    const positions = mesh.geometry.getAttribute('position');
+    const basis = inverse.clone().multiply(mesh.matrixWorld);
+    for (let index = 0; index < positions.count; index++)
+      points.push(new three.Vector3().fromBufferAttribute(positions, index).applyMatrix4(basis));
+  });
+  const fitted = new three.Box3().setFromPoints(points);
+  expect(fitted.max.x - fitted.min.x).toBeGreaterThan((source.max.x - source.min.x) * 0.95);
+});
+
+function fingerReach(mesh, side) {
+  mesh.updateMatrixWorld(true);
+  const hand = mesh.getObjectByName(`mixamorig${side}Hand`).getWorldPosition(new three.Vector3());
+  const indexBone = mesh.getObjectByName(`mixamorig${side}HandIndex1`);
+  if (!indexBone) return null;
+  const knuckle = indexBone.getWorldPosition(new three.Vector3());
+  let distance = 0;
+  let count = 0;
+  mesh.traverse((skin) => {
+    if (!skin.isSkinnedMesh) return;
+    const bones = new Set(
+      skin.skeleton.bones.flatMap((bone, index) =>
+        new RegExp(`^mixamorig${side}Hand(Index|Middle|Ring|Pinky)`).test(bone.name) ? [index] : []
+      )
+    );
+    const indices = skin.geometry.getAttribute('skinIndex');
+    const weights = skin.geometry.getAttribute('skinWeight');
+    for (let index = 0; index < indices.count; index++) {
+      let influence = 0;
+      for (let slot = 0; slot < 4; slot++)
+        if (bones.has(indices.getComponent(index, slot)))
+          influence += weights.getComponent(index, slot);
+      if (influence < 0.5) continue;
+      distance += skin
+        .getVertexPosition(index, new three.Vector3())
+        .applyMatrix4(skin.matrixWorld)
+        .distanceTo(hand);
+      count++;
+    }
+  });
+  if (!count) throw new Error('The rendered hand has no skinned finger surface');
+  return distance / count / hand.distanceTo(knuckle);
+}
+
+test.each([
+  ['knight', 'sword'],
+  ['mutant', 'axe'],
+  ['female-archer', 'dagger'],
+  ['mannequin', 'sword'],
+  ['armored-knight', 'axe'],
+  ['monk', 'dagger'],
+])(
+  '%s grips its %s without clenching the empty hand and releases it on unequip',
+  async (type, style) => {
+    const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
+    fixtures.push(f);
+    const open = { right: fingerReach(f.mesh, 'Right'), left: fingerReach(f.mesh, 'Left') };
+    expect(open.right).not.toBeNull();
+    const world = { ...f.token.world };
+    f.token.publicWeaponVisual = style;
+    await f.adapter.refreshTokenWeapon(f.token);
+    for (let frame = 0; frame < 30; frame++) stepHumanoid(f);
+    expect(fingerReach(f.mesh, 'Right')).toBeLessThan(open.right);
+    if (open.left !== null) expect(fingerReach(f.mesh, 'Left')).toBeCloseTo(open.left, 2);
+    expect(f.token.world).toEqual(world);
+
+    f.token.publicWeaponVisual = null;
+    await f.adapter.refreshTokenWeapon(f.token);
+    for (let frame = 0; frame < 30; frame++) stepHumanoid(f);
+    expect(fingerReach(f.mesh, 'Right')).toBeCloseTo(open.right, 2);
+    expect(f.mesh.getObjectByName('EquippedWeapon')).toBeUndefined();
+  }
+);

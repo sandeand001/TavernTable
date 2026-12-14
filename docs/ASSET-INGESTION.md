@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Fifteen Hearthfold packs have 443 selected encrypted models for
+local hosts. Fifteen Hearthfold packs have 533 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -270,6 +270,112 @@ Tailor cloth stock uses saved `hearthfold-cloth-palette-*` variants with four
 measured fabric atlas regions. The supporting crate, hardware and wooden
 spindle ends retain their source materials. Palette sets are examples of
 purposeful merchandise variation, not a limit on future suitable colors.
+
+## Approved castle source intake: 2026-12-13
+
+The six accepted castle proposals have immutable, checksum-pinned source
+packets under [native-castles/v1](../assets/data/native-castles/v1).
+The [source adapter](../src/campaigns/HearthfoldCastleSources.js) rejects missing
+or changed source data; it does not substitute the old complete keep.
+Original module poses, non-grid outlines, native floor elevations, furnishing,
+door/stair anchors and the actual procedural floor/roof/site geometry remain
+separate from protected GLB references.
+
+Regenerate the reviewed version with the
+[approved-castle importer](../tools/import-approved-castles.js):
+
+```powershell
+node tools\import-approved-castles.js --source-directory 'C:\Private\castle-review' --keyring-file 'C:\Private\asset-keys.json'
+```
+
+The private directory supplies the passing `redesign-audit.json` and surveyed
+`source-catalog.json`. The importer checks all six approved exterior signatures,
+matches existing originals by source SHA-256, verifies ciphertext fingerprints,
+and encrypts only missing originals under the existing private key. Ninety
+compatible originals are reused and 64 are added; no plaintext originals,
+private paths or keys are copied into runtime data. Versioned packet contents
+cannot be overwritten. Older asset IDs and protected files are retained.
+
+Repeated procedural geometry shares a lossless geometry library while retaining
+individual transforms and materials. The six lazy-loadable packets total about
+25.5 MB rather than duplicating approximately 216 MB of expanded snapshots.
+Geometry tests verify real opening/rim raycasts, rotated/elevated placement,
+rejected bad indices, and exclusion of protected mesh contents.
+
+This completes source ingestion, not playable castle qualification. Floor
+assembly, controllable doors, vertical travel, visibility, actor movement and
+save/reopen must pass their normal runtime checks before deployment.
+
+## Quaternius animation Source intake: 2026-12-11
+
+The owner's two downloaded **Source** archives now reside beside their retained
+Standard archives under
+[animation source packs](../assets/animated-sprites/source-packs/animations/).
+Each pack's new files are extracted into its own `contents/Source` directory;
+neither the Standard contents nor existing runtime derivatives were replaced.
+Both supplied archives explicitly include **CC0 1.0 Universal** notices.
+
+| Pack | Extracted files | Main GLB entries | Motion clips | Reference poses | Added beyond Standard | Runtime clips at intake |
+| ---- | --------------: | ---------------: | -----------: | --------------: | --------------------: | ---------------------: |
+| Universal Animation Library | 12 | 120 | 119 | 1 | 77 | 6 |
+| Universal Animation Library 2 | 16 | 134 | 133 | 1 | 91 | 3 |
+| **Total** | **28** | **254** | **252** | **2** | **168** | **9** |
+
+Counts come from the supplied GLB animation tables, not advertised totals.
+In-place/root-motion exports, Unity exports and Blender authoring files are
+variants of the same clips, not additional motions. Both libraries have an
+`A_TPose` reference entry. The separate female mannequin has no motion library;
+its GLB is byte-identical to the previously retained Standard mannequin.
+
+Every ZIP entry passed CRC verification. Every extracted file was compared with
+its archive entry by size and SHA-256 before the archives were moved out of
+Downloads. The
+[source manifest](../assets/animated-sprites/source-packs/SOURCE-PACK-MANIFEST.json)
+records archive/file fingerprints, original licenses, variant paths, retained
+Standard sources and all four unchanged combat/furniture runtime bundles.
+
+The [animation inventory](./ANIMATION-INVENTORY.csv) contains one row per
+pack/clip identity with exact source paths, measured duration/channel counts,
+loop hints, Standard availability, current runtime keys and proposed
+implementation task. Category and loop hints are planning metadata, not visual
+approval. The [main asset inventory](./ASSET-INVENTORY.csv) reconciles existing
+animation rows rather than duplicating variants, adding 168 motion entries.
+Of the 252 distinct motion names, **24 now feed runtime subsets** and **228 are
+not yet integrated**, including 65 previously available Standard motions.
+Nine motions were already used at intake; the first melee milestone below
+added four, followed by six guard motions, two complete blade cycles and three
+equipment-compatible unarmed strikes.
+
+Raw archives, extracted GLBs/FBXs/Blender files and the optional Blender addons
+remain Git-ignored and blocked by the local public-file resolver. No addon was
+installed or run. Keeping these authoring files local is packaging policy, not a
+CC0 restriction; approved animation-only runtime subsets need no asset-key
+encryption. Character models keep their separate licenses and access controls.
+
+Runtime was unchanged at intake. The first melee milestone below is now
+implemented, but full-pack visual approval, every-appearance retargeting and
+outcome-aware paired combat remain pending. Follow the
+[rollout plan](./proposals/quaternius-animation-rollout.md) and the canonical
+[Visual Features backlog](../TODO.md#visual-features) for implementation.
+
+### First Source-derived melee runtime subset
+
+[UAL2-Melee.glb](../assets/animated-sprites/UAL2-Melee.glb) contains three
+one-handed cuts, including authored recoveries, in **749,036 bytes** without
+textures or reference-character geometry. The A/B cuts concatenate their
+matching `_Rec` sources; C already contains its recovery. The source-motion
+inventory counts the five contributing clips once each, not the three composite
+outputs as new source assets.
+
+Regenerate or verify using
+[prepare-melee.js](../tools/animations/prepare-melee.js), optionally with
+`--check`. Its
+[runtime manifest](../assets/animated-sprites/UAL2-Melee.manifest.json)
+records exact provenance and timing. The original Standard combat/furniture
+bundles remain unchanged. Actual-rig checks cover six unprotected appearances;
+encrypted-rig verification remains outstanding. The user approved the current
+sword/axe/dagger presentation on 2026-12-12, not the full libraries or every rig.
+Shared variant selection changes no attack rolls, AC, damage/HP or movement.
 
 ## Protected model delivery
 

@@ -204,6 +204,50 @@ test.each([
   30000
 );
 
+test('a follow-up checkpoint starts a fresh live journey before the previous save finishes', async () => {
+  const { gm, adapter, token } = await createHumanoidFixture({
+    height: 0,
+    warmupFrames: 0,
+    animationKeys: animations,
+  });
+  try {
+    const packets = [];
+    gm.sceneAutosave = {
+      ready: true,
+      library: {
+        store: { storageInfo: { kind: 'host' }, publishLivePresentations() {} },
+      },
+      changed() {},
+      publishLivePresentation(packet) {
+        packets.push(packet);
+      },
+    };
+    adapter.recordStablePlacement(token);
+    token.world.x += 0.1;
+    adapter.recordStablePlacement(token);
+    adapter.publishSharedMovementFinish(token);
+    token.world.x += 0.1;
+    adapter.recordStablePlacement(token);
+    const [first, finish, second] = packets;
+    expect(finish.placement).toEqual(first.motion.route.at(-1));
+    expect(second.commandId).not.toBe(first.commandId);
+    expect(second.motion.from).toEqual(finish.placement);
+
+    const saved = adapter.getStablePlacement(token);
+    const committed = adapter.getSharedPresentations({
+      version: 2,
+      creatures: [{ id: token.id, ...saved }],
+    });
+    expect(committed[0].motion.route.map(({ pose }) => pose)).toEqual([
+      finish.placement.pose,
+      saved.pose,
+    ]);
+  } finally {
+    gm.sceneAutosave = null;
+    adapter.disposeMovementRange();
+  }
+}, 30000);
+
 test('a live cloud owner captures native committed movement while a paused cloud owner publishes no route', async () => {
   const fixture = await createHumanoidFixture({
     height: 0,

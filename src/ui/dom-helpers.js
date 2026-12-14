@@ -19,6 +19,8 @@ export function getTerrainToolButtons() {
     raiseBtn: document.getElementById('terrain-raise-btn'),
     lowerBtn: document.getElementById('terrain-lower-btn'),
     wallBtn: document.getElementById('terrain-wall-btn'),
+    difficultBtn: document.getElementById('terrain-difficult-btn'),
+    clearDifficultBtn: document.getElementById('terrain-clear-difficult-btn'),
   };
 }
 

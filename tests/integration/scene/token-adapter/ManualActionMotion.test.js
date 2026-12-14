@@ -1,5 +1,6 @@
 import { DEFAULT_CHARACTER_ID } from '../../../../src/config/CharacterCatalog.js';
 import * as three from 'three';
+import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import snapshot from '../../../../assets/data/srd2014.json';
@@ -78,6 +79,37 @@ test.each(
     .multiplyScalar(0.5)
     .sub(hand.getWorldPosition(new three.Vector3()));
   expect(blade.dot(fingers)).toBeGreaterThan(0);
+});
+
+test.each(['leaf', 'absent'])('a three-joint hand fits %s fingertip markers', async (tip) => {
+  const f = await fixture('mannequin', 0);
+  // Isolate the fit cache and reproduce the normalized GLB finger hierarchy.
+  f.data.templateRoot = await f.adapter._cloneTemplate(f.data.templateRoot);
+  for (const root of [f.data.templateRoot, f.mesh]) {
+    for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
+      const name = `mixamorigRightHand${finger}4`;
+      const end = root.getObjectByName(name);
+      // Remove the FBX bind copies as well as the driver.
+      end.removeFromParent();
+      if (tip === 'leaf') {
+        const marker = new three.Object3D();
+        marker.name = `${finger.toLowerCase()}_04_leaf_r`;
+        marker.position.copy(end.position);
+        root.getObjectByName(`mixamorigRightHand${finger}3`).add(marker);
+      }
+      expect(root.getObjectByName(name)).toBeUndefined();
+    }
+  }
+  f.token.publicWeaponVisual = 'sword';
+  await expect(f.adapter.refreshTokenWeapon(f.token)).resolves.toBe(true);
+  const hand = f.mesh.getObjectByName('mixamorigRightHand');
+  const visual = f.mesh.getObjectByName('EquippedWeapon');
+  expect(visual.parent).toBe(hand);
+  const index = hand.getObjectByName('mixamorigRightHandIndex1').position;
+  const pinky = hand.getObjectByName('mixamorigRightHandPinky1').position;
+  const span = index.distanceTo(pinky);
+  expect(visual.position.distanceTo(index.clone().lerp(pinky, 0.5))).toBeLessThan(span);
+  expect(f.data.weaponGripSocket.radius).toBeGreaterThan(span * 0.065);
 });
 
 test('switching weapons preserves proportional size on an enlarged creature', async () => {
@@ -212,6 +244,39 @@ describe.each(testedHumanoidTypes)('%s natural manual motion', (type) => {
       expect(f.data.current).toBe('idle');
     }
     expect(clips[0].duration).not.toBeCloseTo(clips[1].duration, 3);
+  });
+
+  test('Source blade cuts include authored recovery and preserve the actual rig placement', async () => {
+    const f = await fixture(type, 0);
+    const world = { ...f.token.world };
+    const facing = f.token.facingAngle;
+    for (const [command, key, duration] of [
+      ['combat-blade-a', 'combatBladeRegularA', 1.4],
+      ['combat-blade-b', 'combatBladeRegularB', 47 / 30],
+      ['combat-blade-c', 'combatBladeRegularC', 2],
+    ]) {
+      const before = handPositions(f);
+      await f.adapter.playTokenAction(f.token, command, { approved: true, animationKey: key });
+      const clip = f.data.actions[key].getClip();
+      expect(clip.duration).toBeCloseTo(duration, 5);
+      expect(clip.tracks.every((track) => Array.from(track.values).every(Number.isFinite))).toBe(
+        true
+      );
+      let handTravel = 0;
+      const preparation = getManualAction(command).playback.prepareDuration || 0;
+      for (let frame = 0; frame < Math.ceil((clip.duration + preparation) * 120) + 35; frame++) {
+        stepHumanoid(f);
+        handTravel = Math.max(
+          handTravel,
+          ...handPositions(f).map((hand, index) => hand.distanceTo(before[index]))
+        );
+        expect(f.token.world).toEqual(world);
+        expect(f.token.facingAngle).toBe(facing);
+      }
+      expect(handTravel).toBeGreaterThan(0.05);
+      expect(f.data.current).toBe('idle');
+      expect(f.adapter._getManualAnimationState(f.token)).toBeNull();
+    }
   });
 
   test('an approved Cover replays from its authorized origin instead of snapping to or moving past its committed stance', async () => {

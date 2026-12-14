@@ -1,12 +1,16 @@
 import {
   getTokenMovementSettings,
+  getTokenBodyDimensions,
+  getTokenTravelMode,
+  setTokenTravelMode,
   facingAngleFromDirection,
 } from '../../entities/creatures/TokenMovement.js';
 import { TOKEN_WORLD_LOCK_PROP } from '../../config/token-adapter/MannequinConfig.js';
-import { validGripReference, isSurfaceGripValid } from '../../campaigns/CampaignSurfaceClimb.js';
+import { validGripReference } from '../../campaigns/CampaignSurfaceClimb.js';
 import { sameBunk, validBunk } from '../../entities/creatures/BunkOccupancy.js';
 import { physicalTrajectory } from '../../entities/creatures/movement/physicalSurfaceMovement.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
+import { createMediumMovementContext } from '../../entities/creatures/movement/physicalMediumMovement.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const invalidPlacement = (message) =>
@@ -68,7 +72,7 @@ export function validateSavedPlacement(placement) {
   if (
     !finiteVector(pose?.world) ||
     !Number.isFinite(placement.facingAngle) ||
-    !['ground', 'wall', 'flight', 'ledge', 'grip'].includes(pose.kind)
+    !['ground', 'wall', 'flight', 'ledge', 'grip', 'swim', 'burrow'].includes(pose.kind)
   )
     throw invalidPlacement('The saved creature placement is invalid');
   if (pose.kind === 'grip' && !validGripReference(pose.grip))
@@ -129,19 +133,41 @@ export function sceneActorPlacement(scene, actor) {
   };
 }
 
+export function combatTargetMatchesScene(scene, visual) {
+  const targetId = visual.resolution?.targetId;
+  if (!targetId) return true;
+  const target = scene.creatures.find((actor) => actor.id === targetId);
+  if (!target) return false;
+  const contact = visual.contact ?? visual.defence;
+  if (!contact) return true;
+  const placement = sceneActorPlacement(scene, target);
+  return (
+    contact.targetId === target.id &&
+    contact.mapId === placement.mapId &&
+    placement.pose.kind === 'ground' &&
+    Math.abs(contact.facingAngle - placement.facingAngle) < 1e-6 &&
+    ['x', 'y', 'z'].every(
+      (axis) => Math.abs(contact.origin[axis] - placement.pose.world[axis]) < 1e-6
+    )
+  );
+}
+
 export function receiptVisualPresentation(commandId, receipt, scene) {
+  const response = receipt.kind === 'action.use' ? receipt.attackResponse : null;
   const visual =
-    receipt.kind === 'emote'
+    response?.visual ??
+    (receipt.kind === 'emote'
       ? { actionId: receipt.actionId, animationKey: receipt.animationKey }
       : receipt.kind === 'action.use'
         ? receipt.visual
-        : null;
-  if (!visual) return null;
-  const actor = scene.creatures.find(({ id }) => id === receipt.tokenId);
+        : null);
+  if (!visual || visual.resolution?.result === 'pending') return null;
+  const tokenId = response?.tokenId ?? receipt.tokenId;
+  const actor = scene.creatures.find(({ id }) => id === tokenId);
   if (!actor) throw new Error('The visual presentation has no committed creature');
   return {
     commandId,
-    tokenId: receipt.tokenId,
+    tokenId,
     kind: 'emote',
     ...visual,
     ...(receipt.from ? { from: receipt.from } : {}),
@@ -217,7 +243,10 @@ function currentPlacement(adapter, token) {
     gridX: token.gridX,
     gridY: token.gridY,
     facingAngle: token.facingAngle ?? 0,
-    pose: { kind: token.flightActive ? 'flight' : 'ground', world: { ...world } },
+    pose: {
+      kind: getTokenTravelMode(token) === 'fly' ? 'flight' : getTokenTravelMode(token),
+      world: { ...world },
+    },
   };
   if (token.bunk && !token.flightActive) placement.pose.bunk = clone(token.bunk);
   if (
@@ -254,16 +283,16 @@ function currentPlacement(adapter, token) {
   const geometry = sourceMap
     ? gm.campaignWorld.getMapGeometry(sourceMap.id)
     : gm.terrainEngine?.geometry;
-  if (!token.flightActive && !motion?.holding && geometry?.hasVolumes) {
+  if (getTokenTravelMode(token) === 'ground' && !motion?.holding && geometry?.hasVolumes) {
     const scale = 5 / (sourceMap?.grid.tileWorldSize ?? gm.spatial.tileWorldSize);
     const support = gm.campaignWorld
       ? gm.campaignWorld.findLocalSupport(token.mapId, world, {
           ...(sourceMap ? {} : { geometry }),
-          clearanceFeet: 5,
+          clearanceFeet: getTokenBodyDimensions(token).height,
         })
       : geometry.findSupport(world.x * scale, world.z * scale, {
           belowFeet: world.y * scale + 1e-5,
-          clearanceFeet: 5,
+          clearanceFeet: getTokenBodyDimensions(token).height,
         });
     if (!support || Math.abs(support.heightFeet - world.y * scale) > 1e-4) {
       throw new SceneNotReadyError('Waiting for the creature to reach a supported floor');
@@ -309,12 +338,13 @@ function checkpointCost(adapter, token, placement) {
 
 function recordStablePlacement(token) {
   if (token?.presentationOnly === true) return false;
+  if (this._movementRoutes.get(token)?.mediumTransition) return false;
   const state = this._movementStates.get(token);
   if (
     this._isManualMotionInProgress(token) ||
     (state?.wallMotion && !state.wallMotion.holding) ||
     (state &&
-      !['idle', 'walk', 'start', 'stop', 'climb-hold'].includes(state.phase) &&
+      !['idle', 'walk', 'start', 'stop', 'climb-hold', 'medium'].includes(state.phase) &&
       !(state.phase === 'fall-resolve' && state.stepFinalized))
   )
     return false;
@@ -411,10 +441,12 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   if (samePlacement(from, next)) return;
   adapter._sharedMovementPresentations ??= new Map();
   let pending = adapter._sharedMovementPresentations.get(token);
+  let newPresentationId;
   if (!pending) {
+    newPresentationId =
+      adapter._liveMovementJourneys?.get(token)?.commandId || globalThis.crypto.randomUUID();
     pending = {
-      commandId:
-        adapter._liveMovementJourneys?.get(token)?.commandId || globalThis.crypto.randomUUID(),
+      commandId: newPresentationId,
       tokenId: token.id,
       kind: 'move',
       motion: { kind: 'walk', completed: true, from, route: [] },
@@ -429,10 +461,13 @@ function recordSharedPlacement(adapter, token, previous, checkpoint) {
   )
     pending.motion.kind = 'traverse';
   if (adapter._movementStates.get(token)?.phase === 'fall-resolve') pending.motion.kind = 'fall';
-  publishStableSharedMovement(adapter, token, from, next, pending.motion.kind);
+  publishStableSharedMovement(adapter, token, from, next, pending.motion.kind, newPresentationId);
 }
 
-function recordSharedVisual(token, { actionId, animationKey, cover }) {
+function recordSharedVisual(
+  token,
+  { actionId, animationKey, cover, contact, defence, resolution }
+) {
   const autosave = this.gameManager.sceneAutosave;
   const library = autosave?.library;
   if (!autosave?.ready || library?.store?.wantsSharedPresentations?.(library.campaign.id) !== true)
@@ -446,6 +481,9 @@ function recordSharedVisual(token, { actionId, animationKey, cover }) {
     kind: 'emote',
     actionId,
     animationKey,
+    ...(contact ? { contact: clone(contact) } : {}),
+    ...(defence ? { defence: clone(defence) } : {}),
+    ...(resolution ? { resolution: clone(resolution) } : {}),
     placement: cover
       ? {
           ...clone(from),
@@ -658,7 +696,7 @@ function advanceSharedMovementForecast(adapter, state) {
   }
 }
 
-function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') {
+function publishStableSharedMovement(adapter, token, from, next, kind, newPresentationId) {
   if (!canPublishSharedMovement(adapter)) return false;
   adapter._liveMovementJourneys ??= new Map();
   let journey = adapter._liveMovementJourneys.get(token);
@@ -669,9 +707,8 @@ function publishStableSharedMovement(adapter, token, from, next, kind = 'walk') 
   if (journey?.planned) return false;
   if (!journey) {
     journey = {
-      commandId:
-        adapter._sharedMovementPresentations?.get(token)?.commandId ||
-        globalThis.crypto.randomUUID(),
+      // The pending save can still contain a previous, finished live journey.
+      commandId: newPresentationId ?? globalThis.crypto.randomUUID(),
       endpoint: liveMovementOrigin(adapter, token, from),
     };
     adapter._liveMovementJourneys.set(token, journey);
@@ -755,7 +792,11 @@ function getSharedPresentations(scene, { placements = null } = {}) {
   }
   for (const [token, entry] of this._sharedVisualPresentations || []) {
     const actor = scene.creatures.find((actor) => actor.id === token.id);
-    if (!actor || !samePlacement(entry.placement, sceneActorPlacement(scene, actor))) {
+    if (
+      !actor ||
+      !samePlacement(entry.placement, sceneActorPlacement(scene, actor)) ||
+      !combatTargetMatchesScene(scene, entry)
+    ) {
       this._sharedVisualPresentations.delete(token);
       continue;
     }
@@ -864,7 +905,7 @@ function getStablePlacement(token) {
     } else {
       const support = gm.campaignWorld.findLocalSupport(token.mapId, placement.pose.world, {
         surfaceId: placement.pose.surfaceId ?? null,
-        clearanceFeet: 5,
+        clearanceFeet: getTokenBodyDimensions(token).height,
       });
       if (!support || Math.abs(support.heightWorld - placement.pose.world.y) > 1e-4)
         throw new SceneNotReadyError('Waiting for safe support on the creature grid');
@@ -921,12 +962,12 @@ function getStablePlacement(token) {
         ? gm.campaignWorld.findLocalSupport(token.mapId, placement.pose.world, {
             geometry,
             surfaceId: placement.pose.surfaceId ?? null,
-            clearanceFeet: 5,
+            clearanceFeet: getTokenBodyDimensions(token).height,
           })
         : geometry.findSupport(placement.pose.world.x * scale, placement.pose.world.z * scale, {
             belowFeet: placement.pose.world.y * scale + 1e-5,
             surfaceId: placement.pose.surfaceId ?? null,
-            clearanceFeet: 5,
+            clearanceFeet: getTokenBodyDimensions(token).height,
           })
       : null;
     const height = geometry?.hasVolumes
@@ -980,15 +1021,11 @@ function assertSurfaceGrip(adapter, token, placement) {
   const world = gm.campaignWorld;
   if (
     !world ||
-    !isSurfaceGripValid(
-      world.listLocationMaps(token.mapId).map(({ id }) => world.getMap(id)),
-      {
-        mapId: token.mapId,
-        creatureSize: token.creatureSize || 'medium',
-        pose: placement.pose,
-      },
-      (id) => (id === gm.campaignMapId ? gm.terrainEngine.geometry : world.getMapGeometry(id))
-    )
+    !world.isSurfaceGripValid(token.mapId, placement.pose.world, placement.pose.grip, {
+      mapId: gm.campaignMapId,
+      geometry: gm.terrainEngine.geometry,
+      creatureSize: token.creatureSize || 'medium',
+    })
   )
     throw new SceneNotReadyError('The creature needs a valid physical wall grip before saving');
 }
@@ -1014,8 +1051,14 @@ async function restoreStablePlacement(token, placement, { animateFurniture = fal
     token.gridY = placement.gridY;
     token.facingAngle = placement.facingAngle;
     token.world = { ...placement.pose.world };
-    if (placement.pose.kind === 'flight') token.flightActive = true;
-    else delete token.flightActive;
+    setTokenTravelMode(
+      token,
+      placement.pose.kind === 'flight'
+        ? 'fly'
+        : ['swim', 'burrow'].includes(placement.pose.kind)
+          ? placement.pose.kind
+          : 'ground'
+    );
     if (placement.pose.kind === 'ledge')
       token.openingHold = { openingId: placement.pose.openingId };
     else delete token.openingHold;
@@ -1043,13 +1086,20 @@ async function restoreStablePlacement(token, placement, { animateFurniture = fal
     throw new Error('The saved creature placement is invalid');
   }
   if (!token.__threeMesh) throw new Error('The saved creature model did not load');
+  if (token.movementSettings?.squeezing === true) await this._ensurePostureAnimations(token);
   this.clearOpeningHoldVisual(token);
   this._movementRoutes.delete(token);
   this._movementStates.delete(token);
   delete token[TOKEN_WORLD_LOCK_PROP];
   const state = this._ensureMovementState(token);
-  if (placement.pose.kind === 'flight') token.flightActive = true;
-  else delete token.flightActive;
+  setTokenTravelMode(
+    token,
+    placement.pose.kind === 'flight'
+      ? 'fly'
+      : ['swim', 'burrow'].includes(placement.pose.kind)
+        ? placement.pose.kind
+        : 'ground'
+  );
   if (placement.pose.kind === 'ledge') token.openingHold = { openingId: placement.pose.openingId };
   else delete token.openingHold;
   token.gridX = placement.gridX;
@@ -1109,6 +1159,20 @@ async function restoreStablePlacement(token, placement, { animateFurniture = fal
     await this._ensureFlightAnimations(token);
     state.phase = 'idle';
     this._setAnimation(token, 'hover', { force: true, fadeIn: 0, fadeOut: 0 });
+  } else if (['swim', 'burrow'].includes(placement.pose.kind)) {
+    const mode = placement.pose.kind;
+    const context = createMediumMovementContext(gm, token, mode);
+    if (
+      !gm.publicPlayerPresentation &&
+      !context.clear({
+        x: world.x * context.scale,
+        y: world.y * context.scale,
+        z: world.z * context.scale,
+      })
+    )
+      throw new Error('The saved movement medium no longer has clear legal body space');
+    await this._ensureMediumAnimations(token, mode);
+    state.phase = 'idle';
   } else if (placement.pose.kind === 'ground') {
     state.phase = 'idle';
     const data = this._tokenAnimationData.get(token);
@@ -1128,6 +1192,7 @@ async function restoreStablePlacement(token, placement, { animateFurniture = fal
   } else throw new Error('Unsupported saved creature pose');
   this._neutralizeRootMotion(token);
   this.syncProneState(token);
+  this._syncMediumVisual(token);
   token.__threeMesh.updateMatrixWorld?.(true);
   this.recordStablePlacement(token);
   this._movementRangeDirty = true;

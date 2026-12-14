@@ -6195,6 +6195,7 @@ class CloudCampaignStore {
       (command.kind !== 'move' ||
         command.tokenId !== command.observerTokenId ||
         command.payload.closest ||
+        command.payload.fallFromEdge ||
         command.payload.useSlowFall ||
         command.payload.target.elevationFeet !== undefined)
     )
@@ -6338,6 +6339,7 @@ class CloudCampaignStore {
         ({ command, sessionId }) =>
           sessionId !== batch[0].sessionId ||
           command.payload.closest ||
+          command.payload.fallFromEdge ||
           command.payload.target.elevationFeet !== undefined
       )
     )

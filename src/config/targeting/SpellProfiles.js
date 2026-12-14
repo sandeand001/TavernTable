@@ -102,9 +102,24 @@ export const COMMON_SPELL_PROFILES = Object.freeze({
     heightFeet: 40,
     lingerTurns: 1,
     expiry: 'end',
+    difficultTerrain: true,
   },
-  'spell:grease': { kind: 'area', rangeFeet: 60, shape: 'square', sizeFeet: 10, lingerTurns: 10 },
-  'spell:entangle': { kind: 'area', rangeFeet: 90, shape: 'square', sizeFeet: 20, lingerTurns: 10 },
+  'spell:grease': {
+    kind: 'area',
+    rangeFeet: 60,
+    shape: 'square',
+    sizeFeet: 10,
+    lingerTurns: 10,
+    difficultTerrain: true,
+  },
+  'spell:entangle': {
+    kind: 'area',
+    rangeFeet: 90,
+    shape: 'square',
+    sizeFeet: 20,
+    lingerTurns: 10,
+    difficultTerrain: true,
+  },
   'spell:fog-cloud': {
     kind: 'area',
     rangeFeet: 120,
@@ -137,6 +152,9 @@ export const COMMON_SPELL_PROFILES = Object.freeze({
     rangeFeet: 0,
     durationFromSpell: true,
     durationTarget: 'caster',
+    replacePrevious: true,
+    coverageNote:
+      'Adds +5 effective AC until the start of your next turn. Normal Reaction and spell costs apply. Damage and Magic Missile immunity are not automated.',
   },
 });
 

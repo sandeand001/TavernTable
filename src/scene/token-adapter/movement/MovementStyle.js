@@ -13,7 +13,7 @@ import {
   SPRINT_THRESHOLD_SECONDS,
   SPRINT_SPEED_MULTIPLIER,
 } from '../../../config/token-adapter/MannequinConfig.js';
-import { getTokenConditions } from '../../../entities/creatures/TokenMovement.js';
+import { getTokenPosture } from '../../../entities/creatures/TokenMovement.js';
 
 // ── Movement Intent ──────────────────────────────────────────────────────
 
@@ -196,11 +196,13 @@ function _updateMovementFlags(state, directionOverride) {
   }
   sign = sign >= 0 ? 1 : -1;
   state.activeDirectionSign = sign;
-  if (getTokenConditions(state.token).includes('prone')) {
+  const posture = getTokenPosture(state.token);
+  if (posture === 'prone' || posture === 'squeeze') {
     this._resetSprintState(state);
-    state.movementStyle = 'crawl';
+    state.movementStyle = posture === 'prone' ? 'crawl' : 'squeeze';
     state.isRunning = false;
-    state.loopActionKey = sign > 0 ? 'crawl' : 'crawlBackward';
+    state.loopActionKey =
+      posture === 'squeeze' ? 'squeezeWalk' : sign > 0 ? 'crawl' : 'crawlBackward';
     state.startActionKey = null;
     state.stopActionKey = null;
     state.startDuration = 0;

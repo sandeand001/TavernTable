@@ -13,6 +13,7 @@ import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.j
 import { testIndexedDB } from '../helpers/indexedDB.js';
 import { fetchBundledResource } from '../helpers/bundledResources.js';
 import { sceneState } from '../helpers/sceneState.js';
+import { createCellarLadderScene } from '../helpers/cellarLadderScene.js';
 import { TerrainGeometry } from '../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../src/terrain/TerrainEngine.js';
 import { createDungeonLayout } from '../../src/terrain/generation/DungeonLayouts.js';
@@ -204,8 +205,10 @@ async function table(
     gridSize = 5,
     npcPosition = { gridX: 4, gridY: 4 },
     npcUpdates = {},
+    npcSpells = [],
     characterUpdates = {},
     spells = [],
+    equipment = [],
     activeTurn = true,
     placed = true,
     flightHeightFeet = null,
@@ -223,6 +226,7 @@ async function table(
   let records;
   let scene;
   let characterId;
+  let npcCharacterId;
   try {
     const campaign = await workspace.create({ name: 'Authority fixture', ruleset });
     const opened = await workspace.open(campaign.id);
@@ -234,8 +238,15 @@ async function table(
       const spellId = await opened.library.add(characterId, entryId);
       await opened.library.prepare(characterId, spellId, true);
     }
+    for (const entryId of equipment)
+      await opened.library.add(characterId, entryId, { equip: true });
     const privateId = await opened.library.create('Private NPC');
+    npcCharacterId = privateId;
     await opened.library.edit(privateId, { notes: 'DM SECRET NOTES', ...npcUpdates });
+    for (const entryId of npcSpells) {
+      const spellId = await opened.library.add(privateId, entryId);
+      await opened.library.prepare(privateId, spellId, true);
+    }
     scene = sceneState({ ruleset, characterId, name: 'Owned hero' });
     scene.creatures[0].gridX = heroPosition.gridX;
     scene.creatures[0].gridY = heroPosition.gridY;
@@ -295,6 +306,15 @@ async function table(
     { ruleset, revision: 0, records, scene: { revision: 0, value: JSON.stringify(scene) } },
   ]);
   expect(seeded.status).toBe(200);
+  return {
+    campaignId,
+    characterId,
+    npcCharacterId,
+    ...(await assignedParticipant(campaignId, characterId)),
+  };
+}
+
+async function assignedParticipant(campaignId, characterId) {
   const invitation = await host.request('createInvite', [campaignId, { name: 'Mover' }]);
   const { invite, id: playerId } = invitation.body.result;
   expect(
@@ -309,13 +329,164 @@ async function table(
   const cookie = joined.headers['set-cookie'][0].split(';')[0];
   const session = await request(host.url + '/api/session', null, { Cookie: cookie });
   return {
-    campaignId,
-    characterId,
     playerId,
     invite,
     player: participant(host.url, cookie, session.body.csrf),
   };
 }
+
+test.each(['2014', '2024'])(
+  '%s defensive Shield finalizes the original attack once through separate assigned player sessions',
+  async (ruleset) => {
+    const { campaignId, player, npcCharacterId, characterId } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      npcUpdates: { classId: 'wizard', level: 1 },
+      npcSpells: ['spell:shield'],
+      characterUpdates: { abilities: { strength: 30 } },
+      equipment: ['item:longsword'],
+    });
+    const defenderProfile = await assignedParticipant(campaignId, npcCharacterId);
+    const defender = defenderProfile.player;
+    let state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const character = JSON.parse(
+      state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    const sword = character.equipment.find((item) => item.entryId === 'item:longsword');
+    let pending;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const accepted = await settleFallCommand(player, campaignId, {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `attack:${sword.id}`,
+          targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      });
+      expect(accepted.status).toBe(200);
+      state = accepted.body.result.state;
+      if (accepted.body.result.receipt.visual.resolution.result === 'pending') {
+        pending = accepted.body.result;
+        break;
+      }
+    }
+    expect(pending).toBeDefined();
+    expect(state.gameplay.defenceRequests).toEqual([]);
+    expect(
+      state.publicScene.updates.some(
+        (entry) => entry.kind === 'emote' && entry.commandId === pending.commandId
+      )
+    ).toBe(false);
+    expect(
+      (
+        await host.request('assignCharacter', [
+          campaignId,
+          defenderProfile.playerId,
+          characterId,
+          true,
+        ])
+      ).status
+    ).toBe(200);
+    const otherView = (
+      await defender.request('playerState', [
+        { observerTokenId: 'token-1', presentationVersion: 1 },
+      ])
+    ).body.result;
+    expect(() => validatePlayerState(otherView)).not.toThrow();
+    expect(otherView.gameplay.defenceRequests).toEqual([
+      expect.objectContaining({ tokenId: 'token-2', characterId: npcCharacterId }),
+    ]);
+    const own = (
+      await defender.request('playerState', [
+        { observerTokenId: 'token-2', presentationVersion: 1 },
+      ])
+    ).body.result;
+    const offered = own.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2');
+    expect(offered.armorClass).toBe(10);
+    const shield = offered.availableActions.find(
+      (action) => action.defenceFor?.decision === 'shield'
+    );
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: own.sceneRevision,
+      charactersRevision: own.revision,
+      observerTokenId: 'token-2',
+      tokenId: 'token-2',
+      kind: 'action.use',
+      payload: {
+        actionId: shield.id,
+        targeting: { targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    };
+    const unauthorized = await player.request('playerCommand', [
+      campaignId,
+      {
+        ...command,
+        commandId: randomUUID(),
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+      },
+    ]);
+    expect(unauthorized.status).toBe(400);
+    const accepted = await defender.request('playerCommand', [campaignId, command]);
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() =>
+      validatePlayerCommandResult(result, { cachedAssets: own.publicScene.assets })
+    ).not.toThrow();
+    expect(result.receipt.attackResponse).toMatchObject({
+      tokenId: 'token-1',
+      visual: {
+        actionId: pending.receipt.visual.actionId,
+        resolution: {
+          targetId: 'token-2',
+          result: pending.receipt.roll.summary.total >= 15 ? 'hit' : 'miss',
+        },
+      },
+    });
+    expect(
+      result.state.gameplay.ownedTokens.find((token) => token.tokenId === 'token-2')
+    ).toMatchObject({
+      armorClass: 15,
+      economy: { reactions: 1 },
+    });
+    const duplicate = await defender.request('playerCommand', [campaignId, command]);
+    expect(duplicate.status).toBe(200);
+    expect(duplicate.body.result.outcome).toBe('duplicate');
+    expect(duplicate.body.result.receipt.attackResponse).toEqual(result.receipt.attackResponse);
+    expect(duplicate.body.result.state.publicScene.updates).toEqual([]);
+    const lateDecision = await defender.request('playerCommand', [
+      campaignId,
+      {
+        ...command,
+        commandId: randomUUID(),
+        sceneRevision: result.state.sceneRevision,
+        charactersRevision: result.state.revision,
+      },
+    ]);
+    expect(lateDecision.status).toBe(400);
+    expect(
+      result.state.publicScene.updates.filter(
+        (entry) => entry.kind === 'emote' && entry.commandId === command.commandId
+      )
+    ).toEqual([
+      expect.objectContaining({
+        commandId: command.commandId,
+        tokenId: 'token-1',
+        ...result.receipt.attackResponse.visual,
+      }),
+    ]);
+  },
+  30000
+);
 
 test.each(['climb', 'fly'])(
   'an authenticated player uses real %s movement onto a native exterior wall without an interior or free teleport',
@@ -405,11 +576,278 @@ test.each(['climb', 'fly'])(
   30000
 );
 
+test('committed blade variants reach player receipts once and survive duplicate requests', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+    npcUpdates: { acBonus: -10 },
+    equipment: ['item:longsword'],
+  });
+  let state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const records = state.records;
+  expect(state.publicScene.actors.every((actor) => actor.combatStance === null)).toBe(true);
+  const character = JSON.parse(
+    records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  );
+  const sword = character.equipment.find((item) => item.entryId === 'item:longsword');
+  let assets = state.publicScene.assets;
+  let previousVisual;
+  for (let index = 0; index < 3; index++) {
+    const command = {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: `attack:${sword.id}`,
+        choice: {},
+        targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    };
+    const accepted = await settleFallCommand(player, campaignId, command);
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() => validatePlayerCommandResult(result, { cachedAssets: assets })).not.toThrow();
+    expect(result.receipt).toHaveProperty('visual');
+    expect(result.receipt.visual.actionId).toMatch(/^combat-blade-/);
+    expect(result.receipt.visual.actionId).not.toBe(previousVisual?.actionId);
+    const natural = result.receipt.roll.summary.naturalD20;
+    expect(natural).toBeGreaterThanOrEqual(1);
+    expect(natural).toBeLessThanOrEqual(20);
+    expect(result.receipt.visual.resolution).toEqual({
+      targetId: 'token-2',
+      result: natural === 1 ? 'miss' : 'hit',
+    });
+    if (natural === 1) expect(result.receipt.visual.contact).toBeUndefined();
+    else
+      expect(result.receipt.visual.contact).toEqual({
+        targetId: 'token-2',
+        result: 'hit',
+        origin: { x: 2.5, y: 0, z: 1.5 },
+        mapId: 'map-main',
+        facingAngle: 0,
+        weapon: 'sword',
+      });
+    expect(
+      result.state.publicScene.updates.find(
+        (update) => update.kind === 'emote' && update.commandId === result.commandId
+      )
+    ).toMatchObject(result.receipt.visual);
+    expect(result.state.records).toEqual(records);
+    const repeated = await player.request('playerCommand', [campaignId, accepted.submittedCommand]);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.result.outcome).toBe('duplicate');
+    expect(repeated.body.result.receipt.visual).toEqual(result.receipt.visual);
+    expect(repeated.body.result.state.publicScene.updates).toEqual([]);
+    previousVisual = result.receipt.visual;
+    state = result.state;
+    assets = state.publicScene.assets || assets;
+  }
+}, 30000);
+
+test.each(['2014', '2024'])(
+  '%s ordinary blade misses persist and share one matched dodge without changing placements or defender resources',
+  async (ruleset) => {
+    const { campaignId, player, characterId } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      npcUpdates: { abilities: { dexterity: 30 } },
+      equipment: ['item:dagger'],
+    });
+    let state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const character = JSON.parse(
+      state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+    const before = state.publicScene.actors.map(({ id, pose }) => ({ id, pose }));
+    const records = state.records;
+    let assets = state.publicScene.assets;
+    let missed;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const accepted = await settleFallCommand(player, campaignId, {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'action.use',
+        payload: {
+          actionId: `attack:${dagger.id}`,
+          targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+        },
+      });
+      expect(accepted.status).toBe(200);
+      const result = accepted.body.result;
+      expect(() => validatePlayerCommandResult(result, { cachedAssets: assets })).not.toThrow();
+      state = result.state;
+      assets = state.publicScene.assets || assets;
+      if (result.receipt.visual.defence && result.receipt.visual.defence.profile !== 'whiff') {
+        missed = accepted;
+        break;
+      }
+    }
+    expect(missed).toBeDefined();
+    const result = missed.body.result;
+    const visual = result.receipt.visual;
+    expect(visual.resolution).toEqual({ targetId: 'token-2', result: 'miss' });
+    expect(visual.contact).toBeUndefined();
+    expect(visual.defence).toEqual({
+      targetId: 'token-2',
+      result: 'miss',
+      origin: { x: 2.5, y: 0, z: 1.5 },
+      mapId: 'map-main',
+      facingAngle: 0,
+      weapon: 'dagger',
+      actionId: 'combat-evasion',
+      profile: 'upper',
+    });
+    expect(state.publicScene.actors.map(({ id, pose }) => ({ id, pose }))).toEqual(before);
+    expect(state.records).toEqual(records);
+    expect(
+      state.publicScene.updates.find(
+        (entry) => entry.kind === 'emote' && entry.commandId === result.commandId
+      )
+    ).toMatchObject(visual);
+    const saved = await host.request('readScene', [campaignId]);
+    const scene = JSON.parse(saved.body.result.scene);
+    expect(
+      scene.combat.histories
+        .find((entry) => entry.characterId === characterId)
+        .entries.find((entry) => entry.sequence === result.receipt.sequence).visual
+    ).toEqual(visual);
+    const duplicate = await player.request('playerCommand', [campaignId, missed.submittedCommand]);
+    expect(duplicate.body.result.outcome).toBe('duplicate');
+    expect(duplicate.body.result.receipt.visual).toEqual(visual);
+    expect(duplicate.body.result.state.publicScene.updates).toEqual([]);
+  },
+  30000
+);
+
+test('a committed dagger uses the stepping cycle on the authoritative player path', async () => {
+  const { campaignId, player } = await table('2024', {
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+    equipment: ['item:dagger'],
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const character = JSON.parse(
+    state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  );
+  const dagger = character.equipment.find((item) => item.entryId === 'item:dagger');
+  const result = await settleFallCommand(player, campaignId, {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: {
+      actionId: `attack:${dagger.id}`,
+      choice: {},
+      targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+    },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body.result.receipt.visual).toMatchObject({
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+  });
+}, 30000);
+
+test.each([
+  ['2014', ['item:longsword'], 'combat-unarmed-kick'],
+  ['2024', ['item:longsword'], 'combat-unarmed-kick'],
+  ['2014', ['item:longsword', 'item:shield'], 'combat-unarmed-kick'],
+  ['2024', ['item:longsword', 'item:shield'], 'combat-unarmed-kick'],
+])(
+  '%s unarmed attacks with %j commit %s without changing equipment',
+  async (ruleset, equipment, actionId) => {
+    const { campaignId, player } = await table(ruleset, {
+      activeTurn: false,
+      npcPosition: { gridX: 2, gridY: 1 },
+      equipment,
+    });
+    const state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const accepted = await settleFallCommand(player, campaignId, {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: 'attack:unarmed',
+        targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+      },
+    });
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(() =>
+      validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
+    ).not.toThrow();
+    expect(result.receipt).toMatchObject({
+      actionId: 'attack:unarmed',
+      visual: { actionId },
+    });
+    const rolled = result.receipt.roll.summary;
+    const outcome = rolled.naturalD20 === 1 || rolled.total < 10 ? 'miss' : 'hit';
+    expect(result.receipt.visual.resolution).toEqual({ targetId: 'token-2', result: outcome });
+    if (outcome === 'hit') {
+      expect(result.receipt.visual.contact).toMatchObject({
+        limb: 'right-foot',
+      });
+      expect(result.receipt.visual.contact).not.toHaveProperty('weapon');
+    } else expect(result.receipt.visual.contact).toBeUndefined();
+    expect(result.state.records).toEqual(state.records);
+    const repeated = await player.request('playerCommand', [campaignId, accepted.submittedCommand]);
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.result.outcome).toBe('duplicate');
+    expect(repeated.body.result.receipt.visual).toEqual(result.receipt.visual);
+    expect(repeated.body.result.state.publicScene.updates).toEqual([]);
+  },
+  30000
+);
+
+test('combat guard intent reaches every visible actor without publishing private class data', async () => {
+  const { player } = await table('2024', {
+    npcPosition: { gridX: 2, gridY: 1 },
+    equipment: ['item:longsword'],
+  });
+  const response = await player.request('playerState', [
+    { observerTokenId: 'token-1', presentationVersion: 1 },
+  ]);
+  expect(response.status).toBe(200);
+  const state = response.body.result;
+  expect(validatePlayerState(state)).toBe(state);
+  expect(state.publicScene.actors.find((actor) => actor.id === 'token-1')).toMatchObject({
+    combatStance: 'melee',
+  });
+  const defender = state.publicScene.actors.find((actor) => actor.id === 'token-2');
+  expect(defender).toMatchObject({ combatStance: 'unarmed' });
+  expect(defender).not.toHaveProperty('classId');
+  expect(defender).not.toHaveProperty('equipment');
+}, 30000);
+
 async function settleFallCommand(player, campaignId, initialCommand) {
   let command = initialCommand;
   for (let attempt = 0; attempt < 12; attempt++) {
     const response = await player.request('playerCommand', [campaignId, command]);
-    if (response.status !== 200 || !response.body.result.receipt.rerollRequired) return response;
+    if (response.status !== 200 || !response.body.result.receipt.rerollRequired)
+      return { ...response, submittedCommand: command };
     const current = await player.request('playerState', [
       { observerTokenId: command.observerTokenId },
     ]);
@@ -688,7 +1126,9 @@ test.each(['ladder', 'rope'])(
     ]);
     expect(moved.body.error).toBeUndefined();
     expect(moved.status).toBe(200);
-    expect(moved.body.result.receipt.costFeet).toBe(25);
+    const upCost = kind === 'ladder' ? 15 : 0;
+    const downCost = kind === 'ladder' ? 10 : 0;
+    expect(moved.body.result.receipt.costFeet).toBe(upCost);
     const saved = (await host.request('readScene', [campaignId])).body.result;
     const savedScene = JSON.parse(saved.scene);
     expect(
@@ -716,7 +1156,7 @@ test.each(['ladder', 'rope'])(
       { observerTokenId: 'token-1', presentationVersion: 1 },
     ]);
     expect(after.body.result.publicScene.assets.maps[0].id).toBe(upperId);
-    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(25);
+    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(upCost);
     const returned = await returning.request('playerCommand', [
       campaignId,
       {
@@ -732,15 +1172,76 @@ test.each(['ladder', 'rope'])(
       },
     ]);
     expect(returned.status).toBe(200);
-    expect(returned.body.result.receipt.costFeet).toBe(20);
+    expect(returned.body.result.receipt.costFeet).toBe(downCost);
     const back = await returning.request('playerState', [
       { observerTokenId: 'token-1', presentationVersion: 1 },
     ]);
     expect(back.body.result.publicScene.assets.maps[0].id).toBe('map-main');
-    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(45);
+    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(upCost + downCost);
   },
   30000
 );
+
+test('a player uses the higher climbing allowance on a normal-cost ladder without borrowing ground movement', async () => {
+  let ladderId;
+  let lowerMapId;
+  const { campaignId, player } = await table('2024', {
+    characterUpdates: { speed: 3, climbSpeed: 20 },
+    sceneTransform: (source, library) => {
+      const saved = createCellarLadderScene({
+        ruleset: '2024',
+        characters: [library.get(source.creatures[0].characterId)],
+      });
+      saved.combat = source.combat;
+      const ladder = saved.connections.find(({ kind }) => kind === 'ladder');
+      ladderId = ladder.id;
+      lowerMapId = ladder.ends[0].mapId;
+      return saved;
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const traverse = (current, action) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: current.body.result.sceneRevision,
+        charactersRevision: current.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: ladderId, action },
+        view: {
+          mapId: current.body.result.gameplay.ownedTokens[0].mapId,
+          assetKey: current.body.result.publicScene.assetKey,
+        },
+      },
+    ]);
+  const before = await state();
+  const up = await traverse(before, 'up');
+  expect(up.body.error).toBeUndefined();
+  expect(up.status).toBe(200);
+  expect(up.body.result.receipt.costFeet).toBeCloseTo(13, 6);
+  const above = await state();
+  const movement = above.body.result.gameplay.ownedTokens[0];
+  expect(movement.movement.spentFeet).toBeCloseTo(13, 6);
+  expect(movement.movement.remainingFeet).toBe(0);
+  expect(movement.availability.move.allowed).toBe(false);
+  expect(movement.availability.traverse.allowed).toBe(true);
+  const down = await traverse(above, 'down');
+  expect(down.body.error).toBeUndefined();
+  expect(down.status).toBe(200);
+  expect(down.body.result.receipt.costFeet).toBeCloseTo(7, 6);
+  const after = await state();
+  expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBeCloseTo(20, 6);
+  expect(after.body.result.gameplay.ownedTokens[0].movement.remainingFeet).toBe(0);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  const held = saved.creatures.find(({ id }) => id === 'token-1');
+  expect(held.mapId).toBe(lowerMapId);
+  expect(held.pose).toMatchObject({ kind: 'grip', grip: { connectionId: ladderId } });
+}, 30000);
 
 test.each(
   ['stairs', 'spiral-stairs', 'ramp'].flatMap((kind) =>
@@ -3614,6 +4115,11 @@ test('another authorized client sees the committed canonical placement and exact
       'movement.settings',
       'emote',
       'action.undo',
+      'medium.enter',
+      'medium.move',
+      'medium.exit',
+      'medium.depth',
+      'surface.climb',
     ],
     ownedTokens: [
       {
@@ -4918,8 +5424,8 @@ test('a prepared Dungeon uses separate walled maps and authorized door travel', 
 test.each([
   ['stairs', 10],
   ['spiral-stairs', 10],
-  ['ladder', 20],
-  ['rope', 20],
+  ['ladder', 10],
+  ['rope', 0],
   ['ramp', 10],
   ['trap-door', 10],
 ])('an assigned player uses a %s between private floors', async (kind, costFeet) => {
@@ -6082,9 +6588,10 @@ test('a grounded grappled player still presents a committed attack', async () =>
     expect(used.status).toBe(200);
     if (!used.body.result.receipt.rerollRequired) break;
   }
-  expect(used.body.result.receipt.visual).toEqual({
-    actionId: 'action-punch',
-    animationKey: 'actionPunch',
+  expect(used.body.result.receipt.visual).toMatchObject({
+    actionId: 'combat-unarmed-right',
+    animationKey: 'combatUnarmedRight',
+    resolution: { targetId: 'token-2', result: expect.stringMatching(/^(hit|miss)$/) },
   });
 }, 30000);
 

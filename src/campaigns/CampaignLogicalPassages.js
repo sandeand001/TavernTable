@@ -525,13 +525,21 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         const map = byId.get(end.mapId);
         if (vertical || portal)
           return (
-            !only(end, ['mapId', 'xFeet', 'zFeet']) ||
-            !Number.isSafeInteger(end.xFeet) ||
-            !Number.isSafeInteger(end.zFeet) ||
+            !only(end, ['mapId', 'xFeet', 'zFeet', ...(vertical ? ['heightFeet'] : [])]) ||
+            !(vertical && end.heightFeet !== undefined
+              ? Number.isFinite(end.xFeet)
+              : Number.isSafeInteger(end.xFeet)) ||
+            !(vertical && end.heightFeet !== undefined
+              ? Number.isFinite(end.zFeet)
+              : Number.isSafeInteger(end.zFeet)) ||
+            (end.heightFeet !== undefined &&
+              (!vertical ||
+                !Number.isFinite(end.heightFeet) ||
+                Math.abs(end.heightFeet) > 1000000)) ||
             end.xFeet < 0 ||
             end.zFeet < 0 ||
-            end.xFeet % 5 !== 0 ||
-            end.zFeet % 5 !== 0 ||
+            ((end.heightFeet === undefined || !vertical) &&
+              (end.xFeet % 5 !== 0 || end.zFeet % 5 !== 0)) ||
             end.xFeet >= map.grid.cols * 5 ||
             end.zFeet >= map.grid.rows * 5
           );

@@ -27,7 +27,7 @@ export function standingAvailability(session, token, characterSnapshot = null) {
 }
 
 export function standUp(session, token) {
-  const availability = standingAvailability(session, token);
+  const availability = session.standingAvailability(token);
   if (!availability.allowed) throw new Error(availability.reason);
   const character = session._character(token);
   const ticket = Object.freeze({ token, characterId: character.id, standing: true });

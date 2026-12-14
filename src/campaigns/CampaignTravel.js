@@ -18,10 +18,16 @@ import {
 } from './CampaignLogicalPassageTravel.js';
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
-import { windowCreatureDimensions, windowCreatureFitsSize } from './CampaignConnectionGeometry.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  windowCreatureDimensions,
+  windowCreatureFitsSize,
+} from './CampaignConnectionGeometry.js';
+import { mapFeetToLocalWorld } from './CampaignCoordinates.js';
 import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { movementMetricFor } from '../entities/creatures/movement/movementRules.js';
+import { createMovementTerrainResolver } from '../entities/creatures/movement/movementTerrain.js';
 
 function denied(message, code = 'unavailable', details = {}) {
   const error = new ConnectionUnavailableError(message);
@@ -118,7 +124,7 @@ function assertConnectionActor(gm, token, stationary = true, openingId = null) {
 }
 
 export function connectionTravelCost(plan, token) {
-  if (plan.physicalMovement) return plan.costFeet;
+  if (plan.physicalMovement || plan.distanceMetric === 'physical') return plan.costFeet;
   return (
     plan.costFeet *
     (getTokenTravelMode(token) === 'ground' && getTokenConditions(token).includes('prone') ? 2 : 1)
@@ -133,6 +139,15 @@ export function prepareConnectionTravel(
 ) {
   const session = assertConnectionActor(gm, token, true, id);
   const travelMode = getTokenTravelMode(token);
+  const connection =
+    gm.campaignWorld.getConnections().find((entry) => entry.id === id) ??
+    gm.campaignWorld.getLogicalPassages?.(token.mapId)?.find((entry) => entry.id === id);
+  const ladder = connection?.kind === 'ladder' && travelMode !== 'fly';
+  const budgetMode = ladder ? 'climb' : travelMode;
+  const climbing =
+    ladder && token.characterSheetId && !gm.playerInput
+      ? session.climbingMovementBudget(token)
+      : null;
   let allowance =
     travelMode === 'fly'
       ? getTokenFallTraits(token).flySpeed
@@ -140,9 +155,11 @@ export function prepareConnectionTravel(
   if (gm.playerInput) {
     allowance = gm.playerInput.movementBudget(token).remainingFeet;
   } else if (token.characterSheetId) {
-    allowance = session.active
-      ? session.movementAllowance(token, travelMode)
-      : session.freeMovementAllowance(token, travelMode);
+    allowance = climbing
+      ? climbing.allowanceFeet
+      : session.active
+        ? session.movementAllowance(token, travelMode)
+        : session.freeMovementAllowance(token, travelMode);
   }
   if (allowanceFeet !== null) {
     if (!Number.isFinite(allowanceFeet) || allowanceFeet < 0)
@@ -153,6 +170,7 @@ export function prepareConnectionTravel(
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
     creatureSize: token.creatureSize || 'medium',
+    distanceMetric: movementMetricFor(gm, token),
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds() ?? null,
     sourcePlaceables: gm.terrainManager?.placeables ?? null,
     occupants: gm.placedTokens.filter((actor) => actor !== token),
@@ -162,6 +180,8 @@ export function prepareConnectionTravel(
     openingHold: token.openingHold?.openingId,
     surfaceGrip: token.surfaceHold,
     allowanceFeet: allowance,
+    ...(climbing ? { groundAllowanceFeet: Math.min(climbing.groundAllowanceFeet, allowance) } : {}),
+    ...(ladder ? { movementTerrain: createMovementTerrainResolver(gm)() } : {}),
   };
   const logical = gm.campaignWorld
     .getLogicalPassages?.(token.mapId)
@@ -196,6 +216,7 @@ export function prepareConnectionTravel(
     ...plan,
     costFeet,
     travelMode,
+    budgetMode,
     free: gm.playerInput
       ? !gm.playerInput.commands.getState().gameplay.turn?.active
       : !session.active,
@@ -203,6 +224,7 @@ export function prepareConnectionTravel(
 }
 
 function actionLabel(connection, token, mapId, action) {
+  if (action === 'up') return 'Climb up';
   if (action === 'down') return 'Climb down';
   if (action === 'drop') return 'Let go';
   if (token?.flightActive) return 'Fly through';
@@ -233,6 +255,7 @@ function supportedGroundApproach(gm, point) {
 function logicalPassageOption(gm, token, passage, action) {
   const mapId = gm.campaignMapId;
   const portal = passage.kind === 'portal';
+  const manualMovementCost = passage.kind === 'rope';
   const source =
     (portal ? passage.ends?.[0] : passage.ends?.find((end) => end.mapId === mapId)) || passage;
   const destination = portal ? passage.ends?.[1] : passage.ends?.find((end) => end.mapId !== mapId);
@@ -247,7 +270,7 @@ function logicalPassageOption(gm, token, passage, action) {
     stairs: ['stairs', 'Use'],
     'spiral-stairs': ['spiral stairs', 'Use'],
     ladder: ['ladder', 'Climb'],
-    rope: ['rope', 'Climb'],
+    rope: ['rope', 'Use'],
     ramp: ['ramp', 'Use'],
     'trap-door': ['trap door', 'Use'],
   };
@@ -260,9 +283,14 @@ function logicalPassageOption(gm, token, passage, action) {
         : [passage.kind === 'door' ? 'door' : 'passage', 'Go through'];
   const option = {
     name,
-    kind: window ? 'window' : 'logical-passage',
+    kind: window
+      ? 'window'
+      : passage.stairProfile === COMPACT_STAIR_PROFILE
+        ? 'stairs'
+        : 'logical-passage',
     targetName: destination ? gm.campaignWorld.getMap(destination.mapId).name : 'another area',
     actionLabel: label,
+    ...(manualMovementCost ? { manualMovementCost: true } : {}),
   };
   if (!token) {
     const view = viewWithoutCreature(gm, option, destination, action);
@@ -315,6 +343,27 @@ function logicalPassageOption(gm, token, passage, action) {
       };
     }
     if (action !== 'cross') denied('This passage supports only crossing');
+    if (passage.stairProfile === COMPACT_STAIR_PROFILE || passage.openingFeet) {
+      const map = gm.campaignWorld.getMap(mapId);
+      const point = mapFeetToLocalWorld(map, passage.pointFeet);
+      const distanceFeet =
+        (Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(token.world[axis] - point[axis]))) *
+          5) /
+        map.grid.tileWorldSize;
+      if (distanceFeet > 5 + 1e-6)
+        return {
+          ...option,
+          allowed: false,
+          reason: 'Approach the entrance first.',
+          approach: { point, normal: { x: 0, y: 1, z: 0 } },
+        };
+      return {
+        ...option,
+        allowed: true,
+        hostValidated: true,
+        actionLabel: passage.openingFeet ? 'Enter' : 'Use stairs',
+      };
+    }
     if (
       ['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) &&
       !token.flightActive &&
@@ -446,18 +495,19 @@ function logicalPassageOption(gm, token, passage, action) {
     }
     if (vertical && !Number.isSafeInteger(passage.floorDistanceFeet))
       throw new Error('The floor connection movement cost is unavailable');
-    const crossing = portal
+    const crossing =
+      portal || manualMovementCost
+        ? 0
+        : fromTop
+          ? 5
+          : vertical && getTokenTravelMode(token) === 'ground' && passage.kind === 'ladder'
+            ? passage.floorDistanceFeet * 2
+            : vertical
+              ? (passage.travelCostFeet ?? passage.floorDistanceFeet)
+              : 5;
+    let baseCost = manualMovementCost
       ? 0
-      : fromTop
-        ? 5
-        : vertical &&
-            getTokenTravelMode(token) === 'ground' &&
-            ['ladder', 'rope'].includes(passage.kind)
-          ? passage.floorDistanceFeet * 2
-          : vertical
-            ? (passage.travelCostFeet ?? passage.floorDistanceFeet)
-            : 5;
-    let baseCost = crossing + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
+      : crossing + Math.max(0, Math.ceil(distance / 5 - 1e-6) * 5);
     let actionLabel = option.actionLabel;
     if (window && !window.exterior && !token.flightActive) {
       const rise = Math.max(0, window.sillFeet - body.height - source.heightFeet);
@@ -587,6 +637,15 @@ function outdoorWalkOption(gm, token, access, action) {
       ),
     };
   }
+  if (action === 'step-off-inside' || action === 'step-off-outside') {
+    const side = action === 'step-off-inside' ? 'inside' : 'outside';
+    const step = gm.token3DAdapter.getWallStepOffOption(token, access.id, side);
+    return {
+      ...option,
+      ...step,
+      actionLabel: side === 'inside' ? 'Step off inside' : 'Step off outside',
+    };
+  }
   try {
     assertConnectionActor(gm, token, false, access.id);
     if (gm.playerInput && access.detail) {
@@ -645,6 +704,22 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
   try {
     assertConnectionActor(gm, token, false, id);
     if (connection.enabled === false) denied('This connection is unavailable');
+    if (gm.playerInput && connection.kind === 'ladder')
+      return { ...option, allowed: true, hostValidated: true };
+    if (
+      connection.kind === 'ladder' &&
+      !token.flightActive &&
+      movementMetricFor(gm, token) === 'physical'
+    ) {
+      const plan = prepareConnectionTravel(gm, token, connection.id, { action });
+      return {
+        ...option,
+        allowed: true,
+        costFeet: plan.costFeet,
+        actionLabel: plan.actionLabel || option.actionLabel,
+        targetName: gm.campaignWorld.getMap(plan.targetMapId).name,
+      };
+    }
     let approachPoint = token.flightActive
       ? connectionFlightEntry(gm.campaignWorld, connection, source.mapId, token.world, {
           mapId: gm.campaignMapId,
@@ -712,12 +787,17 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
       reason: error.message,
       insufficientMovement: error.code === 'insufficient-movement',
       ...(Number.isFinite(error.costFeet) ? { costFeet: error.costFeet } : {}),
+      ...(error.approach ? { approach: error.approach } : {}),
     };
   }
 }
 
 export function getConnectionTraversalActions(gm, token, id) {
-  const actions = ['cross'];
+  const actions = token?.surfaceHold?.connectionId === id ? ['up', 'down'] : ['cross'];
+  const outdoor = gm.campaignWorld
+    .getOutdoorWalkAccesses?.(gm.campaignMapId)
+    .find((access) => access.id === id);
+  if (token && outdoor?.stepOffFeet) actions.push('step-off-inside', 'step-off-outside');
   if (
     token &&
     !isPlayerCampaignView(gm) &&

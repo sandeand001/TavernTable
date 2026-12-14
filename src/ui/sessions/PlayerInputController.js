@@ -84,7 +84,14 @@ export default class PlayerInputController {
     }
   }
 
-  requestMove(token, target, { closest = false } = {}) {
+  requestMove(token, target, { closest = false, fallFromEdge = false, useSlowFall = false } = {}) {
+    if (token.swimActive || token.burrowActive) {
+      const point = target.wallSurface?.point ?? {
+        x: (target.gridX + 0.5) * this.gameManager.spatial.tileWorldSize,
+        z: (target.gridY + 0.5) * this.gameManager.spatial.tileWorldSize,
+      };
+      return this.requestMediumAction(token, 'move', { point: { ...point, y: token.world.y } });
+    }
     const state = this.commands.getState();
     const observerTokenId = state.observerTokenId;
     const actor = state.publicScene?.actors.find(
@@ -95,6 +102,13 @@ export default class PlayerInputController {
       (token?.id === observerTokenId ? token : null);
     if (!actor || !activeToken)
       throw new Error('Select the active assigned character before moving');
+    if (
+      !activeToken.flightActive &&
+      this.movementMetric(activeToken) === 'physical' &&
+      target.wallSurface &&
+      (activeToken.surfaceHold || activeToken.openingHold || target.wallSurface.kind !== 'floor')
+    )
+      return this.requestSurfaceClimb(activeToken, target.wallSurface);
     if (!Number.isInteger(target?.gridX) || !Number.isInteger(target?.gridY))
       throw new Error('Choose a supported floor destination for the active assigned character');
     const physicalFlight =
@@ -137,8 +151,25 @@ export default class PlayerInputController {
           : {}),
       },
       ...(resolveClosest ? { closest: true } : {}),
+      ...(fallFromEdge ? { fallFromEdge: true, useSlowFall } : {}),
       diceColor: readPlayerDiceColor(),
     });
+  }
+
+  requestEdgeFall(token, surface) {
+    const gm = this.gameManager;
+    const grid = gm.spatial.worldToGrid(surface.point.x, surface.point.z);
+    const character = gm.characterServices.library.get(token.characterSheetId);
+    const useSlowFall =
+      character.classId === 'monk' &&
+      character.level >= 4 &&
+      this.ownedToken(token).economy.reactions > 0 &&
+      window.confirm('Use your available Slow Fall reaction for this fall?');
+    return this.requestMove(
+      token,
+      { ...grid, wallSurface: surface },
+      { fallFromEdge: true, useSlowFall }
+    );
   }
 
   async rollDice(sides, count, mode = 'normal') {
@@ -184,13 +215,47 @@ export default class PlayerInputController {
     return this.commands.send('facing', token.id, { angle });
   }
 
-  setMovementSettings(token, settings) {
+  async setMovementSettings(token, settings) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Choose the active assigned character before changing its movement settings');
+    if (settings.squeezing === true && token.__threeMesh)
+      await this.gameManager.token3DAdapter._ensurePostureAnimations(token);
     return this.commands.send('movement.settings', token.id, settings);
   }
 
-  async requestPhysicalDrop(token) {
+  async requestMediumAction(token, action, payload = {}) {
+    if (!this.gameManager.placedTokens.includes(token))
+      throw new Error('Choose the active assigned character before using movement media');
+    const kind = `medium.${action}`;
+    const capability = this.commands.availability(kind, token.id);
+    if (!capability.allowed)
+      throw new Error(capability.reason || 'The host has not enabled this movement-medium command');
+    const mode = action === 'enter' ? payload.mode : token.swimActive ? 'swim' : 'burrow';
+    if (token.__threeMesh)
+      await this.gameManager.token3DAdapter._ensureMediumAnimations(token, mode);
+    return this.commands.send(kind, token.id, payload);
+  }
+
+  requestSurfaceClimb(token, surface) {
+    const capability = this.commands.availability('surface.climb', token.id);
+    if (!capability.allowed)
+      throw new Error(capability.reason || 'No physical climbing movement remains');
+    return this.commands.send('surface.climb', token.id, {
+      surface: {
+        kind: surface.kind === 'floor' ? 'floor' : 'wall',
+        point: { ...surface.point },
+        normal: { ...surface.normal },
+        ...(surface.surfaceId ? { surfaceId: surface.surfaceId } : {}),
+        ...(surface.walkableRamp === true ? { walkableRamp: true } : {}),
+      },
+    });
+  }
+
+  requestWallStepOff(token, accessId, side) {
+    return this.requestPhysicalDrop(token, { accessId, side });
+  }
+
+  async requestPhysicalDrop(token, stepOff = null) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Choose the active assigned character before dropping');
     const availability = this.commands.availability('flight.drop', token.id);
@@ -210,6 +275,7 @@ export default class PlayerInputController {
     return this.commands.send('flight.drop', token.id, {
       useSlowFall,
       diceColor: readPlayerDiceColor(),
+      ...(stepOff ? { stepOff } : {}),
     });
   }
 
@@ -285,6 +351,10 @@ export default class PlayerInputController {
     return this.ownedToken(token).availableActions;
   }
 
+  effectiveArmorClass(token) {
+    return this.ownedToken(token).armorClass;
+  }
+
   async useAction(token, actionId, choice = {}) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Select the active assigned character before using an action');
@@ -332,6 +402,19 @@ export default class PlayerInputController {
     )
       throw new Error('The host returned an invalid movement budget');
     return { ...movement };
+  }
+
+  climbingMovementBudget(token) {
+    const { climbAllowanceFeet, groundAllowanceFeet } = this.movementBudget(token);
+    if (
+      ![climbAllowanceFeet, groundAllowanceFeet].every((feet) => Number.isFinite(feet) && feet >= 0)
+    )
+      throw new Error('The host returned an invalid climbing budget');
+    return {
+      allowanceFeet: Math.max(climbAllowanceFeet, groundAllowanceFeet),
+      groundAllowanceFeet,
+      climbAllowanceFeet,
+    };
   }
 
   movementMetric(token) {

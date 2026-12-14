@@ -69,15 +69,6 @@ function _advanceFallPhase(state, delta) {
     stepFinished,
   });
 
-  if (
-    stepFinished &&
-    state.fallRules &&
-    (!trajectory || trajectory.elapsed >= trajectory.duration - 1e-9)
-  ) {
-    this._resolveRuleLanding(state, () => {});
-    return;
-  }
-
   let shouldFinish = false;
   if (state.fallMode === 'landing') {
     const duration = state.fallDuration || 0;
@@ -117,7 +108,12 @@ function _finishFallPhase(state) {
   const rootTransfer = this._extractRootMotionOffset(state);
   let landingOffset = null;
   if (rootTransfer) {
-    if (rootTransfer.offsetWorld && !step?.hatchLanding) {
+    if (
+      rootTransfer.offsetWorld &&
+      !step?.hatchLanding &&
+      !step?.fixedLanding &&
+      landingVariantKey !== 'prone'
+    ) {
       landingOffset = this._sanitizeLandingRootOffset(
         step,
         rootTransfer.offsetWorld,
@@ -207,6 +203,7 @@ function _completeFallPhase(state, profile) {
   }
 
   this._finalizePostFallState(state, profile);
+  if (job?.stepOff && job.surfaceFalling) this._completeSurfaceFall(state.token, job);
 }
 
 function _finalizePostFallState(state, profileOverride = null) {
@@ -509,7 +506,7 @@ function _maybeEnterFallPhase(state, animationData) {
   if (state.fallRules) {
     step.landingVariant = state.fallRules.wasProne
       ? 'prone'
-      : state.fallRules.prone
+      : state.fallRules.landingProne
         ? 'proneLanding'
         : 'fall';
     state.fallLandingRate = state.fallRules.slowFall ? 0.7 : 1;

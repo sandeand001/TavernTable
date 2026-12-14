@@ -5,6 +5,8 @@ import {
   validateTargetSelection,
 } from '../../../../src/rules/targeting/assessment.js';
 import { validateAreaEffect } from '../../../../src/entities/characters/combat/targetingEffects.js';
+import { TerrainEngine } from '../../../../src/terrain/TerrainEngine.js';
+import { navigationGeometry } from '../../../../src/entities/creatures/movement/surfaceGeometry.js';
 import data from '../../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 
 let library, session, caster, other, targets;
@@ -139,9 +141,17 @@ test('lingering time advances only on later caster turns and survives save/resto
 });
 
 test('Ice Storm persists through creation-turn end and expires at the end of the next caster turn', () => {
+  const geometry = navigationGeometry({
+    terrainEngine: new TerrainEngine(20, 20),
+    spatial: { tileWorldSize: 1 },
+    characterServices: { combat: session },
+  });
+  const from = { x: 24, y: 0, z: 25 },
+    to = { x: 26, y: 0, z: 25 };
   const ice = addSpell('spell:ice-storm');
   session.startTurn(caster);
   castArea(ice);
+  expect(geometry.movementTerrain.lineCost(from, to)).toBe(4);
   session.endTurn();
   expect(session.effects).toHaveLength(1);
   session.startTurn(other);
@@ -150,6 +160,38 @@ test('Ice Storm persists through creation-turn end and expires at the end of the
   expect(session.effects).toHaveLength(1);
   session.endTurn();
   expect(session.effects).toEqual([]);
+  expect(geometry.movementTerrain.lineCost(from, to)).toBe(2);
+});
+
+test('reviewed spell terrain follows casting, Undo and concentration without erasing DM paint', () => {
+  const engine = new TerrainEngine(20, 20);
+  engine.geometry.setDifficultTerrain([{ gridX: 5, gridY: 5 }]);
+  const geometry = navigationGeometry({
+    terrainEngine: engine,
+    spatial: { tileWorldSize: 1 },
+    characterServices: { combat: session },
+  });
+  const from = { x: 15, y: 0, z: 27.5 },
+    to = { x: 35, y: 0, z: 27.5 };
+  const cost = () => geometry.movementTerrain.lineCost(from, to);
+  const grease = addSpell('spell:grease'),
+    entangle = addSpell('spell:entangle');
+  expect(cost()).toBe(25);
+  castArea(grease);
+  const greaseId = session.effects[0].id;
+  expect(cost()).toBe(30);
+  castArea(entangle);
+  expect(cost()).toBe(40);
+  session.undoLastUse(caster);
+  expect(cost()).toBe(30);
+  castArea(entangle);
+  expect(cost()).toBe(40);
+  library.endConcentration(caster.characterSheetId);
+  session.syncEffects();
+  expect(cost()).toBe(30);
+  session.endEffect(greaseId);
+  expect(cost()).toBe(25);
+  expect(engine.save().difficultTerrain).toEqual([{ gridX: 5, gridY: 5 }]);
 });
 
 test('concentration replacement and ending remove only the corresponding caster’s concentration areas', () => {

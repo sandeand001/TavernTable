@@ -30,6 +30,7 @@ test('authoritative digital rolls bypass both asset loaders and a campaign overr
       physics: [],
       values: [11, 11],
       total: 14,
+      summary: { naturalD20: 11 },
     });
 });
 

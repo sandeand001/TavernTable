@@ -5,7 +5,7 @@ import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 const EPSILON = 1e-8;
 const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (value) => Math.min(1, Math.max(0, value));
-export { at as sampleTraversalMotion };
+export { at as sampleTraversalMotion, plantedRecoveryFoot };
 
 function sampleClip(template, clip, rootInfo, three) {
   const rig = cloneHumanoidRig(template, three);
@@ -92,6 +92,31 @@ function plantedRecoveryFoot(motion, tile) {
   });
   if (!scores.some(Number.isFinite)) throw new Error('Recovery animation has no supported foot');
   return scores[0] <= scores[1] ? 0 : 1;
+}
+
+export function supportedLandingFoot(adapter, token, mapId, point, facing, motion) {
+  const gm = adapter.gameManager;
+  const preferred = plantedRecoveryFoot(motion, gm.spatial.tileWorldSize);
+  const yaw =
+    facing +
+    (token.__threeMesh.userData.__ttBaseYaw ?? 0) +
+    (adapter._getGlobalFacingRight() ? 0 : Math.PI);
+  const cosine = Math.cos(yaw);
+  const sine = Math.sin(yaw);
+  for (const index of [preferred, 1 - preferred]) {
+    const foot = motion.samples.at(-1).feet[index];
+    if (foot.y > gm.spatial.tileWorldSize * 0.03) continue;
+    const anchorFeet = gm.campaignWorld.toCampaignPosition(token.mapId, {
+      x: point.x + cosine * foot.x + sine * foot.z,
+      y: point.y,
+      z: point.z - sine * foot.x + cosine * foot.z,
+    });
+    const target = gm.campaignWorld.toMapPosition(mapId, anchorFeet);
+    const support = gm.campaignWorld.findLocalSupport(mapId, target);
+    if (support && Math.abs(support.heightWorld - target.y) < EPSILON)
+      return { footName: index === 0 ? 'LeftToeBase' : 'RightToeBase', anchorFeet };
+  }
+  throw new Error('The recovery has no supported landing foot');
 }
 
 function _prepareTraversalData(token, data, rawClimb, three) {

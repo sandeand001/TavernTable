@@ -393,7 +393,12 @@ export function structureVolumes(input) {
         z: Math.max(...corners.map((p) => p.z)),
       },
     };
-    if (volume.shape?.kind === 'polyhedron') {
+    if (volume.shape?.kind === 'prism') {
+      volume.shape.points = volume.shape.points.map(({ x, z }) => {
+        const placed = point({ x, y: 0, z });
+        return { x: placed.x, z: placed.z };
+      });
+    } else if (volume.shape?.kind === 'polyhedron') {
       volume.shape.vertices = volume.shape.vertices.map(point);
     } else if (volume.shape) {
       volume.shape.center = point(volume.shape.center);

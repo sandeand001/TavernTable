@@ -105,14 +105,15 @@ export function hearthfoldGateControls(world, mapId) {
   const layout = world
     .getInteriorLayouts?.()
     .find((entry) => entry.areas.some((area) => area.mapId === mapId));
-  if (!layout) return [];
   const map = world.getMap(mapId);
-  const maps = new Set(layout.areas.map((area) => area.mapId));
+  const maps = new Set(layout?.areas.map((area) => area.mapId) ?? []);
   const unit = map.grid.tileWorldSize / 5;
   const controls = [];
   for (const door of world.getLogicalPassages()) {
     const gate = hearthfoldPortcullis(world, door);
-    if (!gate || !maps.has(door.ends[1].mapId)) continue;
+    if (!gate) continue;
+    const native = gate.spec.building.nativeRoofAccess === 1;
+    if (native ? mapId !== door.building.ownerMapId : !maps.has(door.ends[1].mapId)) continue;
     const { definition } = gate;
     for (const placement of map.terrain.placeables) {
       if (placement.modelKey !== definition.controlModelKey) continue;
@@ -127,6 +128,21 @@ export function hearthfoldGateControls(world, mapId) {
         y: (height * map.terrain.worldElevationUnit + (placement.heightOffset ?? 0)) / unit,
         z: (placement.gridY + 0.5 + (placement.gridOffsetY ?? 0)) * 5,
       };
+      if (native) {
+        const floor = world
+          .getMapGeometry(mapId)
+          .getVolume(`${gate.spec.id}-native-roof-house-floor`);
+        if (!floor)
+          throw new Error('The native gate capstan requires its physical control-room floor');
+        if (
+          origin.x < floor.bounds.min.x ||
+          origin.x > floor.bounds.max.x ||
+          origin.z < floor.bounds.min.z ||
+          origin.z > floor.bounds.max.z ||
+          Math.abs(origin.y - floor.bounds.max.y) > 1e-5
+        )
+          continue;
+      }
       const angle = placement.angleRadians ?? 0;
       const points = [];
       for (const x of [0, 1])

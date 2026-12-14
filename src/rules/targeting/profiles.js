@@ -85,6 +85,7 @@ export function targetingProfile(
     return validateTargetingProfile({
       ...override,
       concentration: action.kind === 'spell' ? action.spellConcentration : override.concentration,
+      ...(spec?.difficultTerrain && override.kind === 'area' ? { difficultTerrain: true } : {}),
       ...(spec?.flightGrant && override.kind === 'tokens'
         ? {
             flightGrant: spec.flightGrant,
@@ -167,6 +168,7 @@ export function targetingProfile(
     widthFeet: spec.widthFeet || 5,
     heightFeet: spec.heightFeet || 5,
     followCaster: spec.followCaster === true,
+    difficultTerrain: spec.difficultTerrain === true,
     excludeCaster: spec.excludeCaster === true,
     allowExclusions: spec.allowExclusions === true,
     maxAreaTargets: spec.maxAreaTargets ?? null,
@@ -287,6 +289,7 @@ export function validateTargetingProfile(value) {
     widthFeet: 5,
     heightFeet: 5,
     followCaster: false,
+    difficultTerrain: false,
     excludeCaster: false,
     allowExclusions: false,
     maxAreaTargets: null,
@@ -346,6 +349,7 @@ export function validateTargetingProfile(value) {
           'widthFeet',
           'heightFeet',
           'followCaster',
+          'difficultTerrain',
           'excludeCaster',
           'allowExclusions',
           'maxAreaTargets',
@@ -443,6 +447,7 @@ export function validateTargetingProfile(value) {
       'requiresWilling',
       'requireCasterTarget',
       'followCaster',
+      'difficultTerrain',
       'excludeCaster',
       'allowExclusions',
       'areaTargetsRequireSight',
@@ -466,12 +471,14 @@ export function validateTargetingProfile(value) {
       (profile.shape !== null ||
         profile.sizeFeet !== 0 ||
         profile.followCaster ||
+        profile.difficultTerrain ||
         profile.excludeCaster ||
         profile.allowExclusions ||
         ((profile.lingerTurns > 0 || profile.indefiniteDuration) &&
           !profile.flightGrant &&
           profile.durationTarget === null))) ||
     (profile.shape === 'ring' && profile.widthFeet >= profile.sizeFeet) ||
+    (profile.difficultTerrain && !(profile.lingerTurns > 0 || profile.indefiniteDuration)) ||
     (profile.movement !== null &&
       (!['area', 'point'].includes(profile.durationTarget) ||
         profile.followCaster ||

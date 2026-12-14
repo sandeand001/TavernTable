@@ -3,34 +3,78 @@ const AXE = 'assets/animated-sprites/Weapon-Axe.glb';
 const PICK = 'assets/animated-sprites/Weapon-Pickaxe.glb';
 
 export const WEAPON_VISUALS = Object.freeze({
-  dagger: { path: SWORD, length: 0.3, grip: -0.12 },
-  sword: { path: SWORD, length: 0.62, grip: -0.12 },
-  greatsword: { path: SWORD, length: 0.82, grip: -0.12 },
-  handaxe: { path: AXE, length: 0.35, grip: -0.26, rotationY: Math.PI },
-  axe: { path: AXE, length: 0.6, grip: -0.26, rotationY: Math.PI },
-  greataxe: { path: AXE, length: 0.78, grip: -0.26, rotationY: Math.PI },
-  pick: { path: PICK, length: 0.6, grip: -0.32 },
+  dagger: { path: SWORD, length: 0.3, grip: -0.12, handleEnd: 0.06 },
+  sword: { path: SWORD, length: 0.62, grip: -0.12, handleEnd: 0.06 },
+  greatsword: { path: SWORD, length: 0.82, grip: -0.12, handleEnd: 0.06 },
+  handaxe: { path: AXE, length: 0.35, grip: -0.26, handleEnd: 0.24, rotationY: Math.PI },
+  axe: { path: AXE, length: 0.6, grip: -0.26, handleEnd: 0.24, rotationY: Math.PI },
+  greataxe: { path: AXE, length: 0.78, grip: -0.26, handleEnd: 0.24, rotationY: Math.PI },
+  pick: { path: PICK, length: 0.6, grip: -0.32, handleEnd: 0.44 },
 });
 
 export function weaponVisualForEntry(entry) {
   const proficiency = entry?.weapon?.proficiency;
-  if (proficiency === 'daggers') return 'dagger';
-  if (proficiency === 'greatswords') return 'greatsword';
-  if (['longswords', 'shortswords', 'scimitars', 'rapiers'].includes(proficiency)) return 'sword';
-  if (proficiency === 'handaxes') return 'handaxe';
-  if (proficiency === 'battleaxes') return 'axe';
-  if (proficiency === 'greataxes') return 'greataxe';
-  if (proficiency === 'war-picks') return 'pick';
+  if (['daggers', 'weapon:dagger'].includes(proficiency)) return 'dagger';
+  if (['greatswords', 'weapon:greatsword'].includes(proficiency)) return 'greatsword';
+  if (
+    [
+      'longswords',
+      'shortswords',
+      'scimitars',
+      'rapiers',
+      'weapon:longsword',
+      'weapon:shortsword',
+      'weapon:scimitar',
+      'weapon:rapier',
+    ].includes(proficiency)
+  )
+    return 'sword';
+  if (['handaxes', 'weapon:handaxe'].includes(proficiency)) return 'handaxe';
+  if (['battleaxes', 'weapon:battleaxe'].includes(proficiency)) return 'axe';
+  if (['greataxes', 'weapon:greataxe'].includes(proficiency)) return 'greataxe';
+  if (['war-picks', 'weapon:war-pick'].includes(proficiency)) return 'pick';
   return null;
 }
 
-export function equippedWeaponVisual(character, catalog) {
+export function equippedWeaponEntry(character, catalog) {
   if (!character || !catalog) return null;
   const weapons = character.equipment.filter(
     (item) => item.equipped && catalog.get(item.entryId)?.weapon
   );
   const selected = weapons.find((item) => item.id === character.visualWeaponId) || weapons[0];
-  return selected ? weaponVisualForEntry(catalog.get(selected.entryId)) : null;
+  return selected ? catalog.get(selected.entryId) : null;
+}
+
+export function equippedWeaponVisual(character, catalog) {
+  return weaponVisualForEntry(equippedWeaponEntry(character, catalog));
+}
+
+export function unarmedStrikeLimb(character, catalog) {
+  return character.equipment.some((item) => item.equipped && catalog.get(item.entryId)?.weapon)
+    ? 'kick'
+    : 'right';
+}
+
+export function combatStanceForCharacter(character, library) {
+  if (!character) return 'unarmed';
+  if (
+    character.hp.current === 0 ||
+    character.conditions.some((condition) =>
+      ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
+    )
+  )
+    return null;
+  const weapon = equippedWeaponEntry(character, library.catalog)?.weapon;
+  if (weapon?.range === 'ranged') return 'ranged';
+  if (weapon?.properties.includes('two-handed')) return 'heavy';
+  if (
+    character.equipment.some(
+      (item) => item.equipped && library.catalog.get(item.entryId)?.equipmentType === 'shield'
+    )
+  )
+    return 'shield';
+  if (weapon) return 'melee';
+  return library.stats(character).castingAbility ? 'magic' : 'unarmed';
 }
 
 export function isWeaponVisual(value) {

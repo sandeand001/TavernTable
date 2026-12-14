@@ -110,11 +110,15 @@ async function startLocalHost({
   backupIntervalMs = 300000,
   backupRetain = 20,
   publicOrigin = process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
+  development = false,
   protectedAssetKeysFile = process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
   sceneryModels: suppliedSceneryModels = null,
 } = {}) {
   if (!Number.isInteger(port) || port < 0 || port > 65535)
     throw new Error('Choose a valid local host port');
+  if (typeof development !== 'boolean') throw new Error('Choose a valid host development mode');
+  if (development && (publicOrigin || process.env.NODE_ENV === 'production'))
+    throw new Error('Development host access cannot be enabled for production or a public origin');
   if (
     suppliedSceneryModels !== null &&
     (typeof suppliedSceneryModels?.get !== 'function' ||
@@ -162,7 +166,7 @@ async function startLocalHost({
   );
   const storage = new SqliteCampaignStorage(path.join(dataDirectory, 'campaigns.sqlite'));
   const store = new CampaignStore({ packs: manifest.packs, storage });
-  const hostKey = await loadHostKey(dataDirectory);
+  const hostKey = development ? null : await loadHostKey(dataDirectory);
   const authority = new SessionAuthority({
     filename: path.join(dataDirectory, 'access.sqlite'),
     hostKey,
@@ -278,6 +282,10 @@ async function startLocalHost({
           ...(localKeyAccess && protectedAssetKeys ? { localProtectedAssets: true } : {}),
         });
         if (url.pathname === '/api/session' && request.method === 'GET') {
+          if (!session && development && localKeyAccess)
+            throw Object.assign(failure(401, 'Open the local workspace or join an invitation'), {
+              code: 'local-development',
+            });
           jsonResponse(response, 200, sessionProfile(session));
           return;
         }
@@ -288,10 +296,7 @@ async function startLocalHost({
           if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json')
             throw failure(415, 'Sign-in requests require application/json');
           const remote = !local;
-          if (
-            url.pathname === '/api/session/host' &&
-            (!local || request.headers['x-forwarded-proto'] || request.headers['forwarded'])
-          )
+          if (url.pathname === '/api/session/host' && !localKeyAccess)
             throw failure(403, 'Host sign-in is available only directly on the host computer');
           const key = `${request.socket.remoteAddress}:${url.pathname}`;
           if (!loginAttempts.allow(key))
@@ -734,7 +739,7 @@ async function startLocalHost({
   return {
     server,
     dataDirectory,
-    hostKeyFile: path.join(dataDirectory, 'host-access-key'),
+    hostKeyFile: development ? null : path.join(dataDirectory, 'host-access-key'),
     url: `http://127.0.0.1:${server.address().port}`,
     async close() {
       for (const stream of streams) stream.response.end();
@@ -757,6 +762,7 @@ if (require.main === module) {
   (async () => {
     const { values } = parseArgs({
       options: {
+        dev: { type: 'boolean', default: false },
         port: { type: 'string' },
         'data-dir': { type: 'string' },
         'public-origin': { type: 'string' },
@@ -767,11 +773,16 @@ if (require.main === module) {
       dataDirectory:
         values['data-dir'] || process.env.TAVERNTABLE_DATA_DIR || defaultDataDirectory(),
       publicOrigin: values['public-origin'] || process.env.TAVERNTABLE_PUBLIC_ORIGIN || null,
+      development: values.dev,
     });
     console.log(
       `TavernTable host ready ${JSON.stringify({ url: host.url, dataDirectory: host.dataDirectory })}`
     );
-    console.log(`Host sign-in key file (private; do not share with players): ${host.hostKeyFile}`);
+    if (host.hostKeyFile)
+      console.log(
+        `Host sign-in key file (private; do not share with players): ${host.hostKeyFile}`
+      );
+    else console.log('Local development: opening the DM workspace without a host access key.');
     let closing = false;
     const close = async () => {
       if (closing) return;

@@ -476,6 +476,8 @@ export function renderPlayView(context) {
       : library.rest.status(character, snapshot ?? undefined).resources,
     customs: library.actions.list(character, snapshot?.actions ?? null),
   };
+  const defences = available.filter((action) => action.defenceFor);
+  const awaitingDefence = !playerGameplay && session.hasPendingDefence?.();
   return `<section class="sheet-play-view ${editingLayout ? 'sheet-layout-editing' : ''}" data-sheet-key="play-view:${mode}" aria-label="${combat ? 'Combat play' : 'Non-combat play'}">
     <div class="sheet-layout-toolbar">
       <button type="button" data-play-layout-action="toggle" aria-label="Customize play layout"
@@ -536,10 +538,10 @@ export function renderPlayView(context) {
       }</div>
       <div class="sheet-play-turn-controls">
         ${!session.activeToken ? `<button type="button" data-sheet-action="turn-start" aria-label="Start turn" ${editingLayout ? 'disabled' : ''}>Start Turn</button>` : ''}
-        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${editingLayout ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
-        ${status.active ? `<button type="button" data-sheet-action="combat-end" ${editingLayout ? 'disabled' : ''}>End Combat / Free Play</button>` : ''}
+        ${session.activeToken ? `<button type="button" data-sheet-action="turn-end" aria-label="End turn" ${editingLayout || awaitingDefence ? 'disabled' : ''}>End ${status.isTurn ? 'Turn' : 'current turn'}</button>` : ''}
+        ${status.active ? `<button type="button" data-sheet-action="combat-end" ${editingLayout || awaitingDefence ? 'disabled' : ''}>End Combat / Free Play</button>` : ''}
         ${status.canUndo ? `<button type="button" data-sheet-action="use-undo" ${status.busy || editingLayout ? 'disabled' : ''}>Undo last use</button>` : ''}
-        ${status.isTurn && status.attacksRemaining > 0 ? `<button type="button" data-sheet-action="attack-finish" ${editingLayout ? 'disabled' : ''}>Finish attack action (forfeit remaining attacks)</button>` : ''}
+        ${status.isTurn && status.attacksRemaining > 0 ? `<button type="button" data-sheet-action="attack-finish" ${editingLayout || awaitingDefence ? 'disabled' : ''}>Finish attack action (forfeit remaining attacks)</button>` : ''}
       </div>
       <div class="sheet-play-economy">
         <div><span>Action</span><output aria-label="Actions remaining">${status.actions}</output></div>
@@ -581,8 +583,26 @@ export function renderPlayView(context) {
           : `
       <p class="sheet-play-turn">${status.active ? 'Combat active' : 'Free play'}</p>`
     }
+    ${
+      defences.length
+        ? `<section aria-label="Incoming attack defence">
+          <h4>Incoming melee attack: React or Pass</h4>
+          <p>Choose a defence before this attack finishes. Shield uses its normal costs.
+          Pass spends no Reaction. Other defensive effects remain manual; finish those decisions before passing.
+          A finalized exchange cannot be undone through action Undo.</p>
+          <div class="sheet-play-action-grid">${actionCards(
+            defences.map((action) => ({ ...action, home: mode })),
+            playContext
+          )}</div>
+        </section>`
+        : ''
+    }
     <div class="sheet-play-action-groups" aria-label="Available ${combat ? 'combat' : 'non-combat'} options">
-      ${playSections(playContext, available, options)}
+      ${playSections(
+        playContext,
+        available.filter((action) => !action.defenceFor),
+        options
+      )}
     </div>
   </section>`;
 }

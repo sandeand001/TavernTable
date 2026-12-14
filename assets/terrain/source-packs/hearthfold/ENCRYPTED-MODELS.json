@@ -4472,6 +4472,686 @@
       "bytes": 544012,
       "sourceSha256": "4c59b8addf81dc84b901094b46919807aa265677386ec6fec30767921b8f7633",
       "sha256": "7ef10954c96047213cf45c07c00aa353eccb7b71c53f69c957d6459da0d3a4f4"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-bed-royal-canopy-01-3c21464d",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Bed_Royal_Canopy_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-bed-royal-canopy-01-3c21464d.ttasset",
+      "bytes": 671436,
+      "sourceSha256": "3c21464d96858f21ca23ccd99a4aa3927d003c27b34202504190cb6c68ab66c9",
+      "sha256": "331cb3d1313e29bd1e8ae68a793118f240391de0ca1b81d531a18967cd92e570"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-body-buttress-01-0606cd8a",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_Buttress_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-body-buttress-01-0606cd8a.ttasset",
+      "bytes": 807504,
+      "sourceSha256": "0606cd8a3f42b76cc2d2f6f7f23e5e8730cd3915af3f4c4bbb6a3bc66067e360",
+      "sha256": "39619c55ca5118f9d7f40e09749dc20f828fb6c3e16a837714bad9acc169fcf9"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-body-postern-01-3d6df149",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_Postern_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-body-postern-01-3d6df149.ttasset",
+      "bytes": 806564,
+      "sourceSha256": "3d6df149af36e0b737ed0adae447c2daaf4b145a72152d50bd88f137bea3fb32",
+      "sha256": "3c79bbe1016d8ae31e1e4ce204a76d9c04ac5f82d0541c4068942b7e39f67f77"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-body-window-arched-01-2322ead1",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Body_Window_Arched_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-body-window-arched-01-2322ead1.ttasset",
+      "bytes": 847700,
+      "sourceSha256": "2322ead1e6803d9a65205b53512bd1e8ae73b30c29bf8e8320a134a689ffeded",
+      "sha256": "a7d5363927acbf8f728ad7d97d4ea69a0a55499feb5be3f36e7bb009c55ff345"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-carpet-royal-runner-01-38637d82",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Carpet_Royal_Runner_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-carpet-royal-runner-01-38637d82.ttasset",
+      "bytes": 624168,
+      "sourceSha256": "38637d820b837da735ae666d9851ecf85e47771cb9439f685acb691e197913bc",
+      "sha256": "27629a430c256ea4e5db96d6354e58d8add1c4a52345a153e8d45560c22862d0"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-dais-throne-01-d4a3b8f0",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Dais_Throne_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-dais-throne-01-d4a3b8f0.ttasset",
+      "bytes": 686564,
+      "sourceSha256": "d4a3b8f0af9e1605238ff5e50d307a80824fb772f937f47c820200ae50a195b3",
+      "sha256": "020433d99b8d80361ea1e4db120c3681533f41d052041d38240fb8ddbb096676"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-drawbridge-gaff-01-7e272463",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Drawbridge_Gaff_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-drawbridge-gaff-01-7e272463.ttasset",
+      "bytes": 645760,
+      "sourceSha256": "7e272463d73238035af6320f375d87c66c149592ca5fe4e9656a68bfb09019f3",
+      "sha256": "d0faf9d824189e0c6cfef5b55ae5b0fa2e274891b62ad7281db6d4ec36c5a0b9"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-gate-passage-vault-01-f157bfa9",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Gate_Passage_Vault_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-gate-passage-vault-01-f157bfa9.ttasset",
+      "bytes": 863704,
+      "sourceSha256": "f157bfa91ee688c9d12a8a8f06fecff91d270c117709d2f6f45b790e029a6b62",
+      "sha256": "02a8cb8ae6a807edf9ab38ebef24c19ff32520ace2697d4e6722c8c657fc48f2"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-leanto-barracks-01-d95dc112",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_LeanTo_Barracks_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-leanto-barracks-01-d95dc112.ttasset",
+      "bytes": 855468,
+      "sourceSha256": "d95dc1120935fb3e1cadefea60e378c81b8dfc949409bea398a991fd04368a87",
+      "sha256": "1be39b7921005e5ff4e99442128470817af2ed54f5ea8f2132cd0d94be2a171f"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-leanto-stable-01-47686401",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_LeanTo_Stable_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-leanto-stable-01-47686401.ttasset",
+      "bytes": 844800,
+      "sourceSha256": "476864014ed351ff78d563114bf89d0efb968d0f362443faab1dc44bb532d2af",
+      "sha256": "f7136257decdf447fdafb26c73bbde2e8c4c997e50711e9b81aa980c00ead829"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-pillar-marble-01-611a2065",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Pillar_Marble_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-pillar-marble-01-611a2065.ttasset",
+      "bytes": 610836,
+      "sourceSha256": "611a206559589b65d7dda99be82f9241d04a4c0e4cb4daea7562a91f85c2f971",
+      "sha256": "add61be95d3b854e83bd3ad3d40b830bbe238f5376118d189645f116ec9d6d7e"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-statue-knight-01-f47f6469",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Statue_Knight_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-statue-knight-01-f47f6469.ttasset",
+      "bytes": 658940,
+      "sourceSha256": "f47f6469849fed82f3aa761b2e0e2075374e12fa81a73c08454905de48a2b3b3",
+      "sha256": "8b4f1d8fa6968f9493ca2a277216f6f91f2ffe1bf63e443e81ff58940ff5bedd"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tapestry-heraldic-01-14815b9b",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tapestry_Heraldic_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tapestry-heraldic-01-14815b9b.ttasset",
+      "bytes": 622448,
+      "sourceSha256": "14815b9bc9083d525a02834ab18518abd2136d76d293cfaeb2fffafce59b43dc",
+      "sha256": "b71e65dc0a4213cc13026a991c07ba61ef46b102f1ae35d404ad5ea486dfaf20"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-throne-royal-01-d2339931",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Throne_Royal_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-throne-royal-01-d2339931.ttasset",
+      "bytes": 672236,
+      "sourceSha256": "d2339931b60dab09b46711f4e82b9b96509bf1f9f3ee8d35b189d88f60c46c24",
+      "sha256": "9c40ad92284c64e491868e8d121d0604f5620ec1dfd9da89a2742e4b8d816b0b"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-floor-round-01-a8735a4f",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Floor_Round_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-floor-round-01-a8735a4f.ttasset",
+      "bytes": 579760,
+      "sourceSha256": "a8735a4fe02db0448886c5476dc46056fd22e3f1d8c46d60432efaaf895acb80",
+      "sha256": "f485f535b47484477d2daa99048714ef840dcd03facf4c13b80d6f5f79b35861"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-round-base-01-d082fd3b",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Round_Base_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-round-base-01-d082fd3b.ttasset",
+      "bytes": 799552,
+      "sourceSha256": "d082fd3bbd7cbf5c1dbaeb5a4313a9e2d714ecd119a57ff1542e1c7fd9c78451",
+      "sha256": "996e1b237606d56948ce8d31da459e9fd1d6f83234edde44d64892ed8fc58aaf"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-round-mid-01-4b6516f7",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Round_Mid_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-round-mid-01-4b6516f7.ttasset",
+      "bytes": 783080,
+      "sourceSha256": "4b6516f763140e10af20d125b501dbeba25be401dcbddf1e8cdbda9c2a7faee7",
+      "sha256": "5a3585a71bc60a728bc104b3d1d37d9ba6e079d59de5ccc7431e478c53705eb2"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-round-mid-window-01-e3dddd9f",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Round_Mid_Window_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-round-mid-window-01-e3dddd9f.ttasset",
+      "bytes": 819876,
+      "sourceSha256": "e3dddd9f5426b78587064a62e9b43165b10b62c1ede6eca40eff1d1cbe267e45",
+      "sha256": "cee848d1933a65624a8e2fed13d389c9b4b4fa8a4a53af1d895aa972d282c9f3"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-round-roof-cone-01-31e813f8",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Round_Roof_Cone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-round-roof-cone-01-31e813f8.ttasset",
+      "bytes": 694512,
+      "sourceSha256": "31e813f87d3afbe3511ce8d6dec96ab88bc1ed52e31240d954292aa892745917",
+      "sha256": "e294afb0e6de9fe533025f433202d90e77b6460d54741fbb04c9d6973688f028"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-round-top-battlement-01-043fe5b8",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Round_Top_Battlement_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-round-top-battlement-01-043fe5b8.ttasset",
+      "bytes": 793332,
+      "sourceSha256": "043fe5b881ff8374930913ae7e8a207bbf78db1eb74eb5191092129e2636fbbf",
+      "sha256": "db3d204bc311c6c3e751f49017848546602cf28725a9b5018e465a47c59210a3"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-square-mid-01-3b3c545f",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Mid_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-square-mid-01-3b3c545f.ttasset",
+      "bytes": 748716,
+      "sourceSha256": "3b3c545fc57497bbfba668697cdb5296c6915fba8e50e8558d2bfadb34f1d7c3",
+      "sha256": "f6e5d9252b5d5f6d0f2c82a2941bd9cea0036fccb765f0bd7ef3bd9005042ebe"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-square-top-battlement-01-99144d17",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Top_Battlement_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-square-top-battlement-01-99144d17.ttasset",
+      "bytes": 757100,
+      "sourceSha256": "99144d17eef91979e3be247bc8e24afa6417009f2be0a4e71717a57684fec1b9",
+      "sha256": "af9244fd097a4ae87691621b47d240cc048e98f8a0b949148788abad467ee16c"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-tower-square-walk-corner-01-3b1722bc",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_Tower_Square_Walk_Corner_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-tower-square-walk-corner-01-3b1722bc.ttasset",
+      "bytes": 814100,
+      "sourceSha256": "3b1722bc586da13d23210b2b8273f1845aaa2664f02785062ddccff9ec16bb9a",
+      "sha256": "c050a326cf9272596a0ad57b521f12272dea8f7dbd3708d7903b9805a78fbc11"
+    },
+    {
+      "assetId": "hearthfold-castles-cas-war-table-map-01-8e4472e3",
+      "sourcePack": "hearthfold-castle-fortress",
+      "source": "HF_Cas_War_Table_Map_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cas-war-table-map-01-8e4472e3.ttasset",
+      "bytes": 672360,
+      "sourceSha256": "8e4472e3154b133f646838faa4ecd6aee45ded13ede1d9f185a80384f34bfadb",
+      "sha256": "7b3b662921853a0a8a9999afd80848075ff7f584fbd2189d315cc59b6ed8bbed"
+    },
+    {
+      "assetId": "hearthfold-castles-cft-mason-bankerbench-01-bf87b442",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Mason_BankerBench_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cft-mason-bankerbench-01-bf87b442.ttasset",
+      "bytes": 626252,
+      "sourceSha256": "bf87b44275fa3b08b97bbf5d28f990fff2eb3b997ba4740a04564f836eb104ac",
+      "sha256": "2f4cc9596f01020476efab3960f437bda9f85291a739b64274f36b13824a76fe"
+    },
+    {
+      "assetId": "hearthfold-castles-cft-workbench-crafting-t1-01-79116851",
+      "sourcePack": "hearthfold-crafting-stations",
+      "source": "HF_Cft_Workbench_Crafting_T1_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cft-workbench-crafting-t1-01-79116851.ttasset",
+      "bytes": 626036,
+      "sourceSha256": "79116851df66e9b1abd420cd0f4203b9b581e6f5670defd517a4e214ff3f1c2d",
+      "sha256": "ed0448dad3f11c486e464b7c19c1caf6b4c2c5c47540dd0d439e6489cab32039"
+    },
+    {
+      "assetId": "hearthfold-castles-cmp-dummy-armored-01-cc2e80a3",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Dummy_Armored_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cmp-dummy-armored-01-cc2e80a3.ttasset",
+      "bytes": 681972,
+      "sourceSha256": "cc2e80a351bb7a3de4411b6c76a028f5d73aa17b1799629276680e21f996bef9",
+      "sha256": "0cb2d7dee29c1baa4a54defa0cb5da0873e1d2d84f983a473676cceb73201393"
+    },
+    {
+      "assetId": "hearthfold-castles-cmp-siege-ladder-01-b137ea65",
+      "sourcePack": "hearthfold-camps-siege-travel",
+      "source": "HF_Cmp_Siege_Ladder_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-cmp-siege-ladder-01-b137ea65.ttasset",
+      "bytes": 664164,
+      "sourceSha256": "b137ea65a5ae4f44cbafc258049c928e052019ce35d2c55cb8a0ebc9cad07aec",
+      "sha256": "2b4aa1c73e5190cb2a6d761ca6eb2e762eed1eda1a166cba9cdf0ef825ec0815"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-altar-stone-01-25ab286f",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Altar_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-altar-stone-01-25ab286f.ttasset",
+      "bytes": 711476,
+      "sourceSha256": "25ab286f3c26f1f1613dd1c624f635db00b62359be91dfd4d4b2563ad018300e",
+      "sha256": "cfee21f0450d8268670377fe0dae6c64bbd8acb76c89cdf036d157353d2e048d"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-barrel-dungeon-01-a24b4e66",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Barrel_Dungeon_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-barrel-dungeon-01-a24b4e66.ttasset",
+      "bytes": 722388,
+      "sourceSha256": "a24b4e66ad31a0a0083f8d728554e9bac386435847f689bd8b11f62d18d78652",
+      "sha256": "4a36bd250d605bf6272a956e0773218008a3a0e749e1353bf81b5f8f1e5f40ab"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-books-pile-01-8bf285c5",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Books_Pile_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-books-pile-01-8bf285c5.ttasset",
+      "bytes": 672248,
+      "sourceSha256": "8bf285c558fc1edda29e3a589f53e6e1839005a5fbf7bba4bacd08696e9b267c",
+      "sha256": "89327e0fba9327671acea7aa342f28ca43538224168a835df8101f5a01ba2b47"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-candles-candelabra-02-60bedb05",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Candles_Candelabra_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-candles-candelabra-02-60bedb05.ttasset",
+      "bytes": 766944,
+      "sourceSha256": "60bedb052af5ca01712173a1b038502e46d1a85887d137d1aa0878d7d11aa62f",
+      "sha256": "cda8c597c87e8ebdd8a0ef475027d7b59bac50918a39d04c6b8a631a7cc95d54"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-chest-iron-02-0aa8c58d",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Chest_Iron_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-chest-iron-02-0aa8c58d.ttasset",
+      "bytes": 871528,
+      "sourceSha256": "0aa8c58deb65d6f5c11ee2ba42156ce5455b783482c999e33836055b3fe14986",
+      "sha256": "55b6d4dbfc9f3dcd207e6bc08f71339ff4196f992db5c5a08d1d54d3f5b711d6"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-chest-ornate-03-a111df35",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Chest_Ornate_03.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-chest-ornate-03-a111df35.ttasset",
+      "bytes": 666016,
+      "sourceSha256": "a111df351d7415b819dfa64931169e7af09fb2dfdc9f6a8dda59e8463c76a404",
+      "sha256": "120e8b98b720c768518ff3cb048d000c27f6602e0dc160b236d17b6a931aaec4"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-chest-wood-01-44c2d043",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Chest_Wood_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-chest-wood-01-44c2d043.ttasset",
+      "bytes": 754472,
+      "sourceSha256": "44c2d0437a6465a895128766fe45629f41f1ea7c620959fa6d25f48d19ed2dd7",
+      "sha256": "1d450650c65c7ae90c5e1589bbcf6fea7900ad22fa7c1c77244ea06e210910cb"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-crate-broken-01-2b38d5b7",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Crate_Broken_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-crate-broken-01-2b38d5b7.ttasset",
+      "bytes": 658592,
+      "sourceSha256": "2b38d5b75de414a7ea87258eb0efc1271d1435b3e21b8870b2064bb0b02fe50b",
+      "sha256": "e191fc2f8083917f6b53f0efc71cc26360091e201a350b8daad1a4c47289176e"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-door-cell-01-a10b91e5",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Door_Cell_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-door-cell-01-a10b91e5.ttasset",
+      "bytes": 795728,
+      "sourceSha256": "a10b91e56e6d31a1b245db21c2f9d6e08e4fb7e69b78af44adddb99f7d5e350e",
+      "sha256": "db7edf78741c5dcee2b309aea0c0a7608bf554752b9b817b2bea7bf2f4044c67"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-door-double-01-6d2d9a4f",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Door_Double_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-door-double-01-6d2d9a4f.ttasset",
+      "bytes": 906120,
+      "sourceSha256": "6d2d9a4f0a91d3610511309cc657ea3bb53b561dd17da01592b5952842326b7f",
+      "sha256": "a6202a7588e7a4482578817bbd038698cffc3d294570d60dd7044c000676e796"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-door-iron-01-ff38834a",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Door_Iron_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-door-iron-01-ff38834a.ttasset",
+      "bytes": 814680,
+      "sourceSha256": "ff38834a3cc3a8d435465b465bb42defcffd1fd7193d62f7cdf78e6fdbfe310d",
+      "sha256": "3995b8adb9eeb460b8a3b2f7edf7f8623312c4c6c90cc93043578dc5b696c6ce"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-doorframe-stone-01-4b3d4a14",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Doorframe_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-doorframe-stone-01-4b3d4a14.ttasset",
+      "bytes": 701980,
+      "sourceSha256": "4b3d4a14e2b236393849f8de303d5f33ed967ea4e196e85335d055a407ddfc28",
+      "sha256": "201a50a35860ba722ba64b7119d3b82d2f9895d18a4dda23a6f34cf6ad44ec0a"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-drain-stone-01-3ea1a39d",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Drain_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-drain-stone-01-3ea1a39d.ttasset",
+      "bytes": 624540,
+      "sourceSha256": "3ea1a39df23067ba57501e64323cd1138acc45d5e4866681ba92bfc51d52e5bb",
+      "sha256": "1ccdf537068f316116ae437b92e1d83d64c0892019e11f48e1f949b8bf830944"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-grate-floor-01-6039801b",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Grate_Floor_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-grate-floor-01-6039801b.ttasset",
+      "bytes": 640952,
+      "sourceSha256": "6039801b8b79ea105c212c66d05a3b9e670f7db0a50b270c4806821f5212e462",
+      "sha256": "850230836ac3024c6f83ec5e699986a18879d79320027b18bb4ea6b2b53db426"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-key-large-01-cdd59d69",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Key_Large_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-key-large-01-cdd59d69.ttasset",
+      "bytes": 607868,
+      "sourceSha256": "cdd59d69f522cd95f01946b13af8bd3f257112ea01e53cab2b99039c16140df3",
+      "sha256": "8a70f0e4eda612d4a91996f493e8dfd15cc7b6136b735e45c4cfa5b4dd159c2f"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-lever-wall-01-31f95354",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Lever_Wall_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-lever-wall-01-31f95354.ttasset",
+      "bytes": 602784,
+      "sourceSha256": "31f95354c8edec1c1bff419df0130c4be7cd6ec1c3cea1f6c5d4b38937ab989e",
+      "sha256": "a498b529d789bb6b4457a32891c17441f1c29d1363c48ca709031f5568d14726"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-prison-bed-01-79ef3cc3",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Prison_Bed_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-prison-bed-01-79ef3cc3.ttasset",
+      "bytes": 807148,
+      "sourceSha256": "79ef3cc3b03192a4dd1d395e5bf3283884ca847f4be57094b1ceff1551f5d691",
+      "sha256": "1db2858815bb58db29425be7ead3ceed81c844ad64a0df2cff5c28e96988a954"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-rubble-medium-02-9890250a",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Rubble_Medium_02.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-rubble-medium-02-9890250a.ttasset",
+      "bytes": 567368,
+      "sourceSha256": "9890250a9951ea1a009408546b0e7928e891fc13f1a9ae9f85ce220f3884b61f",
+      "sha256": "337a5c00c07ca14b93e4c167862965ea0f3f7e7d754339f2e4050a506b2e3c70"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-sarcophagus-stone-01-3d70b143",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Sarcophagus_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-sarcophagus-stone-01-3d70b143.ttasset",
+      "bytes": 783336,
+      "sourceSha256": "3d70b14373ffd7486bdb83f752d1b731b133741cce6dfc8721c788ea267641e6",
+      "sha256": "11c86d02982ff1234c9c3193c05c11fac3ec12613f5d60cad5979eccb1651809"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-trapdoor-iron-01-599201c4",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Trapdoor_Iron_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-trapdoor-iron-01-599201c4.ttasset",
+      "bytes": 694704,
+      "sourceSha256": "599201c4dddb92d466daabab77f96aa871ef1a3b29db77df1e735413995d6179",
+      "sha256": "276fef84ded8d99662a611ea17fd04ac6cb39b3ebedc2c196ae2ef9086f2f482"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-treasure-pile-01-4c8e00c7",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Treasure_Pile_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-treasure-pile-01-4c8e00c7.ttasset",
+      "bytes": 861140,
+      "sourceSha256": "4c8e00c7f2bf6cb2365b4d3908e406b22828f61ba9d37ed31132b2647ff9cdbd",
+      "sha256": "92d839528f8203b13d22e780caa2563745975106b897b5cc22dbf5911ba4e7f0"
+    },
+    {
+      "assetId": "hearthfold-castles-dun-wall-low-01-2541c249",
+      "sourcePack": "hearthfold-dungeon",
+      "source": "HF_Dun_Wall_Low_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-dun-wall-low-01-2541c249.ttasset",
+      "bytes": 609120,
+      "sourceSha256": "2541c2491b12caf0f1f66627abc93a26929ae867ad7d66da02d98727fa27dbac",
+      "sha256": "ded28cafbc6332b609f54faa52b3389d9bc136af0ad790f57340825637580759"
+    },
+    {
+      "assetId": "hearthfold-castles-fur-armchair-wingback-01-ea6488f6",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Armchair_Wingback_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-fur-armchair-wingback-01-ea6488f6.ttasset",
+      "bytes": 718352,
+      "sourceSha256": "ea6488f68941181c6a75ff38ce6ed53fb4b49457876cc3dc527e9bd3d40946e2",
+      "sha256": "e2669eb80b009b21476240158959cfe36442e2c308464ea741a7e7886be691f5"
+    },
+    {
+      "assetId": "hearthfold-castles-fur-candle-holder-brass-01-1a663e5c",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Candle_Holder_Brass_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-fur-candle-holder-brass-01-1a663e5c.ttasset",
+      "bytes": 604028,
+      "sourceSha256": "1a663e5c7079bf789fca39059a17777bb291e8db2e90197c4f43c6b09acc3343",
+      "sha256": "8d6390d3530b12804d2a044bbfd55cf521bdea778e0dd77a379d68412b14aaa8"
+    },
+    {
+      "assetId": "hearthfold-castles-int-cask-standing-large-01-9fe7dc52",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Cask_Standing_Large_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-cask-standing-large-01-9fe7dc52.ttasset",
+      "bytes": 483376,
+      "sourceSha256": "9fe7dc5271b82da6c2e16d67a3c6bedea4a8aa19026a1b9526cec20ef53203d1",
+      "sha256": "faf7eaf7af584ea71bef868e8d094ac552548e3dbbab85be1731864b9c450638"
+    },
+    {
+      "assetId": "hearthfold-castles-int-shell-cellar-floor-4x4-01-59801cd9",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Shell_Cellar_Floor_4x4_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-shell-cellar-floor-4x4-01-59801cd9.ttasset",
+      "bytes": 536876,
+      "sourceSha256": "59801cd9f21c8bda36f32fa3de6640b1bbac21667a6147840b64e684082ae4b9",
+      "sha256": "4c46b4dee4a8ead9f655668b8115eb628ce71a0e4c36b87934fe2f8822340441"
+    },
+    {
+      "assetId": "hearthfold-castles-int-shell-cellar-wall-2m-01-43d7f803",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Shell_Cellar_Wall_2m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-shell-cellar-wall-2m-01-43d7f803.ttasset",
+      "bytes": 514872,
+      "sourceSha256": "43d7f803ec98cb3e07f78ac5ba5fe7c159620bea624b1e557e03dfa88e30ab76",
+      "sha256": "e64f21b203db948929747a349bfa240fa29a415429f9f8eaf088756742a4e055"
+    },
+    {
+      "assetId": "hearthfold-castles-int-shell-noble-floor-4x4-01-b4ead897",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Shell_Noble_Floor_4x4_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-shell-noble-floor-4x4-01-b4ead897.ttasset",
+      "bytes": 545056,
+      "sourceSha256": "b4ead8979c2609d225d0f028d920d8be61daa123a8d17eaff9bbc957a2e812af",
+      "sha256": "6a6630d112457acb4e0ef4ab99f23acfcfc696f62f3e5989288578f0974f3b08"
+    },
+    {
+      "assetId": "hearthfold-castles-int-shell-noble-wall-2m-01-c1d401b4",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Shell_Noble_Wall_2m_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-shell-noble-wall-2m-01-c1d401b4.ttasset",
+      "bytes": 470756,
+      "sourceSha256": "c1d401b445deb4282ab19f318d88881dda84125c43e99a6be19d25596500a882",
+      "sha256": "4cb711f5891b9b5c1d2078619badf62cceea14396abaa65f6003528afdad8049"
+    },
+    {
+      "assetId": "hearthfold-castles-int-table-round-parlour-01-03c7eb11",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Table_Round_Parlour_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-table-round-parlour-01-03c7eb11.ttasset",
+      "bytes": 490400,
+      "sourceSha256": "03c7eb115e6ba804b369fe0c4219167edc3844b58d1866eccebf20f12ae025e2",
+      "sha256": "5bcd16b50674024363c43a610cdd9aab8aa950f6172b93a009aa93aeca25b2ab"
+    },
+    {
+      "assetId": "hearthfold-castles-mkt-flowerbucket-pinkyellow-01-f97dd71b",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_FlowerBucket_PinkYellow_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-mkt-flowerbucket-pinkyellow-01-f97dd71b.ttasset",
+      "bytes": 735164,
+      "sourceSha256": "f97dd71b4aa37b0684f5f75232e51d2b2d71b3445cc025e220a93b4811f0bb11",
+      "sha256": "f21d96325d1a92fd66b9fdc9e4dcc2323deeeb65f29056dec5984179cc44d06c"
+    },
+    {
+      "assetId": "hearthfold-castles-mkt-planter-stone-01-bdf90422",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Planter_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-mkt-planter-stone-01-bdf90422.ttasset",
+      "bytes": 597580,
+      "sourceSha256": "bdf90422d1b70ffc120d73a726516b2d63548e0368369a1e43155c06c7a891cd",
+      "sha256": "be34175872bc0d876f0464466f93f53cb9547079e2f72b22a6814d2bd2484b41"
+    },
+    {
+      "assetId": "hearthfold-castles-mkt-stall-flower-01-64c0e8c9",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Flower_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-mkt-stall-flower-01-64c0e8c9.ttasset",
+      "bytes": 763936,
+      "sourceSha256": "64c0e8c9b930d7edf161b1facf968bbab74837126a9e78e44aab95145d987269",
+      "sha256": "1a0258f8b3c436b46c547f28af976b30db752447b492342b725512a3862f9531"
+    },
+    {
+      "assetId": "hearthfold-castles-mkt-stall-smithy-01-9dc1a0cf",
+      "sourcePack": "hearthfold-market",
+      "source": "HF_Mkt_Stall_Smithy_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-mkt-stall-smithy-01-9dc1a0cf.ttasset",
+      "bytes": 856032,
+      "sourceSha256": "9dc1a0cf027ad887e26a4ab40828835a62fe5ba8caab382c95e1586ac3774b74",
+      "sha256": "755ce1626f6dcb40e6196f9013cf92fc4921e7f751ed9d3c37110e73309966c9"
+    },
+    {
+      "assetId": "hearthfold-castles-mod-door-ledgedbraced-01-0268c8a8",
+      "sourcePack": "hearthfold-modular-building",
+      "source": "HF_Mod_Door_LedgedBraced_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-mod-door-ledgedbraced-01-0268c8a8.ttasset",
+      "bytes": 546952,
+      "sourceSha256": "0268c8a835eed90cc42865710ee025f10d0a7ad5eee5086ec9cdda5152b2bed9",
+      "sha256": "b0cd6c41374fcb7f71c437276a375f2409cb8e0f5b12f9f3918a94c5b627b8b8"
+    },
+    {
+      "assetId": "hearthfold-castles-vil-fountain-square-01-75227196",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Fountain_Square_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-vil-fountain-square-01-75227196.ttasset",
+      "bytes": 826020,
+      "sourceSha256": "75227196b1d2ac809c0c06c57bdb7e5d2515f9d2d9342f38f684402bf23eb749",
+      "sha256": "b08f562c2e53a1c8cd347f81582a71ec2e812e35b447131d9b769fa8187594f5"
+    },
+    {
+      "assetId": "hearthfold-castles-vil-well-stone-01-d3004dda",
+      "sourcePack": "hearthfold-village",
+      "source": "HF_Vil_Well_Stone_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-vil-well-stone-01-d3004dda.ttasset",
+      "bytes": 713256,
+      "sourceSha256": "d3004ddac4cb5af5c9ddacd6922000b49558df5234788b1e88f72ac6cdfd65c7",
+      "sha256": "19aaa1303bcc440fe231e22238091217a171d5016b6dd5a20e86ec2c13ff2131"
+    },
+    {
+      "assetId": "hearthfold-castles-fur-candelabra-brass-01-99a052bf",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Candelabra_Brass_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-fur-candelabra-brass-01-99a052bf.ttasset",
+      "bytes": 748204,
+      "sourceSha256": "99a052bf02176283390c0bd32f08b046a4242627c78b53bfb3a68b05b64ad8c5",
+      "sha256": "cea452ba42ec72b2f914defcd9ac3666f765b3bde5509521638189b407fcb0db"
+    },
+    {
+      "assetId": "hearthfold-castles-fur-table-coffee-01-4b02221a",
+      "sourcePack": "hearthfold-furniture-interior",
+      "source": "HF_Fur_Table_Coffee_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-fur-table-coffee-01-4b02221a.ttasset",
+      "bytes": 638916,
+      "sourceSha256": "4b02221aff70da982c58d488b9c5ab06263c60742d129566d6adbfe963d84923",
+      "sha256": "192ff7b944f9398dd71dc52dd9b88fb7af8e10c41d6b853bae15dcb245191786"
+    },
+    {
+      "assetId": "hearthfold-castles-int-candelabra-standing-01-b9bf2430",
+      "sourcePack": "hearthfold-interiors",
+      "source": "HF_Int_Candelabra_Standing_01.glb",
+      "sourceVariant": "static",
+      "path": "assets/protected/hearthfold-castles-int-candelabra-standing-01-b9bf2430.ttasset",
+      "bytes": 456464,
+      "sourceSha256": "b9bf24304f2ea4c19330522bb1b8d89b35d3e430d90426633326376af0edf70a",
+      "sha256": "90db1fa8bf17765881150ba579b0c839654850fe58b622e168ab010d58823940"
     }
   ]
 }

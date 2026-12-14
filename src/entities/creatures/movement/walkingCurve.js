@@ -18,7 +18,14 @@ const middle = (a, b) => ({
 export function createWalkingCurveGeometry(
   start,
   target,
-  { geometry, feetPerWorld, bodyHeightFeet = 5, isOccupied, incomingDirection = null }
+  {
+    geometry,
+    feetPerWorld,
+    bodyHeightFeet = 5,
+    bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
+    isOccupied,
+    incomingDirection = null,
+  }
 ) {
   if (
     ![start, target].every((point) =>
@@ -28,7 +35,9 @@ export function createWalkingCurveGeometry(
     !(feetPerWorld > 0) ||
     !Number.isFinite(feetPerWorld) ||
     !(bodyHeightFeet > 0) ||
-    !Number.isFinite(bodyHeightFeet)
+    !Number.isFinite(bodyHeightFeet) ||
+    !(bodyRadiusFeet > 0) ||
+    !Number.isFinite(bodyRadiusFeet)
   )
     throw new Error('Walking interpolation requires a flat route and valid physical pace');
   const distance = length(start, target);
@@ -76,7 +85,7 @@ export function createWalkingCurveGeometry(
       offset(target, direction, -handle * scale),
       { ...target },
     ];
-    if (fitsCurve(points, geometry, feetPerWorld, bodyHeightFeet, isOccupied))
+    if (fitsCurve(points, geometry, feetPerWorld, bodyHeightFeet, bodyRadiusFeet, isOccupied))
       return {
         curve: {
           kind: 'cubic',
@@ -93,9 +102,8 @@ export function createWalkingCurveGeometry(
   return straight(incoming);
 }
 
-function fitsCurve(points, geometry, scale, height, isOccupied, depth = 0) {
+function fitsCurve(points, geometry, scale, height, radius, isOccupied, depth = 0) {
   const floor = points[0].y * scale;
-  const radius = SURFACE_BODY_RADIUS_FEET;
   const bounds = {
     min: {
       x: Math.min(...points.map((point) => point.x)) * scale - radius,
@@ -138,7 +146,7 @@ function fitsCurve(points, geometry, scale, height, isOccupied, depth = 0) {
   const e = middle(b, c);
   const center = middle(d, e);
   return (
-    fitsCurve([points[0], a, d, center], geometry, scale, height, isOccupied, depth + 1) &&
-    fitsCurve([center, e, c, points[3]], geometry, scale, height, isOccupied, depth + 1)
+    fitsCurve([points[0], a, d, center], geometry, scale, height, radius, isOccupied, depth + 1) &&
+    fitsCurve([center, e, c, points[3]], geometry, scale, height, radius, isOccupied, depth + 1)
   );
 }

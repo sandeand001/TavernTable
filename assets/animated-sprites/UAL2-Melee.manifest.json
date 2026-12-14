@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-Melee.glb",
+  "bytes": 749036,
+  "sha256": "3d922c036d14e382ab2c2dd7c0f12cbb9cd6950cf09093137ad4655a56b58858",
+  "clips": [
+    {
+      "name": "Sword_Regular_A_WithRecovery",
+      "sources": [
+        "Sword_Regular_A",
+        "Sword_Regular_A_Rec"
+      ],
+      "sourceDurations": [
+        0.4333333373069763,
+        0.9666666388511658
+      ],
+      "duration": 1.399999976158142
+    },
+    {
+      "name": "Sword_Regular_B_WithRecovery",
+      "sources": [
+        "Sword_Regular_B",
+        "Sword_Regular_B_Rec"
+      ],
+      "sourceDurations": [
+        0.5333333611488342,
+        1.0333333015441895
+      ],
+      "duration": 1.5666666626930237
+    },
+    {
+      "name": "Sword_Regular_C",
+      "sources": [
+        "Sword_Regular_C"
+      ],
+      "sourceDurations": [
+        2
+      ],
+      "duration": 2
+    }
+  ]
+}

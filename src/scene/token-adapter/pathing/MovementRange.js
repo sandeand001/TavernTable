@@ -4,6 +4,8 @@ import {
   getTokenMovementSettings,
   getWallMovementTarget,
   getTokenConditions,
+  groundMovementCostMultiplier,
+  movementTerrainPolicy,
 } from '../../../entities/creatures/TokenMovement.js';
 import {
   MAX_STANDARD_CLIMB_LEVELS,
@@ -16,12 +18,18 @@ import {
   furnitureAtFloor,
   furnitureTraversal,
 } from '../../../entities/creatures/FurnitureNavigation.js';
-import { MovementRangeOverlay } from '../MovementRangeOverlay.js';
+import { MovementRangeOverlay, groundOverlayHeight } from '../MovementRangeOverlay.js';
 import { createPhysicalMovementArea } from '../../../entities/creatures/movement/physicalMovementArea.js';
 import { physicalAreaSnapshot } from '../../../entities/creatures/movement/physicalAreaContext.js';
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { PhysicalAreaWorker } from './PhysicalAreaWorker.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
+import { createMovementTerrainResolver } from '../../../entities/creatures/movement/movementTerrain.js';
+import {
+  createMediumMovementContext,
+  createPhysicalMediumRange,
+} from '../../../entities/creatures/movement/physicalMediumMovement.js';
+import { difficultTerrainCellCost } from '../../../terrain/DifficultTerrain.js';
 import { travelCampaignConnection } from '../../../campaigns/SceneWorld.js';
 import {
   movementOccupants,
@@ -129,6 +137,7 @@ function getTokenMovementRange(
   const combat = gm.characterServices?.combat;
   if (combat?.isActionBusy(token)) return null;
   if (combat?.active && combat.activeToken !== token) return null;
+  if (token.swimActive || token.burrowActive) return this.getTokenMediumRange(token, allowance);
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
   if (gm.terrainEngine?.geometry && movementMetricFor(gm, token) === 'physical')
     return this.getTokenSurfaceRange(token, allowance, 0, bunk, furniture);
@@ -177,12 +186,24 @@ function getTokenMovementRange(
     if (entries.some(blocksCreatureMovement)) blocked.add(key);
   }
   return buildMovementRange({
+    movementTerrain: gm.terrainEngine?.geometry
+      ? createMovementTerrainResolver(
+          gm,
+          movementTerrainPolicy(token, {
+            ruleset: gm.characterServices?.library?.ruleset ?? '2014',
+          })
+        )()
+      : null,
     cols: gm.cols,
     rows: gm.rows,
     startGridX: start.gridX,
     startGridY: start.gridY,
     speed: Math.min(available, allowance ?? Infinity),
     prone: getTokenConditions(token).includes('prone'),
+    costMultiplier: groundMovementCostMultiplier(
+      token,
+      gm.characterServices?.library?.ruleset ?? '2014'
+    ),
     mode: settings.mode,
     tileWorldSize: gm.spatial.tileWorldSize,
     elevationUnit: gm.spatial.elevationUnit,
@@ -267,7 +288,8 @@ function refreshMovementRange() {
         manager.three,
         manager.scene,
         capacity,
-        tileSize
+        tileSize,
+        (x, y, z) => groundOverlayHeight(gm, x, y, z)
       );
     }
     const gridOffset = manager._gridOverlayLineOffset;
@@ -346,9 +368,11 @@ function updatePhysicalMovementArea(force = false) {
     const job = this._movementRoutes.get(token);
     const state = this._movementStates.get(token);
     const segmentSpent =
-      job?.flight && state?.flightMotion
-        ? job.segmentCost * Math.min(state.flightMotion.elapsed / state.flightMotion.duration, 1)
-        : (state?.surfaceMotion?.spentFeet ?? 0);
+      job?.medium && state?.mediumMotion
+        ? job.segmentCost * Math.min(state.mediumMotion.elapsed / state.mediumMotion.duration, 1)
+        : job?.flight && state?.flightMotion
+          ? job.segmentCost * Math.min(state.flightMotion.elapsed / state.flightMotion.duration, 1)
+          : (state?.surfaceMotion?.spentFeet ?? 0);
     const remaining = job?.physical
       ? Math.max(0, job.settings.speed - job.spent - segmentSpent)
       : range.speed;
@@ -362,6 +386,28 @@ function updatePhysicalMovementArea(force = false) {
     const scale = FEET_PER_GRID_SQUARE / gm.spatial.tileWorldSize;
     const query = {
       tokenId: token.id,
+      creatureSize: token.creatureSize ?? 'medium',
+      appearanceType: token.type,
+      squeezing: getTokenMovementSettings(token).squeezing === true,
+      bodyHeightFeet: range.bodyHeightFeet,
+      bodyRadiusFeet: range.bodyRadiusFeet,
+      costMultiplier: range.costMultiplier,
+      movementPolicy: range.movementPolicy,
+      ...(range.mediumBudget
+        ? {
+            mediumBudget: {
+              allowanceFeet: remaining,
+              groundAllowanceFeet: Math.max(
+                0,
+                range.mediumBudget.groundAllowanceFeet - (range.speed - remaining)
+              ),
+              specialAllowanceFeet: Math.max(
+                0,
+                range.mediumBudget.specialAllowanceFeet - (range.speed - remaining)
+              ),
+            },
+          }
+        : {}),
       start: { x: world.x * scale, y: world.y * scale, z: world.z * scale },
       allowanceFeet: remaining,
       prone: range.prone,
@@ -376,6 +422,7 @@ function updatePhysicalMovementArea(force = false) {
       occupied: movementOccupants(gm, token, (other) => this.getTokenViewPosition(other)),
     };
     const supportedOrigin = () => {
+      if (range.mediumContext) return range.mediumContext.clear(query.start);
       const support = range.geometry.findSupport(query.start.x, query.start.z, {
         belowFeet: query.start.y + 1e-6,
         clearanceFeet: range.bodyHeightFeet,
@@ -405,12 +452,22 @@ function updatePhysicalMovementArea(force = false) {
     const key = [
       token.id,
       query.travelMode,
+      query.creatureSize,
+      query.appearanceType,
+      query.squeezing,
+      query.bodyHeightFeet,
+      query.bodyRadiusFeet,
+      query.costMultiplier,
+      JSON.stringify(query.mediumBudget ?? null),
+      JSON.stringify(query.movementPolicy ?? null),
       gm.campaignMapId,
       gm.terrainEngine.geometry.revision,
+      range.geometry.movementTerrain?.areaKey,
       this._physicalAreaGeometryEpoch,
       area.departureKey,
       gm.characterServices?.library?.campaign?.id,
       gm.campaignWorld?.mapRevision,
+      gm.publicPlayerPresentation?.assetKey,
       gm.cols,
       gm.rows,
       gm.spatial.tileWorldSize,
@@ -453,7 +510,7 @@ function updatePhysicalMovementArea(force = false) {
               this._physicalAreaRemaining <= 1e-7
             )
               return;
-            if (!complete && current.hasCompleteOutline) return;
+            if (!complete) return;
             current.range.outlineSegmentsFeet = positions;
             this._movementRangeOverlay.update(current.range, gm.spatial, null, current.floorOffset);
             if (complete) current.hasCompleteOutline = true;
@@ -477,8 +534,13 @@ function updatePhysicalMovementArea(force = false) {
             job?.segmentStartWorld ?? world
           ),
           {
+            bodyHeightFeet: range.bodyHeightFeet,
+            bodyRadiusFeet: range.bodyRadiusFeet,
             occupied: query.occupied,
             origin: query.start,
+            movementPolicy: query.movementPolicy,
+            avoidDeepWater: (query.travelMode ?? 'ground') === 'ground',
+            avoidWater: query.travelMode === 'fly',
             blockedCells:
               query.travelMode === 'fly'
                 ? unmeasuredMovementCells(
@@ -488,9 +550,21 @@ function updatePhysicalMovementArea(force = false) {
                 : [],
           }
         );
-        const currentRange =
-          query.travelMode === 'fly'
-            ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet)
+        const currentRange = ['swim', 'burrow'].includes(query.travelMode)
+          ? createPhysicalMediumRange(
+              createMediumMovementContext(gm, token, query.travelMode, {
+                occupied: query.occupied,
+                movementPolicy: query.movementPolicy,
+              }),
+              query.start,
+              query.mediumBudget
+            )
+          : query.travelMode === 'fly'
+            ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet, {
+                bodyHeightFeet: range.bodyHeightFeet,
+                bodyRadiusFeet: range.bodyRadiusFeet,
+                costMultiplier: range.costMultiplier,
+              })
             : buildSurfaceRange({
                 geometry,
                 start: {
@@ -504,10 +578,14 @@ function updatePhysicalMovementArea(force = false) {
                 prone: range.prone,
                 distanceMetric: 'physical',
                 bodyHeightFeet: range.bodyHeightFeet,
+                bodyRadiusFeet: range.bodyRadiusFeet,
                 isOccupied: range.isOccupied,
                 canTraverse: range.canTraverse,
+                costMultiplier: range.costMultiplier,
               });
-        currentRange.visibleLayers = query.travelMode === 'fly' ? null : range.visibleLayers;
+        currentRange.visibleLayers = ['fly', 'swim', 'burrow'].includes(query.travelMode)
+          ? null
+          : range.visibleLayers;
         this._physicalRangeBuild = {
           range: currentRange,
           builder: createPhysicalMovementArea(currentRange, {
@@ -557,6 +635,11 @@ function requestMoveToGrid(token, gridX, gridY, { bunk, furnitureId } = {}) {
 }
 
 function requestMoveToSurface(token, surface, { closest = false, bunk, furnitureId } = {}) {
+  if (token.swimActive || token.burrowActive)
+    return this.requestMoveInMedium(token, {
+      ...surface.point,
+      y: this.getTokenViewPosition(token).y,
+    });
   const destination = {
     surface,
     ...(bunk ? { bunk } : {}),
@@ -815,6 +898,7 @@ function _requestPlannedMovement(token, destination, options = {}) {
       destination.surface &&
       (token.openingHold ||
         token.surfaceHold ||
+        destination.surfaceClimb ||
         (!token.flightActive &&
           this.gameManager.terrainEngine?.geometry.hasVolumes &&
           Math.abs(destination.surface.normal?.y) < 0.45))
@@ -972,7 +1056,15 @@ function _beginPlannedMovementSegment(token, job) {
     return this._beginPlannedMovementSegment(token, job);
   }
   if (cell.vault) {
-    job.segmentCost = 2 * FEET_PER_GRID_SQUARE + cell.vault.rise * job.range.verticalCostPerLevel;
+    const spatial = this.gameManager.spatial;
+    job.segmentCost =
+      2 * FEET_PER_GRID_SQUARE +
+      cell.vault.rise * job.range.verticalCostPerLevel +
+      difficultTerrainCellCost(
+        job.range.movementTerrain,
+        cell,
+        (cell.height * spatial.elevationUnit * FEET_PER_GRID_SQUARE) / spatial.tileWorldSize
+      );
     return this._startShortTraversal(token, cell, 'vault');
   }
   if (cell.kind === 'wall' || cell.wallExit) {
@@ -1026,9 +1118,15 @@ function _beginPlannedMovementSegment(token, job) {
         ? Math.max(MAX_LOW_LEDGE_HEIGHT_FEET, shortClimbFeet)
         : MAX_LOW_LEDGE_HEIGHT_FEET;
     if (!job.range.prone && data?.traversal && heightFeet <= shortLimit + 1e-8) {
+      const spatial = this.gameManager.spatial;
       job.segmentCost =
         FEET_PER_GRID_SQUARE +
-        (cell.height > fromHeight || job.settings.mode === 'walk' ? 2 * heightFeet : 0);
+        (cell.height > fromHeight || job.settings.mode === 'walk' ? 2 * heightFeet : 0) +
+        difficultTerrainCellCost(
+          job.range.movementTerrain,
+          cell,
+          (cell.height * spatial.elevationUnit * FEET_PER_GRID_SQUARE) / spatial.tileWorldSize
+        );
       return this._startShortTraversal(
         token,
         cell,
@@ -1090,7 +1188,9 @@ function _extendPlannedLandingGoal(state) {
       Math.abs(next.gridX - current.gridX),
       Math.abs(next.gridY - current.gridY)
     );
-    const cost = steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1);
+    const cost = job.range.movementTerrain?.active
+      ? next.cost - current.cost
+      : steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1);
     if (job.spent + job.segmentCost + cost > job.settings.speed + 1e-9) break;
     job.current = next;
     job.index++;
@@ -1157,7 +1257,7 @@ function _updatePlannedMovements() {
       this._applyMovementRedirect(token);
       continue;
     }
-    if (job.flight || job.physicalClimb || job.exitingFurniture) continue;
+    if (job.flight || job.physicalClimb || job.exitingFurniture || job.medium) continue;
     if (job.layered) {
       this._completeSurfaceFall(token, job);
       continue;
@@ -1266,8 +1366,21 @@ function _getFallMovementCost(job) {
     Math.abs(job.token.gridX - start.gridX),
     Math.abs(job.token.gridY - start.gridY)
   );
+  const spatial = this.gameManager.spatial;
+  const difficult =
+    steps > 0 && job.range.movementTerrain?.active
+      ? difficultTerrainCellCost(
+          job.range.movementTerrain,
+          job.token,
+          (this._getTerrainHeight(job.token.gridX, job.token.gridY) *
+            spatial.elevationUnit *
+            FEET_PER_GRID_SQUARE) /
+            spatial.tileWorldSize
+        )
+      : 0;
   return (
-    job.spent + Math.min(job.segmentCost, steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1))
+    job.spent +
+    Math.min(job.segmentCost, steps * FEET_PER_GRID_SQUARE * (job.range.prone ? 2 : 1) + difficult)
   );
 }
 
@@ -1293,6 +1406,7 @@ function _finishPlannedMovement(token, interrupted = false, { recordPlacement = 
 }
 
 function _stopPlannedMovement(token) {
+  if (this._movementRoutes.get(token)?.medium) return this.stopMediumMovement(token);
   this._finishPlannedMovement(token);
   const state = this._movementStates.get(token);
   if (state && state.phase !== 'climb-hold') this._resetMovementState(state);

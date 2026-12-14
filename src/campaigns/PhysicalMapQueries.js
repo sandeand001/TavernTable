@@ -8,6 +8,10 @@ import { clipCell, pointInsideSolid, segmentIntersectsSolid } from '../terrain/C
 const finitePoint = (point) =>
   point && ['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis]));
 const exteriorObstacleCache = new WeakMap();
+const interiorOwnsExcavation = (interior, owner, surfaceId) =>
+  !!interior?.building &&
+  interior.building.ownerMapId === owner?.id &&
+  surfaceId === `${interior.building.structureId}-excavation:floor`;
 
 export function mapSolidToCampaign(map, cell) {
   const bounds = campaignFeetBounds(map, cell.bounds);
@@ -73,7 +77,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     ) {
       const obstacles = [];
       const wallId = `${exterior.areaId}:shape:wall`;
-      for (const cell of geometry.getSolidCells()) {
+      for (const cell of geometry.getCollisionCells()) {
         if (cell.id !== wallId) {
           obstacles.push(mapSolidToCampaign(map, cell));
           continue;
@@ -95,7 +99,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
           z: map.originFeet.z - exterior.paddingFeet,
         },
       };
-      for (const cell of exterior.geometry.getSolidCells())
+      for (const cell of exterior.geometry.getCollisionCells())
         if (cell.materialRole === 'rock') obstacles.push(mapSolidToCampaign(owner, cell));
       cached = { geometry, revision: geometry.revision, exterior, obstacles };
       cache.set(map.id, cached);
@@ -103,7 +107,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     return cached.obstacles;
   }
   if (geometry.hasCurves) {
-    const cells = geometry.getSolidCells();
+    const cells = geometry.getCollisionCells();
     let cached = cache.get(map.id);
     if (cached?.geometry !== geometry || cached.cells !== cells) {
       const obstacles = cells.map((cell) => ({
@@ -185,6 +189,7 @@ export function supportBelowMaps(
   if (activeGeometry && mapId === null)
     throw new Error('Live support geometry requires its owning map');
   let best = null;
+  let bestMap = null;
   let priority = -1;
   for (const map of maps) {
     const local = campaignToLocalWorld(map, point);
@@ -202,10 +207,13 @@ export function supportBelowMaps(
     if (!support) continue;
     const height = map.originFeet.y + support.heightFeet;
     const rank = (map.id === mapId ? 2 : 0) + (map.base === 'floor' ? 1 : 0);
+    const sameHeight = best && Math.abs(height - best.positionFeet.y) <= 1e-6;
     if (
       best &&
       (height < best.positionFeet.y - 1e-6 ||
-        (Math.abs(height - best.positionFeet.y) <= 1e-6 && rank <= priority))
+        (sameHeight &&
+          (interiorOwnsExcavation(bestMap, map, support.id) ||
+            (!interiorOwnsExcavation(map, bestMap, best.surfaceId) && rank <= priority))))
     )
       continue;
     const positionFeet = { x: point.x, y: height, z: point.z };
@@ -217,6 +225,7 @@ export function supportBelowMaps(
       world: campaignToLocalWorld(map, positionFeet),
     };
     priority = rank;
+    bestMap = map;
   }
   return best;
 }
@@ -230,12 +239,19 @@ export function physicalSegmentSight(start, end, obstacles) {
   });
 }
 
-export function physicalCreatureSight(observerFeet, targetFeet, obstacles) {
+export function physicalCreatureSight(
+  observerFeet,
+  targetFeet,
+  obstacles,
+  { observerEyeFeet = 4, targetHeightFeet = 5 } = {}
+) {
   if (!finitePoint(observerFeet) || !finitePoint(targetFeet))
     throw new Error('Campaign sight requires valid physical creature positions');
   if (!Array.isArray(obstacles)) throw new Error('Campaign sight requires physical obstacles');
-  const start = { ...observerFeet, y: observerFeet.y + 4 };
-  return [2.5, 4.5].some((height) => {
+  if (![observerEyeFeet, targetHeightFeet].every((value) => Number.isFinite(value) && value > 0))
+    throw new Error('Creature sight requires positive body and eye heights');
+  const start = { ...observerFeet, y: observerFeet.y + observerEyeFeet };
+  return [targetHeightFeet * 0.5, targetHeightFeet * 0.9].some((height) => {
     const end = { ...targetFeet, y: targetFeet.y + height };
     if (Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z) < 1e-7) return true;
     return physicalSegmentSight(start, end, obstacles);

@@ -4,8 +4,76 @@ import CombatSession from '../../../src/entities/characters/CombatSession.js';
 import { linkTokenCharacter } from '../../../src/entities/creatures/TokenMovement.js';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import revised from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
+
+test('a grounded Physical ledge fall requires a deliberate choice and charges only the exit walk', async () => {
+  localStorage.clear();
+  const library = new CharacterLibrary({
+    ruleset: '2024',
+    catalog: revised.entries,
+    classes: revised.classes,
+    storage: localStorage,
+  });
+  const characterId = await library.create('Ledge scout');
+  library.flush = jest.fn(async () => {});
+  await library.edit(characterId, { hp: { max: 30, current: 30 } });
+  const initial = sceneState({ ruleset: '2024', characterId, name: 'Ledge scout' });
+  const engine = new TerrainEngine(5, 5);
+  engine.geometry.addSolid({
+    id: 'raised-walk',
+    bounds: { min: { x: 5, y: 0, z: 5 }, max: { x: 15, y: 15, z: 15 } },
+  });
+  initial.version = 2;
+  initial.terrain.heights = engine.save().heights;
+  initial.terrain.geometry = engine.geometry.save();
+  const actor = initial.creatures[0];
+  Object.assign(actor, {
+    gridX: 2,
+    gridY: 2,
+    pose: { kind: 'ground', surfaceId: 'raised-walk', world: { x: 2.5, y: 3, z: 2.5 } },
+  });
+  const world = CampaignWorld.fromScene(initial, { ruleset: '2024', library });
+  world.setWalkingMetric('physical');
+  const scene = world.save();
+  const command = {
+    kind: 'move',
+    tokenId: actor.id,
+    commandId: 'walk-off-ledge',
+    payload: {
+      target: {
+        mapId: scene.view.mapId,
+        gridX: 3,
+        gridY: 2,
+        surface: { id: 'terrain', x: 18.75, y: 0, z: 12.5 },
+      },
+    },
+  };
+  const dice = { roll: jest.fn().mockResolvedValue({ expression: '1d6', total: 4 }) };
+  await expect(executePlayerCommand(scene, library, command, { dice })).rejects.toThrow(
+    /separate climb or fall/i
+  );
+  expect(dice.roll).not.toHaveBeenCalled();
+  expect(library.get(characterId).hp.current).toBe(30);
+  const result = await executePlayerCommand(
+    scene,
+    library,
+    { ...command, payload: { ...command.payload, fallFromEdge: true } },
+    { dice }
+  );
+  const { motion, costFeet } = result.receipt;
+  const exit = motion.route.at(-2).pose.world;
+  const landing = motion.route.at(-1).pose.world;
+  expect(motion).toMatchObject({ kind: 'fall', stepOff: true });
+  expect(exit.y).toBe(3);
+  expect(landing.y).toBe(0);
+  expect(Math.hypot(landing.x - exit.x, landing.z - exit.z) * 5).toBeLessThan(1e-8);
+  expect(costFeet).toBeCloseTo((exit.x - actor.pose.world.x) * 5, 8);
+  expect(dice.roll).toHaveBeenCalledTimes(1);
+  expect(library.get(characterId).hp.current).toBe(26);
+  expect(library.get(characterId).conditions).toContain('prone');
+});
 
 test('a cocked falling-damage die leaves the creature and Slow Fall reaction unchanged', async () => {
   localStorage.clear();

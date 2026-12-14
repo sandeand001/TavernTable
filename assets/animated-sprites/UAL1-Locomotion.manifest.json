@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "creator": "Quaternius",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Universal Animation Library[Standard]/Unreal-Godot/UAL1_Standard.glb",
+  "sourceSHA256": "69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997",
+  "sourceURL": "https://quaternius.itch.io/universal-animation-library",
+  "license": "CC0 1.0 Universal",
+  "licenseURL": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "animations": [
+    "Crouch_Fwd_Loop",
+    "Crouch_Idle_Loop",
+    "Swim_Fwd_Loop",
+    "Swim_Idle_Loop"
+  ],
+  "outputSHA256": "fbacb1a676e57a0469ab82b944862c2baaed47235cce17e5b78f6c4e33929488",
+  "outputBytes": 1551212
+}

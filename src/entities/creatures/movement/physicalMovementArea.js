@@ -1,8 +1,12 @@
 // @ts-check
 
 import { FEET_PER_GRID_SQUARE } from '../../../config/TokenMovementConfig.js';
-import { clearFloorSegment } from '../../../terrain/SurfaceNavigation.js';
+import {
+  clearFloorSegment,
+  surfaceMovementMultiplier,
+} from '../../../terrain/SurfaceNavigation.js';
 import { createPhysicalSurfaceReachability } from './physicalSurfaceMovement.js';
+import { createPhysicalMediumReachability } from './physicalMediumMovement.js';
 
 const SAMPLE_SPACING_FEET = 4;
 const PERIMETER_SPACING_FEET = 2;
@@ -27,7 +31,7 @@ function coordinates(min, max, origin) {
 }
 
 /**
- * @param {ReturnType<typeof import('../../../terrain/SurfaceNavigation.js').buildSurfaceRange> & { visibleLayers?: string[] | null, travelMode?: string }} range
+ * @param {ReturnType<typeof import('../../../terrain/SurfaceNavigation.js').buildSurfaceRange> & { visibleLayers?: string[] | null, travelMode?: string, mediumContext?: ReturnType<typeof import('./physicalMediumMovement.js').createMediumMovementContext>, mediumBudget?: {allowanceFeet: number, groundAllowanceFeet: number, specialAllowanceFeet: number} }} range
  * @param {{ mapId: string, incomingDirection?: { x: number, z: number } | null }} options
  * @returns {Generator<number[] | undefined, number[], unknown>}
  */
@@ -35,12 +39,14 @@ export function* createPhysicalMovementArea(range, options) {
   if (range?.distanceMetric !== 'physical')
     throw new Error('A physical movement area requires physical routed-distance navigation');
   if (range.speed === 0) return [];
-  const field = createPhysicalSurfaceReachability(range, options);
+  const field = range.mediumContext
+    ? createPhysicalMediumReachability(range)
+    : createPhysicalSurfaceReachability(range, options);
   const start = {
     x: range.start.xFeet ?? (range.start.gridX + 0.5) * FEET_PER_GRID_SQUARE,
     z: range.start.zFeet ?? (range.start.gridY + 0.5) * FEET_PER_GRID_SQUARE,
   };
-  const radius = range.speed / (range.prone ? 2 : 1);
+  const radius = range.speed / surfaceMovementMultiplier(range);
   const levels = new Map();
   for (const cell of range.tiles.values()) {
     if (
@@ -49,38 +55,57 @@ export function* createPhysicalMovementArea(range, options) {
     )
       continue;
     const key = Math.round(cell.heightFeet * 1e6);
-    const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
-    const z = cell.zFeet ?? (cell.gridY + 0.5) * FEET_PER_GRID_SQUARE;
     const level = levels.get(key) ?? {
       height: cell.heightFeet,
-      minX: Infinity,
-      maxX: -Infinity,
-      minZ: Infinity,
-      maxZ: -Infinity,
+      terrain: false,
     };
-    level.minX = Math.min(level.minX, x - FEET_PER_GRID_SQUARE);
-    level.maxX = Math.max(level.maxX, x + FEET_PER_GRID_SQUARE);
-    level.minZ = Math.min(level.minZ, z - FEET_PER_GRID_SQUARE);
-    level.maxZ = Math.max(level.maxZ, z + FEET_PER_GRID_SQUARE);
+    level.terrain ||= cell.surfaceId === 'terrain';
     levels.set(key, level);
   }
   const positions = [];
   const outlineHeight = (point) =>
-    range.travelMode === 'fly' ? range.geometry.outlineHeightFeet(point.x, point.z) : point.y;
+    ['fly', 'swim', 'burrow'].includes(range.travelMode)
+      ? range.geometry.outlineHeightFeet(point.x, point.z)
+      : point.y;
   for (const level of levels.values()) {
+    const bounds =
+      level.terrain || ['fly', 'swim', 'burrow'].includes(range.travelMode)
+        ? null
+        : range.geometry.getSupportSearchBounds?.(level.height);
+    // Continuous destinations can extend beyond navigation seeds; include an outside sample.
     const xs = coordinates(
-      Math.max(0, start.x - radius - 1, level.minX),
-      Math.min(range.geometry.widthFeet, start.x + radius + 1, level.maxX),
+      Math.max(0, start.x - radius - 1, (bounds?.min.x ?? 0) - BOUNDARY_ACCURACY_FEET),
+      Math.min(
+        range.geometry.widthFeet,
+        start.x + radius + 1,
+        (bounds?.max.x ?? range.geometry.widthFeet) + BOUNDARY_ACCURACY_FEET
+      ),
       start.x
     );
     const zs = coordinates(
-      Math.max(0, start.z - radius - 1, level.minZ),
-      Math.min(range.geometry.depthFeet, start.z + radius + 1, level.maxZ),
+      Math.max(0, start.z - radius - 1, (bounds?.min.z ?? 0) - BOUNDARY_ACCURACY_FEET),
+      Math.min(
+        range.geometry.depthFeet,
+        start.z + radius + 1,
+        (bounds?.max.z ?? range.geometry.depthFeet) + BOUNDARY_ACCURACY_FEET
+      ),
       start.z
     );
     const samples = new Map();
     const intersections = new Map();
     const edgeRoots = new Map();
+    const crossings = new Map();
+    const pointKey = (point) => `${point.x.toFixed(8)}:${point.z.toFixed(8)}`;
+    const leaves = new Set();
+    const levelStart = positions.length;
+    const append = (segments) => {
+      for (const [a, b] of segments)
+        positions.push(a.x, outlineHeight(a), a.z, b.x, outlineHeight(b), b.z);
+    };
+    const leaf = (minX, maxX, minZ, maxZ, segments = []) => {
+      leaves.add({ minX, maxX, minZ, maxZ, segments });
+      append(segments);
+    };
     const sample = function* (x, z) {
       const key = `${x}:${z}`;
       if (samples.has(key)) return samples.get(key);
@@ -129,10 +154,13 @@ export function* createPhysicalMovementArea(range, options) {
         intersections.set(key, shared.world);
         return shared.world;
       }
-      const rememberRoot = (world) => {
+      const rememberRoot = (world, outsideWorld = outside.world) => {
         intersections.set(key, world);
         if (!edgeRoots.has(line)) edgeRoots.set(line, []);
         edgeRoots.get(line).push({ direction, world });
+        const vertex = pointKey(world);
+        if (!crossings.has(vertex)) crossings.set(vertex, []);
+        crossings.get(vertex).push({ axis, outside: outsideWorld });
         return world;
       };
       const length = Math.hypot(outside.world.x - inside.world.x, outside.world.z - inside.world.z);
@@ -143,7 +171,7 @@ export function* createPhysicalMovementArea(range, options) {
           inside.world.z + (outside.world.z - inside.world.z) * fraction
         );
         if (!adjacent.inside) {
-          return rememberRoot(inside.world);
+          return rememberRoot(inside.world, adjacent.world);
         }
         inside = adjacent;
       }
@@ -202,7 +230,7 @@ export function* createPhysicalMovementArea(range, options) {
           yield* cell(middleX, maxX, minZ, middleZ);
           yield* cell(minX, middleX, middleZ, maxZ);
           yield* cell(middleX, maxX, middleZ, maxZ);
-        }
+        } else leaf(minX, maxX, minZ, maxZ);
         yield;
         return;
       }
@@ -216,7 +244,7 @@ export function* createPhysicalMovementArea(range, options) {
           yield* cell(middleX, maxX, minZ, middleZ);
           yield* cell(minX, middleX, middleZ, maxZ);
           yield* cell(middleX, maxX, middleZ, maxZ);
-        }
+        } else leaf(minX, maxX, minZ, maxZ);
         yield;
         return;
       }
@@ -279,13 +307,75 @@ export function* createPhysicalMovementArea(range, options) {
         yield* cell(middleX, maxX, middleZ, maxZ);
         return;
       }
-      for (const [a, b] of segments) {
-        positions.push(a.x, outlineHeight(a), a.z, b.x, outlineHeight(b), b.z);
-      }
+      leaf(minX, maxX, minZ, maxZ, segments);
       yield positions;
     };
     for (let x = 0; x < xs.length - 1; x++)
       for (let z = 0; z < zs.length - 1; z++) yield* cell(xs[x], xs[x + 1], zs[z], zs[z + 1]);
+    while (true) {
+      const endpoints = new Map();
+      for (const entry of leaves)
+        for (const segment of entry.segments)
+          for (const point of segment) {
+            const key = pointKey(point);
+            const node = endpoints.get(key) ?? { point, count: 0, owners: new Set() };
+            node.count++;
+            node.owners.add(entry);
+            endpoints.set(key, node);
+          }
+      const open = [...endpoints.values()].find(({ count }) => count % 2 !== 0);
+      if (!open) break;
+      const { point, owners } = open;
+      let refinement = null;
+      for (const entry of leaves) {
+        if (owners.has(entry)) continue;
+        const axes = [];
+        if (
+          (Math.abs(point.x - entry.minX) < 1e-8 || Math.abs(point.x - entry.maxX) < 1e-8) &&
+          point.z >= entry.minZ - 1e-8 &&
+          point.z <= entry.maxZ + 1e-8
+        )
+          axes.push('z');
+        if (
+          (Math.abs(point.z - entry.minZ) < 1e-8 || Math.abs(point.z - entry.maxZ) < 1e-8) &&
+          point.x >= entry.minX - 1e-8 &&
+          point.x <= entry.maxX + 1e-8
+        )
+          axes.push('x');
+        for (const axis of axes) {
+          const min = entry[axis === 'x' ? 'minX' : 'minZ'];
+          const max = entry[axis === 'x' ? 'maxX' : 'maxZ'];
+          for (const root of crossings.get(pointKey(point)) ?? []) {
+            if (root.axis !== axis) continue;
+            const cuts = [...new Set([point[axis], root.outside[axis]])]
+              .filter((cut) => cut > min + 1e-8 && cut < max - 1e-8)
+              .sort((a, b) => a - b);
+            if (!cuts.length) continue;
+            refinement = { entry, axis, cuts };
+            break;
+          }
+          if (refinement) break;
+        }
+        if (refinement) break;
+      }
+      if (!refinement)
+        throw new Error('The physical movement outline has an unresolved adaptive boundary');
+      const { entry: neighbor, axis, cuts } = refinement;
+      leaves.delete(neighbor);
+      const { minX, maxX, minZ, maxZ } = neighbor;
+      // Preserve both sampled states of a crossing in the coarse neighbor, not a synthetic edge.
+      if (axis === 'z') {
+        const values = [minZ, ...cuts, maxZ];
+        for (let index = 0; index < values.length - 1; index++)
+          yield* cell(minX, maxX, values[index], values[index + 1]);
+      } else {
+        const values = [minX, ...cuts, maxX];
+        for (let index = 0; index < values.length - 1; index++)
+          yield* cell(values[index], values[index + 1], minZ, maxZ);
+      }
+      positions.length = levelStart;
+      for (const entry of leaves) append(entry.segments);
+    }
   }
   return positions;
 }

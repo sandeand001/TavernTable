@@ -6,12 +6,7 @@ import {
   targetStatus,
   affectedAreaTargets,
 } from '../../rules/targeting/assessment.js';
-import {
-  targetRelation,
-  facingDirection,
-  boardDistance,
-  areaPlacement,
-} from '../../rules/targeting/geometry.js';
+import { facingDirection, boardDistance, areaPlacement } from '../../rules/targeting/geometry.js';
 import TargetingOverlay from '../../scene/targeting/TargetingOverlay.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { escapeHtml as escape } from './escapeHtml.js';
@@ -125,6 +120,9 @@ export default class TargetingController {
   beginQuery() {
     this.boardCache = null;
   }
+  getAttackTarget(tokenId) {
+    return this.gameManager.placedTokens.find((token) => token.id === tokenId) || null;
+  }
   effectRecipients() {
     return this.session.effects.flatMap((effect) =>
       effect.kind === 'flight' ? effect.targetTokenIds : []
@@ -225,7 +223,12 @@ export default class TargetingController {
       if (!available.allowed) throw new Error(available.reason);
       const profile = ticket.action.targeting;
       const mode =
-        available.candidates.find((target) => target.mode)?.mode || profile.modes?.[0]?.id || null;
+        profile.modes?.find((mode) =>
+          available.candidates.some((target) => target.mode === mode.id)
+        )?.id ||
+        available.candidates.find((target) => target.mode)?.mode ||
+        profile.modes?.[0]?.id ||
+        null;
       return await new Promise((resolve) => {
         this.active = {
           token,
@@ -401,6 +404,24 @@ export default class TargetingController {
       : profile.shape === 'wall'
         ? `${profile.sizeFeet} ft long x ${profile.heightFeet} ft high x ${profile.widthFeet} ft thick wall`
         : `${profile.sizeFeet} ft ${profile.shape}`;
+    const candidates =
+      profile.kind === 'tokens' || profile.allowExclusions
+        ? board.tokens.map((target) => ({
+            target,
+            status: targetStatus(board, actor, target, profile, selection.mode),
+          }))
+        : [];
+    if (profile.kind === 'tokens') {
+      const statuses = new Map(candidates.map(({ target, status }) => [target.id, status]));
+      const unavailable = selection.targets.find(({ tokenId }) => !statuses.get(tokenId)?.allowed);
+      if (unavailable) {
+        state.error =
+          statuses.get(unavailable.tokenId)?.reason || 'A selected creature is no longer available';
+        selection.targets = selection.targets.filter(
+          ({ tokenId }) => statuses.get(tokenId)?.allowed
+        );
+      }
+    }
     const chosen = new Map(selection.targets.map((target) => [target.tokenId, target.count]));
     let valid = false,
       assessed = null,
@@ -439,14 +460,26 @@ export default class TargetingController {
     } catch (error) {
       state.validation = error.message;
     }
-    const targets = board.tokens.filter((target) => {
-      const relation = targetRelation(actor, target);
+    const targets = candidates.filter(({ status }) => {
       return (
-        state.filter === 'any' ||
-        relation === state.filter ||
-        (state.filter === 'friendly' && relation === 'self')
+        (profile.kind !== 'tokens' || status.allowed) &&
+        (state.filter === 'any' ||
+          status.relation === state.filter ||
+          (state.filter === 'friendly' && status.relation === 'self'))
       );
     });
+    const groups = [
+      ['hostile', 'Hostile'],
+      ['friendly', 'Friendly'],
+      ['neutral', 'Neutral'],
+    ]
+      .map(([relation, label]) => ({
+        label,
+        targets: targets.filter(
+          ({ status }) => (status.relation === 'self' ? 'friendly' : status.relation) === relation
+        ),
+      }))
+      .filter((group) => group.targets.length);
     this.root.innerHTML = `<header><h3>${escape(state.action.label)}: choose ${state.action.spellEffectId ? 'destination' : 'targets'}</h3>
       <button type="button" data-target-action="cancel" aria-label="Cancel targeting">Cancel</button></header>
       ${
@@ -478,10 +511,11 @@ export default class TargetingController {
       <p>${profile.kind === 'manual' ? escape(profile.reason) : `${rangeLabel} | ${profile.kind === 'area' ? areaLabel : allocationLabel}`}</p>
       ${
         profile.durationLabel && (profile.lingerTurns > 0 || profile.indefiniteDuration)
-          ? `<p>Duration: ${escape(profile.durationLabel)}${profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
+          ? `<p>Duration: ${escape(profile.durationLabel)}${state.action.spellEntryId === 'spell:shield' ? ' — +5 AC is applied automatically until the start of your next turn.' : profile.sizeChange ? ' — sprite size changes automatically; other effects remain manual.' : profile.durationTarget === 'targets' || profile.durationTarget === 'caster' ? ' — visual reminder only; apply effects manually.' : ''}</p>`
           : ''
       }
       ${profile.coverageNote ? `<p>${escape(profile.coverageNote)}</p>` : ''}
+      ${profile.difficultTerrain ? '<p>Difficult ground costs one extra movement foot per foot on the targeted map. Cross-area terrain and other spell consequences remain manual.</p>' : ''}
       ${
         profile.maxAreaTargets !== null && profile.maxAreaTargets !== undefined
           ? `<p>Up to ${profile.maxAreaTargets} recipients</p>`
@@ -516,22 +550,27 @@ export default class TargetingController {
           : ''
       }
       <div class="targeting-candidates">${
-        profile.kind === 'tokens' || profile.allowExclusions
-          ? targets
-              .map((target) => {
-                const status = targetStatus(board, actor, target, profile, selection.mode);
+        groups
+          .map(
+            (
+              group
+            ) => `<section class="targeting-candidate-group" role="group" aria-label="${group.label} targets">
+            <h4>${group.label}</h4>${group.targets
+              .map(({ target, status }) => {
                 const selected = profile.allowExclusions
                   ? selection.exclusions.includes(target.id)
                   : chosen.has(target.id);
-                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}"
-            ${profile.kind === 'tokens' && !status.allowed ? 'disabled' : ''}>${escape(target.name)}
-            (${escape(targetRelation(actor, target))}, ${Number(status.distance.toFixed(2))} ft)${chosen.get(target.id) ? ` × ${chosen.get(target.id)}` : ''}</button>
+                return `<div><button type="button" data-target-token="${escape(target.id)}" aria-pressed="${selected}">${escape(target.name)}
+            (${escape(status.relation)}, ${Number(status.distance.toFixed(2))} ft)${chosen.get(target.id) ? ` × ${chosen.get(target.id)}` : ''}</button>
             ${profile.allowRepeat && chosen.has(target.id) ? `<button type="button" data-target-minus="${escape(target.id)}" aria-label="Remove one allocation from ${escape(target.name)}">−</button>` : ''}
-            ${status.reason && profile.kind === 'tokens' ? `<small>${escape(status.reason)}</small>` : ''}
             ${status.disadvantage.length ? `<small>Disadvantage: ${escape(status.disadvantage.join(', '))}</small>` : ''}</div>`;
               })
-              .join('')
-          : ''
+              .join('')}</section>`
+          )
+          .join('') ||
+        (profile.kind === 'tokens'
+          ? `<p>No applicable targets${state.filter === 'any' ? ' for this action' : ' match the allegiance filter'}.</p>`
+          : '')
       }</div>
       ${
         profile.requiresWilling
@@ -821,7 +860,7 @@ export default class TargetingController {
                   return `<li>${escape(name)}
                     <button type="button" data-effect-id="${escape(effect.id)}" data-remove-recipient="${escape(id)}"
                       aria-label="Remove ${escape(name)} from ${escape(effect.label)}" ${busy ? 'disabled' : ''}
-                      title="Remove this declared-target reminder after resolving saves or early endings. Removing the last target ends its concentration.">Remove target</button></li>`;
+                      title="${effect.defence ? 'End this Shield AC bonus early; spent resources are not refunded.' : 'Remove this declared-target reminder after resolving saves or early endings. Removing the last target ends its concentration.'}">${effect.defence ? 'End AC effect' : 'Remove target'}</button></li>`;
                 })
                 .join('')
             : '';
@@ -838,7 +877,8 @@ export default class TargetingController {
         const moveAction =
           movable && !busy && actionsByCaster.get(caster.id).has(`effect-move:${effect.id}`);
         return `<div><strong>${escape(effect.label)}</strong> <span>${duration}</span>
-          ${recipients ? `<span>${effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
+          ${effect.difficultTerrain ? '<span>Difficult ground: automatic movement costs on its targeted map.</span>' : ''}
+          ${recipients ? `<span>${effect.defence ? '+5 effective AC until the caster starts their next turn. No stacking; spent resources are not refunded by ending early.' : effect.sizeChange ? `Sprite size: ${escape(sizeChangeLabel(effect.sizeChange))}. Conditions, statistics and grid footprint are manual.` : 'Declared targets. Visual reminder only; conditions and statistics are manual.'}</span><ul>${recipients}</ul>` : ''}
           ${
             movable
               ? `<button type="button" data-move-effect="${escape(effect.id)}"
@@ -847,11 +887,13 @@ export default class TargetingController {
               : ''
           }
           ${
-            effect.concentrationSpellId || ['targets', 'point'].includes(effect.kind)
-              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.concentrationSpellId ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
+            effect.concentrationSpellId ||
+            effect.difficultTerrain ||
+            ['targets', 'point'].includes(effect.kind)
+              ? `<button type="button" data-end-spell="${escape(effect.id)}" aria-label="End ${escape(effect.label)}" ${busy ? 'disabled' : ''}>${effect.defence ? 'End AC effect' : effect.concentrationSpellId || effect.difficultTerrain ? 'End spell' : effect.sizeChange ? 'End size effect' : effect.kind === 'point' ? 'Remove marker' : 'Remove reminder'}</button>`
               : ''
           }
-          ${!effect.kind ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}
+          ${!effect.kind && !effect.difficultTerrain ? `<button type="button" data-end-area="${escape(effect.id)}" aria-label="End ${escape(effect.label)} area" ${busy ? 'disabled' : ''} title="Remove this visual area only; concentration and mechanical effects remain unchanged.">End area</button>` : ''}
         </div>`;
       })
       .join('')}`;

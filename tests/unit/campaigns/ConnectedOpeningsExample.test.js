@@ -47,6 +47,28 @@ test('a normal top-floor window crossing costs five feet in either direction wit
   expect(inward.openingCrossing.direction).toBe('in');
 });
 
+test("window traversal preserves a Small blocker's five-foot space independently of its body size", () => {
+  const world = fixture();
+  const start = { x: 0.5, y: 0, z: 2.5 };
+  const outward = world.planConnection('high-window', 'high-floor', start, {
+    creatureSize: 'small',
+  });
+  const position = world.toCampaignPosition(outward.targetMapId, outward.targetWorld);
+  expect(() =>
+    world.planConnection('high-window', 'high-floor', start, {
+      creatureSize: 'small',
+      occupants: [
+        {
+          mapId: outward.targetMapId,
+          world: world.toMapPosition(outward.targetMapId, { ...position, z: position.z + 2 }),
+          creatureSize: 'small',
+          flightActive: true,
+        },
+      ],
+    })
+  ).toThrow(/blocked/i);
+});
+
 test('a short creature pays for climbing up to a higher window before exiting', () => {
   const { world, library } = fixtureWithLibrary();
   const scene = world.save();

@@ -1,0 +1,338 @@
+import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+
+const smooth = (value) => {
+  const t = Math.max(0, Math.min(1, value));
+  return t * t * (3 - 2 * t);
+};
+const hopFrames = [9, 15, 24, 33, 39]; // Load, takeoff, tuck, touchdown, absorb.
+const hopPoses = new WeakMap();
+const arms = /^mixamorig(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)/;
+
+export function captureBonePose(root) {
+  const pose = [];
+  root.traverse((bone) => {
+    if (bone.isBone)
+      pose.push({
+        // Imported rigs can contain multiple bones with the same name.
+        ordinal: pose.length,
+        name: bone.name,
+        position: bone.position.clone(),
+        quaternion: bone.quaternion.clone(),
+        scale: bone.scale.clone(),
+      });
+  });
+  return pose;
+}
+
+export function restoreBonePose(root, pose, end = pose, weight = 0) {
+  let ordinal = 0;
+  root.traverse((bone) => {
+    if (!bone.isBone) return;
+    const from = pose[ordinal];
+    const to = end[ordinal++];
+    if (bone.name !== from?.name || bone.name !== to?.name)
+      throw new Error(`The evasion rig no longer matches ${bone.name}`);
+    bone.position.copy(from.position).lerp(to.position, weight);
+    bone.quaternion.copy(from.quaternion).slerp(to.quaternion, weight);
+    bone.scale.copy(from.scale).lerp(to.scale, weight);
+  });
+  if (ordinal !== pose.length || ordinal !== end.length)
+    throw new Error('The evasion rig changed its bone count');
+}
+
+function rotateInWorld(bone, axis, angle, three) {
+  const parent = bone.parent.getWorldQuaternion(new three.Quaternion()).invert();
+  const localAxis = axis.clone().applyQuaternion(parent).normalize();
+  bone.quaternion.premultiply(new three.Quaternion().setFromAxisAngle(localAxis, angle));
+  bone.updateWorldMatrix(false, true);
+}
+
+async function loadHopPoses(adapter, plan, three) {
+  const data = plan.targetData;
+  const { animation } = getManualAction('action-jump');
+  await adapter._ensureTokenAnimation(plan.target, animation);
+  const clip = data.actions[animation.key].getClip();
+  if (hopPoses.has(clip)) return hopPoses.get(clip);
+  if (clip.duration < hopFrames.at(-1) / 30)
+    throw new Error('The authored jump does not contain its landing pose');
+  const root = await adapter._cloneTemplate(data.templateRoot);
+  if (!root) throw new Error('The in-place jump poses are unavailable');
+  const mixer = new three.AnimationMixer(root);
+  const action = mixer.clipAction(clip).setLoop(three.LoopOnce, 1).play();
+  try {
+    const poses = hopFrames.map((frame) => {
+      mixer.setTime(frame / 30);
+      return captureBonePose(root);
+    });
+    hopPoses.set(clip, poses);
+    return poses;
+  } finally {
+    action.stop();
+    mixer.uncacheRoot(root);
+  }
+}
+
+function toeHeight(root, three) {
+  return Math.min(
+    ...['Left', 'Right'].map((side) => {
+      const toe = root.getObjectByName(`mixamorig${side}ToeBase`);
+      if (!toe?.isBone) throw new Error(`Stationary hopping requires the ${side} toes`);
+      return toe.getWorldPosition(new three.Vector3()).y;
+    })
+  );
+}
+
+function legJoints(root) {
+  return ['Left', 'Right'].map((side) =>
+    ['UpLeg', 'Leg', 'Foot', 'ToeBase'].map((part) => {
+      const bone = root.getObjectByName(`mixamorig${side}${part}`);
+      if (!bone?.isBone) throw new Error(`Planted evasion requires the ${side} ${part} bone`);
+      return bone;
+    })
+  );
+}
+
+function aimChild(joint, child, goal, three) {
+  const parent = joint.parent;
+  const start = joint.position;
+  const from = parent
+    .worldToLocal(child.getWorldPosition(new three.Vector3()))
+    .sub(start)
+    .normalize();
+  const to = parent.worldToLocal(goal.clone()).sub(start).normalize();
+  joint.quaternion.premultiply(new three.Quaternion().setFromUnitVectors(from, to));
+  joint.updateWorldMatrix(false, true);
+}
+
+function plantedLoad(preview, away, tile, three) {
+  const anchors = legJoints(preview).map(([thigh, knee, foot, toe]) => {
+    const start = thigh.getWorldPosition(new three.Vector3());
+    const middle = knee.getWorldPosition(new three.Vector3());
+    const ankle = foot.getWorldPosition(new three.Vector3());
+    const axis = ankle.clone().sub(start).normalize();
+    const pole = middle.clone().sub(start).projectOnPlane(axis);
+    if (pole.lengthSq() < tile * tile * 1e-8)
+      pole.copy(toe.getWorldPosition(new three.Vector3())).sub(ankle).projectOnPlane(axis);
+    if (pole.lengthSq() < tile * tile * 1e-8) pole.copy(away).negate().projectOnPlane(axis);
+    return {
+      ankle,
+      footRotation: foot.getWorldQuaternion(new three.Quaternion()),
+      pole: pole.normalize(),
+      upper: start.distanceTo(middle),
+      lower: middle.distanceTo(ankle),
+    };
+  });
+  const depth = Math.min(
+    tile * 0.035,
+    ...anchors.map(({ upper, lower }) => (upper + lower) * 0.075)
+  );
+  const rigs = new WeakMap();
+  return (root, weight) => {
+    if (weight <= 0) return;
+    let joints = rigs.get(root);
+    if (!joints) {
+      joints = legJoints(root);
+      rigs.set(root, joints);
+    }
+    const hip = root.getObjectByName('mixamorigHips');
+    const position = hip.getWorldPosition(new three.Vector3());
+    position.y -= depth * weight;
+    hip.position.copy(hip.parent.worldToLocal(position));
+    hip.updateWorldMatrix(false, true);
+    for (const [index, [thigh, knee, foot]] of joints.entries()) {
+      const { ankle, pole, upper, lower, footRotation } = anchors[index];
+      const start = thigh.getWorldPosition(new three.Vector3());
+      const axis = ankle.clone().sub(start);
+      const reach = axis.length();
+      const tolerance = tile * 0.00001;
+      if (
+        !(reach > 0) ||
+        reach > upper + lower + tolerance ||
+        reach < Math.abs(upper - lower) - tolerance
+      )
+        throw new Error('Stationary evasion cannot keep the defender foot planted');
+      axis.divideScalar(reach);
+      // The fixed ankle and the two bone lengths determine the knee bend.
+      const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+      const bend = Math.sqrt(Math.max(0, upper * upper - along * along));
+      const goal = start
+        .addScaledVector(axis, along)
+        .addScaledVector(pole.clone().projectOnPlane(axis).normalize(), bend);
+      aimChild(thigh, knee, goal, three);
+      aimChild(knee, foot, ankle, three);
+      foot.quaternion.copy(
+        foot.parent.getWorldQuaternion(new three.Quaternion()).invert().multiply(footRotation)
+      );
+    }
+  };
+}
+
+export async function stationaryEvasionOptions(adapter, plan, definition, three) {
+  const profile = plan.contact.profile ?? definition.strike.evasion;
+  if (!['upper', 'low', 'whiff'].includes(profile))
+    throw new Error('The committed strike has no stationary evasion profile');
+  const sourcePoses = profile === 'whiff' ? [] : await loadHopPoses(adapter, plan, three);
+  adapter._neutralizeRootMotion(plan.target);
+  plan.targetMesh.updateMatrixWorld(true);
+  const base = captureBonePose(plan.targetMesh);
+  const preview = new three.Group();
+  const model = await adapter._cloneTemplate(plan.targetData.templateRoot);
+  if (!model) throw new Error('The defender cannot be sampled for stationary evasion');
+  plan.targetMesh.updateWorldMatrix(true, true);
+  plan.targetMesh.matrixWorld.decompose(preview.position, preview.quaternion, preview.scale);
+  preview.add(model);
+  restoreBonePose(preview, base);
+  preview.updateMatrixWorld(true);
+  const originalHip = preview.getObjectByName('mixamorigHips');
+  if (!originalHip?.isBone) throw new Error('Stationary evasion requires a humanoid motion root');
+  const hipOrigin = originalHip.getWorldPosition(new three.Vector3());
+  const liveHip = plan.targetMesh
+    .getObjectByName('mixamorigHips')
+    .getWorldPosition(new three.Vector3());
+  if (hipOrigin.distanceTo(liveHip) > adapter.gameManager.spatial.tileWorldSize * 0.00001)
+    throw new Error('The evasion preview does not match the entering defender pose');
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const away = new three.Vector3(
+    plan.contact.origin.x - plan.attackerWorld.x,
+    0,
+    plan.contact.origin.z - plan.attackerWorld.z
+  ).normalize();
+  const side = new three.Vector3(-away.z, 0, away.x);
+  const up = new three.Vector3(0, 1, 0);
+  const spine = preview.getObjectByName('mixamorigSpine');
+  if (!spine?.isBone) throw new Error('Stationary evasion requires a torso pivot');
+  const torsoHeight = spine.getWorldPosition(new three.Vector3()).y;
+  const low =
+    Math.abs(plan.strikeHeight - torsoHeight) <= tile * 0.025
+      ? profile === 'low'
+      : plan.strikeHeight < torsoHeight;
+  const groundedToe = sourcePoses.length ? toeHeight(preview, three) : 0;
+  const holdingWeapon = !!plan.targetMesh.getObjectByName('EquippedWeapon');
+  const hopBody = sourcePoses.map((pose, phase) => {
+    // Soften the authored deep crouches for a quick hop; keep the held grip intact.
+    const weight = phase === 0 || phase === 4 ? 0.62 : 1;
+    return base.map((entry) => {
+      const source = pose[entry.ordinal];
+      if (source?.name !== entry.name)
+        throw new Error(`The authored hop does not match ${entry.name}`);
+      if (holdingWeapon && /^mixamorigRightHand\w+/.test(entry.name)) return entry;
+      // Bring the arms back toward guard as the knees absorb the landing.
+      const jointWeight = phase >= 3 && arms.test(entry.name) ? weight * 0.55 : weight;
+      return {
+        ...entry,
+        position:
+          entry.name === 'mixamorigHips'
+            ? entry.position
+            : entry.position.clone().lerp(source.position, jointWeight),
+        quaternion: entry.quaternion.clone().slerp(source.quaternion, jointWeight),
+      };
+    });
+  });
+  const crosswise = plan.strikeTravel?.dot(side) ?? 0;
+  const turn = Math.abs(crosswise) > tile * 0.025 ? Math.sign(crosswise) : 0;
+  const sway = (bias, back, angle) => ({
+    kind: back >= 1 ? 'sway-back' : bias > 0 ? 'sway-left' : 'sway-right',
+    direction: away.clone().multiplyScalar(back).addScaledVector(side, bias).normalize(),
+    angle,
+    twist: (Math.sign(bias) || turn || 1) * (back >= 1 ? 0.25 : 0.38),
+  });
+  const sways = [Math.PI / 4, Math.PI * 0.3].flatMap((angle) =>
+    turn
+      ? [sway(turn, 0.55, angle), sway(turn * 0.24, 1, angle), sway(0, 1, angle)]
+      : [sway(0, 1, angle), sway(1, 0.55, angle), sway(-1, 0.55, angle)]
+  );
+  const backSway = sways.find((choice) => choice.kind === 'sway-back');
+  let loadLegs;
+  const hops = [0.35, 0.5, 0.6].map((height) => ({ kind: 'hop', lift: tile * height }));
+  // For a nominally high cut, try a planted sway before escalating to a taller hop.
+  const lowChoices =
+    profile === 'upper'
+      ? [hops[0], backSway, ...hops.slice(1), ...sways.filter((choice) => choice !== backSway)]
+      : [...hops, ...sways];
+  const choices =
+    profile === 'whiff' ? [{ kind: 'whiff' }] : low ? lowChoices : [...sways, ...hops];
+  return choices.map((choice) => {
+    const hopping = choice.kind === 'hop';
+    const lift = choice.lift ?? 0;
+    const halfFlight = Math.sqrt((2 * lift) / ((32.174 * tile) / 5));
+    const anticipation = choice.kind === 'whiff' ? 0 : hopping ? halfFlight + 0.13 : 0.23;
+    const preparation = Math.max(
+      definition.playback.prepareDuration ?? 0,
+      anticipation + 0.03 - plan.impactTime
+    );
+    const peak = preparation + plan.impactTime;
+    const takeoff = peak - halfFlight;
+    const landing = peak + halfFlight;
+    const startAt = peak - anticipation;
+    const recovery = Math.max(peak + 0.08, preparation + plan.recoveryStart);
+    const settle = hopping ? landing + 0.065 : recovery;
+    const endAt =
+      choice.kind === 'whiff'
+        ? preparation + plan.duration
+        : hopping
+          ? landing + 0.16
+          : recovery + 0.22;
+    const hopTimes = [startAt, takeoff - 0.05, takeoff, peak, landing, settle, endAt];
+    const hopKeys = [base, ...hopBody, base];
+    const weightAt = (elapsed) =>
+      elapsed <= peak
+        ? smooth((elapsed - peak + anticipation) / anticipation)
+        : 1 - smooth((elapsed - recovery) / (endAt - recovery));
+    const pose = (root, elapsed) => {
+      const inHop = hopping && elapsed > startAt && elapsed < endAt;
+      if (inHop) {
+        const next = hopTimes.findIndex((time) => elapsed < time);
+        const transition = (elapsed - hopTimes[next - 1]) / (hopTimes[next] - hopTimes[next - 1]);
+        restoreBonePose(root, hopKeys[next - 1], hopKeys[next], smooth(transition));
+      } else restoreBonePose(root, base);
+      if (hopping) {
+        if (inHop) {
+          const progress = Math.max(0, Math.min(1, (elapsed - takeoff) / (2 * halfFlight)));
+          const hip = root.getObjectByName('mixamorigHips');
+          const position = hip.getWorldPosition(new three.Vector3());
+          const planted =
+            (groundedToe - toeHeight(root, three)) * (1 - Math.sin(Math.PI * progress));
+          position.y += lift * 4 * progress * (1 - progress) + planted;
+          hip.position.copy(hip.parent.worldToLocal(position));
+        }
+      } else if (choice.kind !== 'whiff') {
+        const axis = up.clone().cross(choice.direction).normalize();
+        const weight = weightAt(elapsed);
+        if (weight > 0) {
+          loadLegs(root, weight);
+          for (const [part, lean, twist] of [
+            ['Spine', 0.55, 0.25],
+            ['Spine1', 0.3, 0.35],
+            ['Spine2', 0.15, 0.4],
+          ]) {
+            const bone = root.getObjectByName(`mixamorig${part}`);
+            if (!bone?.isBone) throw new Error(`Stationary evasion requires the ${part} bone`);
+            rotateInWorld(bone, axis, choice.angle * lean * weight, three);
+            rotateInWorld(bone, up, choice.twist * twist * weight, three);
+          }
+        }
+      }
+      root.updateMatrixWorld(true);
+    };
+    if (!hopping && choice.kind !== 'whiff') loadLegs ??= plantedLoad(preview, away, tile, three);
+    return {
+      kind: choice.kind,
+      preparation,
+      peak,
+      settle,
+      endAt,
+      preview,
+      hipOrigin,
+      pose,
+      poseKey: (elapsed) => {
+        if (choice.kind === 'whiff') return 0;
+        if (!hopping) return weightAt(elapsed);
+        return elapsed > startAt && elapsed < endAt ? elapsed : 0;
+      },
+      restore: (root) => {
+        restoreBonePose(root, base);
+        root.updateMatrixWorld(true);
+      },
+    };
+  });
+}

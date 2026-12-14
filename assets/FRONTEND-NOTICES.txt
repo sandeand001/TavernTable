@@ -111,11 +111,43 @@ Selected representative files from source packs are used in the application:
 - Universal Animation Library and Universal Animation Library 2 by Quaternius,
   CC0 1.0: https://quaternius.itch.io/universal-animation-library
   https://quaternius.itch.io/universal-animation-library-2
+  Both full Source-tier packs were acquired and cataloged on 2026-12-11.
+  Their original CC0 notices, Blender/FBX/GLB sources and optional authoring
+  scripts remain in the local animation source-pack area, not the frontend.
+  The original runtime subsets retain their Standard-tier provenance.
+  See docs/ANIMATION-INVENTORY.csv
+  and assets/animated-sprites/source-packs/SOURCE-PACK-MANIFEST.json.
   The runtime libraries contain selected animation clips. UAL-Furniture.glb
   contains Sitting_Enter, Sitting_Exit, Sitting_Idle_Loop and Crouch_Fwd_Loop
   from the first library's root-motion rig. UAL2-Furniture.glb contains
-  LayToIdle from the second library. Both subsets retain their animation rigs
-  and contain no textures.
+  LayToIdle from the second library. The two furniture subsets retain their
+  animation rigs and contain no textures. UAL1-Locomotion.glb retains the
+  Standard reference rig/geometry and Crouch_Fwd_Loop, Crouch_Idle_Loop,
+  Swim_Fwd_Loop and Swim_Idle_Loop. Its manifest records the source/output
+  hashes and its source notice records the owned CC0 provenance.
+  The Source-derived UAL2-Melee.glb adds three regular blade cuts: A and B
+  concatenate their matching authored recovery clips, and C includes recovery.
+  This subset retains animation hierarchy/joint data, not textures or character
+  geometry. Its exact source/output fingerprints and source-clip timings are
+  recorded in assets/animated-sprites/UAL2-Melee.manifest.json.
+  UAL1-CombatStances.glb adds Sword_Idle, PunchKick_Enter and
+  Spell_Simple_Idle_Loop. UAL2-CombatStances.glb adds Sword_Heavy_A,
+  Bow_Aim_Neutral and Idle_Shield_Loop. Their matching .manifest.json files
+  retain source/output fingerprints. These rig-only Source derivatives contain
+  no character geometry or textures; unarmed and heavy guards use held poses
+  from the authored entry endpoint and attack opening respectively.
+  UAL1-BladeCycles.glb contains the complete Sword_Attack and
+  Sword_Attack_Standing motions. Its matching manifest retains the source/output
+  fingerprints. It is rig-only, without textures or character geometry.
+  UAL2-Melee B/C cuts also participate in automatic variety with runtime
+  preparation that preserves their authored strike timelines. A remains a
+  saved-visual compatibility clip. Runtime lower-body step recovery can retrace
+  the authored approach while upper-body recovery continues forward.
+  UAL1-Unarmed.glb contains Punch_Jab, Punch_Cross and Kick. These Source
+  motions provide weaponless punches or kicks when any weapon is equipped.
+  The earlier left-hand strike remains available for saved-visual compatibility.
+  Its matching manifest retains fingerprints and authored timings. It is
+  rig-only, without character geometry or textures.
 - Fantasy Props MegaKit by Quaternius, CC0 1.0:
   https://quaternius.itch.io/fantasy-props-megakit
   Sword, axe and pick models use embedded, reduced-resolution texture maps.

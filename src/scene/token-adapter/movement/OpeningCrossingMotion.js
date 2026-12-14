@@ -1,4 +1,4 @@
-import { sampleTraversalMotion } from './TraversalMotion.js';
+import { supportedLandingFoot, sampleTraversalMotion } from './TraversalMotion.js';
 import {
   facingAngleFromDirection,
   getTokenConditions,
@@ -93,7 +93,9 @@ function playOpeningCrossing(token, plan, source) {
 }
 
 function playConnectionRoute(token, plan, source, options = {}) {
-  if (plan.physicalMovement) return playPhysicalStairRoute.call(this, token, plan, options);
+  if (plan.physicalMovement && plan.connectionMotion === 'stairs')
+    return playPhysicalStairRoute.call(this, token, plan, options);
+  if (plan.ladderModes) return playPhysicalLadderRoute.call(this, token, plan, options);
   const gm = this.gameManager,
     data = this._tokenAnimationData.get(token);
   if (
@@ -110,11 +112,13 @@ function playConnectionRoute(token, plan, source, options = {}) {
     token.mapId,
     gm.campaignWorld.toCampaignPosition(source.mapId, source.pose.world)
   );
+  const end = plan.presentationWorld ?? plan.targetWorld;
+  const held = plan.targetPose?.kind === 'grip';
   const phases = [];
   for (let i = 1; i < points.length; i++) {
     const from = points[i - 1],
       to = points[i],
-      vertical = Math.abs(to.y - from.y) > EPSILON;
+      vertical = plan.climbSegments?.[i - 1] ?? Math.abs(to.y - from.y) > EPSILON;
     const key = vertical ? (to.y > from.y ? 'climbWall' : 'climbWallDown') : 'walk';
     const duration = this._extractClipDuration(data.actions[key]);
     const root = data.rootMotion[key === 'climbWallDown' ? 'wallDown' : 'wall'];
@@ -126,7 +130,7 @@ function playConnectionRoute(token, plan, source, options = {}) {
       key,
       points: [from, to],
       facing: vertical
-        ? plan.targetFacingAngle
+        ? (plan.presentationFacingAngle ?? plan.targetFacingAngle)
         : facingAngleFromDirection(to.x - from.x, to.z - from.z),
       begin: 0,
       end: duration,
@@ -135,23 +139,187 @@ function playConnectionRoute(token, plan, source, options = {}) {
     });
   }
   phases.push({
-    key: 'idle',
-    points: [plan.targetWorld],
+    key: held ? phases.at(-1).key : 'idle',
+    points: [end],
     begin: 0,
     end: 0,
     duration: 0.18,
     terminal: true,
   });
-  return startConnectionPresentation.call(
-    this,
-    token,
-    plan,
-    start,
-    plan.targetWorld,
-    phases,
-    false,
-    plan.targetWorld.y
-  );
+  return startConnectionPresentation.call(this, token, plan, start, end, phases, held, end.y);
+}
+
+function playPhysicalLadderRoute(
+  token,
+  plan,
+  { deferLadderLanding = false, ladderLanding = null } = {}
+) {
+  const gm = this.gameManager;
+  const data = this._tokenAnimationData.get(token);
+  for (const key of ['walk', 'climbWall', 'climbWallDown', 'climbShort', 'recoverShort'])
+    if (!data?.actions[key])
+      throw new Error('Wait for the ladder mounting and climbing animations');
+  const points = ladderLanding
+    ? ladderLanding.mount.pointsFeet.map((point) =>
+        gm.campaignWorld.toMapPosition(token.mapId, point)
+      )
+    : plan.routeFeet.map((point) => gm.campaignWorld.toMapPosition(token.mapId, point));
+  const phases = [];
+  const facing = ladderLanding ? plan.targetFacingAngle : plan.presentationFacingAngle;
+  const contact = gm.campaignWorld.toMapPosition(token.mapId, plan.ladderVisual.pointFeet);
+  const recovering = (point, down, toward, landing = null) => {
+    const duration = this._extractClipDuration(data.actions.recoverShort);
+    phases.push({
+      key: 'recoverShort',
+      points: [point],
+      begin: down ? duration : 0,
+      end: down ? 0 : duration,
+      duration,
+      endFacing: toward,
+      ...(landing
+        ? { ladderLanding: landing }
+        : { ladderContact: true, contactBlend: down ? 'in' : 'out' }),
+    });
+  };
+  let deferredLanding = null;
+  if (ladderLanding) {
+    const duration = this._extractClipDuration(data.actions.climbShort);
+    phases.push({
+      key: 'climbShort',
+      points,
+      begin: ladderLanding.mount.begin,
+      end: duration,
+      duration: duration - ladderLanding.mount.begin,
+      facing,
+      endFacing: facing,
+      ladderContact: true,
+      ladderLanding,
+      landingStart: 0,
+    });
+    recovering(points.at(-1), false, facing, ladderLanding);
+  }
+  for (let index = 0; !ladderLanding && index < plan.ladderModes.length;) {
+    const mode = plan.ladderModes[index];
+    let end = index + 1;
+    while (plan.ladderModes[end] === mode) end++;
+    const path = points.slice(index, end + 1);
+    const from = path[0],
+      to = path.at(-1);
+    if (mode === 'mount') {
+      const down = to.y < from.y;
+      const toward = facingAngleFromDirection(contact.x - from.x, contact.z - from.z);
+      const landing =
+        !down && plan.targetPose.kind === 'ground'
+          ? supportedLandingFoot(
+              this,
+              token,
+              plan.targetMapId,
+              to,
+              facing,
+              data.traversal.motions.recoverShort
+            )
+          : null;
+      if (down) recovering(from, true, toward);
+      const duration = this._extractClipDuration(data.actions.climbShort);
+      let mountPath = path;
+      let finish = duration;
+      let landingStart = 0;
+      if (landing) {
+        const floorIndex = path.findIndex((point) => Math.abs(point.y - to.y) < EPSILON);
+        const length = path
+          .slice(1)
+          .reduce((total, point, offset) => total + distance(path[offset], point), 0);
+        const beforeFloor = path
+          .slice(1, floorIndex + 1)
+          .reduce((total, point, offset) => total + distance(path[offset], point), 0);
+        landingStart = beforeFloor / length;
+        if (deferLadderLanding) {
+          const climb = data.traversal.motions.climbShort;
+          const first = climb.samples[0].footY;
+          const height = first + (climb.samples.at(-1).footY - first) * landingStart;
+          const sample = climb.samples.find((entry) => entry.footY >= height);
+          if (!sample || floorIndex <= 0 || floorIndex >= path.length - 1)
+            throw new Error('The ladder mount has no valid upper-floor handoff');
+          finish = sample.time;
+          mountPath = path.slice(0, floorIndex + 1);
+          deferredLanding = {
+            ...landing,
+            mount: {
+              begin: finish,
+              pointsFeet: path
+                .slice(floorIndex)
+                .map((point) => gm.campaignWorld.toCampaignPosition(token.mapId, point)),
+            },
+          };
+        }
+      }
+      phases.push({
+        key: 'climbShort',
+        points: mountPath,
+        begin: down ? duration : 0,
+        end: down ? 0 : finish,
+        duration: down ? duration : finish,
+        facing: down ? toward : facing,
+        endFacing: facing,
+        ladderContact: true,
+        ...(landing && !deferredLanding ? { ladderLanding: landing, landingStart } : {}),
+      });
+      if (!down) {
+        if (!deferredLanding) recovering(to, false, facing, landing);
+      }
+    } else {
+      const key = mode === 'walk' ? 'walk' : to.y < from.y ? 'climbWallDown' : 'climbWall';
+      const duration = this._extractClipDuration(data.actions[key]);
+      const root = data.rootMotion[key === 'climbWallDown' ? 'wallDown' : 'wall'];
+      const displacement =
+        root && this._rootDisplacementToWorld(data.rootMotion.rootInfo, root.displacementLocal);
+      const speed = data.profile.walkSpeed;
+      const authoredSpeed = mode === 'walk' ? speed : Math.abs(displacement?.y) / duration;
+      if (![speed, authoredSpeed].every((value) => Number.isFinite(value) && value > 0))
+        throw new Error('The ladder animation has no valid physical pace');
+      phases.push({
+        key,
+        points: path,
+        begin: 0,
+        end: duration,
+        duration:
+          path.slice(1).reduce((total, point, offset) => total + distance(path[offset], point), 0) /
+          speed,
+        facing: mode === 'walk' ? facingAngleFromDirection(to.x - from.x, to.z - from.z) : facing,
+        loop: true,
+        animationTimeScale: speed / authoredSpeed,
+        ladderContact: mode !== 'walk',
+      });
+    }
+    index = end;
+  }
+  const held = !ladderLanding && plan.targetPose.kind === 'grip';
+  const end = deferredLanding
+    ? phases.at(-1).points.at(-1)
+    : ladderLanding
+      ? plan.targetWorld
+      : plan.presentationWorld;
+  if (!deferredLanding)
+    phases.push({
+      key: held ? phases.at(-1).key : 'idle',
+      points: [end],
+      begin: 0,
+      end: 0,
+      duration: 0.18,
+      terminal: true,
+    });
+  return startConnectionPresentation
+    .call(
+      this,
+      token,
+      ladderLanding ? { ...plan, presentationFacingAngle: facing } : plan,
+      points[0],
+      end,
+      phases,
+      held,
+      end.y
+    )
+    .then(() => (deferredLanding ? { ladderLanding: deferredLanding } : undefined));
 }
 
 function playPhysicalStairRoute(token, plan, { range = null } = {}) {
@@ -229,7 +397,10 @@ function startConnectionPresentation(token, plan, start, end, phases, held, lipY
   this.clearOpeningHoldVisual(token);
   delete token.openingHold;
   delete token.surfaceHold;
-  this._applyOrientationImmediate(token, plan.targetFacingAngle ?? token.facingAngle);
+  this._applyOrientationImmediate(
+    token,
+    plan.presentationFacingAngle ?? plan.targetFacingAngle ?? token.facingAngle
+  );
   this._lockTokenWorldAuthority(state);
   this._setSelectionIndicatorSuppressed(state, true);
   state.phase = 'opening-crossing';
@@ -284,12 +455,18 @@ function advanceOpeningCrossing(state, delta) {
       motion.started = true;
       const continuing = motion.plan.physicalMovement && phase.loop && motion.clip === phase.key;
       motion.clipStart = continuing ? data.actions[phase.key].time : phase.begin;
+      if (Number.isFinite(phase.endFacing) && !Number.isFinite(phase.facing))
+        phase.facing = token.facingAngle;
       if (Number.isFinite(phase.facing)) {
-        if (motion.plan.physicalMovement) token.facingAngle = phase.facing;
+        if (motion.plan.physicalMovement || motion.plan.ladderModes)
+          token.facingAngle = phase.facing;
         this._applyOrientationImmediate(token, phase.facing);
       }
       motion.clip = phase.key;
-      if (phase.key === 'ledgeHang') {
+      if (phase.terminal && motion.held && motion.plan.targetPose?.kind === 'grip') {
+        token.surfaceHold = JSON.parse(JSON.stringify(motion.plan.targetPose.grip));
+        this.syncSurfaceGripVisual(token, phase.key, 0);
+      } else if (phase.key === 'ledgeHang') {
         token.surfaceHold = this.gameManager.campaignWorld.openingSurfaceGrip(
           token.mapId,
           motion.end,
@@ -325,7 +502,7 @@ function advanceOpeningCrossing(state, delta) {
     let pathProgress = progress;
     if (!phase.terminal) {
       const time = phase.loop
-        ? (motion.clipStart + motion.elapsed) % phase.end
+        ? (motion.clipStart + motion.elapsed * (phase.animationTimeScale ?? 1)) % phase.end
         : phase.begin + (phase.end - phase.begin) * progress;
       data.actions[phase.key].time = time;
       data.mixer.update(0);
@@ -340,12 +517,32 @@ function advanceOpeningCrossing(state, delta) {
       }
     }
     if (progress === 1) pathProgress = 1;
+    if (Number.isFinite(phase.endFacing)) {
+      const delta = Math.atan2(
+        Math.sin(phase.endFacing - phase.facing),
+        Math.cos(phase.endFacing - phase.facing)
+      );
+      token.facingAngle = phase.facing + delta * progress;
+      this._applyOrientationImmediate(token, token.facingAngle);
+    }
     if (motion.physicalJob)
       motion.physicalJob.spent = motion.physicalSpent + (phase.costFeet ?? 0) * pathProgress;
     this._syncTokenAndMeshWorld(state, pointOnPath(this, phase.points, pathProgress));
     if (phase.key === 'ledgeHang') this.syncSurfaceGripVisual(token, 'ledgeHang', 0, motion.lipY);
     this._neutralizeRootMotion(token);
     token.__threeMesh.updateMatrixWorld(true);
+    if (phase.ladderContact) {
+      const weight =
+        phase.contactBlend === 'in' ? progress : phase.contactBlend === 'out' ? 1 - progress : 1;
+      this._alignLadderVisual(token, motion.plan.ladderVisual, null, weight);
+    }
+    if (phase.ladderLanding) {
+      let weight = 1;
+      if (phase.key === 'climbShort') {
+        weight = clamp((pathProgress - phase.landingStart) / (1 - phase.landingStart));
+      }
+      this._alignLandingFootVisual(token, phase.ladderLanding, weight);
+    }
     if (progress < 1) return;
     motion.physicalSpent += phase.costFeet ?? 0;
     if (++motion.index === motion.phases.length) {

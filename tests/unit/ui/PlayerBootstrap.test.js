@@ -10,6 +10,117 @@ import { webcrypto } from 'node:crypto';
 import * as three from 'three';
 import { TextDecoder } from 'node:util';
 import { defaultMenuAppearance } from '../../../src/config/MenuAppearance.js';
+import { ensureSession } from '../../../src/ui/sessions/SessionLogin.js';
+
+describe('local development session startup', () => {
+  const response = (data, status = 200) => ({
+    ok: status === 200,
+    status,
+    json: async () => data,
+  });
+  const development = () =>
+    response({ error: 'Choose a local session', code: 'local-development' }, 401);
+
+  beforeEach(() => {
+    document.body.replaceChildren();
+    history.replaceState(null, '', '/');
+  });
+  afterEach(() => {
+    document.body.replaceChildren();
+    history.replaceState(null, '', '/');
+  });
+
+  test('the development host opens as DM without showing or submitting a host key', async () => {
+    const identity = { role: 'dm', csrf: 'development-session-csrf' };
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(development())
+      .mockResolvedValueOnce(response(identity));
+    const opening = ensureSession({ fetch, baseURL: 'http://localhost:3000/' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector('[aria-label="Sign in to TavernTable"]')).toBeNull();
+    await expect(opening).resolves.toEqual(identity);
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://localhost:3000/api/session/host',
+      expect.objectContaining({ method: 'POST', body: '{}' })
+    );
+  });
+
+  test('development invitations still join as players instead of creating a DM session', async () => {
+    history.replaceState(null, '', '/player.html#invite=synthetic-development-invite');
+    const identity = { role: 'player', csrf: 'development-player-csrf' };
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(development())
+      .mockResolvedValueOnce(response(identity));
+    await expect(
+      ensureSession({ fetch, baseURL: 'http://localhost:3000/player.html' })
+    ).resolves.toEqual(identity);
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://localhost:3000/api/session/join',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ invite: 'synthetic-development-invite' }),
+      })
+    );
+    expect(location.hash).toBe('');
+  });
+
+  test('secured hosts still require an explicit host-key sign-in', async () => {
+    const identity = { role: 'dm', csrf: 'secured-session-csrf' };
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(response({ error: 'Sign in required' }, 401))
+      .mockResolvedValueOnce(response(identity));
+    const opening = ensureSession({ fetch, baseURL: 'http://localhost:3000/' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const form = document.querySelector('[data-host-login]');
+    expect(form).not.toBeNull();
+    form.querySelector('input').value = 'synthetic-secured-host-key';
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await expect(opening).resolves.toEqual(identity);
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://localhost:3000/api/session/host',
+      expect.objectContaining({
+        body: JSON.stringify({ key: 'synthetic-secured-host-key' }),
+      })
+    );
+  });
+
+  test('the development player entry offers invitation joining and keyless DM access', async () => {
+    history.replaceState(null, '', '/player.html');
+    const identity = { role: 'dm', csrf: 'development-session-csrf' };
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(development())
+      .mockResolvedValueOnce(response(identity));
+    const opening = ensureSession({ fetch, baseURL: 'http://localhost:3000/player.html' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector('[aria-label="Host access key"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Private invitation"]')).not.toBeNull();
+    document
+      .querySelector('[data-host-login]')
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await expect(opening).resolves.toEqual(identity);
+    expect(fetch).toHaveBeenLastCalledWith(
+      'http://localhost:3000/api/session/host',
+      expect.objectContaining({ method: 'POST', body: '{}' })
+    );
+  });
+
+  test('a denied automatic development sign-in is surfaced instead of falling back to a key prompt', async () => {
+    const fetch = jest
+      .fn()
+      .mockResolvedValueOnce(development())
+      .mockResolvedValueOnce(response({ error: 'Direct loopback access is required' }, 403));
+    const opening = ensureSession({ fetch, baseURL: 'http://localhost:3000/' });
+    const failure = expect(opening).rejects.toThrow('Direct loopback access is required');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.querySelector('[aria-label="Sign in to TavernTable"]')).toBeNull();
+    await failure;
+  });
+});
 
 test('authenticated player startup uses the authorized session RPC and the existing shared game manager', async () => {
   const html = readFileSync(path.resolve(__dirname, '..', '..', '..', 'index.html'), 'utf8');

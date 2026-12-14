@@ -61,3 +61,52 @@ test('a through-terrain opening renders a real hole without an artificial floor'
   built.dispose();
   material.dispose();
 });
+
+test.each([false, true])(
+  'paint colors real top faces without filling holes or spilling across cells (curves: %s)',
+  (curved) => {
+    const geometry = new TerrainGeometry({
+      widthFeet: 15,
+      depthFeet: 10,
+      getTerrainHeightFeet: () => 0,
+    });
+    geometry.carve({
+      id: 'shaft',
+      throughTerrain: true,
+      bounds: { min: { x: 1, y: -10, z: 1 }, max: { x: 3, y: 1, z: 3 } },
+    });
+    if (curved)
+      geometry.addSolid({
+        id: 'round-deck',
+        bounds: { min: { x: 10, y: 0, z: 5 }, max: { x: 15, y: 2, z: 10 } },
+        shape: { kind: 'cylinder', axis: 'y' },
+      });
+    const builder = new TerrainVolumeMeshBuilder();
+    const original = builder.build({ geometry, three, worldUnitsPerFoot: 1 });
+    geometry.setDifficultTerrain([{ gridX: 0, gridY: 0 }]);
+    const painted = builder.build({ geometry, three, worldUnitsPerFoot: 1 });
+    const material = new three.MeshBasicMaterial({ side: three.DoubleSide });
+    const sample = (built, x, z) => {
+      const mesh = new three.Mesh(built, material);
+      mesh.updateMatrixWorld(true);
+      const ray = new three.Raycaster(new three.Vector3(x, 10, z), new three.Vector3(0, -1, 0));
+      const hit = ray.intersectObject(mesh)[0];
+      if (!hit) return null;
+      const colors = built.getAttribute('color');
+      return {
+        y: hit.point.y,
+        color: [colors.getX(hit.face.a), colors.getY(hit.face.a), colors.getZ(hit.face.a)],
+      };
+    };
+    try {
+      expect(sample(painted, 2, 2)).toBeNull();
+      expect(sample(painted, 4, 4).y).toBe(0);
+      expect(sample(painted, 4, 4).color).not.toEqual(sample(original, 4, 4).color);
+      expect(sample(painted, 7, 4)).toEqual(sample(original, 7, 4));
+    } finally {
+      original.dispose();
+      painted.dispose();
+      material.dispose();
+    }
+  }
+);

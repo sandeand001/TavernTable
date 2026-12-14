@@ -1,11 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { deserialize, serialize } from 'node:v8';
 import PlayerCommandAdapter from '../../../src/ui/sessions/PlayerCommandAdapter.js';
 import SessionConnection from '../../../src/campaigns/SessionConnection.js';
 import { validatePlayerCommand } from '../../../src/campaigns/PlayerCommandProtocol.js';
 import {
   validatePlayerState,
   validatePlayerCommandResult,
+  scopePlayerReceipt,
 } from '../../../src/campaigns/PlayerPublicProtocol.js';
 
 const root = process.env.TAVERNTABLE_AUTHORITY_TREE || path.resolve(__dirname, '..', '..', '..');
@@ -52,6 +54,38 @@ test('public actor size accepts finite positive scaling and rejects invalid dime
     actor.sizeMultiplier = multiplier;
     expect(() => validatePlayerState(state)).toThrow();
   }
+});
+
+test('public combat stance intent accepts only reviewed presentation families', () => {
+  const state = JSON.parse(JSON.stringify(wire.observerState));
+  const actor = state.publicScene.actors[0];
+  for (const profile of [null, 'melee', 'heavy', 'unarmed', 'magic', 'ranged', 'shield']) {
+    actor.combatStance = profile;
+    expect(validatePlayerState(state)).toBe(state);
+  }
+  for (const profile of ['wizard', '', 1, { classId: 'fighter' }]) {
+    actor.combatStance = profile;
+    expect(() => validatePlayerState(state)).toThrow();
+  }
+});
+
+test('a defensive response does not disclose an attacker outside the authorized public scene', () => {
+  globalThis.structuredClone ??= (value) => deserialize(serialize(value));
+  const receipt = {
+    kind: 'action.use',
+    tokenId: 'defender',
+    attackResponse: {
+      tokenId: 'hidden-attacker',
+      visual: {
+        actionId: 'combat-blade-cycle-a',
+        animationKey: 'combatBladeCycleStep',
+        resolution: { targetId: 'defender', result: 'miss' },
+      },
+    },
+  };
+  const state = { maps: [], publicScene: { actors: [{ id: 'defender' }] } };
+  expect(scopePlayerReceipt(receipt, state)).not.toHaveProperty('attackResponse');
+  expect(receipt.attackResponse.tokenId).toBe('hidden-attacker');
 });
 
 test('authorized capstan controls accept bounded public coordinates and reject private or oversized metadata', () => {
@@ -110,6 +144,7 @@ test('connected-room model metadata must be complete and finite', () => {
     poseKind: 'ground',
     prone: false,
     sizeMultiplier: 1,
+    combatStance: 'melee',
   };
   state.publicScene.glimpses = [
     {
@@ -121,6 +156,9 @@ test('connected-room model metadata must be complete and finite', () => {
     },
   ];
   expect(() => validatePlayerState(state)).not.toThrow();
+  actor.combatStance = 'private-class';
+  expect(() => validatePlayerState(state)).toThrow(/adjoining-room actor/i);
+  actor.combatStance = 'melee';
   delete actor.poseKind;
   expect(() => validatePlayerState(state)).toThrow(/adjoining-room actor/i);
   actor.poseKind = 'ground';

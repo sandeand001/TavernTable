@@ -1,13 +1,17 @@
 // @ts-check
 import { validateMapBoard, freezeSceneData } from './CampaignScene.js';
 import { validateConnections } from './CampaignConnections.js';
+import { COMPACT_STAIR_PROFILE } from './CampaignConnectionGeometry.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
+import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
+import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
+import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
   SHAPED_CAVERN_RECIPE_VERSION,
@@ -27,6 +31,7 @@ import { EXOTIC_BIOME_APPEARANCES } from '../config/biome/ExoticBiomeAppearance.
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 import { DICE_MODES } from '../config/DicePreferences.js';
 import { validateAuthoritativeRoll } from '../systems/dice/AuthoritativeRollProtocol.js';
+import { normalizeDifficultTerrainAreas } from '../terrain/DifficultTerrain.js';
 
 export const PLAYER_PUBLIC_VERSION = 1;
 export const MAX_LOGICAL_GLIMPSES = 2000;
@@ -46,6 +51,8 @@ const id = (value) =>
   !value.startsWith('assigned-sheet-');
 const revision = (value) => Number.isSafeInteger(value) && value >= 0;
 const feet = (value) => Number.isFinite(value) && value >= 0;
+const combatStance = (value) =>
+  value === null || (typeof value === 'string' && Object.hasOwn(COMBAT_STANCES, value));
 const point = (value) =>
   only(value, ['x', 'y', 'z']) && ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis]));
 const invalid = (message = 'The host returned an invalid public player snapshot') => {
@@ -69,12 +76,15 @@ function validStairRelief(relief, passage, map) {
   )
     return false;
   const opening = map.terrain.geometry?.volumes.find(
-    (volume) => volume.id === passage.openingId && volume.throughTerrain
+    (volume) =>
+      volume.id === passage.openingId && (volume.throughTerrain || passage.heightFeet !== undefined)
   );
   if (!opening) return false;
   const scale = map.grid.tileWorldSize / 5;
   const floor =
-    map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
+    passage.heightFeet !== undefined
+      ? passage.heightFeet * scale
+      : map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
   const epsilon = 1e-4;
   for (let index = 0; index < relief.positions.length; index += 3) {
     const [x, y, z] = relief.positions.slice(index, index + 3);
@@ -134,6 +144,7 @@ export function validatePlayerAssets(assets) {
         'originFeet',
         'quarterTurns',
         'base',
+        'castleRoom',
         'grid',
         'terrain',
         'floorContext',
@@ -146,8 +157,11 @@ export function validatePlayerAssets(assets) {
       !point(map.originFeet) ||
       ![0, 1, 2, 3].includes(map.quarterTurns) ||
       !['ground', 'floor'].includes(map.base) ||
+      (map.castleRoom !== undefined && (map.castleRoom !== true || map.base !== 'floor')) ||
       !only(map.terrain, [
         'heights',
+        'difficultTerrain',
+        'movementMedia',
         'biome',
         'seed',
         'constructionVariant',
@@ -166,6 +180,7 @@ export function validatePlayerAssets(assets) {
         'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
         'portcullises',
+        'roofCutaways',
       ])
     )
       invalid();
@@ -217,6 +232,46 @@ export function validatePlayerAssets(assets) {
         )
           invalid('The public portcullis model is invalid');
         gates.add(gate.id);
+      }
+    }
+    if (map.terrain.roofCutaways !== undefined) {
+      if (!Array.isArray(map.terrain.roofCutaways) || map.terrain.roofCutaways.length > 256)
+        invalid('The public roof cutaways are invalid');
+      const roofs = new Set();
+      for (const roof of map.terrain.roofCutaways) {
+        if (!object(roof)) invalid('The public roof cutaway is invalid');
+        const roofVolume = map.terrain.geometry?.volumes.find(
+          (volume) => volume.id === roof.roofVolumeId
+        );
+        const floorVolume = map.terrain.geometry?.volumes.find(
+          (volume) => volume.id === roof.floorVolumeId
+        );
+        if (
+          !only(roof, [
+            'id',
+            'modelKey',
+            'positionFeet',
+            'angleRadians',
+            'scaleFeet',
+            'roofVolumeId',
+            'floorVolumeId',
+          ]) ||
+          !id(roof.id) ||
+          roofs.has(roof.id) ||
+          roof.modelKey !== 'hearthfold-defences-gatehouse-access-roof' ||
+          !point(roof.positionFeet) ||
+          !Number.isFinite(roof.angleRadians) ||
+          !Number.isFinite(roof.scaleFeet) ||
+          roof.scaleFeet <= 0 ||
+          roof.scaleFeet > 1000000 ||
+          !id(roof.roofVolumeId) ||
+          !id(roof.floorVolumeId) ||
+          roofVolume?.operation !== 'add' ||
+          roofVolume.layerId !== 'roof' ||
+          floorVolume?.operation !== 'add'
+        )
+          invalid('The public roof cutaway is invalid');
+        roofs.add(roof.id);
       }
     }
     const geometry = map.terrain.geometry;
@@ -370,7 +425,20 @@ export function validatePlayerAssets(assets) {
     for (const access of assets.outdoorWalkAccesses) {
       const map = maps.get(access.mapId);
       if (
-        !only(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail']) ||
+        !only(access, [
+          'id',
+          'name',
+          'kind',
+          'mapId',
+          'pointFeet',
+          'surfaceId',
+          'detail',
+          'stepOffFeet',
+        ]) ||
+        (access.stepOffFeet !== undefined &&
+          (!only(access.stepOffFeet, ['inside', 'outside']) ||
+            !point(access.stepOffFeet.inside) ||
+            !point(access.stepOffFeet.outside))) ||
         !id(access.id) ||
         accessIds.has(access.id) ||
         !map ||
@@ -391,7 +459,7 @@ export function validatePlayerAssets(assets) {
   }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells', 'render']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor']) ||
       (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
@@ -405,6 +473,22 @@ export function validatePlayerAssets(assets) {
       door.cells.length > 256
     )
       invalid('The public door panel is invalid');
+    const hallDoor = door.hallDoor;
+    if (
+      hallDoor !== undefined &&
+      (!only(hallDoor, ['pointFeet', 'angleRadians', 'widthFeet', 'heightFeet', 'open']) ||
+        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom) ||
+        !point(hallDoor.pointFeet) ||
+        !Number.isFinite(hallDoor.angleRadians) ||
+        !Number.isFinite(hallDoor.widthFeet) ||
+        hallDoor.widthFeet <= 0 ||
+        hallDoor.widthFeet > 20 ||
+        !Number.isFinite(hallDoor.heightFeet) ||
+        hallDoor.heightFeet <= 0 ||
+        hallDoor.heightFeet > 20 ||
+        typeof hallDoor.open !== 'boolean')
+    )
+      invalid('The public Great Hall door appearance is invalid');
     doorIds.add(door.id);
   }
   const obstacles = (assets.doorPanels || []).flatMap((door) => door.cells);
@@ -439,6 +523,7 @@ export function validatePlayerAssets(assets) {
         'enabled',
         'open',
         'locked',
+        'walkThrough',
         'ends',
         'pathFeet',
         'feature',
@@ -472,6 +557,51 @@ export function validatePlayerAssets(assets) {
           interiorWallSlotSuffix(wallArea, passage) +
           (passage.kind === 'window' && passage.window?.exterior ? ':window' : '')
         : side;
+    if (passage?.openingFeet !== undefined) {
+      const opening = passage.openingFeet;
+      if (
+        !only(passage, ['id', 'mapId', 'kind', 'open', 'locked', 'pointFeet', 'openingFeet']) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        !map ||
+        passage.kind !== 'door' ||
+        typeof passage.open !== 'boolean' ||
+        typeof passage.locked !== 'boolean' ||
+        (passage.open && passage.locked) ||
+        !point(passage.pointFeet) ||
+        !only(opening, ['min', 'max']) ||
+        !point(opening.min) ||
+        !point(opening.max) ||
+        ['x', 'y', 'z'].some((axis) => opening.min[axis] >= opening.max[axis]) ||
+        [passage.pointFeet, opening.min, opening.max].some(
+          (p) => p.x < 0 || p.z < 0 || p.x > map.grid.cols * 5 || p.z > map.grid.rows * 5
+        )
+      )
+        invalid('The public local doorway is invalid');
+      passageIds.add(passage.id);
+      continue;
+    }
+    if (passage?.stairProfile !== undefined) {
+      const onBoard = (position) =>
+        point(position) &&
+        position.x >= 0 &&
+        position.z >= 0 &&
+        position.x < map.grid.cols * 5 &&
+        position.z < map.grid.rows * 5;
+      if (
+        !only(passage, ['id', 'mapId', 'kind', 'stairProfile', 'pointFeet', 'markerFeet']) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        passage.kind !== 'spiral-stairs' ||
+        passage.stairProfile !== COMPACT_STAIR_PROFILE ||
+        !map ||
+        !onBoard(passage.pointFeet) ||
+        !onBoard(passage.markerFeet)
+      )
+        invalid('The public compact stair approach is invalid');
+      passageIds.add(passage.id);
+      continue;
+    }
     if (portal) {
       if (
         !only(passage, ['id', 'mapId', 'kind', 'xFeet', 'zFeet']) ||
@@ -503,33 +633,54 @@ export function validatePlayerAssets(assets) {
           'open',
           'direction',
           'openingId',
+          'ropeVolumeId',
           'travelCostFeet',
           'stairEntry',
           'stairTop',
           'stairRelief',
+          'heightFeet',
         ]) ||
         !id(passage.id) ||
         passageIds.has(passage.id) ||
         !map ||
-        !Number.isSafeInteger(passage.xFeet) ||
-        !Number.isSafeInteger(passage.zFeet) ||
+        !(passage.heightFeet !== undefined
+          ? Number.isFinite(passage.xFeet)
+          : Number.isSafeInteger(passage.xFeet)) ||
+        !(passage.heightFeet !== undefined
+          ? Number.isFinite(passage.zFeet)
+          : Number.isSafeInteger(passage.zFeet)) ||
         passage.xFeet < 0 ||
         passage.zFeet < 0 ||
-        passage.xFeet % 5 !== 0 ||
-        passage.zFeet % 5 !== 0 ||
+        (passage.heightFeet === undefined &&
+          (passage.xFeet % 5 !== 0 || passage.zFeet % 5 !== 0)) ||
+        (passage.heightFeet !== undefined &&
+          (!Number.isFinite(passage.heightFeet) || Math.abs(passage.heightFeet) > 1000000)) ||
         passage.xFeet >= map.grid.cols * 5 ||
         passage.zFeet >= map.grid.rows * 5 ||
         !Number.isSafeInteger(passage.floorDistanceFeet) ||
         passage.floorDistanceFeet < 5 ||
         passage.floorDistanceFeet % 5 !== 0 ||
         (passage.direction !== undefined && !['up', 'down'].includes(passage.direction)) ||
+        (passage.ropeVolumeId !== undefined &&
+          (passage.kind !== 'rope' ||
+            passage.direction !== 'up' ||
+            !id(passage.ropeVolumeId) ||
+            !map.terrain.geometry?.volumes.some(
+              (volume) =>
+                volume.id === passage.ropeVolumeId &&
+                volume.operation === 'add' &&
+                volume.bounds.min.x >= passage.xFeet &&
+                volume.bounds.min.z >= passage.zFeet &&
+                volume.bounds.max.x <= passage.xFeet + 5 &&
+                volume.bounds.max.z <= passage.zFeet + 5
+            ))) ||
         (passage.travelCostFeet !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             !Number.isSafeInteger(passage.travelCostFeet) ||
             passage.travelCostFeet < 5 ||
             passage.travelCostFeet % 5 !== 0)) ||
         (passage.stairEntry !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'up' ||
             !only(passage.stairEntry, ['x', 'z']) ||
             !['x', 'z'].every((axis) => Number.isFinite(passage.stairEntry[axis])) ||
@@ -538,7 +689,7 @@ export function validatePlayerAssets(assets) {
             passage.stairEntry.x >= passage.xFeet + 5 ||
             passage.stairEntry.z >= passage.zFeet + 5)) ||
         (passage.stairTop !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'up' ||
             !point(passage.stairTop) ||
             passage.stairTop.x < 0 ||
@@ -546,7 +697,7 @@ export function validatePlayerAssets(assets) {
             passage.stairTop.x >= map.grid.cols * 5 ||
             passage.stairTop.z >= map.grid.rows * 5)) ||
         (passage.stairRelief !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'down' ||
             !validStairRelief(passage.stairRelief, passage, map))) ||
         (passage.openingId !== undefined &&
@@ -554,7 +705,10 @@ export function validatePlayerAssets(assets) {
             passage.direction !== 'down' ||
             !INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage.kind) ||
             !map.terrain.geometry?.volumes.some(
-              (volume) => volume.id === passage.openingId && volume.throughTerrain
+              (volume) =>
+                volume.id === passage.openingId &&
+                volume.operation === 'subtract' &&
+                (volume.throughTerrain || passage.heightFeet !== undefined)
             ))) ||
         (passage.kind === 'trap-door'
           ? typeof passage.open !== 'boolean'
@@ -797,15 +951,22 @@ export function validateBudget(budget) {
 function validateMotionWaypoint(step, previous, kind, maps) {
   if (step.trajectory === undefined) return validatePlayerPlacement(step, maps);
   if (
-    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory']) ||
-    kind !== 'walk'
+    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory', 'pace']) ||
+    !['walk', 'swim', 'burrow'].includes(kind) ||
+    (step.pace !== undefined &&
+      (!['swim', 'burrow'].includes(kind) ||
+        !Number.isFinite(step.pace) ||
+        step.pace < 1 ||
+        step.pace > 100))
   )
     invalid('The physical walking waypoint is invalid');
   const { trajectory, ...placement } = step;
+  delete placement.pace;
   validatePlayerPlacement(placement, maps);
   if (
     !only(trajectory, ['kind', 'control1', 'control2']) ||
-    !['line', 'cubic'].includes(trajectory.kind)
+    !['line', 'cubic'].includes(trajectory.kind) ||
+    (kind !== 'walk' && trajectory.kind !== 'line')
   )
     invalid('The physical walking trajectory is invalid');
   if (trajectory.kind === 'line') {
@@ -827,9 +988,10 @@ function validateMotionWaypoint(step, previous, kind, maps) {
 
 export function validatePlayerMotion(motion, maps = null) {
   if (
-    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
-    !['walk', 'fly', 'fall', 'traverse'].includes(motion.kind) ||
+    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing', 'stepOff']) ||
+    !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
     motion.completed !== true ||
+    (motion.stepOff !== undefined && (motion.stepOff !== true || motion.kind !== 'fall')) ||
     (motion.continuing !== undefined && typeof motion.continuing !== 'boolean') ||
     !Array.isArray(motion.route) ||
     !motion.route.length ||
@@ -847,8 +1009,10 @@ export function validatePlayerMotion(motion, maps = null) {
 
 export function validateLivePlayerMotion(motion, maps = null) {
   if (
-    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
-    !['walk', 'fly', 'fall', 'traverse'].includes(motion.kind) ||
+    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing', 'stepOff']) ||
+    !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
+    (motion.stepOff !== undefined &&
+      (motion.stepOff !== true || motion.kind !== 'fall' || motion.completed !== true)) ||
     !(
       (motion.completed === false && motion.continuing === true) ||
       (motion.completed === true && motion.continuing !== true)
@@ -925,15 +1089,34 @@ export function validatePlayerDicePresentation(entry, maps = null) {
 }
 
 export function scopePlayerReceipt(receipt, state) {
+  const result = structuredClone(receipt);
+  const targetId = result.visual?.resolution?.targetId;
   const maps = new Set(state.maps.map(({ id }) => id));
+  const responsePair =
+    result.attackResponse?.visual.contact ?? result.attackResponse?.visual.defence;
+  const pair = result.visual?.contact ?? result.visual?.defence;
+  if (
+    result.attackResponse &&
+    (!state.publicScene.actors.some((actor) => actor.id === result.attackResponse.tokenId) ||
+      !state.publicScene.actors.some(
+        (actor) => actor.id === result.attackResponse.visual.resolution.targetId
+      ) ||
+      (responsePair && !maps.has(responsePair.mapId)))
+  )
+    delete result.attackResponse;
+  if (
+    targetId &&
+    (!state.publicScene?.actors.some((actor) => actor.id === targetId) ||
+      (pair && !maps.has(pair.mapId)))
+  )
+    delete result.visual;
   const placements = [
     ...(receipt.from ? [receipt.from] : []),
     ...(receipt.motion ? [receipt.motion.from, ...receipt.motion.route] : []),
     ...(receipt.placement ? [receipt.placement] : []),
     ...(receipt.route || []),
   ];
-  if (placements.every((placement) => maps.has(placement.mapId))) return structuredClone(receipt);
-  const result = structuredClone(receipt);
+  if (placements.every((placement) => maps.has(placement.mapId))) return result;
   delete result.motion;
   delete result.route;
   delete result.placement;
@@ -966,29 +1149,34 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'animationKey',
       'from',
       'visual',
+      'attackResponse',
+      'stepOff',
     ]) ||
+    (receipt.stepOff !== undefined &&
+      (receipt.stepOff !== true || receipt.kind !== 'flight.drop')) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
   )
     invalid('The public command receipt contains unsupported or private data');
   if (receipt.budget) validateBudget(receipt.budget);
   if (receipt.visual !== undefined) {
-    const action = getTokenCommand(receipt.visual?.actionId);
     if (
       receipt.kind !== 'action.use' ||
       receipt.rerollRequired ||
-      !only(receipt.visual, ['actionId', 'animationKey']) ||
-      !action ||
-      ![
-        'action-punch',
-        'action-sword-strike',
-        'action-ranged-attack',
-        'action-cast-quick',
-      ].includes(action.id) ||
-      action.animation?.key !== receipt.visual.animationKey
+      !isCombatVisual(receipt.visual) ||
+      receipt.visual.resolution?.targetId === receipt.tokenId
     )
       invalid('The committed action has an invalid visual presentation');
   }
+  if (
+    receipt.attackResponse !== undefined &&
+    (receipt.kind !== 'action.use' ||
+      receipt.rerollRequired ||
+      !isAttackResponse(receipt.attackResponse) ||
+      receipt.attackResponse.tokenId === receipt.tokenId ||
+      receipt.attackResponse.visual.resolution.targetId !== receipt.tokenId)
+  )
+    invalid('The finalized attack does not belong to this defensive response');
   if (receipt.placement) validatePlayerPlacement(receipt.placement, maps);
   if (receipt.from !== undefined) {
     if (receipt.kind !== 'emote' || receipt.actionId !== 'action-cover') invalid();
@@ -1009,6 +1197,7 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     validatePlayerMotion(receipt.motion, maps);
     const endpoint = { ...receipt.route.at(-1) };
     delete endpoint.trajectory;
+    delete endpoint.pace;
     if (
       !feet(receipt.costFeet) ||
       !receipt.budget ||
@@ -1087,6 +1276,9 @@ export function validatePlayerVisual(entry, maps = null) {
       'charactersRevision',
       'actionId',
       'animationKey',
+      'contact',
+      'defence',
+      'resolution',
       'placement',
       'from',
     ]) ||
@@ -1104,6 +1296,39 @@ export function validatePlayerVisual(entry, maps = null) {
   )
     invalid('The visual presentation is not a canonical actor action');
   validatePlayerPlacement(entry.placement, maps);
+  const pair = entry.contact ?? entry.defence;
+  if (
+    entry.contact !== undefined ||
+    entry.defence !== undefined ||
+    entry.resolution !== undefined
+  ) {
+    if (
+      !isCombatVisual({
+        actionId: entry.actionId,
+        animationKey: entry.animationKey,
+        ...(entry.contact !== undefined ? { contact: entry.contact } : {}),
+        ...(entry.defence !== undefined ? { defence: entry.defence } : {}),
+        ...(entry.resolution !== undefined ? { resolution: entry.resolution } : {}),
+      }) ||
+      entry.resolution?.targetId === entry.tokenId ||
+      (pair && pair.mapId !== entry.placement.mapId)
+    )
+      invalid('The paired combat presentation is invalid');
+    const map = pair && maps?.get(pair.mapId);
+    if (map) {
+      const tile = map.grid.tileWorldSize;
+      validatePlayerPlacement(
+        {
+          mapId: pair.mapId,
+          gridX: Math.floor(pair.origin.x / tile),
+          gridY: Math.floor(pair.origin.z / tile),
+          facingAngle: pair.facingAngle,
+          pose: { kind: 'ground', world: pair.origin },
+        },
+        maps
+      );
+    }
+  }
   if (entry.actionId === 'action-cover') {
     validatePlayerPlacement(entry.from, maps);
     if (
@@ -1274,8 +1499,10 @@ function validateLogicalGlimpses(glimpses) {
           'facingAngle',
           'poseKind',
           'prone',
+          'squeezing',
           'sizeMultiplier',
           'weaponVisual',
+          'combatStance',
           'hold',
         ]) ||
         !id(actor.id) ||
@@ -1288,11 +1515,15 @@ function validateLogicalGlimpses(glimpses) {
         (hasPose && !poseFields.every((key) => Object.hasOwn(actor, key))) ||
         (actor.facingAngle !== undefined && !Number.isFinite(actor.facingAngle)) ||
         (actor.poseKind !== undefined &&
-          !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(actor.poseKind)) ||
+          !['ground', 'flight', 'wall', 'ledge', 'grip', 'swim', 'burrow'].includes(
+            actor.poseKind
+          )) ||
         (actor.prone !== undefined && typeof actor.prone !== 'boolean') ||
+        (actor.squeezing !== undefined && typeof actor.squeezing !== 'boolean') ||
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
         (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+        (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
         (actor.hold !== undefined &&
           (!['wall', 'ledge', 'grip'].includes(actor.poseKind) ||
             !only(actor.hold, ['clip', 'time']) ||
@@ -1426,6 +1657,7 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'portraitImage',
         'creatureSize',
         'weaponVisual',
+        'combatStance',
         'sizeMultiplier',
         'movement',
         'flags',
@@ -1440,14 +1672,18 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !(actor.portraitImage === null || typeof actor.portraitImage === 'string') ||
       (actor.creatureSize !== undefined && !TARGET_CREATURE_SIZES.includes(actor.creatureSize)) ||
       (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
+      (actor.combatStance !== undefined && !combatStance(actor.combatStance)) ||
       (actor.sizeMultiplier !== undefined &&
         (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
       !only(actor.movement, ['mode', 'type']) ||
       !['walk', 'run'].includes(actor.movement.mode) ||
       !['default', 'drunk'].includes(actor.movement.type) ||
-      !only(actor.flags, ['prone', 'flightActive']) ||
+      !only(actor.flags, ['prone', 'flightActive', 'swimActive', 'burrowActive', 'squeezing']) ||
       typeof actor.flags.prone !== 'boolean' ||
-      typeof actor.flags.flightActive !== 'boolean'
+      typeof actor.flags.flightActive !== 'boolean' ||
+      ['swimActive', 'burrowActive', 'squeezing'].some(
+        (key) => actor.flags[key] !== undefined && typeof actor.flags[key] !== 'boolean'
+      )
     )
       invalid();
     validatePlayerPlacement(
@@ -1521,13 +1757,28 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
   }
   const gameplay = state.gameplay;
   if (
-    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn']) ||
+    !only(gameplay, ['version', 'commands', 'ownedTokens', 'turn', 'defenceRequests']) ||
     gameplay.version !== 1 ||
     !Array.isArray(gameplay.commands) ||
     gameplay.commands.some((kind) => !PLAYER_COMMAND_KINDS.includes(kind)) ||
     !Array.isArray(gameplay.ownedTokens)
   )
     invalid();
+  if (
+    gameplay.defenceRequests !== undefined &&
+    (!Array.isArray(gameplay.defenceRequests) ||
+      gameplay.defenceRequests.length > 1 ||
+      gameplay.defenceRequests.some(
+        (request) =>
+          !isDefenceRequest(request) ||
+          !state.profile.characterIds.includes(request.characterId) ||
+          !state.observers?.some(
+            (observer) =>
+              observer.id === request.tokenId && observer.characterId === request.characterId
+          )
+      ))
+  )
+    invalid('The defensive prompt is not scoped to an assigned target');
   const seen = new Set();
   for (const token of gameplay.ownedTokens) {
     if (
@@ -1538,8 +1789,10 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
         'economy',
         'availableActions',
         'canUndo',
+        'armorClass',
         'movement',
         'walkingMetric',
+        'difficultTerrainAreas',
       ]) ||
       !id(token.tokenId) ||
       seen.has(token.tokenId) ||
@@ -1548,11 +1801,21 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !object(token.economy) ||
       !Array.isArray(token.availableActions) ||
       typeof token.canUndo !== 'boolean' ||
-      !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
+      (token.armorClass !== undefined && !Number.isFinite(token.armorClass)) ||
+      !only(token.movement, [
+        'spentFeet',
+        'remainingFeet',
+        'allowanceFeet',
+        'groundAllowanceFeet',
+        'specialAllowanceFeet',
+        'climbAllowanceFeet',
+      ]) ||
       !Object.values(token.movement).every(feet) ||
       (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )
       invalid();
+    if (token.difficultTerrainAreas !== undefined)
+      normalizeDifficultTerrainAreas(token.difficultTerrainAreas);
     for (const availability of Object.values(token.availability)) {
       if (
         !only(availability, ['allowed', 'code', 'reason', 'costFeet', 'visible']) ||

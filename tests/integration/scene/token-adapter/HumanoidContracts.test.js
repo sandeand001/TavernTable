@@ -431,15 +431,21 @@ describe.each(testedHumanoidTypes.map((id) => [id]))('%s actual-rig contract', (
       const world = { ...token.world };
       const settings = { ...token.movementSettings };
       const before = handPositions(f);
-      if (definition.animation?.lazy)
-        expect(adapter.hasAnimation(token, definition.animation.key)).toBe(false);
+      // A solo preview omits the approach step reserved for paired playback.
+      const { animation } = definition;
+      const previewKey = animation?.stepApproach ? `${animation.key}InPlace` : animation?.key;
+      if (animation?.lazy) expect(adapter.hasAnimation(token, animation.key)).toBe(false);
+      if (animation?.stepApproach) expect(adapter.hasAnimation(token, previewKey)).toBe(false);
       await expect(applyTokenCommand(f.gm, token, commandId)).resolves.toBe(true);
       expect(token.quickCommand).toBe(commandId);
       const key = data.current;
-      expect(definition.choices || [definition.animation.key]).toContain(key);
+      expect(definition.choices || [previewKey]).toContain(key);
+      if (animation?.stepApproach) expect(adapter.hasAnimation(token, animation.key)).toBe(false);
       let motion = 0;
       const duration = data.clips[key];
-      for (let frame = 0; frame < Math.ceil((duration + 0.3) * 60); frame++) {
+      const preparation = definition.playback?.prepareDuration ?? 0;
+      if (preparation) expect(data.actions[key].paused).toBe(true);
+      for (let frame = 0; frame < Math.ceil((preparation + duration + 0.3) * 60); frame++) {
         stepHumanoid(f, 1 / 60);
         for (const [i, hand] of handPositions(f).entries()) {
           motion = Math.max(motion, hand.distanceTo(before[i]));

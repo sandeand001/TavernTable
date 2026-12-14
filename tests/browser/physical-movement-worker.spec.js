@@ -4,6 +4,7 @@ const path = require('node:path');
 const { test, expect } = require('@playwright/test');
 const { launchHearthfoldHost, stopFixtureHost } = require('../helpers/localHostBrowserFixtures.js');
 const { sceneState } = require('../helpers/sceneState.js');
+const { createCellarLadderScene } = require('../helpers/cellarLadderScene.js');
 const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
 const {
   prepareHearthfoldCityResidencesLayout,
@@ -13,6 +14,7 @@ let host;
 let dataDirectory;
 let url;
 let nativeInterior;
+let nativeLadder;
 
 test.beforeAll(async () => {
   dataDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'taverntable-outline-worker-'));
@@ -36,6 +38,7 @@ test.beforeAll(async () => {
     scene: residences,
     mapId: layout.areas.find((area) => area.areaId === 'tenement-room-1').mapId,
   };
+  nativeLadder = createCellarLadderScene();
 });
 
 test.afterAll(async () => {
@@ -54,6 +57,135 @@ test.beforeEach(async ({ page }) => {
     })
   );
   await page.goto(`${url}/__physical_outline_test__`);
+});
+
+test('native browser ladder modules preserve a fractional attachment across save and continuation', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async (scene) => {
+    const [{ default: CampaignWorld }, { encodeScene, decodeScene }] = await Promise.all([
+      import('/src/campaigns/CampaignWorld.js'),
+      import('/src/campaigns/CampaignScene.js'),
+    ]);
+    const context = { ruleset: '2014', library: { list: () => [] } };
+    const world = CampaignWorld.fromScene(scene, context);
+    const actor = world.getCreature('token-1');
+    const ladder = world.getConnections().find(({ kind }) => kind === 'ladder');
+    const partial = world.planConnection(ladder.id, actor.mapId, actor.pose.world, {
+      allowanceFeet: 3.25,
+    });
+    const checkpoint = world.save();
+    Object.assign(checkpoint.creatures[0], {
+      facingAngle: partial.targetFacingAngle,
+      pose: partial.targetPose,
+    });
+    const reopened = CampaignWorld.fromScene(
+      decodeScene(encodeScene(checkpoint, context), context),
+      context
+    );
+    const saved = reopened.getCreature(actor.id);
+    const continued = reopened.planConnection(ladder.id, saved.mapId, saved.pose.world, {
+      surfaceGrip: saved.pose.grip,
+      allowanceFeet: 30,
+    });
+    return {
+      firstCost: partial.costFeet,
+      firstHeightFeet: (partial.targetWorld.y - actor.pose.world.y) * 5,
+      firstMapId: partial.targetMapId,
+      sourceMapId: actor.mapId,
+      poseKind: saved.pose.kind,
+      continuedCost: continued.costFeet,
+      landingKind: continued.targetPose.kind,
+      landingMapId: continued.targetMapId,
+      upperMapId: ladder.ends[1].mapId,
+      validGrip: reopened.isSurfaceGripValid(saved.mapId, saved.pose.world, saved.pose.grip),
+    };
+  }, nativeLadder);
+  expect(result.firstCost).toBeCloseTo(3.25, 8);
+  expect(result.firstHeightFeet).toBeCloseTo(3.25, 8);
+  expect(result.firstMapId).toBe(result.sourceMapId);
+  expect(result.poseKind).toBe('grip');
+  expect(result.validGrip).toBe(true);
+  expect(result.firstCost + result.continuedCost).toBeCloseTo(13, 6);
+  expect(result.landingKind).toBe('ground');
+  expect(result.landingMapId).toBe(result.upperMapId);
+});
+
+test('the native swimming worker preserves the exact mixed-speed boundary without floor support', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const [{ TerrainEngine }, { PhysicalAreaWorker }, { physicalAreaSnapshot }] = await Promise.all(
+      [
+        import('/src/terrain/TerrainEngine.js'),
+        import('/src/scene/token-adapter/pathing/PhysicalAreaWorker.js'),
+        import('/src/entities/creatures/movement/physicalAreaContext.js'),
+      ]
+    );
+    const terrainEngine = new TerrainEngine(5, 5);
+    terrainEngine.configureGeometryScale(1.5);
+    terrainEngine.setMovementMedia({
+      version: 1,
+      regions: [
+        {
+          id: 'pool',
+          kind: 'water',
+          bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 25, y: 20, z: 25 } },
+        },
+      ],
+    });
+    const token = {
+      id: 'swimmer',
+      type: 'mannequin',
+      mapId: 'map-main',
+      swimActive: true,
+      world: { x: 1, y: 1, z: 1 },
+      movementSettings: { speed: 30, mode: 'walk', type: 'default' },
+    };
+    const gm = {
+      cols: 5,
+      rows: 5,
+      placedTokens: [token],
+      terrainEngine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.3 },
+    };
+    let worker, timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('The swimming worker did not return a complete contour')),
+          15000
+        );
+        worker = new PhysicalAreaWorker({
+          onResult: (positions, _query, complete) => {
+            if (!complete) return;
+            resolve({
+              count: positions.length,
+              maximumX: Math.max(...positions.filter((_value, index) => index % 3 === 0)),
+            });
+          },
+          onError: reject,
+        });
+        worker.request('swimming', () => physicalAreaSnapshot(gm, token), {
+          tokenId: token.id,
+          start: { x: 5, y: 5, z: 5 },
+          allowanceFeet: 12,
+          mediumBudget: { allowanceFeet: 12, groundAllowanceFeet: 12, specialAllowanceFeet: 4 },
+          travelMode: 'swim',
+          creatureSize: 'medium',
+          appearanceType: 'mannequin',
+          prone: false,
+          squeezing: false,
+          occupied: [],
+        });
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.dispose();
+    }
+  });
+  expect(result.count).toBeGreaterThan(0);
+  expect(Math.abs(result.maximumX - 13)).toBeLessThanOrEqual(0.01);
 });
 
 test('the browser outline worker starts and returns shrinking physical perimeters', async ({
@@ -222,6 +354,106 @@ test('the browser outline worker starts and returns shrinking physical perimeter
   expect(outlines[8].vertices).toBe(0);
 });
 
+test('the browser outline worker respects creature size for walking and flight', async ({
+  page,
+}) => {
+  const results = await page.evaluate(async () => {
+    const [{ TerrainEngine }, { PhysicalAreaWorker }, { physicalAreaSnapshot }] = await Promise.all(
+      [
+        import('/src/terrain/TerrainEngine.js'),
+        import('/src/scene/token-adapter/pathing/PhysicalAreaWorker.js'),
+        import('/src/entities/creatures/movement/physicalAreaContext.js'),
+      ]
+    );
+    const gm = {
+      cols: 10,
+      rows: 5,
+      terrainEngine: new TerrainEngine(10, 5),
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    };
+    for (const [minZ, maxZ] of [
+      [0, 6.55],
+      [8.45, 25],
+    ])
+      gm.terrainEngine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    const token = { id: 'sized-worker', mapId: 'map-main', world: { x: 1.5, y: 0, z: 1.5 } };
+    const cases = [
+      ['ground', 'tiny'],
+      ['ground', 'large'],
+      ['fly', 'tiny'],
+      ['fly', 'large'],
+    ];
+    const results = [];
+    let worker, timer;
+    try {
+      await new Promise((resolve, reject) => {
+        const request = () => {
+          const [travelMode, creatureSize] = cases[results.length];
+          worker.request('browser-sized-bodies', () => physicalAreaSnapshot(gm, token), {
+            tokenId: token.id,
+            creatureSize,
+            travelMode,
+            start: { x: 7.5, y: travelMode === 'fly' ? 5 : 0, z: 7.5 },
+            allowanceFeet: 35,
+            prone: false,
+            occupied: [],
+            incomingDirection: { x: 1, z: 0 },
+          });
+        };
+        timer = setTimeout(
+          () => reject(new Error('The sized browser outline did not settle')),
+          10000
+        );
+        worker = new PhysicalAreaWorker({
+          onError: reject,
+          onResult: (positions, query, complete) => {
+            if (!complete) return;
+            const degrees = new Map();
+            for (let index = 0; index < positions.length; index += 3) {
+              const key = positions
+                .slice(index, index + 3)
+                .map((value) => value.toFixed(6))
+                .join(':');
+              degrees.set(key, (degrees.get(key) ?? 0) + 1);
+            }
+            let allowed = false;
+            for (let index = 0; index < positions.length; index += 6) {
+              const ax = positions[index],
+                az = positions[index + 2];
+              const bx = positions[index + 3],
+                bz = positions[index + 5];
+              if (az > 7.5 !== bz > 7.5 && 32.5 < ((bx - ax) * (7.5 - az)) / (bz - az) + ax)
+                allowed = !allowed;
+            }
+            results.push({
+              size: query.creatureSize,
+              mode: query.travelMode,
+              allowed,
+              vertices: positions.length / 3,
+              finite: positions.every(Number.isFinite),
+              closed: [...degrees.values()].every((degree) => degree % 2 === 0),
+            });
+            if (results.length === cases.length) resolve();
+            else request();
+          },
+        });
+        request();
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.dispose();
+    }
+    return results;
+  });
+  expect(results.map(({ allowed }) => allowed)).toEqual([true, false, true, false]);
+  expect(results.every(({ finite, closed, vertices }) => finite && closed && vertices > 0)).toBe(
+    true
+  );
+});
+
 test('the native Dash ring expands and follows actual unspent movement with a live worker', async ({
   page,
 }) => {
@@ -233,6 +465,7 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       { CharacterLibrary },
       { linkTokenCharacter },
       { connectCharacterServices },
+      { validateAreaEffect },
     ] = await Promise.all([
       import('three'),
       import('/src/scene/Token3DAdapter.js'),
@@ -240,6 +473,7 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       import('/src/entities/characters/CharacterLibrary.js'),
       import('/src/entities/creatures/TokenMovement.js'),
       import('/src/ui/characters/characterServices.js'),
+      import('/src/entities/characters/combat/targetingEffects.js'),
     ]);
     const scene = new three.Scene();
     const mesh = new three.Group();
@@ -309,12 +543,47 @@ test('the native Dash ring expands and follows actual unspent movement with a li
         remaining: adapter._physicalAreaRemaining,
         forwardFeet: (maxX - token.world.x) * 5,
         visible: overlay.visible,
+        key: adapter._physicalAreaLastQuery.key,
       };
     };
     try {
       combat.startTurn(token);
       await adapter.setSelectedToken(token);
       const ordinary = await measure();
+      const terrainRevision = gm.terrainEngine.geometry.revision;
+      combat.effects = [
+        validateAreaEffect({
+          version: 1,
+          id: 'temporary-difficult-ground',
+          casterTokenId: token.id,
+          characterId: token.characterSheetId,
+          label: 'Temporary difficult ground',
+          sourceId: 'custom:terrain-fixture',
+          remainingTurns: 10,
+          expiry: 'start',
+          createdTurn: combat.turn,
+          lastTickTurn: combat.turn,
+          concentrationSpellId: null,
+          difficultTerrain: true,
+          followCaster: false,
+          exclusions: [],
+          area: {
+            shape: 'square',
+            origin: { x: 12.5, y: 0, z: 12.5 },
+            direction: { x: 1, y: 0, z: 0 },
+            size: 25,
+            width: 1,
+            height: 1,
+          },
+        }),
+      ];
+      combat._publish();
+      const rough = await measure();
+      combat.effects = [];
+      combat._publish();
+      const cleared = await measure();
+      if (gm.terrainEngine.geometry.revision !== terrainRevision)
+        throw new Error('Temporary spell coverage changed the permanent map geometry');
       await combat.useAction(token, 'dash');
       const dashed = await measure();
       const move = adapter.requestMoveToSurface(token, {
@@ -339,6 +608,8 @@ test('the native Dash ring expands and follows actual unspent movement with a li
       }
       return {
         ordinary,
+        rough,
+        cleared,
         dashed,
         moving,
         completed: !adapter.isMovementInProgress(token),
@@ -354,6 +625,10 @@ test('the native Dash ring expands and follows actual unspent movement with a li
   });
   expect(result.ordinary.remaining).toBe(30);
   expect(Math.abs(result.ordinary.forwardFeet - 30)).toBeLessThanOrEqual(0.011);
+  expect(Math.abs(result.rough.forwardFeet - 15)).toBeLessThanOrEqual(0.011);
+  expect(result.rough.key).not.toBe(result.ordinary.key);
+  expect(Math.abs(result.cleared.forwardFeet - 30)).toBeLessThanOrEqual(0.011);
+  expect(result.cleared.key).toBe(result.ordinary.key);
   expect(result.dashed.remaining).toBe(60);
   expect(Math.abs(result.dashed.forwardFeet - 60)).toBeLessThanOrEqual(0.011);
   let previous = 60;
@@ -372,6 +647,11 @@ test('the native Dash ring expands and follows actual unspent movement with a li
 test('a native indoor perimeter visibly shrinks while movement is still playing', async ({
   page,
 }) => {
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
   const result = await page.evaluate(async ({ scene: saved, mapId }) => {
     const [
       three,
@@ -545,8 +825,9 @@ test('a native indoor perimeter visibly shrinks while movement is still playing'
     }
   }, nativeInterior);
   expect(result.firstUsefulMs).not.toBeNull();
-  expect(result.firstUsefulMs).toBeLessThan(750);
+  expect(result.firstUsefulMs, JSON.stringify(result)).toBeLessThan(750);
   expect(result.firstUsefulMs).toBeLessThan(result.completedAt);
   expect(result.remaining).toBeCloseTo(30 - result.cost, 8);
   expect(result.world).toEqual({ x: 5.03, y: 0, z: 3.31 });
+  expect(errors).toEqual([]);
 });

@@ -2,6 +2,8 @@ import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { restoreTargetingEffects } from './targetingEffects.js';
 import { validateTargetingProfile } from '../../../rules/targeting/profiles.js';
 import { finitePoint, validateAreaGeometry } from '../../../rules/targeting/geometry.js';
+import { copyAttackResponse, copyCombatVisual } from './ActionVisuals.js';
+import { sameJsonValue } from '../../../utils/JsonValue.js';
 
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
@@ -121,7 +123,26 @@ export function restoreCombat(data, tokens, library) {
           fail();
       }
       const entry = clone(source);
+      if (entry.attackTokenId !== undefined && !identifier(entry.attackTokenId)) fail();
+      if (entry.defenceCancelled !== undefined && typeof entry.defenceCancelled !== 'boolean')
+        fail();
+      if (
+        entry.defenceFor !== undefined &&
+        (!record(entry.defenceFor) ||
+          Object.keys(entry.defenceFor).length !== 2 ||
+          !identifier(entry.defenceFor.sequence) ||
+          !['pass', 'shield'].includes(entry.defenceFor.decision))
+      )
+        fail();
+      if (entry.attackResponse !== undefined) {
+        if (!entry.defenceFor) fail();
+        entry.attackResponse = copyAttackResponse(entry.attackResponse);
+      }
       if (entry.rollResult !== undefined) entry.rollResult = copyRollSummary(entry.rollResult);
+      if (entry.visual !== undefined) {
+        if (entry.type !== 'use') fail();
+        entry.visual = copyCombatVisual(entry.visual);
+      }
       if (entry.targetingSelection !== undefined) validateTargetingRecord(entry.targetingSelection);
       if (entry.targetRolls !== undefined) {
         entry.targetRolls = validateTargetRolls(entry.targetRolls, entry.targetingSelection);
@@ -143,6 +164,25 @@ export function restoreCombat(data, tokens, library) {
         fail();
     }
     histories.set(group.characterId, saved);
+  }
+  for (const entry of entries.values()) {
+    if (
+      entry.attackTokenId &&
+      entry.visual?.resolution?.result === 'pending' &&
+      !entry.defenceCancelled &&
+      (!byId.has(entry.attackTokenId) || !byId.has(entry.visual.resolution.targetId))
+    )
+      fail();
+    if (!entry.defenceFor) continue;
+    const attack = entries.get(entry.defenceFor.sequence);
+    if (
+      entry.type !== 'use' ||
+      !entry.attackResponse ||
+      attack?.type !== 'use' ||
+      attack.attackTokenId !== entry.attackResponse.tokenId ||
+      !sameJsonValue(attack.visual, entry.attackResponse.visual)
+    )
+      fail();
   }
   const states = new Map();
   for (const row of data.states) {

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-BladeCycles.glb",
+  "bytes": 483128,
+  "sha256": "c6d383012dea72b6c27aaee1583efc93c618613cb6df9e6ccb41f62b6adf9e82",
+  "clips": [
+    {
+      "name": "Sword_Attack",
+      "sources": [
+        "Sword_Attack"
+      ],
+      "sourceDurations": [
+        1.5333333015441895
+      ],
+      "duration": 1.5333333015441895
+    },
+    {
+      "name": "Sword_Attack_Standing",
+      "sources": [
+        "Sword_Attack_Standing"
+      ],
+      "sourceDurations": [
+        1.5333333015441895
+      ],
+      "duration": 1.5333333015441895
+    }
+  ]
+}

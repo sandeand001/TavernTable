@@ -532,7 +532,7 @@ test('changing a vertical connector preserves its identity and changes its trave
     kind: 'ladder',
   });
   const world = CampaignWorld.fromScene(edited, f.context);
-  expect(world.planLogicalPassage(id, 'map-main', { x: 0.5, y: 0, z: 0.5 }).costFeet).toBe(20);
+  expect(world.planLogicalPassage(id, 'map-main', { x: 0.5, y: 0, z: 0.5 }).costFeet).toBe(10);
   expect(
     edited.maps
       .find(({ id: mapId }) => mapId === 'map-main')

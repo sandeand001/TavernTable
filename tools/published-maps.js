@@ -114,7 +114,15 @@ class PublishedMaps {
     return { version: 1, assetKey: publicKey, assets: publicKey === assetKey ? null : assets };
   }
 
-  async logicalGlimpses(world, observer, creatures, sourceObstacles, library, sizeMultiplier) {
+  async logicalGlimpses(
+    world,
+    observer,
+    creatures,
+    sourceObstacles,
+    library,
+    sizeMultiplier,
+    combatActive = false
+  ) {
     const [
       { logicalPassageSight },
       {
@@ -140,7 +148,7 @@ class PublishedMaps {
       { isCaveFormationModel },
       { openingHoldVisualClip },
       { isSightPlaceable },
-      { equippedWeaponVisual },
+      { equippedWeaponVisual, combatStanceForCharacter },
     ] = await Promise.all([
       import(
         pathToFileURL(path.join(this.root, 'src', 'campaigns', 'LogicalPassageSight.js')).href
@@ -241,8 +249,15 @@ class PublishedMaps {
                 facingAngle: token.facingAngle,
                 poseKind: token.pose.kind,
                 prone: conditionsFor(token, library).includes('prone'),
+                ...(token.movement.squeezing === true ? { squeezing: true } : {}),
                 sizeMultiplier: sizeMultiplier(token),
                 ...(weapon ? { weaponVisual: weapon } : {}),
+                combatStance: combatActive
+                  ? combatStanceForCharacter(
+                      token.characterId ? library.get(token.characterId) : null,
+                      library
+                    )
+                  : null,
                 ...(hold ? { hold } : {}),
               };
             });
@@ -551,7 +566,7 @@ class PublishedMaps {
     const { sizeEffectMultiplier } = await import(
       pathToFileURL(path.join(this.root, 'src', 'rules', 'targeting', 'size.js')).href
     );
-    const { equippedWeaponVisual } = await import(
+    const { equippedWeaponVisual, combatStanceForCharacter } = await import(
       pathToFileURL(path.join(this.root, 'src', 'config', 'WeaponVisualCatalog.js')).href
     );
     if (presentationVersion !== null && presentationVersion !== 1)
@@ -582,6 +597,7 @@ class PublishedMaps {
     }));
     const visibility = playerCreatureVisibility({
       world,
+      library,
       creatures,
       ownedIds,
       publishedIds: maps.map((map) => map.id),
@@ -753,11 +769,15 @@ class PublishedMaps {
         },
         portraitImage: character?.portraitImage || null,
         ...(weapon ? { weaponVisual: weapon } : {}),
+        combatStance: scene.combat?.active ? combatStanceForCharacter(character, library) : null,
         ...(sizeMultiplier !== 1 ? { sizeMultiplier } : {}),
         movement: { mode: token.movement.mode, type: token.movement.type },
         flags: {
           prone: (character?.conditions || token.conditions || []).includes('prone'),
           flightActive: token.pose.kind === 'flight',
+          ...(token.pose.kind === 'swim' ? { swimActive: true } : {}),
+          ...(token.pose.kind === 'burrow' ? { burrowActive: true } : {}),
+          ...(token.movement.squeezing === true ? { squeezing: true } : {}),
         },
       };
     });
@@ -774,7 +794,8 @@ class PublishedMaps {
             creatures,
             visibility.sightGeometry.obstacles,
             library,
-            (token) => sizeEffectMultiplier(token, sizeEffects)
+            (token) => sizeEffectMultiplier(token, sizeEffects),
+            scene.combat?.active === true
           )
         : [];
     return {
@@ -812,6 +833,7 @@ class PublishedMaps {
           portraitImage: token.portraitImage,
           creatureSize: token.creatureSize,
           ...(token.weaponVisual ? { weaponVisual: token.weaponVisual } : {}),
+          combatStance: token.combatStance,
           ...(token.sizeMultiplier !== undefined ? { sizeMultiplier: token.sizeMultiplier } : {}),
           movement: token.movement,
           flags: token.flags,

@@ -71,7 +71,7 @@ import {
   getMapTerrainAppearance,
 } from '../../../src/scene/terrain/TerrainMaterialFactory.js';
 
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 
 import {
   createHearthfoldCarpenter,

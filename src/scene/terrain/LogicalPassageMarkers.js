@@ -5,6 +5,11 @@ import {
   logicalStairLowerEntry,
   logicalVerticalDirection,
 } from '../../campaigns/CampaignLogicalPassageTravel.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  compactStairApproach,
+} from '../../campaigns/CampaignConnectionGeometry.js';
+import { mapFeetToLocalWorld } from '../../campaigns/CampaignCoordinates.js';
 import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
 import { hearthfoldGateControls } from '../../campaigns/HearthfoldGatehouse.js';
 import { hasHearthfoldStraightStair } from '../../campaigns/InteriorStairGeometry.js';
@@ -105,6 +110,11 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       : [];
   const passages = [...(world?.getLogicalPassages?.(mapId) || [])];
   for (const connection of world?.getConnections?.(mapId) || []) {
+    const approach = compactStairApproach(world, connection, mapId);
+    if (approach) {
+      passages.push(approach);
+      continue;
+    }
     if (
       connection.kind !== 'window' ||
       connection.building?.kind !== 'window' ||
@@ -124,6 +134,21 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     ? gm.terrainEngine.geometry.save().volumes
     : map.terrain.geometry?.volumes || [];
   const entries = passages.map((passage) => {
+    if (passage.openingFeet)
+      return {
+        id: passage.id,
+        doorHitBox: {
+          min: mapFeetToLocalWorld(map, passage.openingFeet.min),
+          max: mapFeetToLocalWorld(map, passage.openingFeet.max),
+        },
+      };
+    if (passage.stairProfile === COMPACT_STAIR_PROFILE)
+      return {
+        id: passage.id,
+        kind: passage.kind,
+        position: mapFeetToLocalWorld(map, passage.markerFeet),
+        compactStair: true,
+      };
     const end = passage.ends?.find((entry) => entry.mapId === mapId) || passage;
     const destination = passage.ends?.find((entry) => entry.mapId !== mapId);
     const target = destination ? world.getMap(destination.mapId) : null;
@@ -158,6 +183,16 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         geometry: gm.terrainEngine?.geometry,
       })?.id;
     const shaft = ['ladder', 'rope', 'trap-door'].includes(passage.kind);
+    const ropeVolumeId =
+      passage.kind === 'rope'
+        ? (passage.ropeVolumeId ??
+          world.getPlannedRopeVolumeId?.(passage.id, mapId, {
+            geometry: gm.terrainEngine?.geometry,
+          }))
+        : null;
+    const ropeVolume =
+      ropeVolumeId &&
+      volumes.find((volume) => volume.id === ropeVolumeId && volume.operation === 'add');
     const flight = world.getPlannedStairLayout?.(passage.id);
     if (flight?.lowerMapId === mapId)
       position = logicalStairLowerEntry(map, flight, position.y).world;
@@ -179,8 +214,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       volumes.find(
         (volume) =>
           volume.id === openingId &&
-          volume.throughTerrain &&
+          (volume.throughTerrain || end.heightFeet !== undefined) &&
           (!shaft ||
+            end.heightFeet !== undefined ||
             (volume.bounds.min.x >= end.xFeet - 1e-6 &&
               volume.bounds.max.x <= end.xFeet + 5 + 1e-6 &&
               volume.bounds.min.z >= end.zFeet - 1e-6 &&
@@ -204,8 +240,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       direction,
       position,
       stairTop: top,
+      stairFlight: !!flight || !!passage.stairEntry,
       lowerStairSteps:
-        flight?.lowerMapId === mapId && passage.kind === 'spiral-stairs'
+        flight?.lowerMapId === mapId && flight.stairProfile === 'hearthfold-compact-spiral'
           ? flight.steps.filter((step) => step.id.startsWith('step-')).slice(0, 3)
           : null,
       authoredStraightStair:
@@ -220,6 +257,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
           top
         ),
       opening: opening ? opening.bounds : null,
+      ropeBounds: ropeVolume ? ropeVolume.bounds : null,
     };
   });
   const showIndicators = !isPlayerCampaignView(gm) && gm.threeSceneManager?._topDownView === true;
@@ -243,7 +281,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
   hitGroup.name = 'LogicalPassageHitTargets';
   hitGroup.userData = { signature, renderOnly: true };
   const tile = map.grid.tileWorldSize;
-  const geometry = entries.length ? new three.CircleGeometry(tile * 0.39, 24) : null;
+  let indicatorGeometry;
   let hitGeometry;
   let stairHitGeometry;
   let passageHitGeometry;
@@ -254,15 +292,15 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
     depthWrite: false,
     colorWrite: false,
   });
-  const addHitTarget = (marker, name, id, stair) => {
+  const addHitTarget = (position, name, id, stair) => {
     const shape = stair
       ? (stairHitGeometry ||= new three.CircleGeometry(tile * 0.48, 24))
       : (hitGeometry ||= new three.CircleGeometry(tile * 0.39 * 0.55, 24));
     const hit = new three.Mesh(shape, hitMaterial);
     hit.name = name;
     hit.userData = { passageId: id, accessHitTarget: true };
-    hit.position.copy(marker.position);
-    hit.rotation.copy(marker.rotation);
+    hit.position.copy(position);
+    hit.rotation.x = -Math.PI / 2;
     hitGroup.add(hit);
   };
   const materials = new Map();
@@ -275,6 +313,27 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
   let portalFaceMaterial;
   let portalRimMaterial;
   for (const entry of entries) {
+    if (entry.doorHitBox) {
+      const { min, max } = entry.doorHitBox;
+      const hit = new three.Mesh(
+        new three.BoxGeometry(max.x - min.x, max.y - min.y, max.z - min.z),
+        hitMaterial
+      );
+      hit.name = `LogicalPassageOpeningHit:${entry.id}`;
+      hit.userData = { passageId: entry.id, accessHitTarget: true };
+      hit.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2);
+      hitGroup.add(hit);
+      continue;
+    }
+    if (entry.compactStair) {
+      addHitTarget(
+        { ...entry.position, y: entry.position.y + tile * 0.03 },
+        `LogicalPassageHit:${entry.id}`,
+        entry.id,
+        true
+      );
+      continue;
+    }
     const color =
       ['door', 'trap-door'].includes(entry.kind) && entry.open !== true
         ? 0xb5765f
@@ -295,7 +354,10 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
           depthWrite: false,
         })
       );
-    const marker = new three.Mesh(geometry, materials.get(materialKey));
+    const marker = new three.Mesh(
+      (indicatorGeometry ||= new three.CircleGeometry(tile * 0.39, 24)),
+      materials.get(materialKey)
+    );
     marker.name = `LogicalPassage:${entry.id}`;
     marker.userData.passageId = entry.id;
     marker.userData.accessIndicator = true;
@@ -323,9 +385,35 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       marker.add(symbol);
     }
     group.add(marker);
-    const stair = ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
-    addHitTarget(marker, `LogicalPassageHit:${entry.id}`, entry.id, stair);
-    if (stair && entry.opening) {
+    const stair = entry.stairFlight || ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
+    addHitTarget(marker.position, `LogicalPassageHit:${entry.id}`, entry.id, stair);
+    if (entry.ropeBounds) {
+      const { min, max } = entry.ropeBounds;
+      const unit = tile / 5;
+      const body = new three.Mesh(
+        new three.BoxGeometry(
+          Math.max((max.x - min.x) * unit, tile * 0.1),
+          (max.y - min.y) * unit,
+          Math.max((max.z - min.z) * unit, tile * 0.1)
+        ),
+        hitMaterial
+      );
+      body.name = `LogicalRopeBodyHit:${entry.id}`;
+      body.userData = { passageId: entry.id, accessHitTarget: true };
+      body.position.set(
+        ((min.x + max.x) * unit) / 2,
+        ((min.y + max.y) * unit) / 2,
+        ((min.z + max.z) * unit) / 2
+      );
+      hitGroup.add(body);
+      addHitTarget(
+        new three.Vector3(body.position.x, min.y * unit + tile * 0.03, body.position.z),
+        `LogicalRopeFootHit:${entry.id}`,
+        entry.id,
+        false
+      );
+    }
+    if ((stair || entry.kind === 'rope') && entry.opening) {
       const bounds = entry.opening;
       const target = new three.Mesh(
         new three.PlaneGeometry(
@@ -334,7 +422,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         ),
         hitMaterial
       );
-      target.name = `LogicalStairwellHit:${entry.id}`;
+      target.name = stair ? `LogicalStairwellHit:${entry.id}` : `LogicalRopeOpeningHit:${entry.id}`;
       target.userData = { passageId: entry.id, accessHitTarget: true };
       target.rotation.x = -Math.PI / 2;
       target.position.set(
@@ -476,7 +564,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       hitGroup.add(foot);
     }
     if (entry.stairTop && !entry.authoredStraightStair) {
-      const top = new three.Mesh(geometry, materials.get(materialKey));
+      const top = new three.Mesh(indicatorGeometry, materials.get(materialKey));
       top.name = `LogicalPassageTop:${entry.id}`;
       top.userData.passageId = entry.id;
       top.userData.accessIndicator = true;
@@ -494,7 +582,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
         top.add(symbol);
       }
       group.add(top);
-      addHitTarget(top, `LogicalPassageTopHit:${entry.id}`, entry.id, stair);
+      addHitTarget(top.position, `LogicalPassageTopHit:${entry.id}`, entry.id, stair);
     }
     if (entry.kind === 'door' && entry.open !== true && entry.door?.mechanism !== 'portcullis') {
       if (!entry.door) doorGeometry ||= new three.BoxGeometry(tile * 0.9, tile * 1.6, tile * 0.06);

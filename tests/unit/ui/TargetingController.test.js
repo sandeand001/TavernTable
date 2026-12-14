@@ -10,6 +10,8 @@ import data from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 
 jest.mock('../../../src/systems/dice/dice.js', () => ({ rollDiceExpression: jest.fn() }));
 
@@ -27,6 +29,10 @@ const choose = async (actionId) => {
   return { ticket, result };
 };
 const confirm = () => controller.root.querySelector('[data-target-action="confirm"]').click();
+const listedTargetIds = () =>
+  [...controller.root.querySelectorAll('[data-target-token]')].map(
+    (button) => button.dataset.targetToken
+  );
 
 beforeEach(() => {
   localStorage.clear();
@@ -108,6 +114,45 @@ test('only one overlay is created by concurrent requests, and no idle frame scan
   expect(gm.getTerrainHeight).not.toHaveBeenCalled();
 });
 
+test('a dagger prefers a viable adjacent melee target over an earlier distant thrown candidate', async () => {
+  const dagger = library.add(caster.characterSheetId, 'item:dagger', { equip: true });
+  gm.placedTokens.unshift({
+    id: 'far-enemy',
+    characterSheetId: library.create('Distant enemy'),
+    world: { x: 6.5, y: 0, z: 1.5 },
+    allegiance: 'hostile',
+  });
+  const { result } = await choose(`attack:${dagger}`);
+  const mode = controller.root.querySelector('[aria-label="Targeting weapon mode"]');
+  expect(mode.value).toBe('melee');
+  mode.value = 'thrown';
+  mode.dispatchEvent(new Event('change'));
+  expect(controller.root.querySelector('[aria-label="Targeting weapon mode"]').value).toBe(
+    'thrown'
+  );
+  controller.root.querySelector('[aria-label="Cancel targeting"]').click();
+  expect((await result).cancelled).toBe(true);
+});
+
+test('ending a mechanical terrain area removes its cost source without clearing manual paint', async () => {
+  gm.terrainEngine = new TerrainEngine(20, 20);
+  gm.characterServices.combat = session;
+  gm.terrainEngine.geometry.setDifficultTerrain([{ gridX: 3, gridY: 1 }]);
+  const geometry = navigationGeometry(gm);
+  const from = { x: 7.5, y: 0, z: 7.5 },
+    to = { x: 22.5, y: 0, z: 7.5 };
+  const ticket = session.prepareAction(caster, addSpell('spell:grease'));
+  await session.commitAction(ticket, '', null, { origin: { x: 3, y: 0, z: 1.5 }, targets: [] });
+  controller.renderEffects();
+  await settle();
+  expect(geometry.movementTerrain.lineCost(from, to)).toBeCloseTo(25, 7);
+  expect(controller.effectRoot.querySelector('[data-end-area]')).toBeNull();
+  controller.effectRoot.querySelector('[data-end-spell]').click();
+  await settle();
+  expect(geometry.movementTerrain.lineCost(from, to)).toBeCloseTo(20, 7);
+  expect(gm.terrainEngine.save().difficultTerrain).toEqual([{ gridX: 3, gridY: 1 }]);
+});
+
 test('only committed attacks and spells start their corresponding creature visuals', async () => {
   session.targeting = null;
   context.services.targeting = null;
@@ -121,20 +166,35 @@ test('only committed attacks and spells start their corresponding creature visua
   expect(await performPlayAction(context, 'attack:unarmed')).toBeNull();
   expect(gm.token3DAdapter.playTokenAction).not.toHaveBeenCalled();
   commit.mockRestore();
-  expect(await performPlayAction(context, 'attack:unarmed')).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-punch');
-  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
-  expect(await performPlayAction(context, `attack:${sword}`)).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-sword-strike');
-  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
-  expect(await performPlayAction(context, `attack:${bow}`)).toBeTruthy();
+  const unarmed = await performPlayAction(context, 'attack:unarmed');
+  expect(unarmed.visual.actionId).toBe('combat-unarmed-right');
   expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
     caster,
-    'action-ranged-attack'
+    'combat-unarmed-right',
+    {
+      animationKey: unarmed.visual.animationKey,
+    }
+  );
+  const sword = library.add(caster.characterSheetId, 'item:longsword', { equip: true });
+  const blade = await performPlayAction(context, `attack:${sword}`);
+  expect(blade.visual.actionId).toMatch(/^combat-blade-(?:cycle-[ab]|[abc])$/);
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    blade.visual.actionId,
+    { animationKey: blade.visual.animationKey }
+  );
+  const bow = library.add(caster.characterSheetId, 'item:longbow', { equip: true });
+  const ranged = await performPlayAction(context, `attack:${bow}`);
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(
+    caster,
+    'action-ranged-attack',
+    { animationKey: ranged.visual.animationKey }
   );
   const spell = addSpell('spell:mage-hand');
-  expect(await performPlayAction(context, spell)).toBeTruthy();
-  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick');
+  const casting = await performPlayAction(context, spell);
+  expect(gm.token3DAdapter.playTokenAction).toHaveBeenLastCalledWith(caster, 'action-cast-quick', {
+    animationKey: casting.visual.animationKey,
+  });
 });
 
 test('two free-play characters finish independent sheet actions while the first roll is still pending', async () => {
@@ -526,16 +586,94 @@ test('board target selection intercepts the entire left gesture but preserves ri
   expect((await result).targets[0].tokenId).toBe(target.id);
 });
 
-test('the panel range label follows the selected weapon mode, not its other mode’s maximum', async () => {
+test('the melee picker omits self and creatures beyond the selected attack reach', async () => {
+  const owned = library.add(caster.characterSheetId, 'item:battleaxe', { equip: true });
+  gm.placedTokens.push({
+    ...target,
+    id: 'out-of-reach',
+    world: { x: 3.5, y: 0, z: 1.5 },
+  });
+  const { result } = await choose(`attack:${owned}`);
+  expect(listedTargetIds()).toEqual([target.id]);
+  expect(controller.root.querySelector('[data-target-token="target"]').disabled).toBe(false);
+  controller.cancel();
+  await result;
+});
+
+test('eligible target choices are grouped by allegiance and still honor the allegiance filter', async () => {
+  gm.placedTokens.push(
+    {
+      ...target,
+      id: 'friendly',
+      allegiance: 'friendly',
+      world: { x: 1.5, y: 0, z: 2.5 },
+    },
+    {
+      ...target,
+      id: 'neutral',
+      allegiance: 'neutral',
+      world: { x: 1.5, y: 0, z: 0.5 },
+    }
+  );
+  const { result } = await choose('attack:unarmed');
+  const groups = [...controller.root.querySelectorAll('.targeting-candidates [role="group"]')];
+  expect(groups.map((group) => group.getAttribute('aria-label'))).toEqual([
+    'Hostile targets',
+    'Friendly targets',
+    'Neutral targets',
+  ]);
+  expect(
+    groups.map((group) =>
+      [...group.querySelectorAll('[data-target-token]')].map((button) => button.dataset.targetToken)
+    )
+  ).toEqual([[target.id], ['friendly'], ['neutral']]);
+  const filter = controller.root.querySelector('[data-target-filter]');
+  filter.value = 'friendly';
+  filter.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(listedTargetIds()).toEqual(['friendly']);
+  controller.cancel();
+  await result;
+});
+
+test('a selected creature that leaves reach is removed instead of becoming a hidden stuck selection', async () => {
+  const { result } = await choose('attack:unarmed');
+  controller.toggle(target.id);
+  expect(controller.active.selection.targets).toEqual([{ tokenId: target.id, count: 1 }]);
+  target.world = { x: 3.5, y: 0, z: 1.5 };
+  controller.beginQuery();
+  controller.render();
+  expect(listedTargetIds()).toEqual([]);
+  expect(controller.active.selection.targets).toEqual([]);
+  expect(controller.root.textContent).toContain('No applicable targets');
+  expect(controller.root.querySelector('[role="status"]').textContent).toContain('Out of range');
+  expect(controller.root.querySelector('[data-target-action="confirm"]').disabled).toBe(true);
+  controller.cancel();
+  await result;
+});
+
+test('the panel range label and eligible targets follow the selected weapon mode', async () => {
   const owned = library.add(caster.characterSheetId, 'item:dagger');
   library.equip(caster.characterSheetId, owned, true);
+  gm.placedTokens.push(
+    { ...target, id: 'long-range', world: { x: 13.5, y: 0, z: 1.5 } },
+    { ...target, id: 'beyond-range', world: { x: 14.5, y: 0, z: 1.5 } }
+  );
   const { result } = await choose(`attack:${owned}`);
   const rangeText = () => controller.root.querySelector('header').nextElementSibling.textContent;
   expect(rangeText()).toContain('5 ft melee range');
+  expect(listedTargetIds()).toEqual([target.id]);
   const mode = controller.root.querySelector('[data-target-mode]');
   mode.value = 'thrown';
   mode.dispatchEvent(new Event('change', { bubbles: true }));
   expect(rangeText()).toContain('20/60 ft thrown range');
+  expect(listedTargetIds()).toEqual([target.id, 'long-range']);
+  expect(
+    controller.root.querySelector('[data-target-token="long-range"]').parentElement.textContent
+  ).toContain('Long range');
+  const melee = controller.root.querySelector('[data-target-mode]');
+  melee.value = 'melee';
+  melee.dispatchEvent(new Event('change', { bubbles: true }));
+  expect(listedTargetIds()).toEqual([target.id]);
   controller.cancel();
   await result;
 });

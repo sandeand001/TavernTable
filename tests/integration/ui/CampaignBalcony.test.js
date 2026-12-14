@@ -174,8 +174,13 @@ test('a clicked balcony can be reached by animated wall climbing across turns wi
     expect(actor.world.z).toBeCloseTo(9.4);
     session.endTurn();
     session.startTurn(actor);
-    expect(adapter.requestMoveToSurface(actor, target)?.cost).toBe(15);
+    const climb = adapter.requestMoveToSurface(actor, target);
+    expect(climb.cost).toBe(15);
+    expect(climb.goal.world.x).toBeCloseTo(10.9);
+    expect(session.status(actor).movement.spent).toBe(15);
     await finishMotion(context);
+    expect(actor.world.x).toBeCloseTo(target.point.x);
+    expect(actor.world.z).toBeCloseTo(target.point.z);
     expect(actor.world.y).toBe(2);
     expect(actor.gridX).toBe(10);
     expect(actor.gridY).toBe(10);
@@ -184,7 +189,8 @@ test('a clicked balcony can be reached by animated wall climbing across turns wi
       hp: { current: 40 },
       conditions: [],
     });
-    expect(session.status(actor).movement.spent).toBe(15);
+    // The climb clears the railing off-center; walking to the click costs one more grid step.
+    expect(session.status(actor).movement.spent).toBe(climb.cost + 5);
     expect(adapter.getStablePlacement(actor).pose.surfaceId).toBe('balcony');
   } finally {
     disposeConnectedTravelBoard(gm);

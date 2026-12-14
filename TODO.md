@@ -1008,7 +1008,7 @@ props, not just the four initial shelf finishes.
             ceremonial areas are furnished separately. Preserve all accepted
             buildings, campaigns and live previews; retain physical roof and
             creature-clearance constraints.
-       - [x] **Civic batch - saved playable qualification complete**:
+      - [x] **Civic batch - saved playable qualification complete**:
             implemented four approved exteriors and seven furnished floors using
             shared composition, doors, windows, stairs, mounting and seating.
             Reused 79 compatible mappings, protected 25 missing originals and
@@ -1133,7 +1133,7 @@ props, not just the four initial shelf finishes.
             guard open toward the actual exit. Three descending treads remain
             visible upstairs. Real entrance/exit support, guard clearance and
             6.5-foot stair headroom pass; both accepted straight-stair displays
-            remain unchanged.             The board retains its historical proposed geometry; the approved
+            remain unchanged. The board retains its historical proposed geometry; the approved
             opt-in compact profile is now integrated in the shared runtime,
             including real circular floor openings, full-size stepping,
             upper landings, exit-aligned guards and correct three-tread relief.
@@ -1314,23 +1314,50 @@ props, not just the four initial shelf finishes.
             tests pass, including the saved-map shape regression, plus lint,
             contracts and layering. The existing 53610 review was not changed.
             **2026-12-10 review:** user accepts the actual exterior rooftop's
-            usable size. Keep this direction for the final conversion; the
-            existing copy remains a scale/view trial until access is completed.
-            Remaining gatehouse work:
-            - [ ] Add a visible, physically usable rooftop entrance, preferably
-                  hatch/trapdoor access over the tower stair landing(s).
-            - [ ] Add functioning machinery/control-room doors: proposed doors
-                  on both sides plus a central door onto the broader roof area.
-                  Fit their final positions to the source model before implementation.
-            - [ ] Finish the stair/exterior exits, gate-control binding and
-                  continuous rooftop ground traversal for the outside layout.
-            - [ ] Sprite, yellow selection-ring and blue movement-line sinking
-                  into the stone is being addressed separately. Do not duplicate
-                  or bundle those elevation/rendering fixes with gatehouse access.
-            **Implementation paused at the user's request for a local commit
-            checkpoint and branch synchronization.** Commit this session's work
-            first; the user will coordinate the other session's commit before
-            the branches are combined or pushed.
+            usable size. The approved isolated snapshot now supplies two real
+            roof hatches, three control-room doors and the capstan on the actual
+            outdoor map. The enlarged roof remains a reference, not a substitute
+            for native traversal.
+            Shared-movement progress: the source-native curved towers now
+            have measured half-disc roof support, with prism placement and
+            rotation preserving both tower footprints instead of filling
+            their bounding-box corners. A real Chrome pointer-driven
+            round trip saves a valid wall hold, lands on the visible curved
+            roof, and climbs down before walking to the exact clicked
+            ground point. Both authored recoveries keep a toe on actual
+            support; no damage, Prone, unintended fall or browser error
+            occurs. Save/reopen preserves the repaired decks and final
+            supported pose without replaying movement.
+            Coping uses its real height and outside-edge recovery anchor;
+            descent stays in a validated ground-entry column instead of
+            projecting the clicked floor across another curved facet.
+            Approach steps retain their non-flat playback, and an in-place
+            ground-level grip release preserves facing.
+            The narrow, idempotent
+            [saved-roof updater](./src/campaigns/HearthfoldCityCommerceReview.js)
+            adds only missing native deck components before existing owned
+            operations, preserving later hatch cuts, all other geometry,
+            actors, camera, map identities and gate state. The general
+            gatehouse updater reuses that repair; existing saves are not
+            silently regenerated.
+            Earlier exact 3.25-foot approach/hold, coping/deck walking and
+            rejection of damaging walking approaches remain covered.
+            Floor contours use physical support bounds rather than seed
+            extents, and flat angular coping is no longer treated as a slope.
+            All 276 affected unit tests, 48 real-FBX climbing/fall cases and
+            six browser regressions pass, including the unchanged 750-ms
+            native indoor outline gate. Formatting, lint, type contracts,
+            layering and whitespace checks pass.
+            On the actual roof, the yellow ring and blue contour now clear the
+            stone without changing the saved pose or wall occlusion. A click
+            that would leave the crown offers Climb down or Fall before movement;
+            explicit Step off inside/outside actions remain available.
+            Apply the same actual-structure climbing acceptance to other
+            already-authored buildings in their existing reviews. Separately
+            deferred stable access remains deferred above.
+            **Live review remains pending.** The source worktree and existing
+            shared testers were left untouched. Upgrade a live save only after
+            the user approves that separate rollout.
       - [ ] **Character-on-map performance / live-movement integration**:
             strict handled-error monitoring of the copied stable walkthrough
             exposed repeated 409 live-actor conflicts followed by 422 finish-pose
@@ -1438,6 +1465,98 @@ props, not just the four initial shelf finishes.
   - [ ] **Castle variants** - Assemble functional curtains, towers, gates,
         keeps, walkways and yards from the castle kit, including cliffside,
         mountain and ruined forms.
+        **Source studies - Interior design review reopened December 13**:
+        Alder Court, Three-Gate Bailey, Honour Spire, Minster Ward,
+        Crownbridge Citadel and Mountain Stair Eyrie replace the rejected
+        monolithic castle proposal. The 100-view source review includes
+        86 occupied upper storeys, both castle prisons, the dense internal
+        archives and Minster's three-layer undercity. The earlier conditional
+        visual approval is not permission to carry the current room layouts
+        forward. Retain the source studies as references for the reassessment.
+        **Runtime source adapter - Implemented**:
+        the isolated runtime branch reconciles current application commit
+        `b7e91a4` with the already-approved city/physical runtime at `6954ca9`;
+        neither active checkout's uncommitted changes are copied.
+        All six versioned source packets load with checksum validation and
+        original native instance poses. Ninety compatible encrypted originals
+        are reused and 64 missing originals are newly protected, bringing the
+        manifest to 533. Shared procedural geometry preserves actual curved
+        floors and openings while avoiding duplicate mesh payloads; the six
+        source packets total about 25.5 MB. Fourteen focused source/geometry
+        regressions, lint, architectural layering and typed contracts pass.
+        **Linked-room prototype - Technically verified, layout not accepted**:
+        Alder Court has 19 linked room maps plus its courtyard. Enclosed rooms
+        use real doors; intentionally open joins share a board. Host room
+        rendering, physical stairs without an overlay, sprite travel and
+        save/reopen are reusable evidence, not design approval. Preserve both
+        review saves and keep the other five conversions paused.
+        **Interior reassessment - In progress**: the first sprite walkthrough
+        found a backwards throne, an underfurnished great hall and direct
+        doors from the hall into the archive and a bedroom-like space labelled
+        "Council and private range." The hall is 40 by 80 ft in both the
+        exterior footprint and the played interior; the source expansion is
+        1.0. Rework the briefs and route plans for all six castles, starting
+        with a revised Alder plan for approval:
+        - Separate reception and ceremony, council and records work, private
+          apartments, and kitchen/service routes. Door locations must serve
+          these uses rather than merely connect adjacent walls.
+        - Propose deliberately enlarged interior footprints that still read
+          like their exteriors. Use the earlier building standards for native
+          fixture scale, furnishing density, facing, and five-foot circulation.
+          Design the throne's approach and occupied hall zones before stock.
+        - Make the great hall expansive in plan and genuinely tall in section.
+          Reserve its open upper volume before placing upstairs rooms, stairs,
+          galleries, roof structure or suspended lights. Review the intended
+          ceiling height and any partial galleries; do not retain the earlier
+          occupied-storey count by putting floors through the hall.
+        - Furnish it as a grand feasting and court space, not a church: enough
+          full-size feast tables and seating for its chosen capacity, a properly
+          facing throne/high end, service stations and deliberate clear routes.
+          No pews or church-style audience rows. Include coherent household
+          livery and heraldry, banners/hangings, candles/candelabra and chandeliers
+          with real supports and appropriate mounting heights.
+        - Review floor plans and actual room views at sprite height before
+          building another playable version. Keep the integrated archive
+          programme, distinct castle identities, both prisons and Minster's
+          undercity in the review. Minster has 235 room records with a 128-map
+          limit; do not raise the limit or split open spaces blindly.
+        **Alder 02 - Playable checkpoint accepted**: the reviewed design
+        board proposes 1.5x horizontal enlargement, 23 furnished spaces on
+        three levels, and a 60-by-103-ft clear hall rising 34 ft to the tie
+        beams. Eight native feast tables seat 64; the throne faces reception,
+        and four chandeliers hang from the roof. The upper accommodation
+        occupies the east wing and round archive rather than the hall void.
+        The board shows four independent approaches, plan and height drawings,
+        and sprite-height renders. Native-model checks keep all 60 ground
+        archive cases and 24 upper cases reachable. The separate Alder 02
+        campaign imports this revision and its protected native furnishings:
+        21 maps, 20 physical doors and three compact stair flights. The active
+        Great Hall retains its full-height walls, tie beams and suspended
+        chandeliers without projecting an upstairs room over the sprite.
+        The hosted browser check verified sprite travel, a cold reopen, and
+        invited-player door and stair travel. A closed door keeps the next
+        room private; opening and entering preserves the movement outline.
+        The earlier linked-room build and all six v1 source packets remain
+        intact. The other five conversions are not enabled.
+        The wall finish revision uses the existing camera cutaway on the room
+        outline, including glazing, piers and attached hangings. Side windows
+        and banners occupy clear bays; tapestries sit below the high windows,
+        and the brass candles stand on feast tables. Review the fix from a
+        real player session, not only the DM overview.
+        The ceremonial door from receiving now uses a fitted pair of working
+        native leaves, a stone arch, and Alder heraldry. It retains the same
+        opening, connection, and lock; the smaller pantry entrance stays plain.
+        In the tactical view, hide only the roof or foreground walls needed
+        to see the active area. Check that the hall's height and hanging
+        fixtures still read, and that stairs and doors remain recognizable in
+        tighter rooms. Rendering changes must not affect collision, sight,
+        or access to hidden rooms, floors and actors.
+        **Review scope**: the revised interior and the connected approach
+        grounds are playable. Exact native exterior/fortifications, final
+        window and light treatment, and the cellar hatch/rail interactions
+        remain separate. The original source exterior is a design reference,
+        not replaced by the grounds board. No existing campaign regeneration,
+        public generator or deployment is authorized.
   - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
         settlement/castle design and approved-kit variation goals here. Create
         distinct layouts, silhouettes, rooflines, wall treatments, entrances,
@@ -2027,7 +2146,8 @@ props, not just the four initial shelf finishes.
       shared areas and active area effects, and rejects stale confirmations.
       Building and castle exteriors are deferred while the interior workflow is
       tested.
-      Floor links use paid access points with up/down controls. New ladders and ropes
+      Floor links use access points with up/down controls; rope movement costs
+      are now handled manually as recorded below. New ladders and ropes
       have lower-floor fixtures, upper-floor openings, safe shaft landings and
       clipped two-way sight; new trap doors have guarded physical hatches and
       openings. New straight and spiral stairs and ramps have walkable surfaces,
@@ -2366,6 +2486,38 @@ props, not just the four initial shelf finishes.
       gables and balcony rails, and two window models are registered but not
       used by that renderer. No whole source
       pack is enabled for generation.
+- [x] **Isolated Hearthfold character and dragon compatibility trials** -
+      Verified provisional humanoid body rigs against the shared motions without
+      changing original geometry or production appearance catalogs. Temporary
+      hand/finger limitations were accepted for these trials; further hand
+      refinement remains paused. The separate dragon viewer verifies all
+      12 original clips and a 13-clip edited variant
+      with forward flight, relaxed leg release and corrected paw/foot settling.
+      Original rig/geometry and unrelated clips are preserved. These private
+      trials are not approval to add the appearances or modified dragon to gameplay.
+- [x] **Persistent private capability and city-residences review** - Prepared
+      a saved showcase with seven creatures, prepared spell/effect demonstrations
+      and an airborne imp. Its expanded building review retains the four source
+      city residences and ten furnished interior layouts while preserving
+      user-moved actors, character records and prepared spells. Real rendering,
+      room switching, reload and persistence were verified. This is separate
+      review campaign data, not regeneration of existing user campaigns.
+- [x] **Camps, Siege and Travel v2.0 source intake and private archive** -
+      Catalogued 80 distinct static assets, 35 animated variants/75 clips,
+      160 LOD GLBs and 72 collider GLBs. All 701 supplied files, including paired
+      FBX/GLB variants, textures, Blender source and notices, were copied and
+      independently SHA-256 verified against the unchanged Downloads originals.
+      The private archive and `CATALOG.json` are under
+      `%LOCALAPPDATA%\TavernTable\asset-sources\hearthfold\camps-siege-travel\v2.0`.
+      It remains `source-only`, with runtime and production approval false.
+      No runtime registrations, maps or existing version-one Camps assets changed.
+- [ ] **Camps v2.0 building integration (deferred to the build session)** -
+      Select and review suitable models, animations, LODs and colliders from the
+      private catalog before protected runtime packaging or building integration.
+      Version two rebuilds the geometry/palette and removes the old flame clips;
+      its seven fire/smoke markers need application effects. Supplied tent
+      colliders are solid, not proof of walkable tent interiors. Preserve
+      existing model identities and saved scenes unless an upgrade is approved.
 - [x] **Reassess all asset packs and the biome matrix** - Inventory every
       unique asset in the downloaded and existing runtime packs, including
       structures, cave formations, props and equipment; account for other pack
@@ -2530,6 +2682,11 @@ do not equate passing physical tests with satisfying the artistic requirement.
       move that player's view; other location data stays isolated. Core player
       commands are implemented; remaining gameplay acceptance and the separate
       area-access lock policy are tracked below.
+- [ ] **Optional first-person player view (later consideration)** - Evaluate
+      an eye-level view from the active assigned creature, with intact interior
+      architecture and a quick return to the regular tactical view. Preserve
+      existing movement, collision, targeting and player visibility rules.
+      Defer scope and control decisions; this is not required for castle cutaways.
 - [ ] **DM-only location-wide top-down overview** - Show all areas of a chosen
       location in a flat, connected, map-like view, not just a list or the current
       tactical grid. Adapt the layout to the location: same-level Dungeon rooms
@@ -2658,10 +2815,103 @@ do not equate passing physical tests with satisfying the artistic requirement.
 
 ## Mannequin Movement Polish
 
-Completed items have regression coverage and actual-FBX browser replays described
-in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports remain open.
+Earlier movement polish has regression coverage and actual-FBX browser replays
+described in the [archived handoff](./.attic/HANDOFF.md). Newer physical-preview
+checkpoints are recorded below. Broader or unreproduced reports remain open.
 
-- [ ] **Opt-in continuous physical movement** - Replace cell-priced movement with
+Movement workstream checkpoint (2026-12-10): resumed after user-coordinated
+integration, from fetched merged main `b582d88` (PR #32). The omitted TODO-only
+checkpoint is preserved separately; no unrelated dirty checkout or host changed.
+Earlier verified
+implementation checkpoints are `10263bf` (walking/flight), `4c6a1e6` (movement,
+stair/furniture, synchronization and outline fixes) and `bd4dadc` (fractional
+owner-side wall-climb continuation). Before merging, those last two checkpoints
+passed 44 climb checks and 282 focused tests respectively, plus three Chrome
+checks each. The new cellar-ladder slice is recorded below. Historical passes do
+not close the larger rollout or the current indoor timing/performance gate.
+
+- [x] **Indoor outline refresh and supported step-edge playback** - Reproduced
+      the perimeter staying unchanged until travel ended. Complete contours now
+      update during movement, and interpolated risers preview the next supported
+      stop with its unfinished cost reserved. Clearance pruning retains exact
+      contour precision: 4,000 deterministic old/new clearance cases and three
+      frozen contour buffers matched. Planning and playback share legal riser
+      foot clearance while retaining real walls, ceilings, scenery and support
+      checks. Native browser replays verify the saved indoor/stair poses.
+      During-movement correctness remains implemented; the strict freshness
+      timing limit needs further profiling as recorded in final acceptance below.
+- [x] **Exhausted-budget phantom movement and turn/combat lock** - Floating-point
+      residue started a microscopic path with a 542-second heading schedule.
+      Remaining allowance within the existing 1e-7-foot budget tolerance is
+      exhausted without rounding the saved spent-distance ledger. Analytic cubic
+      tangents avoid numerical heading amplification. Regression tests and a
+      native copy of the captured campaign verify rejected exhausted requests,
+      a valid 0.0001-foot move, released movement tickets and actual End Turn and
+      End Combat controls. Live deployment preserved saved data and key metadata.
+      An outline hidden between turns when no creature has an active turn is
+      expected behavior, not an outstanding disappearance bug.
+- [x] **Fractional native cellar-ladder holds (bounded slice)** - Shared owner
+      and host/player traversal measures the supported approach and remaining
+      3D climb without five-foot rounding, retaining the existing climb
+      multiplier. Partial stops require actual rail contact, a live enabled
+      connection reference and body clearance; unsupported upper entry/exit
+      portions cannot strand the creature. Saved grips remain stationary until
+      explicit up/down input, including after reload or a later turn. Existing
+      player traversal commands are reused, and grid prices remain unchanged.
+      Profile changes cannot abandon a ladder hold. Real-rig, real-host/player,
+      encode/reopen and native Chrome cases cover this slice. Other authored/
+      generated ladder fixtures and broader geometry/body-size coverage
+      remain unchecked below; this does not add generic player wall climbing.
+- [x] **Cellar descent approach, mounting contact and floor ownership** -
+      Reproduced the actual mouse-driven detour and air-walking segment in an
+      isolated copy, and captured the stranded creature on the cellar floor
+      while still assigned to the surface map. Clear hatch-side approaches no
+      longer circle to a fixed entrance. Only supported approach portions walk;
+      the unsupported rim/ladder connection uses authored mount/dismount clips,
+      the climbing multiplier and ladder-specific hand-to-face alignment.
+      Partial descending grips belong to the lower room and retain selection,
+      camera focus and manual up/down continuation after another turn. Falling
+      through the physical hatch resolves the authored interior floor instead
+      of its overlapping exterior excavation proxy. Bidirectional real-rig,
+      host/player, support/price and native mouse-replay checks cover these
+      failures without changing legacy grid costs or saved grip references.
+- [x] **Correct the actual ladder-side approach and dismount route** - The first
+      descent correction still allowed transverse routes over the hatch by
+      calling them mounting, and authored the exit opposite the rails. New
+      regressions reject both mistakes. Authoring now places the exit beyond
+      the ladder, while physical planning derives a full-footprint supported
+      landing from the actual rails even for saves retaining the old marker.
+      Opposite-side approaches walk on floor around the opening before mounting;
+      dismounts finish on the same supported ladder side, not across the hatch.
+      Real-rig walking samples and native mouse-driven approach/dismount replays
+      verify the actual coordinates, not just animation or segment labels.
+- [x] **Ladder distance labels and visible ascent landing** - Ladder action
+      buttons display nearest-whole-foot distances without changing fractional
+      plans, eligibility or spending. Rendered before/after review reproduced
+      feet over the hatch during recovery and an upper floor shown only after
+      standing. Ascent now changes view at the top of the shaft, continues its
+      mounting pose in destination coordinates and plants a supported recovery
+      foot instead of retaining the hand-to-ladder warp. Real-rig frame checks
+      verify the visible upper step-out and actual toe support; the isolated
+      native browser replay exercises the full climb-to-standing sequence.
+- [x] **Instant rope transfers with manual movement costs** - Checked the current
+      animation files and embedded clips; no rope-climbing animation is available.
+      Per user direction, ropes use instant door-like transport instead of a wall
+      climbing substitute or partial rope hold. Both measurement profiles show an
+      explicit manual-cost confirmation and leave movement calculations to the
+      user. Traversal neither deducts movement nor refreshes an existing Free Play
+      ledger, while normal approach, landing, occupancy and authorization checks
+      remain. Owner UI and real host/player round-trip/reopen checks cover zero
+      remaining combat movement and previously charged fractional Free Play costs.
+- [x] **Physical rope and ground-base clicking** - Reproduced misses on the rope
+      model and ground beneath it; the previous check exercised only the abstract
+      access disc. Bind interaction to the actual fixture body and base, plus
+      the upper shaft opening. Owner/player targets share exact local fixture
+      references without exposing another floor, retain wall/actor occlusion
+      and work with exhausted movement. Actual pointer regressions and a native
+      keyless-dev browser round trip verify physical rope/base clicks without
+      changing manual costs or replenishing the movement ledger.
+- [x] **Opt-in continuous physical movement** - Replace cell-priced movement with
       fractional physical distance along the approved natural route, including
       bends and 3D travel. Keep the five-foot grid for measurements, authoring and
       indexing, not destinations or movement angles. Retain rule-sized occupied
@@ -2673,17 +2923,21 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       loading, missing or stale outlines must never remove movement restrictions.
       Redirects retain one allowance and refund only the untravelled reserved tail.
       Existing campaigns opt in without changing their positions, edition or
-      character/resources. Runtime authority, input, partial-hold persistence and
-      presentation must agree before this mode is exposed.
+      character/resources. The agreed opt-in core now has consistent owner/player
+      authority, physical holds, posture/media persistence and native presentation.
+      Do not deploy unfinished other-session building conversions as part of this
+      checkpoint; their separate source/integration tasks remain blocked.
       Development progress: the opt-in walking/flight preview now uses shared physical
       planning, fractional budgets, affordable stop points, physical reachable-area
       perimeters and supplied curve playback in DM/player movement. There is no
       traversal-line overlay. Redirected live movement accepts matching durable
       checkpoints without confusing movement-ledger progress with actor/resource
       changes.
-      New combat/free-play turn context is now saved before its first live movement
+      Combat-turn context changes are now saved before their first live movement
       forecast; pending destinations remain queued rather than publishing against
       the previous turn and conflicting with a later movement checkpoint.
+      This fixes the reproduced turn-transition race, not every independent
+      unchanged-Free-Play actor-conflict report.
       Door approaches resolve supported doorstep heights, wall approaches
       retain the selected ground pace, and staged fall/catch saves acknowledge
       their durable movement endpoints before continuation. Nearby entrances
@@ -2729,66 +2983,232 @@ in the [archived handoff](./.attic/HANDOFF.md). Broader or unreproduced reports 
       validated partial grips in the opt-in profile, with exact ground approaches
       and measured safe-hold redirect costs. Saved grips remain stationary until a
       new request, including after view restore or reload; mantles require their
-      complete landing cost. Legacy grid climbing is unchanged. This bounded slice
-      does not add ladder-specific hold attachments or new player climbing commands.
-      Remaining work includes the movement-rule/body-size audit, rough/difficult
-      terrain costs, connection occupancy, explicit squeezing, tread guides and
-      remaining ladder/climb integration.
-- [ ] **Rough/difficult terrain movement costs** - Add saved terrain-cost
-      classification and charge the affected portions of the actual routed path,
-      rather than treating surface roughness or extra elevation distance as the
-      rules cost. Apply ruleset-correct interactions with crawling/prone movement,
-      climbing/swimming, squeezing, dedicated speeds and features that ignore
-      difficult terrain. Keep planner, reachable-area worker, playback/reservations
-      and host authority consistent. Verify mixed normal/difficult routes,
-      fractional affordable stops, Dash, redirects and save/reopen without changing
-      unmarked existing terrain.
-- [ ] **Whole-staircase targeting and reachable-tread guides** - Make the full
-      staircase selectable from the creature's current or mid-flight position,
-      not just its entrance marker. Destinations resolve to supported tread
-      points with correct connected-floor ownership and upward/downward travel.
+      complete landing cost. Grid walking and default wall prices are unchanged;
+      declared climbing rates are covered by the rules slice below. The separate
+      native cellar-ladder slice is checked above; other ladder attachments
+      remain deferred. Generic player wall-climbing commands now validate actual
+      native walls and safe grips, honor declared Climb/fallback allowances and
+      replay approved native motion without charging the host movement twice.
+      Core rough-ground costs and the owner-side climbing/fall slice are implemented
+      below. The agreed rules slice now also includes native swim/crouch assets,
+      explicit modifiers, saved manual squeezing, measured prone clearance,
+      authored water/soft-earth media and executable swimming/burrowing.
+      Retain the current ladders and
+      stairs; additional variants and guide expansion are deferred, not blockers
+      for this agreed scope.
+- [x] **Movement-rule, body-size and connection audit** - Verify dedicated
+      movement speeds, modifiers and conditions across the physical profile.
+      Audit body dimensions independently of tactical occupancy, explicit
+      squeezing costs/clearance, and each connection's costs and occupied-space
+      checks. Keep owner input, player commands and host budgets consistent;
+      the checked walking/flight cases are not a completed audit of all modes.
+      Include terrain interactions with climbing/swimming, squeezing, dedicated
+      speeds and features that ignore difficult terrain. Conditional/partial spell
+      terrain and cross-room/floor propagation remain manual in the initial pass.
+      Initial audit progress: - Fixed ground approach/mantle landing prices to use shared terrain costs,
+      including the mandatory landing's exact affordability. Ground paint does
+      not automatically make the wall above it difficult terrain. - Fixed connection, window/wall climb and logical-landing blockers that
+      inferred occupied space from body height or a fixed Medium radius.
+      They now share physical walking's creature-space table and account for
+      the mover's existing body sweep. Regressions cover Large and Tiny
+      blockers, exact space edges and a Small flyer's full five-foot space. - Ground/Fly share a spent-distance ledger, Dash grants, condition gates
+      and standing costs; active Fly effects use the shared combat snapshot.
+      Existing all-active-flight hover protection is intentional project
+      policy, not a bug to silently replace during this audit. - Declared-size physical body clearance is now shared with the accepted
+      window/climb height and width policy instead of a fixed Medium box.
+      Walking curves, precise ground/flight plans, owner playback, host/player
+      validation and worker outlines carry the same height/radius.
+      Tests exercise Tiny/Small narrow gaps, Large exclusion/acceptance on both
+      sides of its two-foot width, exact body-height ceiling limits and map
+      edges. Accepted narrow-gap walks and flights finish at their exact goals.
+      Size changes refresh flight/worker geometry caches while preserving
+      each blocker's own tactical space; a larger mover does not inflate it.
+      All 307 affected unit cases and seven browser regressions pass, including
+      the real size-query worker and unchanged 750-ms indoor outline gate.
+      Formatting, lint, type contracts and layering pass. Existing grid
+      defaults, actor locations and manual speed fields remain unchanged. - Declared Climb speed is now executable on existing wall routes with
+      automatic normal-climbing fallback. Walk/Climb/Fly and Dash retain one
+      spent ledger; ground approaches, later walking and Drop continuations
+      cannot borrow a larger climbing allowance. Fractional full/partial
+      rate boundaries, saved grips, authored recovery and both editions'
+      budget/reopen cases are covered. - The user's ladder policy is ordinary movement: one foot per physical
+      foot, no ladder-specific surcharge or presentation-speed reduction,
+      including mounts. Use the higher applicable walking/climbing allowance;
+      keep rough approaches, standing gates, real rail grips and full supported
+      recovery. Exact-funded ground entries and downward mounts stop safely.
+      Grid rounding is retained, logical floor ladders lose their extra charge,
+      and instant manual-cost ropes remain unchanged. Native owner/player,
+      saved/reopened cellar, curved gatehouse and outline regressions verify
+      this slice; additional ladder variants remain deferred. - Implemented native swimming/burrowing with exact shared budgets, paid
+      entry/depth/travel/exit and saved independent media poses. Swimming uses
+      the owned native loop and automatic declared-speed/walking fallback;
+      burrowing requires its own speed, stays in marked filled earth, preserves
+      authored rock/walls and never carves tunnels. Native and worker swimming
+      outlines agree at the unchanged 0.01-foot boundary precision. - Implemented optional explicit speed bonuses/multipliers and magical/
+      nonmagical terrain-ignore policies across owner, host and workers.
+      Missing special abilities are not invented by a positive bonus.
+      Wall and flight prices use actual spell volumes, not painted floor columns. - Implemented manual saved Squeeze with native crouch movement, measured
+      prone/crawl clearance and safe standing/release without relocation or
+      spending on refusal. Creature size and physical width remain unchanged;
+      tactical space reduces one category. 2014 squeezing/combat penalties
+      remain separate; 2024 squeezing is non-stacking difficult terrain. - Generic player climbing now uses the existing authored plans, real wall
+      validation, declared/fallback budgets, saved grips and approved native
+      playback. Exhausted grips retain Drop. All modes retain one spent ledger,
+      Dash and no saved-route replay. The user approved a one-time isolated
+      import of the native roof, hatches and parapets; it does not upgrade any
+      live save. Conditional/partial spell-feature
+      automation, additional ladder/stair variants and expanded guides remain
+      explicitly manual/deferred, not claims of universal rules automation.
+- [ ] **Deferred: additional ladder fixtures and hold coverage** -
+      The user is keeping the current ladders for now; broader fixture coverage
+      is not a current concern or rollout blocker. Native cellar-ladder grips and existing player traversal are
+      implemented above. Extend the migration to other authored/generated
+      ladder fixtures, including geometry/orientation and stale-
+      attachment coverage. Measure remaining travel from the current height and stop only at a
+      validated attachment or supported landing. Save the hold without replaying
+      the unfinished route, and continue only on a new request or later turn.
+      Existing wall grips require actual wall contact; do not reuse them
+      unchanged for freestanding ladders. Complete pose validation,
+      animation, map ownership, stale-geometry recovery and authoritative
+      player validation/commands. Fractional owner-side wall grips and the
+      bounded cellar-ladder slice are implemented; the wider ladder and
+      generic player-climbing work is not. Rope climbing/holds are intentionally
+      excluded while rope use follows the instant, manually charged policy above.
+- [x] **Core rough/difficult ground costs and spell ownership** - Explicit DM
+      paint/erase persists with Undo/Redo without changing heights or filling
+      openings. Physical lines/curves pay only their difficult portions and stop
+      at fractional affordable endpoints; grid movement prices entered cells
+      without removing legacy wall routes. Crawling and difficult terrain are
+      additive, and overlapping sources do not stack the same terrain penalty.
+      Reviewed new casts of Grease, Entangle, Ice Storm, Black Tentacles, Blade
+      Barrier, Earthquake, Insect Plague, Sleet Storm, Spike Growth and Web supply
+      automatic cost coverage on the targeted map. Expiry, concentration,
+      ending and Undo preserve unrelated sources and permanent paint.
+      Shared host/player/worker costs, Dash, affordable stops, real editor pointer
+      gestures, rendered paint, holes/curved faces and save/reopen are covered.
+      Old untagged visuals are not inferred into mechanics. This completes the
+      initial ground-cost slice, not the movement-rule/feature audit above.
+- [ ] **Deferred: wider staircase targeting and tread-guide polish** -
+      The user is keeping the current stairs while rough terrain, climbing/falls
+      and rules take priority. Native straight-stair selection from current/mid-stair poses and top
+      tread/landing handoffs is implemented, including repeated upward/downward
+      travel. Finish the broader staircase-shape coverage and presentation.
       While a creature is selected, use thin unfilled outlines on all visible,
       authorized reachable stair treads. Keep whole-tread outlines on partly
       reachable steps, distinguish their partial state and show the selected
       destination's exact affordable endpoint without a traversal line. Verify long
       stairs, switchbacks/spirals, partial stops, manual continuation and safe save/reload.
-- [ ] **Continuous ledge mantles** - Fix the skipped transition between climbing
-      over a ledge and standing or walking. Verify the complete visible animation
-      and supported landing during ordinary and redirected movement.
+- [ ] **Final physical-movement rollout and embedded-browser acceptance** -
+      Finish the agreed rough-terrain, climbing/fall, rules and compatibility
+      work, then run the necessary owner/player privacy, legacy-save, persistence
+      and runtime checks. Measure matching embedded-browser frame/input behavior
+      separately from standalone Chrome and worker-contour timings. Specific
+      contour delays and the microscopic-move freeze are fixed; general
+      character-on-map FPS and full-session performance acceptance are not
+      established by those fixes. Keep existing campaigns opt-in.
+      Deferred ladder/stair variants and guide expansion are not prerequisites
+      for acceptance of the current agreed scope.
+      Resumed-baseline check (2026-12-10): the existing 750 ms native indoor
+      outline limit also fails on merged main `b582d88` (three measurements:
+      846-970 ms), versus 757-910 ms on the ladder branch. Both still update
+      during the approximately 1.23-second move.
+      Follow-up: the exact pre-merge movement parent `bd4dadc` also measured
+      845-1,015 ms under the same native replay, versus 815-893 ms on the
+      current branch. The lag was therefore not introduced solely by that merge.
+      Added failing native-interior regressions for completed-contour gaps of
+      0.13 and 0.98 feet, plus initial rendering of unfinished worker fragments.
+      Shared crossing refinement now closes those gaps without synthetic joins;
+      only complete contours are published/drawn. Exact support-key reuse and
+      bounded spatial-candidate caching reduce repeated work without changing
+      movement, clearance or precision. The latest three native first updates
+      measured 674-733 ms, and the complete four-case browser worker suite also
+      passes the unchanged 750 ms gate. All 228 focused geometry/movement tests
+      and 4,000 deterministic old/new spatial-index comparisons pass. Actual
+      authored guardhouse/gatehouse entrance-room probes also return closed
+      contours. This satisfies the isolated timing/completeness checks, not
+      full-session FPS/rollout acceptance or the shared preview's separate
+      retained-local-work save conflict. No live campaign was replaced or reset.
+- [x] **Continuous ledge mantles** - Same-map physical mounting now plays the
+      complete grounded authored recovery before standing/walking, with a real
+      supported toe anchor shared with accepted ladder landings. Actual-FBX and
+      native owner-app checks verify supported recovery and saved arrival.
 - [ ] **Reachable guides on elevated cave surfaces** - Show the reachable movement
       outline on accessible upper floors and climbable cave walls while the
       creature is below, respecting movement costs and real physical surfaces.
-- [ ] **Automatic same-area climbing** - A click on a reachable destination in
-      the current area should continue through its wall climb and mantle without
-      stopping for a climb-up confirmation. Retain confirmation for transitions
-      into another area, such as climbing through a window. If a gap can cause
-      damage and a valid alternative exists, offer Drop and re-grab or Go around;
-      charge the full actual distance for the route chosen.
-- [ ] **Walking descents and running falls** - Walking off an edge should animate
-      the ledge descent and controlled wall climb; running off should fall, land
-      and become prone before rolling and applying damage. Do not pause before
-      the fall unless an available ability or spell can slow or prevent it.
+- [x] **Owner-side automatic same-area climbing** - Grounded physical floor clicks
+      approach, climb, mantle/recover and continue without an extra confirmation.
+      Safe upward floor clicks from a hold remain direct.
+      Short solid/sculpted ledges and exact-budget holds are covered. Cross-area
+      transfers remain confirmed; damaging gaps offer the existing re-grab and a
+      validated paid Go around alternative. Generic player wall commands remain
+      open above. Reload never automatically continues an unfinished route.
+- [x] **Owner-side walking descents and running falls** - Physical walking
+      reverses the ledge recovery/mount and climbs down a real wall. Clicking a
+      lower floor while holding a wall/window offers Climb down or Drop,
+      including with no climbing movement remaining. Labels show whole feet:
+      climbing's displayed movement price and Drop's actual fall height, not its
+      zero movement charge. Plans, eligibility, movement ledgers and fall damage
+      retain exact distances; unavailable landings are not labeled as zero-foot falls.
+      A mid-descent Drop releases
+      at the next validated grip, charging only the climb already completed;
+      the fall keeps its normal landing/damage rules and does not spend movement.
+      Any walking after landing uses the normal remaining movement budget.
+      Pointer regressions cover affordable/exhausted choices, real animated
+      queued release and browser selection without unintended automatic descent.
+      Running uses
+      a clear edge/landing column, finishes impact/prone presentation, then rolls
+      and atomically applies damage. Supported reaction choices remain before
+      descent; ordinary damage dice do not pause the actor in the air. Retry and
+      explicit queued post-fall destinations preserve the same movement budget.
 - [ ] **Walk-off-ledge movement error** - Reproduce and fix the reported first
       descent error, including the live-actor conflict and unreachable-route
       warning, without losing the creature's saved placement.
-- [ ] **Deferred: prone crawling and movement cost** - Replace prone sliding
-      with crawl animation and apply the appropriate D&D movement costs and
-      available-speed rules. The user requested this for later.
+      Typed walking-route handoff and a fresh native owner roof ascent/descent/
+      running-fall sequence now pass with acknowledged host saves and no errors.
+      Retain this specific historical live-actor warning until its original
+      saved-scene/seed replay is identified; do not infer that every old warning
+      is resolved from the new fixture alone.
+- [x] **Prone crawl playback and post-fall model clearance** - Surface clicks
+      play the existing crawl animation, with prone idle after stopping.
+      Bounded render-only fitting keeps the lying skin clear of buildings and
+      supported without changing game/saved position, map, facing, fall distance
+      or movement costs. Corrections relax during crawling, refresh after scenery
+      changes and clear on standing. Real mannequin/elf physical/grid cases and
+      native fall/curved-wall pointer tests cover animated movement, wall/corner/
+      scenery fits, standing cleanup and save/reopen.
+- [ ] **Deferred: prone speed and posture exceptions** - Finish the
+      available-speed/exception rules and explicit posture/squeezing authoring.
+      Shared ground pricing already charges the crawling extra foot and adds,
+      rather than multiplies, ordinary difficult terrain. Dedicated-speed and
+      special-feature interactions remain open; render-only fitting does not
+      replace navigation body-size rules. The user requested these rules for later.
+- [x] **Falling integration baseline follow-up** - Reconciled four older cases in
+      [FallingRulesMotion.test.js](./tests/integration/scene/token-adapter/movement/FallingRulesMotion.test.js)
+      against the established landing-time rules. Stronger contracts verify that
+      dice/HP resolve after full landing presentation and that Slow Fall's
+      conservative preview can use a softened normal clip before final damage.
+      Fixed the genuine already-prone X/Z drift: idle pose root offsets no longer
+      move the approved landing. Real mannequin/elf falls on perpendicular routes
+      preserve exact placement, Prone and movement/standing costs.
+      All 19 falling cases and 48 surface-motion cases pass without skips.
 - [ ] **Deferred: climb confirmation distance** - Check the feet shown in
       remaining traversal confirmations against the actual charged distance;
       the reported climb-up value appeared too high. The user requested this
       investigation for later.
 
-**Investigation handoff** (not yet reproduced): layered `buildSurfaceRange`
-currently returns no wall ranges, and `beginSurfaceSegment` treats a large
-descent as a fall without checking Walk versus Run. `FallingController.begin`
-rolls damage before the descent. Physical-grip mantles go from `climb` to
-`walk` without the separate `climbRecover` stage used by the heightfield wall
-path. `CampaignTraversalPopup` intercepts floor clicks while holding a wall;
-preserve the cross-area and damaging-gap exceptions described above. The
-preview console showed `Refresh the live actor before continuing movement`
+**Remaining investigation handoff**: the specific combat-turn durability race,
+indoor outline delay and legal-riser playback rejection are resolved above.
+Do not use that evidence or shared error wording to close the separate
+walk-off-ledge or general performance items.
+The new owner-side physical traversal branch now handles same-map wall routes,
+full supported mantle recovery, Walk versus Run descents and landing-time dice,
+with native pointer-click/host-save validation. Layered walking still does not
+itself supply elevated climbing guides or generic player wall commands; those
+remain separate. Cross-area and damaging-gap exceptions remain above.
+The earlier preview console showed `Refresh the live actor before continuing movement`
 and `No supported approach and clear wall route is reachable with this
-movement`; the pasted attachment itself was not exposed to this assistant.
+movement`. Reproduce the remaining walk-off/transition case directly rather
+than treating the earlier handoff as a new verified failure of the current fixes.
 Relevant regressions are in
 [SurfaceMotion.test.js](./tests/unit/scene/token-adapter/movement/SurfaceMotion.test.js),
 [FallingController.test.js](./tests/unit/ui/FallingController.test.js),
@@ -3246,6 +3666,12 @@ and the Hearthfold cave cases in
 - [x] **Ability/action cost integration** - Use the existing common rest-aware
       counters for actual costs; add persistent custom entries, turn/rest/day
       resets, linked class pools and attack-count overrides without duplication.
+- [x] **Applicable target choices** - Show only legal creature
+      targets for the selected attack/spell mode, grouped as Hostile, Friendly
+      and Neutral. Reuse shared range/eligibility rules, retain legal long-range
+      and beneficial self targets, and remove invalid selections with an explanation.
+      Verified 84 targeting/rule checks and the six-creature melee scenario in
+      Chrome; lint, styles, layering and type contracts pass.
 - [ ] **Broader conditional combat features** - Active Rage/conditions, subclass
       features, two-weapon fighting, rituals and conditional spell/ability effects.
 - [ ] **Targeting and automatic effect application** - Later stage; keep hit/save
@@ -3271,6 +3697,61 @@ and the Hearthfold cave cases in
 
 ## Visual Features
 
+- [x] **Full Quaternius animation Source-pack intake and rollout plan** -
+      **Complete (2026-12-11).** Moved both verified Source archives into the
+      existing animation source-pack area and extracted all 28 files, retaining
+      the Standard sources. Cataloged 252 distinct motions plus two reference
+      poses, including 168 additions beyond Standard; reconciled the main
+      inventory without duplicate variants. CRC, archive/file SHA-256, all 508
+      GLB clip variants' binary timing, source-file exclusion and all four
+      unchanged runtime bundles are verified. The 13 asset-catalog and ten
+      frontend-packaging tests pass. At intake, new Source clips were not
+      visually approved or enabled; current runtime status is tracked below.
+      The [rollout plan](./docs/proposals/quaternius-animation-rollout.md)
+      and UAL-01 through UAL-07 below own the remaining implementation.
+- [ ] **UAL-01: runtime animation subsets and rig compatibility** -
+      **First melee subset implemented and visually approved for the current
+      sword/axe/dagger test appearances (2026-12-12). Broader
+      library rollout not started.** Prepare measured, deterministic,
+      texture-free runtime
+      bundles and named-clip descriptors from the verified Source files.
+      Preserve existing subsets and action/save IDs until replacements pass
+      actual-rig, root-motion and transition checks across registered appearances.
+      Keep nonessential clips lazy; do not ship complete authoring exports.
+      See the [rollout plan](./docs/proposals/quaternius-animation-rollout.md).
+- [ ] **UAL-02: searchable animation previews and emotes** - **Not started.**
+      Depends on UAL-01. Make all 252 motion clips inspectable in an isolated
+      preview, exclude reference poses from actions, and add suitable idle/emote
+      choices through the shared action/command catalog. Keep a small radial
+      quick-action set and a searchable secondary browser; approve shared-board
+      playback separately from inspection and preserve movement/resource state.
+- [ ] **UAL-04: Source-library movement and traversal mappings** -
+      **Not started.** Depends on UAL-02. Map the 69 locomotion/traversal
+      candidates into the existing movement pipeline where supported, prioritizing
+      directional movement, crouch/crawl and complete mantle transitions.
+      This supplies animations to the existing Mannequin Movement Polish tasks;
+      it does not duplicate their route/cost work, enable deferred features or
+      introduce swimming/jump/roll abilities from clip availability alone.
+- [ ] **UAL-05: furniture, work and world-interaction animations** -
+      **Not started.** Depends on UAL-02. Review the 41 furniture/work candidates
+      for existing seated/lying transitions, exchanges, chest/pickup/carry,
+      bandaging, farming, fishing, mining and chopping presentations.
+      Reuse furniture support/occupancy and its existing profiling task.
+      Gate props and contacts; start with explicit actions and opt-in NPC idle
+      loops, not new inventory/healing/crafting rules or autonomous simulation.
+- [ ] **UAL-06: zombie and optional animation profiles** - **Not started.**
+      Depends on UAL-02. Review 20 zombie motions for the existing undead
+      appearance while preserving its legacy `monk` ID. Keep 27 advanced
+      cinematic and eight modern motions inspectable, with new board use
+      explicitly gated by setting, capability and implemented physical rules.
+      Profile/default recommendations in the plan still require acceptance.
+- [ ] **UAL-07: animation rollout acceptance and coverage** - **Not started.**
+      Verify each UAL-02 through UAL-06 batch and close the final gate after
+      those phases are implemented or explicitly deferred. Cover actual rigs,
+      shared DM/player playback, cross-map visibility, cancellation/reconnect,
+      cleanup and cold/warm transfer/retarget/frame-time measurements. Account
+      for all 252 motions plus two excluded references in the inventory;
+      distinguish implementation, visual acceptance and deferral.
 - [ ] **Galder's Tower spell effect** - Create a spell effect for
       [Galder's Tower](https://dnd5e.wikidot.com/spell:galders-tower).
 - [x] **Integrate character races from the asset packs** - Inventory the
@@ -3287,7 +3768,7 @@ and the Hearthfold cave cases in
       selectable. The creators list additional species in their paid Source
       packs; integrate those only if the user supplies or authorizes them.
       Discuss Universal Base Characters customization separately.
-- [ ] **Integrate weapons and combat animations** - Add weapon visuals and
+- [ ] **Integrate weapons and combat animations (UAL-03)** - Add weapon visuals and
       expand attack and spellcasting animations using the available assets;
       follow character-sheet equipment, provide a choice when several weapons
       are equipped, and play animations for actual attacks and spells as well
@@ -3300,9 +3781,286 @@ and the Hearthfold cave cases in
       selectable weapon; standing, grounded committed attacks and spells and
       manual previews use synchronized visual-only clips. Other weapon models,
       more specialized attack motions, and prone/airborne combat animation
-      remain open. User visual acceptance is still needed.
+      remain open. The current sword/axe/dagger presentation was visually
+      approved on 2026-12-12; other appearances and weapon families retain
+      their review gates.
       The handaxe, battleaxe and greataxe blades were reoriented after the
-      first preview; confirm their appearance with the user.
+      first preview; handaxe and greataxe appearance review remains open.
+      **Source-library expansion: Blade variation, paired hits, combat guards
+      and equipped-hand grips
+      milestones implemented (2026-12-11); broader stages remain open.** Use focused actual-rig/browser
+      fixtures while
+      the broader UAL-02 catalog browser remains pending. Review the
+      68 combat/reaction candidates from the full Source packs, including proper
+      bow motions, unarmed and sword attack/recovery families, shield poses and
+      simple/double spellcasting. Select by committed action, equipment and
+      supported pose; combos add no attacks/damage and reaction clips authorize
+      no forced movement or condition changes. Preserve working generic
+      fallbacks until replacements pass review. Track this work here, not as a
+      second weapons/combat implementation; see the
+      [rollout plan](./docs/proposals/quaternius-animation-rollout.md#ual-03-equipment-aware-combat-and-committed-reactions).
+      **Additional clip batches cataloged (2026-12-13):** UAL2 light sword
+      cuts and recoveries; heavy cuts for greatswords, greataxes and explicitly
+      two-handed battleaxe use; unarmed hook/uppercut and separate knee review;
+      and true bow nock/aim/release. UAL1 simple/double casts are a distinct
+      spell batch. Review the melee batches before broader ranged/spell
+      choreography. Exact candidates and activation gates are in the
+      [weapon-compatible variation plan](./docs/proposals/quaternius-animation-rollout.md#weapon-compatible-variation).
+      **Paired choreography requirements confirmed (2026-12-11); basic
+      uncontested blade outcomes/contact implemented. Defensive-decision UX
+      and dodge/block rollout remain open.** Sword-labelled source
+      motions may serve compatible bladed
+      weapons; select pseudo-randomly from reviewed grip/size/trajectory/stance
+      pools, avoid immediate repeats where alternatives exist, and share one
+      authoritative choice per strike across clients/retries.
+      Add finalized per-target/projectile hit/miss results from the final roll
+      versus current total effective AC, including applicable bonuses/modifiers
+      and normal attack exceptions, after any applicable reaction/DM decisions.
+      Keep damage/HP application manual. Attribute misses using known AC
+      contributions and roll margin, with contextual fallback: appropriate
+      dodges, usable shield blocks, armor glances or supported magical defence.
+      These ordinary responses add no AC, spend no Reaction/movement, activate
+      no Dodge action and never double-count a shield; actual defensive spells
+      and abilities keep their rules and costs.
+      Author attack-arc-compatible defender pairs with measured trim, contact/
+      clearance and recovery markers. Hits visibly connect; misses avoid
+      damaging contact or are blocked/deflected. Permit bounded, clearance-
+      checked visual alignment and recovery without changing canonical
+      placements or reach. Do not make incapable targets dodge or raise shields.
+      Deliver melee/unarmed first, then ranged weapons and spell attack rolls;
+      saving-throw spells remain separate. Verify total-AC thresholds, reaction
+      changes, actual paired contact/clearance, shared timing, retry safety and
+      unchanged gameplay resources before visual acceptance.
+  - [x] **First committed blade-variation milestone** - Three Source-derived
+        regular cuts with authored recoveries in a deterministic 749,036-byte
+        rig-only GLB. Compatible one-handed blade appearances share the pool;
+        two-handed, unsupported and non-bladed weapons retain their existing
+        path. Variant choice is committed once, excludes the previous choice,
+        survives save/reopen and is reused in receipts/shared feeds and retries.
+        Both editions' weapon IDs are supported; thrown modes stay ranged.
+        Verification: 125 focused Jest cases, ten frontend-packaging cases,
+        scoped lint/layering, contract type-check and actual Chrome playback pass.
+        Six unprotected appearances were exercised; no protected key was used.
+        **Revised after visual review:** raw fragment boundaries did not match
+        `Sword_Idle`. Complete UAL1 cycles and explicitly prepared B/C cuts now
+        share the automatic pool; incompatible A remains saved-visual compatible.
+  - [x] **User visual acceptance of current blade variations, guards and grips** -
+        **Approved (2026-12-12)** for the reviewed sword, axe and dagger
+        presentation in **Combat Recovery and Variety (2024)**, copied into
+        isolated host storage.
+        Earlier test campaigns and their user edits remain untouched. It has
+        sword, axe and dagger testers, adjacent hostile AC-0 targets, independent
+        saves/JSON backups and ten attacks per turn. Finger closure and a single
+        impact sample were insufficient acceptance criteria: now inspect actual
+        handle fit and the entire guard/wind-up/strike/recovery sequence.
+        Native checks exercised both full sword cycles plus axe and dagger
+        attacks, visible anticipation, timed skin contact and return to guard.
+        The dagger now defaults to melee with its adjacent target. Existing
+        variation, contact and guard/grip test campaigns remain untouched.
+        Acceptance covers current fit, grip, transitions, weapon size,
+        attack variety, contact and dagger retreat. The six encrypted
+        appearances still need authorized actual-rig checks under UAL-01.
+        This is not approval of dodge/block choreography or other weapon families.
+  - [x] **Basic uncontested blade outcomes** - Retain and validate the actual
+        kept natural d20; resolve one-target, one-strike blade attacks against
+        current effective AC, including ties and natural-1/20 exceptions.
+        Persist/share hit, miss or pending without exposing private AC.
+        Known available non-weapon/readied reactions stay pending rather than
+        playing premature contact. Damage/HP remains manual.
+  - [x] **Measured paired hit contact and dummy reactions** - Sample the
+        displayed cutting edge and actual posed target skin, apply bounded
+        clearance-checked visual alignment, and start a trimmed existing hit
+        reaction at the authored impact marker. Render that pose explicitly
+        when a frame would skip it. Preserve canonical position/facing, HP and
+        movement/Reaction resources; release reservations on interruption.
+        Verification: 22 actual-rig contact/lifecycle cases, including all
+        three cuts and uneven frame intervals; focused domain/protocol/host
+        cases, frontend packaging, lint/type/layer checks and real native
+        sword/axe/dagger attacks. No protected-rig key was used.
+  - [x] **Map-wide combat-ready guards** - All eligible sprites, not just the
+        active actor, use equipment/class-appropriate melee, heavy, ranged,
+        shield, unarmed or magic guards throughout combat. Actions recover to
+        guard; End Turn keeps it and End Combat returns to relaxed idle.
+        Preserve movement, prone/stand-up, furniture and flight precedence.
+        Publish only a reviewed presentation family to players, including
+        connected-room actors, without private class/equipment records.
+        Six Source motions feed two deterministic rig-only guard bundles;
+        unarmed/heavy guards hold authored ready poses where no loop exists.
+  - [x] **Equipped-hand finger grips** - Apply an authored, retargeted grip to
+        the visible weapon hand, including relaxed idle. Restore the underlying
+        pose around mixer updates and on unequip; keep empty/casting hands
+        unchanged. Actual skinned finger geometry closes on all six unprotected
+        rigs. Verification includes current `de19174` target selection,
+        guarded hit contact, late loads/removal, player metadata, grounded
+        recovery and native sword/axe/dagger attacks: 174 focused Jest cases
+        plus ten frontend-packaging cases pass, with scoped lint/type/layer and
+        deterministic-bundle checks. No protected-rig key was used.
+  - [x] **Complete guard-to-guard blade cycles** - Replace automatic UAL2
+        fragment selection with complete UAL1 `Sword_Attack` and
+        `Sword_Attack_Standing` cycles in a deterministic 483,128-byte rig-only
+        bundle. Use the complete standing cycle for the generic strike preview.
+        Preserve authored anticipation/recovery, anti-repeat committed choice
+        and legacy decoding; do not insert another pose to hide a mismatched
+        clip boundary. RM exports are variants, not extra unique motions.
+  - [x] **Physical handle fit, not finger closure alone** - Fit a shaft outside
+        actual skinned palm volume and inside a finger-enclosed grasp, with
+        opposing skin contact. Centre the mesh's true handle section and fit
+        girth independently of blade length. Verify three shaft sections for
+        palm/finger penetration on all six unprotected rigs; inspect native
+        close-ups as well as complete attacks. Keep empty-hand and unequip
+        restoration behavior intact.
+  - [x] **Dagger melee/thrown default selection** - Prefer a configured mode
+        with a viable candidate, not the mode of the first distant candidate.
+        An adjacent melee target now prevents an unintended default throw;
+        explicit thrown selection remains available. The previously observed
+        dagger pose was the generic ranged/pistol placeholder for thrown mode.
+  - [x] **Target ring occlusion, short-blade footwork and visible axe heads** -
+        Depth-test active target rings/range outlines and draw them beneath
+        creature artwork, preserving their world/flight projection heights.
+        Short blades select the complete stepping cycle; alignment is held
+        through planted wind-up, advances with frames 8-13 and waits until
+        recovery footwork at frame 24 before returning. Do not glide a standing
+        dagger pose forward. Fit only handle geometry, never the entire model:
+        preserve axe/blade/pick heads and reject unusably thin shaft fits.
+        Native targeting screenshot confirms body occlusion; measured dagger
+        playback has zero pre-step translation/plant drift and retained hit
+        contact. Axe stays visible through attack/recovery with original head
+        width. Verification: 191 focused Jest cases plus ten packaging checks,
+        scoped lint/type/layer checks and native active-combat reload/playback.
+  - [ ] **Dedicated thrown-weapon presentation** - Replace the generic ranged
+        placeholder with a reviewed throw/release/projectile/recovery sequence
+        (review `OverhandThrow`), without changing attack authority or costs.
+  - [x] **Coordinated retreat and prepared attack variety** - Keep the working
+        step-in, but replace opposing recovery footwork with a lower-body
+        retrace of that approach while upper-body recovery plays forward.
+        Restore four reviewed sword/axe variants: two UAL1 cycles and distinct
+        UAL2 B/C cuts. Blend preparation before advancing modular strike time;
+        short blades retain only the compatible stepping cycle. Cancellation
+        must release frozen defenders and permit the cut to replay.
+        Investigated the sword dummy: its latest two reported uses were
+        natural-1 misses, not unreacted hits. Native checks verified three
+        ordinary hits/flinches and no flinch for a miss, multiple distinct
+        attacks, visible preparation and coordinated dagger retreat.
+        Verification: 208 focused Jest cases plus ten packaging cases, scoped
+        lint/types/layering, actual host/player behavior and native playback.
+  - [ ] **Combat-entry/draw and exit sequences** - Persistent ready guards and
+        their blends are implemented. Add reviewed, weapon/pose-appropriate
+        authored initiation and exit sequences, including `Sword_Enter` and
+        `Sword_Exit`, without repeating an entry before every attack. Preserve
+        complete wind-up, impact/recovery, interruption and shared/save behavior.
+        These remain visual stances, not the Ready action or extra AC/resources.
+  - [ ] **Complete defensive decisions and broader attack outcomes** -
+        **First Shield/Pass increment implemented and verified; needs user UI
+        review (2026-12-12).** Supported single-blade attacks wait
+        for an explicit defender React/Pass decision. Shield uses normal costs,
+        adds non-stacking +5 effective AC, persists and expires on the next own
+        turn; Pass spends no Reaction. Finalization reuses the original die and
+        animation and is shared once through existing action authority.
+        Other defensive effects remain manual before passing. Extend supported
+        reactions and broader attack families without changing manual damage/HP.
+        Shield's Magic Missile immunity is not automated. New visual acceptance
+        remains open; this is not acceptance of future dodge/block choreography.
+        Verification: 250 focused Jest cases plus ten frontend-packaging cases,
+        scoped lint/type/layer checks and native Shield/Pass playback. Native
+        total 11 became a miss after AC 10 -> 15, with one slot/Reaction spent;
+        Pass retained a natural-twenty hit, original cut and timed flinch.
+        Independent saved-state loading retained the bonus and final result,
+        and the next own turn expired the bonus. The isolated acceptance
+        campaign is **Defensive Decisions and Shield (2024)**.
+  - [ ] **Measured dodge/block playback** - **Stationary blade evasion and
+        caster idle accepted for this slice (2026-12-13):**
+        user rejected the travelling dodge/walk-back and reported missing
+        hit/miss reactions. Reproduced stale skinned-body coordinates
+        after relocation; refreshing bind inverses restores all four guarded hit
+        variants on a real campaign map.
+        Replaced paired sidesteps with planted-foot upper-body sways for higher
+        threats and in-place whole-body hops for lower sweeps. No horizontal
+        defender relocation, walking recovery, extra AC, Reaction or movement
+        spend. Check the full metal/skin sweep (minimum 0.02 tile clearance),
+        stationary support/headroom, cancellation and shared publication.
+        Natural ones and incapable/unknown-AC cases must not invent an active
+        dodge; supported standing misses use a checked attacker whiff.
+        Preserve valid hit contact and timed flinches for every reviewed variant.
+        Initial stationary verification: 438 focused rule/UI/actual-rig/host
+        cases and three frontend-packaging cases pass, with scoped formatting/lint/type/layer
+        checks. All four relocated hit variants react from either side of the
+        target. Native cosmetic previews confirmed a 0.35-tile vertical hop
+        with no horizontal travel, return to the same space and a timed hit
+        flinch; these previews did not commit rolls or spend resources.
+        Whole-body polish uses the authored takeoff, tuck and landing instead of
+        holding the entering guard above the waist. The arms return toward
+        guard as the knees absorb landing, keeping the full-body hop compact.
+        The wizard resumes its neutral hands-down ready stance afterward;
+        raised casting poses no longer loop while waiting. The sway measures
+        blade travel and adds a torso turn and mild grounded knee load while
+        keeping both feet planted. Exact posed-skin bounds
+        accelerate fitting and the full swept clearance test; a fresh space check guards against
+        newly introduced obstructions. Native cosmetic preview preparation
+        measured 0.40–1.86 seconds across four sword variants; one previously
+        measured 14.17 seconds on the same review map. The AC-20 Sword Target,
+        saved positions and resources were unchanged.
+        Polish verification: 56 final actual-rig cases, 11 actual-host cases,
+        205 related guard/rules/UI cases and three frontend-packaging cases passed.
+        Directional sway/caster follow-up: the native preview measured about
+        15 degrees of torso turn and a 0.034-tile hip dip without foot travel.
+        Four sword misses prepared in 0.47–1.94 seconds. The facing-caster
+        standing cut keeps a close path that clears through recovery.
+        Verification: 263 combat cases, 11 actual-host cases, three packaging
+        cases and the final 14-case paired-miss matrix passed; the stance
+        derivative and source manifest match.
+        User accepted the reviewed stationary responses and caster idle.
+        Legacy paired intents load as stationary responses, not the rejected
+        walking sequence.
+        Matched unarmed defences, visible shield models/blocks and supported
+        armor/magic deflections remain open. Shove remains last.
+  - [ ] **Owner reaction popouts** - **Needs review; implementation and
+        verification complete (2026-12-12).** Assigned owners and the DM receive an actionable popout,
+        including player-owned targets and eligible off-view owned characters.
+        Confirm through existing owner/view/action authority. Later/Escape
+        snoozes, never passes; a pending-reaction button reopens it. Stale
+        dialogs close after another controller resolves the exchange. Native DM
+        and authenticated owner popouts were verified without opening the
+        defender sheet; owner Shield finalized a total-14 attack as a miss at
+        AC 15, with one slot and Reaction spent. New user review remains open.
+        Combined verification: 359 focused Jest cases plus ten frontend-packaging
+        cases, scoped JS/CSS lint, types, layering and deterministic assets.
+  - [x] **Current equipment-aware unarmed presentation** - **Accepted for the
+        current stage (2026-12-12); further polish is non-blocking.** **Policy updated and verified
+        (2026-12-12):** newly committed unarmed attacks kick whenever any weapon
+        is equipped; only weaponless combatants punch. Keep older committed
+        left-hand strikes compatible instead of rerolling saved visuals.
+        Policy verification: 47 focused unit/actual-host cases pass, including
+        both editions, Shield outcomes, unequipped weapons and saved compatibility.
+        Three Source motions form the
+        deterministic 546,224-byte rig-only UAL1-Unarmed subset. Occupied arms
+        hold their entering guard on per-token retargeted clips; do not mutate
+        shared source clips, equipment or unarmed rules/resources. Actual-rig
+        tests cover striking-limb dominance, preparation and guard recovery.
+        Native left-fist travel was 0.249 tile with the sword hand at 0.00383;
+        full-hands kick foot travel was 0.737 tile, hands below 0.0011. Both
+        kept their visible weapon and equipment.
+        **Contact correction implemented and verified (2026-12-12):**
+        user review found the
+        fist did not reach the target and no hit reaction played. The earlier
+        limb-selection checks were not contact acceptance. Implemented measured
+        fist/foot contact, finalized outcomes, authored approach/recovery and
+        correctly timed defender reactions. Punches close reach with authored
+        lower-body stepping, finish the strike, and retrace the same approach.
+        Hits use actual striking skin; misses remain in place without a fake hit
+        reaction. Native visual inspection confirmed connected left/right
+        punches and kicks, a real recoil, 0.0019-tile fist/skin gap and unchanged HP.
+        User accepted the current tested presentation as good enough for now.
+        This does not close unreviewed appearances or broader attack families.
+        Verification: 386 focused Jest cases plus ten frontend-packaging cases,
+        scoped lint/types/layering, actual posed-skin geometry, miss/no-reaction
+        checks, uneven-frame blade compatibility and punch approach/return paths.
+        The new isolated review campaign is **Measured Unarmed Contact (2024)**,
+        with a real AC-0 dummy, manual HP and ten Sword Tester attacks.
+  - [ ] **Shove animation (last attack-animation priority)** - After the
+        remaining attack/contact/defence choreography above, add a reviewed
+        shove preparation, push and recovery presentation. Reuse the existing
+        edition-specific Shove action and committed outcome; do not invent
+        damage, forced movement, conditions or an extra attack from the clip.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,
@@ -3383,6 +4141,13 @@ and locally verified. Players use native movement, turns, attacks, casting and
 flight rather than an unrestricted scene-save API. Remaining regressions,
 broader combat/visibility acceptance and end-to-end internet deployment are
 tracked below; this is not a claim of production readiness.
+
+- [x] **Keyless local development startup** - Open the local DM
+      workspace without a host access key through the standard development
+      commands. Keep keyless mode restricted to direct loopback development;
+      preserve hosted authentication, player invitations, session cookies and CSRF.
+      Verified 36 focused tests, lint, layering, type contracts and fresh browser
+      startup directly into the campaign picker without a host-key prompt.
 
 - [x] **Resolve cloud observer-subscription test timeouts** - The two
       [participant projection regressions](./tests/cloud/ParticipantProjection.test.js)

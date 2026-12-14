@@ -1,0 +1,326 @@
+import {
+  combatVisualForUse,
+  copyCombatVisual,
+} from '../../../../../src/entities/characters/combat/ActionVisuals.js';
+import { getManualAction } from '../../../../../src/config/HumanoidActionCatalog.js';
+import { getTokenCommand, TOKEN_COMMANDS } from '../../../../../src/config/TokenCommandConfig.js';
+import {
+  validatePlayerCommandAcknowledgement,
+  validatePlayerVisual,
+  scopePlayerReceipt,
+} from '../../../../../src/campaigns/PlayerPublicProtocol.js';
+
+const entries = new Map(
+  [
+    ['sword', 'longswords'],
+    ['axe', 'battleaxes'],
+    ['dagger', 'daggers'],
+    ['revised-sword', 'weapon:longsword'],
+    ['revised-axe', 'weapon:battleaxe'],
+    ['revised-dagger', 'weapon:dagger'],
+    ['club', 'clubs'],
+    ['greatsword', 'greatswords'],
+    ['pick', 'war-picks'],
+  ].map(([id, proficiency]) => [id, { weapon: { proficiency, range: 'melee', properties: [] } }])
+);
+const character = (entryId) => ({
+  equipment: [{ id: 'equipped', entryId, equipped: true }],
+});
+const attack = (sequence, mode = 'melee') => ({
+  kind: 'weapon',
+  itemId: 'equipped',
+  sequence,
+  roll: { attack: true },
+  targetingSelection: { mode },
+});
+
+test.each([
+  [[], 'combat-unarmed-right'],
+  [['sword'], 'combat-unarmed-kick'],
+  [['dagger'], 'combat-unarmed-kick'],
+  [['club'], 'combat-unarmed-kick'],
+  [['revised-sword'], 'combat-unarmed-kick'],
+  [['sling'], 'combat-unarmed-kick'],
+  [['shield'], 'combat-unarmed-right'],
+  [['sword', 'shield'], 'combat-unarmed-kick'],
+  [['sword', 'dagger'], 'combat-unarmed-kick'],
+  [['greatsword'], 'combat-unarmed-kick'],
+])(
+  'unarmed attacks with equipped %j kick when armed and punch when weaponless',
+  (equipment, expected) => {
+    const catalog = new Map(entries);
+    catalog.set('shield', { equipmentType: 'shield' });
+    catalog.set('sling', { weapon: { range: 'ranged', properties: [] } });
+    catalog.set('greatsword', {
+      weapon: { proficiency: 'greatswords', range: 'melee', properties: ['two-handed'] },
+    });
+    const equipped = {
+      equipment: equipment.map((entryId, index) => ({
+        id: `item-${index}`,
+        entryId,
+        equipped: true,
+      })),
+    };
+    const action = {
+      id: 'attack:unarmed',
+      kind: 'weapon',
+      roll: { attack: true },
+      sequence: 'committed-unarmed',
+    };
+    const visual = combatVisualForUse(action, equipped, catalog);
+    expect(visual.actionId).toBe(expected);
+    expect(combatVisualForUse({ ...action, visual }, character('sword'), catalog)).toEqual(visual);
+  }
+);
+
+test('a carried but unequipped weapon does not replace a weaponless punch', () => {
+  const carried = character('sword');
+  carried.equipment[0].equipped = false;
+  expect(
+    combatVisualForUse({ kind: 'weapon', roll: { attack: true } }, carried, entries).actionId
+  ).toBe('combat-unarmed-right');
+});
+
+test('previously committed left-hand strikes remain readable without choosing a new motion', () => {
+  const visual = { actionId: 'combat-unarmed-left', animationKey: 'combatUnarmedLeft' };
+  expect(
+    combatVisualForUse(
+      { kind: 'weapon', roll: { attack: true }, visual },
+      character('sword'),
+      entries
+    )
+  ).toEqual(visual);
+});
+
+test.each(['sword', 'axe', 'dagger', 'revised-sword', 'revised-axe', 'revised-dagger'])(
+  '%s uses compatible shared cuts without immediate repetitions or client-side rerolls',
+  (weapon) => {
+    let previous = null;
+    const seen = new Set();
+    for (let index = 0; index < 24; index++) {
+      const action = attack(`committed-strike-${index}`);
+      const selected = combatVisualForUse(action, character(weapon), entries, previous);
+      expect(selected.actionId).toMatch(/^combat-blade-/);
+      expect(selected).toEqual(combatVisualForUse(action, character(weapon), entries, previous));
+      if (weapon.includes('dagger')) expect(selected.actionId).toBe('combat-blade-cycle-a');
+      else expect(selected.actionId).not.toBe(previous?.actionId);
+      const command = getTokenCommand(selected.actionId);
+      expect(getManualAction(selected.actionId).animation.key).toBe(selected.animationKey);
+      expect(command.hidden).toBe(true);
+      expect(TOKEN_COMMANDS.find((entry) => entry.id === 'actions').subActions).not.toContain(
+        command
+      );
+      seen.add(selected.actionId);
+      previous = selected;
+    }
+    expect(seen.size).toBe(weapon.includes('dagger') ? 1 : 4);
+  }
+);
+
+test.each(['club', 'greatsword', 'pick'])(
+  '%s does not borrow the reviewed one-handed blade pool',
+  (weapon) => {
+    expect(combatVisualForUse(attack('committed-attack'), character(weapon), entries)).toEqual({
+      actionId: 'action-sword-strike',
+      animationKey: 'actionSwordStrike',
+    });
+  }
+);
+
+test('a thrown dagger uses the ranged path instead of a one-handed melee cut', () => {
+  expect(
+    combatVisualForUse(attack('thrown-dagger', 'thrown'), character('dagger'), entries)
+  ).toEqual({ actionId: 'action-ranged-attack', animationKey: 'actionRangedAttack' });
+});
+
+test('a committed visual is reused exactly, and invalid saved variants fail explicitly', () => {
+  const action = attack('first-strike');
+  const visual = combatVisualForUse(action, character('sword'), entries);
+  expect(
+    combatVisualForUse({ ...action, visual }, character('axe'), entries, {
+      actionId: visual.actionId,
+    })
+  ).toEqual(visual);
+  expect(() =>
+    combatVisualForUse(
+      { ...action, visual: { ...visual, animationKey: 'actionCastQuick' } },
+      character('sword'),
+      entries
+    )
+  ).toThrow(/visual/i);
+  expect(() =>
+    combatVisualForUse({ ...action, sequence: undefined }, character('sword'), entries)
+  ).toThrow(/sequence/i);
+});
+
+test('the chosen blade variant passes both command acknowledgements and shared presentation validation', () => {
+  const visual = combatVisualForUse(attack('wire-strike'), character('sword'), entries);
+  const acknowledgement = {
+    version: 1,
+    campaignId: 'campaign-melee',
+    actorId: 'player-melee',
+    commandId: 'committed-melee-command',
+    outcome: 'applied',
+    applied: { sceneRevision: 1, charactersRevision: 1 },
+    receipt: {
+      kind: 'action.use',
+      tokenId: 'attacker',
+      actionId: 'attack:equipped',
+      cost: 'attack',
+      sequence: 'wire-strike',
+      visual,
+    },
+  };
+  expect(validatePlayerCommandAcknowledgement(acknowledgement)).toBe(acknowledgement);
+  const presentation = {
+    commandId: acknowledgement.commandId,
+    kind: 'emote',
+    tokenId: 'attacker',
+    ...visual,
+    placement: {
+      mapId: 'map-main',
+      gridX: 0,
+      gridY: 0,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } },
+    },
+  };
+  expect(validatePlayerVisual(presentation)).toBe(presentation);
+  const paired = {
+    ...visual,
+    resolution: { targetId: 'defender', result: 'hit' },
+    contact: {
+      targetId: 'defender',
+      result: 'hit',
+      origin: { x: 1.5, y: 0, z: 0.5 },
+      mapId: 'map-main',
+      facingAngle: Math.PI,
+      weapon: 'sword',
+    },
+  };
+  acknowledgement.receipt.visual = paired;
+  expect(validatePlayerCommandAcknowledgement(acknowledgement)).toBe(acknowledgement);
+  const pairedEntry = { ...presentation, ...paired };
+  expect(validatePlayerVisual(pairedEntry)).toBe(pairedEntry);
+  const copied = copyCombatVisual(paired);
+  paired.contact.origin.x = 2.5;
+  expect(copied.contact.origin.x).toBe(1.5);
+  paired.resolution.result = 'miss';
+  expect(() => validatePlayerCommandAcknowledgement(acknowledgement)).toThrow(/visual/i);
+  acknowledgement.receipt.visual = { actionId: 'action-wave', animationKey: 'actionWave' };
+  expect(() => validatePlayerCommandAcknowledgement(acknowledgement)).toThrow(/visual/i);
+});
+
+test('a matched miss remains a miss through copying and shared validation, without accepting a forged hit or response', () => {
+  const visual = {
+    actionId: 'combat-blade-cycle-a',
+    animationKey: 'combatBladeCycleStep',
+    resolution: { targetId: 'defender', result: 'miss' },
+    defence: {
+      targetId: 'defender',
+      result: 'miss',
+      origin: { x: 1.5, y: 0, z: 0.5 },
+      mapId: 'map-main',
+      facingAngle: Math.PI,
+      weapon: 'sword',
+      actionId: 'combat-evasion',
+      profile: 'upper',
+    },
+  };
+  const copied = copyCombatVisual(visual);
+  const presentation = {
+    ...copied,
+    commandId: 'committed-dodge-command',
+    kind: 'emote',
+    tokenId: 'attacker',
+    placement: {
+      mapId: 'map-main',
+      gridX: 0,
+      gridY: 0,
+      facingAngle: 0,
+      pose: { kind: 'ground', world: { x: 0.5, y: 0, z: 0.5 } },
+    },
+  };
+  expect(validatePlayerVisual(presentation)).toBe(presentation);
+  visual.defence.origin.x = 2.5;
+  expect(copied.defence.origin.x).toBe(1.5);
+  expect(() =>
+    copyCombatVisual({ ...copied, resolution: { targetId: 'defender', result: 'hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...copied, defence: { ...copied.defence, actionId: 'action-hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...copied, defence: { ...copied.defence, profile: 'low' } })
+  ).toThrow(/visual/);
+  const legacy = { ...copied, defence: { ...copied.defence, actionId: 'action-dodge' } };
+  delete legacy.defence.profile;
+  expect(copyCombatVisual(legacy)).toEqual(legacy);
+  expect(() =>
+    copyCombatVisual({ ...copied, contact: { ...copied.defence, result: 'hit' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    validatePlayerVisual({
+      ...presentation,
+      defence: { ...copied.defence, mapId: 'hidden-map' },
+    })
+  ).toThrow(/paired/i);
+});
+
+test.each(['hit', 'miss'])(
+  'a later %s receipt cannot expose paired target details once that target is hidden',
+  (outcome) => {
+    const previousClone = globalThis.structuredClone;
+    globalThis.structuredClone = (value) => JSON.parse(JSON.stringify(value));
+    try {
+      const visual = {
+        actionId: 'combat-blade-cycle-a',
+        animationKey: 'combatBladeCycleStep',
+        resolution: { targetId: 'hidden-target', result: outcome },
+        [outcome === 'hit' ? 'contact' : 'defence']: {
+          targetId: 'hidden-target',
+          result: outcome,
+          origin: { x: 1.5, y: 0, z: 0.5 },
+          mapId: 'map-main',
+          facingAngle: Math.PI,
+          weapon: 'sword',
+          ...(outcome === 'miss' ? { actionId: 'action-dodge' } : {}),
+        },
+      };
+      const receipt = { kind: 'action.use', tokenId: 'attacker', visual };
+      const state = { maps: [{ id: 'map-main' }], publicScene: { actors: [{ id: 'attacker' }] } };
+      expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
+      expect(receipt.visual).toEqual(visual);
+      state.publicScene.actors.push({ id: 'hidden-target' });
+      expect(scopePlayerReceipt(receipt, state).visual).toEqual(visual);
+      state.maps = [];
+      expect(scopePlayerReceipt(receipt, state).visual).toBeUndefined();
+    } finally {
+      if (previousClone === undefined) delete globalThis.structuredClone;
+      else globalThis.structuredClone = previousClone;
+    }
+  }
+);
+
+test('paired unarmed contacts accept only the committed limb and cannot smuggle a weapon strike', () => {
+  const visual = {
+    actionId: 'combat-unarmed-left',
+    animationKey: 'combatUnarmedLeft',
+    resolution: { targetId: 'target', result: 'hit' },
+    contact: {
+      targetId: 'target',
+      result: 'hit',
+      origin: { x: 1.5, y: 0, z: 0.5 },
+      mapId: 'map-main',
+      facingAngle: 0,
+      limb: 'left-hand',
+    },
+  };
+  expect(copyCombatVisual(visual)).toEqual(visual);
+  expect(() =>
+    copyCombatVisual({ ...visual, contact: { ...visual.contact, limb: 'right-hand' } })
+  ).toThrow(/visual/);
+  expect(() =>
+    copyCombatVisual({ ...visual, contact: { ...visual.contact, weapon: 'sword' } })
+  ).toThrow(/visual/);
+});

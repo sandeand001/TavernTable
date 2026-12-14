@@ -7,9 +7,38 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { reconcileBuildingScene } from '../../../src/campaigns/BuildingAssembly.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
+import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
+
+test('a rope publishes only its local visible fixture binding and validates that reference', () => {
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const world = CampaignWorld.fromScene(createRopeTravelScene(), { ruleset: '2014', library });
+  const rope = world.getLogicalPassages().find(({ kind }) => kind === 'rope');
+  const [lower, upper] = rope.ends;
+  const assets = playerRenderAssets(world, lower.mapId);
+  const passage = assets.logicalPassages.find(({ id }) => id === rope.id);
+  const volume = assets.maps
+    .find(({ id }) => id === lower.mapId)
+    .terrain.geometry.volumes.find(
+      ({ id, operation }) => operation === 'add' && id.includes(':shaft:rope:')
+    );
+  expect(passage.ropeVolumeId).toBe(volume.id);
+  expect(JSON.stringify(assets)).not.toContain(upper.mapId);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  for (const change of [{ ropeVolumeId: 'missing-rope' }, { kind: 'ladder' }]) {
+    const invalid = JSON.parse(JSON.stringify(assets));
+    Object.assign(
+      invalid.logicalPassages.find(({ id }) => id === rope.id),
+      change
+    );
+    expect(() => validatePlayerAssets(invalid)).toThrow(/floor connection/i);
+  }
+  const legacy = JSON.parse(JSON.stringify(assets));
+  delete legacy.logicalPassages.find(({ id }) => id === rope.id).ropeVolumeId;
+  expect(() => validatePlayerAssets(legacy)).not.toThrow();
+});
 
 function fixture() {
   const maps = new Map(

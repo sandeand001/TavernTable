@@ -40,6 +40,38 @@ function fixture() {
   return { ...options, options, map, library, second, creature };
 }
 
+test('burrowing shows only the active owned marker and never reveals another underground creature', () => {
+  const { options } = fixture();
+  const hero = options.creatures[0];
+  options.creatures[1].pose = { kind: 'burrow', world: { x: 1.5, y: -0.34, z: 1.5 } };
+  expect(playerCreatureVisibility(options).visible.map(({ id }) => id)).not.toContain('near');
+  hero.pose = { kind: 'burrow', world: { x: 0.5, y: -0.34, z: 1.5 } };
+  const sight = playerCreatureVisibility(options);
+  expect(sight.visible.map(({ id }) => id)).toEqual(['hero']);
+  expect([...sight.visibleMapIds]).toEqual(['map-main']);
+});
+
+test('squeezing sight stays below the measured low ceiling rather than using standing eyes', () => {
+  const { options, world, library } = fixture();
+  const geometry = new TerrainGeometry({
+    widthFeet: 25,
+    depthFeet: 25,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'low-ceiling',
+    bounds: { min: { x: 0, y: 3.3, z: 0 }, max: { x: 25, y: 4.3, z: 25 } },
+  });
+  const checkpoint = world.save();
+  checkpoint.creatures = [];
+  checkpoint.maps[0].terrain.geometry = geometry.save();
+  world.acceptCheckpoint(checkpoint);
+  for (const creature of options.creatures) creature.movement.squeezing = true;
+  expect(playerCreatureVisibility({ ...options, library }).visible.map(({ id }) => id)).toContain(
+    'near'
+  );
+});
+
 test('only the active assigned creature supplies sight, not the combined party or camera', () => {
   const { options, world, map, second, creature } = fixture();
   const geometry = new TerrainGeometry({

@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-CombatStances.glb",
+  "bytes": 824368,
+  "sha256": "ed533eee153991162a21d2f237cd101bca88729b6aab1a128aeadd9e4cf41721",
+  "clips": [
+    {
+      "name": "Sword_Heavy_A",
+      "sources": [
+        "Sword_Heavy_A"
+      ],
+      "sourceDurations": [
+        0.7333333492279053
+      ],
+      "duration": 0.7333333492279053
+    },
+    {
+      "name": "Bow_Aim_Neutral",
+      "sources": [
+        "Bow_Aim_Neutral"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5
+    },
+    {
+      "name": "Idle_Shield_Loop",
+      "sources": [
+        "Idle_Shield_Loop"
+      ],
+      "sourceDurations": [
+        2.5
+      ],
+      "duration": 2.5
+    }
+  ]
+}

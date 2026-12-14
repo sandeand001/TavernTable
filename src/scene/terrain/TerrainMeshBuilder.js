@@ -2,6 +2,12 @@
 
 import { GRID_CONFIG } from '../../config/GameConstants.js';
 
+export function difficultGroundColor(hex) {
+  const channel = (shift) =>
+    Math.round(((hex >> shift) & 255) * 0.35 + ((0xc98e42 >> shift) & 255) * 0.65);
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+}
+
 export class TerrainMeshBuilder {
   // ── Constructor ───────────────────────────────────────────────────
 
@@ -25,6 +31,7 @@ export class TerrainMeshBuilder {
     getCellVisible,
     getWallVisible,
     renderHiddenCellWalls = true,
+    movementTerrain = null,
   }) {
     if (!three) throw new Error('Three namespace required');
     if (!Number.isInteger(cols) || !Number.isInteger(rows)) {
@@ -145,7 +152,17 @@ export class TerrainMeshBuilder {
             [baseX + ts, topY, baseZ + ts],
             [baseX, topY, baseZ + ts]
           );
-          pushColor4(r, g, b);
+          if (
+            colors &&
+            movementTerrain?.isDifficult({
+              x: (gx + 0.5) * 5,
+              y: (topY * 5) / ts,
+              z: (gy + 0.5) * 5,
+            })
+          ) {
+            const painted = new three.Color(difficultGroundColor(hex));
+            pushColor4(painted.r, painted.g, painted.b);
+          } else pushColor4(r, g, b);
         }
 
         // Helper to add a vertical wall if neighbor lower (or OOB -> treat neighbor elev = 0)

@@ -1,5 +1,14 @@
 import CampaignWorld, { focusCampaignSceneView } from './CampaignWorld.js';
 import CombatSession from '../entities/characters/CombatSession.js';
+import { createMovementMediaContext, waterRequiresSwimming } from '../terrain/MovementMedia.js';
+import { planSurfaceClimb, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
+import { planSurfaceClimbApproach } from './CampaignSurfaceApproach.js';
+import { postureChangeAvailability } from '../entities/creatures/movement/postureClearance.js';
+import {
+  createMediumMovementContext,
+  planMediumTransition,
+  planPhysicalMediumMovement,
+} from '../entities/creatures/movement/physicalMediumMovement.js';
 import {
   getTokenConditions,
   getTokenMovementSettings,
@@ -9,6 +18,13 @@ import {
   getMovementRoute,
   setTokenMovementSettings,
   closestMovementCandidate,
+  creatureBodyDimensions,
+  getTokenBodyDimensions,
+  groundMovementCostMultiplier,
+  movementTerrainPolicy,
+  getTokenMovementBudgetMode,
+  getTokenTravelMode,
+  squeezingMovementTax,
 } from '../entities/creatures/TokenMovement.js';
 import { encodeScene } from './CampaignScene.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../terrain/SurfaceNavigation.js';
@@ -52,6 +68,10 @@ import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
 import { connectionTravelCost } from './CampaignTravel.js';
 import { mapLocationId } from './CampaignLocations.js';
 import { combatVisualForUse } from '../entities/characters/combat/ActionVisuals.js';
+import {
+  defenceRequestFor,
+  pendingBladeDefence,
+} from '../entities/characters/combat/DefensiveDecisions.js';
 import { blocksCreatureMovement, movementCellBlocker } from '../terrain/PlaceableCollision.js';
 import {
   furnitureAtFloor,
@@ -69,6 +89,11 @@ import {
   logicalPassageLandingOccupied,
   requiresLogicalLandingClearance,
 } from './CampaignLogicalPassageTravel.js';
+import {
+  movementDifficultTerrainAreas,
+  createMovementTerrainResolver,
+} from '../entities/creatures/movement/movementTerrain.js';
+import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -110,9 +135,26 @@ export function gameplayRuntime(
   undo = new Map(),
   world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library })
 ) {
-  return {
+  const runtime = {
     world,
     ...combatRuntime(scene, library, undo, (actor) => world.getLocationId(actor.mapId)),
+  };
+  runtime.combat.standingClearance = (actor, character) =>
+    postureChangeAvailability(postureGeometryContext(runtime, actor), actor, {
+      standing: true,
+      character,
+    });
+  return runtime;
+}
+
+function postureGeometryContext(runtime, actor) {
+  const map = runtime.world.getMapSnapshot(actor.mapId);
+  return {
+    campaignWorld: runtime.world,
+    campaignMapId: actor.mapId,
+    placedTokens: runtime.actors,
+    spatial: { tileWorldSize: map.grid.tileWorldSize },
+    terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
   };
 }
 
@@ -132,6 +174,9 @@ function combatRuntime(scene, library, undo, getLocationId) {
       facingAngle: saved.facingAngle,
       movementSettings: { ...saved.movement },
       flightActive: saved.pose.kind === 'flight',
+      swimActive: saved.pose.kind === 'swim',
+      burrowActive: saved.pose.kind === 'burrow',
+      ...(saved.pose.kind === 'grip' ? { surfaceHold: copy(saved.pose.grip) } : {}),
       ...(saved.pose.bunk ? { bunk: copy(saved.pose.bunk) } : {}),
     };
     if (saved.characterId) linkTokenCharacter(actor, library, saved.characterId);
@@ -181,13 +226,20 @@ export function playerGameplayState(
       version: 1,
       commands: [...PLAYER_COMMAND_KINDS],
       ownedTokens: [],
+      defenceRequests: [],
       turn: null,
     };
   const runtime = gameplayRuntime(scene, library, undo, world);
   const owned = new Set(ownedIds);
+  const pending = pendingBladeDefence(runtime.combat);
+  const defender = runtime.actors.find(
+    (actor) => actor.id === pending?.visual.resolution.targetId && owned.has(actor.characterSheetId)
+  );
+  const defence = defender ? defenceRequestFor(runtime.combat, defender) : null;
   return {
     version: 1,
     commands: [...PLAYER_COMMAND_KINDS],
+    defenceRequests: defence ? [defence] : [],
     turn: runtime.combat.active
       ? {
           active: true,
@@ -219,9 +271,15 @@ export function playerGameplayState(
           connectedObserver: !observerSight || observerSight.tokenId === actor.id,
         });
         const status = runtime.combat.status(actor);
-        const movement = playerMovementBudget(runtime.combat, actor);
-        const permittedTurn = !status.active || status.isTurn;
+        const movement = playerMovementBudget(
+          runtime.combat,
+          actor,
+          getTokenMovementBudgetMode(actor)
+        );
+        const defencePending = runtime.combat.hasPendingDefence();
+        const permittedTurn = (!status.active || status.isTurn) && !defencePending;
         const saved = scene.creatures.find((entry) => entry.id === actor.id);
+        const climbing = runtime.combat.climbingMovementBudget(actor);
         const canEmote = canPlayerEmote(
           saved,
           library.get(actor.characterSheetId),
@@ -276,18 +334,40 @@ export function playerGameplayState(
               landing,
               runtime.actors.filter((entry) => entry !== actor)
             ));
-        const supportedPose = saved.pose.kind === 'ground' || (flying && flight.allowed);
+        const supportedPose =
+          saved.pose.kind === 'ground' ||
+          (flying && flight.allowed) ||
+          ['swim', 'burrow'].includes(saved.pose.kind);
         const canMove =
           permittedTurn &&
           !status.busy &&
           !status.downed &&
           movement.remaining > 0 &&
           supportedPose;
+        const canStepOff =
+          saved.pose.kind === 'ground' &&
+          canMove &&
+          runtime.world
+            .getOutdoorWalkAccesses(actor.mapId)
+            .some(
+              (access) =>
+                access.stepOffFeet &&
+                isOutdoorWalkReached(
+                  actor,
+                  access,
+                  runtime.world.getMap(actor.mapId).grid.tileWorldSize
+                ) &&
+                Math.abs(
+                  (actor.world.y * 5) / runtime.world.getMap(actor.mapId).grid.tileWorldSize -
+                    access.pointFeet.y
+                ) < 1e-5
+            );
         const canTraverse =
           permittedTurn &&
           !status.busy &&
           !status.downed &&
-          (supportedPose || ['ledge', 'grip'].includes(saved.pose.kind));
+          ((supportedPose && !['swim', 'burrow'].includes(saved.pose.kind)) ||
+            ['ledge', 'grip'].includes(saved.pose.kind));
         const moveCode = canMove
           ? 'allowed'
           : !permittedTurn
@@ -299,8 +379,15 @@ export function playerGameplayState(
                 : status.downed
                   ? 'downed'
                   : 'movement-unavailable';
+        const difficultTerrainAreas = movementDifficultTerrainAreas({
+          campaignWorld: runtime.world,
+          campaignMapId: actor.mapId,
+          spatial: { tileWorldSize: runtime.world.getMapSnapshot(actor.mapId).grid.tileWorldSize },
+          placedTokens: runtime.actors,
+        });
         return {
           tokenId: actor.id,
+          ...(difficultTerrainAreas.length ? { difficultTerrainAreas } : {}),
           ...(runtime.world.getMovementRules().walking === 'physical'
             ? { walkingMetric: 'physical' }
             : {}),
@@ -334,6 +421,45 @@ export function playerGameplayState(
             },
             facing: { allowed: true, code: 'allowed' },
             'movement.settings': { allowed: true, code: 'allowed' },
+            'medium.enter': {
+              allowed: permittedTurn && !status.busy && saved.pose.kind === 'ground',
+              code: 'medium-availability',
+              reason:
+                'The host checks adjacent water, marked earth, body clearance and exact movement costs',
+            },
+            'medium.move': {
+              allowed:
+                permittedTurn &&
+                !status.busy &&
+                ['swim', 'burrow'].includes(saved.pose.kind) &&
+                movement.remaining > 0,
+              code: 'medium-availability',
+            },
+            'medium.depth': {
+              allowed:
+                permittedTurn &&
+                !status.busy &&
+                ['swim', 'burrow'].includes(saved.pose.kind) &&
+                movement.remaining > 0,
+              code: 'medium-availability',
+            },
+            'medium.exit': {
+              allowed:
+                permittedTurn && !status.busy && ['swim', 'burrow'].includes(saved.pose.kind),
+              code: 'medium-availability',
+            },
+            'surface.climb': {
+              allowed:
+                permittedTurn &&
+                !status.busy &&
+                !status.downed &&
+                ['ground', 'grip', 'ledge'].includes(saved.pose.kind) &&
+                !getTokenConditions(actor).includes('prone') &&
+                climbing.allowanceFeet > 0,
+              code: 'climb-availability',
+              reason:
+                'The host checks the authored wall, body clearance and declared climbing allowance',
+            },
             roll: { allowed: true, code: 'allowed' },
             'flight.takeoff': {
               visible: !flying && movementSpeed(flightCharacter, 'fly') > 0,
@@ -346,15 +472,15 @@ export function playerGameplayState(
             'flight.lower': { ...elevationAvailability },
             'flight.drop': {
               visible: canRelease,
-              allowed: canRelease && !!clearLanding,
+              allowed: (canRelease && !!clearLanding) || canStepOff,
               code:
-                canRelease && clearLanding
+                (canRelease && clearLanding) || canStepOff
                   ? 'allowed'
                   : canRelease
                     ? 'landing-unavailable'
                     : 'flight-unavailable',
               reason:
-                canRelease && clearLanding
+                (canRelease && clearLanding) || canStepOff
                   ? null
                   : canRelease
                     ? 'There is no clear landing below'
@@ -386,13 +512,18 @@ export function playerGameplayState(
               reason: canTraverse ? null : 'Choose a supported actor pose on an eligible turn',
             },
             'turn.end': {
-              allowed: status.isTurn && !status.busy,
-              code: status.isTurn && !status.busy ? 'allowed' : 'not-your-turn',
+              allowed: status.isTurn && !status.busy && !defencePending,
+              code: defencePending
+                ? 'defence-pending'
+                : status.isTurn && !status.busy
+                  ? 'allowed'
+                  : 'not-your-turn',
             },
             remove: {
               allowed:
                 !status.active &&
                 !status.busy &&
+                !defencePending &&
                 saved.pose.kind === 'ground' &&
                 !library.get(actor.characterSheetId).concentration &&
                 !runtime.combat.effects.some(
@@ -419,10 +550,27 @@ export function playerGameplayState(
             availableActions.map((action) => runtime.combat.targeting.publicAction(actor, action))
           ),
           canUndo: status.canUndo,
+          armorClass: runtime.combat.effectiveArmorClass(actor),
           movement: {
             spentFeet: movement.spent,
             remainingFeet: movement.remaining,
             allowanceFeet: movement.total,
+            ...(runtime.world.getMovementRules().walking === 'physical' &&
+            ['ground', 'grip', 'ledge'].includes(saved.pose.kind)
+              ? {
+                  groundAllowanceFeet: climbing.groundAllowanceFeet,
+                  climbAllowanceFeet: climbing.climbAllowanceFeet,
+                }
+              : {}),
+            ...(['swim', 'burrow'].includes(saved.pose.kind)
+              ? (() => {
+                  const budget = runtime.combat.specialMovementBudget(actor, saved.pose.kind);
+                  return {
+                    groundAllowanceFeet: budget.groundAllowanceFeet,
+                    specialAllowanceFeet: budget.specialAllowanceFeet,
+                  };
+                })()
+              : {}),
           },
         };
       }),
@@ -440,6 +588,7 @@ export async function movePlayerActor(
     useSlowFall,
     diceColor,
     closest = false,
+    fallFromEdge = false,
     world,
     ownerFreeRoam = false,
     groundBatch = false,
@@ -458,6 +607,16 @@ export async function movePlayerActor(
     throw gameplayError('Choose a valid destination on this actor map', 'invalid-destination');
   if (groundBatch && (runtime.combat.active || saved.pose.kind !== 'ground'))
     throw gameplayError('This route requires a separate world command', 'ground-batch-unavailable');
+  if (
+    fallFromEdge &&
+    (ownerFreeRoam ||
+      groundBatch ||
+      saved.pose.kind !== 'ground' ||
+      runtime.world.getMovementRules().walking !== 'physical' ||
+      !target.surface ||
+      target.bunk)
+  )
+    throw gameplayError('Choose a lower floor from a grounded Physical pose', 'edge-unavailable');
   if (
     target.bunk !== undefined &&
     (!validBunk(target.bunk) || saved.pose.kind !== 'ground' || closest)
@@ -511,6 +670,10 @@ export async function movePlayerActor(
     if (levels.length === 1) bunk.level = levels[0];
   }
   const distanceMetric = runtime.world.getMovementRules().walking;
+  const dimensions = getTokenBodyDimensions(actor, null, {
+    size: distanceMetric === 'physical' ? (actor.creatureSize ?? 'medium') : 'medium',
+  });
+  const policy = movementTerrainPolicy(actor, { ruleset: library.ruleset });
   const occupied = [];
   const unit = map.grid.tileWorldSize / 5;
   for (const other of runtime.actors) {
@@ -561,10 +724,15 @@ export async function movePlayerActor(
         campaignMapId: actor.mapId,
         spatial: { tileWorldSize: map.grid.tileWorldSize },
         terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+        placedTokens: runtime.actors,
       },
       furnitureAtFloor(furniture, actor.world),
       {
         arrivingFurniture: requestedFurniture,
+        bodyHeightFeet: dimensions.height,
+        bodyRadiusFeet: dimensions.width / 2,
+        movementPolicy: policy,
+        avoidDeepWater: distanceMetric === 'physical',
         ...(distanceMetric === 'physical'
           ? {
               occupied,
@@ -585,7 +753,10 @@ export async function movePlayerActor(
       ? getTokenMovementSettings(actor).speed
       : playerMovementBudget(runtime.combat, actor).remaining,
     prone: getTokenConditions(actor).includes('prone'),
+    costMultiplier: groundMovementCostMultiplier(actor, library.ruleset),
     distanceMetric,
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
     goal:
       distanceMetric === 'physical' && requestedFurniture
         ? Object.fromEntries(
@@ -628,7 +799,7 @@ export async function movePlayerActor(
       throw gameplayError('Choose a valid supported floor surface', 'invalid-destination');
     const support = range.geometry.findSupport(x, z, {
       belowFeet: y + 1e-5,
-      clearanceFeet: 5,
+      clearanceFeet: range.bodyHeightFeet,
       surfaceId: id,
     });
     if (!support || Math.abs(support.heightFeet - y) > 1e-4)
@@ -654,7 +825,53 @@ export async function movePlayerActor(
     : target;
   const physical = range.distanceMetric === 'physical' && !requestedFurniture && !bunk;
   let route;
-  if (physical) {
+  if (fallFromEdge && physical) {
+    const goal = {
+      x: selectedSurface.x * unit,
+      y: selectedSurface.y * unit,
+      z: selectedSurface.z * unit,
+    };
+    if ((actor.world.y - goal.y) / unit <= MAX_STEP_HEIGHT_FEET)
+      throw gameplayError('Choose a floor below the ledge to fall', 'edge-unavailable');
+    let plan;
+    try {
+      plan = planSurfaceClimbApproach(
+        runtime.world,
+        actor,
+        { kind: 'floor', point: goal, normal: { x: 0, y: 1, z: 0 } },
+        {
+          range,
+          spatial: {
+            tileWorldSize: map.grid.tileWorldSize,
+            elevationUnit: map.terrain.worldElevationUnit,
+            worldToGrid: (x, z) => ({
+              gridX: Math.floor(x / map.grid.tileWorldSize),
+              gridY: Math.floor(z / map.grid.tileWorldSize),
+            }),
+          },
+          mapId: actor.mapId,
+          geometry: runtime.world.getMapGeometry(actor.mapId),
+          allowanceFeet: range.speed,
+          creatureSize: actor.creatureSize,
+          fallFromEdge: true,
+        }
+      );
+    } catch (error) {
+      if (!(error instanceof ConnectionUnavailableError)) throw error;
+      throw gameplayError(error.message, 'edge-unavailable');
+    }
+    route = plan.points.map(({ world, cost, pose }) => ({
+      gridX: Math.floor(world.x / map.grid.tileWorldSize),
+      gridY: Math.floor(world.z / map.grid.tileWorldSize),
+      xFeet: world.x / unit,
+      heightFeet: world.y / unit,
+      zFeet: world.z / unit,
+      surfaceId: pose.surfaceId,
+      cost,
+    }));
+  } else if (fallFromEdge) {
+    throw gameplayError('Leave furniture before stepping off a ledge', 'edge-unavailable');
+  } else if (physical) {
     if (range.speed <= 0) throw gameplayError('No movement remains', 'unreachable');
     const x = selectedSurface?.x ?? (goal.gridX + 0.5) * 5;
     const z = selectedSurface?.z ?? (goal.gridY + 0.5) * 5;
@@ -662,7 +879,7 @@ export async function movePlayerActor(
       ? null
       : range.geometry.findSupport(x, z, {
           belowFeet: range.start.heightFeet + MAX_STEP_HEIGHT_FEET,
-          clearanceFeet: 5,
+          clearanceFeet: range.bodyHeightFeet,
         });
     const y = selectedSurface?.y ?? support?.heightFeet;
     if (!Number.isFinite(y))
@@ -675,7 +892,10 @@ export async function movePlayerActor(
         goal: { x, y, z },
         allowanceFeet: range.speed,
         mapId: actor.mapId,
+        bodyHeightFeet: range.bodyHeightFeet,
+        bodyRadiusFeet: range.bodyRadiusFeet,
         prone: range.prone,
+        costMultiplier: range.costMultiplier,
         isOccupied: range.isOccupied,
         canTraverse: range.canTraverse,
         incomingDirection: { x: Math.cos(actor.facingAngle), z: -Math.sin(actor.facingAngle) },
@@ -790,6 +1010,11 @@ export async function movePlayerActor(
       'This fall requires a separate world command',
       ownerFreeRoam ? 'owner-movement-unavailable' : 'ground-batch-unavailable'
     );
+  if (physical && distanceFeet > 0 && !fallFromEdge)
+    throw gameplayError(
+      'Choose Climb down or Fall before leaving the edge',
+      'edge-choice-required'
+    );
   if (!unlinked && last.cost > 0) {
     const ticket = runtime.combat.beginConnectionMovement(actor, last.cost);
     runtime.combat.finishMovement(ticket, last.cost);
@@ -836,6 +1061,17 @@ export async function movePlayerActor(
       costFeet: last.cost,
       route: approvedRoute,
       ...(fall ? { fall: fall.outcome, roll: fall.roll } : {}),
+      ...(fallFromEdge
+        ? {
+            motion: {
+              kind: 'fall',
+              completed: true,
+              from: sceneActorPlacement(scene, saved),
+              route: approvedRoute,
+              stepOff: true,
+            },
+          }
+        : {}),
       placement: {
         mapId: actor.mapId,
         gridX: moved.gridX,
@@ -1036,6 +1272,7 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
   const mapId = actor.mapId;
   const map = runtime.world.getMap(mapId);
   const unit = map.grid.tileWorldSize / 5;
+  const dimensions = creatureBodyDimensions(actor.creatureSize ?? 'medium');
   const goal = {
     x: target.surface?.x ?? (target.gridX + 0.5) * 5,
     y:
@@ -1068,9 +1305,16 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
     runtime.world.toMapPosition(mapId, runtime.world.toCampaignPosition(other.mapId, other.world))
   );
   const geometry = navigationGeometry(gm, null, {
+    bodyHeightFeet: dimensions.height,
+    bodyRadiusFeet: dimensions.width / 2,
     origin,
     occupied,
     blockedCells: unmeasuredMovementCells(runtime.world.getMapSnapshot(mapId)),
+    movementPolicy: movementTerrainPolicy(actor, {
+      ruleset: runtime.combat.library.ruleset,
+      travelMode: 'fly',
+    }),
+    avoidWater: true,
   });
   let plan;
   try {
@@ -1080,6 +1324,9 @@ function movePhysicalFlyingActor(scene, library, runtime, actor, target, allowan
       goal,
       allowanceFeet,
       mapId,
+      bodyHeightFeet: dimensions.height,
+      bodyRadiusFeet: dimensions.width / 2,
+      costMultiplier: 1 + squeezingMovementTax(actor, runtime.combat.library.ruleset),
     });
   } catch (error) {
     if (!(error instanceof PhysicalRouteUnavailableError)) throw error;
@@ -1266,9 +1513,25 @@ export function playerCommandReceipt(result, previousScene, library) {
   );
   let world;
   const actor = runtime.actors.find((entry) => entry.id === receipt.tokenId);
+  if (type.startsWith('medium.')) {
+    delete receipt.mode;
+    delete receipt.from;
+    if (!receipt.motion) {
+      delete receipt.route;
+      const saved = result.scene.creatures.find((entry) => entry.id === receipt.tokenId);
+      receipt.placement = sceneActorPlacement(result.scene, saved);
+    }
+  }
+  if (receipt.motion) {
+    receipt.route = receipt.motion.route;
+    const endpoint = copy(receipt.route.at(-1));
+    delete endpoint.trajectory;
+    delete endpoint.pace;
+    receipt.placement = endpoint;
+  }
   if (actor?.characterSheetId) {
     const status = runtime.combat.status(actor);
-    const movement = playerMovementBudget(runtime.combat, actor);
+    const movement = playerMovementBudget(runtime.combat, actor, getTokenMovementBudgetMode(actor));
     receipt.budget = {
       movementSpentFeet: movement.spent,
       movementRemainingFeet: movement.remaining,
@@ -1280,7 +1543,7 @@ export function playerCommandReceipt(result, previousScene, library) {
     };
   }
   const previous = previousScene.creatures.find((entry) => entry.id === receipt.tokenId);
-  if (previous && receipt.placement && receipt.kind !== 'emote') {
+  if (previous && receipt.placement && receipt.kind !== 'emote' && !receipt.motion) {
     const from = {
       mapId: previousScene.version === 3 ? previous.mapId : 'map-main',
       gridX: previous.gridX,
@@ -1337,8 +1600,9 @@ export function playerCommandReceipt(result, previousScene, library) {
       completed: true,
       from,
       route: receipt.route,
+      ...(receipt.stepOff ? { stepOff: true } : {}),
     };
-    if (type === 'flight.drop') receipt.costFeet = 0;
+    if (type === 'flight.drop' && !receipt.stepOff) receipt.costFeet = 0;
   }
   return receipt;
 }
@@ -1370,6 +1634,7 @@ export function playerDoorState(scene, library, ownedIds, command) {
   const world = CampaignWorld.fromScene(scene, { ruleset: library.ruleset, library });
   const visibility = playerCreatureVisibility({
     world,
+    library,
     creatures: scene.creatures,
     ownedIds,
     publishedIds: world.listMaps().map(({ id }) => id),
@@ -1423,12 +1688,271 @@ export async function executePlayerCommand(
       useSlowFall: command.payload.useSlowFall,
       diceColor: command.payload.diceColor,
       closest: command.payload.closest,
+      fallFromEdge: command.payload.fallFromEdge,
       world,
       ownerFreeRoam,
       groundBatch,
     });
   const runtime = gameplayRuntime(scene, library, undo);
   const actor = runtime.actors.find((entry) => entry.id === command.tokenId);
+  if (command.kind === 'surface.climb') {
+    if (runtime.world.getMovementRules().walking !== 'physical')
+      throw gameplayError(
+        'Enable physical walking before using authored surface climbing',
+        'climb-unavailable'
+      );
+    if (!actor)
+      throw gameplayError('The assigned creature is no longer placed', 'actor-unavailable');
+    const saved = scene.creatures.find((entry) => entry.id === actor.id);
+    if (
+      !['ground', 'grip', 'ledge'].includes(saved.pose.kind) ||
+      getTokenConditions(actor).includes('prone')
+    )
+      throw gameplayError(
+        'Stand on a floor or use the current physical wall hold',
+        'climb-unavailable'
+      );
+    const budget = runtime.combat.climbingMovementBudget(actor);
+    const gm = postureGeometryContext(runtime, actor),
+      map = runtime.world.getMapSnapshot(actor.mapId);
+    const unit = map.grid.tileWorldSize / 5,
+      dimensions = getTokenBodyDimensions(actor);
+    const water = createMovementMediaContext(map, gm.terrainEngine.geometry);
+    const feet = (point) => ({ x: point.x / unit, y: point.y / unit, z: point.z / unit });
+    if (
+      waterRequiresSwimming(water, feet(actor.world), dimensions.height) ||
+      (command.payload.surface.kind === 'floor' &&
+        waterRequiresSwimming(water, feet(command.payload.surface.point), dimensions.height))
+    )
+      throw gameplayError('Switch to Swim before entering deep water', 'climb-unavailable');
+    const groundPolicy = movementTerrainPolicy(actor, { ruleset: library.ruleset });
+    const geometry = navigationGeometry(gm, null, {
+      bodyHeightFeet: dimensions.height,
+      bodyRadiusFeet: dimensions.width / 2,
+      movementPolicy: groundPolicy,
+      occupied: movementOccupants(gm, actor, (other) =>
+        runtime.world.toMapPosition(
+          actor.mapId,
+          runtime.world.toCampaignPosition(other.mapId, other.world)
+        )
+      ),
+    });
+    const query = {
+      mapId: actor.mapId,
+      geometry: runtime.world.getMapGeometry(actor.mapId),
+      allowanceFeet: budget.allowanceFeet,
+      groundAllowanceFeet: budget.groundAllowanceFeet,
+      climbAllowanceFeet: budget.climbAllowanceFeet,
+      occupants: runtime.actors.filter((entry) => entry !== actor),
+      creatureSize: actor.creatureSize,
+      avoidGapDrops: true,
+      movementTerrain: createMovementTerrainResolver(gm, groundPolicy)(),
+      climbMovementTerrain: createMovementTerrainResolver(
+        gm,
+        movementTerrainPolicy(actor, { ruleset: library.ruleset, travelMode: 'climb' })
+      )(),
+      groundCostMultiplier: groundMovementCostMultiplier(actor, library.ruleset),
+      climbExtraCost: squeezingMovementTax(actor, library.ruleset),
+    };
+    const surface = command.payload.surface;
+    let plan;
+    try {
+      const grip =
+        actor.surfaceHold ??
+        (saved.pose.kind === 'ledge'
+          ? openingSurfaceGrip(runtime.world, actor.mapId, actor.world, saved.pose.openingId, query)
+          : null);
+      plan = grip
+        ? planSurfaceClimb(runtime.world, actor.mapId, actor.world, grip, surface, query)
+        : planSurfaceClimbApproach(runtime.world, actor, surface, {
+            ...query,
+            spatial: {
+              tileWorldSize: map.grid.tileWorldSize,
+              elevationUnit: map.terrain.worldElevationUnit,
+              worldToGrid: (x, z) => ({
+                gridX: Math.floor(x / map.grid.tileWorldSize),
+                gridY: Math.floor(z / map.grid.tileWorldSize),
+              }),
+            },
+            range: buildSurfaceRange({
+              geometry,
+              start: {
+                gridX: actor.gridX,
+                gridY: actor.gridY,
+                xFeet: actor.world.x / unit,
+                zFeet: actor.world.z / unit,
+                heightFeet: actor.world.y / unit,
+              },
+              speedFeet: budget.groundAllowanceFeet,
+              bodyHeightFeet: dimensions.height,
+              bodyRadiusFeet: dimensions.width / 2,
+              distanceMetric: runtime.world.getMovementRules().walking,
+              costMultiplier: groundMovementCostMultiplier(actor, library.ruleset),
+            }),
+          });
+      if (plan.points.some((point) => point.fallFeet > 0))
+        throw new ConnectionUnavailableError('Use Drop to release across an unsupported gap');
+    } catch (error) {
+      if (
+        !(error instanceof ConnectionUnavailableError) &&
+        !(error instanceof PhysicalRouteUnavailableError)
+      )
+        throw error;
+      throw gameplayError(error.message, 'climb-unavailable');
+    }
+    const endpoint = plan.points.at(-1);
+    if (!endpoint || endpoint.transient)
+      throw gameplayError('The climb has no affordable safe hold', 'climb-unavailable');
+    const ticket = runtime.combat.beginConnectionMovement(actor, plan.costFeet, 'climb');
+    runtime.combat.finishMovement(ticket, plan.costFeet);
+    if (!runtime.combat.active) runtime.combat.completeFreeMovement(actor);
+    const next = copy(scene),
+      moved = next.creatures.find((entry) => entry.id === actor.id);
+    moved.pose = copy(endpoint.pose);
+    moved.gridX = Math.floor(endpoint.world.x / map.grid.tileWorldSize);
+    moved.gridY = Math.floor(endpoint.world.z / map.grid.tileWorldSize);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const from = sceneActorPlacement(scene, saved);
+    const route = plan.points.map((point) => ({
+      mapId: actor.mapId,
+      gridX: Math.floor(point.world.x / map.grid.tileWorldSize),
+      gridY: Math.floor(point.world.z / map.grid.tileWorldSize),
+      facingAngle: actor.facingAngle,
+      pose: copy(point.pose),
+    }));
+    return {
+      scene: next,
+      receipt: {
+        type: 'surface.climb',
+        tokenId: actor.id,
+        costFeet: plan.costFeet,
+        motion: { kind: 'traverse', completed: true, from, route },
+      },
+    };
+  }
+  if (command.kind.startsWith('medium.')) {
+    if (runtime.world.getMovementRules().walking !== 'physical')
+      throw gameplayError(
+        'Enable physical walking before using movement media',
+        'medium-unavailable'
+      );
+    if (!actor)
+      throw gameplayError('The assigned creature is no longer placed', 'actor-unavailable');
+    const mode = command.kind === 'medium.enter' ? command.payload.mode : getTokenTravelMode(actor);
+    if (!['swim', 'burrow'].includes(mode))
+      throw gameplayError('Enter water or diggable earth first', 'medium-unavailable');
+    const saved = scene.creatures.find((entry) => entry.id === actor.id);
+    if (command.kind === 'medium.enter' && saved.pose.kind !== 'ground')
+      throw gameplayError(
+        'Leave flight, climbing or the current medium first',
+        'medium-unavailable'
+      );
+    const character = library.get(actor.characterSheetId);
+    if (library.rules.movementImpaired(character))
+      throw gameplayError(
+        'This creature cannot move in its current condition',
+        'medium-unavailable'
+      );
+    const budget = runtime.combat.specialMovementBudget(actor, mode);
+    if (mode === 'burrow' && budget.specialAllowanceFeet <= 0)
+      throw gameplayError('This creature has no remaining burrowing speed', 'medium-unavailable');
+    const gm = postureGeometryContext(runtime, actor);
+    const context = createMediumMovementContext(gm, actor, mode, { ruleset: library.ruleset });
+    const start = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, actor.world[axis] * context.scale])
+    );
+    let plan;
+    try {
+      if (command.kind === 'medium.enter' || command.kind === 'medium.exit')
+        plan = planMediumTransition({
+          context,
+          start,
+          budget,
+          exiting: command.kind === 'medium.exit',
+        });
+      else {
+        let goal;
+        if (command.kind === 'medium.move')
+          goal = Object.fromEntries(
+            ['x', 'y', 'z'].map((axis) => [axis, command.payload.point[axis] * context.scale])
+          );
+        else {
+          const top = context.media.surfaceHeight(
+            start,
+            mode,
+            context.body.height,
+            context.body.width / 2
+          );
+          if (top === null)
+            throw new PhysicalRouteUnavailableError('The current medium has no safe surface');
+          goal = {
+            ...start,
+            y:
+              command.payload.surface === true
+                ? top - (mode === 'swim' ? context.body.height / 2 : context.body.height) - 1e-7
+                : start.y + command.payload.feet,
+          };
+        }
+        plan = planPhysicalMediumMovement({ context, start, goal, budget });
+      }
+    } catch (error) {
+      if (!(error instanceof PhysicalRouteUnavailableError)) throw error;
+      throw gameplayError(error.message, 'medium-unavailable');
+    }
+    const from = sceneActorPlacement(scene, saved);
+    const ticket =
+      plan.costFeet > 0 ? runtime.combat.beginConnectionMovement(actor, plan.costFeet, mode) : null;
+    if (ticket) runtime.combat.finishMovement(ticket, plan.costFeet);
+    if (!runtime.combat.active) runtime.combat.completeFreeMovement(actor);
+    const next = copy(scene);
+    const moved = next.creatures.find((entry) => entry.id === actor.id);
+    const finalMode = command.kind === 'medium.exit' ? 'ground' : mode;
+    moved.pose = {
+      kind: finalMode,
+      world: Object.fromEntries(
+        ['x', 'y', 'z'].map((axis) => [axis, plan.endpoint[axis] / context.scale])
+      ),
+    };
+    moved.gridX = Math.floor(moved.pose.world.x / context.map.grid.tileWorldSize);
+    moved.gridY = Math.floor(moved.pose.world.z / context.map.grid.tileWorldSize);
+    next.combat = runtime.combat.snapshot();
+    encodeScene(next, { ruleset: library.ruleset, library });
+    const result = {
+      scene: next,
+      receipt: {
+        type: command.kind,
+        tokenId: actor.id,
+        mode,
+        costFeet: plan.costFeet,
+        from,
+        route: plan.segments.map((segment, index) => ({
+          mapId: actor.mapId,
+          gridX: Math.floor(segment.to.x / 5),
+          gridY: Math.floor(segment.to.z / 5),
+          facingAngle: actor.facingAngle,
+          pace: segment.costMultiplier,
+          trajectory: physicalTrajectory(segment, context.scale),
+          pose: {
+            kind: index === plan.segments.length - 1 ? finalMode : mode,
+            world: {
+              x: segment.to.x / context.scale,
+              y: segment.to.y / context.scale,
+              z: segment.to.z / context.scale,
+            },
+          },
+        })),
+      },
+    };
+    if (result.receipt.route.length)
+      result.receipt.motion = {
+        kind: mode,
+        completed: true,
+        from,
+        route: result.receipt.route,
+      };
+    return result;
+  }
   if (command.kind === 'action.undo') {
     const status = runtime.combat.status(actor);
     if (!status.canUndo || (status.active && !status.isTurn))
@@ -1507,6 +2031,15 @@ export async function executePlayerCommand(
     };
   }
   if (command.kind === 'movement.settings') {
+    if (command.payload.squeezing !== undefined) {
+      const saved = scene.creatures.find((entry) => entry.id === actor.id);
+      if (['wall', 'grip', 'ledge'].includes(saved.pose.kind))
+        throw gameplayError('Finish climbing before changing posture', 'posture-unavailable');
+      const posture = postureChangeAvailability(postureGeometryContext(runtime, actor), actor, {
+        squeezing: command.payload.squeezing,
+      });
+      if (!posture.allowed) throw gameplayError(posture.reason, 'posture-unavailable');
+    }
     setTokenMovementSettings(actor, command.payload);
     const next = copy(scene);
     const moved = next.creatures.find((entry) => entry.id === actor.id);
@@ -1533,26 +2066,46 @@ export async function executePlayerCommand(
       throw gameplayError('Movement requires your active, available turn', 'not-your-turn');
     const physical = runtime.world
       .getConnections(actor.mapId)
-      .some((entry) => entry.id === command.payload.connectionId);
+      .find((entry) => entry.id === command.payload.connectionId);
     const logical = runtime.world
       .getLogicalPassages(actor.mapId)
-      .some((entry) => entry.id === command.payload.connectionId);
+      .find((entry) => entry.id === command.payload.connectionId);
     const outdoor = runtime.world
       .getOutdoorWalkAccesses(actor.mapId)
       .some((entry) => entry.id === command.payload.connectionId);
     if (!physical && !logical && !outdoor)
       throw gameplayError('This connection is not available here', 'unreachable');
+    const ladder =
+      !actor.flightActive && (physical?.kind === 'ladder' || logical?.kind === 'ladder');
+    const budgetMode = ladder ? 'climb' : actor.flightActive ? 'fly' : 'ground';
+    const climbing = ladder ? runtime.combat.climbingMovementBudget(actor) : null;
     let plan;
     try {
       const pose = scene.creatures.find((entry) => entry.id === actor.id).pose;
       const travelMode = actor.flightActive ? 'fly' : 'ground';
+      const map = runtime.world.getMapSnapshot(actor.mapId);
       const options = {
         travelMode,
         prone: getTokenConditions(actor).includes('prone'),
         creatureSize: actor.creatureSize,
         action: command.payload.action,
         occupants: runtime.actors.filter((entry) => entry !== actor),
-        allowanceFeet: playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        allowanceFeet: climbing
+          ? climbing.allowanceFeet
+          : playerMovementBudget(runtime.combat, actor, travelMode).remaining,
+        ...(climbing ? { groundAllowanceFeet: climbing.groundAllowanceFeet } : {}),
+        ...(climbing
+          ? {
+              movementTerrain: createMovementTerrainResolver({
+                campaignWorld: runtime.world,
+                campaignMapId: actor.mapId,
+                placedTokens: runtime.actors,
+                spatial: { tileWorldSize: map.grid.tileWorldSize },
+                terrainEngine: { geometry: runtime.world.getMapGeometry(actor.mapId) },
+                characterServices: { combat: runtime.combat },
+              })(),
+            }
+          : {}),
         ...(pose.kind === 'ledge' ? { openingHold: pose.openingId } : {}),
         ...(pose.kind === 'grip' ? { surfaceGrip: pose.grip } : {}),
       };
@@ -1588,7 +2141,7 @@ export async function executePlayerCommand(
       );
     const target = runtime.world.getMap(plan.targetMapId);
     const costFeet = connectionTravelCost(plan, actor);
-    const ticket = runtime.combat.beginConnectionMovement(actor, costFeet, plan.travelMode);
+    const ticket = runtime.combat.beginConnectionMovement(actor, costFeet, budgetMode);
     runtime.combat.finishMovement(ticket, costFeet);
     const next = copy(scene);
     const moved = next.creatures.find((entry) => entry.id === actor.id);
@@ -1600,7 +2153,9 @@ export async function executePlayerCommand(
     actor.mapId = moved.mapId;
     actor.world = { ...moved.pose.world };
     actor.flightActive = moved.pose.kind === 'flight';
-    runtime.combat.completeFreeMovement(actor);
+    if (moved.pose.kind === 'grip') actor.surfaceHold = copy(moved.pose.grip);
+    else delete actor.surfaceHold;
+    if (costFeet > 0) runtime.combat.completeFreeMovement(actor);
     next.combat = runtime.combat.snapshot();
     followMovedCreature(next, moved);
     encodeScene(next, { ruleset: library.ruleset, library });
@@ -1627,10 +2182,24 @@ export async function executePlayerCommand(
   }
   if (command.kind === 'flight.drop') {
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
-    if (!['flight', 'ledge', 'grip'].includes(saved.pose.kind))
+    const stepOff = command.payload.stepOff;
+    if (stepOff && saved.pose.kind !== 'ground')
+      throw gameplayError('Stand on the wall crown before stepping off', 'flight-unavailable');
+    if (!stepOff && !['flight', 'ledge', 'grip'].includes(saved.pose.kind))
       throw gameplayError('Only an airborne or held creature can drop', 'flight-unavailable');
     const from = runtime.world.getCampaignPosition(actor.id);
-    const landing = runtime.world.findSupportBelow(from, { mapId: actor.mapId });
+    const stepPlan = stepOff
+      ? runtime.world.planOutdoorWalkAccess(stepOff.accessId, actor, {
+          stepOffSide: stepOff.side,
+          allowanceFeet: runtime.combat.active
+            ? runtime.combat.movementAllowance(actor)
+            : runtime.combat.freeMovementAllowance(actor),
+          distanceMetric: runtime.world.getMovementRules().walking,
+          occupants: runtime.actors.filter((other) => other !== actor),
+        })
+      : null;
+    const landing =
+      stepPlan?.landing || runtime.world.findSupportBelow(from, { mapId: actor.mapId });
     if (
       !landing ||
       (requiresLogicalLandingClearance(landing) &&
@@ -1641,7 +2210,14 @@ export async function executePlayerCommand(
         ))
     )
       throw gameplayError('There is no clear landing below', 'landing-unavailable');
-    const distanceFeet = Math.max(0, from.y - landing.positionFeet.y);
+    const distanceFeet = stepPlan
+      ? stepPlan.fallDistanceFeet
+      : Math.max(0, from.y - landing.positionFeet.y);
+    if (stepPlan) {
+      const ticket = runtime.combat.beginConnectionMovement(actor, stepPlan.costFeet);
+      runtime.combat.finishMovement(ticket, stepPlan.costFeet);
+      runtime.combat.completeFreeMovement(actor);
+    }
     const fall = await applyPlayerFall(
       runtime,
       scene,
@@ -1674,6 +2250,9 @@ export async function executePlayerCommand(
     actor.gridX = Math.floor(actor.world.x / targetMap.grid.tileWorldSize);
     actor.gridY = Math.floor(actor.world.z / targetMap.grid.tileWorldSize);
     if (transfer) actor.facingAngle = transfer.placement.facingAngle;
+    if (stepPlan) {
+      actor.facingAngle = stepPlan.targetFacingAngle;
+    }
     actor.flightActive = false;
     const next = copy(scene);
     const moved = next.creatures.find((entry) => entry.id === actor.id);
@@ -1704,6 +2283,32 @@ export async function executePlayerCommand(
           facingAngle: actor.facingAngle,
           pose: moved.pose,
         },
+        ...(stepPlan
+          ? {
+              stepOff: true,
+              costFeet: stepPlan.costFeet,
+              route: [
+                ...stepPlan.route.slice(0, -1),
+                {
+                  mapId: actor.mapId,
+                  world: stepPlan.exitWorld,
+                  gridX: Math.floor(stepPlan.exitWorld.x / targetMap.grid.tileWorldSize),
+                  gridY: Math.floor(stepPlan.exitWorld.z / targetMap.grid.tileWorldSize),
+                },
+                stepPlan.route.at(-1),
+              ].map((point) => ({
+                mapId: actor.mapId,
+                gridX: point.gridX,
+                gridY: point.gridY,
+                facingAngle: actor.facingAngle,
+                pose: {
+                  kind: 'ground',
+                  world: point.world,
+                  ...(point.surfaceId ? { surfaceId: point.surfaceId } : {}),
+                },
+              })),
+            }
+          : {}),
       },
     };
   }
@@ -1721,8 +2326,42 @@ export async function executePlayerCommand(
       );
     const map = runtime.world.getMap(actor.mapId);
     const unit = map.grid.tileWorldSize / 5;
-    const costFeet = takeoff ? FLIGHT_TAKEOFF_FEET : command.payload.feet;
-    const position = { ...actor.world, y: actor.world.y + (lower ? -costFeet : costFeet) * unit };
+    const distanceFeet = takeoff ? FLIGHT_TAKEOFF_FEET : command.payload.feet;
+    let costFeet = distanceFeet;
+    const position = {
+      ...actor.world,
+      y: actor.world.y + (lower ? -distanceFeet : distanceFeet) * unit,
+    };
+    const physical = runtime.world.getMovementRules().walking === 'physical';
+    const dimensions = creatureBodyDimensions(physical ? actor.creatureSize : 'medium');
+    if (physical) {
+      const gm = postureGeometryContext(runtime, actor);
+      const geometry = navigationGeometry(gm, null, {
+        movementPolicy: movementTerrainPolicy(actor, {
+          ruleset: library.ruleset,
+          travelMode: 'fly',
+        }),
+        bodyHeightFeet: dimensions.height,
+        bodyRadiusFeet: dimensions.width / 2,
+        avoidWater: true,
+      });
+      const from = { x: actor.world.x / unit, y: actor.world.y / unit, z: actor.world.z / unit };
+      const to = { ...from, y: position.y / unit };
+      const multiplier = 1 + squeezingMovementTax(actor, library.ruleset);
+      costFeet = geometry.movementTerrain?.active
+        ? geometry.movementTerrain.lineCost(from, to, distanceFeet, multiplier)
+        : distanceFeet * multiplier;
+      if (
+        !geometry.isSweptSpaceClear(
+          from,
+          to,
+          dimensions.width / 2,
+          Math.min(from.y, to.y),
+          Math.max(from.y, to.y) + dimensions.height
+        )
+      )
+        throw gameplayError('There is no clear air for this elevation change', 'flight-blocked');
+    }
     const fromFeet = runtime.world.toCampaignPosition(actor.mapId, actor.world);
     const targetFeet = runtime.world.toCampaignPosition(actor.mapId, position);
     const support = !takeoff
@@ -1745,14 +2384,14 @@ export async function executePlayerCommand(
       throw gameplayError('There is no clear shaft path or landing', 'landing-unavailable');
     const body = runtime.world.toCampaignBounds(actor.mapId, {
       min: {
-        x: actor.world.x - 0.5 * unit,
+        x: actor.world.x - (dimensions.width / 2) * unit,
         y: Math.min(actor.world.y, position.y) + 1e-6,
-        z: actor.world.z - 0.5 * unit,
+        z: actor.world.z - (dimensions.width / 2) * unit,
       },
       max: {
-        x: actor.world.x + 0.5 * unit,
-        y: Math.max(actor.world.y, position.y) + 5 * unit,
-        z: actor.world.z + 0.5 * unit,
+        x: actor.world.x + (dimensions.width / 2) * unit,
+        y: Math.max(actor.world.y, position.y) + dimensions.height * unit,
+        z: actor.world.z + (dimensions.width / 2) * unit,
       },
     });
     if (
@@ -1906,7 +2545,7 @@ export async function executePlayerCommand(
     const character = library.get(actor.characterSheetId);
     const visual =
       savedActor.pose.kind === 'ground' && !character.conditions.includes('prone')
-        ? combatVisualForUse(result, character, library.catalog)
+        ? (result.visual ?? combatVisualForUse(result, character, library.catalog))
         : null;
     return {
       scene: next,
@@ -1917,6 +2556,7 @@ export async function executePlayerCommand(
         cost: result.cost,
         sequence: result.sequence,
         ...(visual ? { visual } : {}),
+        ...(result.attackResponse ? { attackResponse: result.attackResponse } : {}),
         ...(roll ? { roll, rolls } : {}),
       },
       undoReceipts: copy(runtime.combat.states.get(actor).undo),

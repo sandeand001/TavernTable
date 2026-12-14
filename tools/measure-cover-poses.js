@@ -24,7 +24,10 @@ const PROTECTED_COVER_IMPLEMENTATION = [
   'tools/measure-cover-poses.js',
 ];
 
-async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
+async function measureNativePoses(
+  root,
+  { implementation, previousPoses, measure, validate, requiredAnimations }
+) {
   const three = await import('three');
   const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
   const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
@@ -72,9 +75,33 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
         .catch(onError);
     }
   }
+  class LocalGLTFLoader extends GLTFLoader {
+    load(url, onLoad, _progress, onError) {
+      const relative = decodeURIComponent(url).replace(/^[/\\]+/, '');
+      const filename = path.resolve(root, ...relative.split(/[/\\]/));
+      if (!filename.startsWith(root + path.sep)) {
+        onError(new Error('Native pose inputs must remain inside the project'));
+        return;
+      }
+      void fs
+        .readFile(filename)
+        .then(async (bytes) => {
+          inputs.set(
+            relative.replace(/\\/g, '/'),
+            createHash('sha256').update(bytes).digest('hex')
+          );
+          const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+          onLoad(await this.parseAsync(buffer, path.dirname(filename) + path.sep));
+        })
+        .catch(onError);
+    }
+  }
   class CoverAdapter extends Token3DAdapter {
     _getFBXLoaderCtor() {
       return Promise.resolve(LocalFBXLoader);
+    }
+    _getGLTFLoaderCtor() {
+      return Promise.resolve(LocalGLTFLoader);
     }
   }
   const metrics = {};
@@ -86,12 +113,12 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
       root,
       process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE
     );
-    for (const relative of protectedModels.length ? PROTECTED_COVER_IMPLEMENTATION : []) {
+    for (const relative of protectedModels.length ? implementation : []) {
       const digest = createHash('sha256')
         .update(await fs.readFile(path.join(root, ...relative.split('/'))))
         .digest('hex');
       inputs.set(relative, digest);
-      if (!protectedKeys && COVER_POSES.inputs[relative] !== digest)
+      if (!protectedKeys && previousPoses.inputs[relative] !== digest)
         throw new Error(
           'Protected Cover inputs changed; configure the private keyring to remeasure'
         );
@@ -103,12 +130,8 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
           .digest('hex');
         inputs.set(definition.path, digest);
         if (!protectedKeys) {
-          const previousPose = COVER_POSES.metrics[id];
-          if (
-            COVER_POSES.inputs[definition.path] !== digest ||
-            !(previousPose?.height > 0) ||
-            !(previousPose.back > 0)
-          )
+          const previousPose = previousPoses.metrics[id];
+          if (previousPoses.inputs[definition.path] !== digest || !validate(previousPose))
             throw new Error(`Protected Cover metrics require the private keyring: ${id}`);
           metrics[id] = { ...previousPose };
           continue;
@@ -171,22 +194,16 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
           animations: { idle: config.animations.idle },
         });
         if (!model) throw new Error('Native cover model could not load: ' + id);
-        await adapter.playTokenAction(token, 'action-cover');
-        const sampled = adapter._tokenAnimationData.get(token).coverMetrics;
-        if (
-          !(sampled?.height > 0) ||
-          !(sampled.back > 0) ||
-          ![sampled.height, sampled.back].every(Number.isFinite)
-        )
-          throw new Error('Native cover measurements are invalid: ' + id);
-        metrics[id] = { height: sampled.height, back: sampled.back };
+        const sampled = await measure({ adapter, token, model, config, three });
+        if (!validate(sampled)) throw new Error('Native pose measurements are invalid: ' + id);
+        metrics[id] = sampled;
       } finally {
         adapter.disposeMovementRange();
       }
     }
-    const cover = getManualAction('action-cover');
-    if (!inputs.has(cover.animation.path))
-      throw new Error('The authored cover clip was not sampled');
+    for (const animation of requiredAnimations)
+      if (!inputs.has(animation))
+        throw new Error('The authored pose clip was not sampled: ' + animation);
     return { version: 1, inputs: Object.fromEntries([...inputs].sort()), metrics };
   } finally {
     for (const url of urls) URL.revokeObjectURL(url);
@@ -199,6 +216,24 @@ async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
     else globalThis.self = previous.self;
     three.TextureLoader.prototype.load = previous.textureLoad;
   }
+}
+
+async function measureCoverPoses(root = path.resolve(__dirname, '..')) {
+  const cover = getManualAction('action-cover');
+  return measureNativePoses(root, {
+    implementation: PROTECTED_COVER_IMPLEMENTATION,
+    previousPoses: COVER_POSES,
+    requiredAnimations: [cover.animation.path],
+    validate: (sampled) =>
+      sampled?.height > 0 &&
+      sampled.back > 0 &&
+      [sampled.height, sampled.back].every(Number.isFinite),
+    measure: async ({ adapter, token }) => {
+      await adapter.playTokenAction(token, 'action-cover');
+      const sampled = adapter._tokenAnimationData.get(token).coverMetrics;
+      return { height: sampled.height, back: sampled.back };
+    },
+  });
 }
 
 async function main() {
@@ -241,4 +276,4 @@ if (require.main === module)
     process.exitCode = 1;
   });
 
-module.exports = { measureCoverPoses };
+module.exports = { measureCoverPoses, measureNativePoses };

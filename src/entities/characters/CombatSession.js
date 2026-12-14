@@ -15,10 +15,23 @@ import {
   useSlowFall,
   applyFall,
 } from './combat/falling.js';
-import { movementSpeed } from '../../rules/flight.js';
-import { getTokenTravelMode } from '../creatures/TokenMovement.js';
+import { movementSpeed, movementSpeeds } from '../../rules/flight.js';
+import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
+import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
+import {
+  defenceArmorBonus,
+  effectiveArmorClass,
+  resolveMeleeAttack,
+} from './combat/AttackResolution.js';
+import {
+  cancelBladeDefenceFor,
+  defensiveActions,
+  defensiveChoices,
+  finalizeBladeDefence,
+  pendingBladeDefence,
+} from './combat/DefensiveDecisions.js';
 import {
   actionTargetingEffect,
   advanceTargetingEffects,
@@ -61,13 +74,17 @@ export default class CombatSession {
     isSceneMoving = () => false,
     hasToken = () => true,
     getLocationId = () => null,
+    standingClearance = () => ({ allowed: true, reason: '' }),
   }) {
+    if (typeof standingClearance !== 'function')
+      throw new Error('Standing requires a valid clearance validator');
     this.library = library;
     this.isMoving = isMoving;
     this.isSceneMoving = isSceneMoving;
     this.lastSceneMoving = false;
     this.hasToken = hasToken;
     this.getLocationId = getLocationId;
+    this.standingClearance = standingClearance;
     this.active = false;
     this.activeToken = null;
     this.turn = 0;
@@ -126,6 +143,8 @@ export default class CombatSession {
   }
 
   isActorBusy(token) {
+    const defence = pendingBladeDefence(this);
+    if (defence && defence.visual.resolution.targetId !== token.id) return true;
     if (this.isActionBusy(token)) return true;
     if (this.active) return this.moves.size > 0 || this.isSceneMoving() || this.isMoving(token);
     return this.isMoving(token) || [...this.moves.values()].some((move) => move.token === token);
@@ -278,7 +297,7 @@ export default class CombatSession {
     this._publish();
   }
 
-  status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  status(token, travelMode = getTokenMovementBudgetMode(token), characterSnapshot = null) {
     const character = this._characterFor(token, characterSnapshot);
     const state = this._state(token);
     const speed = movementSpeed(character, travelMode);
@@ -317,8 +336,24 @@ export default class CombatSession {
             : 0,
       },
       busy: this.isActorBusy(token) || moving,
-      canUndo: state.undo.length > 0 && !this.isActorBusy(token) && !moving,
+      canUndo:
+        state.undo.length > 0 &&
+        !state.undo.at(-1).defenceFinalized &&
+        !this.isActorBusy(token) &&
+        !moving,
     };
+  }
+
+  effectiveArmorClass(token) {
+    return effectiveArmorClass(this.library, token, this.effects);
+  }
+
+  defenceArmorBonus(token) {
+    return defenceArmorBonus(token, this.effects);
+  }
+
+  hasPendingDefence() {
+    return pendingBladeDefence(this) !== null;
   }
 
   // -- Selected-character session history --
@@ -417,7 +452,12 @@ export default class CombatSession {
 
   // -- Action reservations --
   _actionOptions(token, choices = {}, snapshot = null) {
-    const actions = characterActionOptions(this.library, token, choices, snapshot);
+    const actions = characterActionOptions(
+      this.library,
+      token,
+      defensiveChoices(this, token, choices),
+      snapshot
+    );
     const character = snapshot?.character ?? this.library.get(token.characterSheetId);
     const movable = this.effects.filter(
       (effect) =>
@@ -430,9 +470,12 @@ export default class CombatSession {
           (spell) => spell.id === effect.sourceSpellId && spell.entryId === effect.sourceId
         )
     );
-    if (!movable.length || !this.targeting) return actions;
+    if (!movable.length || !this.targeting) return defensiveActions(this, token, actions);
     const { tileSize } = this.targeting.board();
-    return [...actions, ...movable.map((effect) => effectMoveAction(effect, tileSize))];
+    return defensiveActions(this, token, [
+      ...actions,
+      ...movable.map((effect) => effectMoveAction(effect, tileSize)),
+    ]);
   }
 
   availableActions(token, choices = {}, { includeQueued = false, snapshot = null } = {}) {
@@ -678,6 +721,30 @@ export default class CombatSession {
           ...(selected ? { targetingSelection: selected } : {}),
           ...(completedTargetRolls.length ? { targetRolls: completedTargetRolls } : {}),
         };
+        const previousVisual = session.histories
+          .get(character.id)
+          ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;
+        let visual = combatVisualForUse(result, character, session.library.catalog, previousVisual);
+        if (supportsMeleeContact(visual) && this.targeting?.getAttackTarget) {
+          const targetId = selected?.targets?.[0]?.tokenId;
+          const target = targetId ? this.targeting.getAttackTarget(targetId) : null;
+          const resolved = resolveMeleeAttack({
+            action: result,
+            visual,
+            library: session.library,
+            actor: ticket.token,
+            target,
+            reactionsRemaining: target && session.active ? session._state(target).reactions : 1,
+            readied: !!(target && session.active && session._state(target).readied),
+            effects: session.effects,
+          });
+          if (resolved) {
+            const { defencePending, ...presentation } = resolved;
+            visual = { ...visual, ...presentation };
+            if (defencePending) result.attackTokenId = ticket.token.id;
+          }
+        }
+        if (visual) result.visual = visual;
         session.effects = session.effects.filter((effect) => !replaces(effect));
         if (action.kind === 'spell-effect') {
           session.effects = session.effects.map((effect) => {
@@ -698,6 +765,8 @@ export default class CombatSession {
                 };
           });
         } else if (plannedEffect) session.effects = [...session.effects, plannedEffect];
+        if (action.defenceFor)
+          result.attackResponse = finalizeBladeDefence(session, ticket.token, action);
         if (!session.histories.has(character.id)) session.histories.set(character.id, []);
         session.histories.get(character.id).unshift(result);
         state.recent.unshift(result);
@@ -720,6 +789,7 @@ export default class CombatSession {
                 },
               }
             : {}),
+          ...(action.defenceFor ? { defenceFinalized: true } : {}),
         });
         state.undo = state.undo.slice(-10);
         return result;
@@ -761,11 +831,33 @@ export default class CombatSession {
     return this.commitAction(this.prepareAction(token, actionId, choice));
   }
 
+  respondToDefence(token, actionId, choice = {}) {
+    const action = this.availableActions(token, { [actionId]: choice }).find(
+      (action) => action.id === actionId && action.defenceFor
+    );
+    if (!action) throw new Error('This defensive decision is no longer available to this creature');
+    const selection = action.targeting
+      ? {
+          manual: false,
+          targets: [
+            {
+              tokenId: token.id,
+              count: 1,
+              name: this.library.get(token.characterSheetId).name,
+            },
+          ],
+        }
+      : null;
+    return this.commitAction(this.prepareAction(token, actionId, choice), '', null, selection);
+  }
+
   undoLastUse(token) {
     this._assertSettled();
     const character = this._character(token);
     const state = this._state(token);
     const entry = state.undo.at(-1);
+    if (entry?.defenceFinalized)
+      throw new Error('This exchange has finalized defensive decisions; use manual corrections');
     if (!entry || entry.characterId !== character.id)
       throw new Error('No matching action use can be undone');
     if (
@@ -778,7 +870,7 @@ export default class CombatSession {
       throw new Error('The moved spell effect ended or changed; its movement cannot be undone');
     if (
       state.movementSpent >
-      movementSpeed(character, getTokenTravelMode(token)) * (1 + entry.before.dashes) +
+      movementSpeed(character, getTokenMovementBudgetMode(token)) * (1 + entry.before.dashes) +
         entry.before.movementBonus +
         EPSILON
     ) {
@@ -887,6 +979,8 @@ export default class CombatSession {
   }
 
   finishAttackAction(token) {
+    if (pendingBladeDefence(this))
+      throw new Error('Finish the pending attack defence before ending the Attack action');
     if (this.activeToken !== token || this.pending)
       throw new Error("Finish attacks during this creature's turn");
     this._state(token).attacksRemaining = 0;
@@ -956,7 +1050,8 @@ export default class CombatSession {
     )
       return false;
     const character = snapshot?.movementCharacter ?? this._characterFor(token, snapshot?.character);
-    if (this.library.rules.cannotTakeActions(character)) return false;
+    if (this.library.rules.cannotTakeActions(character) && action.defenceFor?.decision !== 'pass')
+      return false;
     if (action.targeting && this.targeting && !this.targeting.availability(token, action).allowed)
       return false;
     if (action.spellReady === false) return false;
@@ -1028,7 +1123,18 @@ export default class CombatSession {
 
   // -- Committed movement --
   standingAvailability(token, characterSnapshot = null) {
-    return standingAvailability(this, token, characterSnapshot);
+    const availability = standingAvailability(this, token, characterSnapshot);
+    if (!availability.allowed) return availability;
+    const clearance = this.standingClearance(token, this._characterFor(token, characterSnapshot));
+    if (
+      !clearance ||
+      typeof clearance.allowed !== 'boolean' ||
+      typeof clearance.reason !== 'string'
+    )
+      throw new Error('The standing clearance validator returned an invalid result');
+    return clearance.allowed
+      ? availability
+      : { ...availability, allowed: false, reason: clearance.reason };
   }
 
   standUp(token) {
@@ -1047,7 +1153,11 @@ export default class CombatSession {
     return applyFall(this, token, context, options);
   }
 
-  freeMovementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  freeMovementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     const character = this._characterFor(token, characterSnapshot);
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
     return remainingMovementFeet(
@@ -1063,7 +1173,42 @@ export default class CombatSession {
     }
   }
 
-  movementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  climbingMovementBudget(token, characterSnapshot = null) {
+    const { allowanceFeet, groundAllowanceFeet, specialAllowanceFeet } = this.specialMovementBudget(
+      token,
+      'climb',
+      characterSnapshot
+    );
+    return { allowanceFeet, groundAllowanceFeet, climbAllowanceFeet: specialAllowanceFeet };
+  }
+
+  specialMovementBudget(token, mode, characterSnapshot = null) {
+    if (!['climb', 'swim', 'burrow'].includes(mode))
+      throw new Error('Choose Climb, Swim or Burrow for a special movement budget');
+    const character = this._characterFor(token, characterSnapshot);
+    const state = this._state(token);
+    const speeds = movementSpeeds(character);
+    const special = mode === 'climb' ? speeds.climb : mode === 'swim' ? speeds.swim : speeds.burrow;
+    const speed = mode === 'burrow' ? special : Math.max(speeds.ground, special);
+    const allowed =
+      (!this.active || this.activeToken === token) &&
+      !this.library.rules.movementImpaired(character);
+    const factor = this.active ? 1 + state.dashes : 1;
+    const bonus = this.active ? state.movementBonus : 0;
+    const remaining = (base) =>
+      allowed ? remainingMovementFeet(Math.max(0, base * factor + bonus), state.movementSpent) : 0;
+    return {
+      allowanceFeet: mode === 'burrow' && special === 0 ? 0 : remaining(speed),
+      groundAllowanceFeet: remaining(speeds.ground),
+      specialAllowanceFeet: special > 0 ? remaining(special) : 0,
+    };
+  }
+
+  movementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     if (!this.active || this.activeToken !== token) return 0;
     return this.status(token, travelMode, characterSnapshot).movement.remaining;
   }
@@ -1079,12 +1224,14 @@ export default class CombatSession {
     state.movementBonus =
       state.movementSpent +
       remaining -
-      movementSpeed(this._character(token), getTokenTravelMode(token)) * (1 + state.dashes);
+      movementSpeed(this._character(token), getTokenMovementBudgetMode(token)) * (1 + state.dashes);
     state.undo = [];
     this._publish();
   }
 
-  beginMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
+    if (pendingBladeDefence(this))
+      throw new Error('Finish the pending attack defence before moving');
     if (!this.active || this.activeToken !== token)
       throw new Error('Movement requires this creature to have the active turn');
     if (this.library.rules.movementImpaired(this._character(token)))
@@ -1104,7 +1251,9 @@ export default class CombatSession {
     return this._reserveMovement(token, cost, allowance);
   }
 
-  beginConnectionMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginConnectionMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
+    if (pendingBladeDefence(this))
+      throw new Error('Finish the pending attack defence before moving');
     if (this.active) return this.beginMovement(token, cost, travelMode);
     if (this.isActorBusy(token)) throw new Error('Finish this creature current action or movement');
     const character = this._character(token);
@@ -1144,6 +1293,7 @@ export default class CombatSession {
   }
 
   forget(token, { preserveTargetEffects = false } = {}) {
+    cancelBladeDefenceFor(this, token);
     this.actionRequests.cancel(token);
     this.persistenceRequests.cancel(token);
     for (const [id, ticket] of this.moves) {
@@ -1218,7 +1368,11 @@ export default class CombatSession {
     this._assertSettled();
     const effect = this.effects.find((effect) => effect.id === effectId);
     if (!effect) throw new Error('That spell effect is no longer active');
-    if (!['flight', 'targets', 'point'].includes(effect.kind) && !endConcentration) {
+    if (
+      !['flight', 'targets', 'point'].includes(effect.kind) &&
+      !effect.difficultTerrain &&
+      !endConcentration
+    ) {
       this.effects = this.effects.filter((effect) => effect.id !== effectId);
       this._publish();
       return;
@@ -1304,6 +1458,8 @@ export default class CombatSession {
   }
 
   _assertSettled() {
+    if (pendingBladeDefence(this))
+      throw new Error('Finish the pending attack defence before changing turns');
     if (
       this.pending ||
       this.committing ||

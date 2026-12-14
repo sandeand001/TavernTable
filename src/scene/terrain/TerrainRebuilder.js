@@ -17,7 +17,11 @@ import {
   hearthfoldCaveOpeningSides,
   isHearthfoldCaveWallTile,
 } from './HearthfoldCaveWalls.js';
-import { BoundaryWallCutaway, dungeonBoundaryWalls } from './BoundaryWallCutaway.js';
+import {
+  BoundaryWallCutaway,
+  castleRoomBoundaryWalls,
+  dungeonBoundaryWalls,
+} from './BoundaryWallCutaway.js';
 import { syncWaterSurface } from './WaterSurface.js';
 import {
   getTerrainLayerColor,
@@ -270,8 +274,12 @@ export class TerrainRebuilder {
               : {}),
           })
         : null;
+    const boundary =
+      activeMap?.castleRoom && geometry?.hasVolumes && gm.spatial && gm.threeSceneManager.camera
+        ? castleRoomBoundaryWalls({ geometry, cols, rows, tileWorldSize: gm.spatial.tileWorldSize })
+        : dungeonBoundary;
     const boundaryCutaway =
-      (dungeonBoundary ||
+      (boundary ||
         (cavernStyle &&
           CAVERN_BIOME_KEYS.includes(gm.terrainEngine?.biomeKey) &&
           !buildingInterior)) &&
@@ -284,14 +292,21 @@ export class TerrainRebuilder {
             tileWorldSize: gm.spatial.tileWorldSize,
             elevationUnit: gm.spatial.elevationUnit,
             three: threeNs,
-            boundary: dungeonBoundary,
+            boundary,
           })
         : null;
     const getBoundaryWallCell = boundaryCutaway
       ? (x, z, span) => boundaryCutaway.boundaryCell(x, z, span)
       : null;
     const wantsWalls = !!(threeNs && threeNs.BufferGeometry);
-    const cutaway = gm.terrainEngine?.geometry.hasVolumes ? createInteriorCutaway(gm) : null;
+    // Padded neighboring map grids must not truncate an independently viewed tall room.
+    const cutaway =
+      !activeMap?.castleRoom && geometry?.hasVolumes ? createInteriorCutaway(gm) : null;
+    const visibleLayers = activeMap?.castleRoom
+      ? (gm.terrainEngine.visibleLayers ?? ['ground', 'stairs', 'castle', 'balcony']).filter(
+          (layer) => layer !== 'roof'
+        )
+      : (gm.terrainEngine?.visibleLayers ?? null);
     const scene = gm.threeSceneManager.scene;
     const specs = [
       ...this._readConstructionSpecs(geometry, activeMap),
@@ -309,7 +324,9 @@ export class TerrainRebuilder {
       specs,
       three: threeNs,
       worldUnitsPerFoot:
-        specs.length || activeMap?.terrain.portcullises?.length
+        specs.length ||
+        activeMap?.terrain.portcullises?.length ||
+        activeMap?.terrain.roofCutaways?.length
           ? gm.spatial.tileWorldSize / 5
           : null,
       visibleLayers: gm.terrainEngine?.visibleLayers ?? null,
@@ -407,8 +424,9 @@ export class TerrainRebuilder {
               polygons.length === 0 &&
               visualReplacements.some(
                 (entry) =>
-                  entry.structureId === source?.structureId &&
-                  getHearthfoldVillageSupport(entry.spec)
+                  entry.volumeIds?.includes(source?.id) ||
+                  (entry.structureId === source?.structureId &&
+                    getHearthfoldVillageSupport(entry.spec))
               )
             )
               preservePicking(points, villagePickingVertices);
@@ -447,6 +465,7 @@ export class TerrainRebuilder {
         : null;
     let geo = gm.terrainEngine?.geometry.hasVolumes
       ? new TerrainVolumeMeshBuilder().build({
+          movementTerrain: geometry.movementTerrain,
           geometry: cutaway
             ? cutaway.query(
                 gm.terrainEngine.geometry,
@@ -457,7 +476,7 @@ export class TerrainRebuilder {
             : gm.terrainEngine.geometry,
           three: threeNs,
           worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
-          visibleLayers: gm.terrainEngine.visibleLayers,
+          visibleLayers,
           clipFace,
           getBoundaryWallCell,
           getDungeonLintelBounds: dungeonBoundary?.lintelBoundsFor ?? null,
@@ -502,6 +521,7 @@ export class TerrainRebuilder {
           },
         })
       : this.builder.build({
+          movementTerrain: geometry?.movementTerrain,
           cols,
           rows,
           getHeight,
@@ -821,6 +841,8 @@ export class TerrainRebuilder {
     }
     const layers = gm.terrainEngine?.visibleLayers;
     syncWaterSurface(mesh, {
+      movementMedia: gm.terrainEngine?.movementMedia,
+      showDiggable: gm.terrainEngine?.isActive === true && !gm.publicPlayerPresentation,
       biomeKey:
         !buildingInterior && (!layers || layers.includes('ground'))
           ? gm.terrainEngine?.biomeKey
@@ -907,6 +929,13 @@ export class TerrainRebuilder {
     const gm = this.gameManager;
     const portcullises =
       gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.portcullises || [];
+    const roofCutaways = (
+      gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.roofCutaways || []
+    ).map((roof) => ({
+      ...roof,
+      roofVolume: gm.terrainEngine.geometry.getVolume(roof.roofVolumeId),
+      floorVolume: gm.terrainEngine.geometry.getVolume(roof.floorVolumeId),
+    }));
     const candidates = specs.filter(
       (spec) =>
         isVillageExterior(spec) ||
@@ -915,11 +944,20 @@ export class TerrainRebuilder {
         isHearthfoldCityWall(spec) ||
         isHearthfoldBuilding(spec)
     );
-    if (!modelAssetCache?.getModel || (!candidates.length && !portcullises.length)) {
+    if (
+      !modelAssetCache?.getModel ||
+      (!candidates.length && !portcullises.length && !roofCutaways.length)
+    ) {
       this._constructionAssetRequest = null;
       return null;
     }
-    const signature = JSON.stringify([candidates, portcullises, worldUnitsPerFoot, visibleLayers]);
+    const signature = JSON.stringify([
+      candidates,
+      portcullises,
+      roofCutaways,
+      worldUnitsPerFoot,
+      visibleLayers,
+    ]);
     const previous = this._constructionAssetRequest;
     if (previous?.signature === signature && previous.scene === scene) return previous.assets;
 
@@ -928,6 +966,7 @@ export class TerrainRebuilder {
     buildConstructionAssets({
       specs: candidates,
       portcullises,
+      roofCutaways,
       three,
       worldUnitsPerFoot,
       visibleLayers,
