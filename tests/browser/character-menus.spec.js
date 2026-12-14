@@ -102,6 +102,87 @@ async function floorPoint(page, gridX, gridY) {
   );
 }
 
+test('difficult terrain painting is visible, undoable and persistent without changing ground height', async ({
+  page,
+}) => {
+  const name = 'Difficult terrain editor';
+  await openCampaign(page, name);
+  await page.getByRole('tab', { name: /Map creation/ }).click();
+  await page.getByText('Terrain Mode', { exact: true }).click();
+  const paint = page.getByRole('button', { name: 'Paint difficult ground', exact: true });
+  await paint.click();
+  const first = await floorPoint(page, 12, 12);
+  const second = await floorPoint(page, 13, 12);
+  const savedPaint = () =>
+    page.evaluate(() => window.gameManager.terrainEngine.save().difficultTerrain ?? []);
+  const original = await page.evaluate(() => ({
+    heights: window.gameManager.terrainEngine.save().heights,
+    mesh: window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry.uuid,
+  }));
+  const pixel = async () => {
+    const image = await loadImage(await page.screenshot({ scale: 'css' }));
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    return Array.from(context.getImageData(Math.floor(first.x), Math.floor(first.y), 1, 1).data);
+  };
+  await paint.hover();
+  const before = await pixel();
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  await page.mouse.move(second.x, second.y, { steps: 8 });
+  expect(await savedPaint()).toEqual([]);
+  await page.mouse.up();
+  const expected = [
+    { gridX: 12, gridY: 12 },
+    { gridX: 13, gridY: 12 },
+  ];
+  await expect.poll(savedPaint).toEqual(expected);
+  await paint.hover();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          window.gameManager.threeSceneManager.scene.getObjectByName('TerrainMesh').geometry.uuid
+      )
+    )
+    .not.toBe(original.mesh);
+  await expect
+    .poll(async () => {
+      const after = await pixel();
+      return after
+        .slice(0, 3)
+        .reduce((sum, channel, index) => sum + Math.abs(channel - before[index]), 0);
+    })
+    .toBeGreaterThan(15);
+  expect(await page.evaluate(() => window.gameManager.terrainEngine.save().heights)).toEqual(
+    original.heights
+  );
+  await page.getByRole('button', { name: 'Undo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual([]);
+  await page.getByRole('button', { name: 'Redo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual(expected);
+  await page.getByRole('button', { name: 'Erase manual difficult ground', exact: true }).click();
+  await page.mouse.click(first.x, first.y);
+  await expect.poll(savedPaint).toEqual([{ gridX: 13, gridY: 12 }]);
+  await page.getByRole('button', { name: 'Undo terrain edit', exact: true }).click();
+  await expect.poll(savedPaint).toEqual(expected);
+  await page.evaluate(() => window.gameManager.sceneAutosave.flush());
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({
+      has: page.getByRole('heading', { name, exact: true }),
+    })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  expect(await savedPaint()).toEqual(expected);
+  expect(await page.evaluate(() => window.gameManager.terrainEngine.save().heights)).toEqual(
+    original.heights
+  );
+});
+
 async function inspectAppearanceContrast(page) {
   return page.evaluate(() => {
     const styles = new Map();
@@ -1091,18 +1172,23 @@ test('non-navigation menu controls share formatting with the character creation 
     await expect(sheet.getByRole('button', { name: 'Short rest', exact: true })).toBeVisible();
     await expect(sheet.getByRole('button', { name: 'Start turn', exact: true })).toBeVisible();
     const movement = sheet.getByRole('group', { name: 'Movement controls', exact: true });
-    const upperGroups = await movement
+    const movementGroups = await movement
       .locator(':scope > .sheet-movement-pace')
       .evaluateAll((groups) =>
         groups.map((group) => {
-          const { x, right, bottom } = group.getBoundingClientRect();
-          return { x, right, bottom };
+          const { x, right, top, bottom } = group.getBoundingClientRect();
+          return { x, right, top, bottom };
         })
       );
-    expect(upperGroups).toHaveLength(3);
+    expect(movementGroups).toHaveLength(5);
+    const upperGroups = movementGroups.slice(0, 3);
     for (let index = 1; index < upperGroups.length; index++) {
       expect(upperGroups[index].x).toBeGreaterThanOrEqual(upperGroups[index - 1].right);
       expect(Math.abs(upperGroups[0].bottom - upperGroups[index].bottom)).toBeLessThan(2);
+    }
+    for (let index = 3; index < movementGroups.length; index++) {
+      expect(movementGroups[index].top).toBeGreaterThanOrEqual(movementGroups[index - 1].bottom);
+      expect(Math.abs(movementGroups[index].x - upperGroups[0].x)).toBeLessThan(2);
     }
     const categories = await sheet
       .locator('[data-play-section="action"] [data-play-category]')

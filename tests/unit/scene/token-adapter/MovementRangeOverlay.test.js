@@ -100,6 +100,54 @@ describe('Terrain-aligned reachable-tile overlay', () => {
     }
   });
 
+  test('physical selection waits for a complete perimeter rather than drawing a worker fragment', async () => {
+    const previousWorker = global.Worker;
+    const messages = [];
+    let worker;
+    global.Worker = class {
+      constructor() {
+        worker = this;
+      }
+      postMessage(message) {
+        messages.push(message);
+      }
+      terminate() {}
+    };
+    const { adapter, token, scene, gm } = fixture(() => 0);
+    gm.terrainEngine = new TerrainEngine(25, 25);
+    gm.playerInput = { movementAllowance: () => 30, movementMetric: () => 'physical' };
+    setTokenMovementSettings(token, { speed: 30 });
+    try {
+      await adapter.setSelectedToken(token);
+      const overlay = scene.getObjectByName('TokenMovementRange');
+      expect(overlay.visible).toBe(false);
+      const message = {
+        id: messages[0].id,
+        contextKey: messages[0].contextKey,
+        positions: [60, 0, 60, 65, 0, 60],
+        complete: false,
+      };
+      worker.onmessage({ data: message });
+      expect(overlay.visible).toBe(false);
+      expect(adapter._physicalAreaState.hasCompleteOutline).toBe(false);
+      worker.onmessage({
+        data: {
+          ...message,
+          positions: [
+            60, 0, 60, 65, 0, 60, 65, 0, 60, 65, 0, 65, 65, 0, 65, 60, 0, 65, 60, 0, 65, 60, 0, 60,
+          ],
+          complete: true,
+        },
+      });
+      expect(overlay.visible).toBe(true);
+      expect(overlay.geometry.attributes.position.count).toBe(8);
+      expect(adapter._physicalAreaState.hasCompleteOutline).toBe(true);
+    } finally {
+      adapter.disposeMovementRange();
+      global.Worker = previousWorker;
+    }
+  });
+
   test('physical selection draws an area perimeter, never a traversal line, and cancels stale builds', async () => {
     const { adapter, token, scene, gm } = fixture(() => 0);
     gm.terrainEngine = new TerrainEngine(25, 25);

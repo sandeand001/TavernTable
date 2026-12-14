@@ -293,6 +293,7 @@ const CORE = {
     coverageNote: `${areaNote} This places the cloud, not its individual five-foot lightning strikes; initial and later strikes require manual targets and action accounting.`,
   }),
   'spell:blade-barrier': area('wall', 100, {
+    difficultTerrain: true,
     widthFeet: 5,
     heightFeet: 20,
     variants: [
@@ -550,7 +551,7 @@ const CORE = {
   'spell:alarm': area('cube', 20, { rangeFeet: 30 }),
   'spell:antilife-shell': aura(10, { excludeCaster: true, excludedTypes: ['undead', 'construct'] }),
   'spell:antimagic-field': aura(10),
-  'spell:black-tentacles': area('square', 20, { requiresSight: true }),
+  'spell:black-tentacles': area('square', 20, { requiresSight: true, difficultTerrain: true }),
   'spell:calm-emotions': area('sphere', 20, {
     creatureTypes: ['humanoid'],
     durationTarget: 'targets',
@@ -576,7 +577,7 @@ const CORE = {
   'spell:detect-evil-and-good': aura(30),
   'spell:detect-magic': aura(30),
   'spell:detect-poison-and-disease': aura(30),
-  'spell:earthquake': area('cylinder', 100, { heightFeet: 1 }),
+  'spell:earthquake': area('cylinder', 100, { heightFeet: 1, difficultTerrain: true }),
   'spell:faerie-fire': area('cube', 20, { durationTarget: 'targets' }),
   'spell:fear': burst('cone', 30, { rangeFeet: 0, anchor: 'caster', excludeCaster: true }),
   'spell:faithful-hound': {
@@ -619,7 +620,7 @@ const CORE = {
   'spell:incendiary-cloud': area('sphere', 20, {
     coverageNote: `${areaNote} Its later movement is manual.`,
   }),
-  'spell:insect-plague': area('sphere', 20),
+  'spell:insect-plague': area('sphere', 20, { difficultTerrain: true }),
   'spell:magic-circle': area('cylinder', 10, { heightFeet: 20 }),
   'spell:mass-cure-wounds': burst('sphere', 30, {
     allowExclusions: true,
@@ -649,7 +650,7 @@ const CORE = {
   'spell:purify-food-and-drink': burst('sphere', 5),
   'spell:reverse-gravity': area('cylinder', 50, { heightFeet: 100 }),
   'spell:silence': area('sphere', 20),
-  'spell:sleet-storm': area('cylinder', 40, { heightFeet: 20 }),
+  'spell:sleet-storm': area('cylinder', 40, { heightFeet: 20, difficultTerrain: true }),
   'spell:slow': area('cube', 40, {
     durationTarget: 'targets',
     allowExclusions: true,
@@ -657,7 +658,7 @@ const CORE = {
     coverageNote:
       'Choose up to six recipients by excluding other creatures; resolve their saves and repeated saves manually.',
   }),
-  'spell:spike-growth': area('cylinder', 20, { heightFeet: 1 }),
+  'spell:spike-growth': area('cylinder', 20, { heightFeet: 1, difficultTerrain: true }),
   'spell:stinking-cloud': area('sphere', 20),
   'spell:sunbeam': burst('line', 60, {
     rangeFeet: 0,
@@ -675,6 +676,7 @@ const CORE = {
     followCaster: false,
   }),
   'spell:web': area('cube', 20, {
+    difficultTerrain: true,
     coverageNote: `${areaNote} This previews the anchored cube; flat webs are only 5 feet deep. Anchoring, collapse and burning sections are manual.`,
   }),
   'spell:weird': area('sphere', 30, { durationTarget: 'targets' }),
@@ -922,7 +924,7 @@ export const CORE_SPELL_PROFILES_2024 = Object.freeze({
     requiresSight: true,
     areaTargetsRequireSight: true,
   },
-  'spell:sleet-storm': area('cylinder', 20, { heightFeet: 40 }),
+  'spell:sleet-storm': area('cylinder', 20, { heightFeet: 40, difficultTerrain: true }),
   'spell:call-lightning': {
     ...CORE['spell:call-lightning'],
     defaultElevationFeet: 10,

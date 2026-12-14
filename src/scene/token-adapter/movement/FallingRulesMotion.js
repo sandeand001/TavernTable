@@ -49,11 +49,15 @@ function _resolveRuleLanding(state, finish) {
   const stagedLanding = landing || hatchLanding;
   state.phase = 'fall-resolve';
   state.fallLandingPending = true;
-  if (!catchLanding && (context.damage > 0 || context.wasProne || stagedLanding))
-    haltFallRoute.call(this, state);
-  if (!stagedLanding) this.recordStablePlacement(state.token);
   this.gameManager.characterServices.falling
-    .land(state.token, context, { placement: stagedLanding })
+    .land(state.token, context, {
+      placement: stagedLanding,
+      beforeCommit: (resolved) => {
+        if (!catchLanding && (resolved.damage > 0 || resolved.wasProne || stagedLanding))
+          haltFallRoute.call(this, state);
+        if (!stagedLanding) this.recordStablePlacement(state.token);
+      },
+    })
     .then(
       async () => {
         if (catchLanding) {
@@ -79,6 +83,7 @@ function _resolveRuleLanding(state, finish) {
         state.fallRules = null;
         state.fallLandingPending = false;
         finish();
+        this._resumeLandingMovementRedirects();
         this._movementRangeDirty = true;
       },
       (error) => failRuleFall.call(this, state, error)
@@ -96,7 +101,11 @@ function haltFallRoute(state) {
       this._landingMovementRedirects ||= new Map();
       this._landingMovementRedirects.set(state.token, {
         destination: job.redirect,
-        allowance: Math.max(0, job.settings.speed - job.spent),
+        allowance: Math.max(
+          0,
+          (job.physicalClimb ? job.climbingBudget.groundAllowanceFeet : job.settings.speed) -
+            job.spent
+        ),
       });
       job.continuing = true;
     }

@@ -5,9 +5,13 @@ import PublicPlayerLocation from '../../../../../src/campaigns/PublicPlayerLocat
 import {
   planPhysicalSurfaceMovement,
   createPhysicalSurfaceReachability,
+  PhysicalRouteUnavailableError,
 } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { createPhysicalMovementArea } from '../../../../../src/entities/creatures/movement/physicalMovementArea.js';
-import { buildSurfaceRange } from '../../../../../src/terrain/SurfaceNavigation.js';
+import {
+  buildSurfaceRange,
+  clearFloorSegment,
+} from '../../../../../src/terrain/SurfaceNavigation.js';
 import {
   createPhysicalAreaContext,
   physicalAreaSnapshot,
@@ -18,7 +22,14 @@ import {
   createPhysicalMovementPlan,
   samplePhysicalMovement,
 } from '../../../../../src/entities/creatures/physicalMovementPath.js';
-import { facingAngleFromDirection } from '../../../../../src/entities/creatures/TokenMovement.js';
+import {
+  facingAngleFromDirection,
+  getTokenBodyDimensions,
+  groundMovementCostMultiplier,
+} from '../../../../../src/entities/creatures/TokenMovement.js';
+import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
+import { prepareHearthfoldCityResidencesLayout } from '../../../../../src/campaigns/HearthfoldCityResidencesReview.js';
+import { sceneState } from '../../../../helpers/sceneState.js';
 import {
   createWalkingSegment,
   sampleWalkingSegment,
@@ -28,6 +39,63 @@ import {
 function geometry(widthFeet = 120, depthFeet = 120) {
   return new TerrainGeometry({ widthFeet, depthFeet, getTerrainHeightFeet: () => 0 });
 }
+
+test.each([
+  { creatureSize: 'medium', conditions: ['prone'], squeezing: false, ceilingFeet: 2 },
+  { creatureSize: 'large', conditions: [], squeezing: true, ceilingFeet: 6.5 },
+])(
+  '$creatureSize posture clears the measured low route without changing size or movement prices',
+  ({ creatureSize, conditions, squeezing, ceilingFeet }) => {
+    const terrain = geometry();
+    terrain.addSolid({
+      id: 'low-roof',
+      bounds: {
+        min: { x: 10, y: ceilingFeet, z: 0 },
+        max: { x: 120, y: ceilingFeet + 1, z: 120 },
+      },
+    });
+    const token = {
+      type: 'mannequin',
+      creatureSize,
+      conditions,
+      movementSettings: { mode: 'walk', type: 'default', squeezing },
+    };
+    const from = { x: 7.5, y: 0, z: 12.5 },
+      goal = { x: 12.5, y: 0, z: 12.5 };
+    const normal = getTokenBodyDimensions({
+      ...token,
+      conditions: [],
+      movementSettings: { ...token.movementSettings, squeezing: false },
+    });
+    expect(() =>
+      planPhysicalSurfaceMovement({
+        geometry: terrain,
+        start: from,
+        goal,
+        allowanceFeet: 10,
+        mapId: 'map-main',
+        bodyHeightFeet: normal.height,
+        bodyRadiusFeet: normal.width / 2,
+      })
+    ).toThrow('clear supported');
+    const body = getTokenBodyDimensions(token);
+    const plan = planPhysicalSurfaceMovement({
+      geometry: terrain,
+      start: from,
+      goal,
+      allowanceFeet: 10,
+      mapId: 'map-main',
+      bodyHeightFeet: body.height,
+      bodyRadiusFeet: body.width / 2,
+      prone: conditions.includes('prone'),
+      costMultiplier: groundMovementCostMultiplier(token, '2014'),
+    });
+    expect(plan.status).toBe('complete');
+    expect(plan.endpoint).toEqual(goal);
+    expect(plan.costFeet).toBeCloseTo(10, 8);
+    expect(token.creatureSize).toBe(creatureSize);
+  }
+);
 
 function physicalRange(terrain, start, speedFeet = 30, prone = false) {
   return buildSurfaceRange({
@@ -77,6 +145,61 @@ function insideOutline(outline, x, z) {
   }
   return inside;
 }
+
+test.each([
+  { x: 0.9, y: 0, z: 60 },
+  { x: 119.1, y: 0, z: 60 },
+  { x: 60, y: 0, z: 0.9 },
+  { x: 60, y: 0, z: 119.1 },
+])('physical walking cannot put its body beyond the map at %p', (goal) => {
+  expect(() =>
+    planPhysicalSurfaceMovement({
+      geometry: geometry(),
+      start: { x: 60, y: 0, z: 60 },
+      goal,
+      allowanceFeet: 100,
+      mapId: 'map-main',
+      bodyHeightFeet: 10,
+      bodyRadiusFeet: 1,
+    })
+  ).toThrow(PhysicalRouteUnavailableError);
+});
+
+test.each([false, true])(
+  'flat polygon crowns allow walking while sloping polyhedra retain curved routing (%s)',
+  (sloping) => {
+    const terrain = geometry(60, 60),
+      rise = sloping ? 2 : 0;
+    terrain.addSolid({
+      id: 'polygon-crown',
+      bounds: { min: { x: 20, y: 2, z: 20 }, max: { x: 30, y: 5 + rise, z: 30 } },
+      shape: {
+        kind: 'polyhedron',
+        vertices: [
+          { x: 20, y: 2, z: 20 },
+          { x: 30, y: 2, z: 20 },
+          { x: 30, y: 2, z: 30 },
+          { x: 20, y: 2, z: 30 },
+          { x: 20, y: 5, z: 20 },
+          { x: 30, y: 5 + rise, z: 20 },
+          { x: 30, y: 5 + rise, z: 30 },
+          { x: 20, y: 5, z: 30 },
+        ],
+        faces: [
+          [3, 2, 1, 0],
+          [4, 5, 6, 7],
+          [0, 1, 5, 4],
+          [1, 2, 6, 5],
+          [2, 3, 7, 6],
+          [3, 0, 4, 7],
+        ],
+      },
+    });
+    const start = { x: 22.5, y: 5 + rise * 0.25, z: 22.5 },
+      end = { x: 27.5, y: 5 + rise * 0.75, z: 27.5 };
+    expect(clearFloorSegment(physicalRange(terrain, start), start, end)).toBe(!sloping);
+  }
+);
 
 test('approved microscopic cubic timing does not amplify heading roundoff into a long movement', () => {
   const stopState = { kind: 'ground', mapId: 'map-main', surfaceId: 'terrain' };
@@ -279,6 +402,87 @@ test('incremental separation retains support and body clearance on a sloped rout
   expect(plan.endpoint.y).toBeCloseTo(1.25, 8);
 });
 
+test.each([
+  ['ground', 'tiny', 0.3, true],
+  ['ground', 'large', 1.9, false],
+  ['fly', 'tiny', 0.3, true],
+  ['fly', 'large', 1.9, false],
+])(
+  'the worker %s outline uses a %s body through a %s-foot gap',
+  (travelMode, creatureSize, gap, allowed) => {
+    const engine = new TerrainEngine(10, 5);
+    for (const [minZ, maxZ] of [
+      [0, 7.5 - gap / 2],
+      [7.5 + gap / 2, 25],
+    ])
+      engine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    const context = createPhysicalAreaContext(
+      physicalAreaSnapshot(
+        {
+          cols: 10,
+          rows: 5,
+          terrainEngine: engine,
+          spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+        },
+        { mapId: 'map-main', world: { x: 1.5, y: 0, z: 1.5 } }
+      )
+    );
+    const builder = context.outline({
+      start: { x: 7.5, y: travelMode === 'fly' ? 5 : 0, z: 7.5 },
+      allowanceFeet: 35,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 1, z: 0 },
+      travelMode,
+      creatureSize,
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    expect(insideOutline(result.value, 32.5, 7.5)).toBe(allowed);
+  }
+);
+
+test('worker body-size refresh preserves the blocker space rather than inflating it', () => {
+  const engine = new TerrainEngine(10, 5);
+  const context = createPhysicalAreaContext(
+    physicalAreaSnapshot(
+      {
+        cols: 10,
+        rows: 5,
+        terrainEngine: engine,
+        spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+      },
+      { mapId: 'map-main', world: { x: 4.5, y: 0, z: 1.5 } }
+    )
+  );
+  const run = (creatureSize) => {
+    const builder = context.outline({
+      start: { x: 22.5, y: 0, z: 7.5 },
+      allowanceFeet: 10,
+      prone: false,
+      occupied: [{ xFeet: 27.5, heightFeet: 0, zFeet: 7.5, creatureSize: 'medium' }],
+      incomingDirection: { x: 1, z: 0 },
+      creatureSize,
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    return result.value;
+  };
+  run('tiny');
+  const outline = run('large');
+  expect(insideOutline(outline, 24.75, 7.5)).toBe(true);
+  expect(insideOutline(outline, 25.25, 7.5)).toBe(false);
+});
+
 test('the worker perimeter excludes continuously positioned occupied spaces', () => {
   const engine = new TerrainEngine(20, 20);
   const context = createPhysicalAreaContext(
@@ -321,6 +525,123 @@ test('the worker perimeter excludes continuously positioned occupied spaces', ()
   for (const dx of [-2.6, 2.6])
     for (const dz of [-2.6, 2.6])
       expect(insideOutline(result.value, 60.3 + dx, 50.7 + dz)).toBe(true);
+});
+
+test.each(['paint', 'spell'])(
+  'the worker perimeter pays the same difficult-terrain price as walking (%s)',
+  (source) => {
+    const engine = new TerrainEngine(20, 20);
+    const gm = {
+      cols: 20,
+      rows: 20,
+      terrainEngine: engine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    };
+    if (source === 'paint')
+      engine.geometry.setDifficultTerrain(
+        Array.from({ length: 400 }, (_, index) => ({
+          gridX: index % 20,
+          gridY: Math.floor(index / 20),
+        }))
+      );
+    else
+      gm.characterServices = {
+        combat: {
+          effects: [
+            {
+              id: 'rough-area',
+              difficultTerrain: true,
+              area: {
+                shape: 'square',
+                origin: { x: 10, y: 0, z: 10 },
+                direction: { x: 1, y: 0, z: 0 },
+                size: 20,
+                width: 1,
+                height: 1,
+              },
+            },
+          ],
+        },
+      };
+    const context = createPhysicalAreaContext(
+      physicalAreaSnapshot(gm, { mapId: 'map-main', world: { x: 10, y: 0, z: 10 } })
+    );
+    const builder = context.outline({
+      start: { x: 50, y: 0, z: 50 },
+      allowanceFeet: 10,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 1, z: 0 },
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expectClosedOutline(result.value);
+    const xs = result.value.filter((_value, index) => index % 3 === 0);
+    expect(Math.max(...xs)).toBeCloseTo(55, 2);
+    expect(Math.min(...xs)).toBeCloseTo(45, 2);
+  }
+);
+
+test('the public worker uses only authorized maps and preserves closed-door collision without a host save method', () => {
+  const engine = new TerrainEngine(5, 5);
+  const assets = {
+    location: { id: 'site', name: 'Public site' },
+    maps: [
+      {
+        id: 'main',
+        name: 'Authorized area',
+        locationId: 'site',
+        originFeet: { x: 0, y: 0, z: 0 },
+        quarterTurns: 0,
+        base: 'ground',
+        grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+        terrain: { ...engine.save(), worldElevationUnit: 0.5, placeables: [] },
+      },
+    ],
+    connections: [],
+    doorPanels: [
+      {
+        id: 'closed-door',
+        mapIds: ['main'],
+        cells: [{ min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 10, z: 25 } }],
+      },
+    ],
+  };
+  const before = JSON.stringify(assets);
+  const snapshot = physicalAreaSnapshot(
+    {
+      cols: 5,
+      rows: 5,
+      campaignMapId: 'main',
+      campaignWorld: new PublicPlayerLocation(assets),
+      publicPlayerPresentation: { assets },
+      placeableMeshPool: { furnitureTargets: () => [{ render: () => {} }] },
+      terrainEngine: engine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    },
+    { mapId: 'main', world: { x: 0.5, y: 0, z: 0.5 } }
+  );
+  expect(snapshot.scene).toBeNull();
+  expect(snapshot.furniture).toEqual([]);
+  expect(JSON.stringify(assets)).toBe(before);
+  const context = createPhysicalAreaContext(JSON.parse(JSON.stringify(snapshot)));
+  const builder = context.outline({
+    start: { x: 2.5, y: 0, z: 2.5 },
+    allowanceFeet: 20,
+    prone: false,
+    occupied: [],
+    incomingDirection: null,
+  });
+  let result;
+  do {
+    result = builder.next();
+  } while (!result.done);
+  expect(result.value.length).toBeGreaterThan(18);
+  expect(result.value.every(Number.isFinite)).toBe(true);
+  expect(insideOutline(result.value, 8, 5)).toBe(true);
+  expect(insideOutline(result.value, 12, 5)).toBe(false);
 });
 
 test('the worker geometry context recentres and shrinks its area as fractional movement is spent', () => {
@@ -468,6 +789,63 @@ test('worker clearance keeps reachable separating stops inside a pre-existing ov
   expect(insideOutline(result.value, 25.05, 25.7)).toBe(false);
 });
 
+describe('complete native indoor perimeters', () => {
+  let snapshot;
+  beforeAll(() => {
+    const scene = sceneState();
+    const terrain = new TerrainEngine(25, 25);
+    scene.version = 2;
+    scene.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+    scene.terrain.heights = terrain.save().heights;
+    scene.terrain.geometry = terrain.geometry.save();
+    scene.creatures = [];
+    const library = { list: () => [] };
+    const saved = prepareHearthfoldCityResidencesLayout(scene, { ruleset: '2014', library });
+    const layout = saved.interiorLayouts.find((entry) =>
+      entry.areas.some((area) => area.areaId === 'tenement-room-1')
+    );
+    const mapId = layout.areas.find((area) => area.areaId === 'tenement-room-1').mapId;
+    const world = CampaignWorld.fromScene(saved, { ruleset: '2014', library });
+    world.setWalkingMetric('physical');
+    const map = world.getMap(mapId);
+    const engine = new TerrainEngine(map.grid.cols, map.grid.rows);
+    engine.load(map.terrain);
+    engine.configureGeometryScale((map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize);
+    snapshot = physicalAreaSnapshot(
+      {
+        campaignWorld: world,
+        campaignMapId: mapId,
+        cols: map.grid.cols,
+        rows: map.grid.rows,
+        terrainEngine: engine,
+        spatial: {
+          tileWorldSize: map.grid.tileWorldSize,
+          elevationUnit: map.terrain.worldElevationUnit,
+        },
+      },
+      { mapId, world: { x: 4.5, y: 0, z: 0.5 } }
+    );
+  });
+
+  test.each([0, 1])('fractional indoor pose %s has no missing boundary segments', (spent) => {
+    const context = createPhysicalAreaContext(snapshot);
+    const builder = context.outline({
+      start: { x: 22.5, y: 0, z: 2.5 + spent },
+      allowanceFeet: 30 - spent,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 0, z: 1 },
+      travelMode: 'ground',
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expect(result.value.length).toBeGreaterThan(0);
+    expectClosedOutline(result.value);
+  });
+});
+
 test.each([
   [false, 30],
   [true, 15],
@@ -547,6 +925,26 @@ test('physical reachable-area contours account for circumvention rather than a r
   }
   expect(outlineFor(physicalRange(terrain, start, 0))).toEqual([]);
 });
+
+test.each([
+  [25, 35, 5.5, 25.1],
+  [10, 50, 15, 15.1],
+])(
+  'a narrow elevated platform [%s, %s] closes beyond the final navigation seed',
+  (minX, maxX, allowance, insideX) => {
+    const terrain = geometry(60, 60);
+    terrain.addSolid({
+      id: 'narrow-roof',
+      layerId: 'floor',
+      bounds: { min: { x: minX, y: 0, z: 20 }, max: { x: maxX, y: 10, z: 21 } },
+    });
+    const outline = outlineFor(physicalRange(terrain, { x: 30, y: 10, z: 20.5 }, allowance));
+    expect(outline.length).toBeGreaterThan(0);
+    expectClosedOutline(outline);
+    expect(insideOutline(outline, insideX, 20.5)).toBe(true);
+    expect(insideOutline(outline, insideX - 0.2, 20.5)).toBe(false);
+  }
+);
 
 test('the physical perimeter retains a small unsupported opening between coarse samples', () => {
   const terrain = geometry(60, 60);

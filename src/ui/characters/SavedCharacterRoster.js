@@ -158,6 +158,14 @@ export default class SavedCharacterRoster {
           await this.gm.sceneAutosave?.flush({ waitForScene: false });
           const token = this.gm.placedTokens.find((entry) => entry.characterSheetId === id);
           if (!token) throw new Error('This character is not placed on a map');
+          if (!this.library.get(id).tokenAppearance) {
+            const appearance = this._appearanceFor(id);
+            if (!appearance)
+              throw new Error('The placed character has no sprite appearance to save');
+            await this.library.edit(id, { tokenAppearance: appearance });
+            if (!this.gm.placedTokens.includes(token) || token.characterSheetId !== id)
+              throw new Error('The character placement changed before removal');
+          }
           this.gm.inputCoordinator.removeToken(token);
           await this.gm.sceneAutosave?.flush({ waitForScene: false });
           this.status.textContent = 'Removed from map.';

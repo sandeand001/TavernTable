@@ -1,6 +1,7 @@
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
+import { FootprintIndex } from '../../../src/terrain/FootprintIndex.js';
 
 test('local support partitions exclude distant boundaries and update after terrain edits', () => {
   const geometry = new TerrainGeometry({
@@ -31,6 +32,130 @@ test('local support partitions exclude distant boundaries and update after terra
   });
   expect(geometry.getPartition(bounds).x).toContain(10.2);
   expect(geometry.isSpaceClear(clear)).toBe(false);
+});
+
+test('cold curved clearance checks keep cuts exact without constructing the whole board', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 100,
+    depthFeet: 100,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'diamond-wall',
+    bounds: { min: { x: 20, y: 0, z: 20 }, max: { x: 40, y: 10, z: 40 } },
+    shape: {
+      kind: 'prism',
+      points: [
+        { x: 30, z: 20 },
+        { x: 40, z: 30 },
+        { x: 30, z: 40 },
+        { x: 20, z: 30 },
+      ],
+    },
+  });
+  geometry.carve({
+    id: 'door',
+    bounds: { min: { x: 29, y: 0, z: 29 }, max: { x: 31, y: 7, z: 41 } },
+  });
+  const queries = [
+    { min: { x: 29.25, y: 0.25, z: 29.25 }, max: { x: 30.75, y: 6.75, z: 30.75 } },
+    { min: { x: 25, y: 1, z: 29 }, max: { x: 26, y: 6, z: 30 } },
+    { min: { x: 20.1, y: 1, z: 20.1 }, max: { x: 21, y: 6, z: 21 } },
+  ];
+  const fullBoard = jest.spyOn(geometry, 'getSolidCells');
+  const buildCells = jest.spyOn(geometry, '_buildSolidCells');
+  const bulkCandidates = jest.spyOn(FootprintIndex.prototype, 'inBounds');
+  expect(queries.map((bounds) => geometry.isSpaceClear(bounds))).toEqual([true, false, true]);
+  expect(bulkCandidates).not.toHaveBeenCalled();
+  bulkCandidates.mockRestore();
+  expect(fullBoard).not.toHaveBeenCalled();
+  expect(buildCells).toHaveBeenCalledTimes(1);
+  geometry.getSolidCells();
+  expect(queries.map((bounds) => geometry.isSpaceClear(bounds))).toEqual([true, false, true]);
+  expect(buildCells).toHaveBeenCalledTimes(2);
+  geometry.addSolid({
+    id: 'new-corner-post',
+    bounds: { min: { x: 20.2, y: 1, z: 20.2 }, max: { x: 20.8, y: 6, z: 20.8 } },
+  });
+  expect(geometry.isSpaceClear(queries[2])).toBe(false);
+  expect(buildCells).toHaveBeenCalledTimes(3);
+});
+
+test('local collision candidates exclude disconnected floor and roof height bands', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 100,
+    depthFeet: 100,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'post',
+    bounds: { min: { x: 10, y: 1, z: 10 }, max: { x: 11, y: 3, z: 11 } },
+  });
+  geometry.addSolid({
+    id: 'high-roof',
+    bounds: { min: { x: 10, y: 20, z: 10 }, max: { x: 11, y: 21, z: 11 } },
+  });
+  geometry.addSolid({
+    id: 'low-deck',
+    bounds: { min: { x: 10, y: 0, z: 10 }, max: { x: 11, y: 1.5, z: 11 } },
+  });
+  const bounds = {
+    min: { x: 10.1, y: 1.5000001, z: 10.1 },
+    max: { x: 10.9, y: 5, z: 10.9 },
+  };
+  expect(geometry._solidCellsInBounds(bounds).map((cell) => cell.id)).toEqual(['post']);
+  expect(
+    geometry._solidCellsInBounds({
+      min: { ...bounds.min, x: 12.1 },
+      max: { ...bounds.max, x: 12.9 },
+    })
+  ).toEqual([]);
+  expect(
+    geometry._solidCellsInBounds({
+      min: { ...bounds.min, y: 10 },
+      max: { ...bounds.max, y: 15 },
+    })
+  ).toEqual([]);
+});
+
+test('collision geometry preserves the render union without splitting overlapping additions', () => {
+  const geometry = new TerrainGeometry({
+    widthFeet: 30,
+    depthFeet: 30,
+    getTerrainHeightFeet: () => 0,
+  });
+  geometry.addSolid({
+    id: 'floor',
+    bounds: { min: { x: 10, y: 0, z: 10 }, max: { x: 20, y: 1.5, z: 20 } },
+  });
+  geometry.addSolid({
+    id: 'overlapping-floor',
+    bounds: { min: { x: 12, y: 0.1, z: 12 }, max: { x: 18, y: 1, z: 18 } },
+  });
+  const cellsAt = (cells, point) =>
+    cells.some((cell) => pointInsideSolid(point, { ...cell.bounds, planes: cell.planes }));
+  const collision = geometry.getCollisionCells().filter((cell) => cell.id !== 'terrain');
+  const rendered = geometry.getSolidCells().filter((cell) => cell.id !== 'terrain');
+  expect(collision).toHaveLength(2);
+  expect(rendered.length).toBeGreaterThan(collision.length);
+  for (const point of [
+    { x: 11, y: 1, z: 11 },
+    { x: 15, y: 0.5, z: 15 },
+  ])
+    expect(cellsAt(collision, point)).toBe(cellsAt(rendered, point));
+  geometry.carve({
+    id: 'opening-through-both',
+    bounds: { min: { x: 14, y: -1, z: 14 }, max: { x: 16, y: 2, z: 16 } },
+  });
+  const middle = { x: 15, y: 0.5, z: 15 };
+  expect(cellsAt(geometry.getCollisionCells(), middle)).toBe(false);
+  expect(cellsAt(geometry.getSolidCells(), middle)).toBe(false);
+  geometry.addSolid({
+    id: 'later-refill',
+    bounds: { min: { x: 14, y: 0, z: 14 }, max: { x: 16, y: 1, z: 16 } },
+  });
+  expect(cellsAt(geometry.getCollisionCells(), middle)).toBe(true);
+  expect(cellsAt(geometry.getSolidCells(), middle)).toBe(true);
 });
 
 test('a bridge preserves ground support below its independent upper walkable surface', () => {

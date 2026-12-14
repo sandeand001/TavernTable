@@ -58,6 +58,36 @@ test.each([0.5, 1, 2])(
   }
 );
 
+test('authored water renders at its declared surface without changing ground picking', () => {
+  const parent = new three.Group();
+  const options = {
+    biomeKey: null,
+    cols: 3,
+    rows: 3,
+    tileWorldSize: 1,
+    three,
+    getHeight: () => 0,
+    movementMedia: {
+      version: 1,
+      regions: [
+        {
+          id: 'pool',
+          kind: 'water',
+          bounds: { min: { x: 5, y: 0, z: 5 }, max: { x: 10, y: 10, z: 10 } },
+        },
+      ],
+    },
+  };
+  const water = syncWaterSurface(parent, options);
+  expect(water).not.toBeNull();
+  expect(water.geometry.getAttribute('position').getY(0)).toBe(2);
+  const ray = new three.Raycaster(new three.Vector3(1.5, 10, 1.5), new three.Vector3(0, -1, 0));
+  expect(ray.intersectObject(parent, true)).toHaveLength(0);
+  expect(syncWaterSurface(parent, options)).toBe(water);
+  syncWaterSurface(parent, { ...options, movementMedia: undefined });
+  expect(parent.getObjectByName('TerrainWater')).toBeUndefined();
+});
+
 test('underground and dry biomes do not turn below-zero terrain into water', () => {
   for (const biomeKey of ['cavern', 'dungeon', 'screeSlope', 'desertHot']) {
     expect(

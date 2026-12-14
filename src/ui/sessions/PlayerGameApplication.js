@@ -735,6 +735,10 @@ export default class PlayerGameApplication {
         if (this.presentationRevision === acknowledgement.applied.sceneRevision)
           this.presentationRevision = undefined;
       });
+    Object.defineProperty(acknowledgement, 'presentation', {
+      value: presenting,
+      configurable: true,
+    });
     return { applied: true, presentation: presenting };
   }
 

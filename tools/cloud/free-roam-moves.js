@@ -107,6 +107,7 @@ function rebaseFreeRoamMove(head, command, sessionId) {
   if (
     command.kind !== 'move' ||
     command.payload.closest ||
+    command.payload.fallFromEdge ||
     command.payload.target.elevationFeet !== undefined ||
     command.charactersRevision !== head.campaign.charactersRevision ||
     command.sceneRevision >= current ||

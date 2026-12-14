@@ -14,6 +14,310 @@ import { createStructure, structureVolumes } from '../../../src/terrain/Construc
 import { createHearthfoldCityWall } from '../../../src/terrain/HearthfoldCityWalls.js';
 import { updateLogicalPassageMarkers } from '../../../src/scene/terrain/LogicalPassageMarkers.js';
 import { stepHumanoid, installHumanoidAssetFiles } from '../../helpers/humanoid-fixture.js';
+import { createCellarLadderScene } from '../../helpers/cellarLadderScene.js';
+import { createRopeTravelScene } from '../../helpers/ropeTravelScene.js';
+
+test.each([
+  [30, 30, 17, 17],
+  [0, null, 17, 17],
+  [3.25, 3, 6.25, 6],
+  [11.884795562645744, 12, 6.951467613109896, 7],
+])(
+  'a physical downward floor click offers Drop with %s feet remaining',
+  async (remaining, shownClimb, height, shownFall) => {
+    const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });
+    const actor = gm.placedTokens[0],
+      adapter = gm.token3DAdapter;
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const drop = jest.spyOn(adapter, 'requestSurfaceDrop').mockImplementation(() => {});
+    let canvas, removeTerrain;
+    try {
+      gm.campaignWorld.setWalkingMetric('physical');
+      await adapter.setSelectedToken(actor);
+      actor.world = { x: 10.8, y: height / 5, z: 6.5 };
+      actor.gridX = 10;
+      actor.gridY = 6;
+      actor.surfaceHold = gm.campaignWorld.openingSurfaceGrip(
+        actor.mapId,
+        actor.world,
+        'high-window'
+      );
+      const combat = gm.characterServices.combat;
+      combat.startTurn(actor);
+      combat.adjustMovement(actor, remaining);
+      const available = combat.status(actor).movement.remaining;
+      const surface = {
+        kind: 'floor',
+        point: { x: 10.8, y: 0, z: 5.4 },
+        normal: { x: 0, y: 1, z: 0 },
+      };
+      const option = adapter.getSurfaceClimbOption(actor, surface);
+      expect(option.allowed).toBe(remaining > 0);
+      if (option.allowed) expect(option.plan.gapFalls).toEqual([]);
+      removeTerrain = addPhysicalTerrain(gm);
+      canvas = addPointerView(gm, new three.Vector3(10.8, 0, 5.4), new three.Vector3(6, 5, 8));
+      clickFeature(canvas);
+      expect(popup.root.hidden).toBe(false);
+      if (remaining > 0) {
+        expect(popup.confirm.textContent).toBe(`Climb down (${shownClimb} ft)`);
+        expect(popup._refresh().costFeet).toBeCloseTo(remaining, 8);
+      } else expect(popup.confirm.textContent).toMatch(/^Climb/);
+      expect(popup.confirm.disabled).toBe(remaining === 0);
+      const button = popup.root.querySelector('[data-travel-action="drop"]');
+      expect(button.textContent).toBe(`Drop (${shownFall} ft fall)`);
+      expect(button.title).toMatch(/no movement/i);
+      expect(button.disabled).toBe(false);
+      expect(adapter.isMovementInProgress(actor)).toBe(false);
+      button.click();
+      await popup.ready;
+      expect(drop).toHaveBeenCalledWith(actor, expect.objectContaining({ kind: 'floor' }));
+      expect(combat.status(actor).movement.remaining).toBe(available);
+    } finally {
+      drop.mockRestore();
+      popup.dispose();
+      canvas?.remove();
+      removeTerrain?.();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test('a missing landing is not presented as a zero-foot fall', async () => {
+  const gm = await createConnectedTravelBoard({ sceneFactory: createOpeningsTravelScene });
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const landing = jest.spyOn(gm.campaignWorld, 'findSupportBelow').mockReturnValue(null);
+  const climb = jest.spyOn(gm.token3DAdapter, 'getSurfaceClimbOption').mockReturnValue({
+    allowed: false,
+    actionLabel: 'Climb',
+    reason: 'No supported floor',
+  });
+  try {
+    popup.openSurface(
+      { kind: 'floor', point: { x: 10.8, y: 0, z: 6.5 }, normal: { x: 0, y: 1, z: 0 } },
+      { clientX: 400, clientY: 300 },
+      gm.placedTokens[0]
+    );
+    const drop = popup.root.querySelector('[data-travel-action="drop"]');
+    expect(drop.textContent).toBe('Drop');
+    expect(drop.disabled).toBe(true);
+    expect(drop.title).toMatch(/no clear landing/i);
+  } finally {
+    climb.mockRestore();
+    landing.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a damaging physical gap offers Go around and forwards the selected safe route', async () => {
+  const gm = await createConnectedTravelBoard({
+    sceneFactory: (options) => {
+      const scene = createOpeningsTravelScene(options);
+      scene.movementRules = { version: 1, walking: 'physical' };
+      scene.maps[0].terrain.geometry.volumes.find(({ id }) => id === 'high-window').bounds.min.y -=
+        5;
+      return scene;
+    },
+  });
+  const actor = gm.placedTokens[0];
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const request = jest
+    .spyOn(gm.token3DAdapter, 'requestClimbToSurface')
+    .mockReturnValue({ goal: {} });
+  try {
+    await gm.characterServices.library.edit(actor.characterSheetId, { speed: 100 });
+    actor.world = { x: 10.8, y: 5, z: 6.5 };
+    actor.gridX = 10;
+    actor.gridY = 6;
+    actor.surfaceHold = gm.campaignWorld.openingSurfaceGrip('map-main', actor.world, 'high-window');
+    const surface = { point: { x: 10.8, y: 0, z: 6.5 }, normal: { x: 0, y: 1, z: 0 } };
+    popup.openSurface(surface, { clientX: 400, clientY: 300 }, actor);
+    const around = popup.extra.querySelector('[data-travel-action="go-around"]');
+    expect(around).not.toBeNull();
+    expect(around.disabled).toBe(false);
+    around.click();
+    await popup.ready;
+    expect(request).toHaveBeenLastCalledWith(actor, surface, {
+      confirmGapDrops: true,
+      avoidGapDrops: true,
+    });
+    expect(popup.root.hidden).toBe(true);
+  } finally {
+    request.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each(['rope body', 'ground beneath the rope', 'upper rope opening'])(
+  'clicking the %s opens manual rope use with no movement remaining',
+  async (where) => {
+    const gm = await createConnectedTravelBoard({
+      sceneFactory: (options) => {
+        const scene = createRopeTravelScene(options);
+        const rope = scene.logicalPassages.find(({ kind }) => kind === 'rope');
+        const mapId = rope.ends[where === 'upper rope opening' ? 1 : 0].mapId;
+        Object.assign(scene.creatures[0], {
+          mapId,
+          gridX: 2,
+          gridY: 1,
+          pose: { kind: 'ground', world: { x: 2.1, y: 0, z: 1.5 } },
+        });
+        scene.view.mapId = mapId;
+        return scene;
+      },
+    });
+    const actor = gm.placedTokens[0];
+    const combat = gm.characterServices.combat;
+    combat.startTurn(actor);
+    const ticket = combat.beginConnectionMovement(actor, 30);
+    combat.finishMovement(ticket, 30);
+    const rope = gm.campaignWorld.getLogicalPassages().find(({ kind }) => kind === 'rope');
+    const upper = where === 'upper rope opening';
+    const volume = gm.terrainEngine.geometry
+      .save()
+      .volumes.find(({ id, operation, throughTerrain }) =>
+        upper
+          ? throughTerrain && id.includes(':shaft:opening:')
+          : operation === 'add' && id.includes(':shaft:rope:')
+      );
+    const unit = gm.spatial.tileWorldSize / 5;
+    const target = upper
+      ? new three.Vector3(
+          (volume.bounds.min.x + 0.5) * unit,
+          (volume.bounds.max.y + 0.05) * unit,
+          (volume.bounds.min.z + 0.05) * unit
+        )
+      : new three.Vector3(
+          ((volume.bounds.min.x + volume.bounds.max.x) * unit) / 2 +
+            (where === 'rope body' ? 0 : 0.07),
+          (where === 'rope body'
+            ? (volume.bounds.min.y + volume.bounds.max.y) / 2
+            : volume.bounds.min.y + 0.025) * unit,
+          ((volume.bounds.min.z + volume.bounds.max.z) * unit) / 2
+        );
+    const canvas = addPointerView(gm, target, target.clone().add(new three.Vector3(0, 7, 3)));
+    const removeTerrain = addPhysicalTerrain(gm);
+    updateLogicalPassageMarkers(
+      gm.threeSceneManager.scene.getObjectByName('TerrainMesh'),
+      gm,
+      three
+    );
+    gm.threeSceneManager.scene.updateMatrixWorld(true);
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const before = { ...actor.world };
+    try {
+      const picked = gm.pickingService.pickConnectionSync(400, 300);
+      expect(picked?.connection.id).toBe(rope.id);
+      clickFeature(canvas);
+      expect(popup.root.hidden).toBe(false);
+      expect(popup.connectionId).toBe(rope.id);
+      expect(popup.confirm.textContent).toBe('Use (manual cost)');
+      expect(popup.confirm.disabled).toBe(false);
+      expect(actor.world).toEqual(before);
+      expect(combat.status(actor).movement.spent).toBe(30);
+      if (where === 'rope body') {
+        const wall = new three.Mesh(
+          new three.BoxGeometry(0.5, 1, 0.4),
+          new three.MeshBasicMaterial()
+        );
+        wall.name = 'MapInteriorWalls';
+        wall.position.copy(target).add(new three.Vector3(0, 1.4, 0.6));
+        gm.threeSceneManager.scene.add(wall);
+        wall.updateMatrixWorld(true);
+        try {
+          expect(gm.pickingService.pickConnectionSync(400, 300)).toBeNull();
+        } finally {
+          wall.removeFromParent();
+          wall.geometry.dispose();
+          wall.material.dispose();
+        }
+      }
+    } finally {
+      popup.dispose();
+      removeTerrain();
+      canvas.remove();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test('rope use is instant, explicitly manual-cost, and preserves an already exhausted allowance', async () => {
+  const gm = await createConnectedTravelBoard({ sceneFactory: createRopeTravelScene });
+  const actor = gm.placedTokens[0];
+  const combat = gm.characterServices.combat;
+  const rope = gm.campaignWorld.getLogicalPassages().find(({ kind }) => kind === 'rope');
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const animated = jest.spyOn(gm.token3DAdapter, 'playConnectionRoute');
+  const climbed = jest.spyOn(gm.token3DAdapter, 'playOpeningCrossing');
+  try {
+    combat.startTurn(actor);
+    const ticket = combat.beginConnectionMovement(actor, 30);
+    combat.finishMovement(ticket, 30);
+    const movement = combat.status(actor).movement;
+    expect(movement.remaining).toBe(0);
+    popup.open(rope.id);
+    expect(popup.confirm.textContent).toBe('Use (manual cost)');
+    expect(popup.confirm.disabled).toBe(false);
+    expect(popup.status.textContent).toMatch(/tracked manually.*not deducted automatically/i);
+    popup.confirm.click();
+    await popup.ready;
+    expect(actor.mapId).toBe(rope.ends[1].mapId);
+    expect(gm.campaignMapId).toBe(actor.mapId);
+    expect(combat.status(actor).movement).toEqual(movement);
+    expect(combat.moves.size).toBe(0);
+    expect(gm.token3DAdapter.isMovementInProgress(actor)).toBe(false);
+    expect(animated).not.toHaveBeenCalled();
+    expect(climbed).not.toHaveBeenCalled();
+  } finally {
+    animated.mockRestore();
+    climbed.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each([
+  [3.25, 3, 10],
+  [3.5, 4, 10],
+  [3.75, 4, 9],
+])(
+  'ladder labels round %s feet without rounding the actual movement',
+  async (allowance, shown, up) => {
+    const gm = await createConnectedTravelBoard({ sceneFactory: createCellarLadderScene });
+    const actor = gm.placedTokens[0];
+    const combat = gm.characterServices.combat;
+    const ladder = gm.campaignWorld.getConnections().find(({ kind }) => kind === 'ladder');
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    try {
+      combat.startTurn(actor);
+      combat.adjustMovement(actor, allowance);
+      const option = getConnectionTravelOption(gm, actor, ladder.id);
+      expect(option.costFeet).toBeCloseTo(allowance, 8);
+      popup.open(ladder.id);
+      expect(popup.confirm.textContent).toBe(`Use ladder (${shown} ft)`);
+      const partial = gm.campaignWorld.planConnection(ladder.id, actor.mapId, actor.world, {
+        allowanceFeet: allowance,
+      });
+      actor.world = { ...partial.targetWorld };
+      actor.surfaceHold = partial.targetPose.grip;
+      combat.adjustMovement(actor, 30);
+      popup.open(ladder.id);
+      expect(popup.confirm.textContent).toBe(`Climb up (${up} ft)`);
+      expect(popup.extra.querySelector('[data-travel-action="down"]').textContent).toBe(
+        `Climb down (${shown} ft)`
+      );
+      expect(
+        getConnectionTravelOption(gm, actor, ladder.id, { action: 'down' }).costFeet
+      ).toBeCloseTo(allowance, 8);
+      expect(combat.status(actor).movement.spent).toBe(0);
+      expect(combat.status(actor).movement.remaining).toBe(30);
+    } finally {
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
 
 function nativeWallTravelScene(args) {
   const scene = createTwoFloorTravelScene(args);
@@ -33,14 +337,19 @@ function nativeWallTravelScene(args) {
   return scene;
 }
 
-test.each(['climb', 'fly'])(
-  'a host character physically completes a clicked exterior wall %s',
-  async (mode) => {
+test.each([
+  ['climb', 'grid'],
+  ['climb', 'physical'],
+  ['fly', 'grid'],
+])(
+  'a host character physically completes a clicked exterior wall %s (%s)',
+  async (mode, walkingMetric) => {
     const restoreFiles = installHumanoidAssetFiles();
     const gm = await createConnectedTravelBoard({
       sceneFactory: (args) => {
         const scene = nativeWallTravelScene(args),
           point = { x: 5, y: 0, z: mode === 'fly' ? 8.68 : 9.08 };
+        scene.movementRules = { version: 1, walking: walkingMetric };
         Object.assign(scene.creatures[0], {
           gridX: Math.floor(point.x),
           gridY: Math.floor(point.z),
@@ -432,6 +741,69 @@ test('a same-area ordinary door offers state controls without view or travel nav
   }
 });
 
+test('an explicitly walk-through same-area door offers entry as well as state controls', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
+  const door = gm.campaignWorld.getConnections().find((door) => door.id === 'building-door');
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const lookup = jest.spyOn(popup, '_connection').mockReturnValue({
+    ...door,
+    walkThrough: true,
+    ends: door.ends.map((end) => ({ ...end, mapId: gm.campaignMapId })),
+  });
+  try {
+    popup.open(door.id, {}, gm.placedTokens[0]);
+    expect(popup.confirm.hidden).toBe(false);
+    expect(popup.confirm.textContent).toMatch(/enter/i);
+    expect(popup.root.querySelector('[data-door-action="close"]')).not.toBeNull();
+  } finally {
+    lookup.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each([true, false])(
+  'opening a walk-through door resumes its approach and exposes an unreachable route (reachable=%s)',
+  async (reachable) => {
+    const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+    const actor = gm.placedTokens[0];
+    gm.characterServices.library.saveScene = jest.fn(async (capture) => capture());
+    gm.campaignWorld.setDoorState('building-door', { open: false, locked: false });
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const lookup = jest.spyOn(popup, '_connection').mockImplementation(() => {
+      const door = gm.campaignWorld.getConnections().find(({ id }) => id === 'building-door');
+      return { ...door, walkThrough: true };
+    });
+    const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(actor);
+    const move = jest
+      .spyOn(gm.token3DAdapter, 'requestMoveToSurface')
+      .mockReturnValue(reachable ? { goal: {} } : null);
+    try {
+      popup.open('building-door', {}, actor);
+      expect(move).not.toHaveBeenCalled();
+      popup.root.querySelector('[data-door-action="open"]').click();
+      const saving = popup.ready;
+      await saving;
+      expect(popup.error).toBeNull();
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(actor.world).toEqual({ x: 10.5, y: 0, z: 12.5 });
+      if (reachable) expect(popup.approach?.actor).toBe(actor);
+      else {
+        expect(popup.root.hidden).toBe(false);
+        expect(popup.status.textContent).toMatch(/no reachable route/i);
+        expect(popup.confirm.disabled).toBe(true);
+      }
+    } finally {
+      move.mockRestore();
+      selected.mockRestore();
+      lookup.mockRestore();
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
 test('a player door retains navigation when private endpoint metadata is absent', async () => {
   const gm = await createConnectedTravelBoard();
   gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
@@ -497,6 +869,121 @@ test('a remote capstan offers gate state controls without moving the character t
       }))
     ).toEqual(before);
   } finally {
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a replaced public capstan popup preserves control-only intent instead of approaching the road doorway', async () => {
+  const gm = await createConnectedTravelBoard(),
+    actor = gm.placedTokens[0];
+  gm.campaignWorld.setDoorState('building-door', { open: false, locked: false });
+  const state = {
+    observerTokenId: actor.id,
+    doors: [{ id: 'building-door', open: false, locked: false }],
+    gameplay: {},
+  };
+  const replacement = { open: jest.fn() };
+  gm.playerInput = {
+    commands: { getState: () => state, availability: () => ({ allowed: true }) },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    application: {
+      traversalPopup: replacement,
+      changeDoor: async (id, open) => {
+        gm.campaignWorld.setDoorState(id, { open });
+        state.doors[0].open = open;
+        popup.dispose();
+      },
+    },
+  };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  try {
+    popup.open('building-door', { clientX: 20, clientY: 30, controlOnly: true }, actor);
+    popup.root.querySelector('[data-door-action="open"]').click();
+    await popup.ready;
+    expect(replacement.open).toHaveBeenCalledWith(
+      'building-door',
+      { clientX: 20, clientY: 30, controlOnly: true },
+      actor
+    );
+  } finally {
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each([true, false])(
+  'a completed public door approach reopens for the current actor only (same observer=%s)',
+  async (sameObserver) => {
+    const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+    const actor = gm.placedTokens[0];
+    const state = { observerTokenId: actor.id, gameplay: {} };
+    const replacement = { open: jest.fn() };
+    const currentActor = { ...actor, world: { x: 10.5, y: 0, z: 10.5 } };
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    gm.playerInput = {
+      commands: { getState: () => state, availability: () => ({ allowed: true }) },
+      movementBudget: () => ({ remainingFeet: 30 }),
+      movementMetric: () => 'physical',
+      application: { traversalPopup: replacement },
+      requestMove: async () => {
+        gm.placedTokens.splice(0, 1, currentActor);
+        if (!sameObserver) state.observerTokenId = 'another-observer';
+        popup.dispose();
+        return { presentation: Promise.resolve() };
+      },
+    };
+    try {
+      popup.open('building-door', { clientX: 20, clientY: 30 }, actor);
+      await popup.ready;
+      if (sameObserver)
+        expect(replacement.open).toHaveBeenCalledWith(
+          'building-door',
+          { clientX: 20, clientY: 30, controlOnly: false },
+          currentActor
+        );
+      else expect(replacement.open).not.toHaveBeenCalled();
+    } finally {
+      gm.placedTokens.splice(0, 1, actor);
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test('a public snapshot view update does not cancel the pending door approach', async () => {
+  const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+  const actor = gm.placedTokens[0];
+  const currentActor = { ...actor, world: { x: 10.5, y: 0, z: 10.5 } };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  gm.playerInput = {
+    commands: {
+      getState: () => ({ observerTokenId: actor.id, gameplay: {} }),
+      availability: () => ({ allowed: true }),
+    },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    movementMetric: () => 'physical',
+    requestMove: jest.fn(async () => {
+      gm.placedTokens.splice(0, 1, currentActor);
+      gm.campaignViewBusy = true;
+      window.dispatchEvent(
+        new CustomEvent('taverntable:campaignViewStateChanged', { detail: { gameManager: gm } })
+      );
+      gm.campaignViewBusy = false;
+      return { presentation: Promise.resolve() };
+    }),
+  };
+  try {
+    popup.open('building-door', {}, actor);
+    const approach = popup.ready;
+    await approach;
+    expect(gm.playerInput.requestMove).toHaveBeenCalledTimes(1);
+    expect(popup.root.hidden).toBe(false);
+    expect(popup.actor).toBe(currentActor);
+    expect(popup.confirm.disabled).toBe(false);
+  } finally {
+    gm.campaignViewBusy = false;
+    gm.placedTokens.splice(0, 1, actor);
     popup.dispose();
     disposeConnectedTravelBoard(gm);
   }
@@ -596,7 +1083,9 @@ test('climb and drop prompts stay brief while retaining the confirmed gap action
     expect(popup.confirm.textContent).toBe('Climb and re-grab (20 ft)');
     expect(popup.status.textContent).toBe('');
     expect(popup.status.hidden).toBe(true);
-    expect(popup.root.querySelector('[data-travel-action="drop"]').textContent).toBe('Drop (0 ft)');
+    expect(popup.root.querySelector('[data-travel-action="drop"]').textContent).toBe(
+      'Drop (17 ft fall)'
+    );
   } finally {
     popup.dispose();
     disposeConnectedTravelBoard(gm);

@@ -114,7 +114,8 @@ export function validateConstructionEdit(gm, geometry, context = null) {
         !isSurfaceGripValid(
           world.save().maps,
           { mapId: token.mapId, creatureSize: token.creatureSize || 'medium', pose },
-          (id) => (id === gm.campaignMapId ? geometry : world.getMapGeometry(id))
+          (id) => (id === gm.campaignMapId ? geometry : world.getMapGeometry(id)),
+          world.getConnections()
         )
       )
         throw new Error('A creature is gripping this structure; move it before resizing');

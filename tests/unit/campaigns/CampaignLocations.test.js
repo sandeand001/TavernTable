@@ -635,8 +635,8 @@ test('a positioned passage rejects an unsupported gap between the landing cell a
 test.each([
   ['stairs', 10],
   ['spiral-stairs', 10],
-  ['ladder', 20],
-  ['rope', 20],
+  ['ladder', 10],
+  ['rope', 0],
   ['ramp', 10],
   ['trap-door', 10],
 ])('%s connects floors in both directions with paid, supported travel', (kind, costFeet) => {

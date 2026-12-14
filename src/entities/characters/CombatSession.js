@@ -15,8 +15,8 @@ import {
   useSlowFall,
   applyFall,
 } from './combat/falling.js';
-import { movementSpeed } from '../../rules/flight.js';
-import { getTokenTravelMode } from '../creatures/TokenMovement.js';
+import { movementSpeed, movementSpeeds } from '../../rules/flight.js';
+import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
@@ -70,13 +70,17 @@ export default class CombatSession {
     isSceneMoving = () => false,
     hasToken = () => true,
     getLocationId = () => null,
+    standingClearance = () => ({ allowed: true, reason: '' }),
   }) {
+    if (typeof standingClearance !== 'function')
+      throw new Error('Standing requires a valid clearance validator');
     this.library = library;
     this.isMoving = isMoving;
     this.isSceneMoving = isSceneMoving;
     this.lastSceneMoving = false;
     this.hasToken = hasToken;
     this.getLocationId = getLocationId;
+    this.standingClearance = standingClearance;
     this.active = false;
     this.activeToken = null;
     this.turn = 0;
@@ -289,7 +293,7 @@ export default class CombatSession {
     this._publish();
   }
 
-  status(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  status(token, travelMode = getTokenMovementBudgetMode(token), characterSnapshot = null) {
     const character = this._characterFor(token, characterSnapshot);
     const state = this._state(token);
     const speed = movementSpeed(character, travelMode);
@@ -858,7 +862,7 @@ export default class CombatSession {
       throw new Error('The moved spell effect ended or changed; its movement cannot be undone');
     if (
       state.movementSpent >
-      movementSpeed(character, getTokenTravelMode(token)) * (1 + entry.before.dashes) +
+      movementSpeed(character, getTokenMovementBudgetMode(token)) * (1 + entry.before.dashes) +
         entry.before.movementBonus +
         EPSILON
     ) {
@@ -1111,7 +1115,18 @@ export default class CombatSession {
 
   // -- Committed movement --
   standingAvailability(token, characterSnapshot = null) {
-    return standingAvailability(this, token, characterSnapshot);
+    const availability = standingAvailability(this, token, characterSnapshot);
+    if (!availability.allowed) return availability;
+    const clearance = this.standingClearance(token, this._characterFor(token, characterSnapshot));
+    if (
+      !clearance ||
+      typeof clearance.allowed !== 'boolean' ||
+      typeof clearance.reason !== 'string'
+    )
+      throw new Error('The standing clearance validator returned an invalid result');
+    return clearance.allowed
+      ? availability
+      : { ...availability, allowed: false, reason: clearance.reason };
   }
 
   standUp(token) {
@@ -1130,7 +1145,11 @@ export default class CombatSession {
     return applyFall(this, token, context, options);
   }
 
-  freeMovementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  freeMovementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     const character = this._characterFor(token, characterSnapshot);
     if (this.active || this.library.rules.movementImpaired(character)) return 0;
     return remainingMovementFeet(
@@ -1146,7 +1165,42 @@ export default class CombatSession {
     }
   }
 
-  movementAllowance(token, travelMode = getTokenTravelMode(token), characterSnapshot = null) {
+  climbingMovementBudget(token, characterSnapshot = null) {
+    const { allowanceFeet, groundAllowanceFeet, specialAllowanceFeet } = this.specialMovementBudget(
+      token,
+      'climb',
+      characterSnapshot
+    );
+    return { allowanceFeet, groundAllowanceFeet, climbAllowanceFeet: specialAllowanceFeet };
+  }
+
+  specialMovementBudget(token, mode, characterSnapshot = null) {
+    if (!['climb', 'swim', 'burrow'].includes(mode))
+      throw new Error('Choose Climb, Swim or Burrow for a special movement budget');
+    const character = this._characterFor(token, characterSnapshot);
+    const state = this._state(token);
+    const speeds = movementSpeeds(character);
+    const special = mode === 'climb' ? speeds.climb : mode === 'swim' ? speeds.swim : speeds.burrow;
+    const speed = mode === 'burrow' ? special : Math.max(speeds.ground, special);
+    const allowed =
+      (!this.active || this.activeToken === token) &&
+      !this.library.rules.movementImpaired(character);
+    const factor = this.active ? 1 + state.dashes : 1;
+    const bonus = this.active ? state.movementBonus : 0;
+    const remaining = (base) =>
+      allowed ? remainingMovementFeet(Math.max(0, base * factor + bonus), state.movementSpent) : 0;
+    return {
+      allowanceFeet: mode === 'burrow' && special === 0 ? 0 : remaining(speed),
+      groundAllowanceFeet: remaining(speeds.ground),
+      specialAllowanceFeet: special > 0 ? remaining(special) : 0,
+    };
+  }
+
+  movementAllowance(
+    token,
+    travelMode = getTokenMovementBudgetMode(token),
+    characterSnapshot = null
+  ) {
     if (!this.active || this.activeToken !== token) return 0;
     return this.status(token, travelMode, characterSnapshot).movement.remaining;
   }
@@ -1162,12 +1216,12 @@ export default class CombatSession {
     state.movementBonus =
       state.movementSpent +
       remaining -
-      movementSpeed(this._character(token), getTokenTravelMode(token)) * (1 + state.dashes);
+      movementSpeed(this._character(token), getTokenMovementBudgetMode(token)) * (1 + state.dashes);
     state.undo = [];
     this._publish();
   }
 
-  beginMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
     if (pendingBladeDefence(this))
       throw new Error('Finish the pending attack defence before moving');
     if (!this.active || this.activeToken !== token)
@@ -1189,7 +1243,7 @@ export default class CombatSession {
     return this._reserveMovement(token, cost, allowance);
   }
 
-  beginConnectionMovement(token, cost, travelMode = getTokenTravelMode(token)) {
+  beginConnectionMovement(token, cost, travelMode = getTokenMovementBudgetMode(token)) {
     if (pendingBladeDefence(this))
       throw new Error('Finish the pending attack defence before moving');
     if (this.active) return this.beginMovement(token, cost, travelMode);
@@ -1306,7 +1360,11 @@ export default class CombatSession {
     this._assertSettled();
     const effect = this.effects.find((effect) => effect.id === effectId);
     if (!effect) throw new Error('That spell effect is no longer active');
-    if (!['flight', 'targets', 'point'].includes(effect.kind) && !endConcentration) {
+    if (
+      !['flight', 'targets', 'point'].includes(effect.kind) &&
+      !effect.difficultTerrain &&
+      !endConcentration
+    ) {
       this.effects = this.effects.filter((effect) => effect.id !== effectId);
       this._publish();
       return;

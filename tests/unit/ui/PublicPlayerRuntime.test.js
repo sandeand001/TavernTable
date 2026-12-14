@@ -7,6 +7,7 @@ import * as three from 'three';
 import { TerrainRebuilder } from '../../../src/scene/terrain/TerrainRebuilder.js';
 import { TerrainMeshBuilder } from '../../../src/scene/terrain/TerrainMeshBuilder.js';
 import { TerrainGeometry } from '../../../src/terrain/TerrainGeometry.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
 import { PlaceableMeshPool } from '../../../src/scene/terrain/PlaceableMeshPool.js';
 import TerrainSightMask from '../../../src/scene/terrain/TerrainSightMask.js';
 import { buildSceneryVisibilityMask } from '../../../src/scene/terrain/SceneryVisibilityMask.js';
@@ -118,6 +119,54 @@ function fixture() {
   };
   return { library, ownedId, gameManager, runtime, state };
 }
+
+test.each([
+  ['ground', 'tiny', 0.3, true],
+  ['ground', 'large', 1.9, false],
+  ['flight', 'tiny', 0.3, true],
+  ['flight', 'large', 1.9, false],
+])('host %s validation uses a %s body through a %s-foot gap', async (kind, size, gap, allowed) => {
+  localStorage.clear();
+  const library = new CharacterLibrary({ ruleset: '2014', catalog: [], storage: localStorage });
+  const characterId = library.create('Sized scout');
+  try {
+    library.edit(characterId, { speed: 60, fallTraits: { flySpeed: 60 } });
+    const source = sceneState({ characterId, name: 'Sized scout' });
+    const engine = new TerrainEngine(10, 5);
+    for (const [minZ, maxZ] of [
+      [0, 12.5 - gap / 2],
+      [12.5 + gap / 2, 25],
+    ])
+      engine.addVolume({
+        id: `body-gap-${minZ}`,
+        bounds: { min: { x: 20, y: 0, z: minZ }, max: { x: 21, y: 25, z: maxZ } },
+      });
+    source.version = 2;
+    source.grid = { cols: 10, rows: 5, tileWorldSize: 1 };
+    source.terrain.heights = engine.save().heights;
+    source.terrain.geometry = engine.geometry.save();
+    source.movementRules = { version: 1, walking: 'physical' };
+    const actor = source.creatures[0];
+    const height = kind === 'flight' ? 1 : 0;
+    actor.creatureSize = size;
+    actor.gridX = 2;
+    actor.gridY = 2;
+    actor.pose = { kind, world: { x: 2.5, y: height, z: 2.5 } };
+    source.creatures = [actor];
+    const move = movePlayerActor(source, library, actor.id, {
+      mapId: 'map-main',
+      gridX: 6,
+      gridY: 2,
+      surface: { id: kind === 'flight' ? 'flight' : 'terrain', x: 32.5, y: height * 5, z: 12.5 },
+    });
+    if (allowed) {
+      const result = await move;
+      expect(result.receipt.placement.pose.world).toEqual({ x: 6.5, y: height, z: 2.5 });
+    } else await expect(move).rejects.toMatchObject({ code: 'unreachable' });
+  } finally {
+    library.delete(characterId);
+  }
+});
 
 test('visible weapon appearances update and clear without exposing a foreign sheet', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
@@ -697,6 +746,57 @@ test('player movement preserves the selected supported surface', async () => {
         surface: { id: 'stair-step', x: 22.5, y: 7.5, z: 7.5 },
       },
       diceColor: PLAYER_DICE_DEFAULT_COLOR,
+    });
+  } finally {
+    input.destroy();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
+test('player edge actions request a fall or a climb only when chosen', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  await runtime.update(state);
+  const send = jest.fn();
+  const input = new PlayerInputController({
+    gameManager,
+    commands: { getState: () => state, availability: () => ({ allowed: true }), send },
+  });
+  try {
+    const token = gameManager.placedTokens.find(({ id }) => id === state.observerTokenId);
+    state.gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id).walkingMetric =
+      'physical';
+    token.world.y = 6;
+    const surface = {
+      kind: 'floor',
+      surfaceId: 'terrain',
+      mapId: token.mapId,
+      point: { x: 4.5, y: 0, z: 1.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    input.requestMove(token, { gridX: 4, gridY: 1, wallSurface: surface });
+    expect(send.mock.lastCall[0]).toBe('move');
+    expect(send.mock.lastCall[2]).not.toHaveProperty('fallFromEdge');
+    input.requestEdgeFall(token, surface);
+    expect(send).toHaveBeenLastCalledWith('move', token.id, {
+      target: {
+        mapId: 'main',
+        gridX: 4,
+        gridY: 1,
+        surface: { id: 'terrain', x: 22.5, y: 0, z: 7.5 },
+      },
+      fallFromEdge: true,
+      useSlowFall: false,
+      diceColor: PLAYER_DICE_DEFAULT_COLOR,
+    });
+    input.requestSurfaceClimb(token, surface);
+    expect(send).toHaveBeenLastCalledWith('surface.climb', token.id, {
+      surface: {
+        kind: 'floor',
+        point: { x: 4.5, y: 0, z: 1.5 },
+        normal: { x: 0, y: 1, z: 0 },
+        surfaceId: 'terrain',
+      },
     });
   } finally {
     input.destroy();

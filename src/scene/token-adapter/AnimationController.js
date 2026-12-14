@@ -28,7 +28,7 @@ import {
   retargetHumanoidClip,
   rotateClipHeading,
 } from './HumanoidRig.js';
-import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import { getTokenConditions, getTokenPosture } from '../../entities/creatures/TokenMovement.js';
 
 const EAGER_ANIMATION_BATCH_SIZE = 4;
 const GROUND_LOCOMOTION_KEYS = new Set([
@@ -558,10 +558,13 @@ function _refreshLocomotionTimeScales(tokenEntry) {
 }
 
 function _setAnimation(tokenEntry, key, options = {}) {
-  if (key === 'idle')
-    key = getTokenConditions(tokenEntry).includes('prone')
-      ? 'prone'
-      : this._combatIdleKey?.(tokenEntry) || key;
+  if (key === 'idle') {
+    const posture = getTokenPosture(tokenEntry);
+    if (posture === 'prone') key = 'prone';
+    else if (posture === 'squeeze') key = 'squeezeIdle';
+    else if (posture === 'swim') key = 'swimIdle';
+    else key = this._combatIdleKey?.(tokenEntry) || key;
+  }
   const data = this._tokenAnimationData.get(tokenEntry);
   if (!data || !data.actions) return;
   if (!data.actions[key]) return;

@@ -13,6 +13,7 @@ import { linkTokenCharacter } from '../../src/entities/creatures/TokenMovement.j
 import { testIndexedDB } from '../helpers/indexedDB.js';
 import { fetchBundledResource } from '../helpers/bundledResources.js';
 import { sceneState } from '../helpers/sceneState.js';
+import { createCellarLadderScene } from '../helpers/cellarLadderScene.js';
 import { TerrainGeometry } from '../../src/terrain/TerrainGeometry.js';
 import { TerrainEngine } from '../../src/terrain/TerrainEngine.js';
 import { createDungeonLayout } from '../../src/terrain/generation/DungeonLayouts.js';
@@ -1125,7 +1126,9 @@ test.each(['ladder', 'rope'])(
     ]);
     expect(moved.body.error).toBeUndefined();
     expect(moved.status).toBe(200);
-    expect(moved.body.result.receipt.costFeet).toBe(25);
+    const upCost = kind === 'ladder' ? 15 : 0;
+    const downCost = kind === 'ladder' ? 10 : 0;
+    expect(moved.body.result.receipt.costFeet).toBe(upCost);
     const saved = (await host.request('readScene', [campaignId])).body.result;
     const savedScene = JSON.parse(saved.scene);
     expect(
@@ -1153,7 +1156,7 @@ test.each(['ladder', 'rope'])(
       { observerTokenId: 'token-1', presentationVersion: 1 },
     ]);
     expect(after.body.result.publicScene.assets.maps[0].id).toBe(upperId);
-    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(25);
+    expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(upCost);
     const returned = await returning.request('playerCommand', [
       campaignId,
       {
@@ -1169,15 +1172,76 @@ test.each(['ladder', 'rope'])(
       },
     ]);
     expect(returned.status).toBe(200);
-    expect(returned.body.result.receipt.costFeet).toBe(20);
+    expect(returned.body.result.receipt.costFeet).toBe(downCost);
     const back = await returning.request('playerState', [
       { observerTokenId: 'token-1', presentationVersion: 1 },
     ]);
     expect(back.body.result.publicScene.assets.maps[0].id).toBe('map-main');
-    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(45);
+    expect(back.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBe(upCost + downCost);
   },
   30000
 );
+
+test('a player uses the higher climbing allowance on a normal-cost ladder without borrowing ground movement', async () => {
+  let ladderId;
+  let lowerMapId;
+  const { campaignId, player } = await table('2024', {
+    characterUpdates: { speed: 3, climbSpeed: 20 },
+    sceneTransform: (source, library) => {
+      const saved = createCellarLadderScene({
+        ruleset: '2024',
+        characters: [library.get(source.creatures[0].characterId)],
+      });
+      saved.combat = source.combat;
+      const ladder = saved.connections.find(({ kind }) => kind === 'ladder');
+      ladderId = ladder.id;
+      lowerMapId = ladder.ends[0].mapId;
+      return saved;
+    },
+  });
+  const state = () =>
+    player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }]);
+  const traverse = (current, action) =>
+    player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId: randomUUID(),
+        sceneRevision: current.body.result.sceneRevision,
+        charactersRevision: current.body.result.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'traverse',
+        payload: { connectionId: ladderId, action },
+        view: {
+          mapId: current.body.result.gameplay.ownedTokens[0].mapId,
+          assetKey: current.body.result.publicScene.assetKey,
+        },
+      },
+    ]);
+  const before = await state();
+  const up = await traverse(before, 'up');
+  expect(up.body.error).toBeUndefined();
+  expect(up.status).toBe(200);
+  expect(up.body.result.receipt.costFeet).toBeCloseTo(13, 6);
+  const above = await state();
+  const movement = above.body.result.gameplay.ownedTokens[0];
+  expect(movement.movement.spentFeet).toBeCloseTo(13, 6);
+  expect(movement.movement.remainingFeet).toBe(0);
+  expect(movement.availability.move.allowed).toBe(false);
+  expect(movement.availability.traverse.allowed).toBe(true);
+  const down = await traverse(above, 'down');
+  expect(down.body.error).toBeUndefined();
+  expect(down.status).toBe(200);
+  expect(down.body.result.receipt.costFeet).toBeCloseTo(7, 6);
+  const after = await state();
+  expect(after.body.result.gameplay.ownedTokens[0].movement.spentFeet).toBeCloseTo(20, 6);
+  expect(after.body.result.gameplay.ownedTokens[0].movement.remainingFeet).toBe(0);
+  const saved = JSON.parse((await host.request('readScene', [campaignId])).body.result.scene);
+  const held = saved.creatures.find(({ id }) => id === 'token-1');
+  expect(held.mapId).toBe(lowerMapId);
+  expect(held.pose).toMatchObject({ kind: 'grip', grip: { connectionId: ladderId } });
+}, 30000);
 
 test.each(
   ['stairs', 'spiral-stairs', 'ramp'].flatMap((kind) =>
@@ -4051,6 +4115,11 @@ test('another authorized client sees the committed canonical placement and exact
       'movement.settings',
       'emote',
       'action.undo',
+      'medium.enter',
+      'medium.move',
+      'medium.exit',
+      'medium.depth',
+      'surface.climb',
     ],
     ownedTokens: [
       {
@@ -5355,8 +5424,8 @@ test('a prepared Dungeon uses separate walled maps and authorized door travel', 
 test.each([
   ['stairs', 10],
   ['spiral-stairs', 10],
-  ['ladder', 20],
-  ['rope', 20],
+  ['ladder', 10],
+  ['rope', 0],
   ['ramp', 10],
   ['trap-door', 10],
 ])('an assigned player uses a %s between private floors', async (kind, costFeet) => {

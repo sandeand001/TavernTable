@@ -7,7 +7,7 @@ import {
 import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { physicalSightObstacles } from './CreatureVisibility.js';
 import { physicalSegmentSight } from './PhysicalMapQueries.js';
-import { interiorStairLayout } from './InteriorStairGeometry.js';
+import { stairPointToUpper, stairPointToLower } from './InteriorStairGeometry.js';
 
 const SIDES = {
   north: { axis: 'z', direction: -1 },
@@ -188,55 +188,30 @@ function createSightQuery(world, rootMapId) {
     }
   }
   const shafts = new Map();
-  const passageById = new Map(allPassages.map((passage) => [passage.id, passage]));
-  for (const layout of world.getInteriorLayouts()) {
-    if (!layout.connectorFixtureVersion === 4) continue;
-    const maps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));
-    const passageIds = new Map(
-      layout.connections.map(({ connectionId, passageId }) => [connectionId, passageId])
+  for (const passage of allPassages) {
+    if (passage.version !== 3) continue;
+    const flight = world.getPlannedStairLayout(passage.id);
+    if (!['ladder', 'rope', 'trap-door'].includes(passage.kind) && !flight) continue;
+    const heights = passage.ends.map((end) =>
+      logicalPassageElevationFeet(world.getMapSnapshot(end.mapId), end)
     );
-    const areas = new Map(layout.plan.areas.map((area) => [area.id, area]));
-    const floors = new Map(layout.plan.floors.map((floor) => [floor.id, floor.elevationFeet]));
-    for (const connection of layout.plan.connections) {
-      const passage = passageById.get(passageIds.get(connection.id));
-      const flight =
-        layout.connectorFixtureVersion === 4 &&
-        ['stairs', 'spiral-stairs', 'ramp'].includes(connection.kind)
-          ? interiorStairLayout(layout.plan, connection)
-          : null;
-      if (
-        !['ladder', 'rope'].includes(connection.kind) &&
-        !flight &&
-        !(layout.connectorFixtureVersion === 4 && connection.kind === 'trap-door')
-      )
-        continue;
-      const [a, b] = connection.ends;
-      const upper =
-        floors.get(areas.get(a.areaId).floorId) > floors.get(areas.get(b.areaId).floorId) ? a : b;
-      const upperId = maps.get(upper.areaId);
-      const upperMap = world.getMapSnapshot(upperId);
-      const upperEnd = passage.ends.find((end) => end.mapId === upperId);
-      const lowerEnd = passage.ends.find((end) => end.mapId !== upperId);
-      const upperFloor = logicalPassageElevationFeet(upperMap, upperEnd);
-      const lowerFloor = logicalPassageElevationFeet(
-        world.getMapSnapshot(lowerEnd.mapId),
-        lowerEnd
-      );
-      const hole = world
-        .getMapGeometry(upperId)
-        .getVolume(`${upper.areaId}:${flight ? 'stairs' : 'shaft'}:opening:${connection.id}`);
-      if (
-        !hole?.throughTerrain ||
-        upperFloor <= lowerFloor + EPS ||
-        hole.bounds.max.y < upperFloor - upperMap.originFeet.y - EPS
-      )
-        continue;
-      const shaft = { bounds: hole.bounds, upperEnd, upperFloor, flight };
-      for (const first of passage.ends) {
-        const second = passage.ends.find((end) => end.mapId !== first.mapId);
-        if (!shafts.has(first.mapId)) shafts.set(first.mapId, []);
-        shafts.get(first.mapId).push({ passage, first, second, shaft });
-      }
+    const upperIndex = heights[0] > heights[1] ? 0 : 1;
+    const upperEnd = passage.ends[upperIndex],
+      upperMap = world.getMapSnapshot(upperEnd.mapId);
+    const upperFloor = heights[upperIndex],
+      lowerFloor = heights[1 - upperIndex];
+    const hole = world.getPlannedShaftOpening(passage.id, upperEnd.mapId);
+    if (
+      !hole?.throughTerrain ||
+      upperFloor <= lowerFloor + EPS ||
+      hole.bounds.max.y < upperFloor - upperMap.originFeet.y - EPS
+    )
+      continue;
+    const shaft = { bounds: hole.bounds, upperEnd, upperFloor, flight };
+    for (const first of passage.ends) {
+      const second = passage.ends.find((end) => end.mapId !== first.mapId);
+      if (!shafts.has(first.mapId)) shafts.set(first.mapId, []);
+      shafts.get(first.mapId).push({ passage, first, second, shaft });
     }
   }
   const root = world.getMapSnapshot(rootMapId);
@@ -333,15 +308,11 @@ export function logicalPassageSight(
     const target = mapFor(second.mapId);
     const sourceToVirtual = (point) =>
       fromSight
-        ? Object.fromEntries(
-            Object.entries(rotate(point)).map(([axis, value]) => [
-              axis,
-              fromSight.virtualOrigin[axis] + value,
-            ])
-          )
+        ? fromSight.targetToVirtual(mapFeetToCampaign(source, point))
         : mapFeetToCampaign(source, point);
     let virtualOrigin;
     let opening;
+    let targetLocalToSource = null;
     if (shaft) {
       const sourceHeight = logicalPassageElevationFeet(source, first);
       const targetHeight = logicalPassageElevationFeet(target, second);
@@ -368,15 +339,28 @@ export function logicalPassageSight(
         y: sourceAnchor.y - targetAnchor.y + targetHeight - sourceHeight,
         z: sourceAnchor.z - targetAnchor.z,
       };
+      if (shaft.flight?.upperRotation) {
+        const transform =
+          first.mapId === shaft.upperEnd.mapId ? stairPointToUpper : stairPointToLower;
+        targetLocalToSource = (point) => ({
+          ...transform(shaft.flight, point),
+          y: point.y + target.originFeet.y - source.originFeet.y,
+        });
+        virtualOrigin = sourceToVirtual(targetLocalToSource({ x: 0, y: 0, z: 0 }));
+      }
       const corners = [shaft.bounds.min.x, shaft.bounds.max.x].flatMap((x) =>
         [shaft.bounds.min.z, shaft.bounds.max.z].map((z) =>
           sourceToVirtual({
             x: shaft.flight
-              ? x + (first.mapId === shaft.upperEnd.mapId ? 0 : lowerExit.x - upperExit.x)
+              ? first.mapId === shaft.upperEnd.mapId
+                ? x
+                : stairPointToLower(shaft.flight, { x, z }).x
               : first.xFeet + x - shaft.upperEnd.xFeet,
             y: sourceFloor,
             z: shaft.flight
-              ? z + (first.mapId === shaft.upperEnd.mapId ? 0 : lowerExit.z - upperExit.z)
+              ? first.mapId === shaft.upperEnd.mapId
+                ? z
+                : stairPointToLower(shaft.flight, { x, z }).z
               : first.zFeet + z - shaft.upperEnd.zFeet,
           })
         )
@@ -436,6 +420,8 @@ export function logicalPassageSight(
       };
     }
     const rawTransform = (point) => {
+      if (targetLocalToSource)
+        return sourceToVirtual(targetLocalToSource(campaignToMapFeet(target, point)));
       const rotated = rotate(campaignToMapFeet(target, point));
       return Object.fromEntries(
         ['x', 'y', 'z'].map((axis) => [axis, virtualOrigin[axis] + rotated[axis]])
@@ -456,7 +442,7 @@ export function logicalPassageSight(
     const openings = [...(fromSight?.openings ?? []), opening];
     const clipPlanes = sightBeam(eye, openings);
     if (!clipPlanes) return [];
-    const projectionKey = JSON.stringify([target.id, virtualOrigin]);
+    const projectionKey = JSON.stringify([target.id, virtualOrigin, basis]);
     if (!query.projectedObstacles.has(projectionKey))
       query.projectedObstacles.set(
         projectionKey,

@@ -7,6 +7,7 @@ import {
 import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
+import { creatureBodyDimensions as windowCreatureDimensions } from '../entities/creatures/TokenMovement.js';
 
 export class ConnectionUnavailableError extends Error {}
 
@@ -29,12 +30,7 @@ export function compactStairApproach(world, connection, mapId) {
   };
 }
 
-export function windowCreatureDimensions(size = 'medium') {
-  const index = TARGET_CREATURE_SIZES.indexOf(size);
-  if (index < 0) throw new Error('Window traversal requires a valid creature size');
-  const heights = [1.25, 2.5, 5, 10, 15, 20];
-  return { height: heights[index], width: heights[index] / 5 };
-}
+export { windowCreatureDimensions };
 
 export function windowCreatureFitsSize(size = 'medium', maximum = null) {
   const index = TARGET_CREATURE_SIZES.indexOf(size);

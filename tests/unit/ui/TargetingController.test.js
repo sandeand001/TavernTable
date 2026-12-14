@@ -10,6 +10,8 @@ import data from '../../../assets/data/resources/srd-2024-5.2.1-seed.1.json';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { sceneState } from '../../helpers/sceneState.js';
 import { GameErrors } from '../../../src/utils/error/ErrorHandler.js';
+import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
 
 jest.mock('../../../src/systems/dice/dice.js', () => ({ rollDiceExpression: jest.fn() }));
 
@@ -130,6 +132,25 @@ test('a dagger prefers a viable adjacent melee target over an earlier distant th
   );
   controller.root.querySelector('[aria-label="Cancel targeting"]').click();
   expect((await result).cancelled).toBe(true);
+});
+
+test('ending a mechanical terrain area removes its cost source without clearing manual paint', async () => {
+  gm.terrainEngine = new TerrainEngine(20, 20);
+  gm.characterServices.combat = session;
+  gm.terrainEngine.geometry.setDifficultTerrain([{ gridX: 3, gridY: 1 }]);
+  const geometry = navigationGeometry(gm);
+  const from = { x: 7.5, y: 0, z: 7.5 },
+    to = { x: 22.5, y: 0, z: 7.5 };
+  const ticket = session.prepareAction(caster, addSpell('spell:grease'));
+  await session.commitAction(ticket, '', null, { origin: { x: 3, y: 0, z: 1.5 }, targets: [] });
+  controller.renderEffects();
+  await settle();
+  expect(geometry.movementTerrain.lineCost(from, to)).toBeCloseTo(25, 7);
+  expect(controller.effectRoot.querySelector('[data-end-area]')).toBeNull();
+  controller.effectRoot.querySelector('[data-end-spell]').click();
+  await settle();
+  expect(geometry.movementTerrain.lineCost(from, to)).toBeCloseTo(20, 7);
+  expect(gm.terrainEngine.save().difficultTerrain).toEqual([{ gridX: 3, gridY: 1 }]);
 });
 
 test('only committed attacks and spells start their corresponding creature visuals', async () => {

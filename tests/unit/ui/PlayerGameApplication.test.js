@@ -120,9 +120,13 @@ test('a compact committed command starts own motion without waiting for full pro
     },
   });
   state.profile.id = 'player-session';
+  let finishPresentation;
+  const presentation = new Promise((resolve) => {
+    finishPresentation = resolve;
+  });
   const play = jest
     .spyOn(gameManager.token3DAdapter, 'playApprovedMovement')
-    .mockResolvedValue({ completed: true });
+    .mockReturnValue(presentation);
   try {
     await app.start();
     const actor = state.publicScene.actors[0];
@@ -186,11 +190,22 @@ test('a compact committed command starts own motion without waiting for full pro
         motion,
       },
     });
-    await expect(moving).resolves.toMatchObject({
+    const accepted = await moving;
+    expect(accepted).toMatchObject({
       commandId: command.commandId,
       outcome: 'applied',
     });
     expect(app.commands.pending).toBe(false);
+    expect(accepted.presentation).toBe(presentation);
+    let presented = false;
+    accepted.presentation.then(() => {
+      presented = true;
+    });
+    await Promise.resolve();
+    expect(presented).toBe(false);
+    finishPresentation({ completed: true });
+    await accepted.presentation;
+    expect(presented).toBe(true);
     expect(play).toHaveBeenCalledTimes(1);
     expect(app.state.sceneRevision).toBe(state.sceneRevision + 1);
     expect(app.state.publicScene.actors[0]).toMatchObject({
@@ -199,6 +214,7 @@ test('a compact committed command starts own motion without waiting for full pro
       pose: destination.pose,
     });
   } finally {
+    finishPresentation({ completed: false });
     play.mockRestore();
     await app.destroy();
   }

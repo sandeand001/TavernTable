@@ -5,6 +5,7 @@ import { weaponVisualForEntry } from '../../../../config/WeaponVisualCatalog.js'
 import {
   FALL_TRAITS_DEFAULTS,
   MOVEMENT_CONDITIONS,
+  MOVEMENT_MODIFIER_DEFAULTS,
 } from '../../../../config/TokenMovementConfig.js';
 import {
   TARGET_ALLEGIANCES,
@@ -63,6 +64,7 @@ export function renderIdentitySection(context, character) {
 
 export function renderCoreSection(context, character, stats, snapshot = null) {
   const traits = { ...FALL_TRAITS_DEFAULTS, ...character.fallTraits };
+  const modifiers = { ...MOVEMENT_MODIFIER_DEFAULTS, ...character.movementModifiers };
   const activeFlight = (snapshot?.movementTraits ?? traits).flySpeed > 0;
   const movementFields = [
     ['Character', 'speed', character.speed],
@@ -106,6 +108,21 @@ export function renderCoreSection(context, character, stats, snapshot = null) {
         <section class="sheet-card"><details data-sheet-disclosure="core-movement" open>
           <summary><h4>Movement</h4></summary>
           ${movementFields}
+          <details data-sheet-disclosure="core-movement-modifiers">
+            <summary>Movement feature adjustments</summary>
+            <p class="sheet-muted">Explicit feature adjustments apply to existing speeds without changing their base values. Terrain immunity does not allow movement through walls.</p>
+            ${field('Movement speed bonus (feet)', 'movementModifiers.speedBonusFeet', modifiers.speedBonusFeet, 'number', 'min="-1000" max="1000" step="1"')}
+            ${field('Movement speed multiplier', 'movementModifiers.speedMultiplier', modifiers.speedMultiplier, 'number', 'min="0" max="10" step="0.05"')}
+            ${[
+              ['ignoreDifficultTerrain', 'Ignore all difficult terrain'],
+              ['ignoreNonmagicalDifficultTerrain', 'Ignore nonmagical difficult terrain'],
+            ]
+              .map(
+                ([key, label]) =>
+                  `<label class="sheet-check-row"><input type="checkbox" data-character-field="movementModifiers.${key}" aria-label="${label}" ${checked(modifiers[key])}> ${label}</label>`
+              )
+              .join('')}
+          </details>
           </details><details data-sheet-disclosure="core-targeting-tags" open>
           <summary><h4>Creature targeting tags</h4></summary>
           <div class="sheet-target-tags" data-sheet-key="targeting-tags" role="group" aria-label="Targeting tags">

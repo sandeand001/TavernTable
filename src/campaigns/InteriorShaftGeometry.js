@@ -1,5 +1,34 @@
 import { isAlignedShaftConnection } from './InteriorLayoutPlan.js';
 import { interiorAreaContains } from './InteriorAreaShape.js';
+import { stairPointToLower } from './InteriorStairGeometry.js';
+
+export function hatchMapBounds(hatch, upper, map) {
+  if (map.id === hatch.mapId) return hatch.bounds;
+  if (map.id !== hatch.lowerMapId) throw new Error('The hatch is not connected to this map');
+  const corners = [hatch.bounds.min.x, hatch.bounds.max.x].flatMap((x) =>
+    [hatch.bounds.min.z, hatch.bounds.max.z].map((z) =>
+      hatch.projection
+        ? stairPointToLower(hatch.flight, { x, z })
+        : {
+            x: x + hatch.lower.xFeet - hatch.upper.xFeet,
+            z: z + hatch.lower.zFeet - hatch.upper.zFeet,
+          }
+    )
+  );
+  const y = upper.originFeet.y - map.originFeet.y;
+  return {
+    min: {
+      x: Math.min(...corners.map((p) => p.x)),
+      y: hatch.bounds.min.y + y,
+      z: Math.min(...corners.map((p) => p.z)),
+    },
+    max: {
+      x: Math.max(...corners.map((p) => p.x)),
+      y: hatch.bounds.max.y + y,
+      z: Math.max(...corners.map((p) => p.z)),
+    },
+  };
+}
 
 export function interiorShaftOpening(plan, connection, areaId) {
   if (

@@ -132,7 +132,12 @@ function _prepareMovementRedirect(token, job) {
   const checkpoint = this._nextGroundMovementCheckpoint(token, world);
   if (!checkpoint) return;
   const { gridX, gridY, height, world: goalWorld, completed, steps } = checkpoint;
-  job.segmentCost *= completed / steps;
+  if (job.range?.movementTerrain?.active) {
+    const cost = job.range.tiles.get(`${gridX},${gridY}`)?.cost;
+    if (!Number.isFinite(cost) || cost < job.spent - 1e-7)
+      throw new Error('The movement redirect lost its priced ground checkpoint');
+    job.segmentCost = Math.max(0, cost - job.spent);
+  } else job.segmentCost *= completed / steps;
   job.current = { gridX, gridY, height, world: goalWorld };
   job.points = [job.current];
   job.index = 1;

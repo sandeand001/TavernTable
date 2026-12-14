@@ -1,5 +1,6 @@
 import { clipCell } from '../../terrain/ConvexGeometry.js';
 import { CONSTRUCTION_MATERIALS } from '../../config/biome/ConstructionPalettes.js';
+import { difficultGroundColor } from './TerrainMeshBuilder.js';
 
 function materialIndex(span) {
   const index = CONSTRUCTION_MATERIALS[span.materialStyle ?? 'none'];
@@ -125,6 +126,7 @@ export class TerrainVolumeMeshBuilder {
     getBoundaryWallCell = null,
     getDungeonLintelBounds = null,
     preserveHeightfieldWallColor = false,
+    movementTerrain = geometry?.movementTerrain,
   }) {
     if (!geometry || !three || !Number.isFinite(worldUnitsPerFoot) || worldUnitsPerFoot <= 0) {
       throw new Error('Volume rendering requires map geometry, Three.js and a physical scale');
@@ -142,6 +144,7 @@ export class TerrainVolumeMeshBuilder {
         getBoundaryWallCell,
         getDungeonLintelBounds,
         preserveHeightfieldWallColor,
+        movementTerrain,
       });
     }
     const axes = geometry.getPartition();
@@ -214,7 +217,9 @@ export class TerrainVolumeMeshBuilder {
               [x1, top, z1],
               [x1, top, z0],
             ],
-            hex,
+            movementTerrain?.isDifficult({ x: (x0 + x1) / 2, y: top, z: (z0 + z1) / 2 })
+              ? difficultGroundColor(hex)
+              : hex,
             1,
             style,
             span.layerId === 'roof',
@@ -320,6 +325,7 @@ function buildCurved({
   getBoundaryWallCell = null,
   getDungeonLintelBounds = null,
   preserveHeightfieldWallColor = false,
+  movementTerrain = geometry?.movementTerrain,
 }) {
   const cells = geometry.getSolidCells();
   // Cutaways already have finite bottoms; only bottomless earth needs a render cap.
@@ -370,9 +376,10 @@ function buildCurved({
     for (const point of face.vertices)
       for (const axis of ['x', 'y', 'z']) center[axis] += point[axis] / face.vertices.length;
     const shade = 0.8 + face.plane.normal.y * 0.15;
+    const hex = getColor(center.x, center.z, center.y, cell);
     setFaceColor(
       color,
-      getColor(center.x, center.z, center.y, cell),
+      hex,
       shade,
       preserveHeightfieldWallColor,
       cell,
@@ -394,14 +401,32 @@ function buildCurved({
         : [{ points: polygon, lintel: false }];
     });
     const pieces = parts.flatMap((part) =>
-      boundaryCell && getBoundaryWallCell
-        ? splitBoundaryFace(part.points, cell, geometry, getBoundaryWallCell).map((piece) => ({
+      (boundaryCell && getBoundaryWallCell) || (face.plane.normal.y > 0 && movementTerrain?.active)
+        ? splitBoundaryFace(
+            part.points,
+            cell,
+            geometry,
+            getBoundaryWallCell ?? (() => boundaryCell)
+          ).map((piece) => ({
             ...piece,
             lintel: part.lintel,
           }))
         : [{ points: part.points, boundaryCell, lintel: part.lintel }]
     );
-    for (const piece of pieces)
+    for (const piece of pieces) {
+      if (face.plane.normal.y > 0 && movementTerrain?.active) {
+        const point = { x: 0, y: 0, z: 0 };
+        for (const vertex of piece.points)
+          for (const axis of ['x', 'y', 'z']) point[axis] += vertex[axis] / piece.points.length;
+        setFaceColor(
+          color,
+          movementTerrain.isDifficult(point) ? difficultGroundColor(hex) : hex,
+          shade,
+          preserveHeightfieldWallColor,
+          cell,
+          false
+        );
+      }
       for (let i = 1; i < piece.points.length - 1; i++)
         for (const point of [piece.points[0], piece.points[i], piece.points[i + 1]]) {
           positions.push(
@@ -415,6 +440,7 @@ function buildCurved({
           if (lintelFaces) lintelFaces.push(piece.lintel ? 1 : 0);
           if (recordRoofSurfaces) roofSurfaces.push(cell.layerId === 'roof' ? 1 : 0);
         }
+    }
   }
   const result = new three.BufferGeometry();
   result.setAttribute('position', new three.Float32BufferAttribute(positions, 3));

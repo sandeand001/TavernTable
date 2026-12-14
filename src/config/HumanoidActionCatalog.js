@@ -39,6 +39,22 @@ const UAL2_STANCES = 'assets/animated-sprites/UAL2-CombatStances.glb';
 const BLADE_IMPACT_TIMES = { a: 8 / 30, b: 8 / 30, c: 20 / 30 };
 const UAL_FURNITURE = 'assets/animated-sprites/UAL-Furniture.glb';
 const UAL2_FURNITURE = 'assets/animated-sprites/UAL2-Furniture.glb';
+const UAL_LOCOMOTION = 'assets/animated-sprites/UAL1-Locomotion.glb';
+
+const POSTURE_ANIMATIONS = Object.fromEntries(
+  [
+    ['swim', 'Swim_Fwd_Loop'],
+    ['swimIdle', 'Swim_Idle_Loop'],
+    ['squeezeWalk', 'Crouch_Fwd_Loop'],
+    ['squeezeIdle', 'Crouch_Idle_Loop'],
+  ]
+    .map(([key, name]) => ({
+      ...combatClip(key, UAL_LOCOMOTION, name),
+      loop: 'repeat',
+      clampWhenFinished: false,
+    }))
+    .map(({ key, ...descriptor }) => [key, descriptor])
+);
 
 export const COMBAT_STANCES = Object.freeze({
   melee: stanceClip('combatMeleeIdle', UAL1_STANCES, 'Sword_Idle'),
@@ -117,6 +133,7 @@ const LOCOMOTION_ANIMATIONS = {
   crawlBackward: clip('Crawl Backwards In Prone', 'repeat', { retarget: true }),
   vault: clip('Vault Over Box', 'once', { traversalStart: 0.2, traversalEnd: 1.7 }),
   hopDown: clip('Jump Down', 'once'),
+  ...POSTURE_ANIMATIONS,
 };
 
 const VISUAL_PLAYBACK = {

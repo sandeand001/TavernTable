@@ -27,6 +27,8 @@ export function targetStatus(board, actor, target, profile, modeId = null) {
   let reason = '';
   if ((profile.attack || profile.excludeSelf) && relation === 'self')
     reason = 'Choose another creature to target';
+  else if (relation !== 'self' && (actor.burrowActive || target.burrowActive))
+    reason = 'Solid earth prevents seeing or targeting another creature while burrowing';
   else if (profile.maxSizeDifference !== null && targetSize > actorSize + profile.maxSizeDifference)
     reason = 'This creature is too large for the ability';
   else if (profile.creatureTypes.length && !profile.creatureTypes.includes(target.creatureType))
@@ -50,6 +52,8 @@ export function targetStatus(board, actor, target, profile, modeId = null) {
   const disadvantage = [],
     advantage = [];
   if (profile.attack) {
+    if (actor.ruleset === '2014' && actor.squeezing) disadvantage.push('Squeezing attacker');
+    if (target.ruleset === '2014' && target.squeezing) advantage.push('Squeezing target');
     if (profile.heavyAbility && (actor.abilities[profile.heavyAbility] || 0) < 13)
       disadvantage.push(`Heavy weapon requires ${profile.heavyAbility} 13`);
     if (profile.heavySmall && ['tiny', 'small'].includes(actor.creatureSize))

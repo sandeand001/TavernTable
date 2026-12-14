@@ -3,7 +3,9 @@ import { createStructure } from './ConstructionBlueprints.js';
 import { wallStairLayout } from './WallStairs.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { FootprintIndex } from './FootprintIndex.js';
+import { createDifficultTerrainContext } from './DifficultTerrain.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
+import { gatehouseRoofNavigationPoints } from './HearthfoldGatehouseRoof.js';
 import {
   isHearthfoldCityWall,
   hearthfoldWallRunLayouts,
@@ -20,6 +22,8 @@ import {
   isAxisAlignedSolid,
   sweptBodyIntersectsSolid,
 } from './ConvexGeometry.js';
+
+const polyhedronSupportCurves = new WeakMap();
 
 function finitePoint(point) {
   return point && ['x', 'y', 'z'].every((axis) => Number.isFinite(point[axis]));
@@ -82,7 +86,16 @@ function volumeSnapshot(volume) {
 }
 
 export class TerrainGeometry {
-  constructor({ widthFeet, depthFeet, getTerrainHeightFeet, terrainThicknessFeet = null }) {
+  constructor({
+    widthFeet,
+    depthFeet,
+    getTerrainHeightFeet,
+    terrainThicknessFeet = null,
+    difficultTerrain = [],
+    includeTerrain = true,
+  }) {
+    if (typeof includeTerrain !== 'boolean')
+      throw new TypeError('Map geometry requires an explicit native-ground policy');
     if (
       !(widthFeet > 0) ||
       !Number.isFinite(widthFeet) ||
@@ -99,6 +112,12 @@ export class TerrainGeometry {
       throw new RangeError('A floor slab requires a positive finite thickness');
     this.widthFeet = widthFeet;
     this.depthFeet = depthFeet;
+    this.includeTerrain = includeTerrain;
+    this._movementTerrain = createDifficultTerrainContext({
+      widthFeet,
+      depthFeet,
+      cells: difficultTerrain,
+    });
     this._terrainThicknessFeet = terrainThicknessFeet;
     this._getTerrainHeightFeet = getTerrainHeightFeet;
     this._revision = 0;
@@ -107,8 +126,10 @@ export class TerrainGeometry {
     this._constructionDetailsSignature = '[]';
     this._cells = new Map();
     this._solidCells = null;
+    this._collisionCells = null;
+    this._localSolidCells = null;
     this._volumeIndex = null;
-    this._solidCellIndex = null;
+    this._solidCellIndexes = new Map();
     this._hasCurves = null;
   }
 
@@ -206,17 +227,19 @@ export class TerrainGeometry {
     this._validatePosition(x, z);
     const terrainHeight = this._getTerrainHeightFeet(x, z);
     if (!Number.isFinite(terrainHeight)) throw new Error('The terrain support height is invalid');
-    let spans = [
-      {
-        bottom:
-          this.terrainThicknessFeet === null
-            ? -Infinity
-            : terrainHeight - this.terrainThicknessFeet,
-        top: terrainHeight,
-        id: 'terrain',
-        layerId: 'ground',
-      },
-    ];
+    let spans = this.includeTerrain
+      ? [
+          {
+            bottom:
+              this.terrainThicknessFeet === null
+                ? -Infinity
+                : terrainHeight - this.terrainThicknessFeet,
+            top: terrainHeight,
+            id: 'terrain',
+            layerId: 'ground',
+          },
+        ]
+      : [];
     this._volumeIndex ??= new FootprintIndex(this._operations.values());
     const volumes = this._volumeIndex.atPoint(x, z);
     for (const volume of volumes) {
@@ -312,11 +335,14 @@ export class TerrainGeometry {
       return false;
     if (this.hasCurves) {
       const floorFeet = Math.min(-1000000, bounds.min.y - 5);
-      return !this._solidCellsInBounds(bounds, floorFeet).some(
-        (cell) =>
+      for (const cell of this._solidCellIndexForBounds(bounds, floorFeet).iterateBounds(bounds)) {
+        if (
           boundsOverlap(bounds, cell.bounds) &&
           boundsIntersectSolid(bounds, { ...cell.bounds, planes: cell.planes })
-      );
+        )
+          return false;
+      }
+      return true;
     }
     const axes = this.getPartition(bounds);
     const samples = (cuts, min, max) => {
@@ -366,14 +392,18 @@ export class TerrainGeometry {
       bounds.max.z > this.depthFeet
     )
       return false;
-    return !this._solidCellsInBounds(bounds, Math.min(-1000000, bottom - 5)).some(
-      (cell) =>
+    const index = this._solidCellIndexForBounds(bounds, Math.min(-1000000, bottom - 5));
+    for (const cell of index.iterateBounds(bounds)) {
+      if (
         boundsOverlap(bounds, cell.bounds) &&
         sweptBodyIntersectsSolid(start, end, radius, bottom + 1e-6, top - 1e-6, {
           ...cell.bounds,
           planes: cell.planes,
         })
-    );
+      )
+        return false;
+    }
+    return true;
   }
 
   getSweptGroundClearance(start, end, radius, bottom, top, belowFeet) {
@@ -414,7 +444,19 @@ export class TerrainGeometry {
     if (carved) volume = this._operations.get(surfaceId.slice(0, -6));
     if (!volume?.shape) return false;
     if (volume.shape.kind === 'prism') return false;
-    if (volume.shape.kind === 'polyhedron') return !carved;
+    if (volume.shape.kind === 'polyhedron') {
+      if (carved) return false;
+      let curved = polyhedronSupportCurves.get(volume.shape);
+      if (curved === undefined) {
+        curved = this._cells
+          .get(volume.id)
+          .faces.some(
+            ({ plane: { normal } }) => normal.y > 1e-7 && Math.hypot(normal.x, normal.z) > 1e-7
+          );
+        polyhedronSupportCurves.set(volume.shape, curved);
+      }
+      return curved;
+    }
     if (volume.shape.kind === 'cylinder' && volume.shape.axis === 'y') return false;
     return !carved || volume.bounds.min.y < volume.shape.center.y - 1e-7;
   }
@@ -452,6 +494,29 @@ export class TerrainGeometry {
       min: { ...bounds.min, y: floor },
       max: { ...bounds.max, y: bounds.max.y + floor - bounds.min.y },
     });
+  }
+
+  getSupportSearchBounds(heightFeet) {
+    if (!Number.isFinite(heightFeet))
+      throw new RangeError('Support search bounds require a finite height');
+    let minX = Infinity,
+      minZ = Infinity,
+      maxX = -Infinity,
+      maxZ = -Infinity;
+    for (const volume of this._operations.values()) {
+      const height = volume.operation === 'add' ? volume.bounds.max.y : volume.bounds.min.y;
+      if (Math.abs(height - heightFeet) > 1e-6) continue;
+      minX = Math.min(minX, volume.bounds.min.x);
+      minZ = Math.min(minZ, volume.bounds.min.z);
+      maxX = Math.max(maxX, volume.bounds.max.x);
+      maxZ = Math.max(maxZ, volume.bounds.max.z);
+    }
+    return minX === Infinity
+      ? null
+      : {
+          min: { x: minX, y: heightFeet, z: minZ },
+          max: { x: maxX, y: heightFeet, z: maxZ },
+        };
   }
 
   getPartition(bounds = null) {
@@ -554,17 +619,85 @@ export class TerrainGeometry {
   invalidate() {
     this._revision++;
     this._solidCells = null;
+    this._collisionCells = null;
+    this._localSolidCells = null;
     this._navigationPoints = null;
     this._volumeIndex = null;
-    this._solidCellIndex = null;
+    this._solidCellIndexes = new Map();
     this._hasCurves = null;
   }
 
   _solidCellsInBounds(bounds, floorFeet = -1000000) {
-    const cells = this.getSolidCells({ floorFeet });
-    if (floorFeet !== -1000000) return cells;
-    this._solidCellIndex ??= new FootprintIndex(cells);
-    return this._solidCellIndex.inBounds(bounds);
+    return this._solidCellIndexForBounds(bounds, floorFeet).inBounds(bounds);
+  }
+
+  _solidCellIndexForBounds(bounds, floorFeet = -1000000) {
+    if (floorFeet === -1000000 && this._collisionCells) {
+      return this._solidCellIndexInHeightBand(this._collisionCells, bounds, this._solidCellIndexes);
+    }
+    let local = this._localSolidCells;
+    if (
+      !local ||
+      local.floorFeet !== floorFeet ||
+      bounds.min.x < local.bounds.min.x ||
+      bounds.min.z < local.bounds.min.z ||
+      bounds.max.x > local.bounds.max.x ||
+      bounds.max.z > local.bounds.max.z
+    ) {
+      const previous = local?.floorFeet === floorFeet ? local.bounds : null;
+      const regionSizeFeet = 20;
+      const region = {
+        min: {
+          x: Math.min(
+            Math.floor(bounds.min.x / regionSizeFeet) * regionSizeFeet,
+            previous?.min.x ?? Infinity
+          ),
+          y: -Infinity,
+          z: Math.min(
+            Math.floor(bounds.min.z / regionSizeFeet) * regionSizeFeet,
+            previous?.min.z ?? Infinity
+          ),
+        },
+        max: {
+          x: Math.max(
+            (Math.floor(bounds.max.x / regionSizeFeet) + 1) * regionSizeFeet,
+            previous?.max.x ?? -Infinity
+          ),
+          y: Infinity,
+          z: Math.max(
+            (Math.floor(bounds.max.z / regionSizeFeet) + 1) * regionSizeFeet,
+            previous?.max.z ?? -Infinity
+          ),
+        },
+      };
+      const cells = this._buildSolidCells({
+        floorFeet,
+        bounds: region,
+        disjointAdditions: false,
+      });
+      local = this._localSolidCells = {
+        bounds: region,
+        floorFeet,
+        cells,
+        indexes: new Map(),
+      };
+    }
+    return this._solidCellIndexInHeightBand(local.cells, bounds, local.indexes);
+  }
+
+  _solidCellIndexInHeightBand(cells, bounds, indexes) {
+    const bottom = Math.floor(bounds.min.y * 2) / 2;
+    const top = Math.ceil(bounds.max.y * 2) / 2;
+    const key = `${bottom}:${top}`;
+    let index = indexes.get(key);
+    if (!index) {
+      index = new FootprintIndex(
+        cells.filter((cell) => cell.bounds.max.y > bottom && cell.bounds.min.y < top)
+      );
+      indexes.set(key, index);
+      if (indexes.size > 8) indexes.delete(indexes.keys().next().value);
+    }
+    return index;
   }
 
   getNavigationPoints() {
@@ -593,6 +726,13 @@ export class TerrainGeometry {
         });
         for (const point of getHearthfoldVillageSupport(spec)?.navigationPointsFeet ?? [])
           points.push({ ...transform(point), clearance: true });
+        points.push(
+          ...gatehouseRoofNavigationPoints(spec).map((point) => ({
+            ...point,
+            clearance: true,
+            distanceCost: true,
+          }))
+        );
         if (isHearthfoldCityWall(spec))
           points.push(...hearthfoldCityWallNavigationPoints(spec, structures, nativeLayouts));
         if (spec.kind !== 'wall' || !spec.wallStairs) continue;
@@ -641,39 +781,70 @@ export class TerrainGeometry {
     )
       throw new RangeError('A geometry partition must refine the board terrain columns');
     if (!partition && floorFeet === -1000000 && this._solidCells) return this._solidCells;
+    const cells = this._buildSolidCells({ partition, floorFeet });
+    if (!partition && floorFeet === -1000000) {
+      this._solidCells = cells;
+    }
+    return cells;
+  }
+
+  // Collision cells may overlap; their union matches the rendered solids.
+  getCollisionCells({ floorFeet = -1000000 } = {}) {
+    if (!Number.isFinite(floorFeet)) throw new RangeError('The geometry floor must be finite');
+    if (floorFeet === -1000000 && this._collisionCells) return this._collisionCells;
+    const cells = this._buildSolidCells({ floorFeet, disjointAdditions: false });
+    if (floorFeet === -1000000) this._collisionCells = cells;
+    return cells;
+  }
+
+  _buildSolidCells({
+    partition = null,
+    floorFeet = -1000000,
+    bounds = null,
+    disjointAdditions = true,
+  } = {}) {
     const axes = partition || {
       x: [...terrainCuts(this.widthFeet)].sort((a, b) => a - b),
       z: [...terrainCuts(this.depthFeet)].sort((a, b) => a - b),
     };
     let cells = [];
-    for (let i = 1; i < axes.x.length; i++)
-      for (let j = 1; j < axes.z.length; j++) {
-        const height = this._getTerrainHeightFeet(
-          (axes.x[i - 1] + axes.x[i]) / 2,
-          (axes.z[j - 1] + axes.z[j]) / 2
-        );
-        if (!Number.isFinite(height)) throw new Error('The terrain support height is invalid');
-        const bottom =
-          this.terrainThicknessFeet === null
-            ? Math.min(floorFeet, height - 5)
-            : height - this.terrainThicknessFeet;
-        const cell = createBoxCell(
-          {
-            min: {
-              x: axes.x[i - 1],
-              y: bottom,
-              z: axes.z[j - 1],
+    if (this.includeTerrain)
+      for (let i = 1; i < axes.x.length; i++)
+        for (let j = 1; j < axes.z.length; j++) {
+          if (
+            bounds &&
+            (axes.x[i] < bounds.min.x ||
+              axes.x[i - 1] > bounds.max.x ||
+              axes.z[j] < bounds.min.z ||
+              axes.z[j - 1] > bounds.max.z)
+          )
+            continue;
+          const height = this._getTerrainHeightFeet(
+            (axes.x[i - 1] + axes.x[i]) / 2,
+            (axes.z[j - 1] + axes.z[j]) / 2
+          );
+          if (!Number.isFinite(height)) throw new Error('The terrain support height is invalid');
+          const bottom =
+            this.terrainThicknessFeet === null
+              ? Math.min(floorFeet, height - 5)
+              : height - this.terrainThicknessFeet;
+          const cell = createBoxCell(
+            {
+              min: {
+                x: axes.x[i - 1],
+                y: bottom,
+                z: axes.z[j - 1],
+              },
+              max: { x: axes.x[i], y: height, z: axes.z[j] },
             },
-            max: { x: axes.x[i], y: height, z: axes.z[j] },
-          },
-          {
-            id: 'terrain',
-            layerId: 'ground',
-            ...(this.terrainThicknessFeet === null ? { unboundedBottomFeet: bottom } : {}),
-          }
-        );
-        if (cell) cells.push(cell);
-      }
+            {
+              id: 'terrain',
+              layerId: 'ground',
+              ...(this.terrainThicknessFeet === null ? { unboundedBottomFeet: bottom } : {}),
+            }
+          );
+          if (cell && (!bounds || boundsOverlap(cell.bounds, bounds))) cells.push(cell);
+        }
     for (const volume of this._operations.values()) {
       let cell = this._cells.get(volume.id);
       if (volume.throughTerrain) {
@@ -687,20 +858,22 @@ export class TerrainGeometry {
           },
         });
       }
-      if (!cell) continue;
-      // Disjoint cells keep overlapping additions from rendering coplanar faces twice.
-      const remaining = [];
-      for (const solid of cells) {
-        if (boundsOverlap(solid.bounds, cell.bounds)) remaining.push(...subtractCell(solid, cell));
-        else remaining.push(solid);
+      if (!cell || (bounds && !boundsOverlap(cell.bounds, bounds))) continue;
+      // The collision union tolerates overlaps; rendering needs disjoint faces.
+      if (disjointAdditions || volume.operation !== 'add') {
+        const remaining = [];
+        for (const solid of cells) {
+          if (boundsOverlap(solid.bounds, cell.bounds))
+            remaining.push(...subtractCell(solid, cell));
+          else remaining.push(solid);
+        }
+        cells = remaining;
       }
-      cells = remaining;
       if (volume.operation === 'add') cells.push(cell);
       if (cells.length > 50000)
         throw new RangeError('The constructed geometry has too many solid fragments');
     }
     freezeCells(cells);
-    if (!partition && floorFeet === -1000000) this._solidCells = cells;
     return cells;
   }
 
@@ -715,6 +888,7 @@ export class TerrainGeometry {
       depthFeet: this.depthFeet,
       getTerrainHeightFeet: this._getTerrainHeightFeet,
       terrainThicknessFeet: this.terrainThicknessFeet,
+      difficultTerrain: this.difficultTerrain,
     });
     geometry.load(this.save());
     // Query forks retain immutable checkpoint heights and cells, but not editable operations.
@@ -750,6 +924,7 @@ export class TerrainGeometry {
       depthFeet: this.depthFeet,
       getTerrainHeightFeet: this._getTerrainHeightFeet,
       terrainThicknessFeet: this.terrainThicknessFeet,
+      includeTerrain: this.includeTerrain,
     });
     if (snapshot.structures !== undefined) {
       if (
@@ -789,6 +964,26 @@ export class TerrainGeometry {
       [...this._structures.values()].filter((spec) => spec.appearance)
     );
     this.invalidate();
+  }
+
+  get movementTerrain() {
+    return this._movementTerrain;
+  }
+
+  get difficultTerrain() {
+    return this._movementTerrain.cells;
+  }
+
+  setDifficultTerrain(cells) {
+    const next = createDifficultTerrainContext({
+      widthFeet: this.widthFeet,
+      depthFeet: this.depthFeet,
+      cells,
+    });
+    if (JSON.stringify(next.cells) === JSON.stringify(this.difficultTerrain)) return false;
+    this._movementTerrain = next;
+    this.invalidate();
+    return true;
   }
 
   _validatePosition(x, z) {

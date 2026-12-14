@@ -26,12 +26,36 @@ const OFFSETS = [
 ];
 const keyFor = (x, y, surface) => `${x},${y}@${surface.id}:${surface.heightFeet}`;
 
+export function surfaceMovementMultiplier(range) {
+  const multiplier = range.costMultiplier ?? (range.prone ? 2 : 1);
+  if (!Number.isFinite(multiplier) || multiplier <= 0)
+    throw new Error('Surface movement needs a finite positive cost multiplier');
+  return multiplier;
+}
+
+export function surfaceMovementCost(
+  range,
+  from,
+  to,
+  distanceFeet = movementDistance(from, to, range.distanceMetric)
+) {
+  const multiplier = surfaceMovementMultiplier(range);
+  const terrain = range.geometry.movementTerrain;
+  if (terrain?.active && range.distanceMetric === 'grid')
+    return distanceFeet * (multiplier + (terrain.isDifficult(to) ? 1 : 0));
+  return terrain?.active
+    ? terrain.lineCost(from, to, distanceFeet, multiplier)
+    : distanceFeet * multiplier;
+}
+
 export function buildSurfaceRange({
   geometry,
   start,
   speedFeet,
   bodyHeightFeet = 5,
+  bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   prone = false,
+  costMultiplier = prone ? 2 : 1,
   isOccupied = () => false,
   roundingOffsetFeet = 0,
   canTraverse = () => true,
@@ -47,9 +71,13 @@ export function buildSurfaceRange({
     speedFeet < 0 ||
     !Number.isFinite(bodyHeightFeet) ||
     bodyHeightFeet <= 0 ||
+    !Number.isFinite(bodyRadiusFeet) ||
+    bodyRadiusFeet <= 0 ||
     !Number.isFinite(roundingOffsetFeet) ||
     roundingOffsetFeet < 0 ||
     typeof prone !== 'boolean' ||
+    !Number.isFinite(costMultiplier) ||
+    costMultiplier <= 0 ||
     typeof isOccupied !== 'function' ||
     typeof canTraverse !== 'function'
   ) {
@@ -64,6 +92,7 @@ export function buildSurfaceRange({
   )
     throw new Error('Surface navigation requires a valid distance metric and physical goal');
   const cols = Math.floor(geometry.widthFeet / FEET_PER_GRID_SQUARE);
+  const costContext = { geometry, prone, costMultiplier, distanceMetric };
   const rows = Math.floor(geometry.depthFeet / FEET_PER_GRID_SQUARE);
   const center = (value) => (value + 0.5) * FEET_PER_GRID_SQUARE;
   const startX = start.xFeet === undefined ? center(start.gridX) : start.xFeet;
@@ -139,7 +168,7 @@ export function buildSurfaceRange({
           physicalPoint(point),
           { x: goalTarget.xFeet, y: goalTarget.support.heightFeet, z: goalTarget.zFeet },
           'physical'
-        ) * (prone ? 2 : 1)
+        ) * costMultiplier
       : 0);
   pushMinCost(queue, {
     key: startKey,
@@ -148,7 +177,7 @@ export function buildSurfaceRange({
     distance: 0,
     order: order++,
   });
-  const stepCost = FEET_PER_GRID_SQUARE * (prone ? 2 : 1);
+  const stepCost = FEET_PER_GRID_SQUARE * costMultiplier;
   const paidOffset = surfaceCost(roundingOffsetFeet, 0);
   const rawBudget =
     distanceMetric === 'physical'
@@ -159,7 +188,7 @@ export function buildSurfaceRange({
             FEET_PER_GRID_SQUARE -
             roundingOffsetFeet
         );
-  const floorContext = { geometry, bodyHeightFeet, isOccupied, canTraverse };
+  const floorContext = { geometry, bodyHeightFeet, bodyRadiusFeet, isOccupied, canTraverse };
   const supports = new Map();
   const supportAt = (x, y, height) => {
     if (x < 0 || y < 0 || x >= cols || y >= rows) return null;
@@ -177,7 +206,18 @@ export function buildSurfaceRange({
   const navigation = new Map();
   const horizon = (rawBudget * FEET_PER_GRID_SQUARE) / stepCost + FEET_PER_GRID_SQUARE;
   if (rawBudget > 0)
-    for (const [index, point] of (geometry.getNavigationPoints?.() || []).entries()) {
+    for (const [index, point] of [
+      ...(geometry.getNavigationPoints?.() || []),
+      ...(distanceMetric === 'physical' && geometry.movementTerrain?.active
+        ? geometry.movementTerrain.boundaryPoints({
+            heightFeet: start.heightFeet,
+            minX: startX - horizon,
+            maxX: startX + horizon,
+            minZ: startZ - horizon,
+            maxZ: startZ + horizon,
+          })
+        : []),
+    ].entries()) {
       if (distanceMetric !== 'physical' && !point.clearance && rawBudget < stepCost) continue;
       const gridX = Math.floor(point.x / FEET_PER_GRID_SQUARE),
         gridY = Math.floor(point.z / FEET_PER_GRID_SQUARE);
@@ -267,19 +307,26 @@ export function buildSurfaceRange({
         support.layerId !== 'stairs' &&
         Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
       const stepDistance = Math.max(distance, Math.abs(current.heightFeet - support.heightFeet));
-      let rawCost =
-        current.rawCost +
-        (distanceMetric === 'physical'
+      const stepFeet =
+        distanceMetric === 'physical'
           ? Math.hypot(
               targetX - currentX,
               support.heightFeet - current.heightFeet,
               targetZ - currentZ
-            ) * (prone ? 2 : 1)
+            )
           : target.distanceCost || current.distanceCost
-            ? stepDistance * (prone ? 2 : 1)
+            ? stepDistance
             : clearanceStep
-              ? distance * (prone ? 2 : 1)
-              : stepCost);
+              ? distance
+              : FEET_PER_GRID_SQUARE;
+      let rawCost =
+        current.rawCost +
+        surfaceMovementCost(
+          costContext,
+          { x: currentX, y: current.heightFeet, z: currentZ },
+          { x: targetX, y: support.heightFeet, z: targetZ },
+          stepFeet
+        );
       let walkDistance =
         current.distance +
         Math.hypot(targetX - currentX, targetZ - currentZ) / FEET_PER_GRID_SQUARE;
@@ -299,7 +346,7 @@ export function buildSurfaceRange({
         const to = { x: targetX, y: support.heightFeet, z: targetZ };
         const span = movementDistance(from, to, 'physical');
         if (span < 1e-7) continue;
-        const shortcutCost = parent.rawCost + span * (prone ? 2 : 1);
+        const shortcutCost = parent.rawCost + surfaceMovementCost(costContext, from, to, span);
         if (
           shortcutCost < rawCost - 1e-7 &&
           shortcutCost <= speedFeet + 1e-7 &&
@@ -385,7 +432,7 @@ export function buildSurfaceRange({
           continue;
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
-      const radius = SURFACE_BODY_RADIUS_FEET;
+      const radius = bodyRadiusFeet;
       const body = {
         min: {
           x: Math.min(currentX, targetX) - radius,
@@ -482,11 +529,14 @@ export function buildSurfaceRange({
     previous,
     speed: speedFeet,
     prone,
+    costMultiplier,
     bodyHeightFeet,
+    bodyRadiusFeet,
     isOccupied,
     canTraverse,
     roundingOffsetFeet,
     distanceMetric,
+    movementTerrain: geometry.movementTerrain,
     goalKey,
     walls: new Map(),
   };
@@ -541,7 +591,7 @@ export function getSurfaceRoute(
     ) {
       if (range.isOccupied?.(gridX, gridY, support.heightFeet, range.bodyHeightFeet ?? 5))
         return null;
-      const radius = SURFACE_BODY_RADIUS_FEET;
+      const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
       const precise = [...range.tiles]
         .flatMap(([entryKey, cell]) => {
           const x = cell.xFeet ?? (cell.gridX + 0.5) * FEET_PER_GRID_SQUARE;
@@ -556,7 +606,9 @@ export function getSurfaceRoute(
             Math.abs(cell.heightFeet - support.heightFeet) > 1e-5
           )
             return [];
-          const rawCost = cell.rawCost + distance * (range.prone ? 2 : 1);
+          const rawCost =
+            cell.rawCost +
+            surfaceMovementCost(range, { x, y: cell.heightFeet, z }, nearFeet, distance);
           const cost = surfaceCost(rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
           if (cost > range.speed + 1e-7) return [];
           if (!canTraverseFloorSegment(range, { x, y: cell.heightFeet, z }, nearFeet)) return [];
@@ -700,7 +752,7 @@ export function clearFloorSegment(range, start, end) {
   if (!canTraverseFloorSegment(range, start, end)) return false;
   const geometry = range.geometry;
   const height = range.bodyHeightFeet ?? 5;
-  const radius = SURFACE_BODY_RADIUS_FEET;
+  const radius = range.bodyRadiusFeet ?? SURFACE_BODY_RADIUS_FEET;
   const bounds = {
     min: { x: Math.min(start.x, end.x) - radius, y: start.y, z: Math.min(start.z, end.z) - radius },
     max: {
@@ -760,6 +812,8 @@ export function clearFloorSegment(range, start, end) {
 }
 
 export function shapeSurfaceRoute(range, route) {
+  // Keep priced grid-entry checkpoints instead of shortcutting across marked cells.
+  if (range.distanceMetric === 'grid' && range.geometry.movementTerrain?.active) return route;
   if (!route.length || (range.distanceMetric !== 'physical' && range.geometry.hasCurves))
     return route;
   const result = [];
@@ -782,8 +836,9 @@ export function shapeSurfaceRoute(range, route) {
         break;
       clearance ||= point.clearance === true;
       const end = physicalPoint(point);
-      const directCost = movementDistance(start, end, range.distanceMetric) * (range.prone ? 2 : 1);
+      const directCost = surfaceMovementCost(range, start, end);
       const originalCost = point.rawCost - previousRawCost;
+      if (range.geometry.movementTerrain?.active && directCost > originalCost + 1e-7) continue;
       if (
         range.distanceMetric !== 'physical' &&
         !clearance &&
@@ -808,12 +863,14 @@ export function shapeSurfaceRoute(range, route) {
       Math.abs(end.y - start.y) < 1e-7 &&
       (range.distanceMetric === 'physical' ||
         shapedClearance ||
-        Math.abs(span * (range.prone ? 2 : 1) - (destination.rawCost - previousRawCost)) < 1e-7) &&
+        Math.abs(
+          surfaceMovementCost(range, start, end, span) - (destination.rawCost - previousRawCost)
+        ) < 1e-7) &&
       clearFloorSegment(range, start, end);
     const steps = canShape ? Math.max(1, Math.ceil(span / FEET_PER_GRID_SQUARE - 1e-7)) : 1;
     const segmentCost =
       canShape && (shapedClearance || range.distanceMetric === 'physical')
-        ? span * (range.prone ? 2 : 1)
+        ? surfaceMovementCost(range, start, end, span)
         : destination.rawCost - previousRawCost;
     const segmentDistance = Math.hypot(end.x - start.x, end.z - start.z) / FEET_PER_GRID_SQUARE;
     for (let step = 1; step <= steps; step++) {
@@ -842,7 +899,11 @@ export function shapeSurfaceRoute(range, route) {
               zFeet: z,
               clearance: shapedClearance === true,
             };
-      point.rawCost = rawCost + segmentCost * fraction;
+      point.rawCost =
+        rawCost +
+        (canShape && range.geometry.movementTerrain?.active
+          ? surfaceMovementCost(range, start, { x, y: point.heightFeet, z }, span * fraction)
+          : segmentCost * fraction);
       point.cost = surfaceCost(point.rawCost, range.roundingOffsetFeet ?? 0, range.distanceMetric);
       point.distance = distance + segmentDistance * fraction;
       result.push(point);

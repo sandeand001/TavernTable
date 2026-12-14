@@ -1,5 +1,85 @@
 import { openingHoldVisualClip } from '../../campaigns/CampaignOpeningClimb.js';
 import { hearthfoldCaveGripVisualStandOff } from '../terrain/HearthfoldCaveWalls.js';
+import { ladderVisualContact } from '../../campaigns/CampaignLadderClimb.js';
+
+function gripHands(adapter, token) {
+  const hands = new Map();
+  adapter._rootBones.get(token)?.[0]?.bone.traverse((node) => {
+    if (node.isBone && /(LeftHand|RightHand)$/.test(node.name) && !hands.has(node.name))
+      hands.set(node.name, node);
+  });
+  if (hands.size !== 2) throw new Error('The physical hold requires a supported two-hand rig');
+  return [...hands.values()];
+}
+
+function _alignLadderVisual(token, visual, gripHeight = null, weight = 1) {
+  const gm = this.gameManager;
+  const mesh = token.__threeMesh;
+  const mapId = gm.campaignMapId;
+  const point = gm.campaignWorld.toMapPosition(mapId, visual.pointFeet);
+  const outward = gm.campaignWorld.toMapPosition(mapId, {
+    ...visual.pointFeet,
+    x: visual.pointFeet.x + visual.normal.x,
+    z: visual.pointFeet.z + visual.normal.z,
+  });
+  const length = Math.hypot(outward.x - point.x, outward.z - point.z);
+  if (!(length > 0) || !Number.isFinite(weight))
+    throw new Error('The ladder visual requires a physical contact plane and blend');
+  const normal = { x: (outward.x - point.x) / length, z: (outward.z - point.z) / length };
+  const top = gm.campaignWorld.toMapPosition(mapId, {
+    ...visual.pointFeet,
+    y: visual.topFeet,
+  }).y;
+  const bottom = gm.campaignWorld.toMapPosition(mapId, {
+    ...visual.pointFeet,
+    y: visual.bottomFeet,
+  }).y;
+  delete mesh.userData.__ttOpeningGripOffset;
+  delete mesh.userData.__ttSurfaceGripOffset;
+  const origin = this.getTokenViewPosition(token);
+  this._applyMeshWorldPosition(mesh, origin);
+  mesh.updateMatrixWorld(true);
+  const hands = gripHands(this, token).map((hand) =>
+    hand.getWorldPosition(new gm.threeSceneManager.three.Vector3())
+  );
+  const mean = (axis) => hands.reduce((total, hand) => total + hand[axis], 0) / hands.length;
+  const leadingHand = Math.min(...hands.map((hand) => hand.x * normal.x + hand.z * normal.z));
+  const offset = point.x * normal.x + point.z * normal.z - leadingHand;
+  let vertical = gripHeight === null ? 0 : gripHeight - mean('y');
+  vertical = Math.min(vertical, top - Math.max(...hands.map((hand) => hand.y)));
+  vertical = Math.max(vertical, bottom - Math.min(...hands.map((hand) => hand.y)));
+  mesh.userData.__ttOpeningGripOffset = vertical * weight;
+  mesh.userData.__ttSurfaceGripOffset = {
+    x: normal.x * offset * weight,
+    z: normal.z * offset * weight,
+  };
+  this._applyMeshWorldPosition(mesh, origin);
+  mesh.updateMatrixWorld(true);
+  this._updateSelectionIndicatorTransform(token);
+}
+
+function _alignLandingFootVisual(token, landing, weight) {
+  const gm = this.gameManager;
+  const mesh = token.__threeMesh;
+  const foot = this._rootBones
+    .get(token)?.[0]
+    ?.footBones.find((bone) => bone.name.endsWith(landing.footName));
+  if (!foot || !Number.isFinite(weight))
+    throw new Error('The surface landing requires a supported foot and blend');
+  mesh.updateMatrixWorld(true);
+  const current = foot.getWorldPosition(new gm.threeSceneManager.three.Vector3());
+  const anchor = gm.campaignWorld.toMapPosition(gm.campaignMapId, landing.anchorFeet);
+  const previous = mesh.userData.__ttSurfaceGripOffset || { x: 0, z: 0 };
+  mesh.userData.__ttSurfaceGripOffset = {
+    x: previous.x + (anchor.x - current.x) * weight,
+    z: previous.z + (anchor.z - current.z) * weight,
+  };
+  mesh.userData.__ttOpeningGripOffset =
+    (mesh.userData.__ttOpeningGripOffset || 0) + (anchor.y - current.y) * weight;
+  this._applyMeshWorldPosition(mesh, this.getTokenViewPosition(token));
+  mesh.updateMatrixWorld(true);
+  this._updateSelectionIndicatorTransform(token);
+}
 
 function clearOpeningHoldVisual(token) {
   if (token.__threeMesh) {
@@ -126,17 +206,21 @@ function poseGrip(token, clip, time, gripHeight = null, fadeSeconds = 0) {
   data.mixer.update(0);
   this._neutralizeRootMotion(token);
   mesh.updateMatrixWorld(true);
-  const hands = new Map();
-  this._rootBones.get(token)?.[0]?.bone.traverse((node) => {
-    if (node.isBone && /(LeftHand|RightHand)$/.test(node.name) && !hands.has(node.name))
-      hands.set(node.name, node);
-  });
-  if (hands.size !== 2) throw new Error('The opening hold requires a supported two-hand rig');
+  const hands = gripHands(this, token);
   const position = new gm.threeSceneManager.three.Vector3();
   const handY =
-    [...hands.values()].reduce((total, bone) => total + bone.getWorldPosition(position).y, 0) /
-    hands.size;
-  // The saved feet proxy sits five feet below the physical grip.
+    hands.reduce((total, bone) => total + bone.getWorldPosition(position).y, 0) / hands.length;
+  if (gripHeight === null && token.surfaceHold?.connectionId && gm.campaignWorld) {
+    const grip = token.surfaceHold;
+    const unit = gm.campaignWorld.getMap(grip.mapId).grid.tileWorldSize / 5;
+    const local = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, grip.pointFeet[axis] * unit])
+    );
+    gripHeight = gm.campaignWorld.toMapPosition(
+      token.mapId,
+      gm.campaignWorld.toCampaignPosition(grip.mapId, local)
+    ).y;
+  }
   const weight = Math.max(0, Math.min(1, data.actions[clip].getEffectiveWeight()));
   mesh.userData.__ttOpeningGripOffset =
     ((gripHeight ?? point.y + gm.spatial.tileWorldSize) - handY) *
@@ -155,6 +239,13 @@ function poseGrip(token, clip, time, gripHeight = null, fadeSeconds = 0) {
   this._applyMeshWorldPosition(mesh, point);
   mesh.updateMatrixWorld(true);
   this._updateSelectionIndicatorTransform(token);
+  if (token.surfaceHold?.connectionId) {
+    const visual = ladderVisualContact(gm.campaignWorld, token.surfaceHold.connectionId, {
+      mapId: gm.campaignMapId,
+      geometry: gm.terrainEngine.geometry,
+    });
+    this._alignLadderVisual(token, visual, gripHeight);
+  }
 }
 
 export function installOpeningHoldVisualMethods(prototype) {
@@ -162,4 +253,6 @@ export function installOpeningHoldVisualMethods(prototype) {
   prototype._setSurfaceGripVisualOffset = _setSurfaceGripVisualOffset;
   prototype.syncOpeningHoldVisual = syncOpeningHoldVisual;
   prototype.syncSurfaceGripVisual = syncSurfaceGripVisual;
+  prototype._alignLadderVisual = _alignLadderVisual;
+  prototype._alignLandingFootVisual = _alignLandingFootVisual;
 }

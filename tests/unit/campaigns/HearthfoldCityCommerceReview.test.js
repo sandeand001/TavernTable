@@ -12,6 +12,8 @@ import {
   upgradeHearthfoldCityGatehouse,
   updateHearthfoldCityGatehouseEntryMaterials,
   updateHearthfoldCityGatehouseTowerMaterials,
+  updateHearthfoldCityGatehouseRoofSupport,
+  upgradeHearthfoldCityGatehouseOutdoorRoof,
 } from '../../../src/campaigns/HearthfoldCityCommerceReview.js';
 import { HEARTHFOLD_CITY_COMMERCE } from '../../../src/config/assets/HearthfoldCityCommerceAssets.js';
 import { getBiomeSceneryAsset } from '../../../src/config/assets/BiomeSceneryAssets.js';
@@ -39,13 +41,27 @@ import { hearthfoldGateControls } from '../../../src/campaigns/HearthfoldGatehou
 import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
-import { playerDoorState } from '../../../src/campaigns/ServerGameplay.js';
+import { playerDoorState, executePlayerCommand } from '../../../src/campaigns/ServerGameplay.js';
 import { localMapSupport } from '../../../src/campaigns/PhysicalMapQueries.js';
 import { HEARTHFOLD_CITY_CIVIC } from '../../../src/config/assets/HearthfoldCityCivicAssets.js';
 import { HEARTHFOLD_CHAPEL_KIT } from '../../../src/config/assets/HearthfoldAssets.js';
 import { HEARTHFOLD_CITY_DEFENCES } from '../../../src/config/assets/HearthfoldCityDefenceAssets.js';
 import { buildingLocalToFeet } from '../../../src/terrain/BuildingModel.js';
 import { buildSurfaceRange, getSurfaceRoute } from '../../../src/terrain/SurfaceNavigation.js';
+import { planSurfaceClimbApproach } from '../../../src/campaigns/CampaignSurfaceApproach.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
+import {
+  planPhysicalSurfaceMovement,
+  createPhysicalSurfaceReachability,
+} from '../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
+import { facingAngleFromDirection } from '../../../src/entities/creatures/TokenMovement.js';
+import { MAX_STEP_HEIGHT_FEET } from '../../../src/config/TokenMovementConfig.js';
+import { volumeCell } from '../../../src/terrain/TerrainVolumeShape.js';
+import { planSurfaceClimb, wallClimbStarts } from '../../../src/campaigns/CampaignSurfaceClimb.js';
+import { fallingDice } from '../../../src/rules/falling.js';
+import { logicalPassageSight } from '../../../src/campaigns/LogicalPassageSight.js';
+import { stairPointToUpper } from '../../../src/campaigns/InteriorStairGeometry.js';
+import { gatehouseRoofPoint } from '../../../src/terrain/HearthfoldGatehouseRoof.js';
 
 let scene, context;
 beforeAll(() => {
@@ -213,6 +229,64 @@ function defencesFixture() {
   const input = fixture();
   input.scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
   return { ...input, scene: prepareHearthfoldCityDefencesLayout(input.scene, input.context) };
+}
+
+function physicalGatehouseFixture() {
+  const { scene, context } = defencesFixture();
+  const world = CampaignWorld.fromScene(scene, context);
+  world.setWalkingMetric('physical');
+  const mapId = scene.view.mapId;
+  const accesses = world
+    .getOutdoorWalkAccesses(mapId)
+    .filter(({ kind }) => kind === 'gate-parapet');
+  const native = world
+    .getMapGeometry(mapId)
+    .save()
+    .volumes.filter(
+      (volume) =>
+        volume.operation === 'add' && volume.structureId === 'playable-commerce-cityGatehouse'
+    );
+  const rear = Math.max(...native.map((volume) => volume.bounds.max.z));
+  const actor = {
+    id: 'physical-gate-climber',
+    mapId,
+    creatureSize: 'medium',
+    facingAngle: 0,
+    world: { x: accesses[0].pointFeet.x / 5, y: 0, z: (rear + 0.6) / 5 },
+  };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const map = world.getMap(mapId);
+  const spatial = {
+    tileWorldSize: map.grid.tileWorldSize,
+    worldToGrid: (x, z) => ({
+      gridX: Math.floor(x / map.grid.tileWorldSize),
+      gridY: Math.floor(z / map.grid.tileWorldSize),
+    }),
+  };
+  const geometry = navigationGeometry({
+    campaignWorld: world,
+    campaignMapId: mapId,
+    terrainEngine: { geometry: world.getMapGeometry(mapId) },
+    spatial,
+  });
+  return { world, mapId, accesses, actor, spatial, geometry };
+}
+
+function furnishedGatehouseFixture() {
+  const input = defencesFixture();
+  const layout = input.scene.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const top = input.scene.maps.find(
+    (map) => map.id === layout.areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId
+  );
+  top.terrain.placeables.push(
+    ...hearthfoldCityCommercePlacements('cityGatehouse', 3, top)
+      .filter((placement) => placement.modelKey === 'hearthfold-defences-windlass-capstan-01')
+      .map((placement) => ({ ...placement, type: 'path' }))
+  );
+  return input;
 }
 
 test('city defences preserve the approved same-height tower rooms and source levels without inventing wall interiors', () => {
@@ -457,7 +531,9 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
   );
   const owner = copy.maps.find((map) => map.id === main.building.ownerMapId);
   owner.terrain.geometry.volumes = owner.terrain.geometry.volumes.filter(
-    (volume) => !volume.id.endsWith('wallwalk-door')
+    (volume) =>
+      !volume.id.endsWith('wallwalk-door') &&
+      !(volume.id.includes('-native-tower-') && volume.id.endsWith('-patrol-floor'))
   );
   copy.creatures.push({ ...sceneState().creatures[0], mapId: owner.id });
   const layout = copy.interiorLayouts.find((layout) =>
@@ -491,6 +567,13 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
     locked: false,
   });
   expect(updated.logicalPassages).toHaveLength(before.logicalPassages.length + 2);
+  expect(
+    updated.maps
+      .find(({ id }) => id === owner.id)
+      .terrain.geometry.volumes.filter(
+        ({ id }) => id.includes('-native-tower-') && id.endsWith('-patrol-floor')
+      )
+  ).toHaveLength(2);
   const upper = updated.maps.find((map) => map.id === top.id);
   const upperFloors = upper.terrain.placeables.filter((placement) =>
     floorKeys.has(placement.modelKey)
@@ -502,6 +585,58 @@ test('upgrading a handed-off gatehouse preserves its actor, camera, map identiti
   expect(upper.name).toBe('Outdoor parapet and gate machinery house');
   expect(upgradeHearthfoldCityGatehouse(updated, context, main.building)).toEqual(updated);
 });
+
+test.each([1, 2])(
+  'repairing %s missing curved roof decks preserves saved play and later hatch cuts',
+  (missingCount) => {
+    const { scene: copy, context } = defencesFixture();
+    const binding = { ownerMapId: 'map-main', structureId: 'playable-commerce-cityGatehouse' };
+    const owner = copy.maps.find(({ id }) => id === binding.ownerMapId);
+    const volumes = owner.terrain.geometry.volumes;
+    const caps = volumes.filter(
+      ({ id }) =>
+        id.startsWith(`${binding.structureId}-native-tower-`) && id.endsWith('-patrol-floor')
+    );
+    expect(caps).toHaveLength(2);
+    const missing = new Set(caps.slice(0, missingCount).map(({ id }) => id));
+    owner.terrain.geometry.volumes = volumes.filter(({ id }) => !missing.has(id));
+    const { min, max } = caps[0].bounds;
+    const hole = { x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 };
+    owner.terrain.geometry.volumes.push({
+      id: 'saved-tower-roof-hatch',
+      operation: 'subtract',
+      layerId: 'floor',
+      bounds: {
+        min: { x: hole.x - 1, y: min.y - 1, z: hole.z - 1 },
+        max: { x: hole.x + 1, y: max.y + 1, z: hole.z + 1 },
+      },
+    });
+    copy.creatures.push({ ...sceneState().creatures[0], mapId: owner.id });
+    copy.logicalPassages.find(
+      ({ version, building }) =>
+        version === 5 && building.structureId === binding.structureId && !building.entryId
+    ).open = false;
+    const before = JSON.parse(JSON.stringify(copy));
+    const updated = updateHearthfoldCityGatehouseRoofSupport(copy, context, binding);
+    expect(copy).toEqual(before);
+    const restored = updated.maps.find(({ id }) => id === owner.id).terrain.geometry.volumes;
+    expect(restored.filter(({ id }) => caps.some((cap) => cap.id === id))).toHaveLength(2);
+    for (const cap of caps) expect(restored.find(({ id }) => id === cap.id)).toEqual(cap);
+    const unchanged = JSON.parse(JSON.stringify(updated));
+    const unchangedOwner = unchanged.maps.find(({ id }) => id === owner.id);
+    unchangedOwner.terrain.geometry.volumes = unchangedOwner.terrain.geometry.volumes.filter(
+      ({ id }) => !missing.has(id)
+    );
+    expect(unchanged).toEqual(before);
+    const world = CampaignWorld.fromScene(updated, context);
+    const support = world.getMapGeometry(owner.id).findSupport(hole.x, hole.z, {
+      belowFeet: max.y + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: 5,
+    });
+    expect(support.heightFeet).toBeLessThan(min.y - 5);
+    expect(updateHearthfoldCityGatehouseRoofSupport(updated, context, binding)).toEqual(updated);
+  }
+);
 
 test('stone-entry correction changes only road-level finishes and keeps the gate state and upper house', () => {
   const { scene: copy, context } = defencesFixture();
@@ -591,6 +726,810 @@ test('stone tower-room correction changes both middle finishes without touching 
   }
   expect(updateHearthfoldCityGatehouseTowerMaterials(updated, context, binding)).toEqual(updated);
 });
+
+test('the explicit outdoor-roof upgrade supplies two stair hatches and three control-room doors without losing the legacy saved rooms', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const before = JSON.parse(JSON.stringify(copy));
+  const binding = { ownerMapId: 'map-main', structureId: 'playable-commerce-cityGatehouse' };
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, binding);
+  expect(copy).toEqual(before);
+  for (const field of ['creatures', 'combat', 'tokenCounters'])
+    expect(updated[field]).toEqual(before[field]);
+  expect(updated.maps.map((map) => map.id)).toEqual(before.maps.map((map) => map.id));
+  const owner = updated.maps.find((map) => map.id === 'map-main');
+  const spec = owner.terrain.geometry.structures.find((spec) => spec.id === binding.structureId);
+  expect(spec.building.nativeRoofAccess).toBe(1);
+  const world = CampaignWorld.fromScene(updated, context);
+  const hatches = world
+    .getInteriorHatches()
+    .filter((hatch) => hatch.id.startsWith(`${binding.structureId}:roof-hatch:`));
+  expect(hatches).toHaveLength(2);
+  for (const hatch of hatches) {
+    expect(hatch.mapId).toBe(owner.id);
+    expect(hatch.open).toBe(false);
+    const flight = world.getPlannedStairLayout(hatch.id);
+    expect(flight.upperMapId).toBe(owner.id);
+    expect(flight.lowerMapId).toBe(hatch.lowerMapId);
+  }
+  const doors = world
+    .getConnections(owner.id)
+    .filter((door) => door.id.startsWith(`${binding.structureId}:control-room:`));
+  expect(doors).toHaveLength(3);
+  expect(
+    doors.every((door) => door.kind === 'door' && door.ends.every((end) => end.mapId === owner.id))
+  ).toBe(true);
+  expect(
+    owner.terrain.placeables.filter(
+      (part) => part.modelKey === 'hearthfold-defences-windlass-capstan-01'
+    )
+  ).toHaveLength(1);
+  expect(
+    world
+      .getOutdoorWalkAccesses(owner.id)
+      .filter((access) => access.kind === 'gate-parapet')
+      .every((access) => !access.detail)
+  ).toBe(true);
+  expect(upgradeHearthfoldCityGatehouseOutdoorRoof(updated, context, binding)).toEqual(updated);
+});
+
+test('the outdoor-roof upgrade refuses to strand an actor in the retained reference map', async () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const layout = copy.interiorLayouts.find(
+    (layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const topId = layout.areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId;
+  const characterId = await context.library.create('Gate roof occupant');
+  copy.creatures.push({
+    ...sceneState({ characterId, name: 'Gate roof occupant' }).creatures[0],
+    mapId: topId,
+    gridX: 3,
+    gridY: 3,
+    pose: { kind: 'ground', world: { x: 3.5, y: 0, z: 3.5 } },
+  });
+  const before = JSON.parse(JSON.stringify(copy));
+  expect(() =>
+    upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    })
+  ).toThrow(/move creatures off the legacy enlarged gatehouse roof/i);
+  expect(copy).toEqual(before);
+});
+
+test('native roof hatches support the closed lid and lead down onto their own actual upper stair tread when opened', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const world = CampaignWorld.fromScene(updated, context),
+    owner = world.getMap('map-main');
+  for (const hatch of world.getInteriorHatches()) {
+    const flight = world.getPlannedStairLayout(hatch.id);
+    const top = flight.upperPath.at(-2);
+    const local = { x: top.x / 5, y: (hatch.bounds.max.y + 0.001) / 5, z: top.z / 5 };
+    expect(world.findLocalSupport(owner.id, local, { clearanceFeet: 5 }).id).toBe(
+      `hatch:${hatch.id}`
+    );
+    const navigation = navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: owner.id,
+      spatial: { tileWorldSize: owner.grid.tileWorldSize },
+      terrainEngine: { geometry: world.getMapGeometry(owner.id) },
+    });
+    expect(
+      navigation.findSupport(top.x, top.z, {
+        belowFeet: hatch.bounds.max.y + 0.001,
+        clearanceFeet: 5,
+      })?.id
+    ).toBe(`hatch:${hatch.id}`);
+    world.setDoorState(hatch.id, { open: true });
+    expect(world.findLocalSupport(owner.id, local, { surfaceId: `hatch:${hatch.id}` })).toBeNull();
+    const support = world.findSupportBelow(world.toCampaignPosition(owner.id, local), {
+      mapId: owner.id,
+    });
+    expect(support.mapId).toBe(hatch.lowerMapId);
+    expect(support.positionFeet.y).toBeGreaterThan(25);
+    expect(support.positionFeet.y).toBeLessThan(hatch.bounds.max.y);
+    const lower = world.getMap(hatch.lowerMapId);
+    expect(support.world.x * 5).toBeCloseTo(flight.lowerPath.at(-2).x, 6);
+    expect(support.world.z * 5).toBeCloseTo(flight.lowerPath.at(-2).z, 6);
+    const beneath = { x: local.x, y: 0, z: local.z };
+    expect(
+      nearbyDoors(world, { mapId: owner.id, world: beneath }).some((door) => door.id === hatch.id)
+    ).toBe(false);
+    expect(lower.id).not.toBe(owner.id);
+  }
+});
+
+test('native hatch support queries do not serialize complete stair flights', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const world = CampaignWorld.fromScene(updated, context),
+    owner = world.getMap('map-main');
+  const serializeFlights = jest.fn();
+  const roofs = world._gatehouseRoofAccess().map((roof) => ({
+    ...roof,
+    hatches: roof.hatches.map((hatch) => ({
+      ...hatch,
+      flight: {
+        ...hatch.flight,
+        toJSON: () => {
+          serializeFlights();
+          return hatch.flight;
+        },
+      },
+    })),
+  }));
+  jest.spyOn(world, '_gatehouseRoofAccess').mockReturnValue(roofs);
+  for (const hatch of roofs.flatMap((roof) => roof.hatches)) {
+    const top = hatch.flight.upperPath.at(-2);
+    const local = { x: top.x / 5, y: (hatch.bounds.max.y + 0.001) / 5, z: top.z / 5 };
+    expect(world.findLocalSupport(owner.id, local, { clearanceFeet: 5 }).id).toBe(
+      `hatch:${hatch.id}`
+    );
+    const support = world.findSupportBelow(world.toCampaignPosition(owner.id, local), {
+      mapId: owner.id,
+    });
+    expect(support.mapId).toBe(owner.id);
+    expect(support.positionFeet.y).toBeCloseTo(hatch.bounds.max.y, 6);
+  }
+  expect(world.getObstacles({ mapId: owner.id }).length).toBeGreaterThan(0);
+  expect(serializeFlights).not.toHaveBeenCalled();
+});
+
+test('outdoor access discovery does not construct unrelated interior geometry', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const unrelated = updated.maps.find(
+    (map) =>
+      map.id !== 'map-main' && map.building?.structureId !== 'playable-commerce-cityGatehouse'
+  );
+  expect(unrelated).toBeDefined();
+  const world = CampaignWorld.fromScene(updated, context);
+  const geometry = jest.spyOn(world, 'getMapGeometry');
+  expect(
+    world
+      .getOutdoorWalkAccesses('map-main')
+      .some((access) => access.id.endsWith(':crown:west:coping'))
+  ).toBe(true);
+  expect(geometry).not.toHaveBeenCalledWith(unrelated.id);
+});
+
+test('repairing a saved outdoor gatehouse adds missing parapets and entry actions without resetting door state', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const binding = { ownerMapId: 'map-main', structureId: 'playable-commerce-cityGatehouse' };
+  const old = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, binding);
+  const owner = old.maps.find((map) => map.id === binding.ownerMapId);
+  owner.terrain.geometry.volumes = owner.terrain.geometry.volumes.filter(
+    (volume) =>
+      !volume.id.includes('-native-roof-turret-') &&
+      !volume.id.includes('-native-roof-outer-') &&
+      !volume.id.endsWith('-parapet-opening')
+  );
+  const doors = old.connections.filter((connection) =>
+    connection.id.startsWith(`${binding.structureId}:control-room:`)
+  );
+  for (const door of doors) delete door.walkThrough;
+  doors[0].locked = true;
+  const before = JSON.parse(JSON.stringify(old));
+  const repaired = upgradeHearthfoldCityGatehouseOutdoorRoof(old, context, binding);
+  expect(old).toEqual(before);
+  for (const key of ['creatures', 'view', 'combat', 'tokenCounters', 'logicalPassages'])
+    expect(repaired[key]).toEqual(before[key]);
+  expect(repaired.maps.find((map) => map.id === owner.id).terrain.placeables).toEqual(
+    owner.terrain.placeables
+  );
+  for (const door of doors) {
+    const updated = repaired.connections.find((connection) => connection.id === door.id);
+    expect(updated).toMatchObject({ walkThrough: true, open: door.open, locked: door.locked });
+  }
+  expect(
+    repaired.maps
+      .find((map) => map.id === owner.id)
+      .terrain.geometry.volumes.some((volume) => volume.id.includes('-native-roof-turret-'))
+  ).toBe(true);
+});
+
+test('ordinary walking cannot pass through either visible turret parapet', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const scene = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const world = CampaignWorld.fromScene(scene, context),
+    map = world.getMap('map-main');
+  const spec = map.terrain.geometry.structures.find(
+    (spec) => spec.id === 'playable-commerce-cityGatehouse'
+  );
+  const geometry = world.getMapGeometry(map.id);
+  for (const sign of [-1, 1]) {
+    const from = gatehouseRoofPoint(spec, { x: sign * 3.8, y: 8.1, z: 2 });
+    const to = gatehouseRoofPoint(spec, { x: sign * 3.8, y: 8.1, z: 0.3 });
+    for (const point of [from, to])
+      expect(
+        geometry.isSpaceClear({
+          min: { x: point.x - 0.5, y: point.y + 0.00001, z: point.z - 0.5 },
+          max: { x: point.x + 0.5, y: point.y + 4.99999, z: point.z + 0.5 },
+        })
+      ).toBe(true);
+    expect(geometry.isSweptGroundSpaceClear(from, to, 0.5, from.y, from.y + 5, from.y + 1)).toBe(
+      false
+    );
+  }
+});
+
+test.each([-1, 1])(
+  'a full-size creature can climb onto the actual turret parapet crown (%s)',
+  (sign) => {
+    const { scene: copy, context } = furnishedGatehouseFixture();
+    const scene = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    });
+    const world = CampaignWorld.fromScene(scene, context),
+      map = world.getMap('map-main');
+    const spec = map.terrain.geometry.structures.find(
+      (spec) => spec.id === 'playable-commerce-cityGatehouse'
+    );
+    const angle = sign === 1 ? Math.PI / 6 : (5 * Math.PI) / 6;
+    const point = (radius, y) =>
+      gatehouseRoofPoint(spec, {
+        x: sign * 4.6 + radius * Math.cos(angle),
+        y,
+        z: 3.3 + radius * Math.sin(angle),
+      });
+    const from = point(1.3, 8.1),
+      to = point(2.45, 9.212);
+    const geometry = world.getMapGeometry(map.id);
+    expect(
+      geometry.isSpaceClear({
+        min: { x: to.x - 0.5, y: to.y + 0.00001, z: to.z - 0.5 },
+        max: { x: to.x + 0.5, y: to.y + 4.99999, z: to.z + 0.5 },
+      })
+    ).toBe(true);
+    const range = buildSurfaceRange({
+      geometry,
+      start: {
+        gridX: Math.floor(from.x / 5),
+        gridY: Math.floor(from.z / 5),
+        xFeet: from.x,
+        zFeet: from.z,
+        heightFeet: from.y,
+      },
+      speedFeet: 60,
+      bodyHeightFeet: 5,
+      distanceMetric: 'physical',
+    });
+    const plan = planSurfaceClimbApproach(
+      world,
+      {
+        mapId: map.id,
+        world: { x: from.x / 5, y: from.y / 5, z: from.z / 5 },
+        creatureSize: 'medium',
+        facingAngle: facingAngleFromDirection(to.x - from.x, to.z - from.z),
+      },
+      {
+        kind: 'floor',
+        mapId: map.id,
+        point: { x: to.x / 5, y: to.y / 5, z: to.z / 5 },
+        normal: { x: 0, y: 1, z: 0 },
+      },
+      {
+        mapId: map.id,
+        geometry,
+        allowanceFeet: 60,
+        creatureSize: 'medium',
+        range,
+        spatial: {
+          tileWorldSize: 1,
+          worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+        },
+      }
+    );
+    expect(plan.points.at(-1).pose.kind).toBe('ground');
+    expect(plan.targetWorld.y).toBeCloseTo(to.y / 5, 6);
+    for (const step of plan.points)
+      if (!step.transient && step.pose.kind === 'grip')
+        expect(
+          world.isSurfaceGripValid(map.id, step.world, step.pose.grip, {
+            mapId: map.id,
+            geometry,
+            creatureSize: 'medium',
+          })
+        ).toBe(true);
+  }
+);
+
+test('a saved exterior hold can reach the projecting connecting parapet without crossing stone', () => {
+  const { scene, context } = furnishedGatehouseFixture();
+  const mapId = 'map-main';
+  const world = CampaignWorld.fromScene(
+    upgradeHearthfoldCityGatehouseOutdoorRoof(scene, context, {
+      ownerMapId: mapId,
+      structureId: 'playable-commerce-cityGatehouse',
+    }),
+    context
+  );
+  world.setWalkingMetric('physical');
+  const geometry = world.getMapGeometry(mapId);
+  const spec = geometry.getStructures().find(({ id }) => id === 'playable-commerce-cityGatehouse');
+  const point = (y, z) => world.toMapPosition(mapId, gatehouseRoofPoint(spec, { x: 2.91, y, z }));
+  const ground = point(0, -3.25);
+  const wall = { kind: 'wall', mapId, point: point(5, -1.974), normal: { x: 0, y: 0, z: 1 } };
+  const crown = { kind: 'floor', point: point(9.2, -1.75), normal: { x: 0, y: 1, z: 0 } };
+  const options = {
+    mapId,
+    geometry,
+    creatureSize: 'medium',
+    allowanceFeet: 60,
+    climbAllowanceFeet: 60,
+  };
+  const entry = wallClimbStarts(world, mapId, ground, wall, options)[0];
+  const lower = planSurfaceClimb(world, mapId, entry.world, entry.grip, wall, options).points.at(
+    -1
+  );
+  expect(lower.pose.kind).toBe('grip');
+  const plan = planSurfaceClimb(world, mapId, lower.world, lower.pose.grip, crown, options);
+  const upper = plan.points.at(-1);
+  expect(upper.pose).toMatchObject({
+    kind: 'ground',
+    surfaceId: 'playable-commerce-cityGatehouse-native-roof-outer-parapet-front',
+  });
+  expect(upper.world.y).toBeCloseTo(crown.point.y, 10);
+  expect(plan.gapFalls).toEqual([]);
+  expect(plan.costFeet).toBeGreaterThan((upper.world.y - lower.world.y) * 5);
+  for (const step of plan.points.filter(
+    ({ transient, pose }) => !transient && pose.kind === 'grip'
+  ))
+    expect(world.isSurfaceGripValid(mapId, step.world, step.pose.grip, options)).toBe(true);
+
+  const partial = planSurfaceClimb(world, mapId, lower.world, lower.pose.grip, crown, {
+    ...options,
+    allowanceFeet: 0.2,
+    climbAllowanceFeet: 0.2,
+  });
+  const checkpoint = partial.points.at(-1);
+  expect(checkpoint.pose.kind).toBe('grip');
+  expect(checkpoint.pose.grip.offsetFeet - lower.pose.grip.offsetFeet).toBeCloseTo(0.2, 7);
+  expect(world.isSurfaceGripValid(mapId, checkpoint.world, checkpoint.pose.grip, options)).toBe(
+    true
+  );
+  expect(partial.costFeet).toBeCloseTo(0.2, 7);
+
+  const spatial = {
+    tileWorldSize: 1,
+    worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+  };
+  const range = buildSurfaceRange({
+    geometry: navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: mapId,
+      terrainEngine: { geometry },
+      spatial,
+    }),
+    start: {
+      ...spatial.worldToGrid(ground.x, ground.z),
+      xFeet: ground.x * 5,
+      zFeet: ground.z * 5,
+      heightFeet: ground.y * 5,
+    },
+    speedFeet: 50,
+    distanceMetric: 'physical',
+  });
+  const direct = planSurfaceClimbApproach(
+    world,
+    { mapId, world: ground, facingAngle: Math.PI / 2 },
+    crown,
+    { ...options, groundAllowanceFeet: 50, range, spatial }
+  );
+  expect(direct.points.at(-1).pose).toMatchObject({
+    kind: 'ground',
+    surfaceId: upper.pose.surfaceId,
+  });
+  expect(direct.targetWorld.y).toBeCloseTo(crown.point.y, 10);
+});
+
+test('the native outer crown has a paid, supported climb down for both the owner and player', async () => {
+  const { scene, context } = furnishedGatehouseFixture();
+  const mapId = 'map-main';
+  const world = CampaignWorld.fromScene(
+    upgradeHearthfoldCityGatehouseOutdoorRoof(scene, context, {
+      ownerMapId: mapId,
+      structureId: 'playable-commerce-cityGatehouse',
+    }),
+    context
+  );
+  world.setWalkingMetric('physical');
+  const access = world
+    .getOutdoorWalkAccesses(mapId)
+    .find(({ id }) => id.endsWith(':crown:west:coping'));
+  const start = access.pointFeet;
+  const edge = access.stepOffFeet.outside;
+  const length = Math.hypot(edge.x - start.x, edge.z - start.z);
+  const target = world.toMapPosition(mapId, {
+    x: edge.x + (10 * (edge.x - start.x)) / length,
+    y: 0,
+    z: edge.z + (10 * (edge.z - start.z)) / length,
+  });
+  const spatial = {
+    tileWorldSize: 1,
+    worldToGrid: (x, z) => ({ gridX: Math.floor(x), gridY: Math.floor(z) }),
+  };
+  const token = {
+    mapId,
+    world: world.toMapPosition(mapId, start),
+    creatureSize: 'medium',
+    facingAngle: facingAngleFromDirection(edge.x - start.x, edge.z - start.z),
+  };
+  const geometry = world.getMapGeometry(mapId);
+  const range = buildSurfaceRange({
+    geometry: navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: mapId,
+      terrainEngine: { geometry },
+      spatial,
+    }),
+    start: {
+      ...spatial.worldToGrid(token.world.x, token.world.z),
+      xFeet: start.x,
+      zFeet: start.z,
+      heightFeet: start.y,
+    },
+    bodyRadiusFeet: 0.5,
+    bodyHeightFeet: 5,
+    speedFeet: 30,
+    distanceMetric: 'physical',
+  });
+  const plan = planSurfaceClimbApproach(
+    world,
+    token,
+    { kind: 'floor', point: target, normal: { x: 0, y: 1, z: 0 } },
+    {
+      mapId,
+      geometry,
+      range,
+      spatial,
+      creatureSize: 'medium',
+      allowanceFeet: 60,
+      groundAllowanceFeet: 30,
+      climbAllowanceFeet: 60,
+    }
+  );
+  expect(plan.targetWorld.y).toBe(0);
+  expect(plan.points.some(({ kind }) => kind === 'climb')).toBe(true);
+  expect(plan.points.every(({ fallFeet }) => !fallFeet)).toBe(true);
+  expect(plan.costFeet).toBeGreaterThan(start.y);
+  expect(plan.costFeet).toBeLessThan(60);
+
+  const characterId = await context.library.create('Gatehouse crown descent');
+  await context.library.edit(characterId, { speed: 50, climbSpeed: 60 });
+  const actor = sceneState({ characterId, name: 'Gatehouse crown descent' }).creatures[0];
+  const saved = world.save();
+  saved.creatures.push({
+    ...actor,
+    mapId,
+    ...spatial.worldToGrid(token.world.x, token.world.z),
+    facingAngle: token.facingAngle,
+    pose: { kind: 'ground', world: token.world, surfaceId: access.surfaceId },
+  });
+  const result = await executePlayerCommand(saved, context.library, {
+    kind: 'surface.climb',
+    tokenId: actor.id,
+    commandId: 'native-crown-descent',
+    payload: { surface: { kind: 'floor', point: target, normal: { x: 0, y: 1, z: 0 } } },
+  });
+  expect(result.scene.creatures[0].pose).toMatchObject({ kind: 'ground', world: { y: 0 } });
+  expect(result.receipt.motion.route.some(({ pose }) => pose.kind === 'grip')).toBe(true);
+  expect(result.receipt.costFeet).toBeCloseTo(plan.costFeet, 7);
+});
+
+test.each(['inside', 'outside'])(
+  'a turret crown provides an explicit %s step-off and a real lower landing',
+  (side) => {
+    const { scene: copy, context } = furnishedGatehouseFixture();
+    const scene = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    });
+    const world = CampaignWorld.fromScene(scene, context);
+    world.setWalkingMetric('physical');
+    const access = world
+      .getOutdoorWalkAccesses('map-main')
+      .find((access) => access.id.endsWith(':crown:west:coping'));
+    expect(access).toBeDefined();
+    const actor = {
+      id: 'crown-climber',
+      mapId: 'map-main',
+      creatureSize: 'medium',
+      world: { x: access.pointFeet.x / 5, y: access.pointFeet.y / 5, z: access.pointFeet.z / 5 },
+    };
+    const plan = world.planOutdoorWalkAccess(access.id, actor, {
+      stepOffSide: side,
+      allowanceFeet: 60,
+    });
+    expect(plan.outdoorAccess.operation).toBe('step-off');
+    expect(plan.targetMapId).toBe('map-main');
+    expect(plan.fallDistanceFeet).toBeGreaterThan(1);
+    const exit = access.stepOffFeet[side];
+    expect(plan.costFeet).toBeCloseTo(
+      Math.hypot(exit.x - access.pointFeet.x, exit.z - access.pointFeet.z),
+      8
+    );
+    expect(plan.targetWorld.y).toBeLessThan(actor.world.y);
+    if (side === 'inside') expect(plan.targetWorld.y * 5).toBeGreaterThanOrEqual(26.95);
+    else expect(plan.targetWorld.y).toBe(0);
+  }
+);
+
+test.each(['inside', 'outside', 'cocked'])(
+  'a grounded crown %s Step off preserves fall outcomes and rollback',
+  async (side) => {
+    const { scene: copy, context } = furnishedGatehouseFixture();
+    const scene = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    });
+    const world = CampaignWorld.fromScene(scene, context);
+    world.setWalkingMetric('physical');
+    const access = world
+      .getOutdoorWalkAccesses('map-main')
+      .find((access) => access.id.endsWith(':crown:west:coping'));
+    const characterId = await context.library.create('Crown stepper');
+    context.library.flush = jest.fn(async () => {});
+    await context.library.edit(characterId, {
+      hp: { max: 100, current: side === 'inside' ? 100 : 2 },
+    });
+    const actor = sceneState({ characterId, ruleset: '2014', name: 'Crown stepper' }).creatures[0];
+    actor.id = 'crown-stepper';
+    actor.mapId = 'map-main';
+    actor.gridX = Math.floor(access.pointFeet.x / 5);
+    actor.gridY = Math.floor(access.pointFeet.z / 5);
+    actor.pose = {
+      kind: 'ground',
+      surfaceId: access.surfaceId,
+      world: { x: access.pointFeet.x / 5, y: access.pointFeet.y / 5, z: access.pointFeet.z / 5 },
+    };
+    const saved = world.save();
+    saved.creatures.push(actor);
+    const expression = side === 'inside' ? '0' : '3d6';
+    const dice = {
+      roll: jest.fn(async () => ({
+        total: side === 'inside' ? 0 : 12,
+        expression,
+        text: expression,
+        ...(side === 'cocked' ? { rerollRequired: true, cancelled: true } : {}),
+      })),
+    };
+    const originalCharacter = JSON.parse(JSON.stringify(context.library.get(characterId)));
+    const result = await executePlayerCommand(
+      saved,
+      context.library,
+      {
+        kind: 'flight.drop',
+        tokenId: actor.id,
+        commandId: 'inside-crown-step-off',
+        payload: {
+          stepOff: { accessId: access.id, side: side === 'inside' ? 'inside' : 'outside' },
+          useSlowFall: false,
+        },
+      },
+      { dice }
+    );
+    if (side === 'cocked') {
+      expect(result.scene).toEqual(saved);
+      expect(context.library.get(characterId)).toEqual(originalCharacter);
+      expect(result.receipt.rerollRequired).toBe(true);
+      return;
+    }
+    const after = result.scene.creatures.find((token) => token.id === actor.id);
+    expect(result.receipt).toMatchObject({ type: 'flight.drop', stepOff: true });
+    expect(result.receipt.costFeet).toBeGreaterThan(0);
+    const edge = result.receipt.route.at(-2).pose.world,
+      landed = result.receipt.route.at(-1).pose.world;
+    expect(edge.y).toBeCloseTo(actor.pose.world.y);
+    expect(landed.x).toBeCloseTo(edge.x, 10);
+    expect(landed.z).toBeCloseTo(edge.z, 10);
+    expect(landed.y).toBeLessThan(edge.y);
+    expect(after.mapId).toBe('map-main');
+    expect(after.pose.kind).toBe('ground');
+    if (side === 'inside') expect(after.pose.world.y * 5).toBeGreaterThanOrEqual(26.95);
+    else expect(after.pose.world.y).toBe(0);
+    expect(after.pose.world.y).toBeLessThan(actor.pose.world.y);
+    expect(context.library.get(characterId).hp.current).toBe(side === 'inside' ? 100 : 0);
+    expect(dice.roll).toHaveBeenCalledWith(
+      expect.objectContaining({ expression }),
+      expect.anything()
+    );
+  }
+);
+
+test('native machinery-room doors have real body-clear openings and keep the capstan on the outdoor map', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const world = CampaignWorld.fromScene(updated, context),
+    owner = world.getMap('map-main');
+  const [control] = hearthfoldGateControls(world, owner.id);
+  expect(control).toBeDefined();
+  expect(control.control.bounds.min.y).toBeCloseTo(8.5 / 0.3, 6);
+  for (const door of world
+    .getConnections(owner.id)
+    .filter((door) => door.id.includes(':control-room:'))) {
+    const [openingId] = door.feature.volumeIds;
+    const opening = world.getMapGeometry(owner.id).getVolume(openingId);
+    const center = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [
+        axis,
+        (opening.bounds.min[axis] + opening.bounds.max[axis]) / 2,
+      ])
+    );
+    const body = {
+      min: { x: center.x - 0.4, y: door.ends[0].positionFeet.y + 0.001, z: center.z - 0.4 },
+      max: { x: center.x + 0.4, y: door.ends[0].positionFeet.y + 4.999, z: center.z + 0.4 },
+    };
+    const blocked = () =>
+      world.getObstacles({ mapId: owner.id }).some((solid) => boundsIntersectSolid(body, solid));
+    expect(blocked()).toBe(true);
+    world.setDoorState(door.id, { open: true });
+    expect(blocked()).toBe(false);
+  }
+  const assets = playerRenderAssets(world, owner.id);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  expect(
+    assets.connections
+      .filter((connection) => connection.id.includes(':control-room:'))
+      .every((connection) => connection.walkThrough === true)
+  ).toBe(true);
+  const publicMap = assets.maps.find((map) => map.id === owner.id);
+  expect(publicMap.terrain.roofCutaways).toHaveLength(1);
+  expect(
+    publicMap.terrain.placeables.some(
+      (part) => part.modelKey === 'hearthfold-defences-gatehouse-access-roof'
+    )
+  ).toBe(false);
+});
+
+test.each(['east', 'west'])(
+  'ordinary walking from the %s tower reaches the closed control-room door around open roof hatches',
+  (side) => {
+    const { scene: copy, context } = furnishedGatehouseFixture();
+    const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    });
+    const world = CampaignWorld.fromScene(updated, context),
+      map = world.getMap('map-main');
+    for (const hatch of world.getInteriorHatches()) world.setDoorState(hatch.id, { open: true });
+    const hatch = world.getInteriorHatches().find((hatch) => hatch.id.endsWith(`:${side}`));
+    const x = hatch.upper.xFeet + 2.5,
+      z = hatch.upper.zFeet + 2.5;
+    const geometry = navigationGeometry(
+      {
+        campaignWorld: world,
+        campaignMapId: map.id,
+        spatial: { tileWorldSize: map.grid.tileWorldSize },
+        terrainEngine: { geometry: world.getMapGeometry(map.id) },
+      },
+      null,
+      { origin: { x, y: 27, z } }
+    );
+    const range = buildSurfaceRange({
+      geometry,
+      start: {
+        gridX: Math.floor(x / 5),
+        gridY: Math.floor(z / 5),
+        xFeet: x,
+        zFeet: z,
+        heightFeet: 27,
+      },
+      speedFeet: 60,
+      bodyHeightFeet: 5,
+      prone: false,
+    });
+    const door = world
+      .getConnections(map.id)
+      .find((door) => door.id.endsWith(`:control-room:${side}`));
+    const target = door.ends[1].positionFeet;
+    expect(
+      getSurfaceRoute(range, Math.floor(target.x / 5), Math.floor(target.z / 5), {
+        heightFeet: target.y,
+        nearFeet: target,
+      })
+    ).toBeTruthy();
+    expect(
+      getSurfaceRoute(range, 14, 41, {
+        heightFeet: 8.085 / 0.3,
+        nearFeet: { x: 72.5, y: 8.085 / 0.3, z: 207.5 },
+      })
+    ).toBeNull();
+  }
+);
+
+test('native hatch sight uses the real tower stair and never the retired enlarged roof', () => {
+  const { scene: copy, context } = furnishedGatehouseFixture();
+  const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+    ownerMapId: 'map-main',
+    structureId: 'playable-commerce-cityGatehouse',
+  });
+  const world = CampaignWorld.fromScene(updated, context);
+  for (const hatch of world.getInteriorHatches()) {
+    const flight = world.getPlannedStairLayout(hatch.id);
+    const tread = flight.lowerPath.filter((point) => point.y <= 8.2 && point.y > 7).at(-1);
+    const above = stairPointToUpper(flight, tread);
+    const observer = {
+      id: 'roof-observer',
+      mapId: 'map-main',
+      pose: {
+        kind: 'flight',
+        world: { x: above.x / 5, y: (hatch.bounds.max.y + 0.2) / 5, z: above.z / 5 },
+      },
+    };
+    const target = {
+      id: 'lower-stair-occupant',
+      mapId: hatch.lowerMapId,
+      pose: { kind: 'ground', world: { x: tread.x / 5, y: tread.y / 5, z: tread.z / 5 } },
+    };
+    expect(
+      logicalPassageSight(world, observer, [target]).some(
+        (view) => view.targetMapId === hatch.lowerMapId
+      )
+    ).toBe(false);
+    world.setDoorState(hatch.id, { open: true });
+    const sight = logicalPassageSight(world, observer, [target]);
+    const tower = sight.find((view) => view.targetMapId === hatch.lowerMapId);
+    expect(tower).toBeDefined();
+    expect(tower.creatures.map((actor) => actor.id)).toContain(target.id);
+    expect(
+      sight.some(
+        (view) =>
+          view.targetMapId ===
+          world
+            .getInteriorLayouts()
+            .find((layout) => layout.plan.areas[0].id === 'cityGatehouse-room-0')
+            .areas.find((area) => area.areaId === 'cityGatehouse-room-3').mapId
+      )
+    ).toBe(false);
+  }
+});
+
+test.each(['grid', 'physical'])(
+  'both native roof stairs are traversable in both directions in %s movement',
+  (metric) => {
+    const { scene: copy, context } = furnishedGatehouseFixture();
+    copy.movementRules = { version: 1, walking: metric };
+    const updated = upgradeHearthfoldCityGatehouseOutdoorRoof(copy, context, {
+      ownerMapId: 'map-main',
+      structureId: 'playable-commerce-cityGatehouse',
+    });
+    const world = CampaignWorld.fromScene(updated, context);
+    for (const hatch of world.getInteriorHatches()) {
+      world.setDoorState(hatch.id, { open: true });
+      const flight = world.getPlannedStairLayout(hatch.id);
+      const lower = world.getMap(hatch.lowerMapId),
+        upper = world.getMap(hatch.mapId);
+      const entry = logicalStairLowerEntry(lower, flight, 0).world;
+      const up = world.planLogicalPassage(hatch.id, lower.id, entry, { allowanceFeet: 1000 });
+      expect(up.targetMapId).toBe(upper.id);
+      expect(up.targetWorld.y * 5).toBeCloseTo(27, 6);
+      expect(up.costFeet).toBeGreaterThan(5);
+      const down = world.planLogicalPassage(hatch.id, upper.id, up.targetWorld, {
+        allowanceFeet: 1000,
+      });
+      expect(down.targetMapId).toBe(lower.id);
+      expect(down.costFeet).toBeGreaterThan(0);
+      expect(down.targetWorld.y * 5).toBeGreaterThanOrEqual(0);
+    }
+  }
+);
 
 test('outdoor wall access keeps city walls on the exterior and maps only the reached gate parapet to its existing view', () => {
   const { scene: copy, context } = defencesFixture(),
@@ -739,6 +1678,310 @@ test('outdoor wall access keeps city walls on the exterior and maps only the rea
       .filter((access) => access.kind === 'parapet-return')
   ).toHaveLength(2);
   expect(world.save().maps).toEqual(copy.maps);
+});
+
+test('physical gatehouse climbing preserves a fractional wall approach and its affordable hold', () => {
+  const {
+    world,
+    mapId,
+    accesses: [access],
+    actor,
+  } = physicalGatehouseFixture();
+  const full = world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 120 });
+  const entry = full.outdoorAccess.points.find(
+    (point) => point.kind === 'approach' && point.pose.kind === 'grip'
+  );
+  expect(entry).toBeDefined();
+  actor.world = {
+    ...entry.world,
+    x: entry.world.x + entry.pose.grip.normal.x * 0.05,
+    z: entry.world.z + entry.pose.grip.normal.z * 0.05,
+  };
+  actor.facingAngle = facingAngleFromDirection(
+    -entry.pose.grip.normal.x,
+    -entry.pose.grip.normal.z
+  );
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const partial = world.planOutdoorWalkAccess(access.id, actor, { allowanceFeet: 3.25 });
+  expect(partial.costFeet).toBeCloseTo(3.25, 7);
+  expect(partial.targetMapId).toBe(mapId);
+  expect(partial.targetPose.kind).toBe('grip');
+  expect((partial.targetWorld.y - entry.world.y) * 5).toBeCloseTo(1.5, 6);
+  expect(world.isSurfaceGripValid(mapId, partial.targetWorld, partial.targetPose.grip)).toBe(true);
+});
+
+test('a curved native gatehouse tower supports a paid hold and its visible roof deck', () => {
+  const { world, mapId, accesses, geometry: navigation, spatial } = physicalGatehouseFixture();
+  const geometry = world.getMapGeometry(mapId);
+  const tower = geometry
+    .save()
+    .volumes.filter(
+      (volume) => volume.operation === 'add' && volume.id.includes('-native-tower--1-')
+    );
+  expect(tower.length).toBeGreaterThan(0);
+  const center = Object.fromEntries(
+    ['x', 'z'].map((axis) => [
+      axis,
+      (Math.min(...tower.map((volume) => volume.bounds.min[axis])) +
+        Math.max(...tower.map((volume) => volume.bounds.max[axis]))) /
+        2,
+    ])
+  );
+  const volume = tower.find(({ id }) => id.endsWith('-5'));
+  expect(volume).toBeDefined();
+  const faces = volumeCell(volume).faces.filter(({ plane }) => Math.abs(plane.normal.y) < 1e-8);
+  const candidate = faces
+    .map((face) => {
+      const point = {
+        x: face.vertices.reduce((sum, point) => sum + point.x, 0) / face.vertices.length,
+        y: 10,
+        z: face.vertices.reduce((sum, point) => sum + point.z, 0) / face.vertices.length,
+      };
+      return {
+        point,
+        normal: face.plane.normal,
+        outward:
+          (point.x - center.x) * face.plane.normal.x + (point.z - center.z) * face.plane.normal.z,
+      };
+    })
+    .sort((a, b) => b.outward - a.outward)[0];
+  expect(Math.abs(candidate.normal.x)).toBeGreaterThan(0.1);
+  expect(Math.abs(candidate.normal.z)).toBeGreaterThan(0.1);
+  const offset = (Math.abs(candidate.normal.x) + Math.abs(candidate.normal.z)) / 2;
+  const start = world.toMapPosition(mapId, {
+    x: candidate.point.x + candidate.normal.x * (offset + 2),
+    y: 0,
+    z: candidate.point.z + candidate.normal.z * (offset + 2),
+  });
+  const surface = {
+    kind: 'wall',
+    mapId,
+    point: world.toMapPosition(mapId, candidate.point),
+    normal: candidate.normal,
+  };
+  const entries = wallClimbStarts(world, mapId, start, surface, {
+    allowanceFeet: 30,
+    creatureSize: 'medium',
+  });
+  expect(entries.length).toBeGreaterThan(0);
+  const entry = entries[0];
+  const climb = planSurfaceClimb(world, mapId, entry.world, entry.grip, entry.destination, {
+    allowanceFeet: 3.25,
+    creatureSize: 'medium',
+  });
+  expect(climb.costFeet).toBeCloseTo(3.25, 7);
+  expect((climb.targetWorld.y - entry.world.y) * 5).toBeCloseTo(1.625, 7);
+  const hold = climb.points.at(-1);
+  expect(hold.pose.kind).toBe('grip');
+  expect(world.isSurfaceGripValid(mapId, hold.world, hold.pose.grip)).toBe(true);
+  const roof = [...accesses].sort(
+    (a, b) =>
+      Math.hypot(a.pointFeet.x - candidate.point.x, a.pointFeet.z - candidate.point.z) -
+      Math.hypot(b.pointFeet.x - candidate.point.x, b.pointFeet.z - candidate.point.z)
+  )[0];
+  for (const inset of [1.5, 2.5, 3.5]) {
+    const support = geometry.findSupport(
+      candidate.point.x - candidate.normal.x * inset,
+      candidate.point.z - candidate.normal.z * inset,
+      { belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET, clearanceFeet: 5 }
+    );
+    expect(support?.heightFeet).toBeCloseTo(roof.pointFeet.y, 7);
+  }
+  const outside = geometry.findSupport(
+    candidate.point.x + candidate.normal.x * 1.5,
+    candidate.point.z + candidate.normal.z * 1.5,
+    { belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET, clearanceFeet: 5 }
+  );
+  expect(outside.heightFeet).toBe(0);
+  const deck = {
+    x: candidate.point.x - candidate.normal.x * 2.5,
+    y: roof.pointFeet.y,
+    z: candidate.point.z - candidate.normal.z * 2.5,
+  };
+  const coping = {
+    x: candidate.point.x - candidate.normal.x * 0.02,
+    y: 0,
+    z: candidate.point.z - candidate.normal.z * 0.02,
+  };
+  coping.y = geometry.findSupport(coping.x, coping.z, {
+    belowFeet: roof.pointFeet.y + MAX_STEP_HEIGHT_FEET,
+    clearanceFeet: 5,
+  }).heightFeet;
+  const range = buildSurfaceRange({
+    geometry: navigation,
+    start: {
+      gridX: Math.floor(deck.x / 5),
+      gridY: Math.floor(deck.z / 5),
+      xFeet: deck.x,
+      zFeet: deck.z,
+      heightFeet: deck.y,
+    },
+    speedFeet: 10,
+    distanceMetric: 'physical',
+  });
+  const field = createPhysicalSurfaceReachability(range, { mapId });
+  expect(field.contains(coping)).toBe(true);
+  const rooftop = {
+    id: 'curved-tower-return',
+    mapId,
+    creatureSize: 'medium',
+    world: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, deck[axis] / 5])),
+    gridX: Math.floor(deck.x / 5),
+    gridY: Math.floor(deck.z / 5),
+    facingAngle: facingAngleFromDirection(-candidate.normal.x, -candidate.normal.z),
+  };
+  const descentRange = buildSurfaceRange({
+    geometry: navigation,
+    start: {
+      gridX: rooftop.gridX,
+      gridY: rooftop.gridY,
+      xFeet: deck.x,
+      zFeet: deck.z,
+      heightFeet: deck.y,
+    },
+    speedFeet: 120,
+    distanceMetric: 'physical',
+  });
+  const descent = planSurfaceClimbApproach(
+    world,
+    rooftop,
+    {
+      kind: 'floor',
+      point: start,
+      normal: { x: 0, y: 1, z: 0 },
+    },
+    {
+      range: descentRange,
+      spatial,
+      allowanceFeet: 120,
+      creatureSize: 'medium',
+    }
+  );
+  expect(descent.points.at(-1).pose.kind).toBe('ground');
+  expect(descent.targetWorld.y).toBeCloseTo(start.y, 7);
+  expect(descent.gapFalls).toEqual([]);
+  expect(
+    descent.points
+      .filter(({ kind }) => kind === 'drop')
+      .every(({ fallFeet }) => fallingDice(fallFeet) === 0)
+  ).toBe(true);
+});
+
+test('physical gatehouse coping and roof-deck travel use the actual supported exterior', () => {
+  const { world, mapId, accesses, actor, geometry } = physicalGatehouseFixture();
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  expect(climbed.targetMapId).toBe(mapId);
+  expect(climbed.targetPose.kind).toBe('ground');
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const arrival = planPhysicalSurfaceMovement({
+    geometry,
+    start: Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, actor.world[axis] * 5])),
+    goal: accesses[0].pointFeet,
+    mapId,
+    allowanceFeet: 30,
+  });
+  expect(arrival.status).toBe('complete');
+  actor.world = Object.fromEntries(
+    ['x', 'y', 'z'].map((axis) => [axis, arrival.endpoint[axis] / 5])
+  );
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const floor = world.getMapGeometry(mapId).getVolume(accesses[0].surfaceId);
+  const goal = {
+    x: (floor.bounds.min.x + floor.bounds.max.x) / 2,
+    y: floor.bounds.max.y,
+    z: (floor.bounds.min.z + floor.bounds.max.z) / 2,
+  };
+  const start = Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, actor.world[axis] * 5]));
+  const walk = planPhysicalSurfaceMovement({
+    geometry,
+    start,
+    goal,
+    mapId,
+    allowanceFeet: 30,
+  });
+  expect(walk.status).toBe('complete');
+  expect(walk.endpoint).toEqual(goal);
+  expect(walk.costFeet).toBeCloseTo(
+    Math.hypot(...['x', 'y', 'z'].map((axis) => goal[axis] - start[axis])),
+    7
+  );
+  const support = world.getMapGeometry(mapId).findSupport(goal.x, goal.z, {
+    belowFeet: goal.y + 1e-6,
+    clearanceFeet: 5,
+  });
+  expect(support.heightFeet).toBeCloseTo(goal.y, 7);
+});
+
+test('a physical gatehouse approach never labels a damaging roof drop as walking', () => {
+  const { world, accesses, actor } = physicalGatehouseFixture();
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  let plan;
+  try {
+    plan = world.planOutdoorWalkAccess(accesses[1].id, actor, { allowanceFeet: 120 });
+  } catch (error) {
+    if (!(error instanceof ConnectionUnavailableError)) throw error;
+    expect(error.message).toMatch(/supported|route|movement/i);
+    return;
+  }
+  let previous = actor.world;
+  for (const point of plan.outdoorAccess.points) {
+    if (point.kind === 'approach' && point.pose.kind === 'ground')
+      expect(Math.abs(point.world.y - previous.y) * 5).toBeLessThanOrEqual(
+        MAX_STEP_HEIGHT_FEET + 1e-7
+      );
+    previous = point.world;
+  }
+});
+
+test('a physical floor destination plans a controlled descent from the actual gatehouse roof', () => {
+  const { world, mapId, accesses, actor, spatial, geometry } = physicalGatehouseFixture();
+  const destination = { ...actor.world };
+  const climbed = world.planOutdoorWalkAccess(accesses[0].id, actor, { allowanceFeet: 120 });
+  actor.world = { ...climbed.targetWorld };
+  actor.gridX = Math.floor(actor.world.x);
+  actor.gridY = Math.floor(actor.world.z);
+  const map = world.getMap(mapId);
+  const scale = 5 / map.grid.tileWorldSize;
+  const range = buildSurfaceRange({
+    geometry,
+    start: {
+      gridX: actor.gridX,
+      gridY: actor.gridY,
+      xFeet: actor.world.x * scale,
+      zFeet: actor.world.z * scale,
+      heightFeet: actor.world.y * scale,
+    },
+    speedFeet: 120,
+    distanceMetric: 'physical',
+  });
+  const descent = planSurfaceClimbApproach(
+    world,
+    actor,
+    {
+      kind: 'floor',
+      point: destination,
+      normal: { x: 0, y: 1, z: 0 },
+    },
+    {
+      range,
+      spatial,
+      allowanceFeet: 120,
+      creatureSize: 'medium',
+    }
+  );
+  expect(descent.points.at(-1).pose.kind).toBe('ground');
+  expect(descent.targetWorld.y).toBeCloseTo(destination.y, 7);
+  expect(descent.gapFalls ?? []).toEqual([]);
+  expect(descent.fallFromEdge).not.toBe(true);
+  const support = world.findLocalSupport(mapId, descent.targetWorld, { clearanceFeet: 5 });
+  expect(support.heightWorld).toBeCloseTo(descent.targetWorld.y, 7);
 });
 
 test('real wall-walk access plans normal Medium climbing and clear flying without shrinking or teleporting', () => {

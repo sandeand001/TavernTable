@@ -32,6 +32,25 @@
   placeable removal, dice rolls, character actions or movement.
 - **Creature token**: one logical gameplay instance with a stable ID, grid/world
   position, facing, movement settings and character-sheet tab.
+- **Difficult ground**: sparse `terrain.difficultTerrain` five-foot cells are
+  explicit DM paint, not inferred biome/scenery. Reviewed newly cast spell areas
+  carry `difficultTerrain: true` and remain source-owned effects, never destructive
+  map paint. Their boolean union adds one foot per ground foot, additive to
+  crawling. Physical routes split lines/cubics at price boundaries; grid routes
+  price entered cells and retain legacy wall navigation. Spell coverage is
+  restricted to its targeted map/location. Expiry, concentration, ending and Undo
+  remove only the owning source. Unreviewed/conditional effects, partial changes,
+  cross-area propagation and remaining movement-feature exceptions are manual
+  unless explicitly authored. Floor paint affects ground travel only; spell
+  volumes are shared by wall, flight and water/earth routes. Manual ropes retain
+  their existing transfer policy.
+  Campaign effect geometry declares `areaSpace: 'campaign-feet'`; legacy local-unit
+  effects scale once during world upgrade. Map-bound terrain effects can reference
+  only the implicit `map-main` on legacy scenes. Public owned-token state carries
+  only validated map-local `{id, area}` cost sources, not private effect records.
+  Navigation, host validation and geometry-only worker snapshots use the same
+  compiled query. Worker keys include temporary area geometry, not only permanent
+  geometry revisions. Saved paint stays outside the CSG geometry version.
 - **Physical movement (walking/flight preview)**: available movement pays fractional feet
   along approved routes: supported natural curves when walking and measured
   3D line segments when flying. The existing 1e-7-foot budget tolerance treats
@@ -42,8 +61,16 @@
   a measurement/authoring aid, not a destination boundary. The unfilled reachable
   area uses the same routed costs; it is render-only, not movement authority or
   a traversal-line preview. Its worker uses an immutable terrain/topology snapshot
-  and returns only perimeter coordinates, never permissions or actor state.
-  The perimeter stays visible while its live origin and allowance update.
+  and returns only completed perimeter coordinates, never permissions or actor state.
+  The last complete perimeter stays visible until its replacement is ready;
+  unfinished worker fragments must not be drawn. Adaptive neighbors preserve
+  both sampled states at shared crossings rather than joining endpoints across
+  untested space. Bound immutable spatial-candidate caches, preserve independent
+  result arrays, and never round support coordinates to improve timing.
+  Continuous floor contours use conservative physical support bounds, not
+  navigation-seed extents: affordable exact connectors can reach beyond the seeds.
+  A flat-topped polyhedron with angled vertical sides remains flat support;
+  sloping upward faces retain curved-surface handling.
   Between interpolated risers it uses the next supported stopping point with
   that step's remaining cost reserved; the live spent-distance ledger stays
   continuous. Complete indoor contours must visibly update during movement,
@@ -57,6 +84,25 @@
   Perimeters reject impossible standing positions before routed-cost searches,
   while retaining supported incremental departures from existing overlaps.
   Physical body/scenery clearance remains separate.
+  Walking, physical connections, window/wall climbing and logical landings share
+  [creatureOccupancyRadius](./src/entities/creatures/TokenMovement.js) for other
+  creatures' rule-sized space. Account for the moving body's existing sweep
+  rather than deriving occupied space from rendered height or adding its own
+  tactical footprint. Keep at least the blocker's physical body width.
+  Physical ground/flight clearance uses the declared token size and the shared
+  [creatureBodyDimensions](./src/entities/creatures/TokenMovement.js) height/width
+  policy already used for windows and climbing, not tactical space or rendered
+  mesh bounds. Accepted ranges, curved walking, live sweeps, host validation and
+  worker outlines carry matching body height/radius. Occupied-space bounds subtract
+  the mover's physical width, retaining the blocker's rule-sized exclusion rather
+  than inflating it for a larger mover. Flight/worker geometry cache keys include
+  mover size; new queries refresh clearance without relocating saved actors.
+  Legacy grid clearance keeps its existing defaults. Standing dimensions remain
+  declared-size policy; native prone/crawl, crouch and swim heights use trusted,
+  build-time appearance measurements, not client-provided mesh bounds. Width and
+  creature size do not shrink when posture changes. Optional authored modifiers
+  apply the validated bonus and multiplier once to each existing movement speed;
+  bonuses do not invent missing Fly, Climb, Swim or Burrow abilities.
   Existing overlaps may separate incrementally without automatic relocation,
   deeper overlap or travel through the other creature.
   Flight contours describe the current-altitude horizontal reach and project onto
@@ -83,8 +129,137 @@
   including its climbing multiplier, without five-foot rounding. Exact ground
   approaches and safe-hold redirects share that profile. Partial wall grips remain
   validated saved poses and resume only on a new request. A mantle and its supported
-  landing must be affordable together. Grid climbing keeps its historical pricing;
-  ladder-specific holds and new player climbing commands are not supplied by this slice.
+  landing must be affordable together. Grid climbing keeps its historical pricing.
+  Outdoor wall/parapet access propagates the selected measurement profile into
+  its approach search. A physical climb approach must not label a vertical jump
+  beyond the normal step limit as walking; require a separate climb/fall instead.
+  Native curved gatehouse roof decks use measured convex floor prisms, not
+  rectangular bounding-box support. Existing saved CSG is not regenerated silently.
+  [updateHearthfoldCityGatehouseRoofSupport](./src/campaigns/HearthfoldCityCommerceReview.js)
+  restores only missing native deck components before owned operations, preserving
+  later hatch/manual cuts, actors, camera, gate state and other saved scene data.
+  The explicit native-roof upgrade keeps the old enlarged roof as a reference and
+  refuses to strand an actor there. The real outdoor roof gets two stair hatches,
+  three walk-through control-room doors and solid parapets. The selection ring and
+  range contour clear the rendered stone skin only on its patrol deck and vault
+  supports. World positions, movement cost and normal depth occlusion are unchanged.
+  Owner-side physical floor clicks fall back from typed unsupported-walking
+  outcomes to same-map climbing. Short solid/heightfield ledges use partial
+  authored short-climb timing; full descents reverse mount/recovery before the
+  continuous downward wall cycle. Supported recovery feet reuse the same
+  grounded clip and validated toe anchor as accepted ladder landings.
+  A controlled descent resolves the coping's real supported height and keeps the
+  recovery root at its outside edge so the planted toe stays on stone. Descend
+  beside a validated ground-entry column, then walk to the requested floor point;
+  projecting that point across curved facets must not produce an unconfirmed
+  damaging drop. Legal approach steps are not flat walking curves. An in-place
+  release from a supported ground-level grip preserves facing.
+  At a projecting crown, the hands can use the recessed tower face only when the
+  extended grip is on solid stone and the body clears the coping. Moving out to
+  that grip is paid climbing; a short allowance leaves a valid partial hold.
+  A click on a low authored wall uses its supported crown for the short mantle,
+  even when the face is too short for a hanging pose. Recovery uses the exact
+  physical support height, not the rounded intersection from the render mesh.
+  The mantle carries its pose into recovery and eases onto the toe's correctly
+  rotated support anchor before locking it; the final grounded pose is unchanged.
+  A grounded Physical click that would leave a ledge offers Climb down or Fall
+  before moving, including in Run mode. Ordinary supported steps and stairs
+  remain direct. Falling charges only the grounded approach and action of stepping
+  out, not vertical distance. The host checks a player's explicit choice and
+  resolves normal damage at the first legal lower support. Explicit Step off
+  inside/outside actions remain available at authored crowns.
+  An approved Step off plays an upright approach and an airborne descent; the
+  committed Prone pose is presented only on the supported landing.
+  Ground approach/landing portions use the shared difficult-terrain query, never
+  applying ground-column difficulty to vertical wall height. Stop before an
+  unaffordable mandatory mount or on a valid fractional grip. Safe same-height or
+  upward physical floor clicks while held remain direct. A lower floor click
+  from a wall/window hold retains the Climb down / Drop choice, including when
+  climbing movement is exhausted. Drop costs no movement and retains normal fall
+  damage/landing rules; a moving descent releases at its next validated grip,
+  charging the climb actually completed. Any walking after landing is priced
+  normally. Surface-climb prices and Drop fall heights display the nearest whole
+  foot without rounding plans, eligibility, spent movement or fall damage.
+- **Squeezing**: an explicit per-token `movement.squeezing` choice, not automatic
+  routing. It uses one size smaller tactical space and the native crouch loop.
+  Prone retains crawl presentation and its measured body clearance. 2014
+  squeezing adds a separate movement foot and applies attack/Dexterity-save
+  disadvantage plus advantage against the squeezing target. 2024 squeezing is
+  non-stacking difficult terrain, without importing 2014 combat penalties.
+  Explicit terrain-ignore modifiers apply to that classification. Standing and
+  releasing Squeeze require clear, supported body space before spending movement
+  or changing conditions; they never relocate the gameplay anchor.
+- **Movement media**: optional map-owned `terrain.movementMedia` water and
+  diggable-earth boxes, authored in feet through Terrain View. Native hydrological
+  biomes also supply water above negative-height beds at surface zero.
+  Decorative water models grant no movement authority. Water occupies existing
+  clear volume; authoring does not excavate. Diggable regions authorize only
+  filled native earth, not air pockets or authored walls/rock.
+  Physical ground/air movement cannot bypass deep water's swimming requirement.
+  `swim` and `burrow` are independent saved poses, never disguised flight flags.
+  Their world anchor remains the body's bottom, as for other travel modes.
+  Swimming supports surface and underwater 3D movement, using native Quaternius
+  loops and declared Swim speed with ordinary swimming fallback. Burrow requires
+  its own ability and uses crawl presentation with an explicit surface marker;
+  it never carves a tunnel or changes map geometry. Entry, depth, travel and
+  supported exit share exact costs, one spent ledger and Dash across modes.
+  Entry/exit finish at an affordable safe pose, and saved routes never replay.
+  The host validates public movement; withheld private earth/lower-water geometry
+  is not re-inferred by player presentation. A burrowing observer sees only its
+  own marker, not hidden creatures, rooms or private underground contours.
+  Authored water surfaces remain transparent and do not intercept floor picking.
+- **Native locomotion data**: the bounded `UAL1-Locomotion.glb` subset contains
+  the already-owned CC0 Quaternius Standard crouch/swim loops. Its deterministic
+  builder records source/output hashes and provenance. Posture and cover
+  measurements regenerate/check from native skins, including protected owned
+  appearances; keys remain local and are never shipped as gameplay data.
+  Drop labels identify actual height to the supported landing, not the zero
+  movement charge; the tooltip explains that falling costs no movement.
+  An unavailable landing stays explicitly disabled, never a claimed zero-foot fall.
+  Cross-area transfers and damaging
+  gaps retain explicit choice. Gap-free same-wall detours may be
+  selected with `avoidGapDrops`, with their actual distance charged.
+  Native cellar ladders use a distinct validated grip reference with `connectionId`
+  and `targetEnd`, backed by enabled connection geometry, actual rail contact and
+  body clearance. Ground approaches and remaining climbing distances stay
+  fractional; unsupported upper entry/exit portions cannot be saved as stops.
+  Ground approaches follow supported floor around the opening to the actual
+  ladder-side rim. They must not mount from whichever hatch side is closest to
+  the creature. The same rail-derived, full-footprint supported rim is the
+  dismount destination; saved opposite-side markers do not override the geometry.
+  Newly authored cellar ladders put their upper exit beyond the rails as well.
+  The unsupported connection between this ladder-side rim and the
+  rail-backed hold is mounting/climbing, including its lateral cost, never a
+  walking segment. Ladder-specific visual alignment keeps the supporting hand
+  at the physical climbing face without changing movement authority or saved
+  world coordinates. Ascent presents the upper floor at the top of the shaft
+  before the lateral step-out, continuing the same authored mounting clip in
+  destination coordinates. Recovery anchors an actually supported foot and
+  releases ladder-hand alignment. These presentation stages share one atomic
+  travel transaction and movement charge. Ladder labels alone round to the
+  nearest whole foot; plans, eligibility and saved spending stay fractional.
+  A partial descending grip is owned by the lower room;
+  its view/focus and up/down controls remain available there.
+  When an exterior cellar excavation proxy and its authored interior floor
+  describe the same physical landing, the interior owns that landing. Ordinary
+  same-height support retains its existing current-map preference.
+  A saved ladder grip never replays a route: explicit up/down traversal continues
+  from its current height, including after reload or another turn. Existing player
+  traversal uses the same host planner; public attachment validation retains the
+  connection references, without weakening host checks or map-view privacy.
+  Finish the hold before selecting grid measurement. Other ladder fixtures
+  and new generic player wall-climbing commands are not supplied by this slice.
+  Rope passages use instant, door-like transfers until a dedicated rope-climbing
+  animation is supported. Their movement cost is deliberately manual in both
+  measurement profiles: traversal neither spends nor refreshes movement, and the
+  confirmation explicitly labels the manual cost. Preserve normal approach,
+  landing, occupancy and host-authorization checks; do not substitute a wall-climb
+  animation or invent a saved rope hold.
+  Rope interaction targets the actual fixture body, its ground base and the
+  upper shaft opening, not only the abstract floor access marker. Public assets
+  may include `ropeVolumeId` only for an existing additive volume in that same
+  authorized map and access cell; never publish the other floor's binding.
+  Hit targets remain render-only and retain terrain and creature occlusion.
   Physical level-floor planning, playback and stair checkpoints share the walker's
   supported step-edge foot clearance. An adjacent legal riser is not a full-body wall;
   raised-body headroom, real walls, unsupported floor and scenery still block.
@@ -100,7 +275,7 @@
   Furniture search uses the exact selected floor anchor as its goal; do not
   reject an affordable route because a grid-centre candidate costs more.
   Standing beside a chair must not automatically reseat.
-  Other connection costs and ladder/climb holds remain pending.
+  Other connection costs and broader ladder/climb holds remain pending.
   Explicit connection/climb traversal and other rule ranges remain separate migrations.
 - **Creature interaction**: a short left-click selects a creature and opens its
   radial menu; right-click also opens the menu. Left-drag turns an idle creature
@@ -162,11 +337,11 @@
   workspace opens without creating or asking for a host key. Public origins and
   production cannot enable that mode; hosted Firebase authentication is unchanged.
   Reload after a host restart; development reconnects automatically, while secured
-  hosts require sign-in again. Runtime authority is host or
-  explicit cloud storage, never browser-only campaigns or automatic IndexedDB
-  fallback. Tests inject lightweight stores through the workspace constructor;
-  browser catalogs, artwork and private participant caches remain separate.
-  JSON backup import/export remains supported. Agent-created browser tabs may have in-memory storage;
+  hosts require sign-in again. Runtime authority is host or explicit cloud storage,
+  never browser-only campaigns or automatic IndexedDB fallback. Tests inject
+  lightweight stores through the workspace constructor; browser catalogs, artwork
+  and private participant caches remain separate. JSON backup import/export remains
+  supported. Agent-created browser tabs may have in-memory storage;
   flushing such a profile does not make it survive an editor restart.
 - **Hosted account (development sign-in/linking verified; hosting pending)**: Google and
   Firebase-managed email/password are supported sign-in choices. Password
@@ -892,11 +1067,11 @@
   then creates a linked sprite without resetting character resources. Existing
   actors are focused/opened, not duplicated or moved. Removing a sprite retains
   its record. Unplaced sheets cannot spend world actions or stand without movement.
-  A next-placement model choice is explicit UI-local state for this workspace
-  session; placed actor `type` and character portraits keep their existing
-  persistence. No serialized saved-character model preference is introduced.
-  Unknown unplaced records require an explicit canonical next-sprite choice;
-  neither a portrait nor the current palette default supplies a saved model.
+  The saved `tokenAppearance` is separate from the placed actor's `type`.
+  Roster removal saves a placed actor's known model before removing it if the
+  character has no appearance, without replacing an existing choice. Unknown
+  unplaced records cannot be placed from the roster; neither a portrait nor the
+  current palette default supplies a saved model.
 - **Character images**: optional embedded raster images owned by the saved
   character and shared by its linked tokens. The center-cropped portrait is used
   for tactical tokens and sheet identity; separate proportional artwork belongs
@@ -908,6 +1083,28 @@
   (Default/Drunk) remain per token. Free play has a per-move allowance; manual
   combat shares remaining movement across committed routes. Walk/Run is not Dash,
   and there is no separate editable board-speed field.
+- **Climbing allowance**: existing wall routes automatically use an explicitly
+  declared Climb speed when helpful, then normal double-cost climbing if walking
+  movement remains. Walk, Climb and Fly share spent movement; Dash extends each
+  allowance without replenishing it. Ground approaches use walking movement and
+  reduce the climbing allowance too. Full mantles and their supported recovery
+  remain mandatory; subsequent walking and post-fall redirects cannot borrow a
+  larger climbing allowance. Holds save at real grips and resume only on request.
+  The common rules are in the
+  [2014 movement rules](https://www.dndbeyond.com/sources/dnd/basic-rules-2014/adventuring#ClimbingSwimmingandCrawling)
+  and [2024 Climbing/Speed glossary](https://www.dndbeyond.com/sources/dnd/br-2024/rules-glossary#Climbing).
+  Swim/Burrow execution and special speed/posture/terrain exceptions remain manual.
+- **Ladder movement**: an explicit project exception to the ordinary climbing
+  surcharge. Ladders spend one movement foot per physical foot, including their
+  mount, without a ladder-specific speed reduction. Automatically use the higher
+  applicable walking or declared climbing allowance. Rough ground still prices
+  and clips the approach; floor paint does not extend its penalty up the rails.
+  Native climb loops use normal walking presentation pace while mounts/recovery
+  retain their full authored poses. Stops require supported ground or real rail
+  grips, including an exactly funded entry or descending mount. Legacy grid
+  rounding remains, and logical floor ladders have no extra ladder charge.
+  Native ladders require standing; ordinary condition gates remain enforced.
+  Ropes retain their separate instant, manual-cost behavior.
 - **Movement redirection**: the latest destination click replaces an active
   route at its next safe step, climbing hold or landing. Completed costs remain;
   the old untraveled reservation is refunded. An unreachable destination chooses
@@ -990,6 +1187,8 @@
   advancing canonical scene revisions, while a durable checkpoint coalesces safe
   placements/combat state and remains the recovery authority. A route-finish
   event closes the live animation; reloads never resume historical live motion.
+  A follow-up route gets a new live identity even if the previous route's
+  checkpoints are still waiting for a durable save.
   A local combat/free-play or active-turn transition is durable before its first
   live movement forecast. Queue the latest movement intent behind that turn save;
   ordinary movement checkpoints do not pause streaming. Keep server actor/turn
@@ -1072,17 +1271,35 @@
   ten-second deadline during long flights, and save again after completion.
   Unfinished routes, animation frames and unresolved fall outcomes are never saved.
 - **Falling**: an actual vertical terrain/airborne drop, measured in feet.
-  At impact, roll 1d6 per complete 10 feet, capped at 20d6; apply temporary HP
-  first, then current HP. Positive damage imposes Prone unless immune. Damage
-  avoidance does not clear existing Prone. Interrupt damaging routes and refund
-  their untraveled tail. HP, condition, completed roll and movement ledger commit
-  with the safe ground checkpoint, not an unfinished airborne animation.
+  Finish the landing presentation, then roll 1d6 per complete 10 feet, capped at
+  20d6; apply temporary HP first, then current HP. Ordinary damage dice do not
+  pause the actor in the air; available reaction choices remain before descent.
+  The landing clip uses a conservative minimum-damage preview, not an early roll.
+  Slow Fall may therefore use a softened normal landing even when the final dice
+  leave damage. Positive damage imposes Prone unless immune. Damage avoidance
+  does not clear existing Prone or grant a free stand.
+  An already-Prone creature retains its exact approved landing; in-place prone
+  root offsets are pose rendering, not additional gameplay travel.
+  Interrupt damaging routes and refund their untraveled tail. HP, condition,
+  completed roll and movement ledger commit with the safe ground checkpoint,
+  not an unfinished airborne animation.
 - **Prone**: a persisted character condition, not a temporary emote. Hold the
-  sleeping/lying pose through idle, turns, rests and reloads. Movement crawls at
-  double cost; ordinary attacks have disadvantage. Standing is an explicit sheet
-  choice costing half current maximum Speed, rounded down, with no action,
+  sleeping/lying pose through idle, turns, rests and reloads. Surface-click
+  movement plays the existing forward crawl instead of a stationary lying clip;
+  manual reverse retains backward crawl. Stopping returns to prone idle.
+  Crawling adds one movement foot per foot traveled, additive with ordinary
+  difficult terrain; ordinary attacks have disadvantage. Standing is an explicit
+  sheet choice costing half current maximum Speed, rounded down, with no action,
   bonus action or reaction. Do not use half remaining movement or half Dash's
   allowance. Core condition clearing uses this same operation.
+  Ground the prone skin and fit any scenery overlap with a bounded render-only
+  correction into clear supported space. The unchanged game point remains inside
+  the fitted horizontal footprint; placement, map, facing, fall height and movement
+  accounting never change to accommodate the pose. Revalidate after scenery
+  changes, relax the correction during crawling and clear it when standing.
+  Missing supported clearance is an explicit error, not a clipping fallback.
+  This presentation fit does not change navigation body-size rules or implement
+  squeezing, dedicated-speed exceptions or new posture physics.
 - **Fall protection**: available flight/hover, an explicitly active Feather Fall,
   Monk Slow Fall, flat manual reduction and Prone immunity. Prompt for an available
   Monk reaction before descent; its damage reduction is 5 times Monk level.
@@ -1161,8 +1378,10 @@
 - **Targeting geometry**: 3D five-foot grid distance, feet/center-point area inclusion,
   and terrain/instanced-structure clear-path bounds. Full creature volumes, partial
   cover, door openings and 2014 around-corner propagation require manual confirmation.
-- **Active spell area**: a plain visual record in combat checkpoints, never renderer
-  objects or automatic damage/conditions/creature movement/visibility. Durations tick only on
+- **Active spell area**: a plain source-owned record in combat checkpoints, never renderer
+  objects or automatic damage/conditions/creature movement/visibility. Reviewed
+  difficult-terrain tags additionally supply ground costs; other areas stay visual.
+  Durations tick only on
   later matching caster-token start/end turns. Concentration replacement/ending,
   manual ending and Undo synchronize the visuals. Fixed areas can outlive token
   removal; caster-following and movable source-bound areas cannot. Until-dispelled
@@ -1246,8 +1465,8 @@
   derive effective values without overwriting base ability scores.
 - **Prepared spell**: a saved spellbook choice, separate from casting. Casting
   spends an available slot and tracks concentration. Reviewed profiles automate
-  targeting, projectile attack rolls and lingering-area visuals, not hits, saves,
-  damage/healing or mechanical timed effects.
+  targeting, projectile attack rolls, lingering-area visuals and reviewed
+  difficult-ground coverage, not hits, saves, damage/healing or other timed effects.
 - **Sheet roll**: a shared-dice request using the current derived modifier.
   Generic checks/saves and follow-up damage/healing do not cast, apply effects
   or spend another action. Declared Attack/Cast buttons use the combat ledger.
@@ -1527,15 +1746,17 @@ builder and actual multiplayer remain further implementation chunks.
   Climb out ends in this hold, not an automatic fall. A normal window crossing
   costs 5 ft in/out, separately from paid approach/ascent. Do not bill the
   animation clearance arc or force a nearby valid handhold to the opening centre.
-  Wall ascent/descent spend double movement with five-foot-rounded totals; as with ordinary
+  Wall ascent/descent spend double movement: grid totals round to five feet,
+  while the opt-in physical profile keeps exact routed feet. As with ordinary
   wall climbing, clear Prone first. Insufficient movement can stop at a safe
   jamb/wall hold across turns. Same-map progress
   must not rebuild terrain or erase editor history. Preserve height through
   normal height resyncs. Render a paused ledge or wall pose, neutralize embedded
   clip translation and align actual hands to the physical grip in the viewed
   map frame, including projections.
-  Opening clicks now offer crossing only; ground/platform clicks provide the
-  follow-up climb or free Drop actions. Drop clears attachment, animates descent
+  Opening clicks offer crossing only; grid ground/platform clicks provide the
+  follow-up climb or free Drop actions, while safe same-map physical floor clicks
+  continue directly. Drop clears attachment, animates descent
   and uses shared falling reactions, protections,
   damage and Prone. Like deliberate flight Drop, it relinquishes flight's own
   protection but not Feather Fall or Slow Fall.
@@ -1544,18 +1765,22 @@ builder and actual multiplayer remain further implementation chunks.
   owner-map geometry. Validate the axis-aligned normal, finite reach, hand
   contact, body clearance and map transforms independently of any connection.
   Old opening holds remain readable and can become independent grips when moving.
-  Window clicks offer crossing only. Ground/platform clicks while held offer a
-  climb route or free Drop; wall clicks approach, climb and redirect at paid safe
-  checkpoints. Preserve normal movement reservations and five-foot-rounded costs,
-  including interrupted routes and the last climb waypoint before a free fall.
+  Window clicks offer crossing only. Grid ground/platform clicks while held offer a
+  climb route or free Drop; safe same-map physical floor clicks continue directly.
+  Wall clicks approach, climb and redirect at paid safe
+  checkpoints. Preserve normal movement reservations, including interrupted routes
+  and the last climb waypoint before a free fall. Grid totals retain five-foot
+  rounding; physical totals retain fractional routed costs and shared ground
+  terrain pricing.
   Use the authored upward/downward clips rather than teleporting between holds.
   Keep their unwrapped cycle clocks through safe waypoints and resume held clips
   at the sampled phase. Use the existing authored root-height curves for physical
   progress, with short blends only when changing clips/attaching, not hard resets.
   Available clips also animate basic same-wall lateral travel; dedicated lateral
   clips and general corner routing are not yet implemented.
-  Solid support is required throughout attached routes. Confirm vertical opening
-  gaps before releasing into a shared animated fall and automatic physical catch.
+  Solid support is required throughout attached routes. Confirm damaging physical
+  opening gaps (all grid-mode gaps) before releasing into a shared animated fall
+  and automatic physical catch.
   Apply normal catch damage/protections atomically with the new grip, suppressing
   Prone only for that catch, not by granting a character immunity. Each
   catch measures only unsupported descent to its grip, never distance to ground.
@@ -1567,6 +1792,15 @@ builder and actual multiplayer remain further implementation chunks.
   a supported wall hold, but never invent a climbing face beneath an overhang.
   Ground-to-window partial approaches also use animated wall movement. Full
   cross-map interactions remain separately confirmed transfers.
+- **Fall preparation and landing**: owner-side `FallingController.begin` prepares
+  protections/reactions and a guaranteed-impact animation hint, not a damage roll.
+  Physical descent and landing/impact finish before `land` rolls and commits the
+  resolved outcome. A once-only pre-commit callback settles actual movement and
+  placement before the atomic character/scene write. Retry reuses the roll and
+  settled movement; a queued post-fall redirect starts after that acknowledgement.
+  Run edge falls use a clear standing-body column and real lower support. Their
+  vertical descent is not voluntary movement, and a damaging prone landing stops
+  the old run unless the user explicitly queued a new destination.
 - **Physical support across maps**: query real finite floors/platforms below the
   campaign-space position, using live geometry only for its owner. Interior
   floor holes are not imaginary local ground, and balconies remain physical

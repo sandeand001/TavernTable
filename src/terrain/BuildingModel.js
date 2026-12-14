@@ -419,6 +419,7 @@ export function normalizeBuilding(input, spec) {
           'entranceStyle',
           'facadeWindowLayout',
           'nativeWindowLayout',
+          'nativeRoofAccess',
           'windows',
           'removedWindows',
           'balconies',
@@ -448,6 +449,7 @@ export function normalizeBuilding(input, spec) {
     ...(input.nativeWindowLayout !== undefined
       ? { nativeWindowLayout: input.nativeWindowLayout }
       : {}),
+    ...(input.nativeRoofAccess !== undefined ? { nativeRoofAccess: input.nativeRoofAccess } : {}),
     stairs: input.stairs ?? true,
     windows: copy(input.windows ?? []),
     removedWindows: copy(input.removedWindows ?? []),
@@ -674,6 +676,9 @@ export function normalizeBuilding(input, spec) {
       ].includes(spec.appearance?.kit) ||
         building.nativeWindowLayout !== 1 ||
         building.autoWindows)) ||
+    (building.nativeRoofAccess !== undefined &&
+      (building.nativeRoofAccess !== 1 ||
+        getHearthfoldVillageSupport(spec)?.cityKind !== 'cityGatehouse')) ||
     !Array.isArray(building.windows) ||
     building.windows.length > 64 ||
     !Array.isArray(building.balconies) ||
@@ -1878,7 +1883,7 @@ export function cellarAccessLayout(spec) {
     return {
       riseFeet: rise,
       entry: { x, y: 0, z },
-      exit: { x: x - 5, y: 0, z },
+      exit: { x: x + 5, y: 0, z },
       path: [{ x, y: rise, z }],
       hole: { min: { x: x - 2.5, y: -1000, z: z - 2.5 }, max: { x: x + 2.5, y: 1000, z: z + 2.5 } },
       steps: [],

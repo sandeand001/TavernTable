@@ -18,6 +18,7 @@ import {
 } from '../../entities/characters/combat/DefensiveDecisions.js';
 import { presentCommittedCombatVisual } from './playActions.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
+import { postureChangeAvailability } from '../../entities/creatures/movement/postureClearance.js';
 
 const pendingCharacters = new WeakMap();
 
@@ -57,6 +58,8 @@ export function connectCharacterServices(gameManager, services) {
   gameManager.campaignRequests = null;
   const combat = new CombatSession({
     library: services.library,
+    standingClearance: (token, character) =>
+      postureChangeAvailability(gameManager, token, { standing: true, character }),
     getLocationId: (token) => gameManager.campaignWorld?.getLocationId(token.mapId) ?? null,
     hasToken: (token) => gameManager.placedTokens.includes(token),
     isMoving: (token) =>

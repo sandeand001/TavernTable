@@ -1,10 +1,17 @@
 import {
+  CREATURE_SPACE_FEET,
+  CREATURE_BODY_HEIGHT_FEET,
   FEET_PER_GRID_SQUARE,
   MAX_STEP_HEIGHT_FEET,
   TOKEN_MOVEMENT_DEFAULTS,
   FALL_TRAITS_DEFAULTS,
 } from '../../config/TokenMovementConfig.js';
 import { pushMinCost as push, popMinCost as pop } from '../../utils/minCostQueue.js';
+import { difficultTerrainCellCost } from '../../terrain/DifficultTerrain.js';
+import { movementSpeed, validateMovementModifiers } from '../../rules/flight.js';
+import { edition } from '../../rules/editions.js';
+import { DEFAULT_CHARACTER_ID, getCharacterDefinition } from '../../config/CharacterCatalog.js';
+import { POSTURE_POSES } from '../../config/token-adapter/PostureMetrics.js';
 
 const characterLibraries = new WeakMap();
 
@@ -26,7 +33,181 @@ export function getTokenFallTraits(token, character = null) {
 }
 
 export function getTokenTravelMode(token) {
-  return token?.flightActive === true ? 'fly' : 'ground';
+  const active = [token?.flightActive, token?.swimActive, token?.burrowActive].filter(
+    (value) => value === true
+  ).length;
+  if (active > 1) throw new Error('A creature cannot use several active travel modes');
+  return token?.flightActive === true
+    ? 'fly'
+    : token?.swimActive === true
+      ? 'swim'
+      : token?.burrowActive === true
+        ? 'burrow'
+        : 'ground';
+}
+
+export function getTokenMovementBudgetMode(token) {
+  const mode = getTokenTravelMode(token);
+  return mode === 'ground' && token?.surfaceHold ? 'climb' : mode;
+}
+
+export function setTokenTravelMode(token, mode) {
+  if (!token || !['ground', 'fly', 'swim', 'burrow'].includes(mode))
+    throw new Error('A creature needs one supported active travel mode');
+  for (const [flag, value] of [
+    ['flightActive', 'fly'],
+    ['swimActive', 'swim'],
+    ['burrowActive', 'burrow'],
+  ]) {
+    if (mode === value) token[flag] = true;
+    else delete token[flag];
+  }
+}
+
+export function climbingMovementCost(
+  distanceFeet,
+  climbAllowanceFeet = 0,
+  spentFeet = 0,
+  extraCost = 0
+) {
+  if (
+    ![distanceFeet, climbAllowanceFeet, spentFeet, extraCost].every(
+      (value) => Number.isFinite(value) && value >= 0
+    )
+  )
+    throw new Error('Climbing requires finite, non-negative distance and movement allowances');
+  const dedicated = Math.min(
+    distanceFeet,
+    Math.max(0, climbAllowanceFeet - spentFeet) / (1 + extraCost)
+  );
+  return dedicated * (1 + extraCost) + (distanceFeet - dedicated) * (2 + extraCost);
+}
+
+export function climbingMovementLineCost(
+  from,
+  to,
+  climbAllowanceFeet,
+  spentFeet,
+  {
+    movementTerrain = null,
+    extraCost = 0,
+    distanceFeet = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z),
+  } = {}
+) {
+  if (!Number.isFinite(distanceFeet) || distanceFeet < 0)
+    throw new Error('Climbing requires a measured line distance');
+  if (distanceFeet === 0) return 0;
+  const rawLength = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
+  if (!(rawLength > 0) || !Number.isFinite(rawLength))
+    throw new Error('Climbing requires valid physical line endpoints');
+  const raw = { kind: 'line', from, to, costMultiplier: 1 + extraCost };
+  let cost = 0;
+  for (const part of movementTerrain?.active ? movementTerrain.split(raw) : [raw]) {
+    const length =
+      (distanceFeet *
+        Math.hypot(part.to.x - part.from.x, part.to.y - part.from.y, part.to.z - part.from.z)) /
+      rawLength;
+    cost += climbingMovementCost(
+      length,
+      climbAllowanceFeet,
+      spentFeet + cost,
+      part.costMultiplier - 1
+    );
+  }
+  return cost;
+}
+
+export function creatureBodyDimensions(size = 'medium') {
+  if (!Object.hasOwn(CREATURE_BODY_HEIGHT_FEET, size))
+    throw new Error('Movement clearance requires a valid creature size');
+  const height = CREATURE_BODY_HEIGHT_FEET[size];
+  return { height, width: height / FEET_PER_GRID_SQUARE };
+}
+
+export function getTokenPosture(token, character = null) {
+  const mode = getTokenTravelMode(token);
+  if (mode === 'swim') return 'swim';
+  if (mode === 'burrow') return 'prone';
+  if (mode === 'fly') return null;
+  if (token?.surfaceHold || token?.openingHold) return null;
+  if (getTokenConditions(token, character).includes('prone')) return 'prone';
+  return getTokenMovementSettings(token, character).squeezing === true ? 'squeeze' : null;
+}
+
+export function getTokenBodyDimensions(
+  token,
+  character = null,
+  { size = token?.creatureSize ?? 'medium' } = {}
+) {
+  const dimensions = creatureBodyDimensions(size);
+  const posture = getTokenPosture(token, character);
+  const definition = getCharacterDefinition(token?.type ?? DEFAULT_CHARACTER_ID);
+  const ratio = posture ? POSTURE_POSES.metrics[definition?.id]?.[posture] : 1;
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 1.5)
+    throw new Error('The creature appearance has no verified posture clearance');
+  const height = dimensions.height * ratio;
+  return {
+    height,
+    width: dimensions.width,
+    bottomOffsetFeet: 0,
+  };
+}
+
+export function getTokenSpaceSize(token) {
+  const size = token?.creatureSize ?? 'medium';
+  const sizes = Object.keys(CREATURE_SPACE_FEET);
+  const index = sizes.indexOf(size);
+  if (index < 0) throw new Error('Movement occupancy requires a valid creature size');
+  if (getTokenMovementSettings(token).squeezing !== true) return size;
+  if (index === 0) throw new Error('Tiny creatures have no smaller supported squeezing space');
+  return sizes[index - 1];
+}
+
+export function groundMovementCostMultiplier(token, ruleset = '2014', character = null) {
+  edition(ruleset);
+  return (
+    1 +
+    (getTokenConditions(token, character).includes('prone') ? 1 : 0) +
+    squeezingMovementTax(token, ruleset, character)
+  );
+}
+
+export function squeezingMovementTax(token, ruleset = '2014', character = null) {
+  edition(ruleset);
+  return ruleset === '2014' && getTokenMovementSettings(token, character).squeezing === true
+    ? 1
+    : 0;
+}
+
+export function movementTerrainPolicy(
+  token,
+  { ruleset = '2014', travelMode = 'ground', character = null } = {}
+) {
+  edition(ruleset);
+  if (!['ground', 'fly', 'climb', 'swim', 'burrow'].includes(travelMode))
+    throw new Error('Choose a supported movement mode for terrain costs');
+  const modifiers = validateMovementModifiers(
+    getTokenCharacterRecord(token, character)?.movementModifiers
+  );
+  return Object.freeze({
+    includeFloorPaint: travelMode === 'ground',
+    ignoreDifficultTerrain: modifiers.ignoreDifficultTerrain,
+    ignoreNonmagicalDifficultTerrain: modifiers.ignoreNonmagicalDifficultTerrain,
+    forceDifficult:
+      ruleset === '2024' &&
+      getTokenMovementSettings(token, character).squeezing === true &&
+      !modifiers.ignoreDifficultTerrain &&
+      !modifiers.ignoreNonmagicalDifficultTerrain,
+  });
+}
+
+export function creatureOccupancyRadius(size, { bodyWidthFeet = 1, moverWidthFeet = 1 } = {}) {
+  if (!Object.hasOwn(CREATURE_SPACE_FEET, size))
+    throw new Error('Movement occupancy requires a valid creature size');
+  if (![bodyWidthFeet, moverWidthFeet].every((width) => Number.isFinite(width) && width > 0))
+    throw new Error('Movement occupancy requires finite, positive body widths');
+  // The moving body's sweep supplies the rest of the blocker's rule-sized space.
+  return Math.max(bodyWidthFeet / 2, (CREATURE_SPACE_FEET[size] - moverWidthFeet) / 2);
 }
 
 export function closestMovementCandidate(candidates, requested) {
@@ -79,7 +260,7 @@ export function unlinkTokenCharacter(token, movementSettings) {
 export function getTokenMovementSettings(token, character = null) {
   const settings = { ...TOKEN_MOVEMENT_DEFAULTS, ...token.movementSettings };
   const linkedCharacter = getTokenCharacterRecord(token, character);
-  if (linkedCharacter) settings.speed = linkedCharacter.speed;
+  if (linkedCharacter) settings.speed = movementSpeed(linkedCharacter);
   if (!Number.isFinite(settings.speed) || settings.speed < 0) {
     throw new Error('Movement speed must be a finite, non-negative number of feet');
   }
@@ -88,6 +269,8 @@ export function getTokenMovementSettings(token, character = null) {
   if (!['default', 'drunk'].includes(settings.type)) {
     throw new Error('Movement type must be Default or Drunk');
   }
+  if (settings.squeezing !== undefined && typeof settings.squeezing !== 'boolean')
+    throw new Error('Squeezing must be explicitly enabled or disabled');
   return settings;
 }
 
@@ -98,7 +281,11 @@ export function setTokenMovementSettings(token, updates) {
   const library = characterLibraries.get(token);
   if (library) {
     if ('speed' in updates) library.edit(token.characterSheetId, { speed: settings.speed });
-    token.movementSettings = { mode: settings.mode, type: settings.type };
+    token.movementSettings = {
+      mode: settings.mode,
+      type: settings.type,
+      ...(settings.squeezing === true ? { squeezing: true } : {}),
+    };
   } else {
     token.movementSettings = settings;
   }
@@ -114,13 +301,19 @@ export function movementStepCost(
   minClimbHeightDifference = elevationUnit > 0
     ? (MAX_STEP_HEIGHT_FEET * tileWorldSize) / (FEET_PER_GRID_SQUARE * elevationUnit)
     : Infinity,
-  prone = false
+  prone = false,
+  costMultiplier = prone ? 2 : 1
 ) {
+  if (!Number.isFinite(costMultiplier) || costMultiplier < 1)
+    throw new Error('Grid movement requires a finite movement cost multiplier of at least one');
   const delta = toHeight - fromHeight;
   const climbs =
     Math.abs(delta) > minClimbHeightDifference + 1e-9 && (delta > 0 || mode === 'walk');
   const verticalFeet = (Math.abs(delta) * elevationUnit * FEET_PER_GRID_SQUARE) / tileWorldSize;
-  return FEET_PER_GRID_SQUARE * (prone ? 2 : 1) + (climbs ? 2 * verticalFeet : 0);
+  return (
+    FEET_PER_GRID_SQUARE * costMultiplier +
+    (climbs ? (2 + costMultiplier - (prone ? 2 : 1)) * verticalFeet : 0)
+  );
 }
 
 // ── Reachability & Route Planning ────────────────────────────
@@ -179,7 +372,9 @@ export function buildMovementRange({
   getWallRestHeight = null,
   maxVaultHeightDifference = 0,
   prone = false,
+  costMultiplier = prone ? 2 : 1,
   canTraverse = () => true,
+  movementTerrain = null,
 }) {
   if (
     !Number.isInteger(cols) ||
@@ -202,6 +397,8 @@ export function buildMovementRange({
     (getWallRestHeight !== null && typeof getWallRestHeight !== 'function') ||
     !['walk', 'run'].includes(mode) ||
     typeof prone !== 'boolean' ||
+    !Number.isFinite(costMultiplier) ||
+    costMultiplier < 1 ||
     typeof canTraverse !== 'function' ||
     !(minClimbHeightDifference >= 0) ||
     !(maxVaultHeightDifference >= 0)
@@ -213,6 +410,12 @@ export function buildMovementRange({
   if (prone && wallStart) throw new Error('Stand up before requesting wall movement');
   if (prone) mode = 'run';
   const obstacles = new Set([...blocked, ...occupied]);
+  const difficultCost = (x, y, height) =>
+    difficultTerrainCellCost(
+      movementTerrain,
+      { gridX: x, gridY: y },
+      (height * elevationUnit * FEET_PER_GRID_SQUARE) / tileWorldSize
+    );
   const heights = new Map();
   const heightAt = (x, y) => {
     const key = `${x},${y}`;
@@ -361,8 +564,10 @@ export function buildMovementRange({
           elevationUnit,
           mode,
           minClimbHeightDifference,
-          prone
-        );
+          prone,
+          costMultiplier
+        ) +
+        difficultCost(x, y, height);
       if (cost > speed + 1e-9) continue;
       const distance = current.distance + (diagonal ? Math.SQRT2 : 1);
       const known = tiles.get(key);
@@ -405,7 +610,11 @@ export function buildMovementRange({
           Math.abs(heightAt(x, y) - current.height) > 1e-9
         )
           continue;
-        const cost = current.cost + 2 * FEET_PER_GRID_SQUARE + rise * verticalCostPerLevel;
+        const cost =
+          current.cost +
+          2 * FEET_PER_GRID_SQUARE +
+          rise * verticalCostPerLevel +
+          difficultCost(x, y, current.height);
         if (cost > speed + 1e-9) continue;
         const distance = current.distance + 2;
         const known = tiles.get(key);
@@ -446,7 +655,8 @@ export function buildMovementRange({
       if (!canTraverse(cell, cell.height === face.low.height ? face.high : face.low)) continue;
       if (prone) continue;
       if (obstacles.has(`${face.low.gridX},${face.low.gridY}`)) continue;
-      const baseCost = cell.cost + FEET_PER_GRID_SQUARE;
+      const baseCost =
+        cell.cost + FEET_PER_GRID_SQUARE + difficultCost(cell.gridX, cell.gridY, cell.height);
       const reach = (speed - baseCost) / verticalCostPerLevel;
       if (cell.height === face.low.height) {
         addBand(
@@ -482,6 +692,7 @@ export function buildMovementRange({
   }
   return {
     startKey,
+    ...(movementTerrain?.active ? { movementTerrain, distanceMetric: 'grid' } : {}),
     prone,
     start,
     tiles,

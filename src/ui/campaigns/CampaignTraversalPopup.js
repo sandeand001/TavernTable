@@ -12,6 +12,7 @@ import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
 import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { isLogicalStairSupport } from '../../campaigns/CampaignLogicalPassageTravel.js';
+import { fallingDice } from '../../rules/falling.js';
 
 export default class CampaignTraversalPopup {
   constructor({ gameManager }) {
@@ -43,6 +44,10 @@ export default class CampaignTraversalPopup {
     this.changed = (event) => {
       if (event.detail?.gameManager !== gameManager) return;
       if (gameManager.campaignViewBusy) {
+        if (this.approach?.player) {
+          this.root.hidden = true;
+          return;
+        }
         this._cancelApproachOffer();
         this.hide();
       } else if (!this.root.hidden && !this.pending) this._refresh();
@@ -87,6 +92,7 @@ export default class CampaignTraversalPopup {
     this.controlOnly = controlOnly;
     this.notice = null;
     this.surfaceTarget = null;
+    this.edgeChoice = false;
     this.point = { clientX, clientY };
     this.error = null;
     const connection = this._connection();
@@ -126,8 +132,17 @@ export default class CampaignTraversalPopup {
             resolve,
           };
         });
+        return;
       }
-      return;
+      if (connection?.walkThrough !== true) return;
+      this.notice =
+        'No reachable route to this entrance. Check for obstacles, other creatures, or remaining movement.';
+      this._refresh();
+      logger.info(
+        'Connection approach could not start',
+        { tokenId: this.actor.id, connectionId, reason: this.notice },
+        LOG_CATEGORY.INTERACTION
+      );
     }
     this.root.hidden = false;
     this.root.style.left = `${Math.max(8, Math.min(clientX + 12, window.innerWidth - 288))}px`;
@@ -187,21 +202,29 @@ export default class CampaignTraversalPopup {
         closest: !physical,
       });
       await receipt?.presentation;
-      if (this.disposed || this.approach !== approach) return false;
+      if (!this.disposed && this.approach !== approach) return false;
       this.approach = null;
       const current = gm.playerInput.commands.getState();
+      const actor = gm.placedTokens.find((token) => token.id === approach.actor.id);
       if (
         gm.campaignMapId !== approach.mapId ||
-        !gm.placedTokens.includes(approach.actor) ||
-        current.observerTokenId !== approach.actor.id ||
+        !actor ||
+        current.observerTokenId !== actor.id ||
         current.gameplay.turn?.number !== approach.turn ||
         (current.gameplay.turn?.active === true) !== approach.active
       )
         return false;
-      const next = getConnectionTravelOption(gm, approach.actor, approach.connectionId);
-      if (next.allowed || (!next.approach && !next.insufficientMovement))
-        this.open(approach.connectionId, approach.point, approach.actor);
-      else
+      const next = getConnectionTravelOption(gm, actor, approach.connectionId);
+      if (next.allowed || (!next.approach && !next.insufficientMovement)) {
+        const popup = this.disposed ? gm.playerInput.application?.traversalPopup : this;
+        if (!popup || popup.disposed)
+          throw new Error('The current player traversal prompt is unavailable');
+        popup.open(
+          approach.connectionId,
+          { ...approach.point, controlOnly: this.controlOnly },
+          actor
+        );
+      } else
         logger.info(
           'Connection approach stopped before traversal',
           {
@@ -227,11 +250,12 @@ export default class CampaignTraversalPopup {
     }
   }
 
-  openSurface(surface, event, actor) {
+  openSurface(surface, event, actor, { edgeChoice = false } = {}) {
     this._cancelApproachOffer();
     this.actor = actor;
     this.connectionId = null;
     this.surfaceTarget = surface;
+    this.edgeChoice = edgeChoice;
     this.controlOnly = false;
     this.notice = null;
     this.point = { clientX: event.clientX, clientY: event.clientY };
@@ -344,13 +368,13 @@ export default class CampaignTraversalPopup {
         ['stairs', 'spiral-stairs', 'ramp'].includes(hit.connection.kind))
     ) {
       const actor = this._actingCreature();
-      if (
-        actor &&
-        !actor.flightActive &&
-        (!gm.playerInput || actor.owned === true) &&
-        movementMetricFor(gm, actor) === 'physical'
-      ) {
-        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
+      const canChoose = actor && (!gm.playerInput || actor.owned === true);
+      const physical =
+        canChoose && !actor.flightActive && movementMetricFor(gm, actor) === 'physical';
+      const held = canChoose && (actor.openingHold || actor.surfaceHold);
+      const ground =
+        physical || held ? gm.pickingService.pickGroundSync(event.clientX, event.clientY) : null;
+      if (physical) {
         const surface = ground?.surface;
         const point = surface?.point;
         if (
@@ -382,17 +406,36 @@ export default class CampaignTraversalPopup {
         }
       }
       if (!hit) {
-        const actor = this._actingCreature();
-        if (!actor || (!actor.openingHold && !actor.surfaceHold)) return;
-        const ground = gm.pickingService.pickGroundSync(event.clientX, event.clientY);
         if (!ground || ground.token) return;
-        const surface = ground.surface || { point: ground.world, normal: { x: 0, y: 1, z: 0 } };
-        const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
-        if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
+        const surface = ground.surface || {
+          kind: 'floor',
+          point: ground.world,
+          normal: { x: 0, y: 1, z: 0 },
+          surfaceId: 'terrain',
+        };
+        const edgeChoice = !held;
+        if (edgeChoice) {
+          if (!gm.token3DAdapter.needsSurfaceDescentChoice?.(actor, surface)) return;
+        } else {
+          const option = gm.token3DAdapter.getSurfaceClimbOption(actor, surface);
+          const descending =
+            isFloorSurface(surface) &&
+            ((actor.world.y - surface.point.y) * 5) / gm.spatial.tileWorldSize > 1e-7;
+          if (
+            option.allowed &&
+            !descending &&
+            isFloorSurface(surface) &&
+            movementMetricFor(gm, actor) === 'physical' &&
+            option.plan.points.every((point) => point.mapId === actor.mapId) &&
+            !option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
+          )
+            return;
+          if (!isFloorSurface(surface) && !option.plan?.gapFalls.length) return;
+        }
         this.suppressCanvasClick = true;
         event.preventDefault();
         event.stopImmediatePropagation();
-        this.openSurface(surface, event, actor);
+        this.openSurface(surface, event, actor, { edgeChoice });
         return;
       }
     }
@@ -430,6 +473,7 @@ export default class CampaignTraversalPopup {
       const controlsOnly =
         this.controlOnly ||
         (connection?.kind === 'door' &&
+          connection.walkThrough !== true &&
           Array.isArray(connection.ends) &&
           connection.ends.length === 2 &&
           connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId));
@@ -446,14 +490,31 @@ export default class CampaignTraversalPopup {
           ? this._surfaceActions()
           : getConnectionTraversalActions(this.gameManager, this.actor, this.connectionId);
       const option = actions[0];
+      const displayedDistance = (action) => {
+        if (action.manualMovementCost && !action.viewOnly) return ' (manual cost)';
+        if (action.action === 'fall' && action.fallDistanceFeet !== undefined)
+          return ` (${Math.round(action.fallDistanceFeet)} ft drop, ${Math.round(action.costFeet)} ft move)`;
+        if (action.action === 'drop')
+          return action.fallDistanceFeet === undefined
+            ? ''
+            : ` (${Math.round(action.fallDistanceFeet)} ft fall)`;
+        if (action.costFeet === undefined) return '';
+        const feet =
+          this.surfaceTarget || connection?.kind === 'ladder'
+            ? Math.round(action.costFeet)
+            : action.costFeet;
+        return ` (${feet} ft)`;
+      };
       this.extra.replaceChildren();
       for (const extra of actions.slice(1)) {
         const button = document.createElement('button');
         button.type = 'button';
         button.dataset.travelAction = extra.action;
-        button.textContent = `${extra.actionLabel}${extra.costFeet !== undefined ? ` (${extra.costFeet} ft)` : ''}`;
+        button.textContent = `${extra.actionLabel}${displayedDistance(extra)}`;
         button.disabled = this.pending || !extra.allowed;
-        button.title = extra.reason || '';
+        button.title =
+          extra.reason ||
+          (extra.action === 'drop' ? 'Falling costs no movement; normal falling rules apply.' : '');
         button.addEventListener('click', () => {
           this.ready = this._confirm(extra.action);
         });
@@ -471,11 +532,13 @@ export default class CampaignTraversalPopup {
       this.title.textContent = controlsOnly
         ? option.name
         : this.surfaceTarget
-          ? option.gapFalls?.length
-            ? 'Climb and re-grab?'
-            : actions.length > 1
-              ? 'Climb or drop?'
-              : 'Climb?'
+          ? this.edgeChoice
+            ? 'Climb down or fall?'
+            : option.gapFalls?.length
+              ? 'Climb and re-grab?'
+              : actions.length > 1
+                ? 'Climb or drop?'
+                : 'Climb?'
           : option.viewOnly
             ? `View ${option.targetName}?`
             : option.kind === 'window'
@@ -487,14 +550,16 @@ export default class CampaignTraversalPopup {
                 : option.kind === 'ladder'
                   ? 'Use ladder?'
                   : `${label} ${option.name}?`;
-      this.confirm.textContent = `${label}${option.costFeet !== undefined ? ` (${option.costFeet} ft)` : ''}`;
+      this.confirm.textContent = `${label}${displayedDistance(option)}`;
       this.confirm.hidden = controlsOnly;
       this.confirm.disabled = controlsOnly || this.pending || !option.allowed;
       this.status.textContent =
         this.error?.message ||
         this.notice ||
         (option.allowed
-          ? ''
+          ? option.manualMovementCost && !option.viewOnly
+            ? 'Movement cost is tracked manually; movement is not deducted automatically.'
+            : ''
           : option.insufficientMovement
             ? 'Not enough movement.'
             : option.reason);
@@ -513,6 +578,29 @@ export default class CampaignTraversalPopup {
   _surfaceActions() {
     const gm = this.gameManager;
     const adapter = gm.token3DAdapter;
+    if (this.edgeChoice) {
+      const climb = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        avoidGapDrops: true,
+      });
+      const fall = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        fallFromEdge: true,
+      });
+      return [
+        {
+          ...climb,
+          action: 'cross',
+          actionLabel: 'Climb down',
+          name: 'Edge',
+          targetName: 'the lower surface',
+        },
+        {
+          ...fall,
+          action: 'fall',
+          actionLabel: 'Fall',
+          fallDistanceFeet: fall.plan?.points.at(-1)?.fallFeet,
+        },
+      ];
+    }
     const option = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget);
     const actions = [
       {
@@ -524,6 +612,24 @@ export default class CampaignTraversalPopup {
         actionLabel: option.plan?.gapFalls.length ? 'Climb and re-grab' : option.actionLabel,
       },
     ];
+    if (
+      option.allowed &&
+      movementMetricFor(gm, this.actor) === 'physical' &&
+      option.plan.gapFalls.some((feet) => fallingDice(feet) > 0)
+    ) {
+      const around = adapter.getSurfaceClimbOption(this.actor, this.surfaceTarget, {
+        avoidGapDrops: true,
+      });
+      if (around.allowed && !around.plan.gapFalls.length)
+        actions.push({
+          ...around,
+          action: 'go-around',
+          actionLabel: 'Go around',
+          gapFalls: [],
+          name: 'Solid-wall route',
+          targetName: 'the clicked surface',
+        });
+    }
     if (isFloorSurface(this.surfaceTarget)) {
       const physical = gm.campaignWorld.toCampaignPosition(this.actor.mapId, this.actor.world);
       const support = gm.campaignWorld.findSupportBelow(physical, {
@@ -538,7 +644,8 @@ export default class CampaignTraversalPopup {
         actionLabel: 'Drop',
         costFeet: 0,
         allowed: !!support && release.allowed,
-        fallDistanceFeet: support ? physical.y - support.positionFeet.y : 0,
+        reason: support ? release.reason : 'There is no clear landing below.',
+        fallDistanceFeet: support ? physical.y - support.positionFeet.y : undefined,
       });
     }
     return actions;
@@ -631,7 +738,11 @@ export default class CampaignTraversalPopup {
           gm.playerInput?.commands?.getState?.().observerTokenId === actorId &&
           application.traversalPopup
         )
-          application.traversalPopup.open(this.connectionId, this.point, actor);
+          application.traversalPopup.open(
+            this.connectionId,
+            { ...this.point, controlOnly: this.controlOnly },
+            actor
+          );
       } else {
         await changeCampaignDoor(this.gameManager, this.connectionId, change);
         if (change.open === false && this.controlOnly)
@@ -647,8 +758,18 @@ export default class CampaignTraversalPopup {
       this.pending = false;
       this.cancel.disabled = false;
       if (!this.disposed) {
-        this.root.hidden = false;
-        this._refresh();
+        if (
+          action === 'open' &&
+          !this.error &&
+          !this.controlOnly &&
+          this._connection()?.walkThrough === true &&
+          this._actingCreature() === this.actor
+        )
+          this.open(this.connectionId, this.point, this.actor);
+        else {
+          this.root.hidden = false;
+          this._refresh();
+        }
       }
     }
   }
@@ -661,6 +782,16 @@ export default class CampaignTraversalPopup {
     this.confirm.disabled = this.cancel.disabled = true;
     for (const button of this.extra.querySelectorAll('button')) button.disabled = true;
     try {
+      if (action === 'step-off-inside' || action === 'step-off-outside') {
+        const side = action === 'step-off-inside' ? 'inside' : 'outside';
+        const gm = this.gameManager;
+        const result = gm.playerInput
+          ? await gm.playerInput.requestWallStepOff(actor, id, side)
+          : gm.token3DAdapter.requestWallStepOff(actor, id, side);
+        if (result?.cancelled) return false;
+        this.hide();
+        return true;
+      }
       if (action === 'drop' && this.gameManager.playerInput) {
         const result = await this.gameManager.playerInput.requestPhysicalDrop(actor);
         if (result?.cancelled) return false;
@@ -672,9 +803,15 @@ export default class CampaignTraversalPopup {
         if (action === 'drop') {
           gm.token3DAdapter.requestSurfaceDrop(actor, this.surfaceTarget);
         } else {
-          const result = gm.token3DAdapter.requestClimbToSurface(actor, this.surfaceTarget, {
-            confirmGapDrops: true,
-          });
+          const result = gm.playerInput
+            ? action === 'fall'
+              ? await gm.playerInput.requestEdgeFall(actor, this.surfaceTarget)
+              : await gm.playerInput.requestSurfaceClimb(actor, this.surfaceTarget)
+            : gm.token3DAdapter.requestClimbToSurface(actor, this.surfaceTarget, {
+                confirmGapDrops: !this.edgeChoice,
+                avoidGapDrops: this.edgeChoice || action === 'go-around',
+                ...(action === 'fall' ? { fallFromEdge: true } : {}),
+              });
           if (!result) throw new Error('The requested climbing route could not start');
         }
         this.hide();

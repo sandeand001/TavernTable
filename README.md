@@ -120,8 +120,9 @@ Restart the local host after changing server code or bundled resource manifests.
   received curve trajectories are replayed rather than fitted again. Selection
   displays an unfilled reachable-area perimeter using actual routed distance,
   including obstacle circumvention, rather than whole-cell bounds or a traversal
-  line. A render worker progressively builds the perimeter without blocking
-  animation. It remains visible and recentres/shrinks while movement consumes
+  line. A render worker builds complete perimeters without blocking animation.
+  The last complete outline remains visible until its replacement is ready;
+  unfinished fragments are never drawn. It recentres/shrinks while movement consumes
   fractional movement, disappearing when the allowance reaches zero. Free Play
   retains its existing allowance refresh after a completed journey. Perimeters
   between unstoppable tread checkpoints preview the next supported stop, reserving
@@ -154,14 +155,46 @@ Restart the local host after changing server code or bundled resource manifests.
   exact supported approaches, paid partial grips, saved manual continuation and
   redirects retain the original allowance. Mantles reserve the complete supported
   landing before starting. Legacy grid climbing retains its rounded costs.
-  This does not add ladder-specific holds or new player climbing commands.
+  Native cellar-ladder connections also measure their remaining route, including
+  fractional supported approaches and the existing climbing multiplier. Affordable
+  partial climbs save a real rail-backed grip, not a fictional wall attachment;
+  select the ladder's **Climb up** or **Climb down** control to continue, including
+  after reopening or starting another turn. Approaches walk around the opening
+  to the supported rim on the actual ladder side; proximity to another side of
+  the hole is not permission to cross it. Dismounting uses that same ladder-side
+  floor, including in saves with an old opposite-side exit marker. The landing
+  must support the creature's full physical footprint and clearance. Unsupported upper
+  entry/exit portions use mounting/dismounting animation and climbing costs, not
+  walking over empty space; they cannot become partial stops. The climbing visual
+  keeps a supporting hand at the ladder face while climbing. Ascent changes to
+  the upper-floor view at the top of the shaft, before stepping out; recovery
+  plants a supported foot on that floor instead of pulling the creature back
+  over the opening. Ladder action labels round distances to the nearest whole
+  foot for display only; routed costs and saved spending remain fractional.
+  A partial descending hold belongs
+  to the lower room, so the focused view and continuation controls follow it.
+  Owner and host-approved player traversal share the
+  same attachment and spending checks. Finish a ladder hold before switching back
+  to grid measurement. Grid ladder pricing is unchanged.
+  Other authored/generated ladder fixtures, broader geometry/body-size
+  coverage and new generic player wall-climbing commands remain separate work.
+  Rope passages deliberately use instant, door-like transfers in both measurement
+  profiles while a dedicated rope-climbing animation is unavailable. Rope movement
+  costs must be calculated and adjusted manually: using the rope does not deduct
+  movement or restore previously spent movement. The confirmation says **manual
+  cost**, not zero-foot/free travel. Normal approach, landing and occupancy checks
+  still apply to owner and host-approved player use.
+  Click the visible rope itself or the ground at its base; from the upper floor,
+  click its shaft opening. These targets do not require top-down access markers
+  and remain usable with no movement remaining. Walls and creatures still occlude
+  interaction.
   Door approaches use the actual supported doorstep height, and ground approaches
   to wall climbs retain the selected
   Walk/Run pace. Atomic fall/catch saves publish and acknowledge their landing
   poses before the next live movement chunk. A nearby building entrance still
   approaches a required physical doorstep before offering the crossing.
-  Full tread guides, remaining traversal rules and persistent partial
-  ladder/climb traversal remain in
+  Full tread guides, remaining traversal rules, other partial ladder
+  attachments and the strict indoor-outline timing acceptance remain in
   [TODO.md](./TODO.md); explicit furniture/connection traversal and squeezing
   remain separate migration work.
 - **Characters** lists campaign-owned cards in collapsible **Player Characters**
@@ -822,6 +855,30 @@ Elevation colors are an editing
 aid only: turning the mode off restores the normal grid color or the selected
 biome palette while keeping the edited heights.
 
+**Difficult ground** paints explicit five-foot map cells; **Erase difficulty**
+removes those manual markings. The ochre tint follows existing terrain faces:
+it does not change heights or fill openings. Painting supports the same
+preview, cancel, Undo/Redo and automatic saving as other terrain edits.
+Appearance or biome alone never implies a movement penalty.
+
+Physical walking charges one extra movement foot for each foot actually inside
+difficult ground, including curved paths and fractional affordable stops.
+Grid movement charges the entered difficult cells and keeps existing wall routes.
+Overlapping paint and spell areas do not stack this penalty. Crawling adds its
+own cost rather than doubling the terrain penalty. Ordinary flight and the
+instant, manually charged rope policy are unchanged.
+
+New casts of Grease, Entangle, Ice Storm, Black Tentacles, Blade Barrier,
+Earthquake, Insect Plague, Sleet Storm, Spike Growth and Web automatically
+contribute their reviewed area on the **targeted map only**. Existing templates
+show the temporary area. Expiry, concentration ending/replacement, **End spell**
+and Undo remove only the appropriate spell-owned coverage, never DM paint.
+Older untagged saved visuals remain visual-only; recast or mark their ground
+explicitly. Manual erasing does not cancel an active spell's coverage.
+Cross-room/floor propagation, partial/conditional changes, nonstandard costs such
+as Plant Growth, and remaining climbing/swimming/squeezing, dedicated-speed and
+terrain-ignoring feature rules require manual adjudication pending the rules audit.
+
 Raise, Lower and Wall now preview the complete gesture without changing
 gameplay heights. Release on the board to commit it as one edit. Escape, losing
 focus, leaving the canvas, changing tools or brush size, or turning Terrain Mode
@@ -981,10 +1038,21 @@ still block obscured openings.
 - Click solid wall to choose a handhold and climb to that point. Actual wall-climb/down
   clips play through intermediate positions; long climbs stop at paid safe
   holds and can continue on later turns.
-- While held, click ground or a supported platform for **Climb down/onto surface**
+- In grid mode while held, click ground or a supported platform for **Climb down/onto surface**
   or **Drop**. After reaching the ground, any remaining approach uses ordinary
   movement. A new wall or ground destination can redirect the current climb at
   its next safe checkpoint, without resetting movement or revisiting a window.
+- In the physical preview, owner-side same-map floor clicks automatically approach,
+  climb, play the complete supported mantle/recovery and continue to the exact
+  selected floor point. Short solid and sculpted ledges use the authored short
+  climb rather than requiring a full-height hanging pose. Walking down a real
+  supported wall reverses the recovery/mantle and uses the downward climbing cycle;
+  running off an edge uses a clear physical fall and landing instead.
+  Mandatory mounts and supported landings must be affordable as a unit. Otherwise
+  stop on supported ground or at a real fractional grip. Reopening or starting a
+  turn never replays the unfinished journey: select a new destination to continue.
+  Cross-area/window transfers remain separately confirmed. Generic player
+  wall-climbing commands and wider elevated-surface guides remain separate work.
 - Same-wall lateral routes currently reuse the available climbing clips; dedicated
   sideways animations and general corner traversal remain future work.
 - Window gaps are not imaginary handholds. A downward route can explicitly
@@ -998,6 +1066,9 @@ still block obscured openings.
   Prompts keep only the action confirmation and movement/error feedback, without
   explanatory falling-rule paragraphs.
   Upward/sideways gaps still require a supported route.
+  For damaging physical gaps, **Go around** is offered when a validated paid
+  solid-wall detour exists. Harmless physical gaps do not add another confirmation;
+  grid mode retains its existing confirmations.
 
 Stable grips reference physical geometry, not an original window, and survive
 save/reopen and map-focus changes. A following view switches to the destination
@@ -1015,6 +1086,11 @@ release does not use flying speed itself to cancel the fall. Existing flight
 **Drop** uses that same pipeline. Falls through upper-floor holes find real
 support on lower maps, committing the landing and damage together. A failed
 landing save stays unresolved and offers Retry without rolling or damaging twice.
+Owner-side ordinary falls complete the physical landing and impact/prone
+presentation before requesting damage dice. Only an available supported
+pre-descent protection choice, such as Slow Fall, pauses the descent. Landing
+resolution uses the existing atomic HP/condition/placement commit; a failed save
+reuses the same roll and does not charge movement twice.
 
 Balconies are clickable elevated slabs with physical railings, not cosmetic
 attachments. Existing surface navigation handles walking on them; valid wall
@@ -1234,7 +1310,7 @@ or a building in **Connect to**. Access coordinates are relative to the cellar
 centre; after placement, **Place access on map** positions the hatch on the
 ground-floor plane. The landing/hatch and stair run must fit their connected maps
 and have real body clearance. A failed edit leaves the previous geometry intact.
-Ladders use the climbing animations and normal doubled vertical movement cost;
+Ladders use climbing animations and cost one foot of movement per foot of travel;
 long routes may need more movement or Dash.
 
 **Show underground** is available under **Map creation > Terrain Tools > View**
@@ -1571,7 +1647,9 @@ top-down view; doors, hatches and access points remain usable without visible
 indicators. Without a selected creature, the DM can use an
 access point to view its destination, even through a closed or locked door,
 without moving creatures or changing the door. Players still need an authorized
-character to travel. New ladders and ropes have lower-floor fixtures;
+character to travel. Ropes transfer instantly, without a climbing animation;
+calculate and adjust their movement cost manually. Rope use itself neither spends
+nor replenishes movement. New ladders and ropes have lower-floor fixtures;
 they and new trap doors have physical upper-floor openings. Closed hatches
 support creatures and cannot be opened beneath one or closed across one. Drops
 and controlled flight descents check the shaft and landing for blockers and
@@ -1996,14 +2074,11 @@ their assigned records; opening a sheet never changes their active observer.
   existing actor rather than copying or teleporting it.
 - Unplaced sheets edit saved character data, not world movement, targeting,
   standing, rolls, rests or combat actions. Place the character to use those controls.
-- **Next sprite** chooses a canonical palette appearance for placement. A placed
-  sprite or a choice made in this workspace supplies its known model; otherwise
-  explicitly choose **Next sprite** before **Place** is enabled. Portraits do not
-  select a 3D model. A placed
-  sprite's appearance and saved character portraits/artwork retain their existing
-  scene and backup persistence. An unplaced next-placement choice is **workspace
-  session only**, not a permanent character-model preference or a field in character
-  JSON. No existing sprite or portrait is replaced by changing that choice.
+- **Creature type** sets the saved appearance when creating a character.
+  **Remove from map** saves the current sprite's model if the character lacks a
+  saved appearance. It never replaces an existing choice. An unplaced record with
+  no saved appearance cannot use **Place**; neither its portrait nor the current
+  palette selection supplies a model.
 
 The **System Reference Document (SRD)** is published, reusable D&D rules content,
 not the complete paid rulebooks. The local **2014 SRD** compendium contains
@@ -2313,9 +2388,11 @@ points rather than full creature volumes. Cover checks use terrain columns and
 transformed structure bounds, not doors/openings, partial-cover AC/save bonuses or
 other creatures as cover. Confirm boundary cases and large-creature emanation
 coverage manually. 2014 Fireball/Fog Cloud corner-spreading coverage is explicitly
-flagged for manual confirmation, not simulated propagation. Lingering areas are
-**visual only**: they do not automatically obscure vision, alter movement, deal
-damage, make saves or apply/end conditions. Spell-wall templates do not create
+flagged for manual confirmation, not simulated propagation. Most lingering areas
+are **visual only**. Reviewed difficult-terrain sources additionally affect ground
+movement on their targeted map as described under Terrain editing. Areas do not
+automatically obscure vision, deal damage, make saves or apply/end conditions.
+Spell-wall templates do not create
 terrain, collision, physical cover or openings. Summoning markers do not instantiate
 creature stat blocks or automate commands; multiple creature positions and counts
 remain manual. Later Sunbeam/Call Lightning attacks, automatic cloud drift and
@@ -2632,6 +2709,12 @@ creatures. Solid plant/structure corners and cliff corners remain blocked;
 cliffs require a face-on approach. Flight uses the same distinction at the
 creatures' actual overlapping altitude. The opt-in physical preview instead uses
 the routed-distance contours described above, not cell-priced steps.
+
+Connections, window/wall climbs and logical landings use the same size-based
+blocked-space calculation as physical walking. A Small creature still occupies
+five feet despite its shorter body; a Large creature occupies ten feet.
+This is separate from physical body clearance. Size-dependent ground-body
+dimensions and explicit squeezing remain follow-ups in [TODO.md](./TODO.md).
 
 **Facing:** left-click and drag directly on an idle creature to turn it to one of
 eight grid-relative directions. The heading follows the drag in both perspective

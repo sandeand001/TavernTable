@@ -5,6 +5,7 @@ import {
   appendFreeRoamMove,
   freeRoamMovesSince,
   materializeFreeRoamScene,
+  rebaseFreeRoamMove,
 } from '../../../tools/cloud/free-roam-moves.js';
 
 const position = (gridX) => ({
@@ -92,4 +93,26 @@ test('folding a long series of moves into a checkpoint preserves both durable po
     [0, 1],
   ]);
   expect(freeRoamMovesSince(head, pendingViewer, randomUUID())).toEqual([]);
+  const pendingMove = {
+    kind: 'move',
+    tokenId: 'bystander',
+    sceneRevision: pendingViewer.state.sceneRevision,
+    charactersRevision: pendingViewer.state.revision,
+    payload: {
+      target: {
+        mapId: 'main',
+        gridX: 2,
+        gridY: 0,
+        surface: { id: 'terrain', x: 12.5, y: 0, z: 2.5 },
+      },
+    },
+  };
+  expect(rebaseFreeRoamMove(head, pendingMove, sessionId)).toBe(true);
+  expect(
+    rebaseFreeRoamMove(
+      head,
+      { ...pendingMove, payload: { ...pendingMove.payload, fallFromEdge: true } },
+      sessionId
+    )
+  ).toBe(false);
 });

@@ -51,6 +51,9 @@ function _updateForwardMovements(delta) {
       }
 
       switch (state.phase) {
+        case 'medium':
+          this._advanceMediumMotion(state, delta);
+          break;
         case 'opening-crossing':
           this._advanceOpeningCrossing(state, delta);
           break;

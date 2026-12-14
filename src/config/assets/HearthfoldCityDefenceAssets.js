@@ -241,6 +241,24 @@ for (const sign of [-1, 1]) {
       )
     );
   }
+  const deck = Array.from({ length: 13 }, (_, index) => {
+    const angle = (index * Math.PI) / 12;
+    return [cx + sign * 2.4 * Math.sin(angle), cz - 2.4 * Math.cos(angle)];
+  });
+  gateVolumes.push(
+    box(
+      `tower-${sign}-patrol-floor`,
+      [Math.min(...deck.map(([x]) => x)), 7.9, Math.min(...deck.map(([, z]) => z))],
+      [Math.max(...deck.map(([x]) => x)), 8.1, Math.max(...deck.map(([, z]) => z))],
+      {
+        layer: 'floor',
+        shape: {
+          kind: 'prism',
+          points: deck,
+        },
+      }
+    )
+  );
 }
 
 const common = {

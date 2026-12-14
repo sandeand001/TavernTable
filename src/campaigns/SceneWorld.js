@@ -146,6 +146,7 @@ export function captureReadyCampaignScene(
       movement: {
         mode: movement.mode,
         type: movement.type,
+        ...(movement.squeezing === true ? { squeezing: true } : {}),
         ...(character ? {} : { speed: movement.speed }),
       },
       ...(character || !token.fallTraits
@@ -230,6 +231,10 @@ export function captureReadyCampaignScene(
     grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial.tileWorldSize },
     terrain: {
       heights: resolvedHeights,
+      ...(terrainState.movementMedia ? { movementMedia: terrainState.movementMedia } : {}),
+      ...(terrainState.difficultTerrain?.length
+        ? { difficultTerrain: terrainState.difficultTerrain }
+        : {}),
       ...(terrainState.cavern ? { cavern: terrainState.cavern } : {}),
       ...(terrainState.geometry ? { geometry: terrainState.geometry } : {}),
       ...(terrainState.structureGenerationEnabled === false
@@ -667,6 +672,8 @@ export async function applyMapTerrain(gm, map) {
   gm.placeableMeshPool?.clearAll();
   gm.terrainEngine.load({
     heights: terrain.heights,
+    movementMedia: terrain.movementMedia,
+    difficultTerrain: terrain.difficultTerrain,
     biomeKey: terrain.biome,
     biomeSeed: terrain.seed,
     elevationScale: terrain.elevationScale,
@@ -816,6 +823,8 @@ export async function finishCampaignPhysicalLanding(gm, token, landing) {
 }
 
 export async function travelCampaignConnection(gm, token, connectionId, options = {}) {
+  if (token.swimActive || token.burrowActive)
+    throw new Error('Leave the movement medium before using a ladder, rope or passage');
   if (gm.playerInput) return gm.playerInput.traverse(token, connectionId, options);
   return queueCampaignOperation(gm, 'travel', () =>
     applyCampaignConnectionTravel(gm, token, connectionId, options)
@@ -861,13 +870,17 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
   const presentationRange = plan.physicalMovement
     ? gm.token3DAdapter.getTokenMovementRange(token)
     : null;
+  const presentBeforeTransfer =
+    (plan.physicalMovement && !plan.stairEntry) ||
+    (plan.connectionMotion === 'ladder' && plan.distanceMetric === 'physical');
   const ticket = token.characterSheetId
-    ? session.beginConnectionMovement(token, plan.costFeet, plan.travelMode)
+    ? session.beginConnectionMovement(token, plan.costFeet, plan.budgetMode ?? plan.travelMode)
     : null;
   const selected = gm.token3DAdapter.getSelectedToken();
   const follows = viewFollowsCreature(gm, token, selected);
   const changesMap = follows && plan.targetMapId !== gm.campaignMapId;
   let before = null;
+  let ladderLanding = null;
   let committed = false;
   gm.campaignViewBusy = true;
   gm.campaignTravel = { token, ticket, cost: plan.costFeet, free: plan.free, arrived: false };
@@ -877,13 +890,15 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
     before = await captureCampaignScene(gm, gm.characterServices.library, {});
     gm.campaignWorld.acceptCheckpoint(before);
     gm.campaignView.setCamera(before.view.camera);
-    if (plan.physicalMovement && !plan.stairEntry && follows) {
+    if (presentBeforeTransfer && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       gm.campaignTraversalAnimating = true;
       notifyCampaignViewState(gm);
-      await gm.token3DAdapter.playConnectionRoute(token, plan, original, {
+      const presentation = await gm.token3DAdapter.playConnectionRoute(token, plan, original, {
         range: presentationRange,
+        deferLadderLanding: changesMap,
       });
+      ladderLanding = presentation?.ladderLanding;
     }
     const next = gm.campaignWorld.save();
     const moved = next.creatures.find((actor) => actor.id === token.id);
@@ -919,14 +934,17 @@ async function applyCampaignConnectionTravel(gm, token, connectionId, options) {
       });
       gm.threeSceneManager.restoreView(camera);
     } else await gm.token3DAdapter.restoreStablePlacement(token, moved);
-    if (plan.openingCrossing && follows) {
+    if (ladderLanding && follows) {
+      await gm.token3DAdapter.playConnectionRoute(token, plan, null, { ladderLanding });
+      await gm.token3DAdapter.restoreStablePlacement(token, moved);
+    } else if (plan.openingCrossing && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       const animation = gm.token3DAdapter.playOpeningCrossing(token, plan, original);
       gm.campaignTraversalAnimating = true;
       notifyCampaignViewState(gm);
       await animation;
       await gm.token3DAdapter.restoreStablePlacement(token, moved);
-    } else if (plan.connectionMotion && (!plan.physicalMovement || plan.stairEntry) && follows) {
+    } else if (plan.connectionMotion && !presentBeforeTransfer && follows) {
       const original = before.creatures.find((entry) => entry.id === token.id);
       const animation = gm.token3DAdapter.playConnectionRoute(token, plan, original);
       gm.campaignTraversalAnimating = true;

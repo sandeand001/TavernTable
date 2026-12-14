@@ -7,7 +7,10 @@ import {
   connectionGroundEntry,
   windowCreatureDimensions,
 } from './CampaignConnectionGeometry.js';
-import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import {
+  creatureOccupancyRadius,
+  facingAngleFromDirection,
+} from '../entities/creatures/TokenMovement.js';
 import {
   campaignFeetBounds,
   campaignToMapFeet,
@@ -201,7 +204,10 @@ function assertClear(world, route, options) {
     if (!world.sharesLocation(actor.mapId, options.mapId)) continue;
     const position = world.toCampaignPosition(actor.mapId, actor.world);
     const other = windowCreatureDimensions(actor.creatureSize);
-    const otherRadius = (other.height / 5) * 2;
+    const otherRadius = creatureOccupancyRadius(actor.creatureSize ?? 'medium', {
+      bodyWidthFeet: other.width,
+      moverWidthFeet: dimensions.width,
+    });
     obstacles.push({
       min: { x: position.x - otherRadius, y: position.y + EPSILON, z: position.z - otherRadius },
       max: {

@@ -7,6 +7,7 @@ import {
   getBiomeSceneryAsset,
   isBiomeSceneryFormation,
 } from '../config/assets/BiomeSceneryAssets.js';
+import { getTokenBodyDimensions } from '../entities/creatures/TokenMovement.js';
 
 export function playerCreatureVisibility({
   world,
@@ -14,6 +15,7 @@ export function playerCreatureVisibility({
   ownedIds,
   publishedIds,
   observerTokenId = null,
+  library = null,
 }) {
   const owned = new Set(ownedIds);
   const published = new Set(publishedIds);
@@ -29,10 +31,36 @@ export function playerCreatureVisibility({
       status: 403,
     });
   if (!observer) return { observer: null, observers, visible: [] };
+  if (observer.pose.kind === 'burrow')
+    return {
+      observer,
+      observers,
+      visible: [observer],
+      visibleMapIds: new Set([observer.mapId]),
+      sightGeometry: {
+        mapId: observer.mapId,
+        obstacles: physicalSightObstacles(world, observer.mapId),
+      },
+    };
+  const dimensions = (token) =>
+    getTokenBodyDimensions(
+      {
+        ...token,
+        characterSheetId: token.characterId,
+        movementSettings: token.movement,
+        flightActive: token.pose.kind === 'flight',
+        swimActive: token.pose.kind === 'swim',
+        burrowActive: token.pose.kind === 'burrow',
+        surfaceHold: token.pose.kind === 'grip' ? token.pose.grip : null,
+        openingHold: token.pose.kind === 'ledge' ? token.pose : null,
+      },
+      token.characterId && library ? library.get(token.characterId) : null
+    );
   const origin = world.toCampaignPosition(observer.mapId, observer.pose.world);
   const geometry = {
     mapId: observer.mapId,
     obstacles: physicalSightObstacles(world, observer.mapId),
+    observerEyeFeet: dimensions(observer).height * 0.8,
   };
   const visibleMapIds = visiblePlayerMapIds(
     world,
@@ -44,12 +72,12 @@ export function playerCreatureVisibility({
       published.has(token.mapId) &&
       visibleMapIds.has(token.mapId) &&
       world.sharesLocation(observer.mapId, token.mapId) &&
+      token.pose.kind !== 'burrow' &&
       (token === observer ||
-        world.hasLineOfSight(
-          origin,
-          world.toCampaignPosition(token.mapId, token.pose.world),
-          geometry
-        ))
+        world.hasLineOfSight(origin, world.toCampaignPosition(token.mapId, token.pose.world), {
+          ...geometry,
+          targetHeightFeet: dimensions(token).height,
+        }))
   );
   return { observer, observers, visible, visibleMapIds, sightGeometry: geometry };
 }
@@ -59,6 +87,7 @@ export function visiblePlayerMapIds(world, observer, options = {}) {
   const sight = {
     mapId: observer.mapId,
     obstacles: options.obstacles ?? physicalSightObstacles(world, observer.mapId),
+    ...(options.observerEyeFeet !== undefined ? { observerEyeFeet: options.observerEyeFeet } : {}),
   };
   const visible = new Set(
     world
@@ -94,7 +123,10 @@ export function visiblePlayerMapIds(world, observer, options = {}) {
             origin[axis] < (bounds.min[axis] + bounds.max[axis]) / 2
               ? bounds.max[axis]
               : bounds.min[axis];
-          const height = Math.max(bounds.min.y + 1e-4, Math.min(bounds.max.y - 1e-4, origin.y + 4));
+          const height = Math.max(
+            bounds.min.y + 1e-4,
+            Math.min(bounds.max.y - 1e-4, origin.y + (sight.observerEyeFeet ?? 4))
+          );
           return [0.25, 0.5, 0.75].some((fraction) =>
             world.hasSurfaceLineOfSight(
               origin,

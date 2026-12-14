@@ -457,11 +457,14 @@ function attachDynamicUIHandlers() {
     ensureTokenDropTargets();
 
     // Terrain tool buttons
-    const { raiseBtn, lowerBtn, wallBtn } = getTerrainToolButtons();
+    const { raiseBtn, lowerBtn, wallBtn, difficultBtn, clearDifficultBtn } =
+      getTerrainToolButtons();
     for (const [tool, button] of [
       ['raise', raiseBtn],
       ['lower', lowerBtn],
       ['wall', wallBtn],
+      ['difficult', difficultBtn],
+      ['clear-difficult', clearDifficultBtn],
     ]) {
       if (button && !button.dataset.boundTerrainHandler) {
         button.addEventListener('click', () => {
@@ -712,11 +715,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function syncTerrainToolControls(tool) {
   const construction = window.gameManager?.terrainEngine?.constructionTool;
-  const { raiseBtn, lowerBtn, wallBtn } = getTerrainToolButtons();
+  const { raiseBtn, lowerBtn, wallBtn, difficultBtn, clearDifficultBtn } = getTerrainToolButtons();
   for (const [value, button] of [
     ['raise', raiseBtn],
     ['lower', lowerBtn],
     ['wall', wallBtn],
+    ['difficult', difficultBtn],
+    ['clear-difficult', clearDifficultBtn],
   ]) {
     if (!button) continue;
     const active = construction ? construction === 'wall' && value === 'wall' : tool === value;
