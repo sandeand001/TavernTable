@@ -41,6 +41,13 @@ The completed catalogue receives a separate review tracked in
 - Enclosed buildings receive enough expansion to become playable while retaining
   their relative scale. Roughly 1.75 times exterior width/depth is a calibration
   reference, not a mandatory multiplier or minimum.
+- **Size expansion is not a shape exception.** For every building, preserve a
+  recognizable exterior-derived outline, relative wing/tower arrangement and
+  entrance/connection relationships in the interior. Generate both from shared
+  footprint data and compare normalized outlines. Do not invent a different
+  room-map shape merely because the interior is expanded. A deliberate footprint
+  redesign must update the exterior proposal too and receive approval; this
+  standard does not authorize remodeling accepted saved buildings.
 - Small homes must not accidentally become mansions. Account for expected
   activity and capacity rather than copying the exterior footprint literally.
 - Open workshops and barns retain their native footprint rather than acquiring
@@ -371,3 +378,161 @@ flooring treatment.
 
 Settlement roles are design guidance only. The review batch does not enable
 automatic settlement generation or introduce population-selection rules.
+
+## 12. Castle source-design review
+
+The user rejected the entire first December 12 castle proposal: its monolithic
+keep, wall/gate gaps, inconsistent corners/turrets, inconspicuous main entrance
+and inventory-like rectangular rooms are not an approved baseline. Rebuild
+castle architecture from individual source pieces and original layouts. Shared
+geometry/rendering/furnishing helpers remain reusable; the old complete keep
+and previous room templates do not.
+
+The six supplied reference images are inspiration, not plans to reproduce.
+The replacement review proposes these distinct relationships:
+
+| Proposal | Architectural identity | Connected activity programme |
+| --- | --- | --- |
+| Alder Court | Unified castellated hall/private range, broad round library without a central pointed mini-tower, and a continuous roofed cloister | Guarded entry, hall, exterior-shaped library/gallery and private/service ranges |
+| Three-Gate Bailey | Nested irregular wards with a coherent round-towered defence family | Successive guarded thresholds, well court, ready guard, armoury, bakehouse, great hall and controlled keep stair |
+| Honour Spire | Steep-roofed cross wings, conical turrets and one dominant inhabited spire | Receiving gallery, dining/hearth hall, side chapel, great stair and rear kitchen/buttery circuit |
+| Minster Ward | Ambitious four-quarter fortified township, corner/junction/centre towers and occupied/spired precincts | Separate minster/learning, civic/market, manor/household and craft/service quarters connected by guarded streets |
+| Crownbridge Citadel | High bridge, setback crown and consistent square-battlement defences | Receiving, apsidal audience hall, radial library, council tower, screen passage, restricted vault, guard and solar |
+| Mountain Stair Eyrie | Occupied terraces, switchbacks and a royal crown anchored to the mountain | Road intake, supply/repair/water, armoury, petition court, archive/council branches and controlled private ascent |
+
+Make the main approach and front door legible in the exterior itself. Curtains
+must meet their gate flanks with real masonry, not a visual gap or a decorative
+bridge over missing wall. Use one coherent corner/gate-flank tower and cap family
+within each defence set; a taller principal tower can have a distinct role.
+Measure whole roof coverage too: native eaves span two metres down the slope,
+but middle slope pieces extend it by one metre, not two. Retain original scales.
+
+Plan public, service and private routes before stock. Kitchens must serve halls;
+stairs must land in circulation; bedrooms must not become routes to unrelated
+rooms. Use connected galleries, apses, round rooms, screens, stairs and courts
+where the architecture calls for them. Do not scatter independent rectangular
+inventory rooms or fill every room with regular rows. Formal hall seating and
+architectural rhythms are purposeful exceptions, not a universal furnishing
+algorithm.
+
+The previous fixed 79-case archive layout is rejected. Preserve the dense archive
+purpose through radial subject collections, reading/sorting work, restricted
+storage and usable routes rather than treating a bookcase quota as the design.
+Measure rotated native fixture footprints, doorway landings and five-foot
+circulation. Use proper support surfaces for tabletop stock. Source-sized floor
+and wall linings can be clipped at room edges without stretching originals.
+
+The dense archive belongs within these castle interiors, not a separate
+standalone building/project. The current source review furnishes Alder's actual
+round library and connected intake/sorting gallery, and Crownbridge's existing
+west records wing. Full original bookcases, subject bays, handling work and
+protected manuscripts share the real castle floor and its hall/stair approaches.
+Counts describe the resulting layout, not a compulsory quota for every castle.
+Validate the actual native fixture identities/footprints and five-foot shelf
+access, including other furnishings in overlapping joined rooms. A per-room
+check alone can miss a desk or chair intersecting a neighbouring room's shelves.
+Retain the approved exterior shapes and existing Minster/prison programmes.
+The user accepted these archive interiors for now on December 13. Later
+gameplay/save qualification remains separate; source-plan clearance is not
+live actor-traversal evidence.
+
+Upper interiors must account for every occupied source storey, including higher
+embedded crown/watch bases: timber pavilions rise three metres per floor;
+masonry halls, drums and towers rise four. Partitions retain the whole host
+outline and independently entered circulation; a named programme is not a
+substitute for its actual working, household, records or guard furnishing.
+Plan related seating as a complete group before committing its furniture.
+Native tabletop stock must fit its support and rest on an actual mesh surface,
+not the top of a decorative backboard's bounding box.
+
+An upper stair opening must cut every overlapping floor, including adjoining
+host floors and edge tiles. Shader clipping and connected graph labels are
+insufficient: ray-check open wells and intact surrounding floor geometry.
+Fit inward-facing original interior windows to exposed walls without crowding
+doors, stairs or tall furnishings. Retain the Minster alarm frame's original
+pose and its full-scale service ladder, including the upper landing/stub.
+Only tightly necessary local ground furnishing moves may clear the new vertical
+access; record those moves explicitly and preserve the accepted exteriors,
+packed ground archives, prisons and undercity. Upper source-design approval and
+playable integration remain separate gates.
+
+The user liked the replacement directions on December 12 but required less
+repetitive fenestration and genuine exterior/interior shape correspondence.
+Crownbridge's exterior and window rhythm are specifically retained; its source
+recipe is checked unchanged. Mountain Eyrie's arrangement is retained while its
+window bands are reduced. Use solid masonry between purposeful openings rather
+than window modules on nearly every bay/storey. Source-panel selection counts
+are a review aid, not a universal artistic quota or a substitute for looking.
+
+The current ground/terrace comparisons use native scale, shared exterior
+footprints, the same outdoor fortifications/bridge/landings and explicit shape
+overlays. Tests must reject changed aspect, misplaced wings, a rectangular
+substitute for a round tower/library, and displaced entrance anchors even when
+an intentional uniform expansion is allowed. Earlier accepted buildings require
+a separate audit/opt-in correction; do not silently regenerate them.
+
+The enlarged Minster study has four occupied quarters, with towers at the four
+outer corners, four cross-wall/outer-wall junctions and centre. Each quarter has
+a distinct use and multiple buildings/spires. Main street paving, working
+earth/gravel yards and planted gardens must read differently; a garden being
+turf does not imply the remaining bailey should also be lawn. The broad township
+and its now-furnished upper ranges remain a source-design study, not completed
+settlement generation.
+
+Do not substitute repeated housing plots, identical house counts or slight
+rotation jitter for a lived-in precinct. Minster's revised study uses joined
+ranges, different roof/material/height profiles, open stalls and shelters,
+and coherent quarter courts/frontages informed by the activities they serve.
+Retain the four distinct quarters and nine defence anchors while allowing
+their populations and building arrangements to differ.
+The user explicitly rejects haphazard/disorderly variation: use aligned
+frontages, framed courts, stepped massing, different wing depths and integrated
+landmarks instead of arbitrary rotations or scattered plots. Primary streets
+must not run through building footprints.
+
+Underground programmes follow purpose, not a compulsory cloned prison.
+Alder proposes a service cellar; the bailey proposes guarded stores/strongroom
+and two holding cells; Crownbridge proposes foundation stores, an independent
+cistern, secure/evidence rooms and one holding room; the eyrie proposes
+rock-cut stores and a separate clean-water tank. No separate dungeon is
+proposed for Honour Spire in this pass.
+The small holding rooms alone do not communicate convincing castle prisons.
+The bailey and Crownbridge now each propose a dedicated B2 gaol, reached through
+the existing B1 keep shaft, with four barred cells, guarded intake, controlled
+circulation and washing/common/effects rooms. Validate actual cell-door/bed
+models, solid partitions and the four-metre inter-level connection. A shared
+wall between prison cells must not automatically become an unguarded doorway.
+
+Minster is explicitly a full adventuring undercity, not only narrow drains:
+three connected layers, distributed city entrances, an external service exit,
+chambers, non-linear galleries and alternate descents. The current source
+study contains 19 principal chambers, 18 gallery routes and four inter-layer
+stairs. Bind cellar/crypt outlines and surface hatches to actual source hosts;
+validate proposed yard/external entrances against their own landing areas.
+The wider undercity may extend beyond individual above-ground buildings.
+Keep narrow utility channels distinct from party-width dry galleries. Check
+gravity fall, protected water/crypt separation, real stair geometry/reserves,
+dry surface approaches and furnishings along required routes. A validated
+graph alone is not proof of usable source geometry or character traversal.
+These are architectural design constraints, not sanitation certification.
+
+The board contains six matched furnished ground/terrace models, nine
+below-level proposals and 26 furnished upper-elevation plans covering all 86
+occupied source storeys. Sixteen district details make Minster's upper
+furnishings inspectable without relying on a tiny whole-town overview.
+The 100-view source review is not six implemented gameplay castles.
+Its source catalogue includes
+1,265 measured originals across thirteen packs, including all 82 Dungeon
+originals; no model is stretched to fit a room or stair rise.
+Exterior entrance detail views explicitly cut away foreground fortifications
+for inspection; ordinary exterior silhouettes remain intact. Design checks do
+not qualify full floor topology, game collision, sight, roof/cutaway behaviour,
+host/player travel or save/reopen. Closed hatches/secure doors in the proposal
+are not working terrain openings or integrated travel commands. Those checks
+follow architectural approval.
+Terrain/bridge/cliff forms remain illustrative site studies until qualified.
+
+Dry-land remains complete/default. Only the bailey concept explores an optional
+moat-facing entrance; water cuts, bridge pivots and supported crossings still
+need explicit approval. Do not regenerate existing castles or change their
+actors, movement mode, accepted furnishings or separately parked gameplay work.

@@ -20,7 +20,7 @@ Incomplete provenance is acceptable only for an existing legacy runtime asset.
 A newly ingested asset must pass `normalizeAssetSource`.
 
 The Hearthfold bundle folder is ignored by Git and blocked by newly started
-local hosts. Fifteen Hearthfold packs have 443 selected encrypted models for
+local hosts. Fifteen Hearthfold packs have 533 selected encrypted models for
 the current private biome previews and native building pilots; source details and
 fingerprints are recorded in `assets/terrain/source-packs/hearthfold`. The preview uses the
 `hearthfold-v1` key in an access-restricted keyring outside the checkout.
@@ -270,6 +270,41 @@ Tailor cloth stock uses saved `hearthfold-cloth-palette-*` variants with four
 measured fabric atlas regions. The supporting crate, hardware and wooden
 spindle ends retain their source materials. Palette sets are examples of
 purposeful merchandise variation, not a limit on future suitable colors.
+
+## Approved castle source intake: 2026-12-13
+
+The six accepted castle proposals have immutable, checksum-pinned source
+packets under [native-castles/v1](../assets/data/native-castles/v1).
+The [source adapter](../src/campaigns/HearthfoldCastleSources.js) rejects missing
+or changed source data; it does not substitute the old complete keep.
+Original module poses, non-grid outlines, native floor elevations, furnishing,
+door/stair anchors and the actual procedural floor/roof/site geometry remain
+separate from protected GLB references.
+
+Regenerate the reviewed version with the
+[approved-castle importer](../tools/import-approved-castles.js):
+
+```powershell
+node tools\import-approved-castles.js --source-directory 'C:\Private\castle-review' --keyring-file 'C:\Private\asset-keys.json'
+```
+
+The private directory supplies the passing `redesign-audit.json` and surveyed
+`source-catalog.json`. The importer checks all six approved exterior signatures,
+matches existing originals by source SHA-256, verifies ciphertext fingerprints,
+and encrypts only missing originals under the existing private key. Ninety
+compatible originals are reused and 64 are added; no plaintext originals,
+private paths or keys are copied into runtime data. Versioned packet contents
+cannot be overwritten. Older asset IDs and protected files are retained.
+
+Repeated procedural geometry shares a lossless geometry library while retaining
+individual transforms and materials. The six lazy-loadable packets total about
+25.5 MB rather than duplicating approximately 216 MB of expanded snapshots.
+Geometry tests verify real opening/rim raycasts, rotated/elevated placement,
+rejected bad indices, and exclusion of protected mesh contents.
+
+This completes source ingestion, not playable castle qualification. Floor
+assembly, controllable doors, vertical travel, visibility, actor movement and
+save/reopen must pass their normal runtime checks before deployment.
 
 ## Quaternius animation Source intake: 2026-12-11
 

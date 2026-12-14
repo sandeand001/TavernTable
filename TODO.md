@@ -1438,6 +1438,30 @@ props, not just the four initial shelf finishes.
   - [ ] **Castle variants** - Assemble functional curtains, towers, gates,
         keeps, walkways and yards from the castle kit, including cliffside,
         mountain and ruined forms.
+        **Approved source set - Accepted for this pass on December 13**:
+        Alder Court, Three-Gate Bailey, Honour Spire, Minster Ward,
+        Crownbridge Citadel and Mountain Stair Eyrie replace the rejected
+        monolithic castle proposal. The 100-view source review includes
+        86 occupied upper storeys, both castle prisons, the dense internal
+        archives and Minster's three-layer undercity. Preserve the actual
+        polygon outlines, native three-/four-metre storeys and original scales.
+        **Runtime source adapter - Implemented, playable assembly pending**:
+        the isolated runtime branch reconciles current application commit
+        `b7e91a4` with the already-approved city/physical runtime at `6954ca9`;
+        neither active checkout's uncommitted changes are copied.
+        All six versioned source packets load with checksum validation and
+        original native instance poses. Ninety compatible encrypted originals
+        are reused and 64 missing originals are newly protected, bringing the
+        manifest to 533. Shared procedural geometry preserves actual curved
+        floors and openings while avoiding duplicate mesh payloads; the six
+        source packets total about 25.5 MB. Fourteen focused source/geometry
+        regressions, lint, architectural layering and typed contracts pass.
+        **Playable assembly - In progress**: the user selected continuous
+        floors for the new castles. Internal doors stay within each floor;
+        stairs and ladders change levels. Live floor assembly, door/stair
+        commands, host/player traversal and save/reopen qualification remain
+        open. Existing campaigns, actors and parked movement/performance work
+        remain unchanged; this checkpoint is not a deployment.
   - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
         settlement/castle design and approved-kit variation goals here. Create
         distinct layouts, silhouettes, rooflines, wall treatments, entrances,
