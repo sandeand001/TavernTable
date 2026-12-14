@@ -7,7 +7,7 @@ import * as three from 'three';
 import AuthoritativeDiceReplay from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
 import { resolvePlayerDiceFace } from '../../../src/systems/dice/DiceState.js';
 import { getPlayerDiceDefinition } from '../../../src/config/PlayerDiceCatalog.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 
 const root = path.resolve(__dirname, '..', '..', '..');
 

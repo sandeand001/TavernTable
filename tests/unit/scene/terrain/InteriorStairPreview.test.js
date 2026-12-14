@@ -11,7 +11,7 @@ import {
 import { sceneState } from '../../../helpers/sceneState.js';
 import { playerRenderAssets } from '../../../../src/campaigns/PlayerPresentation.js';
 import { validatePlayerAssets } from '../../../../src/campaigns/PlayerPublicProtocol.js';
-import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../../src/campaigns/PublicPlayerLocation.js';
 
 test.each([
   ['stairs', 10, null],

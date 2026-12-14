@@ -58,6 +58,55 @@ test('compact spiral traversal is clickable on its actual lower treads, not only
   }
 });
 
+test.each(['host', 'player'])(
+  'compact castle stairs are clickable without a spiral icon for the %s',
+  (role) => {
+    const map = {
+      id: 'upper',
+      grid: { cols: 9, rows: 10, tileWorldSize: 1 },
+      originFeet: { x: 10, y: 15, z: 20 },
+      quarterTurns: 0,
+      terrain: {},
+    };
+    const approach = {
+      id: 'archive-stairs',
+      mapId: map.id,
+      kind: 'spiral-stairs',
+      stairProfile: 'hearthfold-compact-spiral',
+      pointFeet: { x: 19, y: 0, z: 24 },
+      markerFeet: { x: 15, y: 0, z: 24 },
+    };
+    const flight = {
+      id: approach.id,
+      kind: 'stairs',
+      stairProfile: approach.stairProfile,
+      ends: [{ mapId: 'lower' }, { mapId: map.id, positionFeet: approach.pointFeet }],
+      pathFeet: [{ x: 25, y: 15, z: 44 }],
+    };
+    const root = new three.Group();
+    updateLogicalPassageMarkers(
+      root,
+      {
+        campaignMapId: map.id,
+        campaignWorld: {
+          getMap: () => map,
+          getMapSnapshot: () => map,
+          getConnections: () => (role === 'host' ? [flight] : []),
+          getLogicalPassages: () => (role === 'player' ? [approach] : []),
+        },
+        threeSceneManager: { _topDownView: role === 'host' },
+        ...(role === 'player' ? { playerInput: {} } : {}),
+      },
+      three
+    );
+    expect(root.getObjectByName(`LogicalPassage:${approach.id}`)).toBeUndefined();
+    root.updateMatrixWorld(true);
+    const ray = new three.Raycaster(new three.Vector3(3, 5, 4.8), new three.Vector3(0, -1, 0));
+    const hits = ray.intersectObjects(root.getObjectByName('LogicalPassageHitTargets').children);
+    expect(hits[0]?.object.userData.passageId).toBe(approach.id);
+  }
+);
+
 test.each([
   ['hearthfold-tavern-interior-window', 'north', 0],
   ['hearthfold-chapel-interior-window', 'east', -Math.PI / 2],

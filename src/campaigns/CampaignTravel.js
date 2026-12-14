@@ -18,7 +18,12 @@ import {
 } from './CampaignLogicalPassageTravel.js';
 import { INTERIOR_VERTICAL_CONNECTION_KINDS } from './InteriorLayoutPlan.js';
 import { mappedWindowView } from './CampaignLogicalPassages.js';
-import { windowCreatureDimensions, windowCreatureFitsSize } from './CampaignConnectionGeometry.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  windowCreatureDimensions,
+  windowCreatureFitsSize,
+} from './CampaignConnectionGeometry.js';
+import { mapFeetToLocalWorld } from './CampaignCoordinates.js';
 import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { movementMetricFor } from '../entities/creatures/movement/movementRules.js';
@@ -260,7 +265,11 @@ function logicalPassageOption(gm, token, passage, action) {
         : [passage.kind === 'door' ? 'door' : 'passage', 'Go through'];
   const option = {
     name,
-    kind: window ? 'window' : 'logical-passage',
+    kind: window
+      ? 'window'
+      : passage.stairProfile === COMPACT_STAIR_PROFILE
+        ? 'stairs'
+        : 'logical-passage',
     targetName: destination ? gm.campaignWorld.getMap(destination.mapId).name : 'another area',
     actionLabel: label,
   };
@@ -315,6 +324,27 @@ function logicalPassageOption(gm, token, passage, action) {
       };
     }
     if (action !== 'cross') denied('This passage supports only crossing');
+    if (passage.stairProfile === COMPACT_STAIR_PROFILE || passage.openingFeet) {
+      const map = gm.campaignWorld.getMap(mapId);
+      const point = mapFeetToLocalWorld(map, passage.pointFeet);
+      const distanceFeet =
+        (Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(token.world[axis] - point[axis]))) *
+          5) /
+        map.grid.tileWorldSize;
+      if (distanceFeet > 5 + 1e-6)
+        return {
+          ...option,
+          allowed: false,
+          reason: 'Approach the entrance first.',
+          approach: { point, normal: { x: 0, y: 1, z: 0 } },
+        };
+      return {
+        ...option,
+        allowed: true,
+        hostValidated: true,
+        actionLabel: passage.openingFeet ? 'Enter' : 'Use stairs',
+      };
+    }
     if (
       ['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) &&
       !token.flightActive &&

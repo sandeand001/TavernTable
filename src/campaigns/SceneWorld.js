@@ -688,6 +688,7 @@ export async function applyMapTerrain(gm, map) {
   if (pool) {
     await pool.restorePlacements(terrain.placeables);
     if (
+      map.castleRoom ||
       terrain.placeables.some(
         ({ modelKey }) =>
           isHearthfoldCaveWallTile(modelKey) ||

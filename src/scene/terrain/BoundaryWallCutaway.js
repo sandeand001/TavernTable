@@ -2,9 +2,11 @@ import { CAVERN_FLOOR_MAX_LEVEL } from '../../terrain/generation/CavernInteriors
 import { SHAPED_CAVERN_NATURAL_WALL_VERSION } from '../../terrain/generation/CavernInteriors.js';
 import { interiorAreaContains } from '../../campaigns/InteriorAreaShape.js';
 import {
+  getHearthfoldAsset,
   HEARTHFOLD_INTERIOR_WINDOWS,
   HEARTHFOLD_WALL_MOUNTED_FURNISHINGS,
 } from '../../config/assets/HearthfoldAssets.js';
+import { segmentIntersectsSolid } from '../../terrain/ConvexGeometry.js';
 import { hearthfoldCaveWallCoverage, isHearthfoldCaveWallTile } from './HearthfoldCaveWalls.js';
 
 const FLOOR_SAMPLES = [
@@ -16,6 +18,10 @@ const FLOOR_SAMPLES = [
 ];
 const EPSILON = 1e-8;
 const TOP_DOWN_DIRECTION_Y = -Math.sin((80 * Math.PI) / 180);
+const CASTLE_WALL = /:wall:\d+(?::(?:header|sill|glazing))?$/;
+const CASTLE_PIER = /:pier:[^:]+:[^:]+$/;
+const CASTLE_LIVERY = /:livery:\d+(?::gilt)?$/;
+const CASTLE_WALL_ART = /^HF_(?:Cas_(?:Heraldic_Crest_Wall|Tapestry_)|Int_Coat_Pegs_)/;
 
 function segmentIntersectsBounds(segment, bounds) {
   let first = 0;
@@ -34,6 +40,81 @@ function segmentIntersectsBounds(segment, bounds) {
     if (first > last) return false;
   }
   return first < 1 - EPSILON && last > EPSILON;
+}
+
+export function castleRoomBoundaryWalls({ geometry, cols, rows, tileWorldSize }) {
+  const cells = new Uint8Array(cols * rows);
+  const tops = new Float64Array(cells.length);
+  const wallSolids = Array.from({ length: cells.length }, () => []);
+  const floorSamples = new Uint8Array(cells.length);
+  const wallIds = new Set();
+  const walls = [];
+  for (const { id, bounds, planes } of geometry.getSolidCells()) {
+    const wall = CASTLE_WALL.test(id);
+    if (!wall && !CASTLE_PIER.test(id)) continue;
+    wallIds.add(id);
+    const solid = { ...bounds, planes };
+    if (wall) walls.push(bounds);
+    const { min, max } = bounds;
+    for (let z = Math.max(0, Math.floor(min.z / 5)); z < Math.min(rows, Math.ceil(max.z / 5)); z++)
+      for (
+        let x = Math.max(0, Math.floor(min.x / 5));
+        x < Math.min(cols, Math.ceil(max.x / 5));
+        x++
+      ) {
+        const index = z * cols + x;
+        cells[index] = 1;
+        tops[index] = Math.max(tops[index], (max.y * tileWorldSize) / 5);
+        wallSolids[index].push(solid);
+      }
+  }
+  if (!wallIds.size) return null;
+  for (let z = 0; z < rows; z++)
+    for (let x = 0; x < cols; x++)
+      for (const [sample, [dx, dz]] of FLOOR_SAMPLES.entries()) {
+        const spans = geometry.getSolidSpansAt((x + dx) * 5, (z + dz) * 5);
+        if (
+          spans.some(({ id, top }) => id.endsWith(':floor') && Math.abs(top) < EPSILON) &&
+          !spans.some(
+            ({ id, bottom, top }) => wallIds.has(id) && bottom <= EPSILON && top > EPSILON
+          )
+        )
+          floorSamples[z * cols + x] |= 1 << sample;
+      }
+
+  // The actual wall may be in the next cell, rather than at the padded grid edge.
+  const mountCell = (x, z) => {
+    let bestDistance = 1;
+    let cell = -1;
+    for (const { min, max } of walls) {
+      const px = Math.max(min.x, Math.min(max.x, x));
+      const pz = Math.max(min.z, Math.min(max.z, z));
+      const distance = Math.hypot(px - x, pz - z);
+      if (distance >= bestDistance) continue;
+      const gx = Math.floor(Math.max(min.x + EPSILON, Math.min(max.x - EPSILON, px)) / 5);
+      const gz = Math.floor(Math.max(min.z + EPSILON, Math.min(max.z - EPSILON, pz)) / 5);
+      if (gx < 0 || gx >= cols || gz < 0 || gz >= rows || !cells[gz * cols + gx]) continue;
+      bestDistance = distance;
+      cell = gz * cols + gx;
+    }
+    return cell;
+  };
+  const mountedVolumes = new Map();
+  for (const { id, bounds } of geometry.save().volumes) {
+    if (!CASTLE_LIVERY.test(id)) continue;
+    const { min, max } = bounds;
+    const cell = mountCell((min.x + max.x) / 2, (min.z + max.z) / 2);
+    if (cell >= 0) mountedVolumes.set(id, cell);
+  }
+  return {
+    cells,
+    tops,
+    wallSolids,
+    floorSamples,
+    mountCell,
+    mountedVolumes,
+    includesSpan: (span) => wallIds.has(span?.id) || mountedVolumes.has(span?.id),
+  };
 }
 
 export function dungeonBoundaryWalls({
@@ -266,8 +347,12 @@ export class BoundaryWallCutaway {
     this.includesSpan = boundary ? boundary.includesSpan : (span) => !span || span.id === 'terrain';
     this.terrainCells = boundary?.terrainCells ?? null;
     this.lintels = boundary?.lintels ?? new Map();
+    this.wallSolids = boundary?.wallSolids ?? null;
+    this.floorSamples = boundary?.floorSamples ?? null;
+    this.mountCell = boundary?.mountCell ?? null;
+    this.mountedVolumes = boundary?.mountedVolumes ?? null;
     this.stopAtFloor = boundary
-      ? (index) => !this.wallCells[index]
+      ? (index) => !this.wallCells[index] && (!this.floorSamples || this.floorSamples[index] !== 0)
       : (index) => this.heights[index] <= CAVERN_FLOOR_MAX_LEVEL;
     for (let z = 0; z < rows; z++)
       for (let x = 0; x < cols; x++) {
@@ -278,7 +363,7 @@ export class BoundaryWallCutaway {
         this.wallTops[index] = boundary ? boundary.tops[index] : height * elevationUnit;
         if (boundary) {
           this.wallCells[index] = boundary.cells[index];
-          this.floors.push(index);
+          if (!this.floorSamples || this.floorSamples[index]) this.floors.push(index);
         } else if (height <= CAVERN_FLOOR_MAX_LEVEL) this.floors.push(index);
         else if (x === 0 || z === 0 || x === cols - 1 || z === rows - 1) {
           this.wallCells[index] = 1;
@@ -315,6 +400,8 @@ export class BoundaryWallCutaway {
     this.cameraPlane = new three.Vector3();
     this.cameraDirection = new three.Vector3();
     this.localCameraDirection = new three.Vector3();
+    this.wallRayStart = new three.Vector3();
+    this.wallRayEnd = new three.Vector3();
     this.inverseWorld = new three.Matrix4();
     this.wallModels = [];
     this.collectFloorRays = false;
@@ -325,6 +412,8 @@ export class BoundaryWallCutaway {
 
   boundaryCell(x, z, span = null) {
     if (!this.includesSpan(span) || x < 0 || z < 0 || x >= this.cols || z >= this.rows) return 0;
+    const mount = this.mountedVolumes?.get(span?.id);
+    if (mount !== undefined) return mount + 1;
     const index = z * this.cols + x;
     if (span?.id === 'terrain' && this.terrainCells && !this.terrainCells[index]) return 0;
     return this.wallCells[index] ? index + 1 : 0;
@@ -449,6 +538,12 @@ export class BoundaryWallCutaway {
     for (const [key, entries] of pool._metadata) {
       const candidates = [...entries].filter(([, entry]) => {
         const modelKey = entry.source?.modelKey;
+        if (this.mountCell)
+          return (
+            HEARTHFOLD_INTERIOR_WINDOWS.includes(modelKey) ||
+            HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(modelKey) ||
+            CASTLE_WALL_ART.test(getHearthfoldAsset(modelKey)?.source ?? '')
+          );
         return (
           isHearthfoldCaveWallTile(modelKey) ||
           /^hearthfold-cave-wall-opening(?:-aligned)?(?:-cap)?$/.test(modelKey || '') ||
@@ -459,10 +554,20 @@ export class BoundaryWallCutaway {
       if (!candidates.length) continue;
       const object = pool._groups.get(key)?.instancedMesh;
       if (!object?.isInstancedMesh || !object.geometry)
-        throw new Error('A cave wall tile is missing its instanced geometry');
+        throw new Error('Wall-mounted scenery is missing its instanced geometry');
       object.updateWorldMatrix(true, false);
       const instances = [];
       for (const [index, entry] of candidates) {
+        if (this.mountCell) {
+          object.getMatrixAt(index, transform);
+          transform.premultiply(object.matrixWorld).premultiply(this.inverseWorld);
+          const cell = this.mountCell(
+            (transform.elements[12] * 5) / this.tile,
+            (transform.elements[14] * 5) / this.tile
+          );
+          if (cell >= 0) instances.push({ index, entry, position: entry.position, cells: [cell] });
+          continue;
+        }
         const wallFurniture = HEARTHFOLD_WALL_MOUNTED_FURNISHINGS.includes(entry.source.modelKey);
         if (HEARTHFOLD_INTERIOR_WINDOWS.includes(entry.source.modelKey) || wallFurniture) {
           const { gridX, gridY } = entry.source;
@@ -732,7 +837,8 @@ export class BoundaryWallCutaway {
     for (const index of this.floors) {
       const x = index % this.cols;
       const z = Math.floor(index / this.cols);
-      for (const [offsetX, offsetZ] of FLOOR_SAMPLES) {
+      for (const [sample, [offsetX, offsetZ]] of FLOOR_SAMPLES.entries()) {
+        if (this.floorSamples && !(this.floorSamples[index] & (1 << sample))) continue;
         this.floorPoint.set(
           (x + offsetX) * this.tile,
           this.heights[index] * this.elevationUnit,
@@ -831,7 +937,17 @@ export class BoundaryWallCutaway {
         origin.y + (target.y - origin.y) * exit
       );
       if (this.wallCells[index] && lowestY <= this.wallTops[index] + EPSILON) {
-        this.nextHidden[index] = 1;
+        if (this.wallSolids) {
+          const scale = 5 / this.tile;
+          this.wallRayStart.lerpVectors(origin, target, entry).multiplyScalar(scale);
+          this.wallRayEnd.lerpVectors(origin, target, exit).multiplyScalar(scale);
+          if (
+            this.wallSolids[index].some((solid) =>
+              segmentIntersectsSolid(this.wallRayStart, this.wallRayEnd, solid)
+            )
+          )
+            this.nextHidden[index] = 1;
+        } else this.nextHidden[index] = 1;
       }
       if (exit >= end) break;
       if (nextX <= nextZ + EPSILON) x += stepX;

@@ -261,6 +261,13 @@ export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(
       kind: 'construction-piece',
     },
     {
+      id: 'hearthfold-castles-dun-door-double-01-6d2d9a4f',
+      source: 'HF_Dun_Door_Double_01',
+      sourcePack: 'hearthfold-dungeon',
+      path: 'assets/protected/hearthfold-castles-dun-door-double-01-6d2d9a4f.ttasset',
+      kind: 'construction-piece',
+    },
+    {
       id: 'hearthfold-castles-dun-door-iron-01-ff38834a',
       source: 'HF_Dun_Door_Iron_01',
       sourcePack: 'hearthfold-dungeon',
@@ -352,10 +359,31 @@ export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(
       kind: 'furniture',
     },
     {
+      id: 'hearthfold-castles-fur-candelabra-brass-01-99a052bf',
+      source: 'HF_Fur_Candelabra_Brass_01',
+      sourcePack: 'hearthfold-furniture-interior',
+      path: 'assets/protected/hearthfold-castles-fur-candelabra-brass-01-99a052bf.ttasset',
+      kind: 'furniture',
+    },
+    {
       id: 'hearthfold-castles-fur-candle-holder-brass-01-1a663e5c',
       source: 'HF_Fur_Candle_Holder_Brass_01',
       sourcePack: 'hearthfold-furniture-interior',
       path: 'assets/protected/hearthfold-castles-fur-candle-holder-brass-01-1a663e5c.ttasset',
+      kind: 'furniture',
+    },
+    {
+      id: 'hearthfold-castles-fur-table-coffee-01-4b02221a',
+      source: 'HF_Fur_Table_Coffee_01',
+      sourcePack: 'hearthfold-furniture-interior',
+      path: 'assets/protected/hearthfold-castles-fur-table-coffee-01-4b02221a.ttasset',
+      kind: 'furniture',
+    },
+    {
+      id: 'hearthfold-castles-int-candelabra-standing-01-b9bf2430',
+      source: 'HF_Int_Candelabra_Standing_01',
+      sourcePack: 'hearthfold-interiors',
+      path: 'assets/protected/hearthfold-castles-int-candelabra-standing-01-b9bf2430.ttasset',
       kind: 'furniture',
     },
     {

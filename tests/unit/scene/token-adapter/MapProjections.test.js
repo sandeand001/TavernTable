@@ -9,7 +9,7 @@ import { sceneState } from '../../../helpers/sceneState.js';
 import { createDomeVolumes } from '../../../../src/terrain/StructureShapes.js';
 import { reconcileBuildingScene } from '../../../../src/campaigns/BuildingAssembly.js';
 import { playerRenderAssets } from '../../../../src/campaigns/PlayerPresentation.js';
-import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../../src/campaigns/PublicPlayerLocation.js';
 import { getBuildingFloorAppearance } from '../../../../src/scene/terrain/TerrainMaterialFactory.js';
 import {
   CONSTRUCTION_MATERIALS,
@@ -417,6 +417,55 @@ test('a connected interior clips curved roofs visually without replacing the phy
     ).toBe(false);
   } finally {
     for (const token of [...gm.placedTokens]) adapter.onTokenRemoved(token);
+    adapter.disposeMovementRange();
+  }
+});
+
+test('an active castle room stays visible under another room without removing its physical floor', () => {
+  const { gm, adapter } = fixture();
+  const saved = gm.campaignWorld.save();
+  const room = saved.maps.find(({ id }) => id === 'inside');
+  room.castleRoom = true;
+  const floor = new TerrainGeometry({
+    widthFeet: 25,
+    depthFeet: 25,
+    terrainThicknessFeet: 0.5,
+    getTerrainHeightFeet: () => 0,
+  });
+  floor.addSolid({
+    id: 'masonry-floor',
+    bounds: { min: { x: 0, y: -0.6, z: 0 }, max: { x: 25, y: 0, z: 25 } },
+  });
+  saved.maps.push({
+    ...room,
+    id: 'upper-room',
+    name: 'Upper room',
+    originFeet: { ...room.originFeet, y: 8 },
+    terrain: { ...room.terrain, geometry: floor.save() },
+  });
+  gm.campaignWorld.acceptCheckpoint(saved);
+  gm.campaignMapId = room.id;
+  gm.spatial.tileWorldSize = room.grid.tileWorldSize;
+  gm.terrainEngine.configureGeometryBase(0.5);
+  const projection = new MapProjectionTerrain(gm);
+  try {
+    projection.update(null, []);
+    gm.threeSceneManager.scene.updateMatrixWorld(true);
+    const layers = [projection.root, projection.walls, projection.floors].filter(
+      ({ visible }) => visible
+    );
+    const ray = new three.Raycaster(new three.Vector3(5, 20, 5), new three.Vector3(0, -1, 0));
+    expect(ray.intersectObjects(layers, true)).toHaveLength(0);
+    const upstairs = gm.campaignWorld.findSupportBelow(
+      { x: 22.5, y: 12, z: 12.5 },
+      {
+        mapId: room.id,
+      }
+    );
+    expect(upstairs?.mapId).toBe('upper-room');
+    expect(upstairs.positionFeet.y).toBe(8);
+  } finally {
+    projection.dispose();
     adapter.disposeMovementRange();
   }
 });

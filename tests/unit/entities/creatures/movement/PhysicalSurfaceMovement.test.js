@@ -1,4 +1,7 @@
+import { deserialize, serialize } from 'node:v8';
+import { Object3D } from 'three';
 import { TerrainGeometry } from '../../../../../src/terrain/TerrainGeometry.js';
+import PublicPlayerLocation from '../../../../../src/campaigns/PublicPlayerLocation.js';
 import {
   planPhysicalSurfaceMovement,
   createPhysicalSurfaceReachability,
@@ -355,6 +358,85 @@ test('the worker geometry context recentres and shrinks its area as fractional m
     expect(Math.max(...xs)).toBeCloseTo(80, 2);
     expect(Math.min(...xs)).toBeCloseTo(start.x - (30 - spent), 2);
   }
+});
+
+test('the player worker respects an authorized door when computing the reachable area', () => {
+  const engine = new TerrainEngine(20, 20);
+  const location = { id: 'keep', name: 'Keep' };
+  const map = {
+    id: 'archive',
+    name: 'Archive',
+    locationId: location.id,
+    originFeet: { x: 120, y: 30, z: 240 },
+    quarterTurns: 0,
+    base: 'ground',
+    grid: { cols: 20, rows: 20, tileWorldSize: 1 },
+    terrain: { ...engine.save(), worldElevationUnit: 0.5, placeables: [] },
+  };
+  const panel = {
+    id: 'archive-door',
+    mapIds: [map.id],
+    cells: [{ min: { x: 171, y: 30, z: 280 }, max: { x: 171.3, y: 37, z: 300 } }],
+  };
+  const start = { x: 47.5, y: 0, z: 50.25 };
+  for (const closed of [true, false]) {
+    const world = new PublicPlayerLocation({
+      location,
+      maps: [map],
+      connections: [],
+      doorPanels: closed ? [panel] : [],
+    });
+    const snapshot = physicalAreaSnapshot(
+      {
+        campaignWorld: world,
+        campaignMapId: map.id,
+        publicPlayerPresentation: true,
+        cols: 20,
+        rows: 20,
+        terrainEngine: engine,
+        spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+      },
+      { mapId: map.id, world: { x: start.x / 5, y: 0, z: start.z / 5 } }
+    );
+    const builder = createPhysicalAreaContext(deserialize(serialize(snapshot))).outline({
+      start,
+      allowanceFeet: 8,
+      prone: false,
+      occupied: [],
+      incomingDirection: { x: 1, z: 0 },
+    });
+    let result;
+    do {
+      result = builder.next();
+    } while (!result.done);
+    expect(insideOutline(result.value, start.x, start.z)).toBe(true);
+    expect(insideOutline(result.value, 54, start.z)).toBe(!closed);
+  }
+});
+
+test('a furnished view sends measured navigation data, not a renderer object, to the worker', () => {
+  const floor = { x: 7.5, y: 0, z: 8.5 };
+  const bounds = {
+    min: { x: 7.36, y: 0, z: 8.33 },
+    max: { x: 7.64, y: 0.62, z: 8.67 },
+  };
+  const snapshot = physicalAreaSnapshot(
+    {
+      cols: 20,
+      rows: 20,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+      terrainEngine: new TerrainEngine(20, 20),
+      placeableMeshPool: {
+        furnitureTargets: () => [
+          { kind: 'sit', floor, heading: Math.PI, bounds, mesh: new Object3D() },
+        ],
+      },
+    },
+    { mapId: 'map-main', world: floor }
+  );
+  const [seat] = deserialize(serialize(snapshot)).furniture;
+  expect(seat).toMatchObject({ kind: 'sit', floor, heading: Math.PI, bounds });
+  expect(seat).not.toHaveProperty('mesh');
 });
 
 test('worker clearance keeps reachable separating stops inside a pre-existing overlap', () => {

@@ -1438,14 +1438,15 @@ props, not just the four initial shelf finishes.
   - [ ] **Castle variants** - Assemble functional curtains, towers, gates,
         keeps, walkways and yards from the castle kit, including cliffside,
         mountain and ruined forms.
-        **Approved source set - Accepted for this pass on December 13**:
+        **Source studies - Interior design review reopened December 13**:
         Alder Court, Three-Gate Bailey, Honour Spire, Minster Ward,
         Crownbridge Citadel and Mountain Stair Eyrie replace the rejected
         monolithic castle proposal. The 100-view source review includes
         86 occupied upper storeys, both castle prisons, the dense internal
-        archives and Minster's three-layer undercity. Preserve the actual
-        polygon outlines, native three-/four-metre storeys and original scales.
-        **Runtime source adapter - Implemented, playable assembly pending**:
+        archives and Minster's three-layer undercity. The earlier conditional
+        visual approval is not permission to carry the current room layouts
+        forward. Retain the source studies as references for the reassessment.
+        **Runtime source adapter - Implemented**:
         the isolated runtime branch reconciles current application commit
         `b7e91a4` with the already-approved city/physical runtime at `6954ca9`;
         neither active checkout's uncommitted changes are copied.
@@ -1456,12 +1457,79 @@ props, not just the four initial shelf finishes.
         floors and openings while avoiding duplicate mesh payloads; the six
         source packets total about 25.5 MB. Fourteen focused source/geometry
         regressions, lint, architectural layering and typed contracts pass.
-        **Playable assembly - In progress**: the user selected continuous
-        floors for the new castles. Internal doors stay within each floor;
-        stairs and ladders change levels. Live floor assembly, door/stair
-        commands, host/player traversal and save/reopen qualification remain
-        open. Existing campaigns, actors and parked movement/performance work
-        remain unchanged; this checkpoint is not a deployment.
+        **Linked-room prototype - Technically verified, layout not accepted**:
+        Alder Court has 19 linked room maps plus its courtyard. Enclosed rooms
+        use real doors; intentionally open joins share a board. Host room
+        rendering, physical stairs without an overlay, sprite travel and
+        save/reopen are reusable evidence, not design approval. Preserve both
+        review saves and keep the other five conversions paused.
+        **Interior reassessment - In progress**: the first sprite walkthrough
+        found a backwards throne, an underfurnished great hall and direct
+        doors from the hall into the archive and a bedroom-like space labelled
+        "Council and private range." The hall is 40 by 80 ft in both the
+        exterior footprint and the played interior; the source expansion is
+        1.0. Rework the briefs and route plans for all six castles, starting
+        with a revised Alder plan for approval:
+        - Separate reception and ceremony, council and records work, private
+          apartments, and kitchen/service routes. Door locations must serve
+          these uses rather than merely connect adjacent walls.
+        - Propose deliberately enlarged interior footprints that still read
+          like their exteriors. Use the earlier building standards for native
+          fixture scale, furnishing density, facing, and five-foot circulation.
+          Design the throne's approach and occupied hall zones before stock.
+        - Make the great hall expansive in plan and genuinely tall in section.
+          Reserve its open upper volume before placing upstairs rooms, stairs,
+          galleries, roof structure or suspended lights. Review the intended
+          ceiling height and any partial galleries; do not retain the earlier
+          occupied-storey count by putting floors through the hall.
+        - Furnish it as a grand feasting and court space, not a church: enough
+          full-size feast tables and seating for its chosen capacity, a properly
+          facing throne/high end, service stations and deliberate clear routes.
+          No pews or church-style audience rows. Include coherent household
+          livery and heraldry, banners/hangings, candles/candelabra and chandeliers
+          with real supports and appropriate mounting heights.
+        - Review floor plans and actual room views at sprite height before
+          building another playable version. Keep the integrated archive
+          programme, distinct castle identities, both prisons and Minster's
+          undercity in the review. Minster has 235 room records with a 128-map
+          limit; do not raise the limit or split open spaces blindly.
+        **Alder 02 - Playable checkpoint accepted**: the reviewed design
+        board proposes 1.5x horizontal enlargement, 23 furnished spaces on
+        three levels, and a 60-by-103-ft clear hall rising 34 ft to the tie
+        beams. Eight native feast tables seat 64; the throne faces reception,
+        and four chandeliers hang from the roof. The upper accommodation
+        occupies the east wing and round archive rather than the hall void.
+        The board shows four independent approaches, plan and height drawings,
+        and sprite-height renders. Native-model checks keep all 60 ground
+        archive cases and 24 upper cases reachable. The separate Alder 02
+        campaign imports this revision and its protected native furnishings:
+        21 maps, 20 physical doors and three compact stair flights. The active
+        Great Hall retains its full-height walls, tie beams and suspended
+        chandeliers without projecting an upstairs room over the sprite.
+        The hosted browser check verified sprite travel, a cold reopen, and
+        invited-player door and stair travel. A closed door keeps the next
+        room private; opening and entering preserves the movement outline.
+        The earlier linked-room build and all six v1 source packets remain
+        intact. The other five conversions are not enabled.
+        The wall finish revision uses the existing camera cutaway on the room
+        outline, including glazing, piers and attached hangings. Side windows
+        and banners occupy clear bays; tapestries sit below the high windows,
+        and the brass candles stand on feast tables. Review the fix from a
+        real player session, not only the DM overview.
+        The ceremonial door from receiving now uses a fitted pair of working
+        native leaves, a stone arch, and Alder heraldry. It retains the same
+        opening, connection, and lock; the smaller pantry entrance stays plain.
+        In the tactical view, hide only the roof or foreground walls needed
+        to see the active area. Check that the hall's height and hanging
+        fixtures still read, and that stairs and doors remain recognizable in
+        tighter rooms. Rendering changes must not affect collision, sight,
+        or access to hidden rooms, floors and actors.
+        **Review scope**: the revised interior and the connected approach
+        grounds are playable. Exact native exterior/fortifications, final
+        window and light treatment, and the cellar hatch/rail interactions
+        remain separate. The original source exterior is a design reference,
+        not replaced by the grounds board. No existing campaign regeneration,
+        public generator or deployment is authorized.
   - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
         settlement/castle design and approved-kit variation goals here. Create
         distinct layouts, silhouettes, rooflines, wall treatments, entrances,
@@ -2554,6 +2622,11 @@ do not equate passing physical tests with satisfying the artistic requirement.
       move that player's view; other location data stays isolated. Core player
       commands are implemented; remaining gameplay acceptance and the separate
       area-access lock policy are tracked below.
+- [ ] **Optional first-person player view (later consideration)** - Evaluate
+      an eye-level view from the active assigned creature, with intact interior
+      architecture and a quick return to the regular tactical view. Preserve
+      existing movement, collision, targeting and player visibility rules.
+      Defer scope and control decisions; this is not required for castle cutaways.
 - [ ] **DM-only location-wide top-down overview** - Show all areas of a chosen
       location in a flat, connected, map-like view, not just a list or the current
       tactical grid. Adapt the layout to the location: same-level Dungeon rooms

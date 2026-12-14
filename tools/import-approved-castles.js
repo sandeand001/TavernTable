@@ -7,6 +7,7 @@ const { encryptProtectedAsset, loadProtectedAssetKeys } = require('./cloud/prote
 
 const ROOT = path.resolve(__dirname, '..');
 const VERSION = 1;
+const ALDER_REVIEW_VERSION = 3;
 const PREFIX = 'hearthfold-castles-';
 const PACKS = {
   market: 'hearthfold-market',
@@ -124,7 +125,7 @@ async function writeImmutable(filename, bytes) {
   await fs.writeFile(filename, bytes, { flag: 'wx' });
 }
 
-async function importApprovedCastles(sourceDirectory, keyringFile) {
+async function privateInputs(sourceDirectory, keyringFile) {
   if (
     typeof sourceDirectory !== 'string' ||
     typeof keyringFile !== 'string' ||
@@ -136,14 +137,13 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
   const relative = path.relative(await fs.realpath(ROOT), sourceRoot);
   if (!relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))
     throw new Error('Private castle source originals must remain outside the application checkout');
-  const audit = JSON.parse(await fs.readFile(path.join(sourceRoot, 'redesign-audit.json')));
   const catalogue = JSON.parse(await fs.readFile(path.join(sourceRoot, 'source-catalog.json')));
-  validateApprovedCastleAudit(audit);
+  return { sourceRoot, catalogue };
+}
+
+async function selectOriginals(selected, catalogue, keyringFile, { exactPose = false } = {}) {
   const { HEARTHFOLD_SCENERY_ASSETS } = await import(
     pathToFileURL(path.join(ROOT, 'src', 'config', 'assets', 'HearthfoldAssets.js'))
-  );
-  const { compactNativeCastleGeometry } = await import(
-    pathToFileURL(path.join(ROOT, 'src', 'terrain', 'NativeCastleSourceGeometry.js'))
   );
   const registered = new Map(HEARTHFOLD_SCENERY_ASSETS.map((asset) => [asset.id, asset]));
   const manifestPath = path.join(
@@ -155,7 +155,6 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
     'ENCRYPTED-MODELS.json'
   );
   const manifest = JSON.parse(await fs.readFile(manifestPath));
-  const selected = [...new Set(audit.recipes.flatMap(instances).map((part) => part.name))].sort();
   const sources = new Map(catalogue.map((record) => [record.asset, record]));
   const mappings = new Map();
   const additions = [];
@@ -173,7 +172,24 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
           file.sourceSha256 === original.sha256 &&
           (registered.get(file.assetId)?.source === source || file.assetId.startsWith(PREFIX))
       );
-      let existing = candidates.find((file) => !file.assetId.startsWith(PREFIX)) ?? candidates[0];
+      const compatible = exactPose
+        ? candidates.filter((file) => {
+            const asset = registered.get(file.assetId);
+            return (
+              asset?.source === source &&
+              asset.unitScale === 0.5 &&
+              asset.groundPivot &&
+              !asset.meshNode &&
+              !asset.meshClip &&
+              !asset.meshCutouts &&
+              ['X', 'Y', 'Z'].every((axis) => (asset[`meshScale${axis}`] ?? 1) === 1)
+            );
+          })
+        : candidates;
+      let existing =
+        compatible.find((file) => !file.assetId.startsWith(PREFIX)) ??
+        compatible[0] ??
+        candidates.find((file) => file.assetId.startsWith(PREFIX) && !registered.has(file.assetId));
       if (existing) {
         const bytes = await fs.readFile(path.join(ROOT, ...existing.path.split('/')));
         if (hash(bytes) !== existing.sha256)
@@ -213,6 +229,52 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
   } finally {
     key.fill(0);
   }
+  return { mappings, additions, manifest, manifestPath };
+}
+
+async function publishOriginals({ additions, manifest, manifestPath }) {
+  for (const { record, bytes } of additions)
+    await fs.writeFile(path.join(ROOT, ...record.path.split('/')), bytes, { flag: 'wx' });
+  manifest.files.push(...additions.map(({ record }) => record));
+  if (additions.length) await fs.writeFile(manifestPath, json(manifest));
+  const originals = manifest.files
+    .filter((record) => record.assetId.startsWith(PREFIX))
+    .map((record) => ({
+      id: record.assetId,
+      source: record.source.replace(/\.glb$/, ''),
+      sourcePack: record.sourcePack,
+      path: record.path,
+      kind: architecturalOriginal(record.source) ? 'construction-piece' : 'furniture',
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+  await writeCatalogue(
+    'HearthfoldCastleOriginals.js',
+    `export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(${JSON.stringify(originals)}.map(asset => Object.freeze({...asset,category:'prop',biomes:Object.freeze(['castle','cliffsideCastle','mountainCastle']),generatedBiomes:Object.freeze(['castle','cliffsideCastle','mountainCastle']),generatedOnly:true,groundPivot:true,unitScale:.5})));`
+  );
+}
+
+async function writeCatalogue(file, contents) {
+  const prettier = require('prettier');
+  const filename = path.join(ROOT, 'src', 'config', 'assets', file);
+  await fs.writeFile(
+    filename,
+    await prettier.format(`// Generated by tools/import-approved-castles.js.\n${contents}\n`, {
+      ...(await prettier.resolveConfig(filename)),
+      filepath: filename,
+    })
+  );
+}
+
+async function importApprovedCastles(sourceDirectory, keyringFile) {
+  const { sourceRoot, catalogue } = await privateInputs(sourceDirectory, keyringFile);
+  const audit = JSON.parse(await fs.readFile(path.join(sourceRoot, 'redesign-audit.json')));
+  validateApprovedCastleAudit(audit);
+  const { compactNativeCastleGeometry } = await import(
+    pathToFileURL(path.join(ROOT, 'src', 'terrain', 'NativeCastleSourceGeometry.js'))
+  );
+  const selected = [...new Set(audit.recipes.flatMap(instances).map((part) => part.name))].sort();
+  const protectedOriginals = await selectOriginals(selected, catalogue, keyringFile);
+  const { mappings, additions } = protectedOriginals;
 
   const folder = path.join(ROOT, 'assets', 'data', 'native-castles', `v${VERSION}`);
   await fs.mkdir(folder, { recursive: true });
@@ -266,22 +328,9 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
     packets.push({ packet, bytes, filename });
   }
 
-  for (const { record, bytes } of additions)
-    await fs.writeFile(path.join(ROOT, ...record.path.split('/')), bytes, { flag: 'wx' });
-  manifest.files.push(...additions.map(({ record }) => record));
-  await fs.writeFile(manifestPath, json(manifest));
+  await publishOriginals(protectedOriginals);
   for (const { filename, bytes } of packets) await writeImmutable(filename, bytes);
 
-  const originals = manifest.files
-    .filter((record) => record.assetId.startsWith(PREFIX))
-    .map((record) => ({
-      id: record.assetId,
-      source: record.source.replace(/\.glb$/, ''),
-      sourcePack: record.sourcePack,
-      path: record.path,
-      kind: architecturalOriginal(record.source) ? 'construction-piece' : 'furniture',
-    }))
-    .sort((a, b) => a.id.localeCompare(b.id));
   const metadata = Object.fromEntries(
     packets.map(({ packet, bytes }) => [
       packet.id,
@@ -295,26 +344,10 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
       },
     ])
   );
-  const prettier = require('prettier');
-  for (const [file, contents] of [
-    [
-      'HearthfoldCastleOriginals.js',
-      `export const HEARTHFOLD_CASTLE_ORIGINALS = Object.freeze(${JSON.stringify(originals)}.map(asset => Object.freeze({...asset,category:'prop',biomes:Object.freeze(['castle','cliffsideCastle','mountainCastle']),generatedBiomes:Object.freeze(['castle','cliffsideCastle','mountainCastle']),generatedOnly:true,groundPivot:true,unitScale:.5})));`,
-    ],
-    [
-      'HearthfoldCastleCatalogue.js',
-      `export const HEARTHFOLD_CASTLE_CATALOGUE = Object.freeze(${JSON.stringify(metadata)});`,
-    ],
-  ]) {
-    const filename = path.join(ROOT, 'src', 'config', 'assets', file);
-    await fs.writeFile(
-      filename,
-      await prettier.format(`// Generated by tools/import-approved-castles.js.\n${contents}\n`, {
-        ...(await prettier.resolveConfig(filename)),
-        filepath: filename,
-      })
-    );
-  }
+  await writeCatalogue(
+    'HearthfoldCastleCatalogue.js',
+    `export const HEARTHFOLD_CASTLE_CATALOGUE = Object.freeze(${JSON.stringify(metadata)});`
+  );
   return {
     designs: packets.length,
     requiredOriginals: selected.length,
@@ -324,14 +357,75 @@ async function importApprovedCastles(sourceDirectory, keyringFile) {
   };
 }
 
+async function importRevisedAlder(sourceDirectory, keyringFile, recipeFile) {
+  const { catalogue } = await privateInputs(sourceDirectory, keyringFile);
+  if (!path.isAbsolute(recipeFile))
+    throw new Error('Specify the absolute reviewed Alder export path');
+  const input = JSON.parse(await fs.readFile(recipeFile, 'utf8'));
+  if (
+    input.expansion !== 1.5 ||
+    input.rooms.length !== 23 ||
+    input.measurements.hall.seats !== 64 ||
+    input.measurements.hall.chandelierCount !== 4 ||
+    input.measurements.library.reachableShelves !== 60 ||
+    input.measurements.manuscripts.reachableShelves !== 24
+  )
+    throw new Error('Import requires the verified Alder 02 design export');
+  const selected = [...new Set(input.parts.map(({ name }) => name))].sort();
+  const protectedOriginals = await selectOriginals(selected, catalogue, keyringFile, {
+    exactPose: true,
+  });
+  const bytes = Buffer.from(
+    JSON.stringify({
+      version: ALDER_REVIEW_VERSION,
+      id: 'court',
+      name: DESIGNS.court[0],
+      metresPerFoot: 0.3,
+      models: [...protectedOriginals.mappings.values()],
+      ...input,
+    })
+  );
+  const destination = `assets/data/native-castles/v${ALDER_REVIEW_VERSION}/court.json`;
+  const filename = path.join(ROOT, ...destination.split('/'));
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  const previous = await optionalFile(filename);
+  if (previous && !previous.equals(bytes))
+    throw new Error('An existing Alder review version must not be overwritten');
+  await publishOriginals(protectedOriginals);
+  await writeImmutable(filename, bytes);
+  await writeCatalogue(
+    'HearthfoldAlderCourtRevision.js',
+    `export const HEARTHFOLD_ALDER_COURT_REVISION = Object.freeze(${JSON.stringify({
+      version: ALDER_REVIEW_VERSION,
+      path: destination,
+      bytes: bytes.length,
+      sha256: hash(bytes),
+    })});`
+  );
+  return {
+    rooms: input.rooms.length,
+    reusedOriginals: selected.length - protectedOriginals.additions.length,
+    newProtectedOriginals: protectedOriginals.additions.length,
+    sourceBytes: bytes.length,
+  };
+}
+
 if (require.main === module) {
   const { values } = parseArgs({
     options: {
       'source-directory': { type: 'string' },
       'keyring-file': { type: 'string' },
+      'alder-revision': { type: 'string' },
     },
   });
-  importApprovedCastles(values['source-directory'], values['keyring-file'])
+  (values['alder-revision']
+    ? importRevisedAlder(
+        values['source-directory'],
+        values['keyring-file'],
+        values['alder-revision']
+      )
+    : importApprovedCastles(values['source-directory'], values['keyring-file'])
+  )
     .then((result) => console.log(json(result)))
     .catch((error) => {
       console.error('[import-approved-castles]', error.message);

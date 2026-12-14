@@ -307,7 +307,8 @@ export function validateScene(scene, { ruleset, library }) {
         !name(map.name) ||
         !vector(map.originFeet) ||
         !integer(map.quarterTurns, 0, 3) ||
-        !['ground', 'floor'].includes(map.base)
+        !['ground', 'floor'].includes(map.base) ||
+        (map.castleRoom !== undefined && (map.castleRoom !== true || map.base !== 'floor'))
       )
         failure('map identity or physical anchor');
       boards.set(

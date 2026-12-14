@@ -30,10 +30,13 @@ export function localWorldToCampaign(map, point) {
   return mapFeetToCampaign(map, { x: point.x * scale, y: point.y * scale, z: point.z * scale });
 }
 
-export function campaignToLocalWorld(map, point) {
-  const offset = campaignToMapFeet(map, point);
+export function mapFeetToLocalWorld(map, point) {
   const scale = map.grid.tileWorldSize / 5;
-  return { x: offset.x * scale, y: offset.y * scale, z: offset.z * scale };
+  return { x: point.x * scale, y: point.y * scale, z: point.z * scale };
+}
+
+export function campaignToLocalWorld(map, point) {
+  return mapFeetToLocalWorld(map, campaignToMapFeet(map, point));
 }
 
 export function campaignFeetBounds(map, bounds) {

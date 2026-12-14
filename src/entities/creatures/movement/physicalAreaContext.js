@@ -1,4 +1,5 @@
 import CampaignWorld from '../../../campaigns/CampaignWorld.js';
+import PublicPlayerLocation from '../../../campaigns/PublicPlayerLocation.js';
 import { TerrainEngine } from '../../../terrain/TerrainEngine.js';
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { furnitureAtFloor, furnitureTraversal, placedFurniture } from '../FurnitureNavigation.js';
@@ -7,8 +8,22 @@ import { createPhysicalMovementArea } from './physicalMovementArea.js';
 import { createPhysicalFlightRange } from './physicalFlightMovement.js';
 
 export function physicalAreaSnapshot(gm, token) {
-  const scene = gm.campaignWorld?.save() ?? null;
+  const world = gm.campaignWorld;
+  const publicAssets = world instanceof PublicPlayerLocation ? world.getNavigationAssets() : null;
+  const scene = publicAssets ? null : (world?.save() ?? null);
   const terrain = gm.terrainEngine.save();
+  const furniture = scene
+    ? []
+    : (gm.placeableMeshPool?.furnitureTargets?.() ?? []).map(
+        ({ kind, floor, bounds, heading, halfWidth, ladder }) => ({
+          kind,
+          floor,
+          bounds,
+          heading,
+          halfWidth,
+          ladder,
+        })
+      );
   if (scene) {
     scene.creatures = [];
     scene.combat = {
@@ -32,6 +47,7 @@ export function physicalAreaSnapshot(gm, token) {
   }
   return {
     scene,
+    publicAssets,
     mapId: gm.campaignMapId ?? token.mapId ?? 'map-main',
     terrain,
     cols: gm.cols,
@@ -41,7 +57,7 @@ export function physicalAreaSnapshot(gm, token) {
     visibleLayers: gm.terrainEngine.visibleLayers,
     publicPlayerPresentation: !!gm.publicPlayerPresentation,
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds?.() ?? [],
-    furniture: scene ? [] : (gm.placeableMeshPool?.furnitureTargets?.() ?? []),
+    furniture,
     departure: { ...token.world },
   };
 }
@@ -56,7 +72,9 @@ export function createPhysicalAreaContext(snapshot) {
         // Geometry-only snapshots contain no characters or effects.
         library: { list: () => [] },
       })
-    : null;
+    : snapshot.publicAssets
+      ? new PublicPlayerLocation(snapshot.publicAssets)
+      : null;
   const gm = {
     campaignWorld: world,
     campaignMapId: snapshot.mapId,
@@ -65,9 +83,8 @@ export function createPhysicalAreaContext(snapshot) {
     publicPlayerPresentation: snapshot.publicPlayerPresentation,
     placeableMeshPool: { targetingCoverBounds: () => snapshot.coverBounds },
   };
-  const furniture = world
-    ? placedFurniture(world.getMapSnapshot(snapshot.mapId))
-    : snapshot.furniture;
+  const map = world?.getMapSnapshot(snapshot.mapId);
+  const furniture = snapshot.scene ? placedFurniture(map) : snapshot.furniture;
   let geometry;
   let occupancyKey;
   return {
@@ -80,10 +97,7 @@ export function createPhysicalAreaContext(snapshot) {
           immutable: true,
           occupied,
           origin: start,
-          blockedCells:
-            query.travelMode === 'fly'
-              ? unmeasuredMovementCells(world?.getMapSnapshot(snapshot.mapId))
-              : [],
+          blockedCells: query.travelMode === 'fly' ? unmeasuredMovementCells(map) : [],
         });
         occupancyKey = nextKey;
       }

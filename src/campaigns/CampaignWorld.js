@@ -21,7 +21,7 @@ import { interiorStairLayout } from './InteriorStairGeometry.js';
 import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
-import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
+import { doorLeafCells, logicalDoorwayOccupied, physicalDoorCells } from './CampaignDoors.js';
 import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
 import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
@@ -770,7 +770,7 @@ export default class CampaignWorld {
       )
         continue;
       const owner = this._map(connection.feature.mapId);
-      for (const cell of doorLeafCells(this, connection, { mapId, geometry: activeGeometry }))
+      for (const cell of physicalDoorCells(this, connection, { mapId, geometry: activeGeometry }))
         obstacles.push(this._campaignSolid(owner, cell));
     }
     const referenceMapId = mapId ?? excludeMapId ?? this._scene.view.mapId;

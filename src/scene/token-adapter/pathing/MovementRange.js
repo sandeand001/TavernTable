@@ -411,6 +411,7 @@ function updatePhysicalMovementArea(force = false) {
       area.departureKey,
       gm.characterServices?.library?.campaign?.id,
       gm.campaignWorld?.mapRevision,
+      gm.publicPlayerPresentation?.assetKey,
       gm.cols,
       gm.rows,
       gm.spatial.tileWorldSize,

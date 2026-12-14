@@ -7,7 +7,7 @@ import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { reconcileBuildingScene } from '../../../src/campaigns/BuildingAssembly.js';
 import { CharacterLibrary } from '../../../src/entities/characters/CharacterLibrary.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
 import { prepareDungeonInteriorScene } from '../../../src/campaigns/InteriorDungeonAssembly.js';
 

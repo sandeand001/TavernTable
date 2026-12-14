@@ -4,11 +4,30 @@ import {
   buildingWallPoint,
   buildingLocalToFeet,
 } from '../terrain/BuildingModel.js';
-import { mapFeetToCampaign } from './CampaignCoordinates.js';
+import { campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import { TARGET_CREATURE_SIZES } from '../config/targeting/SpellProfiles.js';
 
 export class ConnectionUnavailableError extends Error {}
+
+export const COMPACT_STAIR_PROFILE = 'hearthfold-compact-spiral';
+
+export function compactStairApproach(world, connection, mapId) {
+  if (connection.stairProfile !== COMPACT_STAIR_PROFILE || connection.enabled === false)
+    return null;
+  const index = connection.ends.findIndex((entry) => entry.mapId === mapId);
+  if (index < 0) return null;
+  const tread = connection.pathFeet.at(index === 0 ? 0 : -1);
+  if (!tread) throw new Error('The compact staircase has no measured tread');
+  return {
+    id: connection.id,
+    mapId,
+    kind: 'spiral-stairs',
+    stairProfile: COMPACT_STAIR_PROFILE,
+    pointFeet: { ...connection.ends[index].positionFeet },
+    markerFeet: campaignToMapFeet(world.getMapSnapshot(mapId), tread),
+  };
+}
 
 export function windowCreatureDimensions(size = 'medium') {
   const index = TARGET_CREATURE_SIZES.indexOf(size);

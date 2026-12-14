@@ -4,6 +4,7 @@ import {
   isPlayerCampaignView,
 } from '../../campaigns/CampaignTravel.js';
 import { changeCampaignView, travelCampaignConnection } from '../../campaigns/SceneWorld.js';
+import { COMPACT_STAIR_PROFILE } from '../../campaigns/CampaignConnectionGeometry.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
@@ -93,6 +94,7 @@ export default class CampaignTraversalPopup {
       this.actor &&
       !this.actor.flightActive &&
       (!gm.playerInput || this.actor.owned === true) &&
+      connection?.stairProfile !== COMPACT_STAIR_PROFILE &&
       ['stairs', 'spiral-stairs', 'ramp'].includes(connection?.kind) &&
       movementMetricFor(gm, this.actor) === 'physical'
     );
@@ -336,7 +338,11 @@ export default class CampaignTraversalPopup {
     )
       return;
     let hit = gm.pickingService?.pickConnectionSync(event.clientX, event.clientY);
-    if (!hit || ['stairs', 'spiral-stairs', 'ramp'].includes(hit.connection.kind)) {
+    if (
+      !hit ||
+      (hit.connection.stairProfile !== COMPACT_STAIR_PROFILE &&
+        ['stairs', 'spiral-stairs', 'ramp'].includes(hit.connection.kind))
+    ) {
       const actor = this._actingCreature();
       if (
         actor &&

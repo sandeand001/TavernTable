@@ -3,7 +3,7 @@ import {
   linkTokenCharacter,
   unlinkTokenCharacter,
 } from '../../entities/creatures/TokenMovement.js';
-import PublicPlayerLocation from './PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../campaigns/PublicPlayerLocation.js';
 import {
   decodePlayerTerrainBuffer,
   validatePlayerState,

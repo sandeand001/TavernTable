@@ -33,7 +33,7 @@ import { getMapTerrainAppearance } from '../../../src/scene/terrain/TerrainMater
 
 import { buildPlayerTerrainView } from '../../../src/scene/terrain/PlayerTerrainView.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 import { logicalPassageSight } from '../../../src/campaigns/LogicalPassageSight.js';
 import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
 import {

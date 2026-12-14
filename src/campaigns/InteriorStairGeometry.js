@@ -247,7 +247,7 @@ function spiralTemplate(rise) {
   };
 }
 
-function compactSpiralTemplate(rise) {
+export function compactSpiralTemplate(rise) {
   const radius = COMPACT_SPIRAL_STAIR.radiusFeet;
   const inner = 0.25;
   const thickness = 1 / 6;

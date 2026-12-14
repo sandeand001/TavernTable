@@ -46,7 +46,7 @@ const { playerGameplayState } = require('../../src/campaigns/ServerGameplay.js')
 
 const { applySceneryVisibilityMask } = require('../../src/scene/terrain/SceneryVisibilityMask.js');
 
-const { default: PublicPlayerLocation } = require('../../src/ui/sessions/PublicPlayerLocation.js');
+const { default: PublicPlayerLocation } = require('../../src/campaigns/PublicPlayerLocation.js');
 
 const { fixture } = require('../helpers/participantProjectionFixtures.js');
 

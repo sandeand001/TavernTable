@@ -2,9 +2,15 @@ import * as three from 'three';
 import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
-import { doorLeafCells } from './CampaignDoors.js';
+import {
+  COMPACT_STAIR_PROFILE,
+  compactStairApproach,
+  connectionFeatureBounds,
+} from './CampaignConnectionGeometry.js';
+import { physicalDoorCells } from './CampaignDoors.js';
+import { hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
 import { hearthfoldPortcullisGroups, publicHearthfoldPortcullis } from './HearthfoldGatehouse.js';
-import { campaignFeetBounds } from './CampaignCoordinates.js';
+import { campaignFeetBounds, campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
 import {
   logicalBuildingDoorView,
@@ -248,7 +254,7 @@ export function playerRenderAssets(
         .map(({ id }) => id);
       if (nativeBuildingVolumeIds.length) terrain.nativeBuildingVolumeIds = nativeBuildingVolumeIds;
       const result = {
-        ...fields(map, ['id', 'name', 'originFeet', 'quarterTurns', 'base', 'grid']),
+        ...fields(map, ['id', 'name', 'originFeet', 'quarterTurns', 'base', 'grid', 'castleRoom']),
         locationId,
         terrain,
       };
@@ -269,7 +275,10 @@ export function playerRenderAssets(
   const connections = world
     .getConnections()
     .filter(
-      (entry) => entry.ends.every((end) => ids.has(end.mapId)) && ids.has(entry.feature.mapId)
+      (entry) =>
+        entry.stairProfile !== COMPACT_STAIR_PROFILE &&
+        entry.ends.every((end) => ids.has(end.mapId)) &&
+        ids.has(entry.feature.mapId)
     )
     .map((entry) =>
       fields(entry, [
@@ -288,13 +297,28 @@ export function playerRenderAssets(
   const doorPanels = world
     .getConnections()
     .filter((entry) => entry.kind === 'door' && entry.ends.some((end) => ids.has(end.mapId)))
-    .map((entry) => ({
-      id: entry.id,
-      mapIds: [...new Set(entry.ends.filter((end) => ids.has(end.mapId)).map((end) => end.mapId))],
-      cells: doorLeafCells(world, entry).map((cell) =>
-        fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
-      ),
-    }));
+    .map((entry) => {
+      const hallDoor = hearthfoldHallDoorView(world, entry);
+      const owner = hallDoor && world.getMap(entry.feature.mapId);
+      return {
+        id: entry.id,
+        mapIds: [
+          ...new Set(entry.ends.filter((end) => ids.has(end.mapId)).map((end) => end.mapId)),
+        ],
+        cells: physicalDoorCells(world, entry).map((cell) =>
+          fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
+        ),
+        ...(owner
+          ? {
+              hallDoor: {
+                ...hallDoor,
+                pointFeet: mapFeetToCampaign(owner, hallDoor.pointFeet),
+                angleRadians: hallDoor.angleRadians - (owner.quarterTurns * Math.PI) / 2,
+              },
+            }
+          : {}),
+      };
+    });
   for (const { id, map, cells, render } of hearthfoldPortcullisGroups(world, observerMapId)) {
     if (!ids.has(map.id)) continue;
     doorPanels.push({
@@ -416,9 +440,40 @@ export function playerRenderAssets(
         };
       });
   });
+  for (const connection of world.getConnections(observerMapId)) {
+    const approach = compactStairApproach(world, connection, observerMapId);
+    if (approach) logicalPassages.push(approach);
+  }
   const logicalIds = new Set(logicalPassages.map(({ id }) => id));
   const physicalIds = new Set(connections.map(({ id }) => id));
+  const observerMap = world.getMap(observerMapId);
   for (const connection of world.getConnections()) {
+    if (
+      connection.kind === 'door' &&
+      connection.enabled !== false &&
+      connection.ends.some(({ mapId }) => mapId === observerMapId) &&
+      connection.ends.some(({ mapId }) => world.getMap(mapId).castleRoom) &&
+      !physicalIds.has(connection.id)
+    ) {
+      const end = connection.ends.find(({ mapId }) => mapId === observerMapId);
+      if (end) {
+        const [bounds] = connectionFeatureBounds(world, connection);
+        const a = campaignToMapFeet(observerMap, bounds.min);
+        const b = campaignToMapFeet(observerMap, bounds.max);
+        const edge = (select) =>
+          Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, select(a[axis], b[axis])]));
+        // A visible doorway does not authorize either its destination or the rooms beyond it.
+        logicalPassages.push({
+          id: connection.id,
+          mapId: observerMapId,
+          kind: 'door',
+          open: connection.open === true,
+          locked: connection.locked === true,
+          pointFeet: end.positionFeet,
+          openingFeet: { min: edge(Math.min), max: edge(Math.max) },
+        });
+      }
+    }
     if (
       connection.kind !== 'window' ||
       logicalIds.has(connection.id) ||

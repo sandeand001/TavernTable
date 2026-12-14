@@ -14,6 +14,12 @@ import TerrainSightMask from '../terrain/TerrainSightMask.js';
 import { createWaterSurface } from '../terrain/WaterSurface.js';
 import { doorLeafCells } from '../../campaigns/CampaignDoors.js';
 import { hearthfoldPortcullisGroups } from '../../campaigns/HearthfoldGatehouse.js';
+import { hearthfoldHallDoorView } from '../../campaigns/HearthfoldHallDoor.js';
+import {
+  fitHearthfoldHallDoor,
+  loadHearthfoldHallDoorModels,
+  releaseHearthfoldHallDoorModels,
+} from '../terrain/HearthfoldHallDoorView.js';
 import {
   hearthfoldSmithyReady,
   hearthfoldTownhouseStairReady,
@@ -27,6 +33,13 @@ import {
 
 const CONTEXT_RADIUS_FEET = 10;
 const EPSILON = 1e-6;
+
+export function isIsolatedCastleRoomView(gm) {
+  return (
+    !gm.playerVisibleMapIds &&
+    gm.campaignWorld?.getMapSnapshot(gm.campaignMapId).castleRoom === true
+  );
+}
 
 function nativeInteriorReplacement(map, assets, pool) {
   const replacement = map.building
@@ -75,6 +88,8 @@ export default class MapProjectionTerrain {
     this.doors = new this.three.Group();
     this.doors.name = 'MapDoors';
     this.doorMeshes = new Map();
+    this.doorEpoch = 0;
+    this.hallDoorModels = null;
     this.floorMeshes = new Map();
     this.floorBatch = null;
     this.material = new this.three.MeshLambertMaterial({
@@ -100,6 +115,7 @@ export default class MapProjectionTerrain {
     this.floorSignature = null;
     this.doors.visible = false;
     this.doorSignature = null;
+    this.doorEpoch++;
   }
 
   dispose() {
@@ -121,6 +137,9 @@ export default class MapProjectionTerrain {
     this.floorMeshes.clear();
     for (const mesh of this.doorMeshes.values()) mesh.geometry.dispose();
     this.doorMeshes.clear();
+    this.doorEpoch++;
+    releaseHearthfoldHallDoorModels(this.hallDoorModels);
+    this.hallDoorModels = null;
     this.floorBatch?.geometry.dispose();
     this.floorBatch?.removeFromParent();
     this.floorBatch = null;
@@ -132,8 +151,18 @@ export default class MapProjectionTerrain {
   }
 
   update(observer, targets) {
-    this._updatePhysicalFloors();
-    this._updateInteriorWalls();
+    const roomOnly = isIsolatedCastleRoomView(this.gm);
+    if (roomOnly) {
+      this.floors.visible = false;
+      this.floorSignature = null;
+    } else this._updatePhysicalFloors();
+    this._updateInteriorWalls(roomOnly);
+    const doorUpdate = this._updateDoors(this.gm.playerVisibleMapIds ? observer : null, roomOnly);
+    if (roomOnly) {
+      this.root.visible = false;
+      this.signature = null;
+      return doorUpdate;
+    }
     const nativeInterior = nativeInteriorReplacement(
       this.world.getMapSnapshot(this.gm.campaignMapId),
       this.gm.threeSceneManager.scene.getObjectByName('ConstructionAssets'),
@@ -141,12 +170,11 @@ export default class MapProjectionTerrain {
     );
     const interior = Number.isFinite(this.gm.terrainEngine.geometry.terrainThicknessFeet);
     const dmInterior = interior && !this.gm.playerVisibleMapIds;
-    this._updateDoors(this.gm.playerVisibleMapIds ? observer : null);
     const surroundings = interior || !!this.gm.playerVisibleMapIds;
     if ((!observer || !targets.length) && !surroundings) {
       this.root.visible = false;
       this.signature = null;
-      return;
+      return doorUpdate;
     }
     const groups = new Map();
     for (const token of targets) {
@@ -177,7 +205,7 @@ export default class MapProjectionTerrain {
         (id) => this.sources.get(id)?.reference === this.world.getMapGeometry(id)
       )
     )
-      return;
+      return doorUpdate;
     const sightGeometry = {
       mapId: observer?.mapId ?? this.gm.campaignMapId,
       obstacles:
@@ -284,17 +312,63 @@ export default class MapProjectionTerrain {
       (source) => source.mesh.visible || source.waterMesh?.visible
     );
     this.signature = signature;
+    return doorUpdate;
   }
 
-  _updateDoors(observer) {
+  _updateDoors(observer, localOnly = false) {
+    const mapId = this.gm.campaignMapId;
     const signature = JSON.stringify([
-      this.gm.campaignMapId,
+      mapId,
       this.revision,
       this.world.mapRevision,
+      localOnly,
       observer?.mapId,
       observer?.world,
     ]);
     if (signature === this.doorSignature) return;
+    const options = { mapId, geometry: this.gm.terrainEngine.geometry };
+    const groups =
+      typeof this.world.getDoorRenderGroups === 'function'
+        ? this.world.getDoorRenderGroups(mapId)
+        : this.world
+            .getConnections()
+            .filter(
+              (connection) =>
+                connection.kind === 'door' &&
+                this.world.sharesLocation(connection.feature.mapId, mapId)
+            )
+            .map((connection) => {
+              const hallDoor = hearthfoldHallDoorView(this.world, connection, options);
+              return {
+                id: connection.id,
+                map: this.world.getMap(connection.feature.mapId),
+                local: connection.ends.some((end) => end.mapId === mapId),
+                hallDoor,
+                cells: hallDoor ? [] : doorLeafCells(this.world, connection, options),
+              };
+            });
+    const nativeGates =
+      typeof this.world.getDoorRenderGroups === 'function'
+        ? []
+        : hearthfoldPortcullisGroups(this.world, mapId).filter((group) => group.render);
+    const visible = [...groups, ...nativeGates].filter(
+      ({ local, hallDoor }) => local || (!localOnly && (!hallDoor || observer))
+    );
+    if (visible.some(({ hallDoor }) => hallDoor) && !this.hallDoorModels) {
+      const epoch = this.doorEpoch;
+      return loadHearthfoldHallDoorModels(this.three, this.gm.modelAssetCache).then((models) => {
+        if (
+          epoch !== this.doorEpoch ||
+          this.gm.campaignMapId !== mapId ||
+          this.gm.campaignWorld !== this.world
+        ) {
+          releaseHearthfoldHallDoorModels(models);
+          return;
+        }
+        this.hallDoorModels = models;
+        return this._updateDoors(observer, localOnly);
+      });
+    }
     for (const mesh of this.doorMeshes.values()) {
       mesh.geometry.dispose();
       mesh.removeFromParent();
@@ -304,58 +378,37 @@ export default class MapProjectionTerrain {
       ? new TerrainSightMask({
           three: this.three,
           observerFeet: this.world.toCampaignPosition(observer.mapId, observer.world),
-          obstacles:
-            this.gm.playerSightObstacles ??
-            this.world.getObstacles({
-              mapId: this.gm.campaignMapId,
-              geometry: this.gm.terrainEngine.geometry,
-            }),
+          obstacles: this.gm.playerSightObstacles ?? this.world.getObstacles(options),
         })
       : null;
-    const groups =
-      typeof this.world.getDoorRenderGroups === 'function'
-        ? this.world.getDoorRenderGroups(this.gm.campaignMapId)
-        : this.world
-            .getConnections()
-            .filter(
-              (connection) =>
-                connection.kind === 'door' &&
-                this.world.sharesLocation(connection.feature.mapId, this.gm.campaignMapId)
-            )
-            .map((connection) => ({
-              id: connection.id,
-              map: this.world.getMap(connection.feature.mapId),
-              local: connection.ends.some((end) => end.mapId === this.gm.campaignMapId),
-              cells: doorLeafCells(this.world, connection, {
-                mapId: this.gm.campaignMapId,
-                geometry: this.gm.terrainEngine.geometry,
+    for (const { id, map, cells, local, hallDoor } of visible) {
+      const transform = this._transform(map, mapId);
+      const parts = hallDoor
+        ? fitHearthfoldHallDoor(this.hallDoorModels, hallDoor)
+        : [
+            {
+              geometry: new TerrainVolumeMeshBuilder().build({
+                geometry: { hasCurves: true, getSolidCells: () => cells },
+                three: this.three,
+                worldUnitsPerFoot: 1,
               }),
-            }));
-    const nativeGates =
-      typeof this.world.getDoorRenderGroups === 'function'
-        ? []
-        : hearthfoldPortcullisGroups(this.world, this.gm.campaignMapId).filter(
-            (group) => group.render
-          );
-    for (const { id, map, cells, local } of [...groups, ...nativeGates]) {
-      const full = new TerrainVolumeMeshBuilder().build({
-        geometry: { hasCurves: true, getSolidCells: () => cells },
-        three: this.three,
-        worldUnitsPerFoot: 1,
-      });
-      const transform = this._transform(map, this.gm.campaignMapId);
-      const geometry =
-        sight && !local
-          ? sight.apply(full, { toCampaign: this._transform(map), toView: transform })
-          : full.clone().applyMatrix4(transform);
-      full.dispose();
-      const mesh = new this.three.Mesh(geometry, this.material);
-      mesh.name = `MapDoors:${id}`;
-      mesh.userData.connectionId = id;
-      mesh.userData.campaignMapId = map.id;
-      mesh.visible = geometry.getAttribute('position').count > 0;
-      this.doors.add(mesh);
-      this.doorMeshes.set(id, mesh);
+              material: this.material,
+            },
+          ];
+      for (const { name, geometry: full, material } of parts) {
+        const geometry =
+          sight && !local
+            ? sight.apply(full, { toCampaign: this._transform(map), toView: transform })
+            : full.applyMatrix4(transform);
+        if (geometry !== full) full.dispose();
+        const mesh = new this.three.Mesh(geometry, material);
+        mesh.name = `MapDoors:${id}${name && name !== 'surround' ? `:${name}` : ''}`;
+        mesh.userData.connectionId = id;
+        mesh.userData.campaignMapId = map.id;
+        mesh.visible = geometry.getAttribute('position').count > 0;
+        this.doors.add(mesh);
+        this.doorMeshes.set(mesh.name, mesh);
+      }
     }
     configureConstructionMaterial(this.material, this.gm.spatial.tileWorldSize / 5);
     this.doors.visible = [...this.doorMeshes.values()].some((mesh) => mesh.visible);
@@ -521,7 +574,7 @@ export default class MapProjectionTerrain {
     this.floorBatch = batch;
   }
 
-  _updateInteriorWalls() {
+  _updateInteriorWalls(stairsOnly = false) {
     if (!Number.isFinite(this.gm.terrainEngine.geometry.terrainThicknessFeet)) {
       this.walls.visible = false;
       this.wallSignature = null;
@@ -540,7 +593,7 @@ export default class MapProjectionTerrain {
       constructionAssets,
       this.gm.placeableMeshPool
     );
-    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady])}`;
+    const signature = `${this.gm.campaignMapId}:${this.revision}:${this.world.mapRevision}:${JSON.stringify([nativeInterior, nativeStairReady, stairsOnly])}`;
     if (signature === this.wallSignature) return;
     const references = this.world
       .listLocationMaps(this.gm.campaignMapId)
@@ -566,26 +619,6 @@ export default class MapProjectionTerrain {
         !this.gm.playerVisibleMapIds.has(map.id)
       )
         continue;
-      const reference = this.world.getMapGeometry(map.id);
-      const partition = this._partition(map, reference);
-      const clipFace =
-        nativeInterior?.ownerMapId === map.id
-          ? (source, points) =>
-              source?.id === nativeInterior.shellId ||
-              isHearthfoldNativeExtraVolume(source?.id, nativeInterior.shellId.slice(0, -6)) ||
-              (nativeInterior.smithy &&
-                isHearthfoldSmithyRenderedVolume(source?.id, nativeInterior.shellId.slice(0, -6)))
-                ? []
-                : [points]
-          : null;
-      this._addInteriorMesh(
-        map,
-        cutaway.query(reference, map, partition),
-        map.id,
-        this.walls,
-        this.wallMeshes,
-        clipFace
-      );
       const ids = new Set(
         connections
           .filter(
@@ -593,6 +626,29 @@ export default class MapProjectionTerrain {
           )
           .flatMap((connection) => connection.feature.volumeIds)
       );
+      if (stairsOnly && !ids.size) continue;
+      const reference = this.world.getMapGeometry(map.id);
+      const partition = this._partition(map, reference);
+      if (!stairsOnly) {
+        const clipFace =
+          nativeInterior?.ownerMapId === map.id
+            ? (source, points) =>
+                source?.id === nativeInterior.shellId ||
+                isHearthfoldNativeExtraVolume(source?.id, nativeInterior.shellId.slice(0, -6)) ||
+                (nativeInterior.smithy &&
+                  isHearthfoldSmithyRenderedVolume(source?.id, nativeInterior.shellId.slice(0, -6)))
+                  ? []
+                  : [points]
+            : null;
+        this._addInteriorMesh(
+          map,
+          cutaway.query(reference, map, partition),
+          map.id,
+          this.walls,
+          this.wallMeshes,
+          clipFace
+        );
+      }
       if (ids.size && map.originFeet.y < cutaway.map.originFeet.y - EPSILON) {
         const bounds = reference
           .save()

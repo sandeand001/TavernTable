@@ -5,6 +5,7 @@ import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
 import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldGateControls, hearthfoldPortcullis } from './HearthfoldGatehouse.js';
+import { hearthfoldHallDoorCells, hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
@@ -31,6 +32,8 @@ function logicalDoorSurface(map, end, world, passage) {
 
 export function doorLeafCells(world, connection, options = {}) {
   if (connection.kind !== 'door') throw new Error('Choose a door to change its state');
+  const hall = hearthfoldHallDoorView(world, connection, options);
+  if (hall) return hearthfoldHallDoorCells(hall).leaves;
   const map = world.getMapSnapshot(connection.feature.mapId);
   const unit = map.grid.tileWorldSize / 5;
   const ends = connection.ends.map((end) =>
@@ -110,6 +113,13 @@ export function doorLeafCells(world, connection, options = {}) {
     }
     return { ...cell, doorNormal: normal, worldUnitsPerFoot: unit };
   });
+}
+
+export function physicalDoorCells(world, connection, options = {}) {
+  const hall = hearthfoldHallDoorView(world, connection, options);
+  if (!hall) return doorLeafCells(world, connection, options);
+  const { leaves, trim } = hearthfoldHallDoorCells(hall);
+  return [...leaves, ...trim];
 }
 
 export function nearbyDoors(world, observer, options = {}) {

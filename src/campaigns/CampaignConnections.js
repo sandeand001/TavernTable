@@ -1,5 +1,6 @@
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 import {
+  COMPACT_STAIR_PROFILE,
   ConnectionUnavailableError,
   connectionEndpointIndex,
   connectionEndpointFeet as endpoint,
@@ -11,9 +12,11 @@ import {
   windowCreatureFitsSize,
 } from './CampaignConnectionGeometry.js';
 import { planWindowClimb } from './CampaignOpeningClimb.js';
-import { boundsIntersectSolid } from '../terrain/ConvexGeometry.js';
+import { boundsIntersectSolid, sweptBodyIntersectsSolid } from '../terrain/ConvexGeometry.js';
 import { buildingLevels } from '../terrain/BuildingModel.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
+import { campaignToMapFeet } from './CampaignCoordinates.js';
+import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
 
 export {
   ConnectionUnavailableError,
@@ -51,6 +54,8 @@ export function validateConnections(connections, maps) {
       !connection.name.trim() ||
       connection.name.length > 100 ||
       !['door', 'stairs', 'ladder', 'window', 'opening'].includes(connection.kind) ||
+      (connection.stairProfile !== undefined &&
+        (connection.kind !== 'stairs' || connection.stairProfile !== COMPACT_STAIR_PROFILE)) ||
       (connection.enabled !== undefined && typeof connection.enabled !== 'boolean') ||
       (connection.open !== undefined &&
         (connection.kind !== 'door' || typeof connection.open !== 'boolean')) ||
@@ -67,6 +72,7 @@ export function validateConnections(connections, maps) {
           connection.outsideMapId !== undefined ||
           connection.pathFeet?.length !== 0)) ||
       !Array.isArray(connection.pathFeet) ||
+      (connection.stairProfile === COMPACT_STAIR_PROFILE && !connection.pathFeet.length) ||
       connection.pathFeet.length > 256 ||
       connection.pathFeet.some((value) => !point(value))
     )
@@ -95,6 +101,13 @@ export function validateConnections(connections, maps) {
     const terrainFeature = feature?.terrainCells !== undefined;
     if (
       !owner ||
+      (connection.doorProfile !== undefined &&
+        (connection.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
+          connection.kind !== 'door' ||
+          sameMap ||
+          connection.ends.some(({ mapId }) => !byId.get(mapId).castleRoom) ||
+          !connection.ends.some(({ mapId }) => mapId === feature.mapId) ||
+          feature.volumeIds?.length !== 1)) ||
       (terrainFeature
         ? connection.kind !== 'opening' ||
           feature.volumeIds !== undefined ||
@@ -403,6 +416,13 @@ export function planConnection(world, connection, mapId, localWorld, options = {
     ...[entry, ...middle, exit].map((position) => (flying ? flightPoint(position) : position)),
   ].filter((value, i, all) => i === 0 || distance(value, all[i - 1]) > EPSILON);
   const obstacles = world.getObstacles(options);
+  const compact = !flying && connection.stairProfile === COMPACT_STAIR_PROFILE;
+  const stairMap = compact ? world.getMapSnapshot(connection.feature.mapId) : null;
+  const stairGeometry = compact
+    ? options.mapId === stairMap.id && options.geometry
+      ? options.geometry
+      : world.getMapGeometry(stairMap.id)
+    : null;
   const occupants = (options.occupants || [])
     .filter((actor) => world.sharesLocation(actor.mapId, mapId))
     .map((actor) => {
@@ -459,7 +479,30 @@ export function planConnection(world, connection, mapId, localWorld, options = {
         z: Math.max(previous.z, current.z) + dimensions.width / 2,
       },
     };
-    const intersects = (bounds) => boundsIntersectSolid(body, bounds, 0);
+    let intersects = (bounds) => boundsIntersectSolid(body, bounds, 0);
+    if (compact) {
+      const standing = Math.max(previous.y, current.y);
+      const from = campaignToMapFeet(stairMap, { ...previous, y: standing });
+      const to = campaignToMapFeet(stairMap, { ...current, y: standing });
+      const clearance = stairGeometry.getSweptGroundClearance(
+        from,
+        to,
+        dimensions.width / 2,
+        from.y,
+        from.y + dimensions.height,
+        from.y + MAX_STEP_HEIGHT_FEET
+      );
+      if (!clearance) unavailable('A wall or low ceiling blocks the compact staircase');
+      intersects = (solid) =>
+        sweptBodyIntersectsSolid(
+          previous,
+          current,
+          dimensions.width / 2,
+          stairMap.originFeet.y + clearance.bottom + EPSILON,
+          stairMap.originFeet.y + clearance.top - EPSILON,
+          solid
+        );
+    }
     if (obstacles.some(intersects))
       unavailable('A wall, closed opening or low ceiling blocks this connection');
     if (occupants.some(intersects)) unavailable('Another creature blocks this connection');

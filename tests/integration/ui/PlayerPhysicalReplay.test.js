@@ -5,7 +5,7 @@ import { TextDecoder } from 'node:util';
 import * as three from 'three';
 import AuthoritativeDiceReplay from '../../../src/systems/dice/AuthoritativeDiceReplay.js';
 import { resolveUpFacingFace } from '../../../src/systems/dice/DiceState.js';
-import PublicPlayerLocation from '../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
 import { authorityRoot } from '../../helpers/playerAuthority.js';
 
 const root = path.resolve(__dirname, '..', '..', '..');

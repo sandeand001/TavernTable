@@ -17,7 +17,11 @@ import {
   hearthfoldCaveOpeningSides,
   isHearthfoldCaveWallTile,
 } from './HearthfoldCaveWalls.js';
-import { BoundaryWallCutaway, dungeonBoundaryWalls } from './BoundaryWallCutaway.js';
+import {
+  BoundaryWallCutaway,
+  castleRoomBoundaryWalls,
+  dungeonBoundaryWalls,
+} from './BoundaryWallCutaway.js';
 import { syncWaterSurface } from './WaterSurface.js';
 import {
   getTerrainLayerColor,
@@ -270,8 +274,12 @@ export class TerrainRebuilder {
               : {}),
           })
         : null;
+    const boundary =
+      activeMap?.castleRoom && geometry?.hasVolumes && gm.spatial && gm.threeSceneManager.camera
+        ? castleRoomBoundaryWalls({ geometry, cols, rows, tileWorldSize: gm.spatial.tileWorldSize })
+        : dungeonBoundary;
     const boundaryCutaway =
-      (dungeonBoundary ||
+      (boundary ||
         (cavernStyle &&
           CAVERN_BIOME_KEYS.includes(gm.terrainEngine?.biomeKey) &&
           !buildingInterior)) &&
@@ -284,14 +292,21 @@ export class TerrainRebuilder {
             tileWorldSize: gm.spatial.tileWorldSize,
             elevationUnit: gm.spatial.elevationUnit,
             three: threeNs,
-            boundary: dungeonBoundary,
+            boundary,
           })
         : null;
     const getBoundaryWallCell = boundaryCutaway
       ? (x, z, span) => boundaryCutaway.boundaryCell(x, z, span)
       : null;
     const wantsWalls = !!(threeNs && threeNs.BufferGeometry);
-    const cutaway = gm.terrainEngine?.geometry.hasVolumes ? createInteriorCutaway(gm) : null;
+    // Padded neighboring map grids must not truncate an independently viewed tall room.
+    const cutaway =
+      !activeMap?.castleRoom && geometry?.hasVolumes ? createInteriorCutaway(gm) : null;
+    const visibleLayers = activeMap?.castleRoom
+      ? (gm.terrainEngine.visibleLayers ?? ['ground', 'stairs', 'castle', 'balcony']).filter(
+          (layer) => layer !== 'roof'
+        )
+      : (gm.terrainEngine?.visibleLayers ?? null);
     const scene = gm.threeSceneManager.scene;
     const specs = [
       ...this._readConstructionSpecs(geometry, activeMap),
@@ -457,7 +472,7 @@ export class TerrainRebuilder {
             : gm.terrainEngine.geometry,
           three: threeNs,
           worldUnitsPerFoot: gm.spatial.tileWorldSize / 5,
-          visibleLayers: gm.terrainEngine.visibleLayers,
+          visibleLayers,
           clipFace,
           getBoundaryWallCell,
           getDungeonLintelBounds: dungeonBoundary?.lintelBoundsFor ?? null,

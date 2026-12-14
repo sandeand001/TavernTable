@@ -1,6 +1,7 @@
 // @ts-check
 import { validateMapBoard, freezeSceneData } from './CampaignScene.js';
 import { validateConnections } from './CampaignConnections.js';
+import { COMPACT_STAIR_PROFILE } from './CampaignConnectionGeometry.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
@@ -139,6 +140,7 @@ export function validatePlayerAssets(assets) {
         'originFeet',
         'quarterTurns',
         'base',
+        'castleRoom',
         'grid',
         'terrain',
         'floorContext',
@@ -151,6 +153,7 @@ export function validatePlayerAssets(assets) {
       !point(map.originFeet) ||
       ![0, 1, 2, 3].includes(map.quarterTurns) ||
       !['ground', 'floor'].includes(map.base) ||
+      (map.castleRoom !== undefined && (map.castleRoom !== true || map.base !== 'floor')) ||
       !only(map.terrain, [
         'heights',
         'biome',
@@ -396,7 +399,7 @@ export function validatePlayerAssets(assets) {
   }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells', 'render']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor']) ||
       (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
@@ -410,6 +413,22 @@ export function validatePlayerAssets(assets) {
       door.cells.length > 256
     )
       invalid('The public door panel is invalid');
+    const hallDoor = door.hallDoor;
+    if (
+      hallDoor !== undefined &&
+      (!only(hallDoor, ['pointFeet', 'angleRadians', 'widthFeet', 'heightFeet', 'open']) ||
+        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom) ||
+        !point(hallDoor.pointFeet) ||
+        !Number.isFinite(hallDoor.angleRadians) ||
+        !Number.isFinite(hallDoor.widthFeet) ||
+        hallDoor.widthFeet <= 0 ||
+        hallDoor.widthFeet > 20 ||
+        !Number.isFinite(hallDoor.heightFeet) ||
+        hallDoor.heightFeet <= 0 ||
+        hallDoor.heightFeet > 20 ||
+        typeof hallDoor.open !== 'boolean')
+    )
+      invalid('The public Great Hall door appearance is invalid');
     doorIds.add(door.id);
   }
   const obstacles = (assets.doorPanels || []).flatMap((door) => door.cells);
@@ -477,6 +496,51 @@ export function validatePlayerAssets(assets) {
           interiorWallSlotSuffix(wallArea, passage) +
           (passage.kind === 'window' && passage.window?.exterior ? ':window' : '')
         : side;
+    if (passage?.openingFeet !== undefined) {
+      const opening = passage.openingFeet;
+      if (
+        !only(passage, ['id', 'mapId', 'kind', 'open', 'locked', 'pointFeet', 'openingFeet']) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        !map ||
+        passage.kind !== 'door' ||
+        typeof passage.open !== 'boolean' ||
+        typeof passage.locked !== 'boolean' ||
+        (passage.open && passage.locked) ||
+        !point(passage.pointFeet) ||
+        !only(opening, ['min', 'max']) ||
+        !point(opening.min) ||
+        !point(opening.max) ||
+        ['x', 'y', 'z'].some((axis) => opening.min[axis] >= opening.max[axis]) ||
+        [passage.pointFeet, opening.min, opening.max].some(
+          (p) => p.x < 0 || p.z < 0 || p.x > map.grid.cols * 5 || p.z > map.grid.rows * 5
+        )
+      )
+        invalid('The public local doorway is invalid');
+      passageIds.add(passage.id);
+      continue;
+    }
+    if (passage?.stairProfile !== undefined) {
+      const onBoard = (position) =>
+        point(position) &&
+        position.x >= 0 &&
+        position.z >= 0 &&
+        position.x < map.grid.cols * 5 &&
+        position.z < map.grid.rows * 5;
+      if (
+        !only(passage, ['id', 'mapId', 'kind', 'stairProfile', 'pointFeet', 'markerFeet']) ||
+        !id(passage.id) ||
+        passageIds.has(passage.id) ||
+        passage.kind !== 'spiral-stairs' ||
+        passage.stairProfile !== COMPACT_STAIR_PROFILE ||
+        !map ||
+        !onBoard(passage.pointFeet) ||
+        !onBoard(passage.markerFeet)
+      )
+        invalid('The public compact stair approach is invalid');
+      passageIds.add(passage.id);
+      continue;
+    }
     if (portal) {
       if (
         !only(passage, ['id', 'mapId', 'kind', 'xFeet', 'zFeet']) ||

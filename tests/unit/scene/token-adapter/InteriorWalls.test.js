@@ -32,7 +32,7 @@ import { TerrainRebuilder } from '../../../../src/scene/terrain/TerrainRebuilder
 import MapProjectionTerrain from '../../../../src/scene/token-adapter/MapProjectionTerrain.js';
 import { prepareHearthfoldCottageLayout } from '../../../../src/campaigns/HearthfoldCottagePilot.js';
 import { playerRenderAssets } from '../../../../src/campaigns/PlayerPresentation.js';
-import PublicPlayerLocation from '../../../../src/ui/sessions/PublicPlayerLocation.js';
+import PublicPlayerLocation from '../../../../src/campaigns/PublicPlayerLocation.js';
 
 async function fixture({
   interiorOwnsShell = false,

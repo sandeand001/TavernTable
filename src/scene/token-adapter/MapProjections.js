@@ -1,4 +1,4 @@
-import MapProjectionTerrain from './MapProjectionTerrain.js';
+import MapProjectionTerrain, { isIsolatedCastleRoomView } from './MapProjectionTerrain.js';
 
 const referenceIds = new WeakMap();
 let nextReferenceId = 1;
@@ -112,7 +112,7 @@ function syncMapProjectionTerrain() {
     !this._mapProjectionTerrain
   )
     this._mapProjectionTerrain = new MapProjectionTerrain(gm);
-  this._mapProjectionTerrain?.update(observer, targets);
+  return this._mapProjectionTerrain?.update(observer, targets);
 }
 
 function isTokenProjection(token) {
@@ -151,6 +151,7 @@ async function reconcileMapProjections() {
   } else if (
     observer &&
     projections.length &&
+    !isIsolatedCastleRoomView(gm) &&
     !gm.terrainEngine.cavern &&
     gm.sceneAutosave?.ready !== false &&
     !getTokenConditions(observer).includes('blinded')
@@ -178,7 +179,8 @@ async function reconcileMapProjections() {
     }
   }
   this._mapProjectionVisible = visible;
-  this.syncMapProjectionTerrain();
+  const initialTerrain = this.syncMapProjectionTerrain();
+  if (initialTerrain) await initialTerrain;
   for (const token of projections) {
     if (visible.has(token) && !token.__threeMesh)
       await this._ensureTokenMesh(token, gm.threeSceneManager.scene);
@@ -196,7 +198,8 @@ async function reconcileMapProjections() {
       }
     }
   }
-  this.syncMapProjectionTerrain();
+  const updatedTerrain = this.syncMapProjectionTerrain();
+  if (updatedTerrain) await updatedTerrain;
 }
 
 async function drainMapProjectionSync(adapter) {

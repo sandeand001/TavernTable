@@ -29,6 +29,12 @@ not a genuinely new building. Approval of a capacity brief is not approval of
 an unseen architectural design. Automated playability checks cannot replace
 that visual approval.
 
+**Match the asset to the job.** Select the available piece that fits the
+function, scale, and formality of its setting, rather than reusing a nearby
+generic default. A great hall calls for a ceremonial entrance; an adjacent
+service door should still read as a service door. Fit the selected art to
+the real opening and verify that moving parts and collision agree.
+
 The dedicated Hearthfold Interiors pack joins this full-source survey for
 current and future buildings. Select relevant furnishings, supplies, fixtures
 and room linings by purpose and architectural identity; do not force every new
@@ -415,6 +421,25 @@ inventory rooms or fill every room with regular rows. Formal hall seating and
 architectural rhythms are purposeful exceptions, not a universal furnishing
 algorithm.
 
+The December 13 Alder sprite walkthrough reopened castle interior design.
+The source studies and linked-room prototype are evidence, not an accepted
+layout. Write the room uses and public, household and service routes before
+deriving doors from the enlarged outlines. A wing name does not justify a
+combined room. For each great hall, review the actual throne facing and sight
+from the entrance, room capacity and the reason for open floor area. Confirm
+that these reads hold at sprite height before extending the layout to other
+variants. Track the reassessment in [TODO.md](../TODO.md).
+
+A great hall needs both an expansive plan and a deliberately tall section.
+Reserve the open upper volume before assigning occupied storeys or stairs;
+upper rooms belong outside that void, and any partial gallery needs a supported
+edge and its own route. Review ceiling height, roof structure and suspended
+fixtures together. Earlier upper-storey counts must not force a floor through
+the hall. Furnish for the chosen feasting capacity with grand tables and seating,
+not chapel pews. Pair coherent household livery, banners and heraldry with
+appropriately mounted candles, candelabra and chandeliers. Preserve service
+routes and ceremonial space without leaving the room barren.
+
 The previous fixed 79-case archive layout is rejected. Preserve the dense archive
 purpose through radial subject collections, reading/sorting work, restricted
 storage and usable routes rather than treating a bookcase quota as the design.
@@ -436,9 +461,10 @@ The user accepted these archive interiors for now on December 13. Later
 gameplay/save qualification remains separate; source-plan clearance is not
 live actor-traversal evidence.
 
-Upper interiors must account for every occupied source storey, including higher
+Upper interiors must account for every deliberately occupied storey, including higher
 embedded crown/watch bases: timber pavilions rise three metres per floor;
-masonry halls, drums and towers rise four. Partitions retain the whole host
+masonry floors, drums and towers use four-metre source storeys unless the revised
+design explicitly reserves a taller open hall. Partitions retain the whole host
 outline and independently entered circulation; a named programme is not a
 substitute for its actual working, household, records or guard furnishing.
 Plan related seating as a complete group before committing its furniture.
@@ -531,6 +557,38 @@ host/player travel or save/reopen. Closed hatches/secure doors in the proposal
 are not working terrain openings or integrated travel commands. Those checks
 follow architectural approval.
 Terrain/bridge/cliff forms remain illustrative site studies until qualified.
+
+The Alder Court sprite review replaced the continuous-floor plan with linked
+room maps. Only deliberately open joins share a room map: the library and intake
+gallery, and the private range and its joined cloister. Keep the approved room
+outlines, native fixture scale, openings and relative elevations. The host's
+active room renders on its own so upstairs floors cannot cover the sprite.
+Keep the adjacent stair treads visible through their real well without drawing
+the whole neighboring map. Collision and sight still use the real geometry.
+Stacked stair flights preserve
+the approved well centres and check swept actor clearance across maps, not just
+landings. Test both directions again after loading the original furnishings.
+Click the stair tread or opening itself; do not add a visible spiral marker.
+The host validates travel without sending an unseen board to the player.
+The Alder 02 review uses its checksum-pinned source export. The v3 finish
+revision aligns high windows between piers and places banners and tapestries
+in clear bays; the v2 design remains intact. A closed cross-room doorway
+projects its own clickable opening, not the hidden destination map. Reuse
+the boundary-wall cutaway on the actual room footprint, including its piers,
+glazing and wall-mounted scenery, not the padded grid edge. Active room
+cutaways are render-only: the physical roof and walls still govern collision
+and sight. Do not truncate the Great Hall using the frame of a nearby upper map.
+The receiving-to-hall entrance uses the fitted native arched surround,
+heraldry, and two iron-banded leaves. Both leaves swing toward the hall on
+the same saved door state. Do not widen the connection or use this ceremonial
+treatment on the separate pantry door.
+Run `npm run manual:design:browser -- --grep "Alder Court keeps the revised hall"`
+with the private asset configuration to verify native fixtures, host/player
+travel, the unseen-room check, wall restoration while orbiting, and durable
+reopening in a disposable campaign.
+The approach grounds are not the finished native exterior. The open cellar
+stairwell is not a working hatch, and final lighting and visual review remain
+separate.
 
 Dry-land remains complete/default. Only the bailey concept explores an optional
 moat-facing entrance; water cuts, bridge pivots and supported crossings still
