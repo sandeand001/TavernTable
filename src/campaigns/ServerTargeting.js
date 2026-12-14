@@ -61,7 +61,7 @@ export default class ServerTargeting {
   }
 
   connectedSight(observer, creatures) {
-    if (this.conditions(observer).includes('blinded')) return [];
+    if (observer.pose.kind === 'burrow' || this.conditions(observer).includes('blinded')) return [];
     const world = this.runtime.world;
     const pending = logicalPassageSight(world, observer, creatures);
     for (let index = 0; index < pending.length; index++) {
@@ -314,7 +314,7 @@ export default class ServerTargeting {
     }));
     const observer = creatures.find(({ id }) => id === token.id);
     if (!observer) throw new Error('The active targeting observer is unavailable');
-    if (this.conditions(observer).includes('blinded'))
+    if (observer.pose.kind === 'burrow' || this.conditions(observer).includes('blinded'))
       throw new Error('The caster cannot see the spell origin');
     const destination = this.connectedFloor(
       origin,

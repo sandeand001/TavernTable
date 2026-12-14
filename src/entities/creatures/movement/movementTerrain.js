@@ -92,7 +92,30 @@ export function movementDifficultTerrainAreas(gm) {
   return normalizeDifficultTerrainAreas(areas);
 }
 
-export function createMovementTerrainResolver(gm) {
+export function createMovementTerrainResolver(gm, policy = null) {
+  const defaults = {
+    includeFloorPaint: true,
+    ignoreDifficultTerrain: false,
+    ignoreNonmagicalDifficultTerrain: false,
+    forceDifficult: false,
+  };
+  if (
+    policy !== null &&
+    (!policy ||
+      typeof policy !== 'object' ||
+      Array.isArray(policy) ||
+      Object.keys(policy).some((key) => !Object.hasOwn(defaults, key)))
+  )
+    throw new Error('Movement terrain requires a valid actor policy');
+  const selected = Object.freeze({ ...defaults, ...policy });
+  if (Object.values(selected).some((value) => typeof value !== 'boolean'))
+    throw new Error('Movement terrain policy flags must be boolean');
+  const custom =
+    !selected.includeFloorPaint ||
+    selected.ignoreDifficultTerrain ||
+    selected.ignoreNonmagicalDifficultTerrain ||
+    selected.forceDifficult;
+  const policyKey = custom ? JSON.stringify(selected) : '';
   let previousSource;
   let previousBase;
   let previousPose;
@@ -112,17 +135,28 @@ export function createMovementTerrainResolver(gm) {
       ? JSON.stringify(following.map((effect) => followingCaster(gm, effect)))
       : null;
     if (source === previousSource && base === previousBase && pose === previousPose) return current;
-    const areas = movementDifficultTerrainAreas(gm);
+    const areas = selected.ignoreDifficultTerrain ? EMPTY : movementDifficultTerrainAreas(gm);
     const key = JSON.stringify(areas);
     if (base !== previousBase || key !== previousAreas)
-      current = areas.length
-        ? createDifficultTerrainContext({
-            widthFeet: gm.terrainEngine.geometry.widthFeet,
-            depthFeet: gm.terrainEngine.geometry.depthFeet,
-            cells: base?.cells ?? [],
-            areas,
-          })
-        : base;
+      current =
+        areas.length || (custom && base)
+          ? createDifficultTerrainContext({
+              widthFeet: gm.terrainEngine.geometry.widthFeet,
+              depthFeet: gm.terrainEngine.geometry.depthFeet,
+              cells:
+                selected.includeFloorPaint &&
+                !selected.ignoreDifficultTerrain &&
+                !selected.ignoreNonmagicalDifficultTerrain
+                  ? (base?.cells ?? [])
+                  : [],
+              areas,
+              forceDifficult:
+                selected.forceDifficult &&
+                !selected.ignoreDifficultTerrain &&
+                !selected.ignoreNonmagicalDifficultTerrain,
+              policyKey,
+            })
+          : base;
     previousSource = source;
     previousBase = base;
     previousPose = pose;

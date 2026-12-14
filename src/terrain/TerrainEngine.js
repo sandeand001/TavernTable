@@ -11,6 +11,7 @@ import {
 } from './generation/BiomeElevationGenerator.js';
 import { TerrainHeightUtils } from '../utils/terrain/TerrainHeightUtils.js';
 import { TerrainGeometry } from './TerrainGeometry.js';
+import { normalizeMovementMedia } from './MovementMedia.js';
 import {
   rebuildHearthfoldCityWalls,
   isHearthfoldCityWall,
@@ -237,6 +238,7 @@ export class TerrainEngine {
 
   resize(cols, rows) {
     validateDimensions(cols, rows);
+    normalizeMovementMedia(this.movementMedia, { widthFeet: cols * 5, depthFeet: rows * 5 });
     this.cancelBrushStroke();
     if (cols === this.cols && rows === this.rows) return false;
     const geometry = this._createGeometry(cols, rows);
@@ -1243,10 +1245,25 @@ export class TerrainEngine {
     this._changed('visibility');
   }
 
+  get movementMedia() {
+    return this._movementMedia ?? null;
+  }
+
+  setMovementMedia(value) {
+    const media = normalizeMovementMedia(value, {
+      widthFeet: this.cols * 5,
+      depthFeet: this.rows * 5,
+    });
+    this.cancelBrushStroke();
+    this._movementMedia = media;
+    this._changed('geometry');
+  }
+
   save() {
     return {
       version: 1,
       heights: this._dataStore.base.map((row) => [...row]),
+      ...(this.movementMedia ? { movementMedia: this.movementMedia } : {}),
       ...(this.geometry.difficultTerrain.length
         ? { difficultTerrain: this.geometry.difficultTerrain.map((cell) => ({ ...cell })) }
         : {}),
@@ -1271,6 +1288,10 @@ export class TerrainEngine {
       throw new Error('Unsupported terrain snapshot version');
     }
     const { cols, rows } = validateHeights(state.heights);
+    const movementMedia = normalizeMovementMedia(state.movementMedia, {
+      widthFeet: cols * 5,
+      depthFeet: rows * 5,
+    });
     const geometry = this._createGeometry(cols, rows);
     if (state.geometry !== undefined) geometry.load(state.geometry);
     geometry.setDifficultTerrain(state.difficultTerrain);
@@ -1301,6 +1322,7 @@ export class TerrainEngine {
     if (resized) this._dataStore.resize(cols, rows);
     this._dataStore.restoreHeights(state.heights);
     this._geometry = geometry;
+    this._movementMedia = movementMedia;
     this._visibleLayers = null;
     this._biomeKey = biomeKey;
     if (

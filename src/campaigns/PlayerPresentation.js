@@ -99,6 +99,15 @@ export function playerRenderAssets(
         'coverBounds',
         'structureGenerationEnabled',
       ]);
+      const water = (map.terrain.movementMedia?.regions ?? []).filter(({ kind, bounds }) => {
+        if (kind !== 'water') return false;
+        const unit = (map.terrain.worldElevationUnit * 5) / map.grid.tileWorldSize;
+        for (let z = Math.floor(bounds.min.z / 5); z < Math.ceil(bounds.max.z / 5); z++)
+          for (let x = Math.floor(bounds.min.x / 5); x < Math.ceil(bounds.max.x / 5); x++)
+            if (map.terrain.heights[z][x] * unit <= bounds.max.y + 1e-7) return true;
+        return false;
+      });
+      if (water.length) terrain.movementMedia = { version: 1, regions: copy(water) };
       const physical = world.getMapGeometry(id).save();
       const exteriorWalls =
         map.grid.exteriorWalls === true ? world.getExteriorInteriorWalls(id) : null;

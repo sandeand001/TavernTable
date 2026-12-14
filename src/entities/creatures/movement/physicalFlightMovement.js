@@ -23,6 +23,9 @@ function flightPlaneGeometry(geometry, heightFeet) {
       return geometry.depthFeet;
     },
     hasCurves: false,
+    get movementTerrain() {
+      return geometry.movementTerrain;
+    },
     isCurvedSupport: () => false,
     outlineHeightFeet(x, z) {
       return geometry.projectFlightHeight(x, z, heightFeet);
@@ -59,7 +62,12 @@ export function createPhysicalFlightRange(
   geometry,
   start,
   allowanceFeet,
-  { goal = null, bodyHeightFeet = 5, bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET } = {}
+  {
+    goal = null,
+    bodyHeightFeet = 5,
+    bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
+    costMultiplier = 1,
+  } = {}
 ) {
   return {
     ...buildSurfaceRange({
@@ -74,6 +82,7 @@ export function createPhysicalFlightRange(
       speedFeet: allowanceFeet,
       bodyHeightFeet,
       bodyRadiusFeet,
+      costMultiplier,
       distanceMetric: 'physical',
       goal,
     }),
@@ -98,7 +107,7 @@ function clearFlightSegment(geometry, start, end, height, radius) {
 }
 
 /**
- * @param {{ geometry: FlightGeometry, start: PhysicalPoint, goal: PhysicalPoint, allowanceFeet: number, mapId: string, bodyHeightFeet?: number, bodyRadiusFeet?: number }} options
+ * @param {{ geometry: FlightGeometry, start: PhysicalPoint, goal: PhysicalPoint, allowanceFeet: number, mapId: string, bodyHeightFeet?: number, bodyRadiusFeet?: number, costMultiplier?: number }} options
  */
 export function planPhysicalFlightMovement({
   geometry,
@@ -108,6 +117,7 @@ export function planPhysicalFlightMovement({
   mapId,
   bodyHeightFeet = 5,
   bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
+  costMultiplier = 1,
 }) {
   if (
     typeof mapId !== 'string' ||
@@ -120,7 +130,9 @@ export function planPhysicalFlightMovement({
     !Number.isFinite(bodyHeightFeet) ||
     bodyHeightFeet <= 0 ||
     !Number.isFinite(bodyRadiusFeet) ||
-    bodyRadiusFeet <= 0
+    bodyRadiusFeet <= 0 ||
+    !Number.isFinite(costMultiplier) ||
+    costMultiplier < 1
   )
     throw new Error('Physical flight requires finite points, allowance and an owning map');
   /** @type {import('../physicalMovementPath.js').PhysicalSegmentInput[]} */
@@ -132,11 +144,18 @@ export function planPhysicalFlightMovement({
       kind: 'line',
       from,
       to: { ...to },
+      costMultiplier,
       stopState: { kind: 'flight', mapId },
     });
     from = { ...to };
   };
-  if (clearFlightSegment(geometry, start, goal, bodyHeightFeet, bodyRadiusFeet)) append(goal);
+  if (
+    clearFlightSegment(geometry, start, goal, bodyHeightFeet, bodyRadiusFeet) &&
+    (!geometry.movementTerrain?.active ||
+      geometry.movementTerrain.lineCost(start, goal, undefined, costMultiplier) <=
+        Math.hypot(goal.x - start.x, goal.y - start.y, goal.z - start.z) * costMultiplier + 1e-7)
+  )
+    append(goal);
   else {
     const height = Math.max(start.y, goal.y);
     if (height > start.y + 1e-8) {
@@ -151,6 +170,7 @@ export function planPhysicalFlightMovement({
         goal: horizontalGoal,
         bodyHeightFeet,
         bodyRadiusFeet,
+        costMultiplier,
       });
       const route = getSurfaceRoute(range, Math.floor(goal.x / 5), Math.floor(goal.z / 5), {
         nearFeet: horizontalGoal,
@@ -176,7 +196,9 @@ export function planPhysicalFlightMovement({
   if (!segments.length)
     throw new PhysicalRouteUnavailableError('Choose a different flight destination');
   return createPhysicalMovementPlan({
-    segments,
+    segments: geometry.movementTerrain?.active
+      ? segments.flatMap((segment) => geometry.movementTerrain.split(segment))
+      : segments,
     allowanceFeet,
     startState: { kind: 'flight', mapId },
   });

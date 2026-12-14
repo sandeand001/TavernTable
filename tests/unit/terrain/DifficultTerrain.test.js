@@ -61,6 +61,18 @@ test('difficult terrain adds an extra foot instead of multiplying an existing cr
   expect(plan(terrain.split(line(from, to, 2))).costFeet).toBe(25);
 });
 
+test('runtime narrow-space terrain merges with paint rather than stacking its extra cost', () => {
+  const terrain = context({
+    cells: [{ gridX: 1, gridY: 0 }],
+    forceDifficult: true,
+  });
+  const from = { x: 0, y: 0, z: 2.5 },
+    to = { x: 10, y: 0, z: 2.5 };
+  expect(terrain.lineCost(from, to)).toBe(20);
+  expect(plan(terrain.split(line(from, to))).costFeet).toBe(20);
+  expect(plan(terrain.split(line(from, to, 2))).costFeet).toBe(30);
+});
+
 test('spell areas and painted cells form a union, and removing a spell preserves paint', () => {
   const cells = [{ gridX: 1, gridY: 0 }];
   const area = {

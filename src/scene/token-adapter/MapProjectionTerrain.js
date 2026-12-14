@@ -774,9 +774,11 @@ export default class MapProjectionTerrain {
     mesh.name = `MapProjectionTerrain:${mapId}`;
     this.root.add(mesh);
     const waterMesh =
-      map.base !== 'floor' && !map.building
+      (map.base !== 'floor' && !map.building) ||
+      map.terrain.movementMedia?.regions.some(({ kind }) => kind === 'water')
         ? createWaterSurface({
             biomeKey: map.terrain.biome,
+            movementMedia: map.terrain.movementMedia,
             cols: map.grid.cols,
             rows: map.grid.rows,
             getHeight: (x, z) => map.terrain.heights[z][x],

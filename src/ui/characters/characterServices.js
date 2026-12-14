@@ -11,6 +11,7 @@ import CombatSession from '../../entities/characters/CombatSession.js';
 import FallingController from './FallingController.js';
 import TargetingController from './TargetingController.js';
 import { chooseFurnitureBunk } from './FurnitureChoice.js';
+import { postureChangeAvailability } from '../../entities/creatures/movement/postureClearance.js';
 
 const pendingCharacters = new WeakMap();
 
@@ -48,6 +49,8 @@ export function connectCharacterServices(gameManager, services) {
   gameManager.campaignRequests = null;
   const combat = new CombatSession({
     library: services.library,
+    standingClearance: (token, character) =>
+      postureChangeAvailability(gameManager, token, { standing: true, character }),
     getLocationId: (token) => gameManager.campaignWorld?.getLocationId(token.mapId) ?? null,
     hasToken: (token) => gameManager.placedTokens.includes(token),
     isMoving: (token) =>

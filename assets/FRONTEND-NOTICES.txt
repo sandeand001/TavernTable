@@ -114,8 +114,11 @@ Selected representative files from source packs are used in the application:
   The runtime libraries contain selected animation clips. UAL-Furniture.glb
   contains Sitting_Enter, Sitting_Exit, Sitting_Idle_Loop and Crouch_Fwd_Loop
   from the first library's root-motion rig. UAL2-Furniture.glb contains
-  LayToIdle from the second library. Both subsets retain their animation rigs
-  and contain no textures.
+  LayToIdle from the second library. The two furniture subsets retain their
+  animation rigs and contain no textures. UAL1-Locomotion.glb retains the
+  Standard reference rig/geometry and Crouch_Fwd_Loop, Crouch_Idle_Loop,
+  Swim_Fwd_Loop and Swim_Idle_Loop. Its manifest records the source/output
+  hashes and its source notice records the owned CC0 provenance.
 - Fantasy Props MegaKit by Quaternius, CC0 1.0:
   https://quaternius.itch.io/fantasy-props-megakit
   Sword, axe and pick models use embedded, reduced-resolution texture maps.

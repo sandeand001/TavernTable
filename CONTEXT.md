@@ -41,7 +41,9 @@
   restricted to its targeted map/location. Expiry, concentration, ending and Undo
   remove only the owning source. Unreviewed/conditional effects, partial changes,
   cross-area propagation and remaining movement-feature exceptions are manual
-  until the rules audit; ordinary flight and manual ropes are unchanged.
+  unless explicitly authored. Floor paint affects ground travel only; spell
+  volumes are shared by wall, flight and water/earth routes. Manual ropes retain
+  their existing transfer policy.
   Campaign effect geometry declares `areaSpace: 'campaign-feet'`; legacy local-unit
   effects scale once during world upgrade. Map-bound terrain effects can reference
   only the implicit `map-main` on legacy scenes. Public owned-token state carries
@@ -95,8 +97,12 @@
   the mover's physical width, retaining the blocker's rule-sized exclusion rather
   than inflating it for a larger mover. Flight/worker geometry cache keys include
   mover size; new queries refresh clearance without relocating saved actors.
-  Legacy grid clearance keeps its existing defaults. Special size effects,
-  squeezing/posture and remaining modifiers still belong to the open rules audit.
+  Legacy grid clearance keeps its existing defaults. Standing dimensions remain
+  declared-size policy; native prone/crawl, crouch and swim heights use trusted,
+  build-time appearance measurements, not client-provided mesh bounds. Width and
+  creature size do not shrink when posture changes. Optional authored modifiers
+  apply the validated bonus and multiplier once to each existing movement speed;
+  bonuses do not invent missing Fly, Climb, Swim or Burrow abilities.
   Existing overlaps may separate incrementally without automatic relocation,
   deeper overlap or travel through the other creature.
   Flight contours describe the current-altitude horizontal reach and project onto
@@ -153,6 +159,39 @@
   charging the climb actually completed. Any walking after landing is priced
   normally. Surface-climb prices and Drop fall heights display the nearest whole
   foot without rounding plans, eligibility, spent movement or fall damage.
+- **Squeezing**: an explicit per-token `movement.squeezing` choice, not automatic
+  routing. It uses one size smaller tactical space and the native crouch loop.
+  Prone retains crawl presentation and its measured body clearance. 2014
+  squeezing adds a separate movement foot and applies attack/Dexterity-save
+  disadvantage plus advantage against the squeezing target. 2024 squeezing is
+  non-stacking difficult terrain, without importing 2014 combat penalties.
+  Explicit terrain-ignore modifiers apply to that classification. Standing and
+  releasing Squeeze require clear, supported body space before spending movement
+  or changing conditions; they never relocate the gameplay anchor.
+- **Movement media**: optional map-owned `terrain.movementMedia` water and
+  diggable-earth boxes, authored in feet through Terrain View. Native hydrological
+  biomes also supply water above negative-height beds at surface zero.
+  Decorative water models grant no movement authority. Water occupies existing
+  clear volume; authoring does not excavate. Diggable regions authorize only
+  filled native earth, not air pockets or authored walls/rock.
+  Physical ground/air movement cannot bypass deep water's swimming requirement.
+  `swim` and `burrow` are independent saved poses, never disguised flight flags.
+  Their world anchor remains the body's bottom, as for other travel modes.
+  Swimming supports surface and underwater 3D movement, using native Quaternius
+  loops and declared Swim speed with ordinary swimming fallback. Burrow requires
+  its own ability and uses crawl presentation with an explicit surface marker;
+  it never carves a tunnel or changes map geometry. Entry, depth, travel and
+  supported exit share exact costs, one spent ledger and Dash across modes.
+  Entry/exit finish at an affordable safe pose, and saved routes never replay.
+  The host validates public movement; withheld private earth/lower-water geometry
+  is not re-inferred by player presentation. A burrowing observer sees only its
+  own marker, not hidden creatures, rooms or private underground contours.
+  Authored water surfaces remain transparent and do not intercept floor picking.
+- **Native locomotion data**: the bounded `UAL1-Locomotion.glb` subset contains
+  the already-owned CC0 Quaternius Standard crouch/swim loops. Its deterministic
+  builder records source/output hashes and provenance. Posture and cover
+  measurements regenerate/check from native skins, including protected owned
+  appearances; keys remain local and are never shipped as gameplay data.
   Drop labels identify actual height to the supported landing, not the zero
   movement charge; the tooltip explains that falling costs no movement.
   An unavailable landing stays explicitly disabled, never a claimed zero-foot fall.

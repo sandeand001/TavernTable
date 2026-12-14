@@ -111,6 +111,83 @@ test('native browser ladder modules preserve a fractional attachment across save
   expect(result.landingMapId).toBe(result.upperMapId);
 });
 
+test('the native swimming worker preserves the exact mixed-speed boundary without floor support', async ({
+  page,
+}) => {
+  const result = await page.evaluate(async () => {
+    const [{ TerrainEngine }, { PhysicalAreaWorker }, { physicalAreaSnapshot }] = await Promise.all(
+      [
+        import('/src/terrain/TerrainEngine.js'),
+        import('/src/scene/token-adapter/pathing/PhysicalAreaWorker.js'),
+        import('/src/entities/creatures/movement/physicalAreaContext.js'),
+      ]
+    );
+    const terrainEngine = new TerrainEngine(5, 5);
+    terrainEngine.configureGeometryScale(1.5);
+    terrainEngine.setMovementMedia({
+      version: 1,
+      regions: [
+        {
+          id: 'pool',
+          kind: 'water',
+          bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 25, y: 20, z: 25 } },
+        },
+      ],
+    });
+    const token = {
+      id: 'swimmer',
+      type: 'mannequin',
+      mapId: 'map-main',
+      swimActive: true,
+      world: { x: 1, y: 1, z: 1 },
+      movementSettings: { speed: 30, mode: 'walk', type: 'default' },
+    };
+    const gm = {
+      cols: 5,
+      rows: 5,
+      placedTokens: [token],
+      terrainEngine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.3 },
+    };
+    let worker, timer;
+    try {
+      return await new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('The swimming worker did not return a complete contour')),
+          15000
+        );
+        worker = new PhysicalAreaWorker({
+          onResult: (positions, _query, complete) => {
+            if (!complete) return;
+            resolve({
+              count: positions.length,
+              maximumX: Math.max(...positions.filter((_value, index) => index % 3 === 0)),
+            });
+          },
+          onError: reject,
+        });
+        worker.request('swimming', () => physicalAreaSnapshot(gm, token), {
+          tokenId: token.id,
+          start: { x: 5, y: 5, z: 5 },
+          allowanceFeet: 12,
+          mediumBudget: { allowanceFeet: 12, groundAllowanceFeet: 12, specialAllowanceFeet: 4 },
+          travelMode: 'swim',
+          creatureSize: 'medium',
+          appearanceType: 'mannequin',
+          prone: false,
+          squeezing: false,
+          occupied: [],
+        });
+      });
+    } finally {
+      clearTimeout(timer);
+      worker?.dispose();
+    }
+  });
+  expect(result.count).toBeGreaterThan(0);
+  expect(Math.abs(result.maximumX - 13)).toBeLessThanOrEqual(0.01);
+});
+
 test('the browser outline worker starts and returns shrinking physical perimeters', async ({
   page,
 }) => {

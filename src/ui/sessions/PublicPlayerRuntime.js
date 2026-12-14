@@ -244,7 +244,10 @@ export default class PublicPlayerRuntime {
         Object.assign(token, {
           name: actor.name,
           nameMode: actor.owned ? 'character' : 'custom',
-          movementSettings: { ...actor.movement },
+          movementSettings: {
+            ...actor.movement,
+            ...(actor.flags.squeezing ? { squeezing: true } : {}),
+          },
           conditions: actor.flags.prone ? ['prone'] : [],
           publicPortraitImage: actor.portraitImage,
           publicWeaponVisual: actor.weaponVisual ?? null,
@@ -269,7 +272,12 @@ export default class PublicPlayerRuntime {
         world: { ...presented.pose.world },
         facingAngle: presented.facingAngle,
         flightActive: presented.pose.kind === 'flight',
-        movementSettings: { ...actor.movement },
+        swimActive: presented.pose.kind === 'swim',
+        burrowActive: presented.pose.kind === 'burrow',
+        movementSettings: {
+          ...actor.movement,
+          ...(actor.flags.squeezing ? { squeezing: true } : {}),
+        },
         conditions: actor.flags.prone ? ['prone'] : [],
         publicPortraitImage: actor.portraitImage,
         publicWeaponVisual: actor.weaponVisual ?? null,
@@ -552,7 +560,11 @@ export default class PublicPlayerRuntime {
           gridY: Math.floor(actor.world.z / map.grid.tileWorldSize),
           world: { ...actor.world },
           facingAngle: actor.facingAngle,
-          movementSettings: { mode: 'walk', type: 'default' },
+          movementSettings: {
+            mode: 'walk',
+            type: 'default',
+            ...(actor.squeezing ? { squeezing: true } : {}),
+          },
           conditions: actor.prone ? ['prone'] : [],
           publicSizeMultiplier: actor.sizeMultiplier,
           publicWeaponVisual: actor.weaponVisual ?? null,
@@ -579,6 +591,7 @@ export default class PublicPlayerRuntime {
       });
       await adapter.refreshTokenWeapon?.(entry.token);
       await adapter.updatePresentationToken(entry.token, {
+        ...(actor.squeezing === true ? { squeezing: true } : {}),
         world: actor.world,
         facingAngle: actor.facingAngle,
         poseKind: actor.poseKind,

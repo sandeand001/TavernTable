@@ -241,6 +241,7 @@ class PublishedMaps {
                 facingAngle: token.facingAngle,
                 poseKind: token.pose.kind,
                 prone: conditionsFor(token, library).includes('prone'),
+                ...(token.movement.squeezing === true ? { squeezing: true } : {}),
                 sizeMultiplier: sizeMultiplier(token),
                 ...(weapon ? { weaponVisual: weapon } : {}),
                 ...(hold ? { hold } : {}),
@@ -582,6 +583,7 @@ class PublishedMaps {
     }));
     const visibility = playerCreatureVisibility({
       world,
+      library,
       creatures,
       ownedIds,
       publishedIds: maps.map((map) => map.id),
@@ -758,6 +760,9 @@ class PublishedMaps {
         flags: {
           prone: (character?.conditions || token.conditions || []).includes('prone'),
           flightActive: token.pose.kind === 'flight',
+          ...(token.pose.kind === 'swim' ? { swimActive: true } : {}),
+          ...(token.pose.kind === 'burrow' ? { burrowActive: true } : {}),
+          ...(token.movement.squeezing === true ? { squeezing: true } : {}),
         },
       };
     });

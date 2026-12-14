@@ -1,7 +1,7 @@
 // @ts-check
 
 /** @typedef {{ x: number, y: number, z: number }} PhysicalPoint */
-/** @typedef {{ kind: 'ground' | 'grip' | 'flight', mapId?: string, surfaceId?: string, traversalId?: string }} PhysicalStopState */
+/** @typedef {{ kind: 'ground' | 'grip' | 'flight' | 'swim' | 'burrow', mapId?: string, surfaceId?: string, traversalId?: string }} PhysicalStopState */
 /**
  * @typedef {Object} PhysicalSegmentInput
  * @property {'line' | 'cubic'} kind
@@ -321,7 +321,7 @@ function copyPoint(point) {
 
 /** @param {PhysicalStopState} state */
 function copyStopState(state) {
-  if (!state || !['ground', 'grip', 'flight'].includes(state.kind))
+  if (!state || !['ground', 'grip', 'flight', 'swim', 'burrow'].includes(state.kind))
     throw new Error('Physical movement requires a valid safe-stop state');
   for (const key of ['mapId', 'surfaceId', 'traversalId'])
     if (state[key] !== undefined && (typeof state[key] !== 'string' || !state[key]))

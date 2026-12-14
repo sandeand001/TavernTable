@@ -1,6 +1,7 @@
 import { UndergroundConstructionView } from '../../scene/terrain/UndergroundConstructionView.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import HearthfoldWallControls from './HearthfoldWallControls.js';
+import MovementMediaControls from './MovementMediaControls.js';
 
 export default class TerrainViewControls {
   constructor({ root, gameManager }) {
@@ -28,6 +29,9 @@ export default class TerrainViewControls {
       const walls = document.createElement('div');
       root.append(walls);
       this.walls = new HearthfoldWallControls({ root: walls, gameManager });
+      const media = document.createElement('div');
+      root.append(media);
+      this.media = new MovementMediaControls({ root: media, gameManager });
     }
   }
 
@@ -36,6 +40,7 @@ export default class TerrainViewControls {
     this.unsubscribe();
     this.view.dispose();
     this.walls?.dispose();
+    this.media?.dispose();
     this.root.replaceChildren();
   }
 }

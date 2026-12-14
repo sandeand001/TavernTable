@@ -1,4 +1,8 @@
-import { getTokenConditions } from '../../../entities/creatures/TokenMovement.js';
+import {
+  getTokenConditions,
+  getTokenPosture,
+  getTokenTravelMode,
+} from '../../../entities/creatures/TokenMovement.js';
 import {
   PRONE_ANIMATION_KEYS,
   PRONE_TRANSITION_BLEND_SECONDS,
@@ -8,6 +12,13 @@ import { FEET_PER_GRID_SQUARE } from '../../../config/TokenMovementConfig.js';
 import { navigationGeometry } from '../../../entities/creatures/movement/surfaceGeometry.js';
 
 const POSE_CLEARANCE_FEET = 1e-4;
+const GROUNDED_POSE_KEYS = new Set([
+  ...PRONE_ANIMATION_KEYS,
+  'squeezeIdle',
+  'squeezeWalk',
+  'swim',
+  'swimIdle',
+]);
 
 function fitProneBody(geometry, bounds, anchor, previous, covers, response) {
   // Fit the rendered body while keeping its unchanged game point inside the footprint.
@@ -103,6 +114,14 @@ function fitProneBody(geometry, bounds, anchor, previous, covers, response) {
 // -- Persistent pose and voluntary recovery --
 function syncProneState(token) {
   if (!this._tokenAnimationData.has(token) || this.isMovementInProgress(token)) return;
+  if (['swim', 'burrow'].includes(getTokenTravelMode(token))) {
+    this.syncMediumState(token);
+    return;
+  }
+  if (getTokenPosture(token) === 'squeeze') {
+    this.syncPostureState(token);
+    return;
+  }
   if (token.flightActive) {
     this._setAnimation(token, 'hover', { fadeIn: 0.25, fadeOut: 0.25 });
     this._movementRangeDirty = true;
@@ -195,10 +214,10 @@ function _neutralizeProneRoot(token, roots) {
   const data = this._tokenAnimationData.get(token);
   const state = this._movementStates.get(token);
   const mesh = state?.mesh || token.__threeMesh;
-  const active = PRONE_ANIMATION_KEYS.has(data?.current);
+  const active = GROUNDED_POSE_KEYS.has(data?.current);
   let supportWeight = active ? 1 : 0;
   if (!active && data?.current === 'idle') {
-    for (const key of PRONE_ANIMATION_KEYS) {
+    for (const key of GROUNDED_POSE_KEYS) {
       const action = data.actions[key];
       if (action?.isScheduled?.()) supportWeight += action.getEffectiveWeight();
     }
@@ -254,7 +273,7 @@ function _neutralizeProneRoot(token, roots) {
       : Math.min(Math.max(fitTime - previousTime, 0) / PRONE_TRANSITION_BLEND_SECONDS, 1);
   const surface = state?.surfaceMotion;
   const riser = surface && Math.abs(surface.start.y - surface.target.y) > 1e-6;
-  if (gm.terrainEngine?.geometry && !riser) {
+  if (gm.terrainEngine?.geometry && !riser && getTokenTravelMode(token) === 'ground') {
     let context = data.proneGrounding.clearance;
     const coverBounds = () =>
       (

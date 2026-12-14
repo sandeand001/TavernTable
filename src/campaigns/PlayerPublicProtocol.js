@@ -150,6 +150,7 @@ export function validatePlayerAssets(assets) {
       !only(map.terrain, [
         'heights',
         'difficultTerrain',
+        'movementMedia',
         'biome',
         'seed',
         'constructionVariant',
@@ -813,15 +814,22 @@ export function validateBudget(budget) {
 function validateMotionWaypoint(step, previous, kind, maps) {
   if (step.trajectory === undefined) return validatePlayerPlacement(step, maps);
   if (
-    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory']) ||
-    kind !== 'walk'
+    !only(step, ['mapId', 'gridX', 'gridY', 'facingAngle', 'pose', 'trajectory', 'pace']) ||
+    !['walk', 'swim', 'burrow'].includes(kind) ||
+    (step.pace !== undefined &&
+      (!['swim', 'burrow'].includes(kind) ||
+        !Number.isFinite(step.pace) ||
+        step.pace < 1 ||
+        step.pace > 100))
   )
     invalid('The physical walking waypoint is invalid');
   const { trajectory, ...placement } = step;
+  delete placement.pace;
   validatePlayerPlacement(placement, maps);
   if (
     !only(trajectory, ['kind', 'control1', 'control2']) ||
-    !['line', 'cubic'].includes(trajectory.kind)
+    !['line', 'cubic'].includes(trajectory.kind) ||
+    (kind !== 'walk' && trajectory.kind !== 'line')
   )
     invalid('The physical walking trajectory is invalid');
   if (trajectory.kind === 'line') {
@@ -844,7 +852,7 @@ function validateMotionWaypoint(step, previous, kind, maps) {
 export function validatePlayerMotion(motion, maps = null) {
   if (
     !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
-    !['walk', 'fly', 'fall', 'traverse'].includes(motion.kind) ||
+    !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
     motion.completed !== true ||
     (motion.continuing !== undefined && typeof motion.continuing !== 'boolean') ||
     !Array.isArray(motion.route) ||
@@ -864,7 +872,7 @@ export function validatePlayerMotion(motion, maps = null) {
 export function validateLivePlayerMotion(motion, maps = null) {
   if (
     !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
-    !['walk', 'fly', 'fall', 'traverse'].includes(motion.kind) ||
+    !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
     !(
       (motion.completed === false && motion.continuing === true) ||
       (motion.completed === true && motion.continuing !== true)
@@ -1025,6 +1033,7 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
     validatePlayerMotion(receipt.motion, maps);
     const endpoint = { ...receipt.route.at(-1) };
     delete endpoint.trajectory;
+    delete endpoint.pace;
     if (
       !feet(receipt.costFeet) ||
       !receipt.budget ||
@@ -1290,6 +1299,7 @@ function validateLogicalGlimpses(glimpses) {
           'facingAngle',
           'poseKind',
           'prone',
+          'squeezing',
           'sizeMultiplier',
           'weaponVisual',
           'hold',
@@ -1304,8 +1314,11 @@ function validateLogicalGlimpses(glimpses) {
         (hasPose && !poseFields.every((key) => Object.hasOwn(actor, key))) ||
         (actor.facingAngle !== undefined && !Number.isFinite(actor.facingAngle)) ||
         (actor.poseKind !== undefined &&
-          !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(actor.poseKind)) ||
+          !['ground', 'flight', 'wall', 'ledge', 'grip', 'swim', 'burrow'].includes(
+            actor.poseKind
+          )) ||
         (actor.prone !== undefined && typeof actor.prone !== 'boolean') ||
+        (actor.squeezing !== undefined && typeof actor.squeezing !== 'boolean') ||
         (actor.sizeMultiplier !== undefined &&
           (!Number.isFinite(actor.sizeMultiplier) || actor.sizeMultiplier <= 0)) ||
         (actor.weaponVisual !== undefined && !isWeaponVisual(actor.weaponVisual)) ||
@@ -1461,9 +1474,12 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !only(actor.movement, ['mode', 'type']) ||
       !['walk', 'run'].includes(actor.movement.mode) ||
       !['default', 'drunk'].includes(actor.movement.type) ||
-      !only(actor.flags, ['prone', 'flightActive']) ||
+      !only(actor.flags, ['prone', 'flightActive', 'swimActive', 'burrowActive', 'squeezing']) ||
       typeof actor.flags.prone !== 'boolean' ||
-      typeof actor.flags.flightActive !== 'boolean'
+      typeof actor.flags.flightActive !== 'boolean' ||
+      ['swimActive', 'burrowActive', 'squeezing'].some(
+        (key) => actor.flags[key] !== undefined && typeof actor.flags[key] !== 'boolean'
+      )
     )
       invalid();
     validatePlayerPlacement(
@@ -1565,7 +1581,13 @@ export function validatePlayerState(state, { cachedAssets = null } = {}) {
       !object(token.economy) ||
       !Array.isArray(token.availableActions) ||
       typeof token.canUndo !== 'boolean' ||
-      !only(token.movement, ['spentFeet', 'remainingFeet', 'allowanceFeet']) ||
+      !only(token.movement, [
+        'spentFeet',
+        'remainingFeet',
+        'allowanceFeet',
+        'groundAllowanceFeet',
+        'specialAllowanceFeet',
+      ]) ||
       !Object.values(token.movement).every(feet) ||
       (token.walkingMetric !== undefined && !['grid', 'physical'].includes(token.walkingMetric))
     )

@@ -2,7 +2,9 @@ import {
   facingAngleFromDirection,
   getTokenConditions,
   getTokenMovementSettings,
-  creatureBodyDimensions,
+  getTokenBodyDimensions,
+  groundMovementCostMultiplier,
+  movementTerrainPolicy,
 } from '../../../entities/creatures/TokenMovement.js';
 import {
   buildSurfaceRange,
@@ -49,9 +51,11 @@ function getTokenSurfaceRange(
   const combat = gm.characterServices?.combat;
   const settings = getTokenMovementSettings(token);
   const distanceMetric = movementMetricFor(gm, token);
-  const dimensions = creatureBodyDimensions(
-    distanceMetric === 'physical' ? (token.creatureSize ?? 'medium') : 'medium'
-  );
+  const ruleset = gm.characterServices?.library?.ruleset ?? '2014';
+  const dimensions = getTokenBodyDimensions(token, null, {
+    size: distanceMetric === 'physical' ? (token.creatureSize ?? 'medium') : 'medium',
+  });
+  const policy = movementTerrainPolicy(token, { ruleset });
   const available = gm.playerInput
     ? publicAllowance
     : combat?.active
@@ -73,6 +77,8 @@ function getTokenSurfaceRange(
       arrivingFurniture,
       bodyHeightFeet: dimensions.height,
       bodyRadiusFeet: dimensions.width / 2,
+      movementPolicy: policy,
+      avoidDeepWater: distanceMetric === 'physical',
       ...(distanceMetric === 'physical'
         ? {
             occupied,
@@ -103,6 +109,7 @@ function getTokenSurfaceRange(
           )
         : null,
     prone: getTokenConditions(token).includes('prone'),
+    costMultiplier: groundMovementCostMultiplier(token, ruleset),
     canTraverse: furnitureTraversal(furniture, {
       distanceMetric,
       start: { gridX: token.gridX, gridY: token.gridY, world },
@@ -123,6 +130,8 @@ function getTokenSurfaceRange(
     prepareSurfacePoint(cell, gm.spatial);
   }
   range.mode = settings.mode;
+  range.squeezing = settings.squeezing === true;
+  range.movementPolicy = policy;
   range.visibleLayers = gm.terrainEngine.visibleLayers;
   return range;
 }
@@ -178,6 +187,7 @@ function requestSurfaceMovement(token, destination, range) {
         bodyHeightFeet: range.bodyHeightFeet,
         bodyRadiusFeet: range.bodyRadiusFeet,
         prone: range.prone,
+        costMultiplier: range.costMultiplier,
         isOccupied: range.isOccupied,
         canTraverse: range.canTraverse,
         incomingDirection: { x: Math.cos(token.facingAngle), z: -Math.sin(token.facingAngle) },
@@ -302,24 +312,27 @@ function beginSurfaceSegment(state, job) {
   const drunk = job.settings.type === 'drunk';
   const clip = job.range.prone
     ? 'crawl'
-    : drunk
-      ? run
-        ? 'drunkRunForward'
-        : 'drunkWalk'
-      : run
-        ? 'run'
-        : 'walk';
+    : job.range.squeezing
+      ? 'squeezeWalk'
+      : drunk
+        ? run
+          ? 'drunkRunForward'
+          : 'drunkWalk'
+        : run
+          ? 'run'
+          : 'walk';
   if (!data.actions[clip])
     throw new Error(`The required ${clip} movement animation is unavailable`);
-  const speed = job.range.prone
-    ? data.profile.walkSpeed
-    : drunk
-      ? run
-        ? data.profile.drunkRunSpeed
-        : data.profile.drunkWalkSpeed
-      : run
-        ? data.profile.runSpeed
-        : data.profile.walkSpeed;
+  const speed =
+    job.range.prone || job.range.squeezing
+      ? data.profile.walkSpeed
+      : drunk
+        ? run
+          ? data.profile.drunkRunSpeed
+          : data.profile.drunkWalkSpeed
+        : run
+          ? data.profile.runSpeed
+          : data.profile.walkSpeed;
   if (!Number.isFinite(speed) || speed <= 0)
     throw new Error('The movement animation pace is invalid');
   job.current = point;
@@ -341,7 +354,7 @@ function beginSurfaceSegment(state, job) {
       ? point.physicalSegment
         ? createApprovedWalkingSegment(point.physicalSegment, {
             feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
-            speed: speed / (job.range.prone ? 2 : 1),
+            speed: speed / (job.range.prone || job.range.squeezing ? 2 : 1),
             incomingDirection: {
               x: Math.cos(state.token.facingAngle),
               z: -Math.sin(state.token.facingAngle),
@@ -350,7 +363,7 @@ function beginSurfaceSegment(state, job) {
         : createWalkingSegment(start, point.world, {
             geometry: job.range.geometry,
             feetPerWorld: FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize,
-            speed: speed / (job.range.prone ? 2 : 1),
+            speed: speed / (job.range.prone || job.range.squeezing ? 2 : 1),
             bodyHeightFeet: job.range.bodyHeightFeet,
             bodyRadiusFeet: job.range.bodyRadiusFeet,
             isOccupied: job.range.isOccupied,
@@ -368,7 +381,11 @@ function beginSurfaceSegment(state, job) {
     target: point.world,
     elapsed: 0,
     duration:
-      walking?.duration ?? Math.max((Math.hypot(dx, dz) / speed) * (job.range.prone ? 2 : 1), 0.16),
+      walking?.duration ??
+      Math.max(
+        (Math.hypot(dx, dz) / speed) * (job.range.prone || job.range.squeezing ? 2 : 1),
+        0.16
+      ),
     walking,
     animationKey: clip,
     followSurface,

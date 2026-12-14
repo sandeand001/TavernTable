@@ -239,12 +239,19 @@ export function physicalSegmentSight(start, end, obstacles) {
   });
 }
 
-export function physicalCreatureSight(observerFeet, targetFeet, obstacles) {
+export function physicalCreatureSight(
+  observerFeet,
+  targetFeet,
+  obstacles,
+  { observerEyeFeet = 4, targetHeightFeet = 5 } = {}
+) {
   if (!finitePoint(observerFeet) || !finitePoint(targetFeet))
     throw new Error('Campaign sight requires valid physical creature positions');
   if (!Array.isArray(obstacles)) throw new Error('Campaign sight requires physical obstacles');
-  const start = { ...observerFeet, y: observerFeet.y + 4 };
-  return [2.5, 4.5].some((height) => {
+  if (![observerEyeFeet, targetHeightFeet].every((value) => Number.isFinite(value) && value > 0))
+    throw new Error('Creature sight requires positive body and eye heights');
+  const start = { ...observerFeet, y: observerFeet.y + observerEyeFeet };
+  return [targetHeightFeet * 0.5, targetHeightFeet * 0.9].some((height) => {
     const end = { ...targetFeet, y: targetFeet.y + height };
     if (Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z) < 1e-7) return true;
     return physicalSegmentSight(start, end, obstacles);

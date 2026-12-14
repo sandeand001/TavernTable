@@ -1,11 +1,20 @@
 import { FEET_PER_GRID_SQUARE, MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
-import { creatureBodyDimensions, creatureOccupancyRadius } from '../TokenMovement.js';
+import {
+  creatureBodyDimensions,
+  creatureOccupancyRadius,
+  getTokenBodyDimensions,
+  getTokenSpaceSize,
+} from '../TokenMovement.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../../terrain/SurfaceNavigation.js';
 import { FootprintIndex } from '../../../terrain/FootprintIndex.js';
 import { boundsIntersectSolid, sweptBodyIntersectsSolid } from '../../../terrain/ConvexGeometry.js';
 import { sameBunkBed } from '../BunkOccupancy.js';
 import { blocksCreatureMovement } from '../../../terrain/PlaceableCollision.js';
 import { createMovementTerrainResolver } from './movementTerrain.js';
+import {
+  createMovementMediaContext,
+  waterRequiresSwimming,
+} from '../../../terrain/MovementMedia.js';
 
 export function prepareSurfacePoint(cell, spatial) {
   const unit = spatial.tileWorldSize / FEET_PER_GRID_SQUARE;
@@ -51,13 +60,17 @@ export function movementOccupants(gm, token, positionOf, bunk = null) {
     .map((other) => {
       const position = positionOf(other);
       const remote = gm.campaignWorld && other.mapId !== gm.campaignMapId;
+      const body = getTokenBodyDimensions(other);
       return {
         gridX: remote ? Math.floor(position.x / gm.spatial.tileWorldSize) : other.gridX,
         gridY: remote ? Math.floor(position.z / gm.spatial.tileWorldSize) : other.gridY,
         xFeet: position.x * scale,
         zFeet: position.z * scale,
-        heightFeet: position.y * scale,
+        heightFeet: position.y * scale + body.bottomOffsetFeet,
         creatureSize: other.creatureSize ?? 'medium',
+        spaceSize: getTokenSpaceSize(other),
+        bodyHeightFeet: body.height,
+        bodyWidthFeet: body.width,
       };
     });
 }
@@ -73,11 +86,34 @@ export function navigationGeometry(
     arrivingFurniture = null,
     bodyHeightFeet = 5,
     bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
+    movementPolicy = null,
+    avoidDeepWater = false,
+    avoidWater = false,
   } = {}
 ) {
   const world = gm.campaignWorld;
+  const state = (avoidDeepWater || avoidWater) && gm.terrainEngine.save?.();
+  const map =
+    (avoidDeepWater || avoidWater) &&
+    (world?.getMapSnapshot(gm.campaignMapId) ??
+      (state
+        ? {
+            grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial.tileWorldSize },
+            terrain: {
+              ...state,
+              biome: state.biomeKey,
+              worldElevationUnit: gm.spatial.elevationUnit,
+            },
+          }
+        : null));
+  const media = map ? createMovementMediaContext(map, gm.terrainEngine.geometry) : null;
+  const waterBlocked = (bounds) =>
+    avoidWater &&
+    media?.regions.some(
+      ({ kind, bounds: water }) => kind === 'water' && boundsIntersectSolid(bounds, water, 1e-7)
+    );
   const mapId = gm.campaignMapId;
-  const movementTerrain = createMovementTerrainResolver(gm);
+  const movementTerrain = createMovementTerrainResolver(gm, movementPolicy);
   const unit = gm.spatial.tileWorldSize / 5;
   if (![bodyHeightFeet, bodyRadiusFeet].every((value) => Number.isFinite(value) && value > 0))
     throw new Error('Movement geometry requires finite, positive body dimensions');
@@ -88,8 +124,8 @@ export function navigationGeometry(
     if (![other.xFeet, other.zFeet, other.heightFeet, height].every(Number.isFinite) || height <= 0)
       throw new Error('Movement occupancy requires finite positions and positive body heights');
     // Keep the blocker's footprint exact; sweeps already include the body radius.
-    const radius = creatureOccupancyRadius(other.creatureSize ?? 'medium', {
-      bodyWidthFeet: dimensions.width,
+    const radius = creatureOccupancyRadius(other.spaceSize ?? other.creatureSize ?? 'medium', {
+      bodyWidthFeet: other.bodyWidthFeet ?? dimensions.width,
       moverWidthFeet: bodyRadiusFeet * 2,
     });
     return {
@@ -304,6 +340,7 @@ export function navigationGeometry(
     },
     mayOccupy(point, height = bodyHeightFeet) {
       refresh();
+      if (avoidDeepWater && waterRequiresSwimming(media, point, height)) return false;
       const bounds = bodyAt(point, height);
       return (
         gm.terrainEngine.geometry.isGroundSpaceClear(bounds, point.y + MAX_STEP_HEIGHT_FEET) &&
@@ -511,11 +548,21 @@ export function navigationGeometry(
         world.toMapPosition(mapId, physical.positionFeet).y / unit > support.heightFeet + 1e-6
       )
         support = null;
+      if (
+        support &&
+        avoidDeepWater &&
+        waterRequiresSwimming(media, { x, y: support.heightFeet, z }, bodyHeightFeet)
+      )
+        support = null;
       return remember(supports, key, support);
     },
     isSpaceClear(bounds) {
       refresh();
-      return gm.terrainEngine.geometry.isSpaceClear(bounds) && obstaclesClear(bounds);
+      return (
+        !waterBlocked(bounds) &&
+        gm.terrainEngine.geometry.isSpaceClear(bounds) &&
+        obstaclesClear(bounds)
+      );
     },
     isSweptGroundSpaceClear(start, end, radius, bottom, top, belowFeet) {
       refresh();
@@ -542,6 +589,7 @@ export function navigationGeometry(
         },
         max: { x: Math.max(start.x, end.x) + radius, y: top, z: Math.max(start.z, end.z) + radius },
       };
+      if (waterBlocked(bounds)) return false;
       const clear =
         belowFeet === null
           ? gm.terrainEngine.geometry.isSweptSpaceClear(start, end, radius, bottom, top)

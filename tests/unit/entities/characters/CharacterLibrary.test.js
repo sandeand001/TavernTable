@@ -294,6 +294,51 @@ test('NPC movement speeds remain editable and explicit zero survives a current b
   expect(library.get(imported).npcStatBlock).toEqual(source);
 });
 
+test.each(['2014', '2024'])(
+  '%s explicit movement modifiers persist without changing base speeds or granting missing abilities',
+  (ruleset) => {
+    const options = { ruleset, catalog, storage: localStorage };
+    const library = new CharacterLibrary(options);
+    const id = library.create('Modified explorer');
+    const movementModifiers = {
+      speedBonusFeet: 10,
+      speedMultiplier: 0.5,
+      ignoreNonmagicalDifficultTerrain: true,
+    };
+    library.edit(id, {
+      speed: 35,
+      swimSpeed: 30,
+      climbSpeed: 20,
+      burrowSpeed: 10,
+      movementModifiers,
+    });
+    const reopened = new CharacterLibrary(options);
+    const imported = reopened.import(reopened.export(id));
+    for (const characterId of [id, imported]) {
+      expect(reopened.get(characterId)).toMatchObject({
+        speed: 35,
+        swimSpeed: 30,
+        climbSpeed: 20,
+        burrowSpeed: 10,
+        movementModifiers,
+      });
+      expect(reopened.stats(characterId).movementSpeeds).toEqual({
+        walk: 22,
+        swim: 20,
+        climb: 15,
+        burrow: 10,
+      });
+    }
+    const before = reopened.get(id);
+    expect(() => reopened.edit(id, { movementModifiers: { speedMultiplier: -1 } })).toThrow(
+      /movement|multiplier/i
+    );
+    expect(reopened.get(id)).toEqual(before);
+    reopened.edit(id, { movementModifiers: { speedMultiplier: 0 } });
+    expect(reopened.stats(id).movementSpeeds).toEqual({});
+  }
+);
+
 test.each([
   ['swimSpeed', -1],
   ['climbSpeed', 1.5],

@@ -15,7 +15,7 @@ import {
   useSlowFall,
   applyFall,
 } from './combat/falling.js';
-import { movementSpeed } from '../../rules/flight.js';
+import { movementSpeed, movementSpeeds } from '../../rules/flight.js';
 import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
@@ -61,13 +61,17 @@ export default class CombatSession {
     isSceneMoving = () => false,
     hasToken = () => true,
     getLocationId = () => null,
+    standingClearance = () => ({ allowed: true, reason: '' }),
   }) {
+    if (typeof standingClearance !== 'function')
+      throw new Error('Standing requires a valid clearance validator');
     this.library = library;
     this.isMoving = isMoving;
     this.isSceneMoving = isSceneMoving;
     this.lastSceneMoving = false;
     this.hasToken = hasToken;
     this.getLocationId = getLocationId;
+    this.standingClearance = standingClearance;
     this.active = false;
     this.activeToken = null;
     this.turn = 0;
@@ -1028,7 +1032,18 @@ export default class CombatSession {
 
   // -- Committed movement --
   standingAvailability(token, characterSnapshot = null) {
-    return standingAvailability(this, token, characterSnapshot);
+    const availability = standingAvailability(this, token, characterSnapshot);
+    if (!availability.allowed) return availability;
+    const clearance = this.standingClearance(token, this._characterFor(token, characterSnapshot));
+    if (
+      !clearance ||
+      typeof clearance.allowed !== 'boolean' ||
+      typeof clearance.reason !== 'string'
+    )
+      throw new Error('The standing clearance validator returned an invalid result');
+    return clearance.allowed
+      ? availability
+      : { ...availability, allowed: false, reason: clearance.reason };
   }
 
   standUp(token) {
@@ -1068,9 +1083,22 @@ export default class CombatSession {
   }
 
   climbingMovementBudget(token, characterSnapshot = null) {
+    const { allowanceFeet, groundAllowanceFeet, specialAllowanceFeet } = this.specialMovementBudget(
+      token,
+      'climb',
+      characterSnapshot
+    );
+    return { allowanceFeet, groundAllowanceFeet, climbAllowanceFeet: specialAllowanceFeet };
+  }
+
+  specialMovementBudget(token, mode, characterSnapshot = null) {
+    if (!['climb', 'swim', 'burrow'].includes(mode))
+      throw new Error('Choose Climb, Swim or Burrow for a special movement budget');
     const character = this._characterFor(token, characterSnapshot);
     const state = this._state(token);
-    const speed = movementSpeed(character, 'climb');
+    const speeds = movementSpeeds(character);
+    const special = mode === 'climb' ? speeds.climb : mode === 'swim' ? speeds.swim : speeds.burrow;
+    const speed = mode === 'burrow' ? special : Math.max(speeds.ground, special);
     const allowed =
       (!this.active || this.activeToken === token) &&
       !this.library.rules.movementImpaired(character);
@@ -1078,11 +1106,10 @@ export default class CombatSession {
     const bonus = this.active ? state.movementBonus : 0;
     const remaining = (base) =>
       allowed ? remainingMovementFeet(Math.max(0, base * factor + bonus), state.movementSpent) : 0;
-    const climb = character.climbSpeed ?? 0;
     return {
-      allowanceFeet: remaining(speed),
-      groundAllowanceFeet: remaining(character.speed),
-      climbAllowanceFeet: climb > 0 ? remaining(climb) : 0,
+      allowanceFeet: mode === 'burrow' && special === 0 ? 0 : remaining(speed),
+      groundAllowanceFeet: remaining(speeds.ground),
+      specialAllowanceFeet: special > 0 ? remaining(special) : 0,
     };
   }
 

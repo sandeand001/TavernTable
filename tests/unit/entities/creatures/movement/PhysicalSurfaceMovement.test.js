@@ -16,7 +16,11 @@ import {
   createPhysicalMovementPlan,
   samplePhysicalMovement,
 } from '../../../../../src/entities/creatures/physicalMovementPath.js';
-import { facingAngleFromDirection } from '../../../../../src/entities/creatures/TokenMovement.js';
+import {
+  facingAngleFromDirection,
+  getTokenBodyDimensions,
+  groundMovementCostMultiplier,
+} from '../../../../../src/entities/creatures/TokenMovement.js';
 import CampaignWorld from '../../../../../src/campaigns/CampaignWorld.js';
 import { prepareHearthfoldCityResidencesLayout } from '../../../../../src/campaigns/HearthfoldCityResidencesReview.js';
 import { sceneState } from '../../../../helpers/sceneState.js';
@@ -29,6 +33,63 @@ import {
 function geometry(widthFeet = 120, depthFeet = 120) {
   return new TerrainGeometry({ widthFeet, depthFeet, getTerrainHeightFeet: () => 0 });
 }
+
+test.each([
+  { creatureSize: 'medium', conditions: ['prone'], squeezing: false, ceilingFeet: 2 },
+  { creatureSize: 'large', conditions: [], squeezing: true, ceilingFeet: 6.5 },
+])(
+  '$creatureSize posture clears the measured low route without changing size or movement prices',
+  ({ creatureSize, conditions, squeezing, ceilingFeet }) => {
+    const terrain = geometry();
+    terrain.addSolid({
+      id: 'low-roof',
+      bounds: {
+        min: { x: 10, y: ceilingFeet, z: 0 },
+        max: { x: 120, y: ceilingFeet + 1, z: 120 },
+      },
+    });
+    const token = {
+      type: 'mannequin',
+      creatureSize,
+      conditions,
+      movementSettings: { mode: 'walk', type: 'default', squeezing },
+    };
+    const from = { x: 7.5, y: 0, z: 12.5 },
+      goal = { x: 12.5, y: 0, z: 12.5 };
+    const normal = getTokenBodyDimensions({
+      ...token,
+      conditions: [],
+      movementSettings: { ...token.movementSettings, squeezing: false },
+    });
+    expect(() =>
+      planPhysicalSurfaceMovement({
+        geometry: terrain,
+        start: from,
+        goal,
+        allowanceFeet: 10,
+        mapId: 'map-main',
+        bodyHeightFeet: normal.height,
+        bodyRadiusFeet: normal.width / 2,
+      })
+    ).toThrow('clear supported');
+    const body = getTokenBodyDimensions(token);
+    const plan = planPhysicalSurfaceMovement({
+      geometry: terrain,
+      start: from,
+      goal,
+      allowanceFeet: 10,
+      mapId: 'map-main',
+      bodyHeightFeet: body.height,
+      bodyRadiusFeet: body.width / 2,
+      prone: conditions.includes('prone'),
+      costMultiplier: groundMovementCostMultiplier(token, '2014'),
+    });
+    expect(plan.status).toBe('complete');
+    expect(plan.endpoint).toEqual(goal);
+    expect(plan.costFeet).toBeCloseTo(10, 8);
+    expect(token.creatureSize).toBe(creatureSize);
+  }
+);
 
 function physicalRange(terrain, start, speedFeet = 30, prone = false) {
   return buildSurfaceRange({

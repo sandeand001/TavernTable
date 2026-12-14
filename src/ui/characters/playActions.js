@@ -1,4 +1,7 @@
-import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
+import {
+  getTokenConditions,
+  getTokenMovementSettings,
+} from '../../entities/creatures/TokenMovement.js';
 import { combatVisualForUse } from '../../entities/characters/combat/ActionVisuals.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 
@@ -13,7 +16,10 @@ export async function rollForSheet(
     request.check &&
     (context.rollMode === 'disadvantage' ||
       request.disadvantage === true ||
-      (request.attack && getTokenConditions(context.token).includes('prone')));
+      (request.attack && getTokenConditions(context.token).includes('prone')) ||
+      ((request.attack || request.saveAbility === 'dex') &&
+        getTokenMovementSettings(context.token).squeezing === true &&
+        context.services.library.ruleset === '2014'));
   const mode = advantage === disadvantage ? 'normal' : advantage ? 'advantage' : 'disadvantage';
   const token = context.token;
   const characterId = context.characterId;

@@ -20,6 +20,8 @@ import { installClimbMethods } from './token-adapter/movement/ClimbPhases.js';
 import { installWallMovementMethods } from './token-adapter/movement/WallMovement.js';
 import { installFallMethods } from './token-adapter/movement/FallPhases.js';
 import { installProneMotionMethods } from './token-adapter/movement/ProneMotion.js';
+import { installPostureMotionMethods } from './token-adapter/movement/PostureMotion.js';
+import { installMediumMotionMethods } from './token-adapter/movement/MediumMotion.js';
 import { installFallingRulesMotionMethods } from './token-adapter/movement/FallingRulesMotion.js';
 import { installFlightMotionMethods } from './token-adapter/movement/FlightMotion.js';
 import { installSurfaceMotionMethods } from './token-adapter/movement/SurfaceMotion.js';
@@ -256,7 +258,10 @@ export class Token3DAdapter {
     return this._ensureTokenMesh(tokenEntry, scene, { recordOrientation: !checkpoint });
   }
 
-  async updatePresentationToken(token, { world, facingAngle, poseKind, prone, hold = null }) {
+  async updatePresentationToken(
+    token,
+    { world, facingAngle, poseKind, prone, squeezing = false, hold = null }
+  ) {
     const attached = ['wall', 'ledge', 'grip'].includes(poseKind);
     if (
       token?.presentationOnly !== true ||
@@ -264,8 +269,9 @@ export class Token3DAdapter {
       !world ||
       !['x', 'y', 'z'].every((axis) => Number.isFinite(world[axis])) ||
       !Number.isFinite(facingAngle) ||
-      !['ground', 'flight', 'wall', 'ledge', 'grip'].includes(poseKind) ||
+      !['ground', 'flight', 'wall', 'ledge', 'grip', 'swim', 'burrow'].includes(poseKind) ||
       typeof prone !== 'boolean' ||
+      typeof squeezing !== 'boolean' ||
       (!attached && hold !== null) ||
       (attached &&
         (!hold ||
@@ -277,8 +283,16 @@ export class Token3DAdapter {
     this.clearOpeningHoldVisual(token);
     delete token.surfaceHold;
     token.world = { ...world };
+    if (squeezing) await this._ensurePostureAnimations(token);
+    token.movementSettings = {
+      ...token.movementSettings,
+      ...(squeezing ? { squeezing: true } : {}),
+    };
+    if (!squeezing) delete token.movementSettings.squeezing;
     token.facingAngle = facingAngle;
     token.flightActive = poseKind === 'flight';
+    token.swimActive = poseKind === 'swim';
+    token.burrowActive = poseKind === 'burrow';
     token.conditions = prone ? ['prone'] : [];
     this._applyMeshWorldPosition(token.__threeMesh, world);
     this._applyOrientationImmediate(token, facingAngle);
@@ -287,6 +301,8 @@ export class Token3DAdapter {
       this.syncSurfaceGripVisual(token, hold.clip, hold.time);
     } else {
       if (token.flightActive) await this._ensureFlightAnimations(token);
+      if (token.swimActive || token.burrowActive)
+        await this._ensureMediumAnimations(token, poseKind);
       this.syncProneState(token);
     }
     token.__threeMesh.updateMatrixWorld(true);
@@ -484,7 +500,13 @@ export class Token3DAdapter {
     if (this._modifiers.shift === active) return;
     this._modifiers.shift = active;
     for (const state of this._movementStates.values()) {
-      if (!state || state.token?.flightActive) continue;
+      if (
+        !state ||
+        state.token?.flightActive ||
+        state.token?.swimActive ||
+        state.token?.burrowActive
+      )
+        continue;
       const direction = state.movementSign || state.lastMoveSign || state.activeDirectionSign || 1;
       this._syncMovementVariant(state, direction, { force: false });
     }
@@ -542,7 +564,7 @@ export class Token3DAdapter {
   }
 
   _beginDirectionalMovement(tokenEntry, directionSign, sourceKey) {
-    if (tokenEntry?.flightActive) {
+    if (tokenEntry?.flightActive || tokenEntry?.swimActive || tokenEntry?.burrowActive) {
       GameErrors.input(new Error('Use click-to-move and the radial menu while flying'), {
         component: 'Token3DAdapter',
         operation: 'beginDirectionalMovement',
@@ -598,7 +620,7 @@ export class Token3DAdapter {
   }
 
   _endDirectionalMovement(tokenEntry, directionSign, sourceKey) {
-    if (tokenEntry?.flightActive) return;
+    if (tokenEntry?.flightActive || tokenEntry?.swimActive || tokenEntry?.burrowActive) return;
     try {
       const state = this._movementStates.get(tokenEntry);
       if (!state) return;
@@ -673,7 +695,7 @@ export class Token3DAdapter {
         const state = this._movementStates.get(t);
         if (state?.wallMotion?.holding && this._resyncHeldWall(state)) continue;
         const world = this._resolveTokenWorldPosition(t);
-        if (!t.flightActive && !t.openingHold && !t.surfaceHold)
+        if (!t.flightActive && !t.swimActive && !t.burrowActive && !t.openingHold && !t.surfaceHold)
           world.y = this._sampleWorldHeight(world.x, world.z, world.y);
         this._syncTokenAndMeshWorld({ token: t, mesh }, world);
       }
@@ -702,6 +724,8 @@ export class Token3DAdapter {
     if (this._selectedToken === tokenEntry) this._selectedToken = null;
     this.releaseTokenVisual(tokenEntry);
     delete tokenEntry.flightActive;
+    delete tokenEntry.swimActive;
+    delete tokenEntry.burrowActive;
     delete tokenEntry.surfaceHold;
     delete tokenEntry[TOKEN_WORLD_LOCK_PROP];
   }
@@ -888,6 +912,8 @@ installClimbMethods(Token3DAdapter.prototype);
 installWallMovementMethods(Token3DAdapter.prototype);
 installFallMethods(Token3DAdapter.prototype);
 installProneMotionMethods(Token3DAdapter.prototype);
+installPostureMotionMethods(Token3DAdapter.prototype);
+installMediumMotionMethods(Token3DAdapter.prototype);
 installFallingRulesMotionMethods(Token3DAdapter.prototype);
 installFlightMotionMethods(Token3DAdapter.prototype);
 installSurfaceMotionMethods(Token3DAdapter.prototype);

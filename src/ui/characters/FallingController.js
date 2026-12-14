@@ -1,5 +1,6 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { logicalPassageLandingOccupied } from '../../campaigns/CampaignLogicalPassageTravel.js';
+import { getTokenMovementSettings } from '../../entities/creatures/TokenMovement.js';
 
 export default class FallingController {
   constructor({ gameManager, library, combat, getCharacter, onChanged }) {
@@ -182,11 +183,16 @@ export default class FallingController {
   async stand(token) {
     const adapter = this.gameManager.token3DAdapter;
     const held = token.flightActive || adapter?.isWallAttached?.(token);
-    if (token.__threeMesh && !held && !adapter?.hasAnimation(token, 'standUp')) {
+    const reducedPosture =
+      getTokenMovementSettings(token).squeezing === true || token.swimActive || token.burrowActive;
+    if (token.__threeMesh && !held && !reducedPosture && !adapter?.hasAnimation(token, 'standUp')) {
       throw new Error('Wait for the getting-up animation to finish loading');
     }
     const result = await this.combat.standUp(token);
-    if (!held) adapter?.playStandUp?.(token);
+    if (!held) {
+      if (reducedPosture) adapter?.syncPostureState?.(token);
+      else adapter?.playStandUp?.(token);
+    }
     this.onChanged(token.characterSheetId);
     this.gameManager.sceneAutosave?.changed('standing up');
     return result;

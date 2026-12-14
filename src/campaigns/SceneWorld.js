@@ -146,6 +146,7 @@ export function captureReadyCampaignScene(
       movement: {
         mode: movement.mode,
         type: movement.type,
+        ...(movement.squeezing === true ? { squeezing: true } : {}),
         ...(character ? {} : { speed: movement.speed }),
       },
       ...(character || !token.fallTraits
@@ -230,6 +231,7 @@ export function captureReadyCampaignScene(
     grid: { cols: gm.cols, rows: gm.rows, tileWorldSize: gm.spatial.tileWorldSize },
     terrain: {
       heights: resolvedHeights,
+      ...(terrainState.movementMedia ? { movementMedia: terrainState.movementMedia } : {}),
       ...(terrainState.difficultTerrain?.length
         ? { difficultTerrain: terrainState.difficultTerrain }
         : {}),
@@ -670,6 +672,7 @@ export async function applyMapTerrain(gm, map) {
   gm.placeableMeshPool?.clearAll();
   gm.terrainEngine.load({
     heights: terrain.heights,
+    movementMedia: terrain.movementMedia,
     difficultTerrain: terrain.difficultTerrain,
     biomeKey: terrain.biome,
     biomeSeed: terrain.seed,
@@ -819,6 +822,8 @@ export async function finishCampaignPhysicalLanding(gm, token, landing) {
 }
 
 export async function travelCampaignConnection(gm, token, connectionId, options = {}) {
+  if (token.swimActive || token.burrowActive)
+    throw new Error('Leave the movement medium before using a ladder, rope or passage');
   if (gm.playerInput) return gm.playerInput.traverse(token, connectionId, options);
   return queueCampaignOperation(gm, 'travel', () =>
     applyCampaignConnectionTravel(gm, token, connectionId, options)

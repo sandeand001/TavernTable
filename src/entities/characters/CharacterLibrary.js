@@ -3,6 +3,7 @@ import CharacterActions from './CharacterActions.js';
 import CharacterPlayLayout from './CharacterPlayLayout.js';
 import { rulesFor } from '../../rules/rulesets.js';
 import { validateMovementEffects } from '../../rules/falling.js';
+import { movementSpeeds, validateMovementModifiers } from '../../rules/flight.js';
 import { FALL_TRAITS_DEFAULTS } from '../../config/TokenMovementConfig.js';
 import {
   CHARACTER_BACKUP_LIMIT,
@@ -245,6 +246,7 @@ export class CharacterLibrary {
       'swimSpeed',
       'climbSpeed',
       'burrowSpeed',
+      'movementModifiers',
       'conditions',
       'fallTraits',
       'initiativeBonus',
@@ -263,7 +265,15 @@ export class CharacterLibrary {
       'npcStatBlock',
       ...CHARACTER_IMAGE_FIELDS,
     ];
-    const merged = ['abilities', 'hp', 'skills', 'saveOverrides', 'slotOverrides', 'fallTraits'];
+    const merged = [
+      'abilities',
+      'hp',
+      'skills',
+      'saveOverrides',
+      'slotOverrides',
+      'fallTraits',
+      'movementModifiers',
+    ];
     for (const [field, value] of Object.entries(updates)) {
       if (!fields.includes(field))
         throw new Error(`Unknown or read-only character field: ${field}`);
@@ -746,6 +756,7 @@ export class CharacterLibrary {
         };
       });
     attacks.push(...npcData.attacks);
+    const travelSpeeds = movementSpeeds(character);
     return {
       abilityScores,
       abilityModifiers,
@@ -766,11 +777,11 @@ export class CharacterLibrary {
       npcCombat: npcData,
       movementSpeeds: Object.fromEntries(
         Object.entries({
-          walk: character.speed,
-          fly: character.fallTraits?.flySpeed ?? 0,
-          swim: character.swimSpeed,
-          climb: character.climbSpeed,
-          burrow: character.burrowSpeed,
+          walk: travelSpeeds.ground,
+          fly: travelSpeeds.fly,
+          swim: travelSpeeds.swim,
+          climb: travelSpeeds.climb,
+          burrow: travelSpeeds.burrow,
         }).filter(([, speed]) => speed > 0)
       ),
       spellSlots: this._slots(character),
@@ -849,6 +860,7 @@ export class CharacterLibrary {
       'swimSpeed',
       'climbSpeed',
       'burrowSpeed',
+      'movementModifiers',
       'conditions',
       'fallTraits',
       'lastFall',
@@ -897,6 +909,7 @@ export class CharacterLibrary {
       validateNpcStatBlock(character.npcStatBlock, this.ruleset);
     }
     validateMovementEffects(character);
+    validateMovementModifiers(character.movementModifiers);
     for (const field of CHARACTER_IMAGE_FIELDS) validateCharacterImage(character[field]);
     for (const field of ['skills', 'saveOverrides', 'slotOverrides']) {
       if (

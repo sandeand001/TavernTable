@@ -493,6 +493,58 @@ test.each(['2014', '2024'])(
   }
 );
 
+test.each(['2014', '2024'])(
+  '%s effective movement modifiers apply once to mixed speeds, Dash and standing',
+  async (ruleset) => {
+    localStorage.clear();
+    library = new CharacterLibrary({ ruleset, catalog: [], storage: localStorage });
+    token = { id: 'modified-mover', characterSheetId: library.create('Modified mover') };
+    session = new CombatSession({ library });
+    library.edit(token.characterSheetId, {
+      speed: 35,
+      climbSpeed: 20,
+      swimSpeed: 30,
+      burrowSpeed: 10,
+      fallTraits: { flySpeed: 60 },
+      movementModifiers: { speedBonusFeet: 10, speedMultiplier: 0.5 },
+    });
+    session.startTurn(token);
+    const move = session.beginMovement(token, 10, 'swim');
+    session.finishMovement(move, 10);
+    expect(session.specialMovementBudget(token, 'swim')).toEqual({
+      allowanceFeet: 12,
+      groundAllowanceFeet: 12,
+      specialAllowanceFeet: 10,
+    });
+    expect(session.climbingMovementBudget(token)).toEqual({
+      allowanceFeet: 12,
+      groundAllowanceFeet: 12,
+      climbAllowanceFeet: 5,
+    });
+    expect(session.movementAllowance(token, 'fly')).toBe(25);
+    session.useAction(token, 'dash');
+    expect(session.specialMovementBudget(token, 'swim')).toEqual({
+      allowanceFeet: 34,
+      groundAllowanceFeet: 34,
+      specialAllowanceFeet: 30,
+    });
+    expect(session.specialMovementBudget(token, 'burrow')).toEqual({
+      allowanceFeet: 10,
+      groundAllowanceFeet: 34,
+      specialAllowanceFeet: 10,
+    });
+    library.edit(token.characterSheetId, { conditions: ['prone'] });
+    expect(session.standingAvailability(token)).toMatchObject({
+      allowed: true,
+      cost: 11,
+      maxSpeed: 22,
+    });
+    await session.standUp(token);
+    expect(session.status(token).movement).toMatchObject({ spent: 21, remaining: 23 });
+    expect(library.get(token.characterSheetId).speed).toBe(35);
+  }
+);
+
 test('Extra Attack commits the action to attacks without spending bonus actions or reactions', () => {
   library.edit(token.characterSheetId, { classId: 'barbarian', level: 5 });
   const sword = library.add(token.characterSheetId, 'item:longsword');

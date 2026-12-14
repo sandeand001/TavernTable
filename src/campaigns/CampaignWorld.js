@@ -399,6 +399,11 @@ export default class CampaignWorld {
       throw new Error('End combat before changing the walking measurement rules');
     if (
       walking !== 'physical' &&
+      this._scene.creatures.some(({ pose }) => ['swim', 'burrow'].includes(pose.kind))
+    )
+      throw new Error('Leave movement media before changing the walking measurement rules');
+    if (
+      walking !== 'physical' &&
       this._scene.creatures.some((creature) => creature.pose.grip?.connectionId)
     )
       throw new Error('Finish the ladder hold before changing the walking measurement rules');
@@ -1111,7 +1116,7 @@ export default class CampaignWorld {
     )
       return false;
     const obstacles = geometry.obstacles ?? this.getObstacles(geometry);
-    return physicalCreatureSight(observerFeet, targetFeet, obstacles);
+    return physicalCreatureSight(observerFeet, targetFeet, obstacles, geometry);
   }
 
   hasSurfaceLineOfSight(observerFeet, surfaceFeet, geometry = {}) {
@@ -1119,7 +1124,10 @@ export default class CampaignWorld {
       throw new Error('Surface sight requires valid physical positions');
     if (geometry.mapId === undefined && this.listLocations().length > 1)
       throw new Error('Surface sight requires the observer map');
-    const start = { ...observerFeet, y: observerFeet.y + 4 };
+    const eyeHeight = geometry.observerEyeFeet ?? 4;
+    if (!Number.isFinite(eyeHeight) || eyeHeight <= 0)
+      throw new Error('Surface sight requires a positive eye height');
+    const start = { ...observerFeet, y: observerFeet.y + eyeHeight };
     const delta = {
       x: surfaceFeet.x - start.x,
       y: surfaceFeet.y - start.y,

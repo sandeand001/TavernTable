@@ -823,6 +823,8 @@ export class TerrainRebuilder {
     }
     const layers = gm.terrainEngine?.visibleLayers;
     syncWaterSurface(mesh, {
+      movementMedia: gm.terrainEngine?.movementMedia,
+      showDiggable: gm.terrainEngine?.isActive === true && !gm.publicPlayerPresentation,
       biomeKey:
         !buildingInterior && (!layers || layers.includes('ground'))
           ? gm.terrainEngine?.biomeKey

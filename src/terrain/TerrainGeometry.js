@@ -89,7 +89,10 @@ export class TerrainGeometry {
     getTerrainHeightFeet,
     terrainThicknessFeet = null,
     difficultTerrain = [],
+    includeTerrain = true,
   }) {
+    if (typeof includeTerrain !== 'boolean')
+      throw new TypeError('Map geometry requires an explicit native-ground policy');
     if (
       !(widthFeet > 0) ||
       !Number.isFinite(widthFeet) ||
@@ -106,6 +109,7 @@ export class TerrainGeometry {
       throw new RangeError('A floor slab requires a positive finite thickness');
     this.widthFeet = widthFeet;
     this.depthFeet = depthFeet;
+    this.includeTerrain = includeTerrain;
     this._movementTerrain = createDifficultTerrainContext({
       widthFeet,
       depthFeet,
@@ -218,17 +222,19 @@ export class TerrainGeometry {
     this._validatePosition(x, z);
     const terrainHeight = this._getTerrainHeightFeet(x, z);
     if (!Number.isFinite(terrainHeight)) throw new Error('The terrain support height is invalid');
-    let spans = [
-      {
-        bottom:
-          this.terrainThicknessFeet === null
-            ? -Infinity
-            : terrainHeight - this.terrainThicknessFeet,
-        top: terrainHeight,
-        id: 'terrain',
-        layerId: 'ground',
-      },
-    ];
+    let spans = this.includeTerrain
+      ? [
+          {
+            bottom:
+              this.terrainThicknessFeet === null
+                ? -Infinity
+                : terrainHeight - this.terrainThicknessFeet,
+            top: terrainHeight,
+            id: 'terrain',
+            layerId: 'ground',
+          },
+        ]
+      : [];
     this._volumeIndex ??= new FootprintIndex(this._operations.values());
     const volumes = this._volumeIndex.atPoint(x, z);
     for (const volume of volumes) {
@@ -690,34 +696,35 @@ export class TerrainGeometry {
       z: [...terrainCuts(this.depthFeet)].sort((a, b) => a - b),
     };
     let cells = [];
-    for (let i = 1; i < axes.x.length; i++)
-      for (let j = 1; j < axes.z.length; j++) {
-        const height = this._getTerrainHeightFeet(
-          (axes.x[i - 1] + axes.x[i]) / 2,
-          (axes.z[j - 1] + axes.z[j]) / 2
-        );
-        if (!Number.isFinite(height)) throw new Error('The terrain support height is invalid');
-        const bottom =
-          this.terrainThicknessFeet === null
-            ? Math.min(floorFeet, height - 5)
-            : height - this.terrainThicknessFeet;
-        const cell = createBoxCell(
-          {
-            min: {
-              x: axes.x[i - 1],
-              y: bottom,
-              z: axes.z[j - 1],
+    if (this.includeTerrain)
+      for (let i = 1; i < axes.x.length; i++)
+        for (let j = 1; j < axes.z.length; j++) {
+          const height = this._getTerrainHeightFeet(
+            (axes.x[i - 1] + axes.x[i]) / 2,
+            (axes.z[j - 1] + axes.z[j]) / 2
+          );
+          if (!Number.isFinite(height)) throw new Error('The terrain support height is invalid');
+          const bottom =
+            this.terrainThicknessFeet === null
+              ? Math.min(floorFeet, height - 5)
+              : height - this.terrainThicknessFeet;
+          const cell = createBoxCell(
+            {
+              min: {
+                x: axes.x[i - 1],
+                y: bottom,
+                z: axes.z[j - 1],
+              },
+              max: { x: axes.x[i], y: height, z: axes.z[j] },
             },
-            max: { x: axes.x[i], y: height, z: axes.z[j] },
-          },
-          {
-            id: 'terrain',
-            layerId: 'ground',
-            ...(this.terrainThicknessFeet === null ? { unboundedBottomFeet: bottom } : {}),
-          }
-        );
-        if (cell) cells.push(cell);
-      }
+            {
+              id: 'terrain',
+              layerId: 'ground',
+              ...(this.terrainThicknessFeet === null ? { unboundedBottomFeet: bottom } : {}),
+            }
+          );
+          if (cell) cells.push(cell);
+        }
     for (const volume of this._operations.values()) {
       let cell = this._cells.get(volume.id);
       if (volume.throughTerrain) {
@@ -795,6 +802,7 @@ export class TerrainGeometry {
       depthFeet: this.depthFeet,
       getTerrainHeightFeet: this._getTerrainHeightFeet,
       terrainThicknessFeet: this.terrainThicknessFeet,
+      includeTerrain: this.includeTerrain,
     });
     if (snapshot.structures !== undefined) {
       if (

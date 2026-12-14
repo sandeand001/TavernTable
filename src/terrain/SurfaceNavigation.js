@@ -26,13 +26,20 @@ const OFFSETS = [
 ];
 const keyFor = (x, y, surface) => `${x},${y}@${surface.id}:${surface.heightFeet}`;
 
+export function surfaceMovementMultiplier(range) {
+  const multiplier = range.costMultiplier ?? (range.prone ? 2 : 1);
+  if (!Number.isFinite(multiplier) || multiplier <= 0)
+    throw new Error('Surface movement needs a finite positive cost multiplier');
+  return multiplier;
+}
+
 export function surfaceMovementCost(
   range,
   from,
   to,
   distanceFeet = movementDistance(from, to, range.distanceMetric)
 ) {
-  const multiplier = range.prone ? 2 : 1;
+  const multiplier = surfaceMovementMultiplier(range);
   const terrain = range.geometry.movementTerrain;
   if (terrain?.active && range.distanceMetric === 'grid')
     return distanceFeet * (multiplier + (terrain.isDifficult(to) ? 1 : 0));
@@ -48,6 +55,7 @@ export function buildSurfaceRange({
   bodyHeightFeet = 5,
   bodyRadiusFeet = SURFACE_BODY_RADIUS_FEET,
   prone = false,
+  costMultiplier = prone ? 2 : 1,
   isOccupied = () => false,
   roundingOffsetFeet = 0,
   canTraverse = () => true,
@@ -68,6 +76,8 @@ export function buildSurfaceRange({
     !Number.isFinite(roundingOffsetFeet) ||
     roundingOffsetFeet < 0 ||
     typeof prone !== 'boolean' ||
+    !Number.isFinite(costMultiplier) ||
+    costMultiplier <= 0 ||
     typeof isOccupied !== 'function' ||
     typeof canTraverse !== 'function'
   ) {
@@ -82,7 +92,7 @@ export function buildSurfaceRange({
   )
     throw new Error('Surface navigation requires a valid distance metric and physical goal');
   const cols = Math.floor(geometry.widthFeet / FEET_PER_GRID_SQUARE);
-  const costContext = { geometry, prone, distanceMetric };
+  const costContext = { geometry, prone, costMultiplier, distanceMetric };
   const rows = Math.floor(geometry.depthFeet / FEET_PER_GRID_SQUARE);
   const center = (value) => (value + 0.5) * FEET_PER_GRID_SQUARE;
   const startX = start.xFeet === undefined ? center(start.gridX) : start.xFeet;
@@ -158,7 +168,7 @@ export function buildSurfaceRange({
           physicalPoint(point),
           { x: goalTarget.xFeet, y: goalTarget.support.heightFeet, z: goalTarget.zFeet },
           'physical'
-        ) * (prone ? 2 : 1)
+        ) * costMultiplier
       : 0);
   pushMinCost(queue, {
     key: startKey,
@@ -167,7 +177,7 @@ export function buildSurfaceRange({
     distance: 0,
     order: order++,
   });
-  const stepCost = FEET_PER_GRID_SQUARE * (prone ? 2 : 1);
+  const stepCost = FEET_PER_GRID_SQUARE * costMultiplier;
   const paidOffset = surfaceCost(roundingOffsetFeet, 0);
   const rawBudget =
     distanceMetric === 'physical'
@@ -519,6 +529,7 @@ export function buildSurfaceRange({
     previous,
     speed: speedFeet,
     prone,
+    costMultiplier,
     bodyHeightFeet,
     bodyRadiusFeet,
     isOccupied,

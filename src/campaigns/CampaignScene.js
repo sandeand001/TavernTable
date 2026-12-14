@@ -1,6 +1,7 @@
 import { getCharacterDefinition } from '../config/CharacterCatalog.js';
 import { restoreCombat } from '../entities/characters/combat/persistence.js';
 import { validateMovementRules } from '../entities/creatures/movement/movementRules.js';
+import { getTokenBodyDimensions } from '../entities/creatures/TokenMovement.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
 import { PLANNED_CONSTRUCTED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { validateSavedPlacement } from '../scene/token-adapter/SavedPlacements.js';
@@ -12,6 +13,8 @@ import { validateConnections } from './CampaignConnections.js';
 import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid } from './CampaignSurfaceClimb.js';
 import { normalizeDifficultTerrain } from '../terrain/DifficultTerrain.js';
+import { normalizeMovementMedia } from '../terrain/MovementMedia.js';
+import { createMediumMovementContext } from '../entities/creatures/movement/physicalMediumMovement.js';
 import { validateInteriorLayouts } from './InteriorLayoutPersistence.js';
 import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
 import {
@@ -157,6 +160,10 @@ function validateBoard(grid, terrain, version, base = 'ground', previousGeometry
     if (terrain.cavern.version === 1 && !terrain.geometry) failure('cavern geometry');
   }
   const feetPerWorld = 5 / grid.tileWorldSize;
+  normalizeMovementMedia(terrain.movementMedia, {
+    widthFeet: grid.cols * 5,
+    depthFeet: grid.rows * 5,
+  });
   const difficultTerrain = normalizeDifficultTerrain(
     terrain.difficultTerrain,
     grid.cols,
@@ -551,13 +558,19 @@ export function validateScene(scene, { ruleset, library }) {
         !TARGET_CREATURE_SIZES.includes(creature.creatureSize)) ||
       !['walk', 'run'].includes(creature.movement.mode) ||
       !['default', 'drunk'].includes(creature.movement.type) ||
+      (creature.movement.squeezing !== undefined &&
+        typeof creature.movement.squeezing !== 'boolean') ||
       (creature.characterId === null && !finite(creature.movement.speed, 0, 1000)) ||
       !record(creature.pose) ||
-      !['ground', 'wall', 'flight', 'ledge', 'grip'].includes(creature.pose.kind) ||
+      !['ground', 'wall', 'flight', 'ledge', 'grip', 'swim', 'burrow'].includes(
+        creature.pose.kind
+      ) ||
       !vector(creature.pose.world)
     )
       failure('creature identity or position');
     validateSavedPlacement(creature);
+    if (['swim', 'burrow'].includes(creature.pose.kind) && movementRules.walking !== 'physical')
+      failure('physical movement-medium profile');
     if (creature.pose.bunk) {
       const bunk = placedBunk({ grid, terrain }, creature.pose.bunk);
       const tile = grid.tileWorldSize;
@@ -630,7 +643,58 @@ export function validateScene(scene, { ruleset, library }) {
     ) {
       failure('flight altitude');
     }
+    if (['swim', 'burrow'].includes(creature.pose.kind)) {
+      const native =
+        geometry ??
+        new TerrainGeometry({
+          widthFeet: grid.cols * 5,
+          depthFeet: grid.rows * 5,
+          getTerrainHeightFeet: (x, z) =>
+            terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] *
+            terrain.worldElevationUnit *
+            feetPerWorld,
+        });
+      const actor = {
+        ...creature,
+        world: creature.pose.world,
+        movementSettings: creature.movement,
+      };
+      const context = createMediumMovementContext(
+        {
+          cols: grid.cols,
+          rows: grid.rows,
+          placedTokens: [],
+          spatial: { tileWorldSize: grid.tileWorldSize, elevationUnit: terrain.worldElevationUnit },
+          terrainEngine: {
+            geometry: native,
+            save: () => ({ ...terrain, biomeKey: terrain.biome }),
+          },
+        },
+        actor,
+        creature.pose.kind,
+        { ruleset }
+      );
+      if (
+        !context.clear({
+          x: actor.world.x * feetPerWorld,
+          y: actor.world.y * feetPerWorld,
+          z: actor.world.z * feetPerWorld,
+        })
+      )
+        failure('creature movement-medium clearance');
+    }
     if (geometry) {
+      const dimensions = getTokenBodyDimensions(
+        {
+          ...creature,
+          characterSheetId: creature.characterId,
+          movementSettings: creature.movement,
+          flightActive: creature.pose.kind === 'flight',
+          surfaceHold: creature.pose.kind === 'grip' ? creature.pose.grip : undefined,
+          openingHold: creature.pose.kind === 'ledge' ? creature.pose : undefined,
+        },
+        creature.characterId ? library.get(creature.characterId) : null
+      );
       const { world } = creature.pose;
       const x = world.x * feetPerWorld,
         z = world.z * feetPerWorld;
@@ -638,32 +702,33 @@ export function validateScene(scene, { ruleset, library }) {
       if (creature.pose.kind === 'ground') {
         let support = geometry.findSupport(x, z, {
           belowFeet: y + 1e-5,
-          clearanceFeet: 5,
+          clearanceFeet: dimensions.height,
           surfaceId: creature.pose.surfaceId ?? null,
         });
         for (const hatch of hatches) {
           if (hatch.mapId !== creature.mapId) continue;
           const candidate = plannedHatchSupport(hatch, { grid, terrain }, geometry, world, {
             surfaceId: creature.pose.surfaceId ?? null,
-            clearanceFeet: 5,
+            clearanceFeet: dimensions.height,
           });
           if (candidate && (!support || candidate.heightFeet > support.heightFeet + 1e-6))
             support = candidate;
         }
         if (!support || Math.abs(support.heightFeet - y) > 1e-4) failure('creature floor support');
       } else if (creature.pose.kind === 'flight') {
+        const radius = dimensions.width / 2;
         const inset = 1e-5;
         const square =
           movementRules.walking === 'physical'
             ? {
-                min: { x: x - 0.5, y, z: z - 0.5 },
-                max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+                min: { x: x - radius, y, z: z - radius },
+                max: { x: x + radius, y: y + dimensions.height, z: z + radius },
               }
             : {
                 min: { x: creature.gridX * 5 + inset, y, z: creature.gridY * 5 + inset },
                 max: {
                   x: (creature.gridX + 1) * 5 - inset,
-                  y: y + 5,
+                  y: y + dimensions.height,
                   z: (creature.gridY + 1) * 5 - inset,
                 },
               };
@@ -671,24 +736,24 @@ export function validateScene(scene, { ruleset, library }) {
           .get(creature.mapId)
           ?.some(
             (hole) =>
-              x - 0.5 > hole.min.x + 1e-6 &&
-              x + 0.5 < hole.max.x - 1e-6 &&
-              z - 0.5 > hole.min.z + 1e-6 &&
-              z + 0.5 < hole.max.z - 1e-6
+              x - radius > hole.min.x + 1e-6 &&
+              x + radius < hole.max.x - 1e-6 &&
+              z - radius > hole.min.z + 1e-6 &&
+              z + radius < hole.max.z - 1e-6
           );
         if (
           !geometry.isSpaceClear(square) &&
           (!inShaft ||
             !geometry.isSpaceClear({
-              min: { x: x - 0.5, y, z: z - 0.5 },
-              max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+              min: { x: x - radius, y, z: z - radius },
+              max: { x: x + radius, y: y + dimensions.height, z: z + radius },
             }))
         )
           failure('flight clearance');
         const body = inShaft
           ? {
-              min: { x: x - 0.5, y, z: z - 0.5 },
-              max: { x: x + 0.5, y: y + 5, z: z + 0.5 },
+              min: { x: x - radius, y, z: z - radius },
+              max: { x: x + radius, y: y + dimensions.height, z: z + radius },
             }
           : square;
         if (

@@ -24,6 +24,7 @@ import {
   setTokenMovementSettings,
   getTokenConditions,
   getTokenFallTraits,
+  getTokenTravelMode,
 } from '../../entities/creatures/TokenMovement.js';
 import { reconcileContent } from '../characters/reconcileContent.js';
 import HealthBar from '../characters/HealthBar.js';
@@ -371,15 +372,22 @@ export default class CharacterSheetContent {
     const readRestStatus = this._restStatusReader(library, character, derived);
     const renderSnapshot = { character, stats, actions: derived.actions, readRestStatus };
     const movement = getTokenMovementSettings(this.token, character);
+    const policyKey = JSON.stringify([
+      character.movementModifiers ?? null,
+      character.conditions,
+      movement.squeezing === true,
+      this.token.type,
+    ]);
     const previous = this.movementView;
-    this.movementView = { token: this.token, id, ...movement };
+    this.movementView = { token: this.token, id, ...movement, policyKey };
     if (
       !previous ||
       previous.token !== this.token ||
       previous.id !== id ||
       previous.speed !== movement.speed ||
       previous.mode !== movement.mode ||
-      previous.type !== movement.type
+      previous.type !== movement.type ||
+      previous.policyKey !== policyKey
     ) {
       if (
         previous?.token === this.token &&
@@ -407,11 +415,7 @@ export default class CharacterSheetContent {
           ? `<div class="sheet-summary" role="group" aria-label="Movement speeds">
         ${Object.entries(stats.movementSpeeds)
           .map(([mode, speed]) =>
-            this._stat(
-              `${MOVEMENT_LABELS[mode]} speed`,
-              `${speed} ft`,
-              `${MOVEMENT_LABELS[mode]}${['swim', 'climb', 'burrow'].includes(mode) ? ' (reference)' : ''}`
-            )
+            this._stat(`${MOVEMENT_LABELS[mode]} speed`, `${speed} ft`, `${MOVEMENT_LABELS[mode]}`)
           )
           .join('')}
       </div>`
@@ -440,6 +444,46 @@ export default class CharacterSheetContent {
             .join('')}
           </select>
         </label>
+        <label class="sheet-movement-pace">
+          <span>Squeeze</span>
+          <input type="checkbox" aria-label="Squeeze through a smaller space"
+            data-sheet-action="movement-squeezing" ${movement.squeezing === true ? 'checked' : ''}
+            title="Manual squeezing: one size smaller, without changing creature size. Movement and combat penalties follow the selected rules edition.">
+        </label>
+        <div class="sheet-movement-pace" role="group" aria-label="Movement medium">
+          <span>Medium</span>
+          <div>${[
+            ['enter', 'swim', 'Swim'],
+            ['enter', 'burrow', 'Burrow'],
+            ['depth', 'surface', 'Surface'],
+            ['depth', 'up', 'Up 5 ft'],
+            ['depth', 'down', 'Down 5 ft'],
+            ['exit', '', 'Exit medium'],
+          ]
+            .map(
+              ([
+                action,
+                option,
+                label,
+              ]) => `<button type="button" data-sheet-action="movement-medium"
+            data-medium-action="${action}" data-medium-option="${option}"
+            ${
+              action === 'enter'
+                ? getTokenTravelMode(this.token) !== 'ground'
+                  ? 'disabled'
+                  : ''
+                : !['swim', 'burrow'].includes(getTokenTravelMode(this.token))
+                  ? 'disabled'
+                  : ''
+            }>${label}</button>`
+            )
+            .join('')}</div>
+        </div>
+        ${
+          getTokenTravelMode(this.token) === 'burrow' && this.services.playerGameplay
+            ? '<small>Underground routes are host-validated; hidden terrain is not outlined.</small>'
+            : ''
+        }
         <div class="sheet-movement-pace" role="group" aria-label="Character roll mode">
           <span>Roll</span>
           <div>${['normal', 'advantage', 'disadvantage']
@@ -792,6 +836,16 @@ export default class CharacterSheetContent {
       }, 'Loaded saved character.');
     } else if (element === this.fileInput) {
       void this._importFile();
+    } else if (element.matches('[data-sheet-action="movement-squeezing"]')) {
+      this._run(async () => {
+        if (this.services.sheetContext === 'library')
+          throw new Error('Place this character on the board before changing posture');
+        if (this.services.playerGameplay)
+          return this.services.playerGameplay.setMovementSettings(this.token, {
+            squeezing: element.checked,
+          });
+        return this.gameManager.token3DAdapter.setSqueezing(this.token, element.checked);
+      }, 'Squeezing posture saved.');
     } else if (element.matches('[data-sheet-action="movement-style"]')) {
       if (this.services.playerGameplay && this.services.sheetContext !== 'library') {
         this._run(
@@ -1134,6 +1188,26 @@ export default class CharacterSheetContent {
       }, 'Movement pace updated.');
       return;
     }
+    if (action === 'movement-medium') {
+      this._run(async () => {
+        if (this.services.sheetContext === 'library')
+          throw new Error('Place this character before using movement media');
+        const mediumAction = button.dataset.mediumAction;
+        const option = button.dataset.mediumOption;
+        const payload =
+          mediumAction === 'enter'
+            ? { mode: option }
+            : mediumAction === 'depth'
+              ? option === 'surface'
+                ? { surface: true }
+                : { feet: option === 'up' ? 5 : -5 }
+              : {};
+        return this.services.playerGameplay
+          ? this.services.playerGameplay.requestMediumAction(this.token, mediumAction, payload)
+          : this.gameManager.token3DAdapter.requestMediumAction(this.token, mediumAction, payload);
+      }, 'Movement-medium action started.');
+      return;
+    }
     if (action === 'roll-mode') {
       this._run(
         () => {
@@ -1300,6 +1374,8 @@ export default class CharacterSheetContent {
       '[data-sheet-action="new"],[data-sheet-action="delete"],[data-sheet-action="import"],' +
         '[data-sheet-action="cast"],[data-sheet-action="use-action"],[data-sheet-action="stand-up"],' +
         '[data-sheet-action="roll"],[data-sheet-action="recent-roll"],[data-sheet-action="use-undo"],' +
+        '[data-sheet-action="movement-squeezing"],' +
+        '[data-sheet-action="movement-medium"],' +
         (worldPlayer
           ? '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"]'
           : '[data-sheet-section="combat"],[data-sheet-section="noncombat"]') +
@@ -1346,10 +1422,19 @@ export default class CharacterSheetContent {
         control.title = standCapability.reason || standCapability.code.replaceAll('-', ' ');
       }
       for (const control of this.root.querySelectorAll(
-        '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"]'
+        '[data-sheet-action="movement-mode"],[data-sheet-action="movement-style"],' +
+          '[data-sheet-action="movement-squeezing"]'
       )) {
         control.disabled = busy || !settingsCapability.allowed;
         control.title = settingsCapability.reason || settingsCapability.code.replaceAll('-', ' ');
+      }
+      for (const control of this.root.querySelectorAll('[data-sheet-action="movement-medium"]')) {
+        const capability = this.services.playerGameplay.commands.availability(
+          `medium.${control.dataset.mediumAction}`,
+          this.token.id
+        );
+        control.disabled = busy || !capability.allowed;
+        control.title = capability.reason || capability.code.replaceAll('-', ' ');
       }
       const actions = new Set(
         this.services.playerGameplay.availableActions(this.token).map(({ id }) => id)
@@ -1509,6 +1594,7 @@ export default class CharacterSheetContent {
       return await rollForSheet(this, {
         expression,
         check,
+        ...(data.rollKind === 'save' ? { saveAbility: key } : {}),
         attack: data.rollKind === 'attack' || data.rollKind === 'spell-attack',
         label: `${character.name}: ${label}`,
       });

@@ -69,9 +69,22 @@ export function normalizeDifficultTerrainAreas(value) {
   });
 }
 
-export function createDifficultTerrainContext({ widthFeet, depthFeet, cells = [], areas = [] }) {
+export function createDifficultTerrainContext({
+  widthFeet,
+  depthFeet,
+  cells = [],
+  areas = [],
+  forceDifficult = false,
+  policyKey = '',
+}) {
   if (![widthFeet, depthFeet].every((value) => Number.isFinite(value) && value > 0))
     throw new Error('Difficult terrain requires finite positive map extents');
+  if (
+    typeof forceDifficult !== 'boolean' ||
+    typeof policyKey !== 'string' ||
+    policyKey.length > 1024
+  )
+    throw new Error('Difficult terrain requires a valid runtime movement policy');
   const marked = normalizeDifficultTerrain(
     cells,
     Math.ceil(widthFeet / FEET_PER_GRID_SQUARE),
@@ -91,11 +104,17 @@ export function createDifficultTerrainContext({ widthFeet, depthFeet, cells = []
     min: { x: gridX * 5, y: -1000000, z: gridY * 5 },
     max: { x: (gridX + 1) * 5, y: 1000000, z: (gridY + 1) * 5 },
   }));
+  if (forceDifficult)
+    regions.push({
+      min: { x: 0, y: -1000000, z: 0 },
+      max: { x: widthFeet, y: 1000000, z: depthFeet },
+    });
   const index = new FootprintIndex(regions);
-  const active = marked.length > 0 || spellAreas.length > 0;
+  const active = forceDifficult || marked.length > 0 || spellAreas.length > 0;
   const isDifficult = (point) => {
     if (!finitePoint(point)) throw new Error('Difficult terrain requires a finite query position');
     if (point.x < 0 || point.z < 0 || point.x >= widthFeet || point.z >= depthFeet) return false;
+    if (forceDifficult) return true;
     if (keys.has(cellKey(Math.floor(point.x / 5), Math.floor(point.z / 5)))) return true;
     return spellAreas.some(({ area }) => inArea(point, area));
   };
@@ -143,7 +162,12 @@ export function createDifficultTerrainContext({ widthFeet, depthFeet, cells = []
   };
   return {
     active,
-    areaKey: JSON.stringify(sources),
+    forceDifficult,
+    policyKey,
+    areaKey:
+      forceDifficult || policyKey
+        ? JSON.stringify({ sources, forceDifficult, policyKey })
+        : JSON.stringify(sources),
     cells: Object.freeze(marked.map((cell) => Object.freeze({ ...cell }))),
     isDifficult,
     boundaryPoints({

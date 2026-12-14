@@ -5,8 +5,17 @@ import { furnitureAtFloor, furnitureTraversal, placedFurniture } from '../Furnit
 import { navigationGeometry, unmeasuredMovementCells } from './surfaceGeometry.js';
 import { createPhysicalMovementArea } from './physicalMovementArea.js';
 import { createPhysicalFlightRange } from './physicalFlightMovement.js';
+import {
+  createMediumMovementContext,
+  createPhysicalMediumRange,
+} from './physicalMediumMovement.js';
 import { movementDifficultTerrainAreas } from './movementTerrain.js';
-import { creatureBodyDimensions } from '../TokenMovement.js';
+import {
+  getTokenBodyDimensions,
+  groundMovementCostMultiplier,
+  movementTerrainPolicy,
+  getTokenTravelMode,
+} from '../TokenMovement.js';
 
 export function physicalAreaSnapshot(gm, token) {
   const difficultTerrainAreas = movementDifficultTerrainAreas(gm);
@@ -31,6 +40,7 @@ export function physicalAreaSnapshot(gm, token) {
       heights: terrain.heights,
       geometry: terrain.geometry,
       difficultTerrain: terrain.difficultTerrain,
+      movementMedia: terrain.movementMedia,
       worldElevationUnit: gm.spatial.elevationUnit,
     };
   }
@@ -48,6 +58,13 @@ export function physicalAreaSnapshot(gm, token) {
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds?.() ?? [],
     furniture: scene ? [] : (gm.placeableMeshPool?.furnitureTargets?.() ?? []),
     departure: { ...token.world },
+    appearanceType: token.type,
+    squeezing: token.movementSettings?.squeezing === true,
+    ruleset: scene?.ruleset ?? gm.characterServices?.library?.ruleset ?? '2014',
+    movementPolicy: movementTerrainPolicy(token, {
+      ruleset: scene?.ruleset ?? gm.characterServices?.library?.ruleset ?? '2014',
+      travelMode: getTokenTravelMode(token),
+    }),
   };
 }
 
@@ -63,9 +80,11 @@ export function createPhysicalAreaContext(snapshot) {
       })
     : null;
   const gm = {
+    cols: snapshot.cols,
+    rows: snapshot.rows,
     campaignWorld: world,
     campaignMapId: snapshot.mapId,
-    spatial: { tileWorldSize: snapshot.tileWorldSize },
+    spatial: { tileWorldSize: snapshot.tileWorldSize, elevationUnit: snapshot.elevationUnit },
     terrainEngine: engine,
     difficultTerrainAreas: snapshot.difficultTerrainAreas ?? [],
     publicPlayerPresentation: snapshot.publicPlayerPresentation,
@@ -80,14 +99,54 @@ export function createPhysicalAreaContext(snapshot) {
     *outline(query) {
       const { start, allowanceFeet, prone, occupied, incomingDirection } = query;
       const size = query.creatureSize ?? 'medium';
-      const dimensions = creatureBodyDimensions(size);
-      const nextKey = JSON.stringify([query.travelMode ?? 'ground', size, occupied]);
+      const token = {
+        mapId: snapshot.mapId,
+        type: query.appearanceType ?? snapshot.appearanceType,
+        creatureSize: size,
+        conditions: prone ? ['prone'] : [],
+        movementSettings: {
+          mode: 'walk',
+          type: 'default',
+          squeezing: query.squeezing ?? snapshot.squeezing ?? false,
+        },
+        flightActive: query.travelMode === 'fly',
+        swimActive: query.travelMode === 'swim',
+        burrowActive: query.travelMode === 'burrow',
+      };
+      if (['swim', 'burrow'].includes(query.travelMode)) {
+        const context = createMediumMovementContext(gm, token, query.travelMode, {
+          ruleset: snapshot.ruleset,
+          occupied,
+          movementPolicy: query.movementPolicy ?? snapshot.movementPolicy,
+        });
+        const range = createPhysicalMediumRange(context, start, query.mediumBudget);
+        return yield* createPhysicalMovementArea(range, { mapId: snapshot.mapId });
+      }
+      const measured = getTokenBodyDimensions(token);
+      const dimensions = {
+        height: query.bodyHeightFeet ?? measured.height,
+        width: query.bodyRadiusFeet !== undefined ? query.bodyRadiusFeet * 2 : measured.width,
+      };
+      const policy = query.movementPolicy ?? snapshot.movementPolicy ?? null;
+      const costMultiplier =
+        query.costMultiplier ?? groundMovementCostMultiplier(token, snapshot.ruleset ?? '2014');
+      const nextKey = JSON.stringify([
+        query.travelMode ?? 'ground',
+        size,
+        dimensions,
+        policy,
+        costMultiplier,
+        occupied,
+      ]);
       const clearOrigin = geometry?.isOccupiedSpaceClear(start);
       if (nextKey !== occupancyKey || !clearOrigin) {
         geometry = navigationGeometry(gm, furnitureAtFloor(furniture, snapshot.departure), {
           immutable: true,
           bodyHeightFeet: dimensions.height,
           bodyRadiusFeet: dimensions.width / 2,
+          movementPolicy: policy,
+          avoidDeepWater: (query.travelMode ?? 'ground') === 'ground',
+          avoidWater: query.travelMode === 'fly',
           occupied,
           origin: start,
           blockedCells:
@@ -103,6 +162,7 @@ export function createPhysicalAreaContext(snapshot) {
           ? createPhysicalFlightRange(geometry, start, allowanceFeet, {
               bodyHeightFeet: dimensions.height,
               bodyRadiusFeet: dimensions.width / 2,
+              costMultiplier,
             })
           : buildSurfaceRange({
               geometry,
@@ -118,6 +178,7 @@ export function createPhysicalAreaContext(snapshot) {
               bodyHeightFeet: dimensions.height,
               bodyRadiusFeet: dimensions.width / 2,
               prone,
+              costMultiplier,
               canTraverse: furnitureTraversal(furniture, {
                 distanceMetric: 'physical',
                 start: {

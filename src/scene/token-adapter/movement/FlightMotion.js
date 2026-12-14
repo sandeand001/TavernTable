@@ -15,6 +15,8 @@ import {
   getTokenFallTraits,
   getTokenMovementSettings,
   creatureBodyDimensions,
+  squeezingMovementTax,
+  movementTerrainPolicy,
 } from '../../../entities/creatures/TokenMovement.js';
 import { flightAvailability, movementSpeed } from '../../../rules/flight.js';
 import { canRemainAirborne } from '../../../rules/falling.js';
@@ -63,7 +65,11 @@ function physicalFlightGeometry(token) {
   const occupied = movementOccupants(gm, token, (other) => this.getTokenViewPosition(other));
   const size = token.creatureSize ?? 'medium';
   const dimensions = creatureBodyDimensions(size);
-  const key = JSON.stringify([size, occupied]);
+  const policy = movementTerrainPolicy(token, {
+    ruleset: this.gameManager.characterServices?.library?.ruleset ?? '2014',
+    travelMode: 'fly',
+  });
+  const key = JSON.stringify([size, occupied, policy]);
   this._physicalFlightGeometryCache ??= new WeakMap();
   const cached = this._physicalFlightGeometryCache.get(token);
   if (
@@ -79,6 +85,8 @@ function physicalFlightGeometry(token) {
   const map = gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId);
   const blockedCells = unmeasuredMovementCells(map, gm.terrainManager?.placeables);
   const geometry = navigationGeometry(gm, null, {
+    movementPolicy: policy,
+    avoidWater: true,
     occupied,
     origin,
     blockedCells,
@@ -168,6 +176,8 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     (kind === 'takeoff' ? !flying : flying);
   const unavailable = (reason) => ({ visible, allowed: false, reason });
   if (!visible) return unavailable('This flight command is not available.');
+  if (token.swimActive || token.burrowActive)
+    return unavailable('Leave the movement medium before flying.');
   if (this.gameManager.campaignWorld && token.mapId !== this.gameManager.campaignMapId)
     return unavailable('Focus this creature on its own map before changing elevation.');
   if (this.gameManager.campaignMapFailure)
@@ -229,15 +239,35 @@ function getFlightCommandAvailability(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
   const physicalHold = !!token.openingHold || !!token.surfaceHold;
   if (this.isWallAttached(token) && !physicalHold)
     return unavailable('Reach the ground before taking flight.');
-  const cost = kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet;
+  const distanceFeet = kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet;
+  let cost =
+    distanceFeet *
+    (1 +
+      squeezingMovementTax(token, this.gameManager.characterServices?.library?.ruleset ?? '2014'));
   if (flightAllowance.call(this, token) + 1e-7 < cost) {
     return unavailable(`Not enough flying movement remains for ${cost} feet.`);
   }
   const world = this._resolveTokenWorldPosition(token);
   const targetY =
     world.y +
-    ((kind === 'lower' ? -cost : cost) * this.gameManager.spatial.tileWorldSize) /
+    ((kind === 'lower' ? -distanceFeet : distanceFeet) * this.gameManager.spatial.tileWorldSize) /
       FEET_PER_GRID_SQUARE;
+  if (movementMetricFor(this.gameManager, token) === 'physical') {
+    const scale = FEET_PER_GRID_SQUARE / this.gameManager.spatial.tileWorldSize;
+    const geometry = physicalFlightGeometry.call(this, token);
+    const from = { x: world.x * scale, y: world.y * scale, z: world.z * scale };
+    const to = { ...from, y: targetY * scale };
+    const multiplier =
+      1 +
+      squeezingMovementTax(token, this.gameManager.characterServices?.library?.ruleset ?? '2014');
+    cost = geometry.movementTerrain?.active
+      ? geometry.movementTerrain.lineCost(from, to, distanceFeet, multiplier)
+      : distanceFeet * multiplier;
+    if (flightAllowance.call(this, token) + 1e-7 < cost)
+      return unavailable(
+        `Not enough flying movement remains for this ${distanceFeet}-foot change.`
+      );
+  }
   const dimensions = creatureBodyDimensions(
     movementMetricFor(this.gameManager, token) === 'physical'
       ? (token.creatureSize ?? 'medium')
@@ -545,9 +575,18 @@ function getTokenFlightRange(token, allowance = null, { worldY = null } = {}) {
       physicalFlightGeometry.call(this, token),
       { x: world.x * scale, y: world.y * scale, z: world.z * scale },
       Math.min(flightAllowance.call(this, token), allowance ?? Infinity),
-      { bodyHeightFeet: dimensions.height, bodyRadiusFeet: dimensions.width / 2 }
+      {
+        bodyHeightFeet: dimensions.height,
+        bodyRadiusFeet: dimensions.width / 2,
+        costMultiplier:
+          1 + squeezingMovementTax(token, gm.characterServices?.library?.ruleset ?? '2014'),
+      }
     );
     range.flightWorldY = world.y;
+    range.movementPolicy = movementTerrainPolicy(token, {
+      ruleset: gm.characterServices?.library?.ruleset ?? '2014',
+      travelMode: 'fly',
+    });
     return range;
   }
   const start = this._mapWorldToGrid(world) || token;
@@ -571,6 +610,8 @@ function getTokenFlightRange(token, allowance = null, { worldY = null } = {}) {
     getHeight: (x, y) => gm.getTerrainHeight(x, y),
     blocked,
     occupied,
+    costMultiplier:
+      1 + squeezingMovementTax(token, gm.characterServices?.library?.ruleset ?? '2014'),
     flightWorldY: world.y,
   };
   if (gm.terrainEngine?.geometry.hasVolumes) {
@@ -664,7 +705,9 @@ async function applyFlightCommand(token, kind, feet = FLIGHT_TAKEOFF_FEET) {
     ...world,
     y:
       world.y +
-      ((kind === 'lower' ? -cost : cost) * this.gameManager.spatial.tileWorldSize) /
+      ((kind === 'lower' ? -1 : 1) *
+        (kind === 'takeoff' ? FLIGHT_TAKEOFF_FEET : feet) *
+        this.gameManager.spatial.tileWorldSize) /
         FEET_PER_GRID_SQUARE,
   };
   beginFlightMove.call(this, token, [
@@ -810,6 +853,7 @@ function requestFlyingMovement(token, destination, range, options = {}) {
       mapId: token.mapId ?? gm.campaignMapId ?? 'map-main',
       bodyHeightFeet: range.bodyHeightFeet,
       bodyRadiusFeet: range.bodyRadiusFeet,
+      costMultiplier: range.costMultiplier,
     });
     if (plan.status === 'blocked') throw new Error('No flying movement remains');
     const points = physicalFlightRoute(plan, scale);

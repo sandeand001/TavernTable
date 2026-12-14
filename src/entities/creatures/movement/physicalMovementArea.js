@@ -1,8 +1,12 @@
 // @ts-check
 
 import { FEET_PER_GRID_SQUARE } from '../../../config/TokenMovementConfig.js';
-import { clearFloorSegment } from '../../../terrain/SurfaceNavigation.js';
+import {
+  clearFloorSegment,
+  surfaceMovementMultiplier,
+} from '../../../terrain/SurfaceNavigation.js';
 import { createPhysicalSurfaceReachability } from './physicalSurfaceMovement.js';
+import { createPhysicalMediumReachability } from './physicalMediumMovement.js';
 
 const SAMPLE_SPACING_FEET = 4;
 const PERIMETER_SPACING_FEET = 2;
@@ -27,7 +31,7 @@ function coordinates(min, max, origin) {
 }
 
 /**
- * @param {ReturnType<typeof import('../../../terrain/SurfaceNavigation.js').buildSurfaceRange> & { visibleLayers?: string[] | null, travelMode?: string }} range
+ * @param {ReturnType<typeof import('../../../terrain/SurfaceNavigation.js').buildSurfaceRange> & { visibleLayers?: string[] | null, travelMode?: string, mediumContext?: ReturnType<typeof import('./physicalMediumMovement.js').createMediumMovementContext>, mediumBudget?: {allowanceFeet: number, groundAllowanceFeet: number, specialAllowanceFeet: number} }} range
  * @param {{ mapId: string, incomingDirection?: { x: number, z: number } | null }} options
  * @returns {Generator<number[] | undefined, number[], unknown>}
  */
@@ -35,12 +39,14 @@ export function* createPhysicalMovementArea(range, options) {
   if (range?.distanceMetric !== 'physical')
     throw new Error('A physical movement area requires physical routed-distance navigation');
   if (range.speed === 0) return [];
-  const field = createPhysicalSurfaceReachability(range, options);
+  const field = range.mediumContext
+    ? createPhysicalMediumReachability(range)
+    : createPhysicalSurfaceReachability(range, options);
   const start = {
     x: range.start.xFeet ?? (range.start.gridX + 0.5) * FEET_PER_GRID_SQUARE,
     z: range.start.zFeet ?? (range.start.gridY + 0.5) * FEET_PER_GRID_SQUARE,
   };
-  const radius = range.speed / (range.prone ? 2 : 1);
+  const radius = range.speed / surfaceMovementMultiplier(range);
   const levels = new Map();
   for (const cell of range.tiles.values()) {
     if (
@@ -58,10 +64,12 @@ export function* createPhysicalMovementArea(range, options) {
   }
   const positions = [];
   const outlineHeight = (point) =>
-    range.travelMode === 'fly' ? range.geometry.outlineHeightFeet(point.x, point.z) : point.y;
+    ['fly', 'swim', 'burrow'].includes(range.travelMode)
+      ? range.geometry.outlineHeightFeet(point.x, point.z)
+      : point.y;
   for (const level of levels.values()) {
     const bounds =
-      level.terrain || range.travelMode === 'fly'
+      level.terrain || ['fly', 'swim', 'burrow'].includes(range.travelMode)
         ? null
         : range.geometry.getSupportSearchBounds?.(level.height);
     // Continuous destinations can extend beyond navigation seeds; include an outside sample.

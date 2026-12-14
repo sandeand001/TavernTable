@@ -1,0 +1,14 @@
+Native swimming and squeezing locomotion
+Creator: Quaternius
+Source: https://quaternius.itch.io/universal-animation-library
+License: CC0 1.0 Universal
+License URL: https://creativecommons.org/publicdomain/zero/1.0/
+
+This runtime subset uses the already acquired Standard export's authored
+Swim_Fwd_Loop, Swim_Idle_Loop, Crouch_Fwd_Loop and Crouch_Idle_Loop clips.
+It retains the native reference rig/geometry used by the existing Standard
+runtime bundles and removes unused animation data. Raw source archives and
+contents remain unchanged and excluded from frontend delivery.
+
+Rebuild with node tools/build-locomotion-bundle.js --write <Standard GLB>.
+The matching manifest records exact source/output fingerprints and clip names.

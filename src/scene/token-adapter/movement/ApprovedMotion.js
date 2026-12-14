@@ -5,7 +5,10 @@ import {
   FEET_PER_GRID_SQUARE,
 } from '../../../config/TokenMovementConfig.js';
 import { FALL_GRAVITY_FEET_PER_SECOND_SQUARED } from '../../../config/token-adapter/MannequinConfig.js';
-import { facingAngleFromDirection } from '../../../entities/creatures/TokenMovement.js';
+import {
+  facingAngleFromDirection,
+  setTokenTravelMode,
+} from '../../../entities/creatures/TokenMovement.js';
 import { GameErrors } from '../../../utils/error/ErrorHandler.js';
 import { navigationGeometry } from '../../../entities/creatures/movement/surfaceGeometry.js';
 import {
@@ -172,18 +175,25 @@ function beginSegment(adapter, job) {
         geometry: adapter.gameManager.terrainEngine.geometry,
       })
     : null;
-  const key = job.falling
-    ? 'fallLoop'
-    : flying
-      ? Math.hypot(dx, dz) > 1e-6
-        ? 'fly'
-        : 'hover'
-      : climbing
-        ? dy < 0
-          ? 'climbWallDown'
-          : 'climbWall'
-        : job.state.loopActionKey;
-  const speed = job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
+  const medium = ['swim', 'burrow'].includes(job.kind);
+  const key = medium
+    ? job.kind === 'swim'
+      ? 'swim'
+      : 'crawl'
+    : job.falling
+      ? 'fallLoop'
+      : flying
+        ? Math.hypot(dx, dz) > 1e-6
+          ? 'fly'
+          : 'hover'
+        : climbing
+          ? dy < 0
+            ? 'climbWallDown'
+            : 'climbWall'
+          : job.state.loopActionKey;
+  const speed = medium
+    ? data.profile.walkSpeed / (target.pace ?? 1)
+    : job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
   if (!(speed > 0) || !Number.isFinite(speed) || !data?.actions[key])
     throw new Error('The approved movement animation is not available');
   const walking =
@@ -279,7 +289,8 @@ function beginSegment(adapter, job) {
   const timeScale = sample
     ? sample.timeScale * (job.walkingSegment.duration / job.duration)
     : duration / job.duration;
-  token.flightActive = flying || job.falling;
+  setTokenTravelMode(token, medium ? job.kind : flying || job.falling ? 'fly' : 'ground');
+  if (medium) adapter._syncMediumVisual(token);
   if (data.current !== key)
     adapter._setAnimation(token, key, { force: true, fadeIn: 0.2, fadeOut: 0.2, timeScale });
   adapter._setAnimationTimeScale(token, key, timeScale);
@@ -476,6 +487,8 @@ async function playApprovedMovement(token, motion) {
       throw new Error('Wait for the creature locomotion animations to finish loading');
     if ([motion.from, ...motion.route].some((point) => point.pose.kind === 'flight'))
       await this._ensureFlightAnimations(token);
+    if (['swim', 'burrow'].includes(motion.kind))
+      await this._ensureMediumAnimations(token, motion.kind);
     if (replaced()) {
       forgetPresentation(this, token, remembered.fingerprint);
       return cancelled;
@@ -701,7 +714,15 @@ function advanceApprovedMovement(delta) {
         token.gridX = target.gridX;
         token.gridY = target.gridY;
         token.facingAngle = target.facingAngle;
-        token.flightActive = target.pose.kind === 'flight';
+        setTokenTravelMode(
+          token,
+          target.pose.kind === 'flight'
+            ? 'fly'
+            : ['swim', 'burrow'].includes(target.pose.kind)
+              ? target.pose.kind
+              : 'ground'
+        );
+        this._syncMediumVisual(token);
         token.world = { ...target.pose.world };
         job.sourceKind = target.pose.kind;
         job.sourcePose = target.pose;

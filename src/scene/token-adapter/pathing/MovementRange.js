@@ -4,6 +4,8 @@ import {
   getTokenMovementSettings,
   getWallMovementTarget,
   getTokenConditions,
+  groundMovementCostMultiplier,
+  movementTerrainPolicy,
 } from '../../../entities/creatures/TokenMovement.js';
 import {
   MAX_STANDARD_CLIMB_LEVELS,
@@ -23,6 +25,10 @@ import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { PhysicalAreaWorker } from './PhysicalAreaWorker.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
 import { createMovementTerrainResolver } from '../../../entities/creatures/movement/movementTerrain.js';
+import {
+  createMediumMovementContext,
+  createPhysicalMediumRange,
+} from '../../../entities/creatures/movement/physicalMediumMovement.js';
 import { difficultTerrainCellCost } from '../../../terrain/DifficultTerrain.js';
 import { travelCampaignConnection } from '../../../campaigns/SceneWorld.js';
 import {
@@ -131,6 +137,7 @@ function getTokenMovementRange(
   const combat = gm.characterServices?.combat;
   if (combat?.isActionBusy(token)) return null;
   if (combat?.active && combat.activeToken !== token) return null;
+  if (token.swimActive || token.burrowActive) return this.getTokenMediumRange(token, allowance);
   if (token.flightActive) return this.getTokenFlightRange(token, allowance);
   if (gm.terrainEngine?.geometry && movementMetricFor(gm, token) === 'physical')
     return this.getTokenSurfaceRange(token, allowance, 0, bunk, furniture);
@@ -179,13 +186,24 @@ function getTokenMovementRange(
     if (entries.some(blocksCreatureMovement)) blocked.add(key);
   }
   return buildMovementRange({
-    movementTerrain: gm.terrainEngine?.geometry ? createMovementTerrainResolver(gm)() : null,
+    movementTerrain: gm.terrainEngine?.geometry
+      ? createMovementTerrainResolver(
+          gm,
+          movementTerrainPolicy(token, {
+            ruleset: gm.characterServices?.library?.ruleset ?? '2014',
+          })
+        )()
+      : null,
     cols: gm.cols,
     rows: gm.rows,
     startGridX: start.gridX,
     startGridY: start.gridY,
     speed: Math.min(available, allowance ?? Infinity),
     prone: getTokenConditions(token).includes('prone'),
+    costMultiplier: groundMovementCostMultiplier(
+      token,
+      gm.characterServices?.library?.ruleset ?? '2014'
+    ),
     mode: settings.mode,
     tileWorldSize: gm.spatial.tileWorldSize,
     elevationUnit: gm.spatial.elevationUnit,
@@ -349,9 +367,11 @@ function updatePhysicalMovementArea(force = false) {
     const job = this._movementRoutes.get(token);
     const state = this._movementStates.get(token);
     const segmentSpent =
-      job?.flight && state?.flightMotion
-        ? job.segmentCost * Math.min(state.flightMotion.elapsed / state.flightMotion.duration, 1)
-        : (state?.surfaceMotion?.spentFeet ?? 0);
+      job?.medium && state?.mediumMotion
+        ? job.segmentCost * Math.min(state.mediumMotion.elapsed / state.mediumMotion.duration, 1)
+        : job?.flight && state?.flightMotion
+          ? job.segmentCost * Math.min(state.flightMotion.elapsed / state.flightMotion.duration, 1)
+          : (state?.surfaceMotion?.spentFeet ?? 0);
     const remaining = job?.physical
       ? Math.max(0, job.settings.speed - job.spent - segmentSpent)
       : range.speed;
@@ -366,6 +386,27 @@ function updatePhysicalMovementArea(force = false) {
     const query = {
       tokenId: token.id,
       creatureSize: token.creatureSize ?? 'medium',
+      appearanceType: token.type,
+      squeezing: getTokenMovementSettings(token).squeezing === true,
+      bodyHeightFeet: range.bodyHeightFeet,
+      bodyRadiusFeet: range.bodyRadiusFeet,
+      costMultiplier: range.costMultiplier,
+      movementPolicy: range.movementPolicy,
+      ...(range.mediumBudget
+        ? {
+            mediumBudget: {
+              allowanceFeet: remaining,
+              groundAllowanceFeet: Math.max(
+                0,
+                range.mediumBudget.groundAllowanceFeet - (range.speed - remaining)
+              ),
+              specialAllowanceFeet: Math.max(
+                0,
+                range.mediumBudget.specialAllowanceFeet - (range.speed - remaining)
+              ),
+            },
+          }
+        : {}),
       start: { x: world.x * scale, y: world.y * scale, z: world.z * scale },
       allowanceFeet: remaining,
       prone: range.prone,
@@ -380,6 +421,7 @@ function updatePhysicalMovementArea(force = false) {
       occupied: movementOccupants(gm, token, (other) => this.getTokenViewPosition(other)),
     };
     const supportedOrigin = () => {
+      if (range.mediumContext) return range.mediumContext.clear(query.start);
       const support = range.geometry.findSupport(query.start.x, query.start.z, {
         belowFeet: query.start.y + 1e-6,
         clearanceFeet: range.bodyHeightFeet,
@@ -410,6 +452,13 @@ function updatePhysicalMovementArea(force = false) {
       token.id,
       query.travelMode,
       query.creatureSize,
+      query.appearanceType,
+      query.squeezing,
+      query.bodyHeightFeet,
+      query.bodyRadiusFeet,
+      query.costMultiplier,
+      JSON.stringify(query.mediumBudget ?? null),
+      JSON.stringify(query.movementPolicy ?? null),
       gm.campaignMapId,
       gm.terrainEngine.geometry.revision,
       range.geometry.movementTerrain?.areaKey,
@@ -487,6 +536,9 @@ function updatePhysicalMovementArea(force = false) {
             bodyRadiusFeet: range.bodyRadiusFeet,
             occupied: query.occupied,
             origin: query.start,
+            movementPolicy: query.movementPolicy,
+            avoidDeepWater: (query.travelMode ?? 'ground') === 'ground',
+            avoidWater: query.travelMode === 'fly',
             blockedCells:
               query.travelMode === 'fly'
                 ? unmeasuredMovementCells(
@@ -496,11 +548,20 @@ function updatePhysicalMovementArea(force = false) {
                 : [],
           }
         );
-        const currentRange =
-          query.travelMode === 'fly'
+        const currentRange = ['swim', 'burrow'].includes(query.travelMode)
+          ? createPhysicalMediumRange(
+              createMediumMovementContext(gm, token, query.travelMode, {
+                occupied: query.occupied,
+                movementPolicy: query.movementPolicy,
+              }),
+              query.start,
+              query.mediumBudget
+            )
+          : query.travelMode === 'fly'
             ? createPhysicalFlightRange(geometry, query.start, query.allowanceFeet, {
                 bodyHeightFeet: range.bodyHeightFeet,
                 bodyRadiusFeet: range.bodyRadiusFeet,
+                costMultiplier: range.costMultiplier,
               })
             : buildSurfaceRange({
                 geometry,
@@ -518,8 +579,11 @@ function updatePhysicalMovementArea(force = false) {
                 bodyRadiusFeet: range.bodyRadiusFeet,
                 isOccupied: range.isOccupied,
                 canTraverse: range.canTraverse,
+                costMultiplier: range.costMultiplier,
               });
-        currentRange.visibleLayers = query.travelMode === 'fly' ? null : range.visibleLayers;
+        currentRange.visibleLayers = ['fly', 'swim', 'burrow'].includes(query.travelMode)
+          ? null
+          : range.visibleLayers;
         this._physicalRangeBuild = {
           range: currentRange,
           builder: createPhysicalMovementArea(currentRange, {
@@ -569,6 +633,11 @@ function requestMoveToGrid(token, gridX, gridY, { bunk, furnitureId } = {}) {
 }
 
 function requestMoveToSurface(token, surface, { closest = false, bunk, furnitureId } = {}) {
+  if (token.swimActive || token.burrowActive)
+    return this.requestMoveInMedium(token, {
+      ...surface.point,
+      y: this.getTokenViewPosition(token).y,
+    });
   const destination = {
     surface,
     ...(bunk ? { bunk } : {}),
@@ -1185,7 +1254,7 @@ function _updatePlannedMovements() {
       this._applyMovementRedirect(token);
       continue;
     }
-    if (job.flight || job.physicalClimb || job.exitingFurniture) continue;
+    if (job.flight || job.physicalClimb || job.exitingFurniture || job.medium) continue;
     if (job.layered) {
       this._completeSurfaceFall(token, job);
       continue;
@@ -1334,6 +1403,7 @@ function _finishPlannedMovement(token, interrupted = false, { recordPlacement = 
 }
 
 function _stopPlannedMovement(token) {
+  if (this._movementRoutes.get(token)?.medium) return this.stopMediumMovement(token);
   this._finishPlannedMovement(token);
   const state = this._movementStates.get(token);
   if (state && state.phase !== 'climb-hold') this._resetMovementState(state);

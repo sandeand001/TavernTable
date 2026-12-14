@@ -10,6 +10,10 @@ import {
   getTokenConditions,
   getTokenMovementSettings,
   facingAngleFromDirection,
+  groundMovementCostMultiplier,
+  squeezingMovementTax,
+  movementTerrainPolicy,
+  getTokenBodyDimensions,
 } from '../../../entities/creatures/TokenMovement.js';
 import { movementMetricFor } from '../../../entities/creatures/movement/movementRules.js';
 import { supportedLandingFoot } from './TraversalMotion.js';
@@ -20,6 +24,10 @@ import {
 import { MAX_STEP_HEIGHT_FEET } from '../../../config/TokenMovementConfig.js';
 import { fallingDice } from '../../../rules/falling.js';
 import { createMovementTerrainResolver } from '../../../entities/creatures/movement/movementTerrain.js';
+import {
+  createMovementMediaContext,
+  waterRequiresSwimming,
+} from '../../../terrain/MovementMedia.js';
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
@@ -59,8 +67,23 @@ function getSurfaceClimbOption(
       throw new ConnectionUnavailableError('Finish the current action or save before climbing');
     if (session.active && session.activeToken !== token)
       throw new ConnectionUnavailableError('Only the creature taking its turn can climb');
-    if (getTokenConditions(token).includes('prone'))
+    if (token.swimActive || token.burrowActive)
+      throw new ConnectionUnavailableError('Leave the movement medium before climbing');
+    if (getTokenConditions(token).includes('prone') && !fallFromEdge)
       throw new ConnectionUnavailableError('Stand up before climbing');
+    const water = createMovementMediaContext(
+      gm.campaignWorld.getMapSnapshot(token.mapId),
+      gm.terrainEngine.geometry
+    );
+    const scale = 5 / gm.spatial.tileWorldSize,
+      body = getTokenBodyDimensions(token);
+    const feet = (point) => ({ x: point.x * scale, y: point.y * scale, z: point.z * scale });
+    if (
+      !fallFromEdge &&
+      (waterRequiresSwimming(water, feet(token.world), body.height) ||
+        (isFloorSurface(surface) && waterRequiresSwimming(water, feet(surface.point), body.height)))
+    )
+      throw new ConnectionUnavailableError('Switch to Swim before entering deep water');
     const character =
       token.characterSheetId && gm.characterServices.library.get(token.characterSheetId);
     if (character && gm.characterServices.library.rules.movementImpaired(character))
@@ -111,7 +134,22 @@ function getSurfaceClimbOption(
       creatureSize: token.creatureSize || 'medium',
       fallFromEdge,
       avoidGapDrops,
-      movementTerrain: createMovementTerrainResolver(gm)(),
+      movementTerrain: createMovementTerrainResolver(
+        gm,
+        movementTerrainPolicy(token, { ruleset: gm.characterServices.library.ruleset })
+      )(),
+      climbMovementTerrain: createMovementTerrainResolver(
+        gm,
+        movementTerrainPolicy(token, {
+          ruleset: gm.characterServices.library.ruleset,
+          travelMode: 'climb',
+        })
+      )(),
+      groundCostMultiplier: groundMovementCostMultiplier(
+        token,
+        gm.characterServices.library.ruleset
+      ),
+      climbExtraCost: squeezingMovementTax(token, gm.characterServices.library.ruleset),
     };
     const plan = grip
       ? planSurfaceClimb(gm.campaignWorld, token.mapId, token.world, grip, surface, query)
@@ -248,12 +286,15 @@ function beginSurfaceClimbPoint(state, job) {
   const recovering =
     point.kind === 'recover' ||
     (point.kind === 'ground' && job.points[job.index - 2]?.kind === 'mantle');
-  const groundClip =
-    job.settings.type === 'drunk'
-      ? job.settings.mode === 'run'
-        ? 'drunkRunForward'
-        : 'drunkWalk'
-      : job.settings.mode;
+  const groundClip = getTokenConditions(state.token).includes('prone')
+    ? 'crawl'
+    : getTokenMovementSettings(state.token).squeezing === true
+      ? 'squeezeWalk'
+      : job.settings.type === 'drunk'
+        ? job.settings.mode === 'run'
+          ? 'drunkRunForward'
+          : 'drunkWalk'
+        : job.settings.mode;
   const clip =
     point.animationKey ||
     (recovering
@@ -279,13 +320,15 @@ function beginSurfaceClimbPoint(state, job) {
   const clipTo = point.reverse ? begin : duration;
   const pace =
     groundMotion && point.kind !== 'mantle' && !recovering
-      ? job.settings.type === 'drunk'
-        ? job.settings.mode === 'run'
-          ? data.profile.drunkRunSpeed
-          : data.profile.drunkWalkSpeed
-        : job.settings.mode === 'run'
-          ? data.profile.runSpeed
-          : data.profile.walkSpeed
+      ? ['crawl', 'squeezeWalk'].includes(groundClip)
+        ? data.profile.walkSpeed / 2
+        : job.settings.type === 'drunk'
+          ? job.settings.mode === 'run'
+            ? data.profile.drunkRunSpeed
+            : data.profile.drunkWalkSpeed
+          : job.settings.mode === 'run'
+            ? data.profile.runSpeed
+            : data.profile.walkSpeed
       : clip === 'climb' || clip === 'climbShort' || recovering
         ? this.gameManager.spatial.tileWorldSize / duration
         : Math.abs(displacement?.y) / duration;

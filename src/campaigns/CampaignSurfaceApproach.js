@@ -21,7 +21,7 @@ import {
   PhysicalRouteUnavailableError,
 } from '../entities/creatures/movement/physicalSurfaceMovement.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
-import { climbingMovementCost } from '../entities/creatures/TokenMovement.js';
+import { climbingMovementLineCost } from '../entities/creatures/TokenMovement.js';
 
 export function planSurfaceClimbApproach(world, token, surface, { range, spatial, ...query }) {
   const allowance = query.allowanceFeet;
@@ -319,14 +319,17 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
             to = mount[index - 1];
           const cost =
             from.kind === 'climb' || from.kind === 'mantle'
-              ? climbingMovementCost(
-                  Math.hypot(
-                    from.world.x - to.world.x,
-                    from.world.y - to.world.y,
-                    from.world.z - to.world.z
-                  ) * scale,
+              ? climbingMovementLineCost(
+                  Object.fromEntries(
+                    ['x', 'y', 'z'].map((axis) => [axis, from.world[axis] * scale])
+                  ),
+                  Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, to.world[axis] * scale])),
                   query.climbAllowanceFeet ?? 0,
-                  mountingSpent
+                  mountingSpent,
+                  {
+                    movementTerrain: query.climbMovementTerrain,
+                    extraCost: query.climbExtraCost ?? 0,
+                  }
                 )
               : from.cost - to.cost;
           costs.push(cost);
@@ -488,10 +491,18 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         targetWorld: points.at(-1).world,
       });
       const across = surfaceMovementCost(range, feet(lip), feet(crest));
-      const riseCost = climbingMovementCost(
-        rise,
+      const riseFrom = ascending ? feet(lip) : { ...feet(lip), y: feet(crest).y };
+      const riseTo = ascending ? { ...feet(lip), y: feet(crest).y } : feet(lip);
+      const riseCost = climbingMovementLineCost(
+        riseFrom,
+        riseTo,
         query.climbAllowanceFeet ?? 0,
-        spent + (ascending ? 0 : across)
+        spent + (ascending ? 0 : across),
+        {
+          movementTerrain: query.climbMovementTerrain,
+          extraCost: query.climbExtraCost ?? 0,
+          distanceFeet: rise,
+        }
       );
       // Short mounts cannot stop in a hanging pose; reserve both authored legs between floor stops.
       if (!approach.complete || spent + riseCost + across > query.allowanceFeet + 1e-7) {
