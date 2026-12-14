@@ -259,6 +259,39 @@ test('live movement keeps the order of notices queued behind an in-flight packet
   ).toEqual([['live-order-first'], ['live-order-second', 'live-order-third']]);
 });
 
+test('a save cannot overtake the in-flight or queued live movement it captures', async () => {
+  const { begin, checkpoint, finish, liveWrites, writes, autosave } = await fixture({
+    shared: true,
+  });
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  liveWrites.mockReturnValueOnce(first.promise).mockImplementationOnce(() => {
+    started.resolve();
+    return second.promise;
+  });
+  begin();
+  checkpoint(2);
+  await Promise.resolve();
+  checkpoint(3);
+  finish();
+  const saving = autosave.flush();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(writes).not.toHaveBeenCalled();
+    first.resolve();
+    await started.promise;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(writes).not.toHaveBeenCalled();
+  } finally {
+    first.resolve();
+    second.resolve();
+    await saving;
+  }
+  expect(writes).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(writes.mock.calls[0][1].scene).creatures[0].gridX).toBe(3);
+});
+
 test('same-journey live checkpoints coalesce into one bounded presentation', async () => {
   const { begin, checkpoint, finish, liveWrites, writes, autosave } = await fixture({
     shared: true,

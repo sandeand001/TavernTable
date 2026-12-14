@@ -270,7 +270,15 @@ export default class CampaignAutosave {
     this.livePresentations.push(JSON.parse(JSON.stringify(presentation)));
     if (this.livePresentations.length > 256)
       this.livePresentations.splice(0, this.livePresentations.length - 256);
-    this._scheduleLivePublication();
+    // One task per batch. Until it starts, later notices join the same packet.
+    if (this.livePresentations.length === 1) {
+      const task = (this.liveTask ?? Promise.resolve())
+        .then(() => this._publishLivePresentations())
+        .finally(() => {
+          if (this.liveTask === task) this.liveTask = null;
+        });
+      this.liveTask = task;
+    }
   }
 
   flushCombatTurn() {
@@ -289,16 +297,6 @@ export default class CampaignAutosave {
       return null;
     // The queued intent has not moved; saving must not wait for that intent.
     return this._save({ allowMovementCheckpoint: true });
-  }
-
-  _scheduleLivePublication() {
-    if (this.closed || this.liveTask || !this.livePresentations.length) return;
-    this.liveTask = Promise.resolve()
-      .then(() => this._publishLivePresentations())
-      .finally(() => {
-        this.liveTask = null;
-        this._scheduleLivePublication();
-      });
   }
 
   async _publishLivePresentations() {
@@ -617,7 +615,7 @@ export default class CampaignAutosave {
             ...this.dicePresentations.values(),
           ]
         : [];
-    return {
+    const captured = {
       generation,
       capturedAt,
       scene,
@@ -625,6 +623,11 @@ export default class CampaignAutosave {
       ...(stagedPlacements?.size ? { stagedTokenIds: [...stagedPlacements.keys()] } : {}),
       ...(presentations.length ? { presentations } : {}),
     };
+    // A newer canonical pose would invalidate live packets still based on the old pose.
+    // Await only the tail at capture time, not future batches from ongoing movement.
+    if (this.liveTask) await this.liveTask;
+    if (this.sharedConflict) throw this.sharedConflict;
+    return captured;
   }
 
   _saved(captured) {

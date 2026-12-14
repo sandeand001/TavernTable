@@ -1191,7 +1191,9 @@
   checkpoints are still waiting for a durable save.
   A local combat/free-play or active-turn transition is durable before its first
   live movement forecast. Queue the latest movement intent behind that turn save;
-  ordinary movement checkpoints do not pause streaming. Keep server actor/turn
+  ordinary movement checkpoints do not pause streaming. A captured scene waits
+  for its pending live packets before committing, not for later movement batches.
+  Keep server actor/turn
   conflict checks strict rather than accepting forecasts in an obsolete turn.
   Exact command/actor/origin/route presentations are idempotent, and contiguous
   same-journey checkpoints coalesce under one presentation identity that is
