@@ -781,6 +781,11 @@ test.each([
         expect(adapter._campaignFlightObstacles.obstacles).toHaveLength(1);
       }
       await adapter.applyFlightCommand(actor, 'drop');
+      await advanceUntil(gm, actor, () => actor.world.y < 1);
+      expect(actor.mapId).toBe(upperId);
+      expect(actor.world.y).toBeGreaterThan(hatch ? 0 : -2);
+      expect(library.get(characterId).hp.current).toBe(40);
+      expect(diceSpy).not.toHaveBeenCalled();
       if (hasBlocker || landing === 'hatch opened during fall') {
         const blocker = gm.placedTokens.find(({ id }) => id === 'token-2');
         const hatchId = prepared.connections[0].passageId;
@@ -804,6 +809,7 @@ test.each([
           pose: { kind: 'flight', world: { x, y: 1, z } },
         });
         expect(paused.get(characterId).hp.current).toBe(40);
+        expect(diceSpy).not.toHaveBeenCalled();
         if (blocker)
           Object.assign(blocker, {
             gridX: 2,
@@ -815,6 +821,7 @@ test.each([
       }
       await finishMotion(gm, actor);
       expect(actor.mapId).toBe(hatch ? upperId : lowerId);
+      expect(actor.flightActive).not.toBe(true);
       expect(actor.world.x).toBeCloseTo(x);
       expect(actor.world.y).toBeCloseTo(0);
       expect(actor.world.z).toBeCloseTo(z);
@@ -828,6 +835,7 @@ test.each([
       await autosave.flush();
       const reopened = await CampaignCharacters.open({ store, campaignId: campaign.id, catalog });
       const saved = decodeScene(reopened.savedScene, { ruleset: '2014', library: reopened });
+      expect(reopened.get(characterId).conditions).toEqual(hatch ? [] : ['prone']);
       expect(saved.creatures[0]).toMatchObject({
         mapId: hatch ? upperId : lowerId,
         pose: { kind: 'ground' },

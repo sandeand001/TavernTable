@@ -675,9 +675,11 @@ export default class CharacterSheetContent {
     const armorClass =
       this.services.sheetContext === 'library'
         ? null
-        : (this.services.playerGameplay?.effectiveArmorClass?.(this.token) ??
-          this.services.combat?.effectiveArmorClass?.(this.token) ??
-          null);
+        : (this.services.playerGameplay?.effectiveArmorClass?.(this.token) ?? null);
+    const armorBonus =
+      this.services.sheetContext === 'library' || armorClass !== null
+        ? 0
+        : (this.services.combat?.defenceArmorBonus?.(this.token) ?? 0);
     const source = {
       id,
       tokenId: this.token.id,
@@ -685,6 +687,7 @@ export default class CharacterSheetContent {
       actions,
       movementTraits,
       armorClass,
+      armorBonus,
       allegiance: this.token.allegiance || 'neutral',
       creatureType: this.token.creatureType || 'humanoid',
       creatureSize: this.token.creatureSize || 'medium',
@@ -699,7 +702,7 @@ export default class CharacterSheetContent {
       return this._derivedSheet.sections;
     }
     const stats = library.stats(character);
-    if (armorClass !== null) stats.armorClass = armorClass;
+    stats.armorClass = armorClass ?? stats.armorClass + armorBonus;
     if (movementTraits.flySpeed > 0) stats.movementSpeeds.fly = movementTraits.flySpeed;
     const snapshot = { character, stats, actions, movementTraits };
     const sections = {

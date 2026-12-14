@@ -15,8 +15,16 @@ export default class FallingController {
   }
 
   // -- Fall lifecycle --
-  begin(token, distanceFeet, { ignoreFlight = false, catching = false } = {}) {
-    if (typeof ignoreFlight !== 'boolean' || typeof catching !== 'boolean') {
+  begin(
+    token,
+    distanceFeet,
+    { ignoreFlight = false, catching = false, projectedLanding = false } = {}
+  ) {
+    if (
+      typeof ignoreFlight !== 'boolean' ||
+      typeof catching !== 'boolean' ||
+      typeof projectedLanding !== 'boolean'
+    ) {
       throw new Error('A fall requires an explicit flight protection policy');
     }
     const dice = this.library.rules.fallingDice(distanceFeet);
@@ -68,7 +76,9 @@ export default class FallingController {
         distanceFeet,
         dice,
         reduction,
-        landingProne: minimum.prone,
+        // A projected shaft has no floor in the source map. Apply prone on the
+        // destination when land() commits, not at the source-frame endpoint.
+        landingProne: minimum.prone && !projectedLanding,
         proneImmune: protection.proneImmune || catching,
         avoidDamage: protection.avoidDamage,
         featherFall: protection.featherFall,

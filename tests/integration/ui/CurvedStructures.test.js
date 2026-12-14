@@ -170,6 +170,8 @@ test('a flyer lands on the actual curved roof, walks over its crown and can take
     await finishMotion(gm, actor);
     await adapter.applyFlightCommand(actor, 'drop');
     await finishMotion(gm, actor);
+    expect(actor.world.x).toBeCloseTo(19.5, 5);
+    expect(actor.world.z).toBeCloseTo(6.5, 5);
     const landed = actor.world.y;
     expect(landed).toBeGreaterThan(2.8);
     expect(landed).toBeLessThan(3);

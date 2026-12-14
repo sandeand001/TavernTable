@@ -1306,6 +1306,8 @@ function dropFlight(state, { point = null } = {}) {
     fallTriggered: false,
     fallTriggerProgress: 0,
     ignoreFlight: true,
+    // A vertical drop must keep the sampled support point, including on sloped roofs.
+    fixedLanding: !!support,
     landingVariant: 'fall',
     ...(releaseGripVisualOffset ? { releaseGripVisualOffset: { ...releaseGripVisualOffset } } : {}),
     ...(campaignLanding ? { campaignLanding } : {}),

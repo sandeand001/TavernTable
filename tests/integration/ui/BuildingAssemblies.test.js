@@ -533,6 +533,8 @@ test('a real flyer lands on a pitched built roof, walks its valid slope and take
     session.startTurn(actor);
     await adapter.applyFlightCommand(actor, 'drop');
     await finishMotion(context);
+    expect(actor.world.x).toBeCloseTo(12.5, 5);
+    expect(actor.world.z).toBeCloseTo(13.5, 5);
     expect(actor.world.y).toBeCloseTo(6.36);
     removeTerrain = addPhysicalTerrain(gm);
     canvas = addPointerView(
@@ -605,7 +607,9 @@ test.each(['ladder', 'stairs'])(
       });
       expect(gm.campaignWorld.getMap(actor.mapId).originFeet.y).toBe(-10);
       expect(actor.world.y).toBe(0);
-      expect(session.status(actor).movement.spent).toBe(kind === 'ladder' ? 25 : 35);
+      // Ordinary ladder movement: 10 feet vertically plus 5 feet of access travel.
+      const travelCost = kind === 'ladder' ? 15 : 35;
+      expect(session.status(actor).movement.spent).toBe(travelCost);
       if (kind === 'ladder') {
         expect(clips.has('climbWallDown')).toBe(true);
         expect(positions.length).toBeGreaterThan(30);
@@ -620,10 +624,13 @@ test.each(['ladder', 'stairs'])(
       expect(reopened.placedTokens[0].mapId).toBe(actor.mapId);
       expect(reopened.placedTokens[0].world).toEqual(actor.world);
       expect(reopened.characterServices.combat.turn).toBe(turn);
+      expect(
+        reopened.characterServices.combat.status(reopened.placedTokens[0]).movement.spent
+      ).toBe(travelCost);
       const before = session.status(actor).movement.spent;
       await completeConnectionTravel(gm, actor, connection.id);
       expect(gm.campaignWorld.getMap(actor.mapId).building.structureId).toBe('house');
-      expect(session.status(actor).movement.spent - before).toBe(kind === 'ladder' ? 25 : 35);
+      expect(session.status(actor).movement.spent - before).toBe(travelCost);
       expect(library.get(actor.characterSheetId).hp.current).toBe(40);
     } finally {
       if (reopened) disposeConnectedTravelBoard(reopened);

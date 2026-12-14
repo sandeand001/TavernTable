@@ -20,7 +20,11 @@ import { getTokenMovementBudgetMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
 import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
-import { effectiveArmorClass, resolveMeleeAttack } from './combat/AttackResolution.js';
+import {
+  defenceArmorBonus,
+  effectiveArmorClass,
+  resolveMeleeAttack,
+} from './combat/AttackResolution.js';
 import {
   cancelBladeDefenceFor,
   defensiveActions,
@@ -342,6 +346,10 @@ export default class CombatSession {
 
   effectiveArmorClass(token) {
     return effectiveArmorClass(this.library, token, this.effects);
+  }
+
+  defenceArmorBonus(token) {
+    return defenceArmorBonus(token, this.effects);
   }
 
   hasPendingDefence() {

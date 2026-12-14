@@ -239,9 +239,9 @@ test('a player move on a curved board reuses compiled collision cells from the c
   });
   scene.terrain.geometry = geometry.save();
   const previous = CampaignWorld.fromScene(scene, validation);
-  const cells = previous.getMapGeometry('map-main').getSolidCells();
+  const cells = previous.getMapGeometry('map-main').getCollisionCells();
   const world = previous.forkQuery(scene, validation);
-  const read = jest.spyOn(TerrainGeometry.prototype, 'getSolidCells');
+  const read = jest.spyOn(TerrainGeometry.prototype, '_solidCellIndexInHeightBand');
   try {
     const outcome = await executePlayerCommand(
       scene,
@@ -255,7 +255,7 @@ test('a player move on a curved board reuses compiled collision cells from the c
     );
     expect(outcome.scene.creatures[0].pose.world.x).toBe(2.5);
     expect(read).toHaveBeenCalled();
-    expect(read.mock.results.every(({ value }) => value === cells)).toBe(true);
+    expect(read.mock.calls.every(([queried]) => queried === cells)).toBe(true);
   } finally {
     read.mockRestore();
   }

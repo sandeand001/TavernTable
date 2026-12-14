@@ -1,8 +1,10 @@
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { test, expect } = require('@playwright/test');
+const { expect } = require('@playwright/test');
 const {
+  test,
+  setBrowserTestTimeout,
   createBrowserContext,
   launchHearthfoldHost,
   openPlayerPage,
@@ -238,7 +240,7 @@ test('a saved scout without a stored appearance can be removed and placed back o
     !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
     'The private Hearthfold preview key is not configured'
   );
-  test.setTimeout(75000);
+  setBrowserTestTimeout(75000);
   await openClimbingCampaign(page, 'Gatehouse saved sprite placement');
   const fixture = outdoorGatehouseFixture();
   await restoreRoofActor(page, {
@@ -390,7 +392,7 @@ for (const { name, start, steps } of [
       !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
       'The private Hearthfold preview key is not configured'
     );
-    test.setTimeout(120000);
+    setBrowserTestTimeout(120000);
     await openClimbingCampaign(page, name);
     const fixture = outdoorGatehouseFixture();
     await restoreRoofActor(page, {
@@ -472,7 +474,7 @@ for (const { name, start, steps } of [
           return trace.started && !gm.token3DAdapter.isMovementInProgress(gm.placedTokens[0]);
         },
         null,
-        { timeout: 35000 }
+        { timeout: process.env.CI ? 90000 : 35000 }
       );
       if (hold) {
         expect(
@@ -516,7 +518,7 @@ test('a grounded creature climbs down the actual outer gatehouse wall instead of
     !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
     'The private Hearthfold preview key is not configured'
   );
-  test.setTimeout(150000);
+  setBrowserTestTimeout(150000);
   await openClimbingCampaign(page, 'Outdoor gatehouse controlled descent');
   const fixture = outdoorGatehouseFixture();
   await restoreRoofActor(page, {
@@ -597,7 +599,7 @@ test('an assigned player climbs and walks on the native crown, then chooses to f
     !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
     'The private Hearthfold preview key is not configured'
   );
-  test.setTimeout(180000);
+  setBrowserTestTimeout(180000);
   const name = 'Outdoor gatehouse player crown';
   await openClimbingCampaign(page, name);
   const fixture = outdoorGatehouseFixture();
@@ -745,7 +747,7 @@ for (const [location, modelPoint] of [
       !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
       'The private Hearthfold preview key is not configured'
     );
-    test.setTimeout(120000);
+    setBrowserTestTimeout(120000);
     await openClimbingCampaign(page, `Outdoor gatehouse ${location} indicators`);
     const fixture = outdoorGatehouseFixture();
     const start = await restoreRoofActor(page, {
@@ -831,7 +833,7 @@ for (const [location, modelPoint] of [
 test('native floor clicks complete supported climbs, controlled descents and post-impact running falls', async ({
   page,
 }) => {
-  test.setTimeout(180000);
+  setBrowserTestTimeout(180000);
   await openClimbingCampaign(page, 'Native climbing and falls');
   await page.evaluate(async () => {
     const [{ createOpeningsTravelScene }, { restoreCampaignScene }] = await Promise.all([
@@ -1069,7 +1071,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
     !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
     'The private Hearthfold preview key is not configured'
   );
-  test.setTimeout(180000);
+  setBrowserTestTimeout(180000);
   const name = 'Native curved gatehouse climbing';
   await openClimbingCampaign(page, name);
   const errors = [];

@@ -20,6 +20,7 @@ function _beginRuleFall(state, step) {
     .begin(state.token, distanceFeet, {
       ignoreFlight: step.ignoreFlight === true,
       catching: step.catchingWall === true,
+      projectedLanding: !!step.campaignLanding?.shaftColumns,
     })
     .then(
       (context) => {

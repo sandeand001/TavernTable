@@ -29,7 +29,7 @@ test('point support queries examine nearby ordered volumes, not every volume in 
 
 test('short movement clearance examines nearby solid fragments instead of the entire castle', () => {
   const engine = castle();
-  engine.geometry.getSolidCells();
+  engine.geometry.getCollisionCells();
   const query = jest.spyOn(convex, 'boundsOverlap');
   expect(
     engine.geometry.isSpaceClear({

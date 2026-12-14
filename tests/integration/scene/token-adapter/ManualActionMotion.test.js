@@ -81,6 +81,37 @@ test.each(
   expect(blade.dot(fingers)).toBeGreaterThan(0);
 });
 
+test.each(['leaf', 'absent'])('a three-joint hand fits %s fingertip markers', async (tip) => {
+  const f = await fixture('mannequin', 0);
+  // Isolate the fit cache and reproduce the normalized GLB finger hierarchy.
+  f.data.templateRoot = await f.adapter._cloneTemplate(f.data.templateRoot);
+  for (const root of [f.data.templateRoot, f.mesh]) {
+    for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
+      const name = `mixamorigRightHand${finger}4`;
+      const end = root.getObjectByName(name);
+      // Remove the FBX bind copies as well as the driver.
+      end.removeFromParent();
+      if (tip === 'leaf') {
+        const marker = new three.Object3D();
+        marker.name = `${finger.toLowerCase()}_04_leaf_r`;
+        marker.position.copy(end.position);
+        root.getObjectByName(`mixamorigRightHand${finger}3`).add(marker);
+      }
+      expect(root.getObjectByName(name)).toBeUndefined();
+    }
+  }
+  f.token.publicWeaponVisual = 'sword';
+  await expect(f.adapter.refreshTokenWeapon(f.token)).resolves.toBe(true);
+  const hand = f.mesh.getObjectByName('mixamorigRightHand');
+  const visual = f.mesh.getObjectByName('EquippedWeapon');
+  expect(visual.parent).toBe(hand);
+  const index = hand.getObjectByName('mixamorigRightHandIndex1').position;
+  const pinky = hand.getObjectByName('mixamorigRightHandPinky1').position;
+  const span = index.distanceTo(pinky);
+  expect(visual.position.distanceTo(index.clone().lerp(pinky, 0.5))).toBeLessThan(span);
+  expect(f.data.weaponGripSocket.radius).toBeGreaterThan(span * 0.065);
+});
+
 test('switching weapons preserves proportional size on an enlarged creature', async () => {
   const f = await fixture('mannequin', 0);
   const library = new CharacterLibrary({

@@ -82,15 +82,22 @@ function solveWeaponGrip(root, pose, three) {
     const centers = [];
     const curlAxes = [];
     for (const finger of ['Index', 'Middle', 'Ring', 'Pinky']) {
-      const joints = [2, 3, 4].map((part) =>
-        root.getObjectByName(`mixamorigRightHand${finger}${part}`)
-      );
-      if (joints.some((joint) => !joint?.isBone)) continue;
-      const [a, b, c] = joints.map(local);
+      const name = `mixamorigRightHand${finger}`;
+      const second = hand.getObjectByName(`${name}2`);
+      const third = hand.getObjectByName(`${name}3`);
+      if (!second?.isBone || !third?.isBone) continue;
+      // GLB rigs can export the fingertip as a leaf node or omit it entirely.
+      const tip =
+        third.getObjectByName(`${name}4`) ||
+        third.getObjectByName(`${finger.toLowerCase()}_04_leaf_r`);
+      const a = local(second);
+      const b = local(third);
+      // Without a marker, extend the preceding segment in the posed distal frame.
+      const c = tip ? local(tip) : hand.worldToLocal(third.localToWorld(third.position.clone()));
       const ab = b.clone().sub(a);
       const ac = c.clone().sub(a);
       const cross = ab.clone().cross(ac);
-      if (cross.lengthSq() < 1e-12) continue;
+      if (cross.lengthSq() <= 1e-12 * ab.lengthSq() * ac.lengthSq()) continue;
       const curlAxis = cross.clone().normalize();
       if (curlAxis.dot(axis) < 0) curlAxis.negate();
       curlAxes.push(curlAxis);

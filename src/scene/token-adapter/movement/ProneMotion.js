@@ -273,7 +273,13 @@ function _neutralizeProneRoot(token, roots) {
       : Math.min(Math.max(fitTime - previousTime, 0) / PRONE_TRANSITION_BLEND_SECONDS, 1);
   const surface = state?.surfaceMotion;
   const riser = surface && Math.abs(surface.start.y - surface.target.y) > 1e-6;
-  if (gm.terrainEngine?.geometry && !riser && getTokenTravelMode(token) === 'ground') {
+  // Doorway projections belong to another room, not the active map's collision geometry.
+  if (
+    !token.presentationOnly &&
+    gm.terrainEngine?.geometry &&
+    !riser &&
+    getTokenTravelMode(token) === 'ground'
+  ) {
     let context = data.proneGrounding.clearance;
     const coverBounds = () =>
       (

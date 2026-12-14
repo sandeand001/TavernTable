@@ -20,16 +20,20 @@ export function copyAttackResolution(value) {
   return { targetId: value.targetId, result: value.result };
 }
 
-export function effectiveArmorClass(library, target, effects = []) {
-  const defender = library.get(target.characterSheetId);
+export function defenceArmorBonus(target, effects = []) {
   const shield = effects.some(
     (effect) =>
       effect.kind === 'targets' &&
       effect.defence === 'shield' &&
-      effect.characterId === defender.id &&
+      effect.characterId === target.characterSheetId &&
       effect.targetTokenIds.includes(target.id)
   );
-  return library.stats(defender).armorClass + (shield ? 5 : 0);
+  return shield ? 5 : 0;
+}
+
+export function effectiveArmorClass(library, target, effects = []) {
+  const defender = library.get(target.characterSheetId);
+  return library.stats(defender).armorClass + defenceArmorBonus(target, effects);
 }
 
 export function resolveMeleeAttack({

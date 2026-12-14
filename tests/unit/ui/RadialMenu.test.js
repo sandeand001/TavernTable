@@ -133,7 +133,7 @@ describe('Available token radial actions', () => {
       .dispatchEvent(
         new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
       );
-    const actions = MANUAL_ACTIONS.filter((entry) => entry.group === 'actions');
+    const actions = MANUAL_ACTIONS.filter((entry) => entry.group === 'actions' && !entry.hidden);
     expect(
       [...menu.root.querySelectorAll('path[data-sub-action-id]')].map(
         (entry) => entry.dataset.subActionId

@@ -545,6 +545,7 @@ export default class PublicPlayerRuntime {
         actor.facingAngle,
         actor.poseKind,
         actor.prone,
+        actor.squeezing,
         actor.hold,
         actor.weaponVisual,
         actor.combatStance,

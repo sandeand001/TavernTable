@@ -893,6 +893,7 @@ export class TerrainGeometry {
     geometry.load(this.save());
     // Query forks retain immutable checkpoint heights and cells, but not editable operations.
     geometry._solidCells = this._solidCells;
+    geometry._collisionCells = this._collisionCells;
     geometry._revision = this._revision;
     return geometry;
   }
