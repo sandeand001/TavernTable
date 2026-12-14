@@ -1,4 +1,5 @@
 import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
+import { HEARTHFOLD_GATEHOUSE_ROOF as GATEHOUSE_ROOF } from '../../config/assets/HearthfoldGatehouseRoof.js';
 import {
   HEARTHFOLD_BAKERY_KIT,
   HEARTHFOLD_BARN_KIT,
@@ -164,7 +165,13 @@ export function hearthfoldVillageModules(spec, { interior = false, floor = 0 } =
   if (profile.sourceModules) {
     if (interior) throw new Error('City residences use their connected furnished floor plans');
     for (const part of profile.sourceModules)
-      add(part.modelKey, ...part.position, part.angle, part.layer);
+      if (
+        spec.building.nativeRoofAccess === GATEHOUSE_ROOF.version &&
+        part.modelKey === GATEHOUSE_ROOF.modelKey
+      ) {
+        add(GATEHOUSE_ROOF.baseModelKey, ...part.position, part.angle, part.layer);
+        add(GATEHOUSE_ROOF.roofModelKey, ...part.position, part.angle, 'roof');
+      } else add(part.modelKey, ...part.position, part.angle, part.layer);
   } else if (profile.sourceShell) {
     add(profile.sourceShell);
     add(profile.sourceRoof, 0, 0, 0, 0, 'roof');

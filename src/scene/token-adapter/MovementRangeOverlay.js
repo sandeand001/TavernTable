@@ -33,11 +33,12 @@ function exteriorCells(cells) {
 }
 
 export class MovementRangeOverlay {
-  constructor(three, scene, capacity, tileSize) {
+  constructor(three, scene, capacity, tileSize, groundHeight = null) {
     this.three = three;
     this.scene = scene;
     this.capacity = capacity;
     this.tileSize = tileSize;
+    this.groundHeight = groundHeight;
     const geometry = new three.BufferGeometry();
     const material = new three.LineBasicMaterial({
       color: 0x64b5f6,
@@ -64,6 +65,7 @@ export class MovementRangeOverlay {
     ) {
       throw new Error('A ground-projected flight outline requires terrain heights');
     }
+    const anchor = !['fly', 'swim', 'burrow'].includes(range.travelMode) ? this.groundHeight : null;
     if (range.distanceMetric === 'physical') {
       const contour = range.outlineSegmentsFeet;
       if (!contour) {
@@ -73,9 +75,13 @@ export class MovementRangeOverlay {
       if (!Array.isArray(contour) || contour.length % 6 || !contour.every(Number.isFinite))
         throw new Error('The physical movement perimeter has invalid coordinates');
       const unit = this.tileSize / FEET_PER_GRID_SQUARE;
-      const positions = contour.map(
-        (coordinate, index) => coordinate * unit + (index % 3 === 1 ? floorOffset : 0)
-      );
+      const positions = [];
+      for (let i = 0; i < contour.length; i += 3) {
+        const x = contour[i] * unit,
+          y = contour[i + 1] * unit,
+          z = contour[i + 2] * unit;
+        positions.push(x, (anchor ? anchor(x, y, z) : y) + floorOffset, z);
+      }
       this._updatePositions(positions);
       return;
     }
@@ -131,7 +137,7 @@ export class MovementRangeOverlay {
     }
     const addPoint = (gridX, gridY, height) => {
       const world = spatial.gridToWorld(gridX, gridY, height);
-      const y = world.y + floorOffset;
+      const y = (anchor ? anchor(world.x, world.y, world.z) : world.y) + floorOffset;
       positions.push(world.x, y, world.z);
       const key = range.layered ? `${gridX},${gridY}@${height}` : `${gridX},${gridY}`;
       if (!corners.has(key)) corners.set(key, { x: world.x, z: world.z, heights: new Set() });
@@ -264,3 +270,58 @@ function subtractIntervals([low, high], intervals) {
   return result.filter(([start, end]) => end > start + 1e-9);
 }
 import { FEET_PER_GRID_SQUARE } from '../../config/TokenMovementConfig.js';
+import { HEARTHFOLD_GATEHOUSE_ROOF as GATEHOUSE_ROOF } from '../../config/assets/HearthfoldGatehouseRoof.js';
+import { gatehouseRoofPoint } from '../../terrain/HearthfoldGatehouseRoof.js';
+
+const deckOverlayFloors = new WeakMap();
+
+export function groundOverlayHeight(gm, x, y, z) {
+  const geometry = gm.terrainEngine?.geometry;
+  if (!geometry?.getStructures) return y;
+  let cached = deckOverlayFloors.get(geometry);
+  if (!cached || cached.revision !== geometry.revision) {
+    const floors = [];
+    for (const spec of geometry.getStructures()) {
+      if (spec.building?.nativeRoofAccess !== GATEHOUSE_ROOF.version) continue;
+      // The stone skin meets the parapet above the saved patrol deck and vault top.
+      const renderFeet = gatehouseRoofPoint(spec, {
+        x: 0,
+        y: GATEHOUSE_ROOF.parapet.bottom,
+        z: 0,
+      }).y;
+      for (const suffix of [
+        'native-vault-top',
+        'native-east-patrol-floor',
+        'native-west-patrol-floor',
+        'native-tower--1-patrol-floor',
+        'native-tower-1-patrol-floor',
+      ]) {
+        const volume = geometry.getVolume(`${spec.id}-${suffix}`);
+        if (volume) floors.push({ id: volume.id, bounds: volume.bounds, renderFeet });
+      }
+    }
+    cached = { revision: geometry.revision, floors };
+    deckOverlayFloors.set(geometry, cached);
+  }
+  if (!cached.floors.length) return y;
+  const scale = FEET_PER_GRID_SQUARE / gm.spatial.tileWorldSize;
+  const height = y * scale,
+    feetX = x * scale,
+    feetZ = z * scale;
+  if (
+    !cached.floors.some(
+      ({ bounds }) =>
+        Math.abs(bounds.max.y - height) <= 1e-6 &&
+        feetX >= bounds.min.x &&
+        feetX <= bounds.max.x &&
+        feetZ >= bounds.min.z &&
+        feetZ <= bounds.max.z
+    )
+  )
+    return y;
+  const support = geometry.findSupport(feetX, feetZ, { belowFeet: height + 1e-6 });
+  const floor = cached.floors.find(({ id }) => id === support?.id);
+  return floor && Math.abs(support.heightFeet - height) <= 1e-6
+    ? Math.max(y, floor.renderFeet / scale)
+    : y;
+}

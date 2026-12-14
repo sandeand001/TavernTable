@@ -1,4 +1,5 @@
 import CampaignWorld from '../../../campaigns/CampaignWorld.js';
+import PublicPlayerLocation from '../../../campaigns/PublicPlayerLocation.js';
 import { TerrainEngine } from '../../../terrain/TerrainEngine.js';
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
 import { furnitureAtFloor, furnitureTraversal, placedFurniture } from '../FurnitureNavigation.js';
@@ -19,7 +20,16 @@ import {
 
 export function physicalAreaSnapshot(gm, token) {
   const difficultTerrainAreas = movementDifficultTerrainAreas(gm);
-  const scene = gm.campaignWorld?.save() ?? null;
+  const publicAssets = gm.publicPlayerPresentation?.assets;
+  if (gm.publicPlayerPresentation && !publicAssets)
+    throw new Error('The public movement outline requires authorized location assets');
+  const scene = publicAssets ? null : (gm.campaignWorld?.save() ?? null);
+  const assets = publicAssets
+    ? {
+        ...publicAssets,
+        maps: publicAssets.maps.map((map) => ({ ...map, terrain: { ...map.terrain } })),
+      }
+    : null;
   const terrain = gm.terrainEngine.save();
   if (scene) {
     scene.creatures = [];
@@ -33,7 +43,10 @@ export function physicalAreaSnapshot(gm, token) {
       effects: [],
     };
     scene.view.focusTokenId = null;
-    const map = scene.maps.find(({ id }) => id === gm.campaignMapId);
+  }
+  const maps = scene?.maps ?? assets?.maps;
+  const map = maps?.find(({ id }) => id === gm.campaignMapId);
+  if (maps) {
     if (!map) throw new Error('The movement outline lost its owning map');
     map.terrain = {
       ...map.terrain,
@@ -47,16 +60,17 @@ export function physicalAreaSnapshot(gm, token) {
   return {
     scene,
     difficultTerrainAreas,
+    publicAssets: assets,
     mapId: gm.campaignMapId ?? token.mapId ?? 'map-main',
     terrain,
-    cols: gm.cols,
-    rows: gm.rows,
+    cols: map?.grid.cols ?? gm.cols,
+    rows: map?.grid.rows ?? gm.rows,
     tileWorldSize: gm.spatial.tileWorldSize,
     elevationUnit: gm.spatial.elevationUnit,
     visibleLayers: gm.terrainEngine.visibleLayers,
     publicPlayerPresentation: !!gm.publicPlayerPresentation,
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds?.() ?? [],
-    furniture: scene ? [] : (gm.placeableMeshPool?.furnitureTargets?.() ?? []),
+    furniture: scene || assets ? [] : (gm.placeableMeshPool?.furnitureTargets?.() ?? []),
     departure: { ...token.world },
     appearanceType: token.type,
     squeezing: token.movementSettings?.squeezing === true,
@@ -72,13 +86,16 @@ export function createPhysicalAreaContext(snapshot) {
   const engine = new TerrainEngine(snapshot.cols, snapshot.rows);
   engine.load(snapshot.terrain);
   engine.configureGeometryScale((snapshot.elevationUnit * 5) / snapshot.tileWorldSize);
-  const world = snapshot.scene
-    ? CampaignWorld.fromScene(snapshot.scene, {
-        ruleset: snapshot.scene.ruleset,
-        // Geometry-only snapshots contain no characters or effects.
-        library: { list: () => [] },
-      })
-    : null;
+  const world = snapshot.publicAssets
+    ? new PublicPlayerLocation(snapshot.publicAssets)
+    : snapshot.scene
+      ? CampaignWorld.fromScene(snapshot.scene, {
+          ruleset: snapshot.scene.ruleset,
+          // Geometry-only snapshots contain no characters or effects.
+          library: { list: () => [] },
+        })
+      : null;
+  if (snapshot.publicAssets) world.viewMapId = snapshot.mapId;
   const gm = {
     cols: snapshot.cols,
     rows: snapshot.rows,

@@ -18,7 +18,7 @@ import {
   furnitureAtFloor,
   furnitureTraversal,
 } from '../../../entities/creatures/FurnitureNavigation.js';
-import { MovementRangeOverlay } from '../MovementRangeOverlay.js';
+import { MovementRangeOverlay, groundOverlayHeight } from '../MovementRangeOverlay.js';
 import { createPhysicalMovementArea } from '../../../entities/creatures/movement/physicalMovementArea.js';
 import { physicalAreaSnapshot } from '../../../entities/creatures/movement/physicalAreaContext.js';
 import { buildSurfaceRange } from '../../../terrain/SurfaceNavigation.js';
@@ -288,7 +288,8 @@ function refreshMovementRange() {
         manager.three,
         manager.scene,
         capacity,
-        tileSize
+        tileSize,
+        (x, y, z) => groundOverlayHeight(gm, x, y, z)
       );
     }
     const gridOffset = manager._gridOverlayLineOffset;
@@ -896,6 +897,7 @@ function _requestPlannedMovement(token, destination, options = {}) {
       destination.surface &&
       (token.openingHold ||
         token.surfaceHold ||
+        destination.surfaceClimb ||
         (!token.flightActive &&
           this.gameManager.terrainEngine?.geometry.hasVolumes &&
           Math.abs(destination.surface.normal?.y) < 0.45))

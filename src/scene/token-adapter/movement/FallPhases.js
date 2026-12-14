@@ -108,8 +108,12 @@ function _finishFallPhase(state) {
   const rootTransfer = this._extractRootMotionOffset(state);
   let landingOffset = null;
   if (rootTransfer) {
-    // The in-place prone pose must not move the approved landing.
-    if (rootTransfer.offsetWorld && !step?.hatchLanding && landingVariantKey !== 'prone') {
+    if (
+      rootTransfer.offsetWorld &&
+      !step?.hatchLanding &&
+      !step?.fixedLanding &&
+      landingVariantKey !== 'prone'
+    ) {
       landingOffset = this._sanitizeLandingRootOffset(
         step,
         rootTransfer.offsetWorld,
@@ -199,6 +203,7 @@ function _completeFallPhase(state, profile) {
   }
 
   this._finalizePostFallState(state, profile);
+  if (job?.stepOff && job.surfaceFalling) this._completeSurfaceFall(state.token, job);
 }
 
 function _finalizePostFallState(state, profileOverride = null) {

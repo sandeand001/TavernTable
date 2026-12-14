@@ -15,8 +15,12 @@ import {
 } from './CampaignCoordinates.js';
 import { isOpeningHoldValid } from './CampaignOpeningClimb.js';
 import { isSurfaceGripValid, openingSurfaceGrip } from './CampaignSurfaceClimb.js';
-import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
-import { interiorStairLayout } from './InteriorStairGeometry.js';
+import {
+  plannedHatchSupport,
+  plannedInteriorHatches,
+  hatchMapBounds,
+} from './InteriorShaftGeometry.js';
+import { interiorStairLayout, stairPointToUpper } from './InteriorStairGeometry.js';
 
 import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 
@@ -24,6 +28,7 @@ import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
 import { doorLeafCells, logicalDoorwayOccupied } from './CampaignDoors.js';
 import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
 import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
+import { nativeGatehouseRoofs } from './HearthfoldGatehouseRoof.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
 import {
   mappedWindowConnection,
@@ -57,9 +62,13 @@ function plannedHatchOccupied(world, hatch, creatures, opening) {
     } else if (!opening && world.sharesLocation(creature.mapId, lower.id)) {
       const lowerPoint = campaignToMapFeet(lower, position);
       local = {
-        x: hatch.upper.xFeet + lowerPoint.x - hatch.lower.xFeet,
+        ...(hatch.projection
+          ? stairPointToUpper(hatch.flight, lowerPoint)
+          : {
+              x: hatch.upper.xFeet + lowerPoint.x - hatch.lower.xFeet,
+              z: hatch.upper.zFeet + lowerPoint.z - hatch.lower.zFeet,
+            }),
         y: position.y - upper.originFeet.y,
-        z: hatch.upper.zFeet + lowerPoint.z - hatch.lower.zFeet,
       };
     } else continue;
     if (opening) {
@@ -442,7 +451,14 @@ export default class CampaignWorld {
 
   getLogicalPassages(mapId = null) {
     if (mapId !== null) this._map(mapId);
-    const passages = copy(this._scene.logicalPassages || []);
+    const retired = new Set(
+      this._gatehouseRoofAccess().flatMap((roof) =>
+        roof.hatches.map((hatch) => hatch.legacyPassageId)
+      )
+    );
+    const passages = copy(
+      (this._scene.logicalPassages || []).filter((passage) => !retired.has(passage.id))
+    );
     if (mapId === null) return passages;
     return passages.flatMap((passage) =>
       passage.kind === 'portal'
@@ -455,6 +471,14 @@ export default class CampaignWorld {
 
   getInteriorLayouts() {
     return copy(this._scene.interiorLayouts || []);
+  }
+
+  _gatehouseRoofAccess() {
+    if (this._gatehouseRoofScene !== this._scene) {
+      this._gatehouseRoofs = nativeGatehouseRoofs(this._scene);
+      this._gatehouseRoofScene = this._scene;
+    }
+    return this._gatehouseRoofs;
   }
 
   getOutdoorWalkAccesses(mapId) {
@@ -494,6 +518,10 @@ export default class CampaignWorld {
 
   getPlannedShaftOpening(passageId, mapId, { geometry = null } = {}) {
     this._map(mapId);
+    const native = this._gatehouseRoofAccess()
+      .flatMap((roof) => roof.hatches)
+      .find((hatch) => hatch.id === passageId && hatch.mapId === mapId);
+    if (native) return copy(native.opening);
     for (const layout of this._scene.interiorLayouts || []) {
       if (!layout.connectorFixtureVersion === 4) continue;
       const mapping = layout.connections.find((entry) => entry.passageId === passageId);
@@ -545,6 +573,10 @@ export default class CampaignWorld {
   }
 
   getPlannedStairLayout(passageId) {
+    const hatches = this._gatehouseRoofAccess().flatMap((roof) => roof.hatches);
+    const native = hatches.find((hatch) => hatch.id === passageId);
+    if (native) return copy(native.flight);
+    if (hatches.some((hatch) => hatch.legacyPassageId === passageId)) return null;
     for (const layout of this._scene.interiorLayouts || []) {
       if (layout.connectorFixtureVersion !== 4) continue;
       const mapping = layout.connections.find((entry) => entry.passageId === passageId);
@@ -562,7 +594,11 @@ export default class CampaignWorld {
     return null;
   }
 
-  getInteriorHatches({ mapId = null, geometry = null } = {}) {
+  getInteriorHatches(options = {}) {
+    return copy(this._readInteriorHatches(options));
+  }
+
+  _readInteriorHatches({ mapId = null, geometry = null } = {}) {
     if (mapId !== null) this._map(mapId);
     if (geometry && mapId === null) throw new Error('Live hatch geometry requires its owning map');
     if (this._hatchIndexScene !== this._scene) {
@@ -573,7 +609,13 @@ export default class CampaignWorld {
           layout.plan.connections.some((connection) => connection.kind === 'trap-door')
       );
     }
-    if (!this._hasPhysicalHatches) return [];
+    const native = this._gatehouseRoofAccess()
+      .flatMap((roof) => roof.hatches)
+      .filter(
+        (hatch) =>
+          mapId === null || this.sharesLocation(hatch.mapId, mapId) || hatch.lowerMapId === mapId
+      );
+    if (!this._hasPhysicalHatches) return native;
     const mapIds =
       mapId === null
         ? null
@@ -582,13 +624,14 @@ export default class CampaignWorld {
               .filter((map) => this.sharesLocation(map.id, mapId))
               .map((map) => map.id)
           );
-    return copy(
-      plannedInteriorHatches(
+    return [
+      ...plannedInteriorHatches(
         this._scene,
         (id) => (id === mapId && geometry ? geometry : this._geometry(id)),
         { mapIds }
-      )
-    );
+      ),
+      ...native,
+    ];
   }
 
   planLogicalPassage(id, mapId, localWorld, options = {}) {
@@ -818,11 +861,20 @@ export default class CampaignWorld {
     const referenceMapId = mapId ?? excludeMapId ?? this._scene.view.mapId;
     for (const { map, cells } of hearthfoldPortcullisGroups(this, referenceMapId))
       for (const cell of cells) obstacles.push(this._campaignSolid(map, cell));
-    for (const hatch of this.getInteriorHatches({
+    for (const hatch of this._readInteriorHatches({
       mapId: referenceMapId,
       geometry: mapId === referenceMapId ? activeGeometry : null,
     })) {
-      if (hatch.open || !this.sharesLocation(hatch.mapId, referenceMapId)) continue;
+      if (hatch.open) continue;
+      if (hatch.projection && hatch.lowerMapId === referenceMapId) {
+        const map = this._map(referenceMapId);
+        obstacles.push({
+          ...campaignFeetBounds(map, hatchMapBounds(hatch, this._map(hatch.mapId), map)),
+          layerId: 'ground',
+        });
+        continue;
+      }
+      if (!this.sharesLocation(hatch.mapId, referenceMapId)) continue;
       obstacles.push({
         ...campaignFeetBounds(this._map(hatch.mapId), hatch.bounds),
         layerId: 'ground',
@@ -851,7 +903,7 @@ export default class CampaignWorld {
     const map = this._map(mapId);
     const geometry = activeGeometry ?? this._geometry(mapId);
     let best = localMapSupport(map, geometry, world, { surfaceId, clearanceFeet });
-    for (const hatch of this.getInteriorHatches({ mapId, geometry })) {
+    for (const hatch of this._readInteriorHatches({ mapId, geometry })) {
       if (hatch.mapId !== mapId) continue;
       const support = plannedHatchSupport(hatch, map, geometry, world, {
         surfaceId,
@@ -884,7 +936,7 @@ export default class CampaignWorld {
       point,
       { mapId, geometry: activeGeometry }
     );
-    const hatches = this.getInteriorHatches({ mapId, geometry: activeGeometry });
+    const hatches = this._readInteriorHatches({ mapId, geometry: activeGeometry });
     for (const hatch of hatches) {
       if (!this.sharesLocation(hatch.mapId, mapId)) continue;
       const map = this._map(hatch.mapId);
@@ -904,6 +956,55 @@ export default class CampaignWorld {
       };
     }
     const source = this._map(mapId);
+    const nativeHatches = this._gatehouseRoofAccess()
+      .flatMap((roof) => roof.hatches)
+      .filter((hatch) => hatch.mapId === mapId);
+    const sourceLocal = campaignToMapFeet(source, point);
+    for (const hatch of nativeHatches) {
+      if (
+        (!hatch.open && sourceLocal.y + 5 > hatch.bounds.min.y + 1e-6) ||
+        sourceLocal.x < hatch.bounds.min.x + 0.5 + 1e-6 ||
+        sourceLocal.x > hatch.bounds.max.x - 0.5 - 1e-6 ||
+        sourceLocal.z < hatch.bounds.min.z + 0.5 + 1e-6 ||
+        sourceLocal.z > hatch.bounds.max.z - 0.5 - 1e-6
+      )
+        continue;
+      const { center, lowerCenter, cosine, sine } = hatch.projection;
+      const dx = sourceLocal.x - center.x,
+        dz = sourceLocal.z - center.z;
+      const target = this._map(hatch.lowerMapId);
+      const targetPoint = mapFeetToCampaign(target, {
+        x: lowerCenter.x + dx * cosine + dz * sine,
+        y: point.y - target.originFeet.y,
+        z: lowerCenter.z - dx * sine + dz * cosine,
+      });
+      const support = this._findSupportBelow(targetPoint, target.id, null, seen);
+      if (
+        !support ||
+        support.positionFeet.y > point.y + 1e-6 ||
+        (best && support.positionFeet.y <= best.positionFeet.y + 1e-6) ||
+        !this._shaftColumnClear(mapId, point, support.positionFeet.y, point.y, {
+          geometry: activeGeometry,
+        }) ||
+        !this._shaftColumnClear(target.id, targetPoint, support.positionFeet.y, point.y)
+      )
+        continue;
+      const column = (id, position) => ({
+        mapId: id,
+        x: position.x,
+        z: position.z,
+        bottomFeet: support.positionFeet.y,
+        topFeet: point.y,
+      });
+      best = {
+        ...support,
+        sourcePositionFeet: { x: point.x, y: support.positionFeet.y, z: point.z },
+        shaftColumns: [
+          column(mapId, point),
+          ...(support.shaftColumns || [column(target.id, targetPoint)]),
+        ],
+      };
+    }
     if (source.grid.plannedInterior !== true || source.terrain.geometry?.version !== 4) return best;
     const sourceGeometry = activeGeometry ?? this._geometry(mapId);
     const local = campaignToMapFeet(source, point);
@@ -965,67 +1066,15 @@ export default class CampaignWorld {
         const support = this._findSupportBelow(targetPoint, targetId, null, seen);
         if (!support || support.positionFeet.y > point.y + 1e-6) continue;
         if (best && support.positionFeet.y <= best.positionFeet.y + 1e-6) continue;
-        const targetLocal = campaignToMapFeet(target, targetPoint);
         const bottom = support.positionFeet.y;
         const rampSupport =
           flight &&
           connection.kind === 'ramp' &&
           support.mapId === targetId &&
           support.surfaceId === `${second.areaId}:stairs:${connection.id}:ramp`;
-        const clearColumn = (geometry, x, z, originY, onRamp = false) => {
-          const bounds = {
-            min: { x: x - radius, y: bottom - originY + 1e-6, z: z - radius },
-            max: { x: x + radius, y: point.y - originY + 5, z: z + radius },
-          };
-          return onRamp
-            ? geometry.isGroundSpaceClear(bounds, bottom - originY + MAX_STEP_HEIGHT_FEET)
-            : geometry.isSpaceClear(bounds);
-        };
-        const clearSharedColumn = (id, position, geometry = null, onRamp = false) => {
-          const body = {
-            min: { x: position.x - radius, y: bottom + 1e-6, z: position.z - radius },
-            max: { x: position.x + radius, y: point.y + 5, z: position.z + radius },
-          };
-          for (const map of this._scene.maps) {
-            if (!this.sharesLocation(map.id, id)) continue;
-            const localPosition = campaignToMapFeet(map, position);
-            const minX = Math.floor((localPosition.x - radius) / 5);
-            const maxX = Math.floor((localPosition.x + radius - 1e-6) / 5);
-            const minZ = Math.floor((localPosition.z - radius) / 5);
-            const maxZ = Math.floor((localPosition.z + radius - 1e-6) / 5);
-            if (
-              map.terrain.placeables.some(
-                (entry) =>
-                  blocksCreatureMovement(entry) &&
-                  entry.gridX >= minX &&
-                  entry.gridX <= maxX &&
-                  entry.gridY >= minZ &&
-                  entry.gridY <= maxZ
-              )
-            )
-              return false;
-          }
-          const obstacles = this.getObstacles({
-            mapId: id,
-            geometry,
-            ...(onRamp ? { excludeMapId: id } : {}),
-          });
-          if (onRamp)
-            for (const bounds of this._map(id).terrain.coverBounds || [])
-              obstacles.push(this.toCampaignBounds(id, bounds));
-          return !obstacles.some((solid) => boundsIntersectSolid(body, solid, 1e-6));
-        };
         if (
-          !clearColumn(sourceGeometry, local.x, local.z, source.originFeet.y) ||
-          !clearColumn(
-            this._geometry(targetId),
-            targetLocal.x,
-            targetLocal.z,
-            target.originFeet.y,
-            rampSupport
-          ) ||
-          !clearSharedColumn(mapId, point, activeGeometry) ||
-          !clearSharedColumn(targetId, targetPoint, null, rampSupport)
+          !this._shaftColumnClear(mapId, point, bottom, point.y, { geometry: activeGeometry }) ||
+          !this._shaftColumnClear(targetId, targetPoint, bottom, point.y, { onRamp: rampSupport })
         )
           continue;
         const column = (id, position) => ({
@@ -1046,6 +1095,61 @@ export default class CampaignWorld {
       }
     }
     return best;
+  }
+
+  _shaftColumnClear(
+    id,
+    position,
+    bottom,
+    top,
+    { geometry: activeGeometry = null, onRamp = false } = {}
+  ) {
+    const map = this._map(id),
+      local = campaignToMapFeet(map, position),
+      radius = 0.5;
+    const geometry = activeGeometry ?? this._geometry(id);
+    const bounds = {
+      min: { x: local.x - radius, y: bottom - map.originFeet.y + 1e-6, z: local.z - radius },
+      max: { x: local.x + radius, y: top - map.originFeet.y + 5, z: local.z + radius },
+    };
+    if (
+      !(onRamp
+        ? geometry.isGroundSpaceClear(bounds, bottom - map.originFeet.y + MAX_STEP_HEIGHT_FEET)
+        : geometry.isSpaceClear(bounds))
+    )
+      return false;
+    for (const shared of this._scene.maps) {
+      if (!this.sharesLocation(shared.id, id)) continue;
+      const at = campaignToMapFeet(shared, position);
+      const minX = Math.floor((at.x - radius) / 5),
+        maxX = Math.floor((at.x + radius - 1e-6) / 5);
+      const minZ = Math.floor((at.z - radius) / 5),
+        maxZ = Math.floor((at.z + radius - 1e-6) / 5);
+      if (
+        shared.terrain.placeables.some(
+          (entry) =>
+            blocksCreatureMovement(entry) &&
+            entry.gridX >= minX &&
+            entry.gridX <= maxX &&
+            entry.gridY >= minZ &&
+            entry.gridY <= maxZ
+        )
+      )
+        return false;
+    }
+    const body = {
+      min: { x: position.x - radius, y: bottom + 1e-6, z: position.z - radius },
+      max: { x: position.x + radius, y: top + 5, z: position.z + radius },
+    };
+    const obstacles = this.getObstacles({
+      mapId: id,
+      geometry: activeGeometry,
+      ...(onRamp ? { excludeMapId: id } : {}),
+    });
+    if (onRamp)
+      for (const cover of map.terrain.coverBounds || [])
+        obstacles.push(this.toCampaignBounds(id, cover));
+    return !obstacles.some((solid) => boundsIntersectSolid(body, solid, 1e-6));
   }
 
   isOpeningHoldValid(

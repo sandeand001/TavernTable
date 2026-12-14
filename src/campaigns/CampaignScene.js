@@ -17,6 +17,7 @@ import { normalizeMovementMedia } from '../terrain/MovementMedia.js';
 import { createMediumMovementContext } from '../entities/creatures/movement/physicalMediumMovement.js';
 import { validateInteriorLayouts } from './InteriorLayoutPersistence.js';
 import { plannedHatchSupport, plannedInteriorHatches } from './InteriorShaftGeometry.js';
+import { nativeGatehouseHatches } from './HearthfoldGatehouseRoof.js';
 import {
   buildingFloorId,
   buildingSignature,
@@ -529,7 +530,10 @@ export function validateScene(scene, { ruleset, library }) {
       }
     }
   }
-  const hatches = plannedInteriorHatches(scene, (id) => boards.get(id)?.geometry);
+  const hatches = [
+    ...plannedInteriorHatches(scene, (id) => boards.get(id)?.geometry),
+    ...nativeGatehouseHatches(scene),
+  ];
   if (!Array.isArray(scene.creatures) || scene.creatures.length > 2000) failure('creature list');
   const ids = new Set();
   const placedCharacterIds = new Set();

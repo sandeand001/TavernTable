@@ -21,6 +21,7 @@ import {
   creatureOccupancyRadius,
   climbingMovementLineCost,
 } from '../entities/creatures/TokenMovement.js';
+import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
 
 const EPSILON = 1e-5;
 const axes = ['x', 'y', 'z'];
@@ -314,8 +315,20 @@ export function wallClimbStarts(world, mapId, startWorld, surface, options = {})
   );
   if (!interval) unavailable('The clicked wall has no reachable hand grip');
   target.y = Math.min(target.y, interval.high);
-  if (!validAt(world, mapId, target, attachment, options))
-    unavailable('The clicked wall has no clear climbing hold');
+  let clear = validAt(world, mapId, target, attachment, options);
+  if (surface.recessedFace) {
+    // Keep the body clear of a projecting coping while the hands stay on the
+    // same supported wall below it.
+    const increment = 0.125;
+    const limit = Math.min(offsetFeet + MAX_STEP_HEIGHT_FEET, 2 * Math.SQRT2);
+    while (!clear && attachment.offsetFeet + increment <= limit) {
+      attachment.offsetFeet += increment;
+      target.x += normal.x * increment;
+      target.z += normal.z * increment;
+      clear = validAt(world, mapId, target, attachment, options);
+    }
+  }
+  if (!clear) unavailable('The clicked wall has no clear climbing hold');
   const start = world.toCampaignPosition(mapId, startWorld);
   const candidates = wallColumns(world, attachment, target, options);
   const starts = [];
@@ -397,10 +410,12 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
         }
     }
     for (const volume of volumes) {
+      const recessedFace = volume.bounds.max.y < localTarget.y - EPSILON;
       if (
         volume.operation !== 'add' ||
-        (!options.includeShortFaces && volume.bounds.min.y > localTarget.y - height + EPSILON) ||
-        volume.bounds.max.y < localTarget.y - EPSILON
+        volume.bounds.min.y > localTarget.y + EPSILON ||
+        (recessedFace &&
+          (!options.includeRecessedFaces || volume.bounds.max.y < localTarget.y - height + EPSILON))
       )
         continue;
       if (
@@ -421,7 +436,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
           const low = Math.min(...face.vertices.map((p) => dot(p, tangent))) + EPSILON;
           const high = Math.max(...face.vertices.map((p) => dot(p, tangent))) - EPSILON;
           const along = Math.max(low, Math.min(high, dot(localTarget, tangent)));
-          for (const lift of [-height, 0, height]) {
+          for (const lift of recessedFace ? [-height] : [-height, 0, height]) {
             const contact = {
               x: normal.x * face.plane.distance + tangent.x * along,
               y: localTarget.y + lift + height,
@@ -444,6 +459,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
                 y: 0,
                 z: normalPoint.z - point.z,
               }),
+              ...(recessedFace ? { recessedFace: true } : {}),
               distance: length(physical, target),
             });
           }
@@ -478,7 +494,7 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
             )
               continue;
           }
-          for (const lift of [-height, 0, height]) {
+          for (const lift of recessedFace ? [-height] : [-height, 0, height]) {
             contact.y = localTarget.y + lift + height;
             const physical = mapFeetToCampaign(owner, contact);
             const outward = mapFeetToCampaign(owner, { ...contact, [thin]: contact[thin] + sign });
@@ -494,13 +510,161 @@ export function platformClimbWalls(world, mapId, surface, options = {}) {
                 y: 0,
                 z: Math.round((normalPoint.z - point.z) * scale),
               },
+              ...(recessedFace ? { recessedFace: true } : {}),
               distance: length(physical, target),
             });
           }
         }
     }
   }
-  return candidates.sort((a, b) => a.distance - b.distance);
+  return candidates.sort(
+    (a, b) => Number(!!a.recessedFace) - Number(!!b.recessedFace) || a.distance - b.distance
+  );
+}
+
+export function groundMantleStart(world, mapId, startWorld, wall, destination, options = {}) {
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  const start = world.toCampaignPosition(mapId, startWorld);
+  const target = world.toCampaignPosition(mapId, destination.point);
+  if (target.y <= start.y + EPSILON || target.y - start.y > dimensions.height + EPSILON)
+    return null;
+  if (wall.mapId !== mapId || Math.abs(wall.point.y - destination.point.y) > EPSILON) return null;
+  const contact = world.toCampaignPosition(mapId, wall.point);
+  if (Math.hypot(contact.x - target.x, contact.z - target.z) > dimensions.height) return null;
+  const outward = world.toCampaignPosition(mapId, {
+    ...wall.point,
+    x: wall.point.x + wall.normal.x,
+    z: wall.point.z + wall.normal.z,
+  });
+  const normal = horizontalNormal({ x: outward.x - contact.x, y: 0, z: outward.z - contact.z });
+  if (dot(start, normal) <= dot(contact, normal) + EPSILON) return null;
+  const bodyOffset =
+    (dimensions.width / 2) * (Math.abs(normal.x) + Math.abs(normal.z)) + EPSILON * 2;
+  const map = readMap(world, mapId),
+    geometry = geometryFor(world, options, mapId);
+  const localTarget = campaignToMapFeet(map, target);
+  for (let margin = 0; bodyOffset + margin <= 2 * Math.SQRT2; margin += 0.125) {
+    const offsetFeet = bodyOffset + margin;
+    const position = {
+      x: contact.x + normal.x * offsetFeet,
+      y: start.y + EPSILON,
+      z: contact.z + normal.z * offsetFeet,
+    };
+    const local = campaignToMapFeet(map, position);
+    const support = geometry.findSupport(local.x, local.z, {
+      belowFeet: local.y + MAX_STEP_HEIGHT_FEET,
+      clearanceFeet: dimensions.height,
+    });
+    if (
+      !support ||
+      Math.abs(support.heightFeet + map.originFeet.y - start.y) > MAX_STEP_HEIGHT_FEET + EPSILON
+    )
+      continue;
+    const raised = { x: local.x, y: localTarget.y, z: local.z };
+    if (
+      !geometry.isSpaceClear({
+        min: {
+          x: local.x - dimensions.width / 2,
+          y: support.heightFeet + EPSILON,
+          z: local.z - dimensions.width / 2,
+        },
+        max: {
+          x: local.x + dimensions.width / 2,
+          y: localTarget.y + dimensions.height - EPSILON,
+          z: local.z + dimensions.width / 2,
+        },
+      }) ||
+      !geometry.isSweptSpaceClear(
+        raised,
+        localTarget,
+        dimensions.width / 2,
+        localTarget.y + EPSILON,
+        localTarget.y + dimensions.height - EPSILON
+      )
+    )
+      continue;
+    position.y = support.heightFeet + map.originFeet.y;
+    if (
+      !geometry.isSpaceClear({
+        min: {
+          x: local.x - dimensions.width / 2,
+          y: support.heightFeet + EPSILON,
+          z: local.z - dimensions.width / 2,
+        },
+        max: {
+          x: local.x + dimensions.width / 2,
+          y: support.heightFeet + dimensions.height - EPSILON,
+          z: local.z + dimensions.width / 2,
+        },
+      })
+    )
+      continue;
+    return {
+      world: world.toMapPosition(mapId, position),
+      mantle: true,
+      grip: {
+        mapId,
+        pointFeet: campaignToMapFeet(map, contact),
+        offsetFeet,
+        normal: horizontalNormal(wall.normal),
+      },
+      distance: length(start, position),
+    };
+  }
+  return null;
+}
+
+export function planGroundMantle(world, mapId, startWorld, grip, destination, options = {}) {
+  options = { mapId, ...options };
+  const start = world.toCampaignPosition(mapId, startWorld);
+  const target = world.toCampaignPosition(mapId, destination.point);
+  const dimensions = windowCreatureDimensions(options.creatureSize);
+  if (target.y <= start.y || target.y - start.y > dimensions.height + EPSILON)
+    unavailable('This wall needs a full climbing route');
+  const support = world.findSupportBelow({ ...target, y: target.y + EPSILON }, options);
+  if (!support || support.mapId !== mapId || Math.abs(support.positionFeet.y - target.y) > EPSILON)
+    unavailable('The wall crown has no supported landing');
+  const raised = { ...start, y: target.y };
+  const obstacles = world.getObstacles(options);
+  assertBodyRoute(world, start, raised, options, obstacles);
+  assertBodyRoute(world, raised, target, options, obstacles);
+  const vertical = (target.y - start.y) * 2;
+  const horizontal = Math.hypot(target.x - raised.x, target.z - raised.z);
+  const metric = options.distanceMetric ?? world.getMovementRules?.().walking;
+  if (!['grid', 'physical'].includes(metric))
+    throw new Error('Climbing requires a valid movement metric');
+  const physical = metric === 'physical';
+  const costFeet = physical
+    ? vertical + horizontal
+    : Math.ceil((vertical + horizontal) / 5 - EPSILON) * 5;
+  if (costFeet > options.allowanceFeet + EPSILON)
+    unavailable('Not enough movement remains to mantle this wall', 'insufficient-movement');
+  const raisedWorld = world.toMapPosition(mapId, raised),
+    targetWorld = world.toMapPosition(mapId, target);
+  return {
+    grip,
+    costFeet,
+    targetWorld,
+    gapFalls: [],
+    points: [
+      {
+        mapId,
+        world: raisedWorld,
+        pose: { kind: 'ground', world: raisedWorld },
+        kind: 'mantle',
+        transient: true,
+        gripHeight: targetWorld.y,
+        cost: vertical,
+      },
+      {
+        mapId,
+        world: targetWorld,
+        pose: { kind: 'ground', world: targetWorld, surfaceId: support.surfaceId },
+        kind: 'ground',
+        cost: costFeet,
+      },
+    ],
+  };
 }
 
 function assertBodyRoute(world, start, end, options, obstacles) {
@@ -849,7 +1013,10 @@ export function planSurfaceClimb(world, mapId, startWorld, grip, destination, op
   const allowance = options.allowanceFeet ?? Infinity;
   if ((allowance !== Infinity && !Number.isFinite(allowance)) || allowance < 0)
     throw new Error('Climbing requires a valid movement allowance');
-  const physical = world.getMovementRules().walking === 'physical';
+  const metric = options.distanceMetric ?? world.getMovementRules?.().walking;
+  if (!['grid', 'physical'].includes(metric))
+    throw new Error('Climbing requires a valid movement metric');
+  const physical = metric === 'physical';
   const distanceBetween = (a, b) =>
     physical ? Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) : length(a, b);
   const movementTerrain =

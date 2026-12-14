@@ -189,8 +189,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       volumes.find(
         (volume) =>
           volume.id === openingId &&
-          volume.throughTerrain &&
+          (volume.throughTerrain || end.heightFeet !== undefined) &&
           (!shaft ||
+            end.heightFeet !== undefined ||
             (volume.bounds.min.x >= end.xFeet - 1e-6 &&
               volume.bounds.max.x <= end.xFeet + 5 + 1e-6 &&
               volume.bounds.min.z >= end.zFeet - 1e-6 &&
@@ -214,8 +215,9 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       direction,
       position,
       stairTop: top,
+      stairFlight: !!flight || !!passage.stairEntry,
       lowerStairSteps:
-        flight?.lowerMapId === mapId && passage.kind === 'spiral-stairs'
+        flight?.lowerMapId === mapId && flight.stairProfile === 'hearthfold-compact-spiral'
           ? flight.steps.filter((step) => step.id.startsWith('step-')).slice(0, 3)
           : null,
       authoredStraightStair:
@@ -334,7 +336,7 @@ export function updateLogicalPassageMarkers(terrainMesh, gm, three) {
       marker.add(symbol);
     }
     group.add(marker);
-    const stair = ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
+    const stair = entry.stairFlight || ['stairs', 'spiral-stairs', 'ramp'].includes(entry.kind);
     addHitTarget(marker, `LogicalPassageHit:${entry.id}`, entry.id, stair);
     if (entry.ropeBounds) {
       const { min, max } = entry.ropeBounds;

@@ -89,6 +89,7 @@ import {
   movementDifficultTerrainAreas,
   createMovementTerrainResolver,
 } from '../entities/creatures/movement/movementTerrain.js';
+import { isOutdoorWalkReached } from './OutdoorWallAccess.js';
 
 const copy = (value) => JSON.parse(JSON.stringify(value));
 
@@ -330,6 +331,24 @@ export function playerGameplayState(
           !status.downed &&
           movement.remaining > 0 &&
           supportedPose;
+        const canStepOff =
+          saved.pose.kind === 'ground' &&
+          canMove &&
+          runtime.world
+            .getOutdoorWalkAccesses(actor.mapId)
+            .some(
+              (access) =>
+                access.stepOffFeet &&
+                isOutdoorWalkReached(
+                  actor,
+                  access,
+                  runtime.world.getMap(actor.mapId).grid.tileWorldSize
+                ) &&
+                Math.abs(
+                  (actor.world.y * 5) / runtime.world.getMap(actor.mapId).grid.tileWorldSize -
+                    access.pointFeet.y
+                ) < 1e-5
+            );
         const canTraverse =
           permittedTurn &&
           !status.busy &&
@@ -440,15 +459,15 @@ export function playerGameplayState(
             'flight.lower': { ...elevationAvailability },
             'flight.drop': {
               visible: canRelease,
-              allowed: canRelease && !!clearLanding,
+              allowed: (canRelease && !!clearLanding) || canStepOff,
               code:
-                canRelease && clearLanding
+                (canRelease && clearLanding) || canStepOff
                   ? 'allowed'
                   : canRelease
                     ? 'landing-unavailable'
                     : 'flight-unavailable',
               reason:
-                canRelease && clearLanding
+                (canRelease && clearLanding) || canStepOff
                   ? null
                   : canRelease
                     ? 'There is no clear landing below'
@@ -1482,8 +1501,9 @@ export function playerCommandReceipt(result, previousScene, library) {
       completed: true,
       from,
       route: receipt.route,
+      ...(receipt.stepOff ? { stepOff: true } : {}),
     };
-    if (type === 'flight.drop') receipt.costFeet = 0;
+    if (type === 'flight.drop' && !receipt.stepOff) receipt.costFeet = 0;
   }
   return receipt;
 }
@@ -2062,10 +2082,24 @@ export async function executePlayerCommand(
   }
   if (command.kind === 'flight.drop') {
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
-    if (!['flight', 'ledge', 'grip'].includes(saved.pose.kind))
+    const stepOff = command.payload.stepOff;
+    if (stepOff && saved.pose.kind !== 'ground')
+      throw gameplayError('Stand on the wall crown before stepping off', 'flight-unavailable');
+    if (!stepOff && !['flight', 'ledge', 'grip'].includes(saved.pose.kind))
       throw gameplayError('Only an airborne or held creature can drop', 'flight-unavailable');
     const from = runtime.world.getCampaignPosition(actor.id);
-    const landing = runtime.world.findSupportBelow(from, { mapId: actor.mapId });
+    const stepPlan = stepOff
+      ? runtime.world.planOutdoorWalkAccess(stepOff.accessId, actor, {
+          stepOffSide: stepOff.side,
+          allowanceFeet: runtime.combat.active
+            ? runtime.combat.movementAllowance(actor)
+            : runtime.combat.freeMovementAllowance(actor),
+          distanceMetric: runtime.world.getMovementRules().walking,
+          occupants: runtime.actors.filter((other) => other !== actor),
+        })
+      : null;
+    const landing =
+      stepPlan?.landing || runtime.world.findSupportBelow(from, { mapId: actor.mapId });
     if (
       !landing ||
       (requiresLogicalLandingClearance(landing) &&
@@ -2076,7 +2110,14 @@ export async function executePlayerCommand(
         ))
     )
       throw gameplayError('There is no clear landing below', 'landing-unavailable');
-    const distanceFeet = Math.max(0, from.y - landing.positionFeet.y);
+    const distanceFeet = stepPlan
+      ? stepPlan.fallDistanceFeet
+      : Math.max(0, from.y - landing.positionFeet.y);
+    if (stepPlan) {
+      const ticket = runtime.combat.beginConnectionMovement(actor, stepPlan.costFeet);
+      runtime.combat.finishMovement(ticket, stepPlan.costFeet);
+      runtime.combat.completeFreeMovement(actor);
+    }
     const fall = await applyPlayerFall(
       runtime,
       scene,
@@ -2109,6 +2150,9 @@ export async function executePlayerCommand(
     actor.gridX = Math.floor(actor.world.x / targetMap.grid.tileWorldSize);
     actor.gridY = Math.floor(actor.world.z / targetMap.grid.tileWorldSize);
     if (transfer) actor.facingAngle = transfer.placement.facingAngle;
+    if (stepPlan) {
+      actor.facingAngle = stepPlan.targetFacingAngle;
+    }
     actor.flightActive = false;
     const next = copy(scene);
     const moved = next.creatures.find((entry) => entry.id === actor.id);
@@ -2139,6 +2183,32 @@ export async function executePlayerCommand(
           facingAngle: actor.facingAngle,
           pose: moved.pose,
         },
+        ...(stepPlan
+          ? {
+              stepOff: true,
+              costFeet: stepPlan.costFeet,
+              route: [
+                ...stepPlan.route.slice(0, -1),
+                {
+                  mapId: actor.mapId,
+                  world: stepPlan.exitWorld,
+                  gridX: Math.floor(stepPlan.exitWorld.x / targetMap.grid.tileWorldSize),
+                  gridY: Math.floor(stepPlan.exitWorld.z / targetMap.grid.tileWorldSize),
+                },
+                stepPlan.route.at(-1),
+              ].map((point) => ({
+                mapId: actor.mapId,
+                gridX: point.gridX,
+                gridY: point.gridY,
+                facingAngle: actor.facingAngle,
+                pose: {
+                  kind: 'ground',
+                  world: point.world,
+                  ...(point.surfaceId ? { surfaceId: point.surfaceId } : {}),
+                },
+              })),
+            }
+          : {}),
       },
     };
   }

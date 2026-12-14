@@ -15,8 +15,12 @@ import {
 import { createShapedInteriorAreaWalls, publicCavernLayout } from './InteriorDungeonWalls.js';
 import { hearthfoldBuildingInteriorSpec } from './HearthfoldBuildingView.js';
 import { isHearthfoldVillageRenderedVolume } from '../terrain/HearthfoldVillageModel.js';
+import { buildingLocalToFeet } from '../terrain/BuildingModel.js';
+import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
+import { HEARTHFOLD_GATEHOUSE_ROOF as GATEHOUSE_ROOF } from '../config/assets/HearthfoldGatehouseRoof.js';
 import {
   hearthfoldBuildingPlacements,
+  hearthfoldBuildingModules,
   isHearthfoldBuilding,
 } from '../terrain/generation/HearthfoldCottage.js';
 import {
@@ -229,6 +233,7 @@ export function playerRenderAssets(
         ? [nativeInterior]
         : (map.terrain.geometry?.structures || []).filter(isHearthfoldBuilding);
       const portcullises = [];
+      const roofCutaways = [];
       for (const building of nativeBuildings) {
         const door = world
           .getLogicalPassages(id)
@@ -240,13 +245,34 @@ export function playerRenderAssets(
           );
         const portcullis = door && publicHearthfoldPortcullis(world, door);
         if (portcullis) portcullises.push(portcullis);
+        const roof =
+          building.building?.nativeRoofAccess === GATEHOUSE_ROOF.version
+            ? hearthfoldBuildingModules(building).find(
+                (part) => part.modelKey === GATEHOUSE_ROOF.roofModelKey
+              )
+            : null;
+        if (roof) {
+          const asset = getBiomeSceneryAsset(roof.modelKey);
+          roofCutaways.push({
+            id: `${building.id}:roof:0`,
+            modelKey: roof.modelKey,
+            positionFeet: buildingLocalToFeet(building, roof.positionFeet),
+            angleRadians: roof.angleRadians - building.angleRadians,
+            scaleFeet: 10 / 3 / asset.unitScale,
+            roofVolumeId: `${building.id}-native-roof-house-roof`,
+            floorVolumeId: `${building.id}-native-roof-house-floor`,
+          });
+        }
         terrain.placeables.push(
           ...hearthfoldBuildingPlacements(building, map, { interior: !!nativeInterior }).filter(
-            (part) => !portcullis || part.modelKey !== portcullis.modelKey
+            (part) =>
+              (!portcullis || part.modelKey !== portcullis.modelKey) &&
+              (!roof || part.modelKey !== roof.modelKey)
           )
         );
       }
       if (portcullises.length) terrain.portcullises = portcullises;
+      if (roofCutaways.length) terrain.roofCutaways = roofCutaways;
       const nativeBuildingVolumeIds = physical.volumes
         .filter(
           (volume) =>
@@ -289,6 +315,7 @@ export function playerRenderAssets(
         'enabled',
         'open',
         'locked',
+        'walkThrough',
         'ends',
         'pathFeet',
         'feature',
@@ -378,7 +405,10 @@ export function playerRenderAssets(
               map,
               flight,
               opening,
-              upperHeight: map.terrain.heights[zFeet / 5][xFeet / 5],
+              upperHeight:
+                heightFeet !== undefined
+                  ? (heightFeet * map.grid.tileWorldSize) / (5 * map.terrain.worldElevationUnit)
+                  : map.terrain.heights[zFeet / 5][xFeet / 5],
               three,
             });
             if (built) {
@@ -403,6 +433,7 @@ export function playerRenderAssets(
             kind: passage.kind,
             xFeet: lowerEntry ? lowerEntry.gridX * 5 : xFeet,
             zFeet: lowerEntry ? lowerEntry.gridY * 5 : zFeet,
+            ...(heightFeet !== undefined ? { heightFeet } : {}),
             floorDistanceFeet,
             ...(direction ? { direction } : {}),
             ...(opening ? { openingId: opening.id } : {}),
@@ -456,7 +487,16 @@ export function playerRenderAssets(
   }
   const outdoorWalkAccesses = [...ids].flatMap((mapId) =>
     (world.getOutdoorWalkAccesses?.(mapId) || []).map((access) =>
-      fields(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail'])
+      fields(access, [
+        'id',
+        'name',
+        'kind',
+        'mapId',
+        'pointFeet',
+        'surfaceId',
+        'detail',
+        'stepOffFeet',
+      ])
     )
   );
   return {

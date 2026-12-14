@@ -1120,6 +1120,89 @@ test.each([false, true])(
   }
 );
 
+test('an explicit wall step-off retains its approved landing through root motion and releases movement', async () => {
+  const { gm, engine, token, adapter, combat } = fixture();
+  const library = gm.characterServices.library;
+  library.edit(token.characterSheetId, {
+    hp: { max: 40, current: 40 },
+    fallTraits: { featherFall: true },
+  });
+  engine.addVolume({
+    id: 'high-platform',
+    layerId: 'upper',
+    bounds: { min: { x: 40, y: 19, z: 10 }, max: { x: 45, y: 20, z: 15 } },
+  });
+  const scene = sceneState();
+  scene.version = 2;
+  scene.creatures = [];
+  scene.grid = { cols: 10, rows: 5, tileWorldSize: 1 };
+  scene.terrain = { ...scene.terrain, ...engine.save(), worldElevationUnit: 0.5 };
+  gm.campaignMapId = 'map-main';
+  gm.campaignWorld = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
+  gm.campaignWorld.setWalkingMetric('physical');
+  const access = {
+    id: 'test-crown',
+    kind: 'gate-parapet',
+    mapId: 'map-main',
+    name: 'Wall crown',
+    pointFeet: { x: 42.5, y: 20, z: 12.5 },
+    surfaceId: 'high-platform',
+    detail: false,
+    stepOffFeet: { inside: { x: 46.5, y: 20, z: 12.5 }, outside: { x: 37.5, y: 20, z: 12.5 } },
+  };
+  jest.spyOn(gm.campaignWorld, 'getOutdoorWalkAccesses').mockReturnValue([access]);
+  token.mapId = 'map-main';
+  token.gridX = 8;
+  token.gridY = 2;
+  token.world = { x: 8.5, y: 4, z: 2.5 };
+  gm.characterServices.falling = new FallingController({
+    gameManager: gm,
+    library,
+    combat,
+    getCharacter: (entry) => getTokenCharacter(gm, entry, gm.characterServices),
+    onChanged: jest.fn(),
+  });
+  const data = adapter._tokenAnimationData.get(token);
+  for (const key of ['fall', 'fallLoop', 'proneLanding', 'prone'])
+    data.actions[key] = {
+      time: 0,
+      paused: false,
+      isScheduled: () => false,
+      getClip: () => ({ duration: 0.8, tracks: [] }),
+    };
+  data.clips = Object.fromEntries(Object.keys(data.actions).map((key) => [key, 0.8]));
+  data.landingContactTimes = { fall: 0.15, proneLanding: 0 };
+  data.current = 'idle';
+  const drift = jest.spyOn(adapter, '_extractRootMotionOffset').mockReturnValue({
+    offsetWorld: { x: 0.01, y: 0, z: 0 },
+  });
+  try {
+    gm.playerInput = {
+      movementBudget: () => ({ remainingFeet: 100 }),
+      movementMetric: () => 'physical',
+    };
+    gm.characterServices.combat = null;
+    expect(adapter.getWallStepOffOption(token, access.id, 'inside').allowed).toBe(true);
+    delete gm.playerInput;
+    gm.characterServices.combat = combat;
+    expect(adapter.requestWallStepOff(token, access.id, 'inside').cost).toBeCloseTo(4);
+    for (let frame = 0; frame < 3600 && adapter.isMovementInProgress(token); frame++) {
+      adapter._updateForwardMovements(1 / 60);
+      adapter._updatePlannedMovements();
+      await Promise.resolve();
+    }
+    expect(drift).toHaveBeenCalled();
+    expect(adapter.isMovementInProgress(token)).toBe(false);
+    expect(token.world).toEqual({ x: 9.3, y: 0, z: 2.5 });
+    expect(combat.status(token).movement.spent).toBeCloseTo(4);
+  } finally {
+    delete gm.playerInput;
+    gm.characterServices.combat = combat;
+    drift.mockRestore();
+    adapter.disposeMovementRange();
+  }
+});
+
 test('a hidden solid with no support below flight altitude blocks its cell without breaking the whole range', () => {
   const { gm, engine, token, adapter } = fixture();
   gm.characterServices.library.edit(token.characterSheetId, { fallTraits: { flySpeed: 60 } });

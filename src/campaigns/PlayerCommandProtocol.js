@@ -164,7 +164,11 @@ export function validatePlayerCommand(command) {
     invalid();
   if (
     command.kind === 'flight.drop' &&
-    (!only(command.payload, ['useSlowFall', 'diceColor']) ||
+    (!only(command.payload, ['useSlowFall', 'diceColor', 'stepOff']) ||
+      (command.payload.stepOff !== undefined &&
+        (!only(command.payload.stepOff, ['accessId', 'side']) ||
+          !identifier(command.payload.stepOff.accessId) ||
+          !['inside', 'outside'].includes(command.payload.stepOff.side))) ||
       typeof command.payload.useSlowFall !== 'boolean' ||
       (command.payload.diceColor !== undefined && !identifier(command.payload.diceColor)))
   )

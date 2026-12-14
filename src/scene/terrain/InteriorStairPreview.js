@@ -1,5 +1,8 @@
 import { isPlayerCampaignView } from '../../campaigns/CampaignTravel.js';
-import { interiorStairReliefDepthFeet } from '../../campaigns/InteriorStairGeometry.js';
+import {
+  interiorStairReliefDepthFeet,
+  stairPointToLower,
+} from '../../campaigns/InteriorStairGeometry.js';
 import { TerrainGeometry } from '../../terrain/TerrainGeometry.js';
 import { CAVERN_BIOME_KEYS } from '../../config/biome/BiomeConstants.js';
 import { getConstructionAppearance } from '../../config/biome/ConstructionPalettes.js';
@@ -24,13 +27,15 @@ export function interiorStairwellOpenings(gm) {
     return world.getLogicalPassages(mapId).flatMap((passage) => {
       if (!passage.stairRelief || !passage.openingId) return [];
       const opening = gm.terrainEngine.geometry.getVolume(passage.openingId);
-      return opening?.throughTerrain ? [{ passage, opening }] : [];
+      return opening && (opening.throughTerrain || passage.heightFeet !== undefined)
+        ? [{ passage, opening }]
+        : [];
     });
   if (!world.getPlannedStairLayout || !world.getPlannedShaftOpening || !world.getMapGeometry)
     return [];
   const entries = [];
   for (const passage of world.getLogicalPassages(mapId)) {
-    if (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind)) continue;
+    if (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind)) continue;
     const flight = world.getPlannedStairLayout(passage.id);
     if (!flight || flight.upperMapId !== mapId) continue;
     const opening = world.getPlannedShaftOpening(passage.id, mapId, {
@@ -148,16 +153,19 @@ export function createInteriorStairReliefGeometry({
   const compact = flight.stairProfile === 'hearthfold-compact-spiral';
   const physicalRelief = compact || flight.stairProfile === 'hearthfold-straight';
   const reliefDepth = interiorStairReliefDepthFeet(flight);
+  const corners = [opening.bounds.min.x, opening.bounds.max.x].flatMap((x) =>
+    [opening.bounds.min.z, opening.bounds.max.z].map((z) => stairPointToLower(flight, { x, z }))
+  );
   const bounds = {
     min: {
-      x: opening.bounds.min.x - offset.x,
+      x: Math.min(...corners.map((p) => p.x)),
       y: physicalRelief ? Math.max(lowerFloor, floor - offset.y - reliefDepth) : lowerFloor,
-      z: opening.bounds.min.z - offset.z,
+      z: Math.min(...corners.map((p) => p.z)),
     },
     max: {
-      x: opening.bounds.max.x - offset.x,
+      x: Math.max(...corners.map((p) => p.x)),
       y: floor - offset.y,
-      z: opening.bounds.max.z - offset.z,
+      z: Math.max(...corners.map((p) => p.z)),
     },
   };
   const prefix = `${flight.lowerAreaId}:stairs:${flight.connectionId}:`;
@@ -219,11 +227,11 @@ export function createInteriorStairReliefGeometry({
     ...getMapTerrainAppearance(world, map),
     clipFace: (_source, points) => clipToOpening(points, bounds),
   });
-  built.translate(
-    (offset.x * map.grid.tileWorldSize) / 5,
-    (offset.y * map.grid.tileWorldSize) / 5,
-    (offset.z * map.grid.tileWorldSize) / 5
-  );
+  const scale = map.grid.tileWorldSize / 5;
+  built.translate(-lowerExit.x * scale, 0, -lowerExit.z * scale);
+  if (flight.upperRotation)
+    built.rotateY(-Math.atan2(flight.upperRotation.sine, flight.upperRotation.cosine));
+  built.translate(upperExit.x * scale, offset.y * scale, upperExit.z * scale);
   const floorWorld = (floor * map.grid.tileWorldSize) / 5;
   const reliefScale = physicalRelief ? 1 : Math.min(1, reliefDepth / depth);
   built.translate(0, -floorWorld, 0);
@@ -251,8 +259,10 @@ export function updateInteriorStairPreview(terrainMesh, gm, three) {
     }
     const lower = world.getMap(flight.lowerMapId);
     const height =
-      gm.terrainEngine.getHeightAt?.(flight.upper.xFeet / 5, flight.upper.zFeet / 5) ??
-      map.terrain.heights[flight.upper.zFeet / 5][flight.upper.xFeet / 5];
+      flight.upper.heightFeet !== undefined
+        ? (flight.upper.heightFeet * map.grid.tileWorldSize) / (5 * map.terrain.worldElevationUnit)
+        : (gm.terrainEngine.getHeightAt?.(flight.upper.xFeet / 5, flight.upper.zFeet / 5) ??
+          map.terrain.heights[flight.upper.zFeet / 5][flight.upper.xFeet / 5]);
     const unit = gm.spatial?.elevationUnit ?? map.terrain.worldElevationUnit;
     const geometry = world.getMapGeometry(lower.id);
     pieces.push({ passageId: passage.id, flight, opening, lower, geometry, height, unit });

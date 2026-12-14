@@ -19,7 +19,12 @@ import { localMapSupport } from './PhysicalMapQueries.js';
 import { planMappedWindow } from './CampaignMappedWindow.js';
 import { buildingExteriorDoorLocalPoint, buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
-import { interiorStairTravelCost } from './InteriorStairGeometry.js';
+import {
+  interiorStairTravelCost,
+  stairPointToUpper,
+  stairPointToLower,
+  stairBoundsToUpper,
+} from './InteriorStairGeometry.js';
 import { createPhysicalMovementPlan } from '../entities/creatures/physicalMovementPath.js';
 import { clearFloorSegment } from '../terrain/SurfaceNavigation.js';
 import {
@@ -66,14 +71,14 @@ export function logicalPassageEndpoint(
   if (!map?.grid) throw new Error('A connection requires a valid map');
   const { cols, rows, tileWorldSize } = map.grid;
   const vertical = side === undefined;
+  const raised = vertical && heightFeet !== undefined;
   if (
     vertical &&
-    (!Number.isSafeInteger(xFeet) ||
-      !Number.isSafeInteger(zFeet) ||
+    (!(raised ? Number.isFinite(xFeet) : Number.isSafeInteger(xFeet)) ||
+      !(raised ? Number.isFinite(zFeet) : Number.isSafeInteger(zFeet)) ||
       xFeet < 0 ||
       zFeet < 0 ||
-      xFeet % 5 !== 0 ||
-      zFeet % 5 !== 0 ||
+      (!raised && (xFeet % 5 !== 0 || zFeet % 5 !== 0)) ||
       xFeet >= cols * 5 ||
       zFeet >= rows * 5)
   )
@@ -99,7 +104,7 @@ export function logicalPassageEndpoint(
     throw new Error('The cavern entrance wall position is invalid');
   const wallCell = wallFeet === undefined ? null : interiorWallCell(wallArea, wallEnd);
   const [gridX, gridY] = vertical
-    ? [xFeet / 5, zFeet / 5]
+    ? [Math.floor((xFeet + 2.5) / 5), Math.floor((zFeet + 2.5) / 5)]
     : {
         north: [index ?? Math.floor(cols / 2), wallCell?.z ?? 0],
         east: [wallCell?.x ?? cols - 1, index ?? Math.floor(rows / 2)],
@@ -117,9 +122,9 @@ export function logicalPassageEndpoint(
     gridX,
     gridY,
     world: {
-      x: (gridX + 0.5) * tileWorldSize,
+      x: vertical ? ((xFeet + 2.5) * tileWorldSize) / 5 : (gridX + 0.5) * tileWorldSize,
       y: heightFeet === undefined ? height * elevationUnit : (heightFeet * tileWorldSize) / 5,
-      z: (gridY + 0.5) * tileWorldSize,
+      z: vertical ? ((zFeet + 2.5) * tileWorldSize) / 5 : (gridY + 0.5) * tileWorldSize,
     },
   };
 }
@@ -259,9 +264,12 @@ function validatePhysicalStairRoute(
       : lowerMap.terrain.worldElevationUnit;
   const floor = (floorLevel * elevationUnit * 5) / lowerMap.grid.tileWorldSize;
   const upperLevel =
-    mapId === flight.upperMapId && options.getTerrainHeight
-      ? options.getTerrainHeight(flight.upper.xFeet / 5, flight.upper.zFeet / 5)
-      : upperMap.terrain.heights[flight.upper.zFeet / 5][flight.upper.xFeet / 5];
+    flight.upper.heightFeet !== undefined
+      ? (flight.upper.heightFeet * upperMap.grid.tileWorldSize) /
+        (5 * upperMap.terrain.worldElevationUnit)
+      : mapId === flight.upperMapId && options.getTerrainHeight
+        ? options.getTerrainHeight(flight.upper.xFeet / 5, flight.upper.zFeet / 5)
+        : upperMap.terrain.heights[flight.upper.zFeet / 5][flight.upper.xFeet / 5];
   const upperUnit =
     mapId === flight.upperMapId && options.elevationUnit !== undefined
       ? options.elevationUnit
@@ -272,10 +280,10 @@ function validatePhysicalStairRoute(
       ? options.geometry
       : world.getMapGeometry(flight.upperMapId);
   const opening = upperGeometry.getVolume(
-    `${flight.upperAreaId}:stairs:opening:${flight.connectionId}`
+    flight.upperOpening.id ?? `${flight.upperAreaId}:stairs:opening:${flight.connectionId}`
   );
   if (
-    !opening?.throughTerrain ||
+    !(opening && (opening.throughTerrain || flight.upper.heightFeet !== undefined)) ||
     opening.bounds.max.y < upperFloor - EPS ||
     ['x', 'z'].some(
       (axis) =>
@@ -289,8 +297,6 @@ function validatePhysicalStairRoute(
     unavailable('The staircase floor heights changed; rebuild the connection');
   const lowerUnit = lowerMap.grid.tileWorldSize / 5;
   const upperScale = upperMap.grid.tileWorldSize / 5;
-  const lowerExit = flight.lowerPath.at(-1);
-  const upperExit = flight.upperPath.at(-1);
   const toWorld = (scale, bounds) => ({
     min: Object.fromEntries(
       Object.entries(bounds.min).map(([axis, value]) => [axis, value * scale])
@@ -414,16 +420,17 @@ function validatePhysicalStairRoute(
       lowerOccupants.some((bounds) => boundsIntersectSolid(lowerBody, bounds, 0))
     )
       unavailable('A creature or obstacle blocks this staircase');
+    const upperFootprint = stairBoundsToUpper(flight, body);
     const upperLocalBody = {
       min: {
-        x: body.min.x - lowerExit.x + upperExit.x,
+        x: upperFootprint.min.x,
         y: body.min.y + lowerMap.originFeet.y - upperMap.originFeet.y,
-        z: body.min.z - lowerExit.z + upperExit.z,
+        z: upperFootprint.min.z,
       },
       max: {
-        x: body.max.x - lowerExit.x + upperExit.x,
+        x: upperFootprint.max.x,
         y: body.max.y + lowerMap.originFeet.y - upperMap.originFeet.y,
-        z: body.max.z - lowerExit.z + upperExit.z,
+        z: upperFootprint.max.z,
       },
     };
     const upperBody = world.toCampaignBounds(
@@ -452,9 +459,8 @@ function validatePhysicalStairRoute(
       let shapedBody = null;
       if (opening.shape?.kind === 'prism') {
         const toUpper = (point) => ({
-          x: point.x - lowerExit.x + upperExit.x,
+          ...stairPointToUpper(flight, point),
           y: upperLocalBody.min.y,
-          z: point.z - lowerExit.z + upperExit.z,
         });
         let clipped = sweptBodyCell(
           toUpper(previous),
@@ -514,16 +520,17 @@ function validatePhysicalStairRoute(
     },
   };
   const lowerFinal = world.toCampaignBounds(flight.lowerMapId, toWorld(lowerUnit, finalBody));
+  const upperFinalFootprint = stairBoundsToUpper(flight, finalBody);
   const upperFinalLocal = {
     min: {
-      x: finalBody.min.x - lowerExit.x + upperExit.x,
+      x: upperFinalFootprint.min.x,
       y: finalBody.min.y + lowerMap.originFeet.y - upperMap.originFeet.y,
-      z: finalBody.min.z - lowerExit.z + upperExit.z,
+      z: upperFinalFootprint.min.z,
     },
     max: {
-      x: finalBody.max.x - lowerExit.x + upperExit.x,
+      x: upperFinalFootprint.max.x,
       y: finalBody.max.y + lowerMap.originFeet.y - upperMap.originFeet.y,
-      z: finalBody.max.z - lowerExit.z + upperExit.z,
+      z: upperFinalFootprint.max.z,
     },
   };
   const upperFinal = world.toCampaignBounds(
@@ -562,23 +569,28 @@ function planPhysicalStairPassage(
   const end = path.at(-1);
   const local = (map, point) => {
     const unit = map.grid.tileWorldSize / 5;
+    const transformed = map.id === lower.id ? point : stairPointToUpper(flight, point);
     return map.id === lower.id
       ? { x: point.x * unit, y: point.y * unit, z: point.z * unit }
       : Object.fromEntries(
           ['x', 'y', 'z'].map((axis) => [
             axis,
-            upperEntry.world[axis] + (point[axis] - end[axis]) * unit,
+            axis === 'y' ? upperEntry.world.y + (point.y - end.y) * unit : transformed[axis] * unit,
           ])
         );
   };
   const canonical = (map, point) => {
     const scale = 5 / map.grid.tileWorldSize;
+    const transformed =
+      map.id === lower.id
+        ? point
+        : stairPointToLower(flight, { x: point.x * scale, z: point.z * scale });
     return map.id === lower.id
       ? { x: point.x * scale, y: point.y * scale, z: point.z * scale }
       : Object.fromEntries(
           ['x', 'y', 'z'].map((axis) => [
             axis,
-            end[axis] + (point[axis] - upperEntry.world[axis]) * scale,
+            axis === 'y' ? end.y + (point.y - upperEntry.world.y) * scale : transformed[axis],
           ])
         );
   };

@@ -70,12 +70,15 @@ function validStairRelief(relief, passage, map) {
   )
     return false;
   const opening = map.terrain.geometry?.volumes.find(
-    (volume) => volume.id === passage.openingId && volume.throughTerrain
+    (volume) =>
+      volume.id === passage.openingId && (volume.throughTerrain || passage.heightFeet !== undefined)
   );
   if (!opening) return false;
   const scale = map.grid.tileWorldSize / 5;
   const floor =
-    map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
+    passage.heightFeet !== undefined
+      ? passage.heightFeet * scale
+      : map.terrain.heights[passage.zFeet / 5][passage.xFeet / 5] * map.terrain.worldElevationUnit;
   const epsilon = 1e-4;
   for (let index = 0; index < relief.positions.length; index += 3) {
     const [x, y, z] = relief.positions.slice(index, index + 3);
@@ -169,6 +172,7 @@ export function validatePlayerAssets(assets) {
         'exteriorWallHeightFeet',
         'nativeBuildingVolumeIds',
         'portcullises',
+        'roofCutaways',
       ])
     )
       invalid();
@@ -220,6 +224,46 @@ export function validatePlayerAssets(assets) {
         )
           invalid('The public portcullis model is invalid');
         gates.add(gate.id);
+      }
+    }
+    if (map.terrain.roofCutaways !== undefined) {
+      if (!Array.isArray(map.terrain.roofCutaways) || map.terrain.roofCutaways.length > 256)
+        invalid('The public roof cutaways are invalid');
+      const roofs = new Set();
+      for (const roof of map.terrain.roofCutaways) {
+        if (!object(roof)) invalid('The public roof cutaway is invalid');
+        const roofVolume = map.terrain.geometry?.volumes.find(
+          (volume) => volume.id === roof.roofVolumeId
+        );
+        const floorVolume = map.terrain.geometry?.volumes.find(
+          (volume) => volume.id === roof.floorVolumeId
+        );
+        if (
+          !only(roof, [
+            'id',
+            'modelKey',
+            'positionFeet',
+            'angleRadians',
+            'scaleFeet',
+            'roofVolumeId',
+            'floorVolumeId',
+          ]) ||
+          !id(roof.id) ||
+          roofs.has(roof.id) ||
+          roof.modelKey !== 'hearthfold-defences-gatehouse-access-roof' ||
+          !point(roof.positionFeet) ||
+          !Number.isFinite(roof.angleRadians) ||
+          !Number.isFinite(roof.scaleFeet) ||
+          roof.scaleFeet <= 0 ||
+          roof.scaleFeet > 1000000 ||
+          !id(roof.roofVolumeId) ||
+          !id(roof.floorVolumeId) ||
+          roofVolume?.operation !== 'add' ||
+          roofVolume.layerId !== 'roof' ||
+          floorVolume?.operation !== 'add'
+        )
+          invalid('The public roof cutaway is invalid');
+        roofs.add(roof.id);
       }
     }
     const geometry = map.terrain.geometry;
@@ -373,7 +417,20 @@ export function validatePlayerAssets(assets) {
     for (const access of assets.outdoorWalkAccesses) {
       const map = maps.get(access.mapId);
       if (
-        !only(access, ['id', 'name', 'kind', 'mapId', 'pointFeet', 'surfaceId', 'detail']) ||
+        !only(access, [
+          'id',
+          'name',
+          'kind',
+          'mapId',
+          'pointFeet',
+          'surfaceId',
+          'detail',
+          'stepOffFeet',
+        ]) ||
+        (access.stepOffFeet !== undefined &&
+          (!only(access.stepOffFeet, ['inside', 'outside']) ||
+            !point(access.stepOffFeet.inside) ||
+            !point(access.stepOffFeet.outside))) ||
         !id(access.id) ||
         accessIds.has(access.id) ||
         !map ||
@@ -442,6 +499,7 @@ export function validatePlayerAssets(assets) {
         'enabled',
         'open',
         'locked',
+        'walkThrough',
         'ends',
         'pathFeet',
         'feature',
@@ -511,16 +569,23 @@ export function validatePlayerAssets(assets) {
           'stairEntry',
           'stairTop',
           'stairRelief',
+          'heightFeet',
         ]) ||
         !id(passage.id) ||
         passageIds.has(passage.id) ||
         !map ||
-        !Number.isSafeInteger(passage.xFeet) ||
-        !Number.isSafeInteger(passage.zFeet) ||
+        !(passage.heightFeet !== undefined
+          ? Number.isFinite(passage.xFeet)
+          : Number.isSafeInteger(passage.xFeet)) ||
+        !(passage.heightFeet !== undefined
+          ? Number.isFinite(passage.zFeet)
+          : Number.isSafeInteger(passage.zFeet)) ||
         passage.xFeet < 0 ||
         passage.zFeet < 0 ||
-        passage.xFeet % 5 !== 0 ||
-        passage.zFeet % 5 !== 0 ||
+        (passage.heightFeet === undefined &&
+          (passage.xFeet % 5 !== 0 || passage.zFeet % 5 !== 0)) ||
+        (passage.heightFeet !== undefined &&
+          (!Number.isFinite(passage.heightFeet) || Math.abs(passage.heightFeet) > 1000000)) ||
         passage.xFeet >= map.grid.cols * 5 ||
         passage.zFeet >= map.grid.rows * 5 ||
         !Number.isSafeInteger(passage.floorDistanceFeet) ||
@@ -541,12 +606,12 @@ export function validatePlayerAssets(assets) {
                 volume.bounds.max.z <= passage.zFeet + 5
             ))) ||
         (passage.travelCostFeet !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             !Number.isSafeInteger(passage.travelCostFeet) ||
             passage.travelCostFeet < 5 ||
             passage.travelCostFeet % 5 !== 0)) ||
         (passage.stairEntry !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'up' ||
             !only(passage.stairEntry, ['x', 'z']) ||
             !['x', 'z'].every((axis) => Number.isFinite(passage.stairEntry[axis])) ||
@@ -555,7 +620,7 @@ export function validatePlayerAssets(assets) {
             passage.stairEntry.x >= passage.xFeet + 5 ||
             passage.stairEntry.z >= passage.zFeet + 5)) ||
         (passage.stairTop !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'up' ||
             !point(passage.stairTop) ||
             passage.stairTop.x < 0 ||
@@ -563,7 +628,7 @@ export function validatePlayerAssets(assets) {
             passage.stairTop.x >= map.grid.cols * 5 ||
             passage.stairTop.z >= map.grid.rows * 5)) ||
         (passage.stairRelief !== undefined &&
-          (!['stairs', 'spiral-stairs', 'ramp'].includes(passage.kind) ||
+          (!['stairs', 'spiral-stairs', 'ramp', 'trap-door'].includes(passage.kind) ||
             passage.direction !== 'down' ||
             !validStairRelief(passage.stairRelief, passage, map))) ||
         (passage.openingId !== undefined &&
@@ -571,7 +636,10 @@ export function validatePlayerAssets(assets) {
             passage.direction !== 'down' ||
             !INTERIOR_VERTICAL_CONNECTION_KINDS.includes(passage.kind) ||
             !map.terrain.geometry?.volumes.some(
-              (volume) => volume.id === passage.openingId && volume.throughTerrain
+              (volume) =>
+                volume.id === passage.openingId &&
+                volume.operation === 'subtract' &&
+                (volume.throughTerrain || passage.heightFeet !== undefined)
             ))) ||
         (passage.kind === 'trap-door'
           ? typeof passage.open !== 'boolean'
@@ -851,9 +919,10 @@ function validateMotionWaypoint(step, previous, kind, maps) {
 
 export function validatePlayerMotion(motion, maps = null) {
   if (
-    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
+    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing', 'stepOff']) ||
     !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
     motion.completed !== true ||
+    (motion.stepOff !== undefined && (motion.stepOff !== true || motion.kind !== 'fall')) ||
     (motion.continuing !== undefined && typeof motion.continuing !== 'boolean') ||
     !Array.isArray(motion.route) ||
     !motion.route.length ||
@@ -871,8 +940,10 @@ export function validatePlayerMotion(motion, maps = null) {
 
 export function validateLivePlayerMotion(motion, maps = null) {
   if (
-    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing']) ||
+    !only(motion, ['kind', 'completed', 'from', 'route', 'continuing', 'stepOff']) ||
     !['walk', 'fly', 'fall', 'traverse', 'swim', 'burrow'].includes(motion.kind) ||
+    (motion.stepOff !== undefined &&
+      (motion.stepOff !== true || motion.kind !== 'fall' || motion.completed !== true)) ||
     !(
       (motion.completed === false && motion.continuing === true) ||
       (motion.completed === true && motion.continuing !== true)
@@ -990,7 +1061,10 @@ function validatePlayerCommandReceipt(receipt, maps = null, commandId = null) {
       'animationKey',
       'from',
       'visual',
+      'stepOff',
     ]) ||
+    (receipt.stepOff !== undefined &&
+      (receipt.stepOff !== true || receipt.kind !== 'flight.drop')) ||
     !PLAYER_COMMAND_KINDS.includes(receipt.kind) ||
     !id(receipt.tokenId)
   )

@@ -11,6 +11,42 @@ const EPS = 1e-6;
 export const INTERIOR_STAIR_RELIEF_DEPTH_FEET = 2.5;
 export const MAX_STAIR_RELIEF_COORDINATES = 60000;
 
+export function stairPointToUpper(flight, point) {
+  const lower = flight.lowerPath.at(-1),
+    upper = flight.upperPath.at(-1);
+  const { cosine = 1, sine = 0 } = flight.upperRotation ?? {};
+  const x = point.x - lower.x,
+    z = point.z - lower.z;
+  return { ...point, x: upper.x + x * cosine - z * sine, z: upper.z + x * sine + z * cosine };
+}
+
+export function stairPointToLower(flight, point) {
+  const lower = flight.lowerPath.at(-1),
+    upper = flight.upperPath.at(-1);
+  const { cosine = 1, sine = 0 } = flight.upperRotation ?? {};
+  const x = point.x - upper.x,
+    z = point.z - upper.z;
+  return { ...point, x: lower.x + x * cosine + z * sine, z: lower.z - x * sine + z * cosine };
+}
+
+export function stairBoundsToUpper(flight, bounds) {
+  const corners = [bounds.min.x, bounds.max.x].flatMap((x) =>
+    [bounds.min.z, bounds.max.z].map((z) => stairPointToUpper(flight, { x, z }))
+  );
+  return {
+    min: {
+      x: Math.min(...corners.map((p) => p.x)),
+      y: bounds.min.y,
+      z: Math.min(...corners.map((p) => p.z)),
+    },
+    max: {
+      x: Math.max(...corners.map((p) => p.x)),
+      y: bounds.max.y,
+      z: Math.max(...corners.map((p) => p.z)),
+    },
+  };
+}
+
 export function isWithinStairFlight(point, lower, upper) {
   if (![point?.x, point?.z, lower?.x, lower?.z, upper?.x, upper?.z].every(Number.isFinite))
     return false;

@@ -138,6 +138,11 @@
   [updateHearthfoldCityGatehouseRoofSupport](./src/campaigns/HearthfoldCityCommerceReview.js)
   restores only missing native deck components before owned operations, preserving
   later hatch/manual cuts, actors, camera, gate state and other saved scene data.
+  The explicit native-roof upgrade keeps the old enlarged roof as a reference and
+  refuses to strand an actor there. The real outdoor roof gets two stair hatches,
+  three walk-through control-room doors and solid parapets. The selection ring and
+  range contour clear the rendered stone skin only on its patrol deck and vault
+  supports. World positions, movement cost and normal depth occlusion are unchanged.
   Owner-side physical floor clicks fall back from typed unsupported-walking
   outcomes to same-map climbing. Short solid/heightfield ledges use partial
   authored short-climb timing; full descents reverse mount/recovery before the
@@ -149,6 +154,13 @@
   projecting that point across curved facets must not produce an unconfirmed
   damaging drop. Legal approach steps are not flat walking curves. An in-place
   release from a supported ground-level grip preserves facing.
+  At a projecting crown, the hands can use the recessed tower face only when the
+  extended grip is on solid stone and the body clears the coping. A lower floor
+  click from the crown requests a controlled climb even in Run mode. Explicit
+  Step off inside/outside actions still resolve the first real lower support;
+  only the approach to the edge is charged, with normal fall rules at impact.
+  An approved Step off plays an upright approach and an airborne descent; the
+  committed Prone pose is presented only on the supported landing.
   Ground approach/landing portions use the shared difficult-terrain query, never
   applying ground-column difficulty to vertical wall height. Stop before an
   unaffordable mandatory mount or on a valid fractional grip. Safe same-height or

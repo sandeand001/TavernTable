@@ -754,6 +754,54 @@ test('player movement preserves the selected supported surface', async () => {
   }
 });
 
+test('a player ground click from the crown requests a controlled climb, but a crown walk stays a move', async () => {
+  const { gameManager, runtime, state, library, ownedId } = fixture();
+  await runtime.update(state);
+  const send = jest.fn();
+  const input = new PlayerInputController({
+    gameManager,
+    commands: { getState: () => state, availability: () => ({ allowed: true }), send },
+  });
+  try {
+    const token = gameManager.placedTokens.find(({ id }) => id === state.observerTokenId);
+    state.gameplay.ownedTokens.find(({ tokenId }) => tokenId === token.id).walkingMetric =
+      'physical';
+    token.world.y = 6;
+    jest.spyOn(gameManager.campaignWorld, 'getOutdoorWalkAccesses').mockReturnValue([
+      {
+        pointFeet: { x: token.world.x * 5, y: 30, z: token.world.z * 5 },
+        stepOffFeet: { outside: { x: token.world.x * 5 + 2, y: 30, z: token.world.z * 5 } },
+      },
+    ]);
+    const surface = {
+      kind: 'floor',
+      surfaceId: 'native-wall',
+      mapId: token.mapId,
+      point: { x: 4.5, y: 6, z: 1.5 },
+      normal: { x: 0, y: 1, z: 0 },
+    };
+    input.requestMove(token, { gridX: 4, gridY: 1, wallSurface: surface });
+    expect(send.mock.lastCall[0]).toBe('move');
+    input.requestMove(token, {
+      gridX: 4,
+      gridY: 1,
+      wallSurface: { ...surface, surfaceId: 'terrain', point: { ...surface.point, y: 0 } },
+    });
+    expect(send).toHaveBeenLastCalledWith('surface.climb', token.id, {
+      surface: {
+        kind: 'floor',
+        point: { x: 4.5, y: 0, z: 1.5 },
+        normal: { x: 0, y: 1, z: 0 },
+        surfaceId: 'terrain',
+      },
+    });
+  } finally {
+    input.destroy();
+    await runtime.destroy();
+    library.delete(ownedId);
+  }
+});
+
 test('late authorized portraits update existing visuals without replaying placements or interrupting an in-flight route', async () => {
   const { gameManager, runtime, state, library, ownedId } = fixture();
   state.publicScene.actors.forEach((actor) => {

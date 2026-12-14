@@ -532,7 +532,7 @@ export function navigationGeometry(
         point && higherForeign
           ? world.findSupportBelow(point, { mapId, geometry: gm.terrainEngine.geometry })
           : null;
-      if (!support && physical) {
+      if (physical && (!support || physical.mapId === mapId)) {
         const local = world.toMapPosition(mapId, physical.positionFeet);
         support = {
           id: physical.surfaceId || 'terrain',

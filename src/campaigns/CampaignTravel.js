@@ -165,6 +165,7 @@ export function prepareConnectionTravel(
     mapId: gm.campaignMapId,
     geometry: gm.terrainEngine.geometry,
     creatureSize: token.creatureSize || 'medium',
+    distanceMetric: movementMetricFor(gm, token),
     coverBounds: gm.placeableMeshPool?.targetingCoverBounds() ?? null,
     sourcePlaceables: gm.terrainManager?.placeables ?? null,
     occupants: gm.placedTokens.filter((actor) => actor !== token),
@@ -606,6 +607,15 @@ function outdoorWalkOption(gm, token, access, action) {
       ),
     };
   }
+  if (action === 'step-off-inside' || action === 'step-off-outside') {
+    const side = action === 'step-off-inside' ? 'inside' : 'outside';
+    const step = gm.token3DAdapter.getWallStepOffOption(token, access.id, side);
+    return {
+      ...option,
+      ...step,
+      actionLabel: side === 'inside' ? 'Step off inside' : 'Step off outside',
+    };
+  }
   try {
     assertConnectionActor(gm, token, false, access.id);
     if (gm.playerInput && access.detail) {
@@ -754,6 +764,10 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
 
 export function getConnectionTraversalActions(gm, token, id) {
   const actions = token?.surfaceHold?.connectionId === id ? ['up', 'down'] : ['cross'];
+  const outdoor = gm.campaignWorld
+    .getOutdoorWalkAccesses?.(gm.campaignMapId)
+    .find((access) => access.id === id);
+  if (token && outdoor?.stepOffFeet) actions.push('step-off-inside', 'step-off-outside');
   if (
     token &&
     !isPlayerCampaignView(gm) &&

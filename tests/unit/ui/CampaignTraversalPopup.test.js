@@ -337,14 +337,19 @@ function nativeWallTravelScene(args) {
   return scene;
 }
 
-test.each(['climb', 'fly'])(
-  'a host character physically completes a clicked exterior wall %s',
-  async (mode) => {
+test.each([
+  ['climb', 'grid'],
+  ['climb', 'physical'],
+  ['fly', 'grid'],
+])(
+  'a host character physically completes a clicked exterior wall %s (%s)',
+  async (mode, walkingMetric) => {
     const restoreFiles = installHumanoidAssetFiles();
     const gm = await createConnectedTravelBoard({
       sceneFactory: (args) => {
         const scene = nativeWallTravelScene(args),
           point = { x: 5, y: 0, z: mode === 'fly' ? 8.68 : 9.08 };
+        scene.movementRules = { version: 1, walking: walkingMetric };
         Object.assign(scene.creatures[0], {
           gridX: Math.floor(point.x),
           gridY: Math.floor(point.z),
@@ -736,6 +741,69 @@ test('a same-area ordinary door offers state controls without view or travel nav
   }
 });
 
+test('an explicitly walk-through same-area door offers entry as well as state controls', async () => {
+  const gm = await createConnectedTravelBoard();
+  gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
+  const door = gm.campaignWorld.getConnections().find((door) => door.id === 'building-door');
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  const lookup = jest.spyOn(popup, '_connection').mockReturnValue({
+    ...door,
+    walkThrough: true,
+    ends: door.ends.map((end) => ({ ...end, mapId: gm.campaignMapId })),
+  });
+  try {
+    popup.open(door.id, {}, gm.placedTokens[0]);
+    expect(popup.confirm.hidden).toBe(false);
+    expect(popup.confirm.textContent).toMatch(/enter/i);
+    expect(popup.root.querySelector('[data-door-action="close"]')).not.toBeNull();
+  } finally {
+    lookup.mockRestore();
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each([true, false])(
+  'opening a walk-through door resumes its approach and exposes an unreachable route (reachable=%s)',
+  async (reachable) => {
+    const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+    const actor = gm.placedTokens[0];
+    gm.characterServices.library.saveScene = jest.fn(async (capture) => capture());
+    gm.campaignWorld.setDoorState('building-door', { open: false, locked: false });
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    const lookup = jest.spyOn(popup, '_connection').mockImplementation(() => {
+      const door = gm.campaignWorld.getConnections().find(({ id }) => id === 'building-door');
+      return { ...door, walkThrough: true };
+    });
+    const selected = jest.spyOn(gm.token3DAdapter, 'getSelectedToken').mockReturnValue(actor);
+    const move = jest
+      .spyOn(gm.token3DAdapter, 'requestMoveToSurface')
+      .mockReturnValue(reachable ? { goal: {} } : null);
+    try {
+      popup.open('building-door', {}, actor);
+      expect(move).not.toHaveBeenCalled();
+      popup.root.querySelector('[data-door-action="open"]').click();
+      const saving = popup.ready;
+      await saving;
+      expect(popup.error).toBeNull();
+      expect(move).toHaveBeenCalledTimes(1);
+      expect(actor.world).toEqual({ x: 10.5, y: 0, z: 12.5 });
+      if (reachable) expect(popup.approach?.actor).toBe(actor);
+      else {
+        expect(popup.root.hidden).toBe(false);
+        expect(popup.status.textContent).toMatch(/no reachable route/i);
+        expect(popup.confirm.disabled).toBe(true);
+      }
+    } finally {
+      move.mockRestore();
+      selected.mockRestore();
+      lookup.mockRestore();
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
 test('a player door retains navigation when private endpoint metadata is absent', async () => {
   const gm = await createConnectedTravelBoard();
   gm.campaignWorld.setDoorState('building-door', { open: true, locked: false });
@@ -801,6 +869,121 @@ test('a remote capstan offers gate state controls without moving the character t
       }))
     ).toEqual(before);
   } finally {
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test('a replaced public capstan popup preserves control-only intent instead of approaching the road doorway', async () => {
+  const gm = await createConnectedTravelBoard(),
+    actor = gm.placedTokens[0];
+  gm.campaignWorld.setDoorState('building-door', { open: false, locked: false });
+  const state = {
+    observerTokenId: actor.id,
+    doors: [{ id: 'building-door', open: false, locked: false }],
+    gameplay: {},
+  };
+  const replacement = { open: jest.fn() };
+  gm.playerInput = {
+    commands: { getState: () => state, availability: () => ({ allowed: true }) },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    application: {
+      traversalPopup: replacement,
+      changeDoor: async (id, open) => {
+        gm.campaignWorld.setDoorState(id, { open });
+        state.doors[0].open = open;
+        popup.dispose();
+      },
+    },
+  };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  try {
+    popup.open('building-door', { clientX: 20, clientY: 30, controlOnly: true }, actor);
+    popup.root.querySelector('[data-door-action="open"]').click();
+    await popup.ready;
+    expect(replacement.open).toHaveBeenCalledWith(
+      'building-door',
+      { clientX: 20, clientY: 30, controlOnly: true },
+      actor
+    );
+  } finally {
+    popup.dispose();
+    disposeConnectedTravelBoard(gm);
+  }
+});
+
+test.each([true, false])(
+  'a completed public door approach reopens for the current actor only (same observer=%s)',
+  async (sameObserver) => {
+    const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+    const actor = gm.placedTokens[0];
+    const state = { observerTokenId: actor.id, gameplay: {} };
+    const replacement = { open: jest.fn() };
+    const currentActor = { ...actor, world: { x: 10.5, y: 0, z: 10.5 } };
+    const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+    gm.playerInput = {
+      commands: { getState: () => state, availability: () => ({ allowed: true }) },
+      movementBudget: () => ({ remainingFeet: 30 }),
+      movementMetric: () => 'physical',
+      application: { traversalPopup: replacement },
+      requestMove: async () => {
+        gm.placedTokens.splice(0, 1, currentActor);
+        if (!sameObserver) state.observerTokenId = 'another-observer';
+        popup.dispose();
+        return { presentation: Promise.resolve() };
+      },
+    };
+    try {
+      popup.open('building-door', { clientX: 20, clientY: 30 }, actor);
+      await popup.ready;
+      if (sameObserver)
+        expect(replacement.open).toHaveBeenCalledWith(
+          'building-door',
+          { clientX: 20, clientY: 30, controlOnly: false },
+          currentActor
+        );
+      else expect(replacement.open).not.toHaveBeenCalled();
+    } finally {
+      gm.placedTokens.splice(0, 1, actor);
+      popup.dispose();
+      disposeConnectedTravelBoard(gm);
+    }
+  }
+);
+
+test('a public snapshot view update does not cancel the pending door approach', async () => {
+  const gm = await createConnectedTravelBoard({ position: { x: 10.5, y: 0, z: 12.5 } });
+  const actor = gm.placedTokens[0];
+  const currentActor = { ...actor, world: { x: 10.5, y: 0, z: 10.5 } };
+  const popup = new CampaignTraversalPopup({ gameManager: gm }).attach();
+  gm.playerInput = {
+    commands: {
+      getState: () => ({ observerTokenId: actor.id, gameplay: {} }),
+      availability: () => ({ allowed: true }),
+    },
+    movementBudget: () => ({ remainingFeet: 30 }),
+    movementMetric: () => 'physical',
+    requestMove: jest.fn(async () => {
+      gm.placedTokens.splice(0, 1, currentActor);
+      gm.campaignViewBusy = true;
+      window.dispatchEvent(
+        new CustomEvent('taverntable:campaignViewStateChanged', { detail: { gameManager: gm } })
+      );
+      gm.campaignViewBusy = false;
+      return { presentation: Promise.resolve() };
+    }),
+  };
+  try {
+    popup.open('building-door', {}, actor);
+    const approach = popup.ready;
+    await approach;
+    expect(gm.playerInput.requestMove).toHaveBeenCalledTimes(1);
+    expect(popup.root.hidden).toBe(false);
+    expect(popup.actor).toBe(currentActor);
+    expect(popup.confirm.disabled).toBe(false);
+  } finally {
+    gm.campaignViewBusy = false;
+    gm.placedTokens.splice(0, 1, actor);
     popup.dispose();
     disposeConnectedTravelBoard(gm);
   }

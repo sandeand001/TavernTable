@@ -77,7 +77,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     ) {
       const obstacles = [];
       const wallId = `${exterior.areaId}:shape:wall`;
-      for (const cell of geometry.getSolidCells()) {
+      for (const cell of geometry.getCollisionCells()) {
         if (cell.id !== wallId) {
           obstacles.push(mapSolidToCampaign(map, cell));
           continue;
@@ -99,7 +99,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
           z: map.originFeet.z - exterior.paddingFeet,
         },
       };
-      for (const cell of exterior.geometry.getSolidCells())
+      for (const cell of exterior.geometry.getCollisionCells())
         if (cell.materialRole === 'rock') obstacles.push(mapSolidToCampaign(owner, cell));
       cached = { geometry, revision: geometry.revision, exterior, obstacles };
       cache.set(map.id, cached);
@@ -107,7 +107,7 @@ export function mapGeometryObstacles(map, geometry, cache, exterior = null) {
     return cached.obstacles;
   }
   if (geometry.hasCurves) {
-    const cells = geometry.getSolidCells();
+    const cells = geometry.getCollisionCells();
     let cached = cache.get(map.id);
     if (cached?.geometry !== geometry || cached.cells !== cells) {
       const obstacles = cells.map((cell) => ({

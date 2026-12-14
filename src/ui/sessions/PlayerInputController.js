@@ -3,6 +3,7 @@ import { readPlayerDiceColor } from '../../config/PlayerDiceCatalog.js';
 import { GameValidators } from '../../utils/Validation.js';
 import PlayerTargetingController from './PlayerTargetingController.js';
 import { pickedGroundSurface } from '../../campaigns/PlayerCommandProtocol.js';
+import { requiresCrownDescent } from '../../campaigns/OutdoorWallAccess.js';
 import { SURFACE_BODY_RADIUS_FEET } from '../../terrain/SurfaceNavigation.js';
 
 const protocolKind = (action) =>
@@ -106,7 +107,15 @@ export default class PlayerInputController {
       !activeToken.flightActive &&
       this.movementMetric(activeToken) === 'physical' &&
       target.wallSurface &&
-      (activeToken.surfaceHold || activeToken.openingHold || target.wallSurface.kind !== 'floor')
+      (activeToken.surfaceHold ||
+        activeToken.openingHold ||
+        target.wallSurface.kind !== 'floor' ||
+        requiresCrownDescent(
+          this.gameManager.campaignWorld,
+          activeToken,
+          target.wallSurface,
+          this.gameManager.spatial.tileWorldSize
+        ))
     )
       return this.requestSurfaceClimb(activeToken, target.wallSurface);
     if (!Number.isInteger(target?.gridX) || !Number.isInteger(target?.gridY))
@@ -234,7 +243,11 @@ export default class PlayerInputController {
     });
   }
 
-  async requestPhysicalDrop(token) {
+  requestWallStepOff(token, accessId, side) {
+    return this.requestPhysicalDrop(token, { accessId, side });
+  }
+
+  async requestPhysicalDrop(token, stepOff = null) {
     if (!this.gameManager.placedTokens.includes(token))
       throw new Error('Choose the active assigned character before dropping');
     const availability = this.commands.availability('flight.drop', token.id);
@@ -254,6 +267,7 @@ export default class PlayerInputController {
     return this.commands.send('flight.drop', token.id, {
       useSlowFall,
       diceColor: readPlayerDiceColor(),
+      ...(stepOff ? { stepOff } : {}),
     });
   }
 

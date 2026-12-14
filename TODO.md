@@ -1314,18 +1314,10 @@ props, not just the four initial shelf finishes.
             tests pass, including the saved-map shape regression, plus lint,
             contracts and layering. The existing 53610 review was not changed.
             **2026-12-10 review:** user accepts the actual exterior rooftop's
-            usable size. Keep this direction for the final conversion; the
-            existing copy remains a scale/view trial until access is completed.
-            Remaining gatehouse work: - [ ] Add a visible, physically usable rooftop entrance, preferably
-            hatch/trapdoor access over the tower stair landing(s). - [ ] Add functioning machinery/control-room doors: proposed doors
-            on both sides plus a central door onto the broader roof area.
-            Fit their final positions to the source model before implementation. - [ ] Finish the stair/exterior exits, gate-control binding and
-            continuous rooftop ground traversal for the outside layout. - [ ] Complete and verify wall/roof climbing on the already-authored
-            gatehouse itself: climb onto its actual exterior roof/parapets,
-            traverse them and climb back down. Use the placed structure's
-            real geometry and shared climbing, hold, landing and movement
-            accounting; generic wall fixtures or the separate enlarged
-            playing map do not satisfy this requirement.
+            usable size. The approved isolated snapshot now supplies two real
+            roof hatches, three control-room doors and the capstan on the actual
+            outdoor map. The enlarged roof remains a reference, not a substitute
+            for native traversal.
             Shared-movement progress: the source-native curved towers now
             have measured half-disc roof support, with prism placement and
             rotation preserving both tower footprints instead of filling
@@ -1356,19 +1348,17 @@ props, not just the four initial shelf finishes.
             six browser regressions pass, including the unchanged 750-ms
             native indoor outline gate. Formatting, lint, type contracts,
             layering and whitespace checks pass.
-            Final acceptance against the newer native-roof/hatch/door
-            conversion and its actual picking remains open until that
-            building-session baseline is committed and integrated. This
-            checkpoint does not modify the shared live gatehouse trial. - [ ] Sprite, yellow selection-ring and blue movement-line sinking
-            into the stone is being addressed separately. Do not duplicate
-            or bundle those elevation/rendering fixes with gatehouse access.
+            On the actual roof, the yellow ring and blue contour now clear the
+            stone without changing the saved pose or wall occlusion. Clicking a
+            lower floor from the crown uses controlled climbing; deliberate falls
+            retain separate Step off inside/outside actions. Sprite elevation
+            itself was not changed.
             Apply the same actual-structure climbing acceptance to other
             already-authored buildings in their existing reviews. Separately
             deferred stable access remains deferred above.
-            **Final conversion remains checkpoint-blocked.** Shared movement and
-            missing native roof support are validated independently; the user
-            coordinates the building session's roof/hatch/door commit before
-            final integration, live acceptance or a push.
+            **Live review remains pending.** The source worktree and existing
+            shared testers were left untouched. Upgrade a live save only after
+            the user approves that separate rollout.
       - [ ] **Character-on-map performance / live-movement integration**:
             strict handled-error monitoring of the copied stable walkthrough
             exposed repeated 409 live-actor conflicts followed by 422 finish-pose
@@ -2968,9 +2958,9 @@ not close the larger rollout or the current indoor timing/performance gate.
       remain separate; 2024 squeezing is non-stacking difficult terrain. - Generic player climbing now uses the existing authored plans, real wall
       validation, declared/fallback budgets, saved grips and approved native
       playback. Exhausted grips retain Drop. All modes retain one spent ledger,
-      Dash and no saved-route replay. The latest nativeRoofAccess/hatch/parapet
-      integration still requires the other building session's committed source;
-      do not copy its uncommitted work. Conditional/partial spell-feature
+      Dash and no saved-route replay. The user approved a one-time isolated
+      import of the native roof, hatches and parapets; it does not upgrade any
+      live save. Conditional/partial spell-feature
       automation, additional ladder/stair variants and expanded guides remain
       explicitly manual/deferred, not claims of universal rules automation.
 - [ ] **Deferred: additional ladder fixtures and hold coverage** -

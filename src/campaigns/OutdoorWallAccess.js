@@ -8,6 +8,12 @@ import { buildSurfaceRange, getSurfaceRoute } from '../terrain/SurfaceNavigation
 import { cellIntersectsSolid, sweptBodyCell } from '../terrain/ConvexGeometry.js';
 import { volumeCell } from '../terrain/TerrainVolumeShape.js';
 import { buildingLocalToFeet } from '../terrain/BuildingModel.js';
+import { gatehouseRoofCrownPoints } from '../terrain/HearthfoldGatehouseRoof.js';
+import {
+  planPhysicalSurfaceMovement,
+  physicalSurfaceRoute,
+  PhysicalRouteUnavailableError,
+} from '../entities/creatures/movement/physicalSurfaceMovement.js';
 import {
   windowCreatureDimensions,
   ConnectionUnavailableError,
@@ -86,6 +92,31 @@ export function outdoorWallAccesses(world, mapId) {
       }
     }
     if (getHearthfoldVillageSupport(spec)?.cityKind !== 'cityGatehouse') continue;
+    for (const crown of gatehouseRoofCrownPoints(spec)) {
+      const p = crown.pointFeet;
+      const support = geometry.findSupport(p.x, p.z, { belowFeet: p.y + EPS, clearanceFeet: 5 });
+      if (
+        !support ||
+        Math.abs(support.heightFeet - p.y) > EPS ||
+        !geometry.isSpaceClear({
+          min: { x: p.x - 0.5, y: p.y + EPS, z: p.z - 0.5 },
+          max: { x: p.x + 0.5, y: p.y + 5 - EPS, z: p.z + 0.5 },
+        })
+      )
+        continue;
+      accesses.push({
+        id: `outdoor-access:${spec.id}:crown:${crown.id}`,
+        name: crown.kind === 'coping' ? 'Turret parapet crown' : 'Turret battlement',
+        kind: 'gate-parapet',
+        mapId,
+        pointFeet: p,
+        surfaceId: support.id,
+        detail: false,
+        viewMapId: mapId,
+        viewPointFeet: p,
+        stepOffFeet: crown.stepOffFeet,
+      });
+    }
     const door = world
       .getLogicalPassages()
       .find(
@@ -118,7 +149,7 @@ export function outdoorWallAccesses(world, mapId) {
         surfaceId: floor.id,
         viewMapId: top.mapId,
         viewPointFeet,
-        detail: true,
+        detail: spec.building.nativeRoofAccess !== 1,
       });
     }
   }
@@ -127,6 +158,12 @@ export function outdoorWallAccesses(world, mapId) {
     const owner = world.getMapSnapshot
       ? world.getMapSnapshot(summary.id)
       : world.getMap(summary.id);
+    if (
+      !(owner.terrain.geometry?.structures || []).some(
+        (spec) => getHearthfoldVillageSupport(spec)?.cityKind === 'cityGatehouse'
+      )
+    )
+      continue;
     for (const spec of world.getMapGeometry(owner.id).getStructures()) {
       if (getHearthfoldVillageSupport(spec)?.cityKind !== 'cityGatehouse') continue;
       const door = world
@@ -291,6 +328,28 @@ export function isOutdoorWalkReached(actor, access, tileWorldSize) {
   );
 }
 
+export function requiresCrownDescent(world, actor, surface, tileWorldSize) {
+  if (
+    surface?.kind !== 'floor' ||
+    (surface.mapId && surface.mapId !== actor.mapId) ||
+    !Number.isFinite(surface.point?.y) ||
+    (actor.world.y - surface.point.y) * (FEET_PER_GRID_SQUARE / tileWorldSize) <=
+      MAX_STEP_HEIGHT_FEET + EPS
+  )
+    return false;
+  const height = (actor.world.y * FEET_PER_GRID_SQUARE) / tileWorldSize;
+  return (
+    world
+      ?.getOutdoorWalkAccesses?.(actor.mapId)
+      .some(
+        (access) =>
+          access.stepOffFeet &&
+          Math.abs(height - access.pointFeet.y) <= EPS &&
+          isOutdoorWalkReached(actor, access, tileWorldSize)
+      ) ?? false
+  );
+}
+
 export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
   const access = world.getOutdoorWalkAccesses(actor.mapId).find((access) => access.id === accessId);
   if (!access) unavailable('This outdoor walk is no longer available on the creature map');
@@ -308,6 +367,8 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
     normal: { x: 0, y: 1, z: 0 },
   };
   const allowance = options.allowanceFeet ?? 0;
+  if (options.stepOffSide !== undefined)
+    return planOutdoorWallStepOff(world, actor, access, options);
   if (allowance <= 0) unavailable('No movement remains to reach this outdoor walk');
   const arrived =
     !options.surfaceGrip &&
@@ -324,6 +385,7 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
       if (!standing || Math.abs(standing.heightWorld - actor.world.y) > EPS)
         unavailable('Reach a supported exterior parapet landing before entering its detailed view');
     }
+
     targetMapId = access.viewMapId;
     const destination = world.getMap(targetMapId),
       destinationUnit = destination.grid.tileWorldSize / 5;
@@ -395,7 +457,7 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
       geometry,
       allowanceFeet: allowance,
       creatureSize: actor.creatureSize || options.creatureSize || 'medium',
-      distanceMetric: options.distanceMetric ?? world.getMovementRules().walking,
+      distanceMetric: options.distanceMetric ?? world.getMovementRules?.().walking,
     };
     const dimensions = windowCreatureDimensions(query.creatureSize);
     const body =
@@ -495,5 +557,156 @@ export function planOutdoorWallAccess(world, actor, accessId, options = {}) {
     facingDelta: 0,
     outdoorAccess: { operation, surface, points: plan.points },
     travelMode: actor.flightActive ? 'fly' : 'ground',
+  };
+}
+
+export function planOutdoorWallStepOff(world, actor, access, options = {}) {
+  const side = options.stepOffSide;
+  if (!['inside', 'outside'].includes(side) || !access?.stepOffFeet?.[side])
+    unavailable('Choose an inner or outer wall edge to step off');
+  const map = world.getMap(actor.mapId),
+    unit = map.grid.tileWorldSize / 5;
+  if (
+    actor.flightActive ||
+    actor.openingHold ||
+    actor.surfaceHold ||
+    getTokenConditions(actor).includes('prone') ||
+    !isOutdoorWalkReached(actor, access, map.grid.tileWorldSize) ||
+    Math.abs(actor.world.y / unit - access.pointFeet.y) > EPS
+  )
+    unavailable('Stand on this wall crown before stepping off');
+  const dimensions = windowCreatureDimensions(actor.creatureSize || 'medium');
+  const start = { x: actor.world.x / unit, y: actor.world.y / unit, z: actor.world.z / unit };
+  const geometry = options.geometry || world.getMapGeometry(actor.mapId);
+  const occupied = (options.occupants || [])
+    .filter((other) => other.id !== actor.id && world.sharesLocation(actor.mapId, other.mapId))
+    .map((other) => {
+      const p = world.toMapPosition(
+        actor.mapId,
+        world.toCampaignPosition(other.mapId, other.world)
+      );
+      return {
+        xFeet: p.x / unit,
+        zFeet: p.z / unit,
+        heightFeet: p.y / unit,
+        creatureSize: other.creatureSize || 'medium',
+      };
+    });
+  const navigation = navigationGeometry(
+    {
+      campaignWorld: world,
+      campaignMapId: actor.mapId,
+      spatial: { tileWorldSize: map.grid.tileWorldSize },
+      terrainEngine: { geometry },
+    },
+    null,
+    {
+      immutable: true,
+      occupied,
+      origin: start,
+    }
+  );
+  const target = access.pointFeet,
+    exit = access.stepOffFeet[side];
+  const support = navigation.findSupport(start.x, start.z, {
+    belowFeet: start.y + EPS,
+    clearanceFeet: dimensions.height,
+  });
+  if (!support || Math.abs(support.heightFeet - start.y) > EPS)
+    unavailable('The wall crown no longer supports this creature');
+  const allowance = options.allowanceFeet ?? 0;
+  let route = [],
+    approachCost = 0;
+  if (Math.hypot(target.x - start.x, target.y - start.y, target.z - start.z) > EPS) {
+    try {
+      const plan = planPhysicalSurfaceMovement({
+        geometry: navigation,
+        start,
+        goal: target,
+        allowanceFeet: allowance,
+        mapId: actor.mapId,
+        bodyHeightFeet: dimensions.height,
+      });
+      if (plan.status !== 'complete')
+        unavailable('Not enough movement remains to reach this wall edge');
+      route = physicalSurfaceRoute(plan);
+      approachCost = plan.costFeet;
+    } catch (error) {
+      if (error instanceof PhysicalRouteUnavailableError)
+        unavailable('No supported route reaches this wall edge');
+      throw error;
+    }
+  }
+  if (
+    !navigation.isSweptSpaceClear(
+      target,
+      exit,
+      dimensions.width / 2,
+      target.y + EPS,
+      target.y + dimensions.height - EPS
+    )
+  )
+    unavailable('A wall or creature blocks this step off');
+  const stepCost = Math.hypot(exit.x - target.x, exit.z - target.z);
+  const rawCost = approachCost + stepCost;
+  const costFeet = options.distanceMetric === 'grid' ? Math.ceil(rawCost / 5 - EPS) * 5 : rawCost;
+  if (costFeet > allowance + EPS) unavailable('Not enough movement remains to step off this wall');
+  const exitWorld = { x: exit.x * unit, y: exit.y * unit, z: exit.z * unit };
+  const landing = world.findSupportBelow(world.toCampaignPosition(actor.mapId, exitWorld), {
+    mapId: actor.mapId,
+    geometry,
+  });
+  if (!landing || landing.mapId !== actor.mapId)
+    unavailable('This edge has no clear landing on the outdoor map');
+  const ground = {
+    x: landing.world.x / unit,
+    y: landing.world.y / unit,
+    z: landing.world.z / unit,
+  };
+  const fallDistanceFeet = exit.y - ground.y;
+  if (
+    fallDistanceFeet <= MAX_STEP_HEIGHT_FEET ||
+    !navigation.isSweptSpaceClear(
+      exit,
+      ground,
+      dimensions.width / 2,
+      ground.y + EPS,
+      exit.y + dimensions.height - EPS
+    )
+  )
+    unavailable('This wall edge has no clear falling column');
+  route.forEach((cell) =>
+    prepareSurfacePoint(cell, {
+      tileWorldSize: map.grid.tileWorldSize,
+      elevationUnit: map.terrain.worldElevationUnit,
+    })
+  );
+  route.push({
+    mapId: actor.mapId,
+    gridX: Math.floor(ground.x / 5),
+    gridY: Math.floor(ground.z / 5),
+    xFeet: ground.x,
+    zFeet: ground.z,
+    heightFeet: ground.y,
+    surfaceId: landing.surfaceId,
+    world: { ...landing.world },
+    cost: costFeet,
+    rawCost,
+  });
+  return {
+    connectionId: access.id,
+    sourceMapId: actor.mapId,
+    targetMapId: actor.mapId,
+    sourceWorld: { ...actor.world },
+    targetWorld: { ...landing.world },
+    targetPose: { kind: 'ground', surfaceId: landing.surfaceId },
+    targetFacingAngle: facingAngleFromDirection(exit.x - target.x, exit.z - target.z),
+    costFeet,
+    fallDistanceFeet,
+    landing,
+    exitWorld,
+    stepOff: true,
+    route,
+    outdoorAccess: { operation: 'step-off', points: route },
   };
 }

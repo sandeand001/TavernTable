@@ -34,6 +34,8 @@ import {
   furnitureAtFloor,
   furnitureTraversal,
 } from '../../../entities/creatures/FurnitureNavigation.js';
+import { ConnectionUnavailableError } from '../../../campaigns/CampaignConnectionGeometry.js';
+import { requiresCrownDescent } from '../../../campaigns/OutdoorWallAccess.js';
 
 function getTokenSurfaceRange(
   token,
@@ -160,7 +162,18 @@ function requestSurfaceMovement(token, destination, range) {
     !destination.furnitureId &&
     !this._findDestinationFurniture(token, destination);
   let route;
-  if (physical) {
+  if (destination.stepOff) {
+    const plan = gm.campaignWorld.planOutdoorWalkAccess(destination.stepOff.accessId, token, {
+      geometry: gm.terrainEngine.geometry,
+      stepOffSide: destination.stepOff.side,
+      allowanceFeet: range.speed,
+      distanceMetric: range.distanceMetric,
+      occupants: gm.placedTokens.filter((other) => other !== token),
+    });
+    route = plan.route;
+  } else if (physical) {
+    if (requiresCrownDescent(gm.campaignWorld, token, picked, gm.spatial.tileWorldSize))
+      return this._requestSurfaceClimb(token, destination);
     if (range.speed <= 0) throw new Error('No movement remains this turn');
     const x = picked ? (picked.point.x * 5) / gm.spatial.tileWorldSize : (gridX + 0.5) * 5;
     const z = picked ? (picked.point.z * 5) / gm.spatial.tileWorldSize : (gridY + 0.5) * 5;
@@ -273,6 +286,7 @@ function requestSurfaceMovement(token, destination, range) {
     token,
     layered: true,
     physical,
+    stepOff: destination.stepOff ?? null,
     points: route,
     index: 0,
     current: null,
@@ -510,6 +524,7 @@ function advanceSurfaceSegment(state, delta) {
       heightDrop: drop,
       requiresFall: true,
       fallTriggered: false,
+      fixedLanding: !!job.stepOff,
       fallTriggerProgress: 0,
       landingVariant: 'fall',
       ...(campaignLanding ? { campaignLanding } : {}),
@@ -567,6 +582,59 @@ function stopSurfaceMovement(state) {
 }
 
 export function installSurfaceMotionMethods(prototype) {
+  prototype.getWallStepOffOption = function (token, accessId, side) {
+    const gm = this.gameManager,
+      combat = gm.characterServices.combat;
+    try {
+      if (
+        !gm.placedTokens.includes(token) ||
+        token.mapId !== gm.campaignMapId ||
+        gm.campaignViewBusy ||
+        gm.campaignMapFailure ||
+        this.isMovementInProgress(token) ||
+        combat?.isActionBusy(token) ||
+        gm.characterServices.library.isSaving ||
+        (combat?.active && combat.activeToken !== token) ||
+        getTokenConditions(token).includes('prone')
+      )
+        throw new ConnectionUnavailableError(
+          'Finish the current action and stand on this wall crown'
+        );
+      const allowance = gm.playerInput
+        ? gm.playerInput.movementBudget(token).remainingFeet
+        : token.characterSheetId
+          ? combat.active
+            ? combat.movementAllowance(token)
+            : combat.freeMovementAllowance(token)
+          : getTokenMovementSettings(token).speed;
+      const plan = gm.campaignWorld.planOutdoorWalkAccess(accessId, token, {
+        geometry: gm.terrainEngine.geometry,
+        stepOffSide: side,
+        allowanceFeet: allowance,
+        distanceMetric: movementMetricFor(gm, token),
+        occupants: gm.placedTokens.filter((other) => other !== token),
+      });
+      return { allowed: true, plan, costFeet: plan.costFeet };
+    } catch (error) {
+      if (!(error instanceof ConnectionUnavailableError)) throw error;
+      return { allowed: false, reason: error.message };
+    }
+  };
+  prototype.requestWallStepOff = function (token, accessId, side) {
+    const option = this.getWallStepOffOption(token, accessId, side);
+    if (!option.allowed) throw new Error(option.reason);
+    const plan = option.plan;
+    return this._requestPlannedMovement(token, {
+      stepOff: { accessId, side },
+      surface: {
+        kind: 'floor',
+        mapId: token.mapId,
+        surfaceId: plan.landing.surfaceId,
+        point: plan.targetWorld,
+        normal: { x: 0, y: 1, z: 0 },
+      },
+    });
+  };
   prototype.getTokenSurfaceRange = getTokenSurfaceRange;
   prototype._requestSurfaceMovement = requestSurfaceMovement;
   prototype._beginSurfaceSegment = beginSurfaceSegment;

@@ -130,6 +130,7 @@ function getSurfaceClimbOption(
       allowanceFeet: allowed,
       groundAllowanceFeet: budget.groundAllowanceFeet,
       climbAllowanceFeet: budget.climbAllowanceFeet,
+      distanceMetric: movementMetricFor(gm, token),
       occupants: gm.placedTokens.filter((actor) => actor !== token),
       creatureSize: token.creatureSize || 'medium',
       fallFromEdge,
@@ -652,7 +653,12 @@ export function installSurfaceClimbMethods(prototype) {
     surface,
     { confirmGapDrops = false, avoidGapDrops = false } = {}
   ) {
-    return this._requestPlannedMovement(token, { surface, confirmGapDrops, avoidGapDrops });
+    return this._requestPlannedMovement(token, {
+      surface,
+      confirmGapDrops,
+      avoidGapDrops,
+      surfaceClimb: true,
+    });
   };
   prototype._openingClimbSurface = function (token, connectionId, targetPose) {
     const gm = this.gameManager,

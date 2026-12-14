@@ -154,7 +154,7 @@ function beginSegment(adapter, job) {
     Math.cos(facingAngleFromDirection(dx, dz) - target.facingAngle) < -1e-6
       ? -1
       : 1;
-  adapter._syncMovementVariant(job.state, direction, { force: true });
+  if (!job.stepOff) adapter._syncMovementVariant(job.state, direction, { force: true });
   job.falling = job.kind === 'fall' && dy < -1e-6;
   const flying = !job.falling && (job.sourceKind === 'flight' || target.pose.kind === 'flight');
   const climbing =
@@ -190,10 +190,14 @@ function beginSegment(adapter, job) {
           ? dy < 0
             ? 'climbWallDown'
             : 'climbWall'
-          : job.state.loopActionKey;
-  const speed = medium
-    ? data.profile.walkSpeed / (target.pace ?? 1)
-    : job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
+          : job.stepOff
+            ? 'walk'
+            : job.state.loopActionKey;
+  // The host may have committed Prone already, but the approach to a step-off is upright.
+  const speed =
+    medium || job.stepOff
+      ? data.profile.walkSpeed / (target.pace ?? 1)
+      : job.state.activeSpeed * (flying ? FLIGHT_PACE_MULTIPLIER : 1);
   if (!(speed > 0) || !Number.isFinite(speed) || !data?.actions[key])
     throw new Error('The approved movement animation is not available');
   const walking =
@@ -334,7 +338,10 @@ function appendApprovedMovement(adapter, token, motion, furniture = null) {
   }
   const data = adapter._tokenAnimationData.get(token);
   if (data) data.furnitureArrival = null;
-  if (motion.kind) active.kind = motion.kind;
+  if (motion.kind) {
+    active.kind = motion.kind;
+    active.stepOff = motion.stepOff === true;
+  }
   active.continuing = motion.continuing === true;
   active.holdUntilFinish ||= motion.holdUntilFinish === true;
   if (waiting && active.index < active.route.length) {
@@ -526,6 +533,7 @@ async function playApprovedMovement(token, motion) {
     const job = {
       state,
       kind: motion.kind || 'walk',
+      stepOff: motion.stepOff === true,
       sourceKind: motion.from.pose.kind,
       sourcePose: copy(motion.from.pose),
       route: copy(motion.route),

@@ -1,5 +1,6 @@
 import { getHearthfoldVillageSupport } from '../config/assets/HearthfoldVillageAssets.js';
 import { MAX_STEP_HEIGHT_FEET } from '../config/TokenMovementConfig.js';
+import { gatehouseRoofVolumes } from './HearthfoldGatehouseRoof.js';
 
 const feet = (metres) => (metres * 10) / 3;
 
@@ -532,7 +533,7 @@ export function hearthfoldVillageSupportVolumes(spec, box) {
         add(`canopy-post-${index}-${side}`, [x - 0.055, 0, z - 0.055], [x + 0.055, 2.3, z + 0.055]);
     roof('canopy-roof', -5.78, -2.62, -4.65, -1.25, 2.05, 2.51);
   }
-  return result;
+  return [...result, ...gatehouseRoofVolumes(spec)];
 }
 
 export function isHearthfoldVillageRenderedVolume(spec, id) {

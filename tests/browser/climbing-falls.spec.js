@@ -2,12 +2,21 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test, expect } = require('@playwright/test');
-const { launchHearthfoldHost, stopFixtureHost } = require('../helpers/localHostBrowserFixtures.js');
+const {
+  createBrowserContext,
+  launchHearthfoldHost,
+  openPlayerPage,
+  stopFixtureHost,
+  waitForPlayerCheckpoint,
+} = require('../helpers/localHostBrowserFixtures.js');
 const { sceneState } = require('../helpers/sceneState.js');
 const { TerrainEngine } = require('../../src/terrain/TerrainEngine.js');
 const {
+  hearthfoldCityCommercePlacements,
   prepareHearthfoldCityDefencesLayout,
+  upgradeHearthfoldCityGatehouseOutdoorRoof,
 } = require('../../src/campaigns/HearthfoldCityCommerceReview.js');
+const { gatehouseRoofPoint } = require('../../src/terrain/HearthfoldGatehouseRoof.js');
 
 let host, directory, url, key;
 
@@ -125,6 +134,464 @@ async function openClimbingCampaign(page, name) {
   await picker.getByLabel('Campaign ruleset').selectOption('2014');
   await picker.getByRole('button', { name: 'Create & open campaign' }).click();
   await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+}
+
+async function reopenClimbingCampaign(page, name) {
+  await page.reload();
+  await page
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name, exact: true }) })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click();
+  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+}
+
+function outdoorGatehouseFixture() {
+  const input = sceneState();
+  const actor = input.creatures[0];
+  const terrain = new TerrainEngine(25, 25);
+  const context = { ruleset: '2014', library: { list: () => [] } };
+  input.version = 2;
+  input.grid = { cols: 25, rows: 25, tileWorldSize: 1 };
+  input.terrain.heights = terrain.save().heights;
+  input.terrain.geometry = terrain.geometry.save();
+  input.creatures = [];
+  const scene = prepareHearthfoldCityDefencesLayout(input, context);
+  const structureId = 'playable-commerce-cityGatehouse';
+  const ownerMapId = scene.view.mapId;
+  const layout = scene.interiorLayouts.find(
+    ({ plan }) => plan.areas[0].id === 'cityGatehouse-room-0'
+  );
+  const roofId = layout.areas.find(({ areaId }) => areaId === 'cityGatehouse-room-3').mapId;
+  const referenceRoof = scene.maps.find(({ id }) => id === roofId);
+  const capstan = hearthfoldCityCommercePlacements('cityGatehouse', 3, referenceRoof).find(
+    ({ modelKey }) => modelKey === 'hearthfold-defences-windlass-capstan-01'
+  );
+  referenceRoof.terrain.placeables.push({ ...capstan, type: 'path' });
+  const upgraded = upgradeHearthfoldCityGatehouseOutdoorRoof(scene, context, {
+    ownerMapId,
+    structureId,
+  });
+  const owner = upgraded.maps.find(({ id }) => id === ownerMapId);
+  const spec = owner.terrain.geometry.structures.find(({ id }) => id === structureId);
+  return { scene: upgraded, actor, spec, mapId: ownerMapId };
+}
+
+async function restoreRoofActor(page, { scene, actor, startFeet, mapId, speed = 30 }) {
+  return page.evaluate(
+    async ({ scene, actor, startFeet, mapId, speed }) => {
+      const [{ restoreCampaignScene }, { default: CampaignWorld }] = await Promise.all([
+        import('/src/campaigns/SceneWorld.js'),
+        import('/src/campaigns/CampaignWorld.js'),
+      ]);
+      const gm = window.gameManager;
+      const library = gm.characterServices.library;
+      await gm.sceneAutosave.flush();
+      const characterId = await library.create('Outdoor gatehouse climber');
+      await library.edit(characterId, {
+        speed,
+        climbSpeed: 60,
+        hp: { max: 40, current: 40 },
+      });
+      const world = CampaignWorld.fromScene(scene, { ruleset: '2014', library });
+      world.setWalkingMetric('physical');
+      const geometry = world.getMapGeometry(mapId);
+      const support = geometry.findSupport(startFeet.x, startFeet.z, {
+        belowFeet: startFeet.y + 0.05,
+        clearanceFeet: 5,
+      });
+      if (!support || Math.abs(support.heightFeet - startFeet.y) > 0.05)
+        throw new Error('The outdoor gatehouse actor was not seeded on the intended support');
+      const start = world.toMapPosition(mapId, { ...startFeet, y: support.heightFeet });
+      Object.assign(actor, {
+        type: 'mannequin',
+        mapId,
+        characterId,
+        name: library.get(characterId).name,
+        nameMode: 'character',
+        gridX: Math.floor(start.x),
+        gridY: Math.floor(start.z),
+        pose: { kind: 'ground', world: start },
+      });
+      delete actor.movement.speed;
+      scene.movementRules = world.getMovementRules();
+      scene.creatures = [actor];
+      scene.tokenCounters = { nextId: 1, types: [['mannequin', 1]] };
+      await restoreCampaignScene(gm, scene, library, gm.characterServices.combat);
+      await gm.placedTokens[0].__threeMeshPromise;
+      gm.campaignView.focus(null);
+      return start;
+    },
+    { scene, actor, startFeet, mapId, speed }
+  );
+}
+
+async function crownTargets(page) {
+  return page.evaluate(() => {
+    const gm = window.gameManager;
+    const access = gm.campaignWorld
+      .getOutdoorWalkAccesses(gm.campaignMapId)
+      .find(({ id }) => id.endsWith(':crown:west:coping'));
+    const world = (feet) => ({ x: feet.x / 5, y: feet.y / 5, z: feet.z / 5 });
+    const crown = world(access.pointFeet);
+    const edge = world(access.stepOffFeet.outside);
+    const outward = { x: edge.x - crown.x, z: edge.z - crown.z };
+    const length = Math.hypot(outward.x, outward.z);
+    outward.x /= length;
+    outward.z /= length;
+    return {
+      accessId: access.id,
+      crown,
+      outward,
+      ground: { x: edge.x + outward.x * 2, y: 0, z: edge.z + outward.z * 2 },
+    };
+  });
+}
+
+async function aimAtCrown(page, { crown, outward, ground }, lower = false) {
+  await page.evaluate(
+    ({ point, outward, lower }) => {
+      const { camera } = window.gameManager.threeSceneManager;
+      const horizontal = lower ? 12 : 4;
+      camera.position.set(
+        point.x + outward.x * horizontal,
+        point.y + 16,
+        point.z + outward.z * horizontal
+      );
+      camera.lookAt(point.x, point.y, point.z);
+      camera.zoom = 3;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+    },
+    { point: lower ? ground : crown, outward, lower }
+  );
+}
+
+async function clickCrownAccess(page, { accessId, crown }) {
+  const screen = await page.evaluate(
+    ({ accessId, crown }) => {
+      const gm = window.gameManager;
+      const { scene, camera, canvas, three } = gm.threeSceneManager;
+      scene.updateMatrixWorld(true);
+      const p = new three.Vector3(crown.x, crown.y + 0.004, crown.z).project(camera);
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round(rect.left + ((p.x + 1) * rect.width) / 2);
+      const y = Math.round(rect.top + ((1 - p.y) * rect.height) / 2);
+      const hit = gm.pickingService.pickConnectionSync(x, y)?.connection?.id;
+      if (hit !== accessId) throw new Error(`The actual crown marker is not pickable: ${hit}`);
+      return { x, y };
+    },
+    { accessId, crown }
+  );
+  await page.mouse.click(screen.x, screen.y);
+  return page.getByRole('dialog', { name: 'Traversal options' });
+}
+
+function turretPoint(radius, degrees, y) {
+  const angle = (degrees * Math.PI) / 180;
+  return { x: 4.6 + radius * Math.cos(angle), y, z: 3.3 + radius * Math.sin(angle) };
+}
+
+test('a grounded creature climbs down the actual outer gatehouse wall instead of walking or falling', async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  test.setTimeout(150000);
+  await openClimbingCampaign(page, 'Outdoor gatehouse controlled descent');
+  const fixture = outdoorGatehouseFixture();
+  await restoreRoofActor(page, {
+    ...fixture,
+    speed: 50,
+    startFeet: gatehouseRoofPoint(fixture.spec, turretPoint(2.45, 30, 9.212)),
+  });
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.getByRole('button', { name: 'Collapse dice panel', exact: true }).click();
+  await page.getByRole('button', { name: 'Collapse side menu', exact: true }).click();
+  await page.evaluate(async () => {
+    const { setTokenMovementSettings } = await import('/src/entities/creatures/TokenMovement.js');
+    const gm = window.gameManager;
+    const token = gm.placedTokens[0];
+    const adapter = gm.token3DAdapter;
+    setTokenMovementSettings(token, { mode: 'run' });
+    await adapter.setSelectedToken(token);
+    window.climbingTrace = { started: false, clips: [], walkedDown: false };
+    gm.threeSceneManager.addAnimationCallback(() => {
+      const trace = window.climbingTrace;
+      if (adapter.isMovementInProgress(token)) trace.started = true;
+      const clip = adapter._tokenAnimationData.get(token)?.current;
+      if (clip && !trace.clips.includes(clip)) trace.clips.push(clip);
+      if (token.world.y > 1 && token.world.y < 5 && ['walk', 'run'].includes(clip))
+        trace.walkedDown = true;
+    });
+  });
+  const targets = await crownTargets(page);
+  await aimAtCrown(page, targets, true);
+  const clicked = await clickSurface(page, targets.ground);
+  await waitForSavedIdle(page);
+  const result = await page.evaluate(() => {
+    const gm = window.gameManager;
+    const actor = gm.placedTokens[0];
+    const character = gm.characterServices.library.get(actor.characterSheetId);
+    return {
+      world: actor.world,
+      held: !!actor.surfaceHold,
+      clips: window.climbingTrace.clips,
+      walkedDown: window.climbingTrace.walkedDown,
+      hp: character.hp.current,
+      conditions: character.conditions,
+    };
+  });
+  expect(result.held).toBe(false);
+  expect(result.walkedDown).toBe(false);
+  expect(result.clips).toContain('climbWallDown');
+  expect(result.clips).not.toContain('fallLoop');
+  expect(result.hp).toBe(40);
+  expect(result.conditions).not.toContain('prone');
+  expect(
+    Math.hypot(result.world.x - clicked.x, result.world.y - clicked.y, result.world.z - clicked.z) *
+      5
+  ).toBeLessThan(1e-6);
+  expect(errors).toEqual([]);
+});
+
+test('an assigned player climbs and walks on the native crown, then deliberately steps off outside', async ({
+  page,
+  browser,
+}) => {
+  test.skip(
+    !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+    'The private Hearthfold preview key is not configured'
+  );
+  test.setTimeout(180000);
+  const name = 'Outdoor gatehouse player crown';
+  await openClimbingCampaign(page, name);
+  const fixture = outdoorGatehouseFixture();
+  await restoreRoofActor(page, {
+    ...fixture,
+    startFeet: gatehouseRoofPoint(fixture.spec, turretPoint(1.3, 30, 8.1)),
+  });
+  const invitation = await page.evaluate(async () => {
+    const gm = window.gameManager;
+    await gm.sceneAutosave.flush();
+    const store = gm.characterServices.library.store;
+    const campaign = await store.update(gm.campaign.id, { diceMode: 'off' });
+    gm.campaign = gm.characterServices.library.campaign = campaign;
+    const invite = await store.sessionCall('createInvite', [
+      gm.campaign.id,
+      { name: 'Gatehouse player' },
+    ]);
+    await store.sessionCall('assignCharacter', [
+      gm.campaign.id,
+      invite.id,
+      gm.placedTokens[0].characterSheetId,
+      true,
+    ]);
+    return invite.invite;
+  });
+  const context = await createBrowserContext(browser);
+  try {
+    const player = await context.newPage();
+    const errors = [];
+    player.on('pageerror', (error) => errors.push(error.message));
+    await openPlayerPage(player, `${url}/player.html#invite=${encodeURIComponent(invitation)}`);
+    await player.waitForFunction(() =>
+      window.gameManager?.placedTokens.some((token) => token.owned && token.__threeMesh)
+    );
+    const targets = await crownTargets(player);
+    await aimAtCrown(player, targets);
+    let popup = await clickCrownAccess(player, targets);
+    await popup.getByRole('button', { name: /^Climb/ }).click();
+    await waitForPlayerCheckpoint(player, page);
+    const next = gatehouseRoofPoint(fixture.spec, turretPoint(2.45, 35, 9.212));
+    const walk = await player.evaluate(async (point) => {
+      const gm = window.gameManager;
+      const token = gm.placedTokens.find((actor) => actor.owned);
+      const start = { ...token.world };
+      const physical = gm.terrainEngine.geometry.findSupport(point.x, point.z, {
+        belowFeet: point.y + 1e-6,
+        clearanceFeet: 5,
+      });
+      if (!physical || Math.abs(physical.heightFeet - point.y) > 1e-6)
+        throw new Error('The native crown walk target has no supported top');
+      const world = { x: point.x / 5, y: point.y / 5, z: point.z / 5 };
+      const result = await gm.playerInput.requestMove(token, {
+        gridX: Math.floor(world.x),
+        gridY: Math.floor(world.z),
+        wallSurface: {
+          kind: 'floor',
+          mapId: token.mapId,
+          point: world,
+          surfaceId: physical.id,
+          normal: { x: 0, y: 1, z: 0 },
+        },
+      });
+      await result.presentation;
+      return { start, target: world, end: gm.placedTokens.find((actor) => actor.owned).world };
+    }, next);
+    expect(walk.start.y).toBeCloseTo(targets.crown.y, 8);
+    expect(Math.hypot(walk.end.x - walk.start.x, walk.end.z - walk.start.z)).toBeGreaterThan(0.01);
+    expect(
+      Math.hypot(
+        walk.end.x - walk.target.x,
+        walk.end.y - walk.target.y,
+        walk.end.z - walk.target.z
+      ) * 5
+    ).toBeLessThan(1e-7);
+    await waitForPlayerCheckpoint(player, page);
+    await aimAtCrown(player, targets);
+    popup = await clickCrownAccess(player, targets);
+    await expect(popup.getByRole('button', { name: /^Step off inside/ })).toBeVisible();
+    const confirmation = player.waitForEvent('dialog').then((dialog) => dialog.accept());
+    await popup.getByRole('button', { name: /^Step off outside/ }).click();
+    await confirmation;
+    await waitForPlayerCheckpoint(player, page);
+    await page.waitForFunction(() => {
+      const gm = window.gameManager;
+      return !gm.token3DAdapter.isMovementInProgress(gm.placedTokens[0]);
+    });
+    const landed = await page.evaluate(async () => {
+      const { errorHandler } = await import('/src/utils/error/ErrorHandler.js');
+      const gm = window.gameManager;
+      const token = gm.placedTokens[0];
+      const character = gm.characterServices.library.get(token.characterSheetId);
+      return {
+        world: token.world,
+        hp: character.hp.current,
+        conditions: character.conditions,
+        renderingErrors: errorHandler.errorLog
+          .filter(({ category }) => category === 'rendering')
+          .map(({ message }) => message),
+        supported: gm.campaignWorld.findLocalSupport(token.mapId, token.world)?.heightWorld === 0,
+      };
+    });
+    expect(landed.renderingErrors, JSON.stringify(landed)).toEqual([]);
+    expect(landed.supported, JSON.stringify(landed)).toBe(true);
+    expect(landed.world.y, JSON.stringify(landed)).toBe(0);
+    expect(40 - landed.hp).toBeGreaterThanOrEqual(3);
+    expect(40 - landed.hp).toBeLessThanOrEqual(18);
+    expect(landed.conditions).toContain('prone');
+    expect(errors).toEqual([]);
+    await reopenClimbingCampaign(page, name);
+    const reopened = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      const token = gm.placedTokens[0];
+      await token.__threeMeshPromise;
+      const character = gm.characterServices.library.get(token.characterSheetId);
+      return {
+        world: token.world,
+        hp: character.hp.current,
+        conditions: character.conditions,
+        moving: gm.token3DAdapter.isMovementInProgress(token),
+      };
+    });
+    expect(reopened).toEqual({
+      world: landed.world,
+      hp: landed.hp,
+      conditions: landed.conditions,
+      moving: false,
+    });
+  } finally {
+    await context.close();
+  }
+});
+
+for (const [location, modelPoint] of [
+  ['deck', { x: 3.875, y: 8.1, z: 1.996 }],
+  ['central roof', { x: 0.75, y: 8.085, z: 1.776 }],
+  ['crown', { x: 4.6 + 2.45 * Math.cos(Math.PI / 6), y: 9.212, z: 4.525 }],
+]) {
+  test(`the outdoor gatehouse ${location} renders the yellow selection ring and blue range`, async ({
+    page,
+  }) => {
+    test.skip(
+      !process.env.TAVERNTABLE_PROTECTED_ASSET_KEYS_FILE,
+      'The private Hearthfold preview key is not configured'
+    );
+    test.setTimeout(120000);
+    await openClimbingCampaign(page, `Outdoor gatehouse ${location} indicators`);
+    const fixture = outdoorGatehouseFixture();
+    const start = await restoreRoofActor(page, {
+      ...fixture,
+      startFeet: gatehouseRoofPoint(fixture.spec, modelPoint),
+    });
+    const result = await page.evaluate(async () => {
+      const gm = window.gameManager;
+      const adapter = gm.token3DAdapter;
+      const token = gm.placedTokens[0];
+      const { camera, renderer, scene, three } = gm.threeSceneManager;
+      const point = token.world;
+      camera.position.set(point.x, point.y + 16, point.z + 7);
+      camera.lookAt(point.x, point.y, point.z);
+      camera.zoom = 4;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld(true);
+      const began = performance.now();
+      await adapter.setSelectedToken(token);
+      while (!adapter._physicalAreaState?.hasCompleteOutline && performance.now() - began < 10000)
+        await new Promise(requestAnimationFrame);
+      const elapsedMs = Math.round(performance.now() - began);
+      const ring = token.__ttSelectionIndicator;
+      const outline = adapter._movementRangeOverlay.mesh;
+      const contour = adapter._physicalAreaState?.range.outlineSegmentsFeet;
+      const ringWasVisible = ring.visible;
+      const outlineWasVisible = outline.visible;
+      const viewSize = renderer.getSize(new three.Vector2());
+      const target = new three.WebGLRenderTarget(viewSize.x, viewSize.y);
+      const previous = renderer.getRenderTarget();
+      const capture = () => {
+        const pixels = new Uint8Array(target.width * target.height * 4);
+        renderer.render(scene, camera);
+        renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels);
+        return pixels;
+      };
+      try {
+        renderer.setRenderTarget(target);
+        ring.visible = outline.visible = false;
+        const baseline = capture();
+        const difference = () => {
+          const pixels = capture();
+          let count = 0;
+          for (let index = 0; index < pixels.length; index += 4)
+            if (
+              Math.abs(pixels[index] - baseline[index]) +
+                Math.abs(pixels[index + 1] - baseline[index + 1]) +
+                Math.abs(pixels[index + 2] - baseline[index + 2]) >
+              12
+            )
+              count++;
+          return count;
+        };
+        ring.visible = ringWasVisible;
+        const ringPixels = difference();
+        ring.visible = false;
+        outline.visible = outlineWasVisible;
+        return {
+          elapsedMs,
+          ringPixels,
+          outlinePixels: difference(),
+          contourCoordinates: contour?.length ?? 0,
+          worldY: point.y,
+          ringY: ring.getWorldPosition(new three.Vector3()).y,
+        };
+      } finally {
+        ring.visible = ringWasVisible;
+        outline.visible = outlineWasVisible;
+        renderer.setRenderTarget(previous);
+        target.dispose();
+      }
+    });
+    expect(result.worldY).toBeCloseTo(start.y, 8);
+    expect.soft(result.contourCoordinates, JSON.stringify(result)).toBeGreaterThan(18);
+    expect.soft(result.elapsedMs, JSON.stringify(result)).toBeLessThan(4000);
+    expect.soft(result.ringPixels, JSON.stringify(result)).toBeGreaterThan(10000);
+    expect(result.outlinePixels, JSON.stringify(result)).toBeGreaterThan(
+      location === 'central roof' ? 3100 : 150
+    );
+  });
 }
 
 test('native floor clicks complete supported climbs, controlled descents and post-impact running falls', async ({
@@ -642,13 +1109,7 @@ test('native curved gatehouse wall and roof clicks preserve a safe saved round t
   ).toBeLessThan(1e-6);
   expect(errors).toEqual([]);
   await page.evaluate(() => window.gameManager.sceneAutosave.flush());
-  await page.reload();
-  await page
-    .getByRole('article')
-    .filter({ has: page.getByRole('heading', { name, exact: true }) })
-    .getByRole('button', { name: 'Open', exact: true })
-    .click();
-  await page.waitForFunction(() => window.gameManager?.sceneAutosave?.ready);
+  await reopenClimbingCampaign(page, name);
   const reopened = await page.evaluate(async () => {
     const gm = window.gameManager,
       token = gm.placedTokens[0];

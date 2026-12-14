@@ -43,6 +43,10 @@ export default class CampaignTraversalPopup {
     this.changed = (event) => {
       if (event.detail?.gameManager !== gameManager) return;
       if (gameManager.campaignViewBusy) {
+        if (this.approach?.player) {
+          this.root.hidden = true;
+          return;
+        }
         this._cancelApproachOffer();
         this.hide();
       } else if (!this.root.hidden && !this.pending) this._refresh();
@@ -125,8 +129,17 @@ export default class CampaignTraversalPopup {
             resolve,
           };
         });
+        return;
       }
-      return;
+      if (connection?.walkThrough !== true) return;
+      this.notice =
+        'No reachable route to this entrance. Check for obstacles, other creatures, or remaining movement.';
+      this._refresh();
+      logger.info(
+        'Connection approach could not start',
+        { tokenId: this.actor.id, connectionId, reason: this.notice },
+        LOG_CATEGORY.INTERACTION
+      );
     }
     this.root.hidden = false;
     this.root.style.left = `${Math.max(8, Math.min(clientX + 12, window.innerWidth - 288))}px`;
@@ -186,21 +199,29 @@ export default class CampaignTraversalPopup {
         closest: !physical,
       });
       await receipt?.presentation;
-      if (this.disposed || this.approach !== approach) return false;
+      if (!this.disposed && this.approach !== approach) return false;
       this.approach = null;
       const current = gm.playerInput.commands.getState();
+      const actor = gm.placedTokens.find((token) => token.id === approach.actor.id);
       if (
         gm.campaignMapId !== approach.mapId ||
-        !gm.placedTokens.includes(approach.actor) ||
-        current.observerTokenId !== approach.actor.id ||
+        !actor ||
+        current.observerTokenId !== actor.id ||
         current.gameplay.turn?.number !== approach.turn ||
         (current.gameplay.turn?.active === true) !== approach.active
       )
         return false;
-      const next = getConnectionTravelOption(gm, approach.actor, approach.connectionId);
-      if (next.allowed || (!next.approach && !next.insufficientMovement))
-        this.open(approach.connectionId, approach.point, approach.actor);
-      else
+      const next = getConnectionTravelOption(gm, actor, approach.connectionId);
+      if (next.allowed || (!next.approach && !next.insufficientMovement)) {
+        const popup = this.disposed ? gm.playerInput.application?.traversalPopup : this;
+        if (!popup || popup.disposed)
+          throw new Error('The current player traversal prompt is unavailable');
+        popup.open(
+          approach.connectionId,
+          { ...approach.point, controlOnly: this.controlOnly },
+          actor
+        );
+      } else
         logger.info(
           'Connection approach stopped before traversal',
           {
@@ -437,6 +458,7 @@ export default class CampaignTraversalPopup {
       const controlsOnly =
         this.controlOnly ||
         (connection?.kind === 'door' &&
+          connection.walkThrough !== true &&
           Array.isArray(connection.ends) &&
           connection.ends.length === 2 &&
           connection.ends.every((end) => end.mapId === this.gameManager.campaignMapId));
@@ -674,7 +696,11 @@ export default class CampaignTraversalPopup {
           gm.playerInput?.commands?.getState?.().observerTokenId === actorId &&
           application.traversalPopup
         )
-          application.traversalPopup.open(this.connectionId, this.point, actor);
+          application.traversalPopup.open(
+            this.connectionId,
+            { ...this.point, controlOnly: this.controlOnly },
+            actor
+          );
       } else {
         await changeCampaignDoor(this.gameManager, this.connectionId, change);
         if (change.open === false && this.controlOnly)
@@ -690,8 +716,18 @@ export default class CampaignTraversalPopup {
       this.pending = false;
       this.cancel.disabled = false;
       if (!this.disposed) {
-        this.root.hidden = false;
-        this._refresh();
+        if (
+          action === 'open' &&
+          !this.error &&
+          !this.controlOnly &&
+          this._connection()?.walkThrough === true &&
+          this._actingCreature() === this.actor
+        )
+          this.open(this.connectionId, this.point, this.actor);
+        else {
+          this.root.hidden = false;
+          this._refresh();
+        }
       }
     }
   }
@@ -704,6 +740,16 @@ export default class CampaignTraversalPopup {
     this.confirm.disabled = this.cancel.disabled = true;
     for (const button of this.extra.querySelectorAll('button')) button.disabled = true;
     try {
+      if (action === 'step-off-inside' || action === 'step-off-outside') {
+        const side = action === 'step-off-inside' ? 'inside' : 'outside';
+        const gm = this.gameManager;
+        const result = gm.playerInput
+          ? await gm.playerInput.requestWallStepOff(actor, id, side)
+          : gm.token3DAdapter.requestWallStepOff(actor, id, side);
+        if (result?.cancelled) return false;
+        this.hide();
+        return true;
+      }
       if (action === 'drop' && this.gameManager.playerInput) {
         const result = await this.gameManager.playerInput.requestPhysicalDrop(actor);
         if (result?.cancelled) return false;

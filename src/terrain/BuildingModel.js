@@ -419,6 +419,7 @@ export function normalizeBuilding(input, spec) {
           'entranceStyle',
           'facadeWindowLayout',
           'nativeWindowLayout',
+          'nativeRoofAccess',
           'windows',
           'removedWindows',
           'balconies',
@@ -448,6 +449,7 @@ export function normalizeBuilding(input, spec) {
     ...(input.nativeWindowLayout !== undefined
       ? { nativeWindowLayout: input.nativeWindowLayout }
       : {}),
+    ...(input.nativeRoofAccess !== undefined ? { nativeRoofAccess: input.nativeRoofAccess } : {}),
     stairs: input.stairs ?? true,
     windows: copy(input.windows ?? []),
     removedWindows: copy(input.removedWindows ?? []),
@@ -674,6 +676,9 @@ export function normalizeBuilding(input, spec) {
       ].includes(spec.appearance?.kit) ||
         building.nativeWindowLayout !== 1 ||
         building.autoWindows)) ||
+    (building.nativeRoofAccess !== undefined &&
+      (building.nativeRoofAccess !== 1 ||
+        getHearthfoldVillageSupport(spec)?.cityKind !== 'cityGatehouse')) ||
     !Array.isArray(building.windows) ||
     building.windows.length > 64 ||
     !Array.isArray(building.balconies) ||

@@ -9,6 +9,8 @@ import {
   wallClimbStarts,
   platformClimbWalls,
   gripAt,
+  groundMantleStart,
+  planGroundMantle,
 } from './CampaignSurfaceClimb.js';
 import {
   ConnectionUnavailableError,
@@ -48,9 +50,18 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
     ? platformClimbWalls(world, token.mapId, surface, query)
     : [surface];
   const starts = [];
+  const rise = ((surface.point.y - token.world.y) * 5) / spatial.tileWorldSize;
+  const lowMantle =
+    isFloorSurface(surface) &&
+    rise > 0 &&
+    rise <= windowCreatureDimensions(query.creatureSize).height;
   for (const wall of walls) {
+    if (isFloorSurface(surface)) {
+      const mantle = groundMantleStart(world, token.mapId, token.world, wall, surface, query);
+      if (mantle) starts.push(mantle);
+    }
     try {
-      starts.push(...wallClimbStarts(world, token.mapId, token.world, wall, query));
+      if (!lowMantle) starts.push(...wallClimbStarts(world, token.mapId, token.world, wall, query));
     } catch (error) {
       if (!(error instanceof ConnectionUnavailableError)) throw error;
     }
@@ -133,7 +144,7 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
     if (approachCost >= allowance) continue;
     let plan;
     try {
-      plan = planSurfaceClimb(
+      plan = (entry.mantle ? planGroundMantle : planSurfaceClimb)(
         world,
         token.mapId,
         entry.world,
@@ -161,7 +172,9 @@ export function planSurfaceClimbApproach(world, token, surface, { range, spatial
       mapId: token.mapId,
       cost: approachCost,
       kind: 'approach',
-      pose: { kind: 'grip', world: entry.world, grip: entry.grip },
+      pose: entry.mantle
+        ? { kind: 'ground', world: entry.world }
+        : { kind: 'grip', world: entry.world, grip: entry.grip },
     };
     // An exact approach already reaches the attachment; a second walking point has no direction.
     if (physical && points.length && alignment <= 1e-7)
@@ -212,7 +225,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
   const high = { kind: 'floor', point: token.world, normal: { x: 0, y: 1, z: 0 } };
   const walls = platformClimbWalls(world, token.mapId, high, {
     ...query,
-    includeShortFaces: query.fallFromEdge === true,
+    includeRecessedFaces: !query.fallFromEdge,
   }).filter(
     (wall) => wall.mapId === token.mapId && Math.abs(wall.point.y - token.world.y) * scale < 1e-5
   );
@@ -300,7 +313,7 @@ function planSurfaceDescentApproach(world, token, surface, { range, spatial, ...
           mounting.targetWorld,
           range,
           spatial,
-          query.allowanceFeet
+          query.groundAllowanceFeet ?? query.allowanceFeet
         );
         const points = [...approach.points];
         let spent = approach.costFeet;
@@ -404,7 +417,7 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
       point: high,
       normal: { x: 0, y: 1, z: 0 },
     },
-    { ...query, includeShortFaces: true }
+    query
   ).filter((wall) => wall.mapId === token.mapId && Math.abs(wall.point.y - high.y) * scale < 1e-5);
   const feet = (point) => ({ x: point.x * scale, y: point.y * scale, z: point.z * scale });
   for (const wall of walls) {
@@ -457,7 +470,7 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         ascending ? low : crest,
         range,
         spatial,
-        query.allowanceFeet
+        query.groundAllowanceFeet ?? query.allowanceFeet
       );
       const contact = world.toCampaignPosition(token.mapId, wall.point);
       const outward = world.toCampaignPosition(token.mapId, {
@@ -491,11 +504,9 @@ function shortSurfaceApproach(world, token, surface, { range, spatial, ...query 
         targetWorld: points.at(-1).world,
       });
       const across = surfaceMovementCost(range, feet(lip), feet(crest));
-      const riseFrom = ascending ? feet(lip) : { ...feet(lip), y: feet(crest).y };
-      const riseTo = ascending ? { ...feet(lip), y: feet(crest).y } : feet(lip);
       const riseCost = climbingMovementLineCost(
-        riseFrom,
-        riseTo,
+        feet(ascending ? low : lip),
+        feet(ascending ? lip : low),
         query.climbAllowanceFeet ?? 0,
         spent + (ascending ? 0 : across),
         {

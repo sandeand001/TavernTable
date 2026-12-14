@@ -5,6 +5,7 @@ import { connectionEndpointFeet } from './CampaignConnectionGeometry.js';
 import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogicalPassageTravel.js';
 import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldGateControls, hearthfoldPortcullis } from './HearthfoldGatehouse.js';
+import { hatchMapBounds } from './InteriorShaftGeometry.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
@@ -149,6 +150,28 @@ export function nearbyDoors(world, observer, options = {}) {
       const map = world.getMapSnapshot(observer.mapId);
       const end = passage.ends?.find((entry) => entry.mapId === observer.mapId) || passage;
       if (passage.kind === 'trap-door') {
+        const hatch = world
+          .getInteriorHatches()
+          .find((hatch) => hatch.id === passage.id && hatch.projection);
+        if (hatch) {
+          const bounds = hatchMapBounds(hatch, world.getMapSnapshot(hatch.mapId), map);
+          const local = Object.fromEntries(
+            AXES.map((axis) => [
+              axis,
+              (clamp(
+                (observer.world[axis] * 5) / map.grid.tileWorldSize + (axis === 'y' ? 4 : 0),
+                bounds.min[axis],
+                bounds.max[axis]
+              ) *
+                map.grid.tileWorldSize) /
+                5,
+            ])
+          );
+          const target = world.toCampaignPosition(observer.mapId, local);
+          if (Math.max(...AXES.map((axis) => Math.abs(target[axis] - eye[axis]))) > 5 + EPSILON)
+            return false;
+          return world.hasSurfaceLineOfSight(position, target, sight);
+        }
         const entry = logicalPassageEndpoint(map, end).world;
         const scale = 5 / map.grid.tileWorldSize;
         const local = {

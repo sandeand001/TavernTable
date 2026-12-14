@@ -5,12 +5,16 @@ import {
   PhysicalRouteUnavailableError,
 } from '../../../../../src/entities/creatures/movement/physicalSurfaceMovement.js';
 import { createPhysicalMovementArea } from '../../../../../src/entities/creatures/movement/physicalMovementArea.js';
-import { buildSurfaceRange } from '../../../../../src/terrain/SurfaceNavigation.js';
+import {
+  buildSurfaceRange,
+  clearFloorSegment,
+} from '../../../../../src/terrain/SurfaceNavigation.js';
 import {
   createPhysicalAreaContext,
   physicalAreaSnapshot,
 } from '../../../../../src/entities/creatures/movement/physicalAreaContext.js';
 import { TerrainEngine } from '../../../../../src/terrain/TerrainEngine.js';
+import PublicPlayerLocation from '../../../../../src/ui/sessions/PublicPlayerLocation.js';
 import { navigationGeometry } from '../../../../../src/entities/creatures/movement/surfaceGeometry.js';
 import {
   createPhysicalMovementPlan,
@@ -158,6 +162,42 @@ test.each([
     })
   ).toThrow(PhysicalRouteUnavailableError);
 });
+
+test.each([false, true])(
+  'flat polygon crowns allow walking while sloping polyhedra retain curved routing (%s)',
+  (sloping) => {
+    const terrain = geometry(60, 60),
+      rise = sloping ? 2 : 0;
+    terrain.addSolid({
+      id: 'polygon-crown',
+      bounds: { min: { x: 20, y: 2, z: 20 }, max: { x: 30, y: 5 + rise, z: 30 } },
+      shape: {
+        kind: 'polyhedron',
+        vertices: [
+          { x: 20, y: 2, z: 20 },
+          { x: 30, y: 2, z: 20 },
+          { x: 30, y: 2, z: 30 },
+          { x: 20, y: 2, z: 30 },
+          { x: 20, y: 5, z: 20 },
+          { x: 30, y: 5 + rise, z: 20 },
+          { x: 30, y: 5 + rise, z: 30 },
+          { x: 20, y: 5, z: 30 },
+        ],
+        faces: [
+          [3, 2, 1, 0],
+          [4, 5, 6, 7],
+          [0, 1, 5, 4],
+          [1, 2, 6, 5],
+          [2, 3, 7, 6],
+          [3, 0, 4, 7],
+        ],
+      },
+    });
+    const start = { x: 22.5, y: 5 + rise * 0.25, z: 22.5 },
+      end = { x: 27.5, y: 5 + rise * 0.75, z: 27.5 };
+    expect(clearFloorSegment(physicalRange(terrain, start), start, end)).toBe(!sloping);
+  }
+);
 
 test('approved microscopic cubic timing does not amplify heading roundoff into a long movement', () => {
   const stopState = { kind: 'ground', mapId: 'map-main', surfaceId: 'terrain' };
@@ -541,6 +581,66 @@ test.each(['paint', 'spell'])(
     expect(Math.min(...xs)).toBeCloseTo(45, 2);
   }
 );
+
+test('the public worker uses only authorized maps and preserves closed-door collision without a host save method', () => {
+  const engine = new TerrainEngine(5, 5);
+  const assets = {
+    location: { id: 'site', name: 'Public site' },
+    maps: [
+      {
+        id: 'main',
+        name: 'Authorized area',
+        locationId: 'site',
+        originFeet: { x: 0, y: 0, z: 0 },
+        quarterTurns: 0,
+        base: 'ground',
+        grid: { cols: 5, rows: 5, tileWorldSize: 1 },
+        terrain: { ...engine.save(), worldElevationUnit: 0.5, placeables: [] },
+      },
+    ],
+    connections: [],
+    doorPanels: [
+      {
+        id: 'closed-door',
+        mapIds: ['main'],
+        cells: [{ min: { x: 10, y: 0, z: 0 }, max: { x: 11, y: 10, z: 25 } }],
+      },
+    ],
+  };
+  const before = JSON.stringify(assets);
+  const snapshot = physicalAreaSnapshot(
+    {
+      cols: 5,
+      rows: 5,
+      campaignMapId: 'main',
+      campaignWorld: new PublicPlayerLocation(assets),
+      publicPlayerPresentation: { assets },
+      placeableMeshPool: { furnitureTargets: () => [{ render: () => {} }] },
+      terrainEngine: engine,
+      spatial: { tileWorldSize: 1, elevationUnit: 0.5 },
+    },
+    { mapId: 'main', world: { x: 0.5, y: 0, z: 0.5 } }
+  );
+  expect(snapshot.scene).toBeNull();
+  expect(snapshot.furniture).toEqual([]);
+  expect(JSON.stringify(assets)).toBe(before);
+  const context = createPhysicalAreaContext(JSON.parse(JSON.stringify(snapshot)));
+  const builder = context.outline({
+    start: { x: 2.5, y: 0, z: 2.5 },
+    allowanceFeet: 20,
+    prone: false,
+    occupied: [],
+    incomingDirection: null,
+  });
+  let result;
+  do {
+    result = builder.next();
+  } while (!result.done);
+  expect(result.value.length).toBeGreaterThan(18);
+  expect(result.value.every(Number.isFinite)).toBe(true);
+  expect(insideOutline(result.value, 8, 5)).toBe(true);
+  expect(insideOutline(result.value, 12, 5)).toBe(false);
+});
 
 test('the worker geometry context recentres and shrinks its area as fractional movement is spent', () => {
   const engine = new TerrainEngine(30, 30);

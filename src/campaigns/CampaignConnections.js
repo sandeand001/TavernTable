@@ -61,6 +61,8 @@ export function validateConnections(connections, maps) {
       (connection.locked !== undefined &&
         (connection.kind !== 'door' || typeof connection.locked !== 'boolean')) ||
       (connection.open === true && connection.locked === true) ||
+      (connection.walkThrough !== undefined &&
+        (!sameMap || connection.kind !== 'door' || connection.walkThrough !== true)) ||
       !Array.isArray(connection.ends) ||
       connection.ends.length !== 2 ||
       (sameMap &&

@@ -9,6 +9,7 @@
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import CampaignWorld from '../../campaigns/CampaignWorld.js';
 import { changeCampaignView } from '../../campaigns/SceneWorld.js';
+import { groundOverlayHeight } from './MovementRangeOverlay.js';
 
 // ── Material Creation ──────────────────────────────────────────────
 
@@ -421,13 +422,14 @@ function _updateSelectionIndicatorTransform(tokenEntry) {
     const tileSize = this.gameManager.spatial?.tileWorldSize || 1;
     const gridOffset = this.gameManager.threeSceneManager?._gridOverlayLineOffset;
     const floorOffset = Number.isFinite(gridOffset) ? gridOffset + tileSize * 0.002 : 0;
-    if (floorOffset > baseY) {
-      const world = this.getTokenViewPosition(tokenEntry);
+    const world = this.getTokenViewPosition(tokenEntry);
+    const overlayHeight = groundOverlayHeight(this.gameManager, world.x, world.y, world.z);
+    if (floorOffset > baseY || overlayHeight > world.y) {
       const anchor = (marker.userData.__ttGroundProjection ||= marker.position.clone());
       const surfaceOffset = mesh.userData?.__ttSurfaceGripOffset;
       anchor.set(
         world.x + (surfaceOffset?.x ?? 0),
-        world.y + floorOffset,
+        overlayHeight + Math.max(floorOffset, baseY),
         world.z + (surfaceOffset?.z ?? 0)
       );
       mesh.updateWorldMatrix(true, false);
