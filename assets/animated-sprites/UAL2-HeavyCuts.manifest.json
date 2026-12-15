@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-HeavyCuts.glb",
+  "bytes": 999256,
+  "sha256": "6af677947a45ea9881fceb398dd8effec23ca162a439796e3c4773d77ae17664",
+  "clips": [
+    {
+      "name": "Sword_Heavy_A_WithRecovery",
+      "sources": [
+        "Sword_Heavy_A",
+        "Sword_Heavy_A_Rec"
+      ],
+      "sourceDurations": [
+        0.7333333492279053,
+        1
+      ],
+      "duration": 1.7333333492279053
+    },
+    {
+      "name": "Sword_Heavy_B_WithRecovery",
+      "sources": [
+        "Sword_Heavy_B",
+        "Sword_Heavy_B_Rec"
+      ],
+      "sourceDurations": [
+        0.5,
+        0.7666666507720947
+      ],
+      "duration": 1.3666666507720948,
+      "transitionDurations": [
+        0.1
+      ]
+    },
+    {
+      "name": "Sword_Heavy_C_WithRecovery",
+      "sources": [
+        "Sword_Heavy_C",
+        "Sword_Heavy_C_Rec"
+      ],
+      "sourceDurations": [
+        0.699999988079071,
+        0.5666666626930237
+      ],
+      "duration": 1.2666666507720947
+    },
+    {
+      "name": "Sword_Heavy_D",
+      "sources": [
+        "Sword_Heavy_D"
+      ],
+      "sourceDurations": [
+        2.3333332538604736
+      ],
+      "duration": 2.3333332538604736
+    }
+  ]
+}

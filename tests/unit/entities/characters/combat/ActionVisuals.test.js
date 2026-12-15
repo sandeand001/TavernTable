@@ -97,7 +97,7 @@ test.each(['sword', 'axe', 'dagger', 'revised-sword', 'revised-axe', 'revised-da
   (weapon) => {
     let previous = null;
     const seen = new Set();
-    for (let index = 0; index < 24; index++) {
+    for (let index = 0; index < 48; index++) {
       const action = attack(`committed-strike-${index}`);
       const selected = combatVisualForUse(action, character(weapon), entries, previous);
       expect(selected.actionId).toMatch(/^combat-blade-/);
@@ -113,9 +113,34 @@ test.each(['sword', 'axe', 'dagger', 'revised-sword', 'revised-axe', 'revised-da
       seen.add(selected.actionId);
       previous = selected;
     }
-    expect(seen.size).toBe(weapon.includes('dagger') ? 1 : 4);
+    const sword = weapon.includes('sword');
+    expect(seen.size).toBe(weapon.includes('dagger') ? 1 : sword ? 7 : 4);
+    expect([...seen].filter((id) => id.startsWith('combat-blade-light-')).sort()).toEqual(
+      sword ? ['combat-blade-light-a', 'combat-blade-light-b', 'combat-blade-light-c'] : []
+    );
   }
 );
+
+test.each([
+  ['sword', 'axe'],
+  ['axe', 'sword'],
+])('light sword cuts require the %s attack and %s appearance to agree', (weapon, displayed) => {
+  const fighter = character(weapon);
+  fighter.equipment.push({ id: 'displayed', entryId: displayed, equipped: true });
+  fighter.visualWeaponId = 'displayed';
+  const seen = new Set(
+    Array.from(
+      { length: 48 },
+      (_, index) => combatVisualForUse(attack(`mixed-blade-${index}`), fighter, entries).actionId
+    )
+  );
+  expect([...seen].sort()).toEqual([
+    'combat-blade-b',
+    'combat-blade-c',
+    'combat-blade-cycle-a',
+    'combat-blade-cycle-b',
+  ]);
+});
 
 test.each(['club', 'greatsword', 'pick'])(
   '%s does not borrow the reviewed one-handed blade pool',
@@ -127,10 +152,60 @@ test.each(['club', 'greatsword', 'pick'])(
   }
 );
 
+test.each(['hit', 'miss'])('a paired light sword %s cannot use an axe appearance', (result) => {
+  const placement = {
+    targetId: 'target',
+    result,
+    origin: { x: 1.5, y: 0, z: 0.5 },
+    mapId: 'map-main',
+    facingAngle: Math.PI,
+    weapon: 'sword',
+  };
+  const visual = {
+    actionId: 'combat-blade-light-b',
+    animationKey: 'combatBladeLightB',
+    resolution: { targetId: placement.targetId, result },
+    ...(result === 'hit'
+      ? { contact: placement }
+      : { defence: { ...placement, actionId: 'combat-evasion', profile: 'low' } }),
+  };
+  expect(copyCombatVisual(visual)).toEqual(visual);
+  const key = result === 'hit' ? 'contact' : 'defence';
+  expect(() => copyCombatVisual({ ...visual, [key]: { ...visual[key], weapon: 'axe' } })).toThrow(
+    /committed combat visual is invalid/
+  );
+});
+
 test('a thrown dagger uses the ranged path instead of a one-handed melee cut', () => {
+  const catalog = new Map(entries);
+  catalog.set('dagger', { weapon: { ...entries.get('dagger').weapon, properties: ['thrown'] } });
   expect(
-    combatVisualForUse(attack('thrown-dagger', 'thrown'), character('dagger'), entries)
-  ).toEqual({ actionId: 'action-ranged-attack', animationKey: 'actionRangedAttack' });
+    combatVisualForUse(attack('thrown-dagger', 'thrown'), character('dagger'), catalog)
+  ).toEqual({ actionId: 'combat-ranged-throw', animationKey: 'combatOverhandThrow' });
+});
+
+test('battleaxe animation depends on the committed grip, not the versatile property alone', () => {
+  const catalog = new Map(entries);
+  catalog.set('axe', { weapon: { ...entries.get('axe').weapon, properties: ['versatile'] } });
+  const oneHanded = combatVisualForUse(attack('battleaxe'), character('axe'), catalog);
+  expect(oneHanded.actionId).not.toContain('heavy');
+  const twoHanded = combatVisualForUse(
+    { ...attack('battleaxe'), twoHandedUse: true },
+    character('axe'),
+    catalog
+  );
+  expect(twoHanded.actionId).toMatch(/^combat-blade-heavy-/);
+});
+
+test('a committed shove attempt does not invent an attack result or a defender placement', () => {
+  expect(combatVisualForUse({ id: 'shove' }, character('sword'), entries)).toEqual({
+    actionId: 'action-shove-braced',
+    animationKey: 'combatShoveBraced',
+  });
+  expect(combatVisualForUse({ id: 'shove' }, { equipment: [] }, entries)).toEqual({
+    actionId: 'action-shove-attempt',
+    animationKey: 'combatShoveAttempt',
+  });
 });
 
 test('a committed visual is reused exactly, and invalid saved variants fail explicitly', () => {

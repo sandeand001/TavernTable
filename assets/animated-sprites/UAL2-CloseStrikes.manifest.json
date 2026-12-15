@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-CloseStrikes.glb",
+  "bytes": 1039068,
+  "sha256": "0e1afb3ac02849aba9cf0fe9a0e121e99e66eef2ddb2702074c80911574026d1",
+  "clips": [
+    {
+      "name": "Melee_Hook_WithRecovery",
+      "sources": [
+        "Melee_Hook",
+        "Melee_Hook_Rec"
+      ],
+      "sourceDurations": [
+        0.46666666865348816,
+        0.6000000238418579
+      ],
+      "duration": 1.1666666924953462,
+      "transitionDurations": [
+        0.1
+      ]
+    },
+    {
+      "name": "Melee_Uppercut",
+      "sources": [
+        "Melee_Uppercut"
+      ],
+      "sourceDurations": [
+        1.0666667222976685
+      ],
+      "duration": 1.0666667222976685
+    },
+    {
+      "name": "Melee_Knee_WithRecovery",
+      "sources": [
+        "Melee_Knee",
+        "Melee_Knee_Rec"
+      ],
+      "sourceDurations": [
+        0.8666666746139526,
+        0.23333333432674408
+      ],
+      "duration": 1.1000000089406967
+    },
+    {
+      "name": "Sword_Light_D",
+      "sources": [
+        "Sword_Light_D"
+      ],
+      "sourceDurations": [
+        1.6666666269302368
+      ],
+      "duration": 1.6666666269302368
+    },
+    {
+      "name": "OverhandThrow",
+      "sources": [
+        "OverhandThrow"
+      ],
+      "sourceDurations": [
+        1.3333333730697632
+      ],
+      "duration": 1.3333333730697632
+    }
+  ]
+}

@@ -519,33 +519,36 @@ grip/handedness, weapon size/reach, stance and the actual equipped visual model;
 do not give every bladed weapon every sword animation or use a cutting motion
 indiscriminately for non-bladed weapons.
 
-The next candidate batches are cataloged, not automatically enabled:
+Current and next candidate batches:
 
-- **UAL2 light cuts:** pair `Sword_Light_A`, `_B` and `_C` with their
-  corresponding `_Rec` clips for compatible one-handed swords. Review
-  `Sword_Light_D` as a separate complete candidate. The existing `Sword_Regular`
-  and complete UAL1 cycles stay available. Extend the existing committed
-  variation pool only after measuring the guard transition, impact and
-  stationary miss clearance for each added cut.
-- **UAL2 heavy cuts:** start with `Sword_Heavy_A`, `_B` and `_C` and their
-  `_Rec` clips for greatswords and greataxes. Review `Sword_Heavy_D` separately.
-  Battleaxes can use the heavy family when the committed use is two-handed,
-  not merely because the item permits it. Verify both grips, long-weapon
-  clearance and recovery before replacing the current generic attack.
-- **UAL2 close strikes:** review `Melee_Hook` with `Melee_Hook_Rec` and
-  `Melee_Uppercut` for empty-handed punches. Measure `Melee_Knee` with its
-  recovery as a separate candidate; do not silently replace the existing
-  equipped-weapon kick policy. Combo clips do not authorize extra strikes.
-- **UAL2 archery:** review `Bow_Notch`, neutral/up/down aim and `Bow_Shoot`
-  together with the actual bow, attached arrow and release timing. Use
-  `Bow_RapidShoot_Loop` only for separately authorized shots, not for a
-  single attack or a thrown melee weapon.
-- **UAL1 spellcasting:** the simple/double casting sets are in UAL1, not UAL2.
-  Review `Spell_Simple_Enter/Shoot/Exit` for quick casts and
-  `Spell_Double_Enter/Shoot_Loop/Exit` for supported two-handed casts or
-  channels. Use spell presentation and level to choose among compatible
-  clips; upcasting alone must not invent a channel, additional releases
-  or an attack roll for a saving-throw spell.
+- **UAL2 light cuts (implemented; user visual review pending):**
+  `Sword_Light_A`, `_B` and `_C` join their corresponding `_Rec` clips in
+  the independently lazy-loaded `UAL2-SwordLight.glb` (593,600 bytes).
+  They join the existing committed pool only when both the one-handed melee
+  weapon and its displayed appearance are swords. The existing regular cuts
+  and complete UAL1 cycles stay available; axe and dagger pools are unchanged.
+  The added cuts use measured impact markers at 0.250 s, 0.242 s and
+  0.467 s in their authored clips. Actual-rig tests confirm blade contact,
+  return to guard and safe stationary misses at unchanged placements.
+  The expanded slice passed 193 focused rig/rules/UI cases, 11 actual-host
+  cases and three frontend-packaging cases. `Sword_Light_D` remains a
+  separate candidate.
+- **UAL2 heavy cuts (ready for review):** A, B and C join their authored
+  recoveries and retain their authored one-handed motion. Greatswords and
+  greataxes use the heavy pool; battleaxes use it only via the explicit
+  two-handed option with a hand free. Those grip requirements still apply to
+  the rules, regardless of the interim visual. Heavy D is practice only.
+- **UAL2 close strikes:** the weaponless hook adds its authored recovery to
+  the committed punch pool. Uppercut, knee and combo are independent
+  previews; they do not replace the equipped-weapon kick or add attacks.
+- **UAL2 archery:** the bow follows the left hand and the arrow follows the
+  draw hand through the nock and release. Aiming high/low and rapid fire
+  are practice previews; a single committed shot cannot produce a burst.
+  Thrown attacks have a distinct overhand release rather than a bow shot.
+- **UAL1 spellcasting:** authored simple and double preparation, release
+  and exit replace the generic cast while keeping the neutral idle.
+  The printed level selects the casting family; raising the slot level
+  does not add releases or change a saving-throw spell into an attack.
 
 Choose pseudo-randomly within the eligible pool, avoiding immediate repetition
 when suitable alternatives exist. Select once per committed strike/projectile
@@ -590,7 +593,7 @@ AC, natural ones and incapable/immobile defenders do not acquire an invented dod
 Supported standing cases without active evasion use a collision-checked attacker
 whiff. Physical armor/shield/magic presentations remain separate future work.
 
-The four automatic blade variants use directional sways or an in-place hop,
+The reviewed automatic blade variants use directional sways or an in-place hop,
 selected deterministically from the actual threat height, target proportions and
 complete weapon path. The sway measures the incoming blade motion before
 impact, then biases the lean and torso turn away from that side. The hips
@@ -646,8 +649,50 @@ The new Source-library rolling dodges and their ending crouches were measured,
 not enabled by name: full rolls exceed this cosmetic range, and the proposed
 planted-foot crouch did not clear the reviewed blade arcs. The discarded runtime
 prototype was removed. Source coverage counts are unchanged by this increment.
-Physical shield blocks, deflections and matched unarmed
-defences remain open; the queued shove remains last.
+The expanded grounded review adds measured unarmed responses, physical shield
+blocks and Shield spell wards. For a confirmed block, the weapon stops at the
+intercept and recoils instead of playing its old through-swing. Armor-only and
+unknown contributions remain checked whiffs, not invented blocks. Shove was
+added last as a grounded attempt; its result is still manual.
+
+The shield's rear grip stays in the supporting hand while the plate faces
+forward in guard or meets the incoming attack on a block. The heavy cuts
+follow `Sword_Heavy_A`, `Sword_Heavy_B` and `Sword_Heavy_C` with the weapon in
+the lead hand. The free arm, weapon path, weight shift and steps come from
+the source rather than a two-handed pose solver. Grounding seats the feet
+with a vertical correction only. B and C get a short transition from guard
+into their authored combo entry; all source attack and recovery frames
+then play before the blend back to guard. A sampled edge rotation turns the
+blade around its handle without changing the wrist or the shaft's path.
+Target alignment happens during preparation, not in the middle of the swing.
+Hit, block and dodge checks sample the same pose that is rendered, including
+the recoil from a shield or ward interception.
+Misses keep the defender's square and are checked through the wind-up, carry
+and return, not just at impact. Heavy wind-up preparation does not translate
+the attacker; a matched dodge does not pull the attacker backwards. A
+confirmed shield or ward stop is the exception to the through-cut: the
+weapon recoils at contact. The greatsword's lead hand stays close to the
+crossguard, with room for broader knuckles. The ordinary one-handed attack
+pools and all weapon requirements and damage remain unchanged. A genuine
+two-handed heavy animation is still pending.
+
+Single-target archery, throws and ranged spell attacks carry the same kept-roll
+result through the presentation. Their visible projectile flight is checked
+for supported misses; touch spells use measured limb contact against the
+adjacent target. Saving throws and multi-target or multi-projectile sequences
+retain their authored cast visuals without inventing a paired attack outcome.
+All 68 cataloged UAL-03 combat sources have runtime test routes. The separate
+Combat practice and Combat poses menus expose draw/stow, aim changes,
+sustained-fire drills, source combos and dashes, bounded cast holds, additional
+reactions and collapses. These one-shot in-place previews do not activate
+movement, death, extra attacks or damage. Participant previews use the same
+grounded-action authorization and shared playback as the existing emotes.
+
+The [reusable review host](http://127.0.0.1:55172/) offers **Blades and Shields**,
+**Punches, Kicks and Shove**, **Bow, Throws and Spells**, and
+**Touch Spells and Reactions** in the campaign picker. Use the character sheet
+actions to test real committed rolls, or the radial practice menus to preview
+individual clips.
 
 Use known AC contributions and the attack's margin below effective AC to choose
 a plausible cause of a miss, then apply contextual fallback when the breakdown

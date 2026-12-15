@@ -797,8 +797,8 @@ export class Token3DAdapter {
       const tokens = gm?.placedTokens || [];
       if (!tokens.length) return null;
       const scratch = this._raycastScratch || (this._raycastScratch = []);
-      let closest = null;
-      let minDistance = Infinity;
+      let closestBody = null;
+      let closestAssist = null;
 
       for (const tokenEntry of tokens) {
         const mesh = this.getTokenVisual(tokenEntry);
@@ -815,30 +815,40 @@ export class Token3DAdapter {
         if (!intersections || !intersections.length) {
           continue;
         }
-        const hit =
-          precise || this.isWallAttached(tokenEntry)
-            ? intersections.find(
-                (entry) =>
-                  entry.object !== mesh.userData?.__ttSelectionCollider &&
-                  entry.object !== tokenEntry.__ttSelectionIndicator
-              )
-            : intersections[0];
-        if (!hit) continue;
-        const distance = typeof hit?.distance === 'number' ? hit.distance : Infinity;
-        if (distance >= minDistance) {
-          continue;
+        const allowAssist = !precise && !this.isWallAttached(tokenEntry);
+        for (const hit of intersections) {
+          let decoration = false;
+          let assist = false;
+          for (let node = hit.object; node; node = node.parent) {
+            if (node.visible === false || node.userData?.__ttTokenDecoration) {
+              decoration = true;
+              break;
+            }
+            if (
+              node === mesh.userData?.__ttSelectionCollider ||
+              node === tokenEntry.__ttSelectionIndicator
+            )
+              assist = true;
+            if (node === mesh) break;
+          }
+          if (decoration || (assist && !allowAssist) || !Number.isFinite(hit.distance)) continue;
+          const nearest = assist ? closestAssist : closestBody;
+          if (!nearest || hit.distance < nearest.distance) {
+            const point = hit.point;
+            const candidate = {
+              token: tokenEntry,
+              distance: hit.distance,
+              point: point && typeof point.clone === 'function' ? point.clone() : point || null,
+            };
+            if (assist) closestAssist = candidate;
+            else closestBody = candidate;
+          }
+          if (!assist) break;
         }
-        const point = hit?.point;
-        closest = {
-          token: tokenEntry,
-          distance,
-          point: point && typeof point.clone === 'function' ? point.clone() : point || null,
-        };
-        minDistance = distance;
       }
 
       scratch.length = 0;
-      return closest;
+      return closestBody ?? closestAssist;
     } catch (_) {
       return null;
     }

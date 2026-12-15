@@ -19,7 +19,7 @@ import { movementSpeed } from '../../rules/flight.js';
 import { getTokenTravelMode } from '../creatures/TokenMovement.js';
 import { sameJsonValue } from '../../utils/JsonValue.js';
 import { sizeEffectMultiplier } from '../../rules/targeting/size.js';
-import { combatVisualForUse, supportsMeleeContact } from './combat/ActionVisuals.js';
+import { combatVisualForUse, supportsPairedAttack } from './combat/ActionVisuals.js';
 import { effectiveArmorClass, resolveMeleeAttack } from './combat/AttackResolution.js';
 import {
   cancelBladeDefenceFor,
@@ -687,7 +687,7 @@ export default class CombatSession {
           .get(character.id)
           ?.find((entry) => entry.type === 'use' && !entry.undone && entry.visual)?.visual;
         let visual = combatVisualForUse(result, character, session.library.catalog, previousVisual);
-        if (supportsMeleeContact(visual) && this.targeting?.getAttackTarget) {
+        if (supportsPairedAttack(visual) && this.targeting?.getAttackTarget) {
           const targetId = selected?.targets?.[0]?.tokenId;
           const target = targetId ? this.targeting.getAttackTarget(targetId) : null;
           const resolved = resolveMeleeAttack({

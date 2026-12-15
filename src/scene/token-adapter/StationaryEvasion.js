@@ -1,4 +1,6 @@
 import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+import { aimChild, chestFrame, combatArmRig, reachWithArm } from './LimbPose.js';
+import { makeWard, releaseCombatProp, seatShieldOnHand } from './CombatProps.js';
 
 const smooth = (value) => {
   const t = Math.max(0, Math.min(1, value));
@@ -92,18 +94,6 @@ function legJoints(root) {
   );
 }
 
-function aimChild(joint, child, goal, three) {
-  const parent = joint.parent;
-  const start = joint.position;
-  const from = parent
-    .worldToLocal(child.getWorldPosition(new three.Vector3()))
-    .sub(start)
-    .normalize();
-  const to = parent.worldToLocal(goal.clone()).sub(start).normalize();
-  joint.quaternion.premultiply(new three.Quaternion().setFromUnitVectors(from, to));
-  joint.updateWorldMatrix(false, true);
-}
-
 function plantedLoad(preview, away, tile, three) {
   const anchors = legJoints(preview).map(([thigh, knee, foot, toe]) => {
     const start = thigh.getWorldPosition(new three.Vector3());
@@ -167,11 +157,119 @@ function plantedLoad(preview, away, tile, three) {
   };
 }
 
+function shieldResponse(adapter, plan, definition, preview, base, hipOrigin, away, three) {
+  const ward = plan.contact.profile === 'ward';
+  const live = plan.targetMesh.getObjectByName('EquippedShield');
+  const hand = (root) => root.getObjectByName('mixamorigLeftHand');
+  if (!ward && (!live || !hand(preview)?.isBone || live.parent !== hand(plan.targetMesh)))
+    throw new Error('The shield contributing to this miss is not ready to block');
+  if (!ward) hand(preview).add(live.clone(true));
+  const neutral = live?.position.clone();
+  const neutralRotation = live?.quaternion.clone();
+  const neutralFront = live
+    ? new three.Vector3(0, 0, 1).applyQuaternion(live.getWorldQuaternion(new three.Quaternion()))
+    : null;
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const load = plantedLoad(preview, away, tile, three);
+  const front = away.clone().negate();
+  const guard = new three.Quaternion().setFromUnitVectors(new three.Vector3(0, 0, 1), front);
+  const preparation = Math.max(definition.playback.prepareDuration ?? 0, 0.18 - plan.impactTime);
+  const peak = preparation + plan.impactTime;
+  const settle = Math.max(peak + 0.075, preparation + plan.recoveryStart);
+  const endAt = Math.min(settle + 0.2, preparation + plan.duration);
+  const weightAt = (elapsed) =>
+    elapsed <= peak
+      ? smooth((elapsed - peak + 0.18) / 0.18)
+      : elapsed >= endAt
+        ? 0
+        : 1 - smooth((elapsed - settle) / Math.max(0.001, endAt - settle));
+  const restore = (root) => {
+    restoreBonePose(root, base);
+    if (ward) {
+      releaseCombatProp(root.getObjectByName('CombatWard'));
+      root.updateMatrixWorld(true);
+      return;
+    }
+    const shield = root.getObjectByName('EquippedShield');
+    if (shield) {
+      shield.position.copy(neutral);
+      shield.quaternion.copy(neutralRotation);
+    }
+    root.updateMatrixWorld(true);
+    return shield;
+  };
+  return {
+    kind: ward ? 'ward' : 'shield',
+    preparation,
+    peak,
+    settle,
+    endAt,
+    preview,
+    hipOrigin,
+    pose(root, elapsed) {
+      const weight = weightAt(elapsed);
+      const goal = new three.Vector3(
+        plan.contact.origin.x,
+        Math.min(hipOrigin.y + tile * 0.2, Math.max(hipOrigin.y - tile * 0.18, plan.strikeHeight)),
+        plan.contact.origin.z
+      ).addScaledVector(front, tile * 0.34);
+      if (ward) {
+        let field = root.getObjectByName('CombatWard');
+        if (!weight) {
+          if (field) field.visible = false;
+          return;
+        }
+        if (!field) {
+          field = makeWard(tile);
+          field.scale.divideScalar(root.getWorldScale(new three.Vector3()).y);
+          root.add(field);
+        }
+        field.visible = true;
+        field.position.copy(root.worldToLocal(goal));
+        field.quaternion.copy(
+          root.getWorldQuaternion(new three.Quaternion()).invert().multiply(guard)
+        );
+        field.updateMatrixWorld(true);
+        return;
+      }
+      const shield = restore(root);
+      if (!shield) throw new Error('The defender removed its shield during playback');
+      if (!weight) return;
+      load(root, weight);
+      const rig = combatArmRig(root);
+      const [upper, forearm, wrist] = rig.left;
+      const body = chestFrame(rig, three);
+      const plateTravel = goal.sub(shield.getWorldPosition(new three.Vector3()));
+      reachWithArm(
+        upper,
+        forearm,
+        wrist,
+        wrist.getWorldPosition(new three.Vector3()).addScaledVector(plateTravel, weight),
+        three,
+        body.side.addScaledVector(body.front, 1).addScaledVector(body.up, -0.5)
+      );
+      seatShieldOnHand(
+        shield,
+        new three.Vector3(0, 0, 1).applyQuaternion(
+          new three.Quaternion()
+            .setFromUnitVectors(new three.Vector3(0, 0, 1), neutralFront)
+            .slerp(guard, weight)
+        )
+      );
+      root.updateMatrixWorld(true);
+    },
+    poseKey: weightAt,
+    restore,
+  };
+}
+
 export async function stationaryEvasionOptions(adapter, plan, definition, three) {
   const profile = plan.contact.profile ?? definition.strike.evasion;
-  if (!['upper', 'low', 'whiff'].includes(profile))
+  if (!['upper', 'low', 'shield', 'ward', 'whiff'].includes(profile))
     throw new Error('The committed strike has no stationary evasion profile');
-  const sourcePoses = profile === 'whiff' ? [] : await loadHopPoses(adapter, plan, three);
+  const sourcePoses = ['upper', 'low'].includes(profile)
+    ? await loadHopPoses(adapter, plan, three)
+    : [];
   adapter._neutralizeRootMotion(plan.target);
   plan.targetMesh.updateMatrixWorld(true);
   const base = captureBonePose(plan.targetMesh);
@@ -197,6 +295,8 @@ export async function stationaryEvasionOptions(adapter, plan, definition, three)
     0,
     plan.contact.origin.z - plan.attackerWorld.z
   ).normalize();
+  if (profile === 'shield' || profile === 'ward')
+    return [shieldResponse(adapter, plan, definition, preview, base, hipOrigin, away, three)];
   const side = new three.Vector3(-away.z, 0, away.x);
   const up = new three.Vector3(0, 1, 0);
   const spine = preview.getObjectByName('mixamorigSpine');

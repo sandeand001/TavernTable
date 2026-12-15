@@ -95,6 +95,40 @@ describe('Actual terrain-face wall picking', () => {
     expect(hit.token).toBeNull();
   });
 
+  test('an equipped prop and a nearby collider cannot steal a click on another creature', () => {
+    const adapter = new Token3DAdapter(gm);
+    const creature = (id, x, z) => {
+      const mesh = new three.Group();
+      mesh.position.set(x, 0, z);
+      const body = new three.Mesh(
+        new three.BoxGeometry(0.18, 0.8, 0.18),
+        new three.MeshBasicMaterial()
+      );
+      body.position.y = 0.4;
+      mesh.add(body);
+      scene.add(mesh);
+      const token = { id, __threeMesh: mesh };
+      gm.placedTokens.push(token);
+      adapter._attachSelectionCollider(mesh, three);
+      return token;
+    };
+    const swordsman = creature('swordsman', 0, 0);
+    const axeBearer = creature('axe-bearer', 0.24, 1);
+    const axe = new three.Group();
+    axe.userData.__ttTokenDecoration = true;
+    axe.position.set(-0.24, 0.13, 0);
+    axe.add(new three.Mesh(new three.BoxGeometry(0.12, 0.08, 0.08), new three.MeshBasicMaterial()));
+    axeBearer.__threeMesh.add(axe);
+    scene.updateMatrixWorld(true);
+
+    const ray = new three.Raycaster(new three.Vector3(0, 0.13, 3), new three.Vector3(0, 0, -1));
+    expect(adapter.pickTokenByRay(ray, { precise: true })?.token.id).toBe(swordsman.id);
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(swordsman.id);
+    ray.ray.origin.x = 0.11;
+    expect(adapter.pickTokenByRay(ray, { precise: true })).toBeNull();
+    expect(adapter.pickTokenByRay(ray)?.token.id).toBe(axeBearer.id);
+  });
+
   test('connected-room target picking selects only an authorized visible marker', () => {
     const group = new three.Group();
     const marker = new three.Mesh(

@@ -2754,6 +2754,17 @@ and the Hearthfold cave cases in
         **Revised after visual review:** raw fragment boundaries did not match
         `Sword_Idle`. Complete UAL1 cycles and explicitly prepared B/C cuts now
         share the automatic pool; incompatible A remains saved-visual compatible.
+  - [ ] **UAL2 light sword cuts and recoveries** - A, B and C join their authored
+        recoveries in the separate 593,600-byte lazy runtime bundle. The
+        three variants are selected alongside the existing cuts only for
+        compatible one-handed melee sword attacks with a matching visible
+        sword. Measured hit contact and stationary miss clearance still
+        apply; the axe, dagger, thrown and heavy routes remain unchanged.
+        Verification: 193 focused rig/rules/UI cases, 11 actual-host cases,
+        three frontend-packaging cases and deterministic asset checks pass.
+        Use the AC-20 target in the reusable Blades and Shields lab.
+        User visual review is pending; Light D and the broader families
+        remain separate work.
   - [x] **User visual acceptance of current blade variations, guards and grips** -
         **Approved (2026-12-12)** for the reviewed sword, axe and dagger
         presentation in **Combat Recovery and Variety (2024)**, copied into
@@ -2966,11 +2977,48 @@ and the Hearthfold cave cases in
         checks, uneven-frame blade compatibility and punch approach/return paths.
         The new isolated review campaign is **Measured Unarmed Contact (2024)**,
         with a real AC-0 dummy, manual HP and ten Sword Tester attacks.
-  - [ ] **Shove animation (last attack-animation priority)** - After the
-        remaining attack/contact/defence choreography above, add a reviewed
-        shove preparation, push and recovery presentation. Reuse the existing
-        edition-specific Shove action and committed outcome; do not invent
-        damage, forced movement, conditions or an extra attack from the clip.
+  - [ ] **Expanded grounded combat animation review** - Ready for testing in
+        the reusable **Blades and Shields** lab on port 55172. It covers the
+        light and heavy pools, explicit two-handed battleaxe use and physical
+        blocks. The restored Punches, Kicks and Shove lab covers
+        the weaponless hook, armed kick, stationary limb misses and shove;
+        Bow, Throws and Spells covers visible release and single-target
+        outcomes; Touch Spells and Reactions covers adjacent spell contact.
+        All 68 cataloged UAL-03 combat sources now have runtime test routes.
+        The Combat practice and Combat poses menus keep source combos, dashes,
+        cast holds and collapses as one-shot in-place previews only, including
+        on participant views. They do not spend resources or change placement.
+        An actual Shield spell can visibly intercept a miss with a ward.
+        Verification: 319 combat matrix tests, 9 final contact/evasion checks,
+        37 radial/interaction cases, and 8 final receipt, grounding and
+        practice-playback checks. The verified frontend package includes
+        all ten generated combat bundles and excludes private sources.
+        Test appearance, timing, recovery and clearance before accepting the
+        expanded pools. Saving throws, separate multi-projectile outcomes,
+        prone/airborne combat and unmodeled armor contact are not automated.
+  - [ ] **Recheck shields and authored one-handed heavy playback** - The shield has a
+        rear handgrip and faces forward in guard and into the attack on a
+        measured block. Greatswords, greataxes and explicit two-handed
+        battleaxe attacks use the pack's one-handed Heavy A/B/C visuals:
+        both arms follow the source, without imposing a support grip.
+        The character uses the full source turns, steps and recovery before
+        blending to guard, with no slide during setup or backward pull on a
+        matched dodge. B/C ease into their source openings without skipping
+        frames. Grounding and measured contact, misses and recoil remain.
+        The user accepted the one-handed heavy playback on 2026-12-14.
+        Keep the shield/ward visual review open. The one-handed presentation
+        is interim only; weapon requirements and damage are unchanged, and
+        an authored two-handed melee animation is still needed.
+  - [x] **Prevent equipped props stealing creature clicks** - Weapons,
+        shields and wards do not enlarge the pick area. Visible body hits
+        outrank the invisible selection assist. Verified a clear click on
+        the Greatsword Tester's boot through the battleaxe model.
+  - [ ] **Shove animation (last attack-animation priority)** - Implemented
+        as a grounded attempt with authored preparation and recovery in both
+        editions, with the held-weapon guard preserved when armed. Review in
+        the Punches, Kicks and Shove lab. The existing contest/save, push or
+        prone outcome is still manual; the clip spends no extra action,
+        animates no forced target movement and applies no damage.
 - [x] **Shared humanoid character catalog** - Add Knight D Pelegrini and Mutant
       with generic creation, palette/model registration and the existing movement rules.
 - [x] **Shared visual action catalog** - Preserve existing emotes and add Wave,

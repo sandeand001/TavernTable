@@ -1,7 +1,9 @@
+import { AnimationMixer, LoopOnce, Quaternion, Ray, Vector3 } from 'three';
 import { CharacterLibrary } from '../../../../src/entities/characters/CharacterLibrary.js';
 import { linkTokenCharacter } from '../../../../src/entities/creatures/TokenMovement.js';
 import { TOKEN_3D_MODELS } from '../../../../src/config/token-adapter/MannequinConfig.js';
 import snapshot from '../../../../assets/data/srd2014.json';
+import { getManualAction } from '../../../../src/config/HumanoidActionCatalog.js';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
@@ -19,9 +21,9 @@ afterEach(() => {
 });
 afterAll(() => restoreFiles());
 
-async function fixture() {
+async function fixture(type = 'knight') {
   const f = await createHumanoidFixture({
-    type: 'knight',
+    type,
     height: 0,
     animationKeys: ['idle', 'combatBladeRegularA', 'hover', 'fly'],
   });
@@ -39,6 +41,339 @@ async function fixture() {
   await f.adapter.refreshTokenWeapon(f.token);
   return { ...f, library, id, sword };
 }
+
+function torso(mesh) {
+  const at = (part) => mesh.getObjectByName(`mixamorig${part}`).getWorldPosition(new Vector3());
+  const chest = at('Spine2');
+  const left = at('LeftArm').sub(at('RightArm'));
+  const halfWidth = left.length() / 2;
+  left.normalize();
+  const up = chest.clone().sub(at('Spine')).projectOnPlane(left).normalize();
+  const front = left.clone().cross(up);
+  const relative = (position) => {
+    const offset = position.clone().sub(chest);
+    return { x: offset.dot(left), y: offset.dot(up), z: offset.dot(front) };
+  };
+  return { at, front, halfWidth, relative };
+}
+
+function torsoSurfaces(skins) {
+  const torsoBone = /^mixamorig(?:Hips|Spine[12]?|Neck|(?:Left|Right)Shoulder)$/;
+  return skins.map((mesh) => {
+    const bones = mesh.skeleton.bones.map((bone) => torsoBone.test(bone.name));
+    const indices = mesh.geometry.getAttribute('skinIndex');
+    const weights = mesh.geometry.getAttribute('skinWeight');
+    const attached = Array.from({ length: indices.count }, (_, index) => {
+      let total = 0;
+      for (let slot = 0; slot < 4; slot++)
+        if (bones[indices.getComponent(index, slot)]) total += weights.getComponent(index, slot);
+      return total >= 0.6;
+    });
+    const elements = mesh.geometry.index;
+    const at = (index) => elements?.getX(index) ?? index;
+    const triangles = [];
+    for (let index = 0; index < (elements?.count ?? indices.count); index += 3) {
+      const triangle = [at(index), at(index + 1), at(index + 2)];
+      if (triangle.every((vertex) => attached[vertex])) triangles.push(triangle);
+    }
+    return { mesh, triangles };
+  });
+}
+
+function crossesTorso(surfaces, from, to) {
+  const delta = to.clone().sub(from);
+  const length = delta.length();
+  const ray = new Ray(from, delta.divideScalar(length));
+  const hit = new Vector3();
+  return surfaces.some(({ mesh, triangles }) => {
+    const positions = new Map();
+    const point = (index) => {
+      if (!positions.has(index))
+        positions.set(
+          index,
+          mesh.getVertexPosition(index, new Vector3()).applyMatrix4(mesh.matrixWorld)
+        );
+      return positions.get(index);
+    };
+    return triangles.some(
+      ([a, b, c]) =>
+        ray.intersectTriangle(point(a), point(b), point(c), false, hit) &&
+        ray.origin.distanceTo(hit) < length
+    );
+  });
+}
+
+test.each(['mannequin', 'mutant'])(
+  '%s guards with the face of the shield forward and the hand behind its grip',
+  async (type) => {
+    const f = await fixture(type);
+    f.token.publicCombatStance = 'shield';
+    await f.adapter.syncCombatStances();
+    const shield = f.mesh.getObjectByName('EquippedShield');
+    const surfaces = torsoSurfaces(f.skins);
+    for (let frame = 0; frame < 60; frame++) {
+      stepHumanoid(f, 1 / 30);
+      if (frame < 10) continue;
+      const { at, front } = torso(f.mesh);
+      const normal = new Vector3(0, 0, 1).applyQuaternion(
+        shield.getWorldQuaternion(new Quaternion())
+      );
+      const wrist = at('LeftHand');
+      expect(crossesTorso(surfaces, at('LeftForeArm'), wrist)).toBe(false);
+      expect(normal.dot(front)).toBeGreaterThan(0.8);
+      expect(shield.getWorldPosition(new Vector3()).sub(wrist).dot(normal)).toBeGreaterThan(0.045);
+      expect(
+        shield.getObjectByName('ShieldHandle').getWorldPosition(new Vector3()).distanceTo(wrist)
+      ).toBeLessThan(0.075);
+    }
+    f.token.publicCombatStance = 'melee';
+    await f.adapter.syncCombatStances();
+    expect(f.mesh.getObjectByName('EquippedShield')).toBeUndefined();
+  }
+);
+
+test.each([
+  ['knight', 'greatsword', 'a'],
+  ['mutant', 'greataxe', 'a'],
+  ['mutant', 'greataxe', 'b'],
+  ['mutant', 'greataxe', 'c'],
+  ['female-archer', 'greatsword', 'c'],
+  ['knight', 'axe', 'a'],
+  ['knight', 'axe', 'b'],
+])(
+  'the %s %s cut %s moves continuously through the swing and return to guard',
+  async (type, style, variant) => {
+    const f = await fixture(type);
+    f.token.publicWeaponVisual = style;
+    f.token.publicCombatStance = style === 'axe' ? 'melee' : 'heavy';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+    const weapon = f.mesh.getObjectByName('EquippedWeapon');
+    const pose = () => {
+      const { at } = torso(f.mesh);
+      return {
+        blade: weapon.getWorldQuaternion(new Quaternion()),
+        limbs: ['Left', 'Right'].flatMap((side) => {
+          const elbow = at(`${side}ForeArm`);
+          return [elbow.clone().sub(at(`${side}Arm`)), at(`${side}Hand`).sub(elbow)];
+        }),
+      };
+    };
+    let previous = pose();
+    let bladeTurn = 0;
+    let limbTurn = 0;
+    let limbFrame = -1;
+    await f.adapter.playTokenAction(f.token, `combat-blade-heavy-${variant}`);
+    for (let frame = 0; frame < 380; frame++) {
+      stepHumanoid(f, 1 / 120);
+      const next = pose();
+      bladeTurn = Math.max(bladeTurn, next.blade.angleTo(previous.blade));
+      const turn = Math.max(
+        ...next.limbs.map((limb, index) => limb.angleTo(previous.limbs[index]))
+      );
+      if (turn > limbTurn) {
+        limbTurn = turn;
+        limbFrame = frame;
+      }
+      previous = next;
+    }
+    const problems = [];
+    const degrees = (radians) => Math.round((radians * 180) / Math.PI);
+    if (degrees(bladeTurn) > 37) problems.push(['blade turn per frame', degrees(bladeTurn)]);
+    if (degrees(limbTurn) > 31)
+      problems.push(['limb turn per frame', degrees(limbTurn), limbFrame]);
+    expect(problems).toEqual([]);
+    expect(f.data.current).toBe(style === 'axe' ? 'combatMeleeIdle' : 'combatHeavyIdle');
+  },
+  30000
+);
+
+test.each([
+  ['combat-blade-heavy-a', 0.065],
+  ['combat-blade-heavy-b', 0.05],
+  ['combat-blade-heavy-c', 0.045],
+])('%s keeps the authored direction of the greatsword follow-through', async (id, interval) => {
+  const f = await fixture('female-archer');
+  f.token.publicWeaponVisual = 'greatsword';
+  f.token.publicCombatStance = 'heavy';
+  await f.adapter.refreshTokenWeapon(f.token);
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+  const command = getManualAction(id);
+  const authored = await f.adapter._resolveAnimationClip(
+    command.animation,
+    null,
+    f.data.clipOptions
+  );
+  const reference = await f.adapter._cloneTemplate(f.data.templateRoot);
+  const held = f.mesh.getObjectByName('EquippedWeapon');
+  const sourceWeapon = held.clone(true);
+  reference.getObjectByName('mixamorigRightHand').add(sourceWeapon);
+  const mixer = new AnimationMixer(reference);
+  mixer.clipAction(authored).setLoop(LoopOnce, 1).play();
+  const shaft = (mesh, weapon) => {
+    mesh.updateMatrixWorld(true);
+    const { at, relative } = torso(mesh);
+    const direction = new Vector3(0, 1, 0).transformDirection(weapon.matrixWorld);
+    const { x, y, z } = relative(at('Spine2').add(direction));
+    return new Vector3(x, y, z).normalize();
+  };
+  await f.adapter.playTokenAction(f.token, id);
+  const playing = f.data.actions[command.animation.key];
+  const { impactTime, entryDuration } = command.strike;
+  const frames = [impactTime, impactTime + interval].map((time) => {
+    for (let frame = 0; playing.time < time - 1e-7 && frame < 260; frame++)
+      stepHumanoid(f, 1 / 240);
+    expect(playing.time).toBeGreaterThanOrEqual(time - 1e-7);
+    mixer.setTime(playing.time - entryDuration);
+    return { source: shaft(reference, sourceWeapon), fitted: shaft(f.mesh, held) };
+  });
+  const [atContact, after] = frames;
+  const register = new Quaternion().setFromUnitVectors(atContact.source, atContact.fitted);
+  const intended = after.source.applyQuaternion(register).projectOnPlane(atContact.fitted);
+  const actual = after.fitted.projectOnPlane(atContact.fitted);
+  expect(actual.length()).toBeGreaterThan(intended.length() * 0.35);
+  expect(actual.normalize().dot(intended.normalize())).toBeGreaterThan(0.65);
+});
+
+test.each([
+  ['female-archer', 'greatsword', 'c'],
+  ['mutant', 'greataxe', 'b'],
+  ['knight', 'axe', 'a'],
+])('%s %s cut %s leads with the edge at impact', async (type, style, cut) => {
+  const f = await fixture(type);
+  f.token.publicWeaponVisual = style;
+  f.token.publicCombatStance = style === 'axe' ? 'melee' : 'heavy';
+  await f.adapter.refreshTokenWeapon(f.token);
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+  const definition = getManualAction(`combat-blade-heavy-${cut}`);
+  await f.adapter.playTokenAction(f.token, definition.id);
+  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+  const action = f.data.actions[definition.animation.key];
+  const poses = [];
+  for (let frame = 0; frame < 250 && action.time <= definition.strike.impactTime + 0.06; frame++) {
+    stepHumanoid(f, 1 / 240);
+    poses.push({
+      time: action.time,
+      tip: weapon.localToWorld(new Vector3(0, weapon.userData.bladeSpan, 0)),
+      shaft: new Vector3(0, 1, 0).transformDirection(weapon.matrixWorld),
+      edge: new Vector3(-1, 0, 0).transformDirection(weapon.children[0].matrixWorld),
+    });
+  }
+  const cuts = [-1 / 60, 0, 1 / 30].map((elapsed) => {
+    const index = poses.findIndex(
+      ({ time }) => time >= definition.strike.impactTime + elapsed - 1e-7
+    );
+    const { shaft, edge } = poses[index];
+    const travel = poses[index + 4].tip.clone().sub(poses[index - 4].tip);
+    const alignment = travel.projectOnPlane(shaft).normalize().dot(edge);
+    return style === 'greatsword' ? Math.abs(alignment) : alignment;
+  });
+  expect(Math.min(...cuts)).toBeGreaterThan(0.58);
+});
+
+test.each([
+  ['female-archer', 'greatsword', 'combat-blade-heavy-c'],
+  ['mutant', 'greataxe', 'combat-blade-heavy-a'],
+  ['mutant', 'greataxe', 'combat-blade-heavy-b'],
+])(
+  '%s stays grounded during the %s %s wind-up, cut and recovery',
+  async (type, style, command) => {
+    const f = await fixture(type);
+    f.token.publicWeaponVisual = style;
+    f.token.publicCombatStance = 'heavy';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 24; frame++) stepHumanoid(f, 1 / 60);
+    const { at } = torso(f.mesh);
+    const floor = Math.min(at('LeftToeBase').y, at('RightToeBase').y);
+    const readyHip = at('Hips').y;
+    const readyHeight = at('Head').y - floor;
+    const readyFeet = ['LeftToeBase', 'RightToeBase'].map(at);
+    const shoulders = () => at('LeftArm').sub(at('RightArm')).setY(0).normalize();
+    const readyHeading = shoulders();
+    const measure = () => {
+      const hips = at('Hips');
+      const feet = ['LeftToeBase', 'RightToeBase'].map(at);
+      return [
+        readyHip - hips.y,
+        Math.abs(Math.min(...feet.map(({ y }) => y)) - floor),
+        shoulders().angleTo(readyHeading),
+        Math.max(...readyFeet.map((toe, index) => feet[index].sub(toe).setY(0).length())),
+      ];
+    };
+    const definition = getManualAction(command);
+    await f.adapter.playTokenAction(f.token, command);
+    const samples = [];
+    for (let frame = 0; frame < 180; frame++) {
+      stepHumanoid(f, 1 / 60);
+      if (f.data.current !== definition.animation.key) break;
+      samples.push(measure());
+    }
+    const [drop, floorDrift, turn, step] = [0, 1, 2, 3].map((index) =>
+      Math.max(...samples.map((sample) => sample[index]))
+    );
+    expect(floorDrift).toBeLessThan(0.024);
+    expect(drop).toBeGreaterThan(readyHeight * 0.035);
+    expect(turn).toBeGreaterThan(Math.PI / 9);
+    expect(step).toBeGreaterThan(0.12);
+    expect(f.data.current).toBe('combatHeavyIdle');
+  },
+  30000
+);
+
+test.each([
+  ['female-archer', 'greatsword', 'c'],
+  ['mutant', 'greataxe', 'a'],
+  ['knight', 'axe', 'b'],
+])(
+  '%s %s cut %s follows the authored body through the end of recovery',
+  async (type, style, cut) => {
+    const f = await fixture(type);
+    f.token.publicWeaponVisual = style;
+    f.token.publicCombatStance = style === 'axe' ? 'melee' : 'heavy';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+    const definition = getManualAction(`combat-blade-heavy-${cut}`);
+    const source = await f.adapter._resolveAnimationClip(
+      definition.animation,
+      null,
+      f.data.clipOptions
+    );
+    const body = [
+      'Hips',
+      'Spine',
+      'Spine2',
+      ...['Left', 'Right'].flatMap((side) =>
+        ['UpLeg', 'Leg', 'Arm', 'ForeArm', 'Hand'].map((part) => side + part)
+      ),
+    ].map((part) => {
+      const name = `mixamorig${part}`;
+      const track = source.tracks.find(({ name: binding }) => binding === `${name}.quaternion`);
+      return { bone: f.mesh.getObjectByName(name), rotation: track.createInterpolant() };
+    });
+    await f.adapter.playTokenAction(f.token, definition.id);
+    const playing = f.data.actions[definition.animation.key];
+    const { impactTime, entryDuration } = definition.strike;
+    const end = entryDuration + source.duration;
+    expect(playing.getClip().duration).toBeCloseTo(end, 5);
+    const expected = new Quaternion();
+    for (const time of [impactTime - 0.05, impactTime, impactTime + 0.09, end - 0.07]) {
+      for (let frame = 0; playing.time < time - 1e-7 && frame < 600; frame++)
+        stepHumanoid(f, 1 / 240);
+      expect(playing.time).toBeGreaterThanOrEqual(time - 1e-7);
+      for (const { bone, rotation } of body)
+        expect(
+          bone.quaternion.angleTo(
+            expected.fromArray(rotation.evaluate(playing.time - entryDuration))
+          )
+        ).toBeLessThan(0.16);
+    }
+  }
+);
 
 test('all map actors guard during combat, recover to guard after attacks and relax only when combat ends', async () => {
   const f = await fixture();

@@ -1,4 +1,8 @@
-import { getManualAction } from '../../config/HumanoidActionCatalog.js';
+import {
+  getManualAction,
+  HEAVY_BLADE_ACTIONS,
+  matchesStrikePlacement,
+} from '../../config/HumanoidActionCatalog.js';
 import {
   copyCombatContact,
   copyCombatDefence,
@@ -7,6 +11,8 @@ import {
 import { captureBonePose, restoreBonePose, stationaryEvasionOptions } from './StationaryEvasion.js';
 import { getTokenConditions } from '../../entities/creatures/TokenMovement.js';
 import { boundsIntersectSolid } from '../../terrain/ConvexGeometry.js';
+import { makeProjectile, positionBowString, releaseCombatProp } from './CombatProps.js';
+import { applyBladeEdge } from './WeaponVisuals.js';
 
 const samePoint = (a, b) =>
   a && b && ['x', 'y', 'z'].every((axis) => Math.abs(a[axis] - b[axis]) < 1e-6);
@@ -28,6 +34,14 @@ function alignmentWeight(plan, time) {
       : plan.reverseStep
         ? smooth((returnTime - plan.alignmentStart) / (plan.alignmentEnd - plan.alignmentStart))
         : 1 - smooth((time - plan.recoveryStart) / (plan.duration - plan.recoveryStart));
+}
+
+function alignmentYaw(plan, yaw, time, elapsed) {
+  const weight = alignmentWeight(plan, time);
+  // Aim the whole heavy clip before it starts; its own hips and shoulders turn through the cut.
+  return plan.prepareYaw !== undefined && time <= plan.recoveryStart
+    ? yaw * smooth(elapsed / plan.prepareDuration)
+    : yaw * weight;
 }
 
 function neutralizePreviewRoots(adapter, token, model) {
@@ -54,7 +68,7 @@ function bladeVertices(weapon, three) {
   });
   if (!points.length) throw new Error('The equipped weapon has no strike geometry');
   const bounds = new three.Box3().setFromPoints(points.map((point) => point.model));
-  const axe = ['axe', 'handaxe'].includes(weapon.userData.weaponVisual);
+  const axe = ['axe', 'handaxe', 'greataxe'].includes(weapon.userData.weaponVisual);
   // Use the authored cutting region, not the grip or sword guard.
   const cutting = points.filter((point) =>
     axe
@@ -64,39 +78,71 @@ function bladeVertices(weapon, three) {
   return [...new Map(cutting.map((point) => [point.model.toArray().join(','), point])).values()];
 }
 
-function strikingVertices(root, contact, three, tile) {
-  if (!contact.limb) return bladeVertices(root.getObjectByName('EquippedWeapon'), three);
-  const prefix =
-    contact.limb === 'left-hand'
-      ? 'LeftHand'
-      : contact.limb === 'right-hand'
-        ? 'RightHand'
-        : 'RightFoot';
-  const points = [];
+const STRIKING_BONES = {
+  'left-hand': ['LeftHand'],
+  'right-hand': ['RightHand'],
+  'right-foot': ['RightFoot', 'RightToeBase'],
+};
+
+function limbMeshes(root, limb, includeTriangles) {
+  const parts = STRIKING_BONES[limb];
+  if (!parts) throw new Error('The committed strike uses an unsupported limb');
+  const meshes = [];
   root.traverse((mesh) => {
     if (!mesh.isSkinnedMesh || !mesh.visible) return;
     const bones = new Set(
       mesh.skeleton.bones.flatMap((bone, index) =>
-        bone.name.startsWith(`mixamorig${prefix}`) ||
-        (contact.limb === 'right-foot' && bone.name.startsWith('mixamorigRightToeBase'))
-          ? [index]
-          : []
+        parts.some((part) => bone.name.startsWith(`mixamorig${part}`)) ? [index] : []
       )
     );
-    const indices = mesh.geometry.getAttribute('skinIndex');
+    if (!bones.size) return;
+    const joints = mesh.geometry.getAttribute('skinIndex');
     const weights = mesh.geometry.getAttribute('skinWeight');
-    for (let index = 0; index < indices.count; index++) {
+    const layout = collisionLayout(mesh);
+    const involved = layout.vertices.map((vertex) => {
       let influence = 0;
       for (let slot = 0; slot < 4; slot++)
-        if (bones.has(indices.getComponent(index, slot)))
-          influence += weights.getComponent(index, slot);
-      if (influence < 0.5) continue;
-      const local = mesh.getVertexPosition(index, new three.Vector3());
-      const world = local.clone().applyMatrix4(mesh.matrixWorld);
-      points.push({ mesh, local, reach: Math.hypot(world.x, world.z) });
+        if (bones.has(joints.getComponent(vertex, slot)))
+          influence += weights.getComponent(vertex, slot);
+      return influence >= 0.5;
+    });
+    const vertices = new Set();
+    if (includeTriangles) {
+      const { indices } = layout;
+      for (let at = 0; at < indices.length; at += 3) {
+        const [a, b, c] = [indices[at], indices[at + 1], indices[at + 2]];
+        if (involved[a] || involved[b] || involved[c]) {
+          vertices.add(layout.vertices[a]);
+          vertices.add(layout.vertices[b]);
+          vertices.add(layout.vertices[c]);
+        }
+      }
+    } else {
+      for (const [at, vertex] of layout.vertices.entries()) if (involved[at]) vertices.add(vertex);
     }
+    if (vertices.size) meshes.push({ mesh, vertices });
   });
-  if (!points.length) throw new Error('The unarmed strike has no posed skin surface');
+  if (!meshes.length) throw new Error('The unarmed strike has no posed skin surface');
+  return meshes;
+}
+
+function strikingPosition({ mesh, local, vertex }, point) {
+  if (vertex === undefined) point.copy(local);
+  else mesh.getVertexPosition(vertex, point);
+  return point.applyMatrix4(mesh.matrixWorld);
+}
+
+function strikingVertices(root, contact, three, tile) {
+  if (!contact.limb) return bladeVertices(root.getObjectByName('EquippedWeapon'), three);
+  const points = [];
+  const point = new three.Vector3();
+  for (const { mesh, vertices } of limbMeshes(root, contact.limb, false)) {
+    for (const vertex of vertices) {
+      const sample = { mesh, vertex };
+      const world = strikingPosition(sample, point);
+      points.push({ ...sample, reach: Math.hypot(world.x, world.z) });
+    }
+  }
   const reach = Math.max(...points.map((point) => point.reach));
   // Keep the leading skin surface without raycasting every dense finger/boot vertex.
   return points
@@ -410,19 +456,19 @@ function weaponRegions(weapon, tile, three) {
   }
   // Clip actual metal triangles into narrow bands; these bounds enclose every
   // blade, guard and handle surface without a costly box for every tiny facet.
-  return regions
-    .filter((region) => !region.isEmpty())
-    .map((region) =>
-      Array.from(
-        { length: 8 },
-        (_, corner) =>
-          new three.Vector3(
-            corner & 1 ? region.max.x : region.min.x,
-            corner & 2 ? region.max.y : region.min.y,
-            corner & 4 ? region.max.z : region.min.z
-          )
+  return regions.filter((region) => !region.isEmpty()).map((region) => boxCorners(region, three));
+}
+
+function boxCorners({ min, max }, three) {
+  return Array.from(
+    { length: 8 },
+    (_, corner) =>
+      new three.Vector3(
+        corner & 1 ? max.x : min.x,
+        corner & 2 ? max.y : min.y,
+        corner & 4 ? max.z : min.z
       )
-    );
+  );
 }
 
 function sampleWeaponRegions(weapon, regions) {
@@ -432,6 +478,29 @@ function sampleWeaponRegions(weapon, regions) {
       points.map((point) => point.clone().applyMatrix4(weapon.matrixWorld))
     ),
     frame: weapon.matrixWorld.clone(),
+  };
+}
+
+function strikeVolume(root, contact, tile, three) {
+  const weapon = root.getObjectByName('EquippedWeapon');
+  if (!weapon && !contact.limb) throw new Error('The committed strike has no weapon surface');
+  const metal = weapon && weaponRegions(weapon, tile, three);
+  if (!contact.limb) return () => sampleWeaponRegions(weapon, metal);
+  const anchor = root.getObjectByName(`mixamorig${STRIKING_BONES[contact.limb][0]}`);
+  const groups = limbMeshes(root, contact.limb, true);
+  if (!anchor?.isBone) throw new Error('The unarmed strike has no joint for clearance sampling');
+  const point = new three.Vector3();
+  return () => {
+    const frame = anchor.matrixWorld.clone();
+    const inverse = frame.clone().invert();
+    const regions = groups.map(({ mesh, vertices }) => {
+      const box = new three.Box3();
+      for (const vertex of vertices)
+        box.expandByPoint(strikingPosition({ mesh, vertex }, point).applyMatrix4(inverse));
+      return boxCorners(box, three).map((corner) => corner.applyMatrix4(frame));
+    });
+    if (weapon) regions.push(...sampleWeaponRegions(weapon, metal).regions);
+    return { frame, regions };
   };
 }
 
@@ -522,8 +591,9 @@ export async function verifyStationaryEvasion(
   three,
   {
     clearance = lungeClearance(adapter, plan.contact.mapId, three),
-    regions = weaponRegions(
-      preview.getObjectByName('EquippedWeapon'),
+    sampleStrike = strikeVolume(
+      preview,
+      plan.contact,
       adapter.gameManager.spatial.tileWorldSize,
       three
     ),
@@ -547,9 +617,9 @@ export async function verifyStationaryEvasion(
   const worldOffset = plan.worldOffset;
   const tile = adapter.gameManager.spatial.tileWorldSize;
   const frames = Math.ceil(totalDuration * 30);
+  const weapon = preview.getObjectByName('EquippedWeapon');
   let radius = 0;
   let height = 0;
-  const weapon = preview.getObjectByName('EquippedWeapon');
   const stationary = new three.Vector3();
   const defenderIsClear = () =>
     clearance(plan.target, plan.contact.origin, stationary, radius, height);
@@ -569,11 +639,16 @@ export async function verifyStationaryEvasion(
     attackerAction.reset().play();
     attackerMixer.setTime(time);
     neutralizePreviewRoots(adapter, plan.attacker, preview);
-    const weight = alignmentWeight(plan, time);
-    preview.position.copy(origin).addScaledVector(worldOffset, weight);
+    applyBladeEdge(weapon, plan.key, time, plan.duration);
+    preview.position.copy(origin).addScaledVector(worldOffset, alignmentWeight(plan, time));
     preview.quaternion
       .copy(facing)
-      .premultiply(yaw.setFromAxisAngle(new three.Vector3(0, 1, 0), plan.yawDelta * weight));
+      .premultiply(
+        yaw.setFromAxisAngle(
+          new three.Vector3(0, 1, 0),
+          alignmentYaw(plan, plan.yawDelta, time, elapsed)
+        )
+      );
     preview.updateMatrixWorld(true);
     const poseKey = defence.poseKey(elapsed);
     let skin = skinCache.get(poseKey);
@@ -603,7 +678,7 @@ export async function verifyStationaryEvasion(
       )
     );
     height = Math.max(height, skin.bounds.max.y - plan.contact.origin.y);
-    const strike = sampleWeaponRegions(weapon, regions);
+    const strike = sampleStrike(time);
     return { elapsed, strike, skin };
   };
   let failureTime = null;
@@ -801,6 +876,7 @@ function stillCurrent(adapter, plan) {
     samePoint(plan.mesh.scale, plan.scale) &&
     (!plan.targetScale || samePoint(plan.targetMesh.scale, plan.targetScale)) &&
     (!plan.playing || plan.mesh.getObjectByName('EquippedWeapon') === plan.weapon) &&
+    (!plan.shield || plan.targetMesh.getObjectByName('EquippedShield') === plan.shield) &&
     ![...getTokenConditions(plan.attacker), ...getTokenConditions(plan.target)].some((condition) =>
       [
         'prone',
@@ -822,12 +898,193 @@ async function _waitForCombatContact(token, targetId) {
   await Promise.all([...pending].filter(Boolean).map((plan) => plan.finished));
 }
 
+function prepareHitReaction(adapter, plan, reaction, three) {
+  const { targetData } = plan;
+  const raw = targetData.actions[reaction.animation.key].getClip();
+  const reactionKey =
+    targetData.current === 'combatHitReaction0' ? 'combatHitReaction1' : 'combatHitReaction0';
+  if (!targetData.actions[reactionKey]) {
+    const clipped = three.AnimationUtils.subclip(
+      raw,
+      reactionKey,
+      3,
+      Math.round(raw.duration * 30) + 1,
+      30
+    );
+    const action = targetData.mixer.clipAction(clipped);
+    adapter._configureAction(action, reaction.animation, three);
+    targetData.actions[reactionKey] = action;
+    targetData.clips[reactionKey] = clipped.duration;
+  }
+  plan.reaction = {
+    ...reaction,
+    animation: { ...reaction.animation, key: reactionKey },
+    playback: { ...reaction.playback, fadeIn: 0.04, fadeOut: 0.16 },
+  };
+}
+
+function freezeDefender(plan) {
+  plan.position = plan.mesh.position.clone();
+  plan.yaw = plan.mesh.rotation.y;
+  plan.previousTimeScale = plan.targetData.mixer.timeScale;
+  if (!(plan.previousTimeScale > 0)) throw new Error('Target animation playback is paused');
+  plan.targetData.mixer.timeScale = 0;
+  plan.frozen = true;
+}
+
+async function prepareProjectile(
+  adapter,
+  plan,
+  definition,
+  preview,
+  origin,
+  rotation,
+  reaction,
+  three
+) {
+  const { contact, targetMesh } = plan;
+  const tile = adapter.gameManager.spatial.tileWorldSize;
+  const { releaseTime } = definition.strike;
+  if (!(releaseTime >= 0 && plan.impactTime > releaseTime && plan.impactTime < plan.duration))
+    throw new Error('The projectile has no usable release and arrival timing');
+  const scene = adapter.gameManager.threeSceneManager?.scene;
+  const emitter = preview.getObjectByName('mixamorigRightHand');
+  if (!scene || !emitter?.isBone) throw new Error('The projectile source is not available');
+  const body = sampleSkin(targetMesh, three);
+  const center = bodySize(targetMesh, three).center;
+  const toward = center.clone().sub(origin);
+  toward.y = 0;
+  if (toward.lengthSq() < 1e-8) throw new Error('The projectile has no horizontal aim direction');
+  toward.normalize();
+  const side = new three.Vector3(-toward.z, 0, toward.x);
+  const authored = new three.Vector3(
+    Math.cos(plan.attackerFacing),
+    0,
+    Math.sin(plan.attackerFacing)
+  );
+  const yawDelta = normalizedAngle(
+    Math.atan2(authored.z, authored.x) - Math.atan2(toward.z, toward.x)
+  );
+  const aimYaw = rotation
+    .clone()
+    .premultiply(new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), yawDelta));
+  preview.position.copy(origin);
+  preview.quaternion.copy(aimYaw);
+  const mixer = new three.AnimationMixer(preview);
+  const clip = adapter._tokenAnimationData.get(plan.attacker).actions[plan.key].getClip();
+  const launch = new three.Vector3();
+  try {
+    mixer.clipAction(clip).setLoop(three.LoopOnce, 1).play();
+    mixer.setTime(releaseTime);
+    neutralizePreviewRoots(adapter, plan.attacker, preview);
+    preview.updateMatrixWorld(true);
+    emitter.getWorldPosition(launch);
+  } finally {
+    mixer.stopAllAction();
+    mixer.uncacheRoot(preview);
+    preview.position.set(0, 0, 0);
+    preview.quaternion.copy(rotation);
+  }
+  freezeDefender(plan);
+  plan.offset = new three.Vector3();
+  plan.worldOffset = new three.Vector3();
+  plan.yawDelta = yawDelta;
+  plan.alignmentStart = -0.01;
+  plan.alignmentEnd = Math.min(0.14, releaseTime);
+  plan.strikeHeight = center.y;
+  const prop = makeProjectile(contact.projectile, tile);
+  const bounds = new three.Box3().setFromObject(prop);
+  const corners = boxCorners(bounds, three);
+  const up = new three.Vector3(0, 1, 0);
+  const ray = new three.Ray();
+  function flight(end, stop) {
+    const start = launch.clone();
+    if (contact.projectile === 'arrow')
+      start.addScaledVector(end.clone().sub(launch).normalize(), tile * 0.365);
+    const delta = end.clone().sub(start);
+    if (delta.lengthSq() < tile * tile * 0.0001)
+      throw new Error('The displayed projectile has no flight space');
+    const aim = new three.Quaternion().setFromUnitVectors(up, delta.clone().normalize());
+    const progress = (time) =>
+      Math.max(
+        0,
+        Math.min(stop ? 1 : 1.24, (time - releaseTime) / (plan.impactTime - releaseTime))
+      );
+    const position = (time) => start.clone().addScaledVector(delta, progress(time));
+    return {
+      prop,
+      scene,
+      aim,
+      releaseTime,
+      arrow: contact.projectile === 'arrow',
+      thrownWeapon: contact.projectile === 'thrown' ? plan.weapon : null,
+      weaponWasVisible: plan.weapon?.visible ?? false,
+      position,
+      sample(time) {
+        const frame = new three.Matrix4().compose(position(time), aim, new three.Vector3(1, 1, 1));
+        return {
+          frame,
+          regions: [corners.map((corner) => corner.clone().applyMatrix4(frame))],
+        };
+      },
+    };
+  }
+  try {
+    if (reaction) {
+      ray.set(launch, center.clone().sub(launch).normalize());
+      const distance = firstSkinContact(body, ray, three);
+      if (!Number.isFinite(distance))
+        throw new Error('The projectile cannot reach the target body');
+      plan.delivery = flight(ray.at(distance + tile * 0.002, new three.Vector3()), true);
+      prepareHitReaction(adapter, plan, reaction, three);
+      return plan;
+    }
+    plan.strikeTravel = toward.clone();
+    const options = await stationaryEvasionOptions(adapter, plan, definition, three);
+    const width = Math.max(
+      body.bounds.max.x - body.bounds.min.x,
+      body.bounds.max.z - body.bounds.min.z
+    );
+    for (const defence of options) {
+      const skinCache = new Map();
+      const intercepts = defence.kind === 'shield' || defence.kind === 'ward';
+      for (const lateral of intercepts ? [0] : [1, -1, 1.45, -1.45]) {
+        let endpoint = center.clone().addScaledVector(side, (width * 0.6 + tile * 0.06) * lateral);
+        if (intercepts) {
+          if (defence.kind === 'shield') plan.shield = targetMesh.getObjectByName('EquippedShield');
+          defence.pose(defence.preview, defence.peak);
+          const shield = defence.preview.getObjectByName(
+            defence.kind === 'ward' ? 'CombatWard' : 'EquippedShield'
+          );
+          const aim = shield.getWorldPosition(new three.Vector3()).sub(launch).normalize();
+          const surface = new three.Raycaster(launch, aim).intersectObject(shield, true)[0];
+          if (!surface) continue;
+          endpoint = surface.point;
+        }
+        const delivery = flight(endpoint, intercepts);
+        const failure = await verifyStationaryEvasion(adapter, plan, preview, defence, three, {
+          sampleStrike: delivery.sample,
+          skinCache,
+        });
+        if (!failure && stillCurrent(adapter, plan)) {
+          plan.delivery = delivery;
+          return plan;
+        }
+      }
+    }
+    throw new Error('No checked projectile path clears the defender');
+  } finally {
+    if (!plan.delivery) releaseCombatProp(prop);
+  }
+}
+
 async function _prepareCombatContact(token, definition, key, requested) {
   const contact =
     requested.result === 'miss' ? copyCombatDefence(requested) : copyCombatContact(requested);
   const target = this.gameManager.placedTokens.find((entry) => entry.id === contact.targetId);
+  if (!matchesStrikePlacement(definition.strike, contact))
+    throw new Error('The committed melee placement does not match the reviewed strike');
   if (
-    !definition.strike ||
     !target ||
     target === token ||
     (token.mapId ?? 'map-main') !== contact.mapId ||
@@ -838,12 +1095,13 @@ async function _prepareCombatContact(token, definition, key, requested) {
     throw new Error('The committed melee target no longer matches this placement');
   const tile = this.gameManager.spatial.tileWorldSize;
   if (
+    !contact.projectile &&
     Math.hypot(
       target.world.x - token.world.x,
       target.world.y - token.world.y,
       target.world.z - token.world.z
     ) >
-    tile + 1e-6
+      tile + 1e-6
   )
     throw new Error('The melee target is outside the supported five-foot presentation range');
   const data = this._tokenAnimationData.get(token);
@@ -867,6 +1125,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
     alignmentEnd: definition.strike.alignmentEnd ?? definition.strike.impactTime,
     recoveryStart: definition.strike.recoveryStart ?? definition.strike.impactTime + 0.05,
     reverseStep: definition.strike.reverseStep === true,
+    prepareDuration: definition.playback.prepareDuration ?? 0,
     duration: data.clips[key],
     key,
     playing: false,
@@ -913,7 +1172,27 @@ async function _prepareCombatContact(token, definition, key, requested) {
     preview.quaternion.copy(rotation);
     preview.scale.copy(scale);
     preview.add(model);
-    if (weapon) model.getObjectByName('mixamorigRightHand').add(weapon.clone(true));
+    if (contact.projectile)
+      return await prepareProjectile(
+        this,
+        plan,
+        definition,
+        preview,
+        origin,
+        rotation,
+        reaction,
+        three
+      );
+    const preparedWeapon = weapon?.clone(true);
+    if (preparedWeapon) model.getObjectByName('mixamorigRightHand').add(preparedWeapon);
+    const heavy = HEAVY_BLADE_ACTIONS.some(({ id }) => id === definition.id);
+    if (heavy && plan.prepareDuration > 0) {
+      const { x, z } = plan.attackerWorld;
+      const dx = contact.origin.x - x;
+      const dz = contact.origin.z - z;
+      if (Math.hypot(dx, dz) > 1e-8)
+        plan.prepareYaw = normalizedAngle(plan.attackerFacing - Math.atan2(dz, dx));
+    }
     const mixer = new three.AnimationMixer(preview);
     const action = mixer.clipAction(data.actions[key].getClip()).setLoop(three.LoopOnce, 1);
     action.clampWhenFinished = true;
@@ -924,6 +1203,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
       bone.position.x = root.basePosition.x;
       bone.position.z = root.basePosition.z;
     }
+    applyBladeEdge(preparedWeapon, key, plan.impactTime, plan.duration);
     preview.updateMatrixWorld(true);
     const ownBody = bodySize(preview, three);
     const clearanceHeight = Math.max(
@@ -939,62 +1219,111 @@ async function _prepareCombatContact(token, definition, key, requested) {
     const side = new three.Vector3(-direction.z, 0, direction.x);
     const body = sampleSkin(target.__threeMesh, three);
     const ray = new three.Ray();
-    const strikeWeapon = preview.getObjectByName('EquippedWeapon');
-    const regions = contact.result === 'miss' ? weaponRegions(strikeWeapon, tile, three) : null;
+    const sampleStrike =
+      contact.result === 'miss' ? strikeVolume(preview, contact, tile, three) : null;
     const cutting = strikingVertices(preview, contact, three, tile);
-    const positions = cutting.map((point) =>
-      point.local.clone().applyMatrix4(point.mesh.matrixWorld)
-    );
+    const positions = cutting.map((point) => strikingPosition(point, new three.Vector3()));
     plan.strikeHeight =
       positions.reduce((sum, point) => sum + origin.y + point.y, 0) / positions.length;
     const impactPose = captureBonePose(preview);
+    const impactBlade = heavy ? preparedWeapon.quaternion.clone() : null;
     const incomingTime = Math.max(0, plan.impactTime - 2 / 30);
     let incomingCenter;
     if (contact.result === 'miss' && contact.profile !== 'whiff') {
       action.reset().play();
       mixer.setTime(incomingTime);
       neutralizePreviewRoots(this, token, preview);
+      applyBladeEdge(preparedWeapon, key, incomingTime, plan.duration);
       preview.updateMatrixWorld(true);
       incomingCenter = new three.Vector3();
       const point = new three.Vector3();
-      for (const { local, mesh } of cutting)
-        incomingCenter.add(point.copy(local).applyMatrix4(mesh.matrixWorld));
+      for (const vertex of cutting) incomingCenter.add(strikingPosition(vertex, point));
       incomingCenter.divideScalar(cutting.length);
     }
     mixer.stopAllAction();
     mixer.uncacheRoot(preview);
-    plan.position = token.__threeMesh.position.clone();
-    plan.yaw = token.__threeMesh.rotation.y;
-    plan.previousTimeScale = targetData.mixer.timeScale;
-    if (!(plan.previousTimeScale > 0)) throw new Error('Target animation playback is paused');
-    targetData.mixer.timeScale = 0;
-    plan.frozen = true;
+    freezeDefender(plan);
     const clearance = lungeClearance(this, contact.mapId, three);
     const aimGroups = new Map();
-    const lateralOptions =
-      contact.profile === 'whiff'
-        ? [-2, 2, -1.4, 1.4, 0]
+    const block = ['shield', 'ward'].includes(contact.profile)
+      ? (await stationaryEvasionOptions(this, plan, definition, three))[0]
+      : null;
+    let intercept;
+    let shieldRay;
+    let shieldBounds;
+    let shieldCenter;
+    if (block) {
+      plan.shield = target.__threeMesh.getObjectByName('EquippedShield');
+      block.pose(block.preview, block.peak);
+      intercept = block.preview.getObjectByName(
+        contact.profile === 'ward' ? 'CombatWard' : 'EquippedShield'
+      );
+      shieldRay = new three.Raycaster();
+      shieldBounds = new three.Box3().setFromObject(intercept);
+      shieldCenter = intercept.getWorldPosition(new three.Vector3());
+    }
+    // A broad axe head can meet the plate nearer its rim without clipping the
+    // defender. Measure the plate's usable span, not just the defender's width.
+    const samplePlate = block && heavy;
+    const plateSpan = samplePlate ? shieldBounds.getSize(new three.Vector3()) : null;
+    const lateralRadius = plateSpan
+      ? (Math.abs(side.x) * plateSpan.x + Math.abs(side.z) * plateSpan.z) * 0.5
+      : targetBody.radius;
+    // The full authored greatsword path and broad greataxe head can need a wider near miss.
+    const broadMiss =
+      heavy &&
+      ['greatsword', 'greataxe'].includes(contact.weapon) &&
+      contact.result === 'miss' &&
+      !block;
+    const broadWhiff = broadMiss && contact.profile === 'whiff';
+    const sword = contact.weapon === 'greatsword';
+    const broadGap = sword ? (broadWhiff ? 0.25 : 0.22) : broadWhiff ? 0.28 : 0.23;
+    const missGap = tile * (broadMiss ? broadGap : heavy ? 0.15 : 0.11);
+    const lateralOptions = block
+      ? samplePlate
+        ? [0, -0.55, 0.55, -0.82, 0.82]
+        : [0, -0.65, 0.65]
+      : contact.profile === 'whiff'
+        ? broadWhiff
+          ? [-2.8, 2.8, -2, 2, -1.4, 1.4, 0]
+          : [-2, 2, -1.4, 1.4, 0]
         : contact.result === 'miss'
-          ? [-1.4, 1.4, 0, -0.7, 0.7]
+          ? broadMiss
+            ? [-2.4, 2.4, -1.4, 1.4, 0, -0.7, 0.7]
+            : [-1.4, 1.4, 0, -0.7, 0.7]
           : [0, -0.7, 0.7];
     for (const position of positions) {
       const height = origin.y + position.y;
-      if (height < targetBody.minimumY || height > targetBody.maximumY) continue;
+      if (
+        height < (shieldBounds?.min.y ?? targetBody.minimumY) ||
+        height > (shieldBounds?.max.y ?? targetBody.maximumY)
+      )
+        continue;
       const reach = Math.hypot(position.x, position.z);
       if (!(reach > 0)) continue;
       for (const lateral of lateralOptions) {
         const from = new three.Vector3(origin.x, height, origin.z);
-        const aim = targetBody.center.clone().addScaledVector(side, targetBody.radius * lateral);
+        const aim = (shieldCenter ?? targetBody.center)
+          .clone()
+          .addScaledVector(side, lateralRadius * lateral);
         aim.y = height;
         const toward = aim.sub(from).normalize();
-        const distanceToSkin = firstSkinContact(body, ray.set(from, toward), three);
-        if (distanceToSkin === Infinity && contact.result === 'hit') continue;
+        shieldRay?.set(from, toward);
+        const distanceToSkin = shieldRay
+          ? (shieldRay.intersectObject(intercept, true)[0]?.distance ?? Infinity)
+          : firstSkinContact(body, ray.set(from, toward), three);
+        if (distanceToSkin === Infinity && (block || contact.result === 'hit')) continue;
         const approach =
           distanceToSkin === Infinity
             ? targetBody.center.clone().sub(from).dot(toward) - targetBody.radius
             : distanceToSkin;
-        const gap = contact.result === 'miss' ? -tile * 0.11 : tile * 0.002;
-        const distance = approach + gap - reach;
+        const gap = contact.result === 'miss' && !block ? -missGap : tile * 0.002;
+        const reachAdjustment = approach + gap - reach;
+        // Let the matched dodge clear the cut without pulling the attacker backwards.
+        const distance =
+          heavy && contact.result === 'miss' && !block && contact.profile !== 'whiff'
+            ? Math.max(0, reachAdjustment)
+            : reachAdjustment;
         if (Math.abs(distance) > tile * 0.6) continue;
         const offset = toward.clone().multiplyScalar(distance);
         const yaw = normalizedAngle(
@@ -1005,8 +1334,13 @@ async function _prepareCombatContact(token, definition, key, requested) {
         const entry = {
           lateral,
           offset,
-          yaw,
-          score: Math.abs(distance) + Math.abs(yaw) * tile * 0.05,
+          yaw:
+            plan.prepareYaw === undefined
+              ? yaw
+              : plan.prepareYaw + normalizedAngle(yaw - plan.prepareYaw),
+          score:
+            Math.abs(distance) +
+            Math.abs(normalizedAngle(yaw - (plan.prepareYaw ?? 0))) * tile * (heavy ? 0.15 : 0.05),
           outside: Math.abs(lateral) > 1,
         };
         if (!aimGroups.has(lateral)) aimGroups.set(lateral, []);
@@ -1032,12 +1366,16 @@ async function _prepareCombatContact(token, definition, key, requested) {
         .add(reference.offset);
       plan.strikeTravel = impact.sub(
         incomingCenter
-          .applyAxisAngle(up, reference.yaw * approach)
+          .applyAxisAngle(
+            up,
+            alignmentYaw(plan, reference.yaw, incomingTime, plan.prepareDuration + incomingTime)
+          )
           .addScaledVector(reference.offset, approach)
       );
     }
-    const options =
-      contact.result === 'miss'
+    const options = block
+      ? [block]
+      : contact.result === 'miss'
         ? await stationaryEvasionOptions(this, plan, definition, three)
         : [null];
     const failures = [];
@@ -1077,6 +1415,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
         }
       }
       restoreBonePose(preview, impactPose);
+      if (impactBlade) preparedWeapon.quaternion.copy(impactBlade);
       preview.position.set(0, 0, 0);
       preview.quaternion.copy(rotation);
       preview.updateMatrixWorld(true);
@@ -1090,16 +1429,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
             .copy(rotation)
             .premultiply(new three.Quaternion().setFromAxisAngle(new three.Vector3(0, 1, 0), yaw));
           preview.updateMatrixWorld(true);
-          if (
-            !sweepClearsSkin(
-              sampleWeaponRegions(strikeWeapon, regions),
-              null,
-              avoidedSkin,
-              null,
-              tile * 0.02,
-              three
-            )
-          )
+          if (!sweepClearsSkin(sampleStrike(), null, avoidedSkin, null, tile * 0.02, three))
             continue;
         }
         goals.set(lateral, candidate);
@@ -1117,7 +1447,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
               ? Number(a.outside) - Number(b.outside)
               : Number(b.outside) - Number(a.outside)) || a.score - b.score
         )
-        .slice(0, 3)) {
+        .slice(0, samplePlate || broadMiss ? lateralOptions.length : 3)) {
         preview.position.set(0, 0, 0);
         preview.quaternion.copy(rotation);
         const end = origin.clone().add(best.offset);
@@ -1130,7 +1460,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
         if (defence) {
           const failure = await verifyStationaryEvasion(this, plan, preview, defence, three, {
             clearance,
-            regions,
+            sampleStrike,
             skinCache,
           });
           if (failure) {
@@ -1167,27 +1497,7 @@ async function _prepareCombatContact(token, definition, key, requested) {
         throw new Error('The melee space changed during stationary evasion preparation');
       return plan;
     }
-    const raw = targetData.actions[reaction.animation.key].getClip();
-    const reactionKey =
-      targetData.current === 'combatHitReaction0' ? 'combatHitReaction1' : 'combatHitReaction0';
-    if (!targetData.actions[reactionKey]) {
-      const clipped = three.AnimationUtils.subclip(
-        raw,
-        reactionKey,
-        3,
-        Math.round(raw.duration * 30) + 1,
-        30
-      );
-      const prepared = targetData.mixer.clipAction(clipped);
-      this._configureAction(prepared, reaction.animation, three);
-      targetData.actions[reactionKey] = prepared;
-      targetData.clips[reactionKey] = clipped.duration;
-    }
-    plan.reaction = {
-      ...reaction,
-      animation: { ...reaction.animation, key: reactionKey },
-      playback: { ...reaction.playback, fadeIn: 0.04, fadeOut: 0.16 },
-    };
+    prepareHitReaction(this, plan, reaction, three);
     return plan;
   } catch (error) {
     this._releaseCombatContact(plan);
@@ -1199,12 +1509,16 @@ function _releaseCombatContact(plan) {
   if (plan.released) return;
   plan.released = true;
   plan.playing = false;
+  if (plan.delivery) {
+    releaseCombatProp(plan.delivery.prop);
+    if (plan.delivery.arrow) positionBowString(plan.weapon);
+    if (plan.delivery.thrownWeapon)
+      plan.delivery.thrownWeapon.visible = plan.delivery.weaponWasVisible;
+  }
   if (this._combatContacts?.get(plan.attacker) === plan) this._combatContacts.delete(plan.attacker);
   if (this._combatContacts?.get(plan.target) === plan) this._combatContacts.delete(plan.target);
-  if (plan.frozen && plan.defence) plan.defence.restore(plan.targetMesh);
-  if (plan.frozen) plan.targetData.mixer.timeScale = plan.previousTimeScale;
-  plan.frozen = false;
   try {
+    if (plan.frozen && plan.defence) plan.defence.restore(plan.targetMesh);
     if (plan.attacker.__threeMesh === plan.mesh) {
       this._positionMesh(plan.mesh, plan.attacker);
       this._applyOrientationImmediate(plan.attacker, plan.attacker.facingAngle ?? 0);
@@ -1212,6 +1526,8 @@ function _releaseCombatContact(plan) {
     if (plan.target.__threeMesh === plan.targetMesh)
       this._applyOrientationImmediate(plan.target, plan.target.facingAngle ?? 0);
   } finally {
+    if (plan.frozen) plan.targetData.mixer.timeScale = plan.previousTimeScale;
+    plan.frozen = false;
     plan.finish();
   }
 }
@@ -1245,15 +1561,28 @@ function _advanceCombatContact(token, manual) {
     }
   }
   const time = action.time;
-  const weight = alignmentWeight(plan, time);
-  plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, weight);
-  plan.mesh.rotation.y = plan.yaw + plan.yawDelta * weight;
+  const elapsed = manual.preparation?.elapsed ?? plan.prepareDuration + time;
+  plan.mesh.position.copy(plan.position).addScaledVector(plan.offset, alignmentWeight(plan, time));
+  plan.mesh.rotation.y = plan.yaw + alignmentYaw(plan, plan.yawDelta, time, elapsed);
   plan.mesh.updateMatrixWorld(true);
+  if (plan.delivery && (time >= plan.delivery.releaseTime || plan.delivery.arrow)) {
+    const { prop, scene, aim, position, releaseTime, thrownWeapon } = plan.delivery;
+    if (!prop.parent) scene.add(prop);
+    if (time >= releaseTime) {
+      prop.position.copy(position(time));
+      if (thrownWeapon) thrownWeapon.visible = false;
+      if (plan.delivery.arrow) positionBowString(plan.weapon);
+    } else {
+      const nock = plan.mesh.getObjectByName('mixamorigRightHand');
+      const length = this.gameManager.spatial.tileWorldSize * 0.365;
+      nock.getWorldPosition(prop.position);
+      positionBowString(plan.weapon, prop.position);
+      prop.position.add(prop.position.clone().set(0, length, 0).applyQuaternion(aim));
+    }
+    prop.quaternion.copy(aim);
+  }
   if (plan.defence) {
-    this._poseCombatDefence(
-      plan,
-      manual.preparation?.elapsed ?? plan.prepareDuration + action.time
-    );
+    this._poseCombatDefence(plan, elapsed);
     if (time >= plan.impactTime - 1e-6) plan.impacted = true;
     return;
   }

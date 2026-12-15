@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-quaternius/contents/Source/Unreal-Godot/UAL1.glb",
+  "sourceSha256": "d1cb4537efa4c06a953ca951e5935062f88c2580ac68e45045592d587bddb43d",
+  "output": "assets/animated-sprites/UAL1-Spellcasts.glb",
+  "bytes": 489680,
+  "sha256": "80aa5a4b83e02c2b0707b5db89e29528e23db3b932f5c23118d8662da354590e",
+  "clips": [
+    {
+      "name": "Cast_Simple",
+      "sources": [
+        "Spell_Simple_Enter",
+        "Spell_Simple_Shoot",
+        "Spell_Simple_Exit"
+      ],
+      "sourceDurations": [
+        0.5333333611488342,
+        0.5,
+        0.4333333373069763
+      ],
+      "duration": 1.6666666984558107,
+      "transitionDurations": [
+        0.1,
+        0.1
+      ]
+    },
+    {
+      "name": "Cast_Double",
+      "sources": [
+        "Spell_Double_Enter",
+        "Spell_Double_Shoot_Loop",
+        "Spell_Double_Exit"
+      ],
+      "sourceDurations": [
+        0.6333333253860474,
+        0.2666666805744171,
+        0.6333333253860474
+      ],
+      "duration": 1.753333331346512,
+      "transitionDurations": [
+        0.1,
+        0.12
+      ]
+    }
+  ]
+}

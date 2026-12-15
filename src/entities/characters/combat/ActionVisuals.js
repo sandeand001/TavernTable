@@ -1,6 +1,16 @@
-import { COMBAT_EVASION, getManualAction } from '../../../config/HumanoidActionCatalog.js';
+import {
+  COMBAT_EVASION,
+  getManualAction,
+  HEAVY_BLADE_ACTIONS,
+  LIGHT_SWORD_ACTIONS,
+  matchesStrikePlacement,
+  UNARMED_PUNCH_ACTIONS,
+} from '../../../config/HumanoidActionCatalog.js';
 import {
   equippedWeaponVisual,
+  HEAVY_BLADE_VISUALS,
+  isMeleeBladeVisual,
+  ONE_HANDED_BLADE_VISUALS,
   unarmedStrikeLimb,
   weaponVisualForEntry,
 } from '../../../config/WeaponVisualCatalog.js';
@@ -12,21 +22,25 @@ const BLADE_ACTIONS = [
   'combat-blade-b',
   'combat-blade-c',
 ];
-const CONTACT_ACTIONS = [...BLADE_ACTIONS, 'combat-blade-a'];
-const ONE_HANDED_BLADES = new Set(['sword', 'axe', 'handaxe', 'dagger']);
-const UNARMED_ACTIONS = ['combat-unarmed-left', 'combat-unarmed-right', 'combat-unarmed-kick'];
+const SWORD_ACTIONS = [...BLADE_ACTIONS, ...LIGHT_SWORD_ACTIONS.map(({ id }) => id)];
+const HEAVY_ACTIONS = HEAVY_BLADE_ACTIONS.map(({ id }) => id);
+const CONTACT_ACTIONS = [...SWORD_ACTIONS, ...HEAVY_ACTIONS, 'combat-blade-a', 'combat-cast-touch'];
+const UNARMED_ACTIONS = ['combat-unarmed-left', 'combat-unarmed-kick', ...UNARMED_PUNCH_ACTIONS];
 const COMBAT_ACTIONS = new Set([
   ...CONTACT_ACTIONS,
-  'combat-unarmed-left',
-  'combat-unarmed-right',
-  'combat-unarmed-kick',
+  ...UNARMED_ACTIONS,
   'action-punch',
   'action-sword-strike',
   'action-ranged-attack',
   'action-cast-quick',
+  'combat-cast-double',
+  'combat-ranged-bow',
+  'combat-ranged-throw',
+  'action-shove-attempt',
+  'action-shove-braced',
 ]);
 
-function isMeleePlacement(contact, result, additionalKeys = []) {
+function isStrikePlacement(contact, result, additionalKeys = []) {
   const identifier = (value) =>
     typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,299}$/.test(value);
   return !!(
@@ -42,16 +56,21 @@ function isMeleePlacement(contact, result, additionalKeys = []) {
         'facingAngle',
         'weapon',
         'limb',
+        'projectile',
         ...additionalKeys,
       ].includes(key)
     ) &&
     identifier(contact.targetId) &&
     identifier(contact.mapId) &&
     contact.result === result &&
-    (contact.limb === undefined
-      ? ONE_HANDED_BLADES.has(contact.weapon)
-      : contact.weapon === undefined &&
-        ['left-hand', 'right-hand', 'right-foot'].includes(contact.limb)) &&
+    (contact.projectile !== undefined
+      ? contact.weapon === undefined &&
+        contact.limb === undefined &&
+        ['arrow', 'bolt', 'thrown'].includes(contact.projectile)
+      : contact.limb === undefined
+        ? isMeleeBladeVisual(contact.weapon)
+        : contact.weapon === undefined &&
+          ['left-hand', 'right-hand', 'right-foot'].includes(contact.limb)) &&
     Number.isFinite(contact.facingAngle) &&
     contact.origin &&
     typeof contact.origin === 'object' &&
@@ -64,7 +83,7 @@ function isMeleePlacement(contact, result, additionalKeys = []) {
 }
 
 export function isCombatContact(contact) {
-  return isMeleePlacement(contact, 'hit');
+  return isStrikePlacement(contact, 'hit');
 }
 
 export function copyCombatContact(contact) {
@@ -74,11 +93,11 @@ export function copyCombatContact(contact) {
 
 export function isCombatDefence(defence) {
   return (
-    isMeleePlacement(defence, 'miss', ['actionId', 'profile']) &&
+    isStrikePlacement(defence, 'miss', ['actionId', 'profile']) &&
     (defence.actionId === 'action-dodge'
       ? defence.profile === undefined
       : defence.actionId === COMBAT_EVASION.id &&
-        ['upper', 'low', 'whiff'].includes(defence.profile))
+        ['upper', 'low', 'shield', 'ward', 'whiff'].includes(defence.profile))
   );
 }
 
@@ -87,7 +106,8 @@ export function matchesCombatDefence(defence, definition) {
     definition.strike?.defence === COMBAT_EVASION.id &&
     (defence.actionId === 'action-dodge' ||
       (defence.actionId === COMBAT_EVASION.id &&
-        (defence.profile === 'whiff' || defence.profile === definition.strike.evasion)))
+        (['shield', 'ward', 'whiff'].includes(defence.profile) ||
+          defence.profile === definition.strike.evasion)))
   );
 }
 
@@ -96,8 +116,13 @@ export function copyCombatDefence(defence) {
   return { ...defence, origin: { ...defence.origin } };
 }
 
-export function supportsMeleeContact(visual) {
-  return CONTACT_ACTIONS.includes(visual?.actionId) || UNARMED_ACTIONS.includes(visual?.actionId);
+export function supportsPairedAttack(visual) {
+  const actionId = visual?.actionId;
+  return (
+    CONTACT_ACTIONS.includes(actionId) ||
+    UNARMED_ACTIONS.includes(actionId) ||
+    !!getManualAction(actionId)?.strike?.projectile
+  );
 }
 
 export function isCombatVisual(visual) {
@@ -113,23 +138,19 @@ export function isCombatVisual(visual) {
     definition?.animation?.key &&
     definition.animation.key === visual.animationKey &&
     (visual.resolution === undefined ||
-      (supportsMeleeContact(visual) && isAttackResolution(visual.resolution))) &&
+      (supportsPairedAttack(visual) && isAttackResolution(visual.resolution))) &&
     (visual.contact === undefined ||
-      (supportsMeleeContact(visual) &&
+      (supportsPairedAttack(visual) &&
         isCombatContact(visual.contact) &&
-        (UNARMED_ACTIONS.includes(visual.actionId)
-          ? visual.contact.limb === definition.strike?.limb
-          : visual.contact.limb === undefined) &&
+        matchesStrikePlacement(definition.strike, visual.contact) &&
         visual.resolution?.result === 'hit' &&
         visual.resolution.targetId === visual.contact.targetId)) &&
     (visual.defence === undefined ||
       (visual.contact === undefined &&
-        supportsMeleeContact(visual) &&
+        supportsPairedAttack(visual) &&
         isCombatDefence(visual.defence) &&
         matchesCombatDefence(visual.defence, definition) &&
-        (UNARMED_ACTIONS.includes(visual.actionId)
-          ? visual.defence.limb === definition.strike?.limb
-          : visual.defence.limb === undefined) &&
+        matchesStrikePlacement(definition.strike, visual.defence) &&
         visual.resolution?.result === 'miss' &&
         visual.resolution.targetId === visual.defence.targetId))
   );
@@ -165,18 +186,45 @@ export function copyAttackResponse(value) {
   return { tokenId: value.tokenId, visual: copyCombatVisual(value.visual) };
 }
 
+function pickStrike(pool, sequence, previousVisual) {
+  if (typeof sequence !== 'string' || !sequence.length)
+    throw new Error('A committed blade strike requires a stable sequence');
+  let hash = 0x811c9dc5;
+  for (const part of sequence) hash = Math.imul(hash ^ part.charCodeAt(0), 0x01000193);
+  const alternatives = pool.filter((id) => id !== previousVisual?.actionId);
+  const eligible = alternatives.length ? alternatives : pool;
+  return eligible[(hash >>> 0) % eligible.length];
+}
+
 export function combatVisualForUse(action, character, catalog, previousVisual = null) {
   if (action.defenceFor || action.visual?.resolution?.result === 'pending') return null;
   if (action.visual !== undefined) return copyCombatVisual(action.visual);
   let commandId;
-  if (action.kind === 'spell' || action.isSpell) commandId = 'action-cast-quick';
-  else if (action.npcAttack && action.roll?.attack)
+  if (action.id === 'shove')
+    commandId =
+      unarmedStrikeLimb(character, catalog) === 'kick'
+        ? 'action-shove-braced'
+        : 'action-shove-attempt';
+  else if (action.kind === 'spell' || action.isSpell) {
+    const touch = /^touch$/i.test(catalog.get(action.spellEntryId)?.range ?? '');
+    commandId =
+      touch && action.roll?.attack
+        ? 'combat-cast-touch'
+        : (action.spellLevel ?? 0) >= 3
+          ? 'combat-cast-double'
+          : 'action-cast-quick';
+  } else if (action.npcAttack && action.roll?.attack)
     commandId = action.npcTargeting?.modes?.some((mode) => mode.id === 'melee')
       ? 'action-sword-strike'
       : 'action-ranged-attack';
   else if (action.kind === 'weapon' && action.roll?.attack) {
-    if (!action.itemId) commandId = `combat-unarmed-${unarmedStrikeLimb(character, catalog)}`;
-    else {
+    if (!action.itemId) {
+      const limb = unarmedStrikeLimb(character, catalog);
+      commandId =
+        limb === 'right' && action.sequence
+          ? pickStrike(UNARMED_PUNCH_ACTIONS, action.sequence, previousVisual)
+          : `combat-unarmed-${limb}`;
+    } else {
       const item = character.equipment.find(
         (entry) => entry.id === action.itemId && entry.equipped
       );
@@ -185,24 +233,32 @@ export function combatVisualForUse(action, character, catalog, previousVisual = 
       if (!weapon) throw new Error('The committed attack no longer has an equipped weapon');
       const mode = action.targetingSelection?.mode;
       const ranged = mode ? mode !== 'melee' : weapon.range === 'ranged';
+      const style = equippedWeaponVisual(character, catalog);
+      const weaponStyle = weaponVisualForEntry(entry);
       commandId = ranged ? 'action-ranged-attack' : 'action-sword-strike';
-      if (
+      if (mode === 'thrown' && weapon.properties.includes('thrown')) {
+        commandId = 'combat-ranged-throw';
+      } else if (ranged && weaponStyle === 'bow' && style === 'bow') {
+        commandId = 'combat-ranged-bow';
+      } else if (
+        !ranged &&
+        weaponStyle === style &&
+        ((weapon.properties.includes('two-handed') && HEAVY_BLADE_VISUALS.includes(style)) ||
+          (action.twoHandedUse === true && style === 'axe'))
+      ) {
+        commandId = pickStrike(HEAVY_ACTIONS, action.sequence, previousVisual);
+      } else if (
         !ranged &&
         !weapon.properties.includes('two-handed') &&
-        ONE_HANDED_BLADES.has(weaponVisualForEntry(entry)) &&
-        ONE_HANDED_BLADES.has(equippedWeaponVisual(character, catalog))
+        ONE_HANDED_BLADE_VISUALS.includes(weaponStyle) &&
+        ONE_HANDED_BLADE_VISUALS.includes(style)
       ) {
-        if (typeof action.sequence !== 'string' || !action.sequence.length)
-          throw new Error('A committed blade strike requires a stable sequence');
-        let hash = 0x811c9dc5;
-        for (const part of action.sequence) hash = Math.imul(hash ^ part.charCodeAt(0), 0x01000193);
-        const style = equippedWeaponVisual(character, catalog);
         const pool = ['dagger', 'handaxe'].includes(style)
           ? BLADE_ACTIONS.slice(0, 1)
-          : BLADE_ACTIONS;
-        const alternatives = pool.filter((id) => id !== previousVisual?.actionId);
-        const eligible = alternatives.length ? alternatives : pool;
-        commandId = eligible[(hash >>> 0) % eligible.length];
+          : style === 'sword' && weaponStyle === 'sword'
+            ? SWORD_ACTIONS
+            : BLADE_ACTIONS;
+        commandId = pickStrike(pool, action.sequence, previousVisual);
       }
     }
   }

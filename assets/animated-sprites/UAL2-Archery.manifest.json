@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "license": "CC0-1.0",
+  "source": "assets/animated-sprites/source-packs/animations/universal-animation-library-2-quaternius/contents/Source/Unreal-Godot/UAL2.glb",
+  "sourceSha256": "ad3ae049c7d3d4846133b59dba6218fdabebe05d3aec646caef6665f6c540684",
+  "output": "assets/animated-sprites/UAL2-Archery.glb",
+  "bytes": 965264,
+  "sha256": "e2e64500683fcaed4cc31155e326af5386af0097a2aed25ad7a39b382283c29b",
+  "clips": [
+    {
+      "name": "Bow_Shot_WithNotch",
+      "sources": [
+        "Bow_Notch",
+        "Bow_Shoot"
+      ],
+      "sourceDurations": [
+        2.5,
+        0.6666666865348816
+      ],
+      "duration": 3.3166666865348815,
+      "transitionDurations": [
+        0.15
+      ]
+    },
+    {
+      "name": "Bow_Aim_Up",
+      "sources": [
+        "Bow_Aim_Up"
+      ],
+      "sourceDurations": [
+        1.3333333730697632
+      ],
+      "duration": 1.3333333730697632
+    },
+    {
+      "name": "Bow_Aim_Down",
+      "sources": [
+        "Bow_Aim_Down"
+      ],
+      "sourceDurations": [
+        1.3333333730697632
+      ],
+      "duration": 1.3333333730697632
+    },
+    {
+      "name": "Bow_RapidShoot_Loop",
+      "sources": [
+        "Bow_RapidShoot_Loop"
+      ],
+      "sourceDurations": [
+        0.4333333373069763
+      ],
+      "duration": 0.4333333373069763
+    }
+  ]
+}

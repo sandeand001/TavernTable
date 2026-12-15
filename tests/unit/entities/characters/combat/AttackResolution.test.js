@@ -99,6 +99,19 @@ test('a Dexterity-range miss commits an arc-matched dodge without inventing a hi
   expect(JSON.stringify(result)).not.toMatch(/armorClass|abilities|hp|equipment/);
 });
 
+test('changing the equipped sword before final resolution cannot turn a light cut into axe contact', () => {
+  const attacker = library.get(actor.characterSheetId);
+  library.equip(attacker.id, attacker.equipment[0].id, false);
+  library.add(attacker.id, 'item:battleaxe', { equip: true });
+  const action = {
+    ...attack(12, 17),
+    visual: { actionId: 'combat-blade-light-a', animationKey: 'combatBladeLightA' },
+  };
+  expect(resolveMeleeAttack({ action, library, actor, target })).toEqual({
+    resolution: { targetId: target.id, result: 'hit' },
+  });
+});
+
 test.each(['armor', 'shield', 'magic', 'adjustment'])(
   'an %s-only AC contribution does not masquerade as an agile dodge',
   (source) => {
@@ -128,7 +141,9 @@ test.each(['armor', 'shield', 'magic', 'adjustment'])(
       effects,
     });
     expect(result.resolution.result).toBe('miss');
-    expect(result.defence.profile).toBe('whiff');
+    expect(result.defence.profile).toBe(
+      source === 'shield' ? 'shield' : source === 'magic' ? 'ward' : 'whiff'
+    );
   }
 );
 
@@ -151,7 +166,7 @@ test('Shield does not turn an AC-zero training target into an agile dodger', () 
     ],
   });
   expect(result.resolution).toEqual({ targetId: target.id, result: 'miss' });
-  expect(result.defence.profile).toBe('whiff');
+  expect(result.defence.profile).toBe('ward');
 });
 
 test.each(['prone', 'incapacitated', 'grappled', 'immobile'])(

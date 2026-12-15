@@ -669,6 +669,97 @@ test('a committed dagger uses the stepping cycle on the authoritative player pat
 }, 30000);
 
 test.each([
+  ['item:longbow', 'combat-ranged-bow', 'arrow'],
+  ['spell:fire-bolt', 'action-cast-quick', 'bolt'],
+  ['spell:shocking-grasp', 'combat-cast-touch', null],
+])(
+  '%s publishes one authoritative release or touch outcome without applying damage',
+  async (entryId, animation, projectile) => {
+    const spell = entryId.startsWith('spell:');
+    const { campaignId, player } = await table('2024', {
+      activeTurn: false,
+      npcPosition: { gridX: projectile ? 4 : 2, gridY: 1 },
+      npcUpdates: { acBonus: -10 },
+      characterUpdates: spell ? { classId: 'wizard', level: 5 } : {},
+      equipment: spell ? [] : [entryId],
+      spells: spell ? [entryId] : [],
+    });
+    const state = (
+      await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+    ).body.result;
+    const sheet = JSON.parse(
+      state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+    );
+    const owned = (spell ? sheet.spells : sheet.equipment).find((row) => row.entryId === entryId);
+    const command = await settleFallCommand(player, campaignId, {
+      version: 1,
+      commandId: randomUUID(),
+      sceneRevision: state.sceneRevision,
+      charactersRevision: state.revision,
+      observerTokenId: 'token-1',
+      tokenId: 'token-1',
+      kind: 'action.use',
+      payload: {
+        actionId: `${spell ? 'spell' : 'attack'}:${owned.id}`,
+        targeting: {
+          ...(spell ? {} : { mode: 'ranged' }),
+          targets: [{ tokenId: 'token-2', count: 1 }],
+        },
+      },
+    });
+    expect(command.status).toBe(200);
+    const result = command.body.result;
+    const expected = result.receipt.roll.summary.naturalD20 === 1 ? 'miss' : 'hit';
+    const visual = result.receipt.visual;
+    expect(visual.actionId).toBe(animation);
+    expect(visual.resolution).toEqual({ targetId: 'token-2', result: expected });
+    expect(visual[expected === 'hit' ? 'contact' : 'defence']).toMatchObject({
+      targetId: 'token-2',
+      ...(projectile ? { projectile } : { limb: 'right-hand' }),
+    });
+    expect(result.state.records).toEqual(state.records);
+    expect(() =>
+      validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })
+    ).not.toThrow();
+    const replay = await player.request('playerCommand', [campaignId, command.submittedCommand]);
+    expect(replay.body.result.receipt.visual).toEqual(visual);
+  },
+  30000
+);
+
+test('a committed two-handed battleaxe use keeps its manual damage and heavy presentation', async () => {
+  const { campaignId, player } = await table('2024', {
+    equipment: ['item:battleaxe'],
+    activeTurn: false,
+    npcPosition: { gridX: 2, gridY: 1 },
+    npcUpdates: { acBonus: -10 },
+  });
+  const state = (
+    await player.request('playerState', [{ observerTokenId: 'token-1', presentationVersion: 1 }])
+  ).body.result;
+  const owned = JSON.parse(
+    state.records.find((row) => row.key.startsWith('taverntable.character.v1.')).value
+  );
+  const axe = owned.equipment.find((item) => item.entryId === 'item:battleaxe');
+  const result = await settleFallCommand(player, campaignId, {
+    version: 1,
+    commandId: randomUUID(),
+    sceneRevision: state.sceneRevision,
+    charactersRevision: state.revision,
+    observerTokenId: 'token-1',
+    tokenId: 'token-1',
+    kind: 'action.use',
+    payload: {
+      actionId: `attack:${axe.id}:two-handed`,
+      targeting: { mode: 'melee', targets: [{ tokenId: 'token-2', count: 1 }] },
+    },
+  });
+  expect(result.status).toBe(200);
+  expect(result.body.result.receipt.visual.actionId).toMatch(/^combat-blade-heavy-/);
+  expect(result.body.result.state.records).toEqual(state.records);
+}, 30000);
+
+test.each([
   ['2014', ['item:longsword'], 'combat-unarmed-kick'],
   ['2024', ['item:longsword'], 'combat-unarmed-kick'],
   ['2014', ['item:longsword', 'item:shield'], 'combat-unarmed-kick'],
@@ -6681,6 +6772,46 @@ test('an authorized cosmetic emote exposes only a visible animation command and 
   expect(
     after.body.result.view.tokens.find((entry) => entry.id === 'token-2').visualCommand
   ).toBeNull();
+}, 30000);
+
+test('a participant can preview a combat motion or pose without changing the saved scene', async () => {
+  const { campaignId, player } = await table();
+  const request = { observerTokenId: 'token-1', presentationVersion: 1 };
+  const saved = (await host.request('readScene', [campaignId])).body.result.scene;
+  for (const [actionId, animationKey] of [
+    ['action-sword-dash-preview', 'combatSwordDashPreview'],
+    ['action-hold-cast-preview', 'combatHoldCastPreview'],
+  ]) {
+    const state = (await player.request('playerState', [request])).body.result;
+    const commandId = randomUUID();
+    const accepted = await player.request('playerCommand', [
+      campaignId,
+      {
+        version: 1,
+        commandId,
+        sceneRevision: state.sceneRevision,
+        charactersRevision: state.revision,
+        observerTokenId: 'token-1',
+        tokenId: 'token-1',
+        kind: 'emote',
+        payload: { actionId },
+      },
+    ]);
+    expect(accepted.body.error).toBeUndefined();
+    expect(accepted.status).toBe(200);
+    const result = accepted.body.result;
+    expect(validatePlayerCommandResult(result, { cachedAssets: state.publicScene.assets })).toBe(
+      result
+    );
+    expect(
+      result.state.publicScene.updates.filter((entry) => entry.commandId === commandId)
+    ).toEqual([
+      expect.objectContaining({ kind: 'emote', tokenId: 'token-1', actionId, animationKey }),
+    ]);
+    expect(result.state.gameplay.ownedTokens).toEqual(state.gameplay.ownedTokens);
+    expect(result.state.revision).toBe(state.revision);
+    expect((await host.request('readScene', [campaignId])).body.result.scene).toBe(saved);
+  }
 }, 30000);
 
 test('a same-ID retry after the DM relocates an actor follows its authorized map without disclosing or replaying the old room', async () => {

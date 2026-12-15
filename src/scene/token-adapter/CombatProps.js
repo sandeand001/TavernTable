@@ -1,0 +1,169 @@
+import * as three from 'three';
+import { handGripFrame, setWorldRotation } from './LimbPose.js';
+
+function finishProp(group, name) {
+  group.name = name;
+  group.userData.__ttTokenDecoration = true;
+  group.traverse((part) => {
+    if (part.isMesh) part.castShadow = true;
+  });
+  return group;
+}
+
+export function makeShield(size) {
+  const shield = new three.Group();
+  const plate = new three.Mesh(
+    new three.CylinderGeometry(0.255 * size, 0.255 * size, 0.045 * size, 20),
+    new three.MeshStandardMaterial({ color: 0x79563a, roughness: 0.76, metalness: 0.12 })
+  );
+  plate.rotation.x = Math.PI / 2;
+  shield.add(plate);
+  const rim = new three.Mesh(
+    new three.TorusGeometry(0.247 * size, 0.012 * size, 6, 20),
+    new three.MeshStandardMaterial({ color: 0xcaa776, roughness: 0.48, metalness: 0.38 })
+  );
+  rim.position.z = 0.025 * size;
+  shield.add(rim);
+  const fittings = new three.MeshStandardMaterial({ color: 0x403128, roughness: 0.7 });
+  const handle = new three.Mesh(
+    new three.CylinderGeometry(0.012 * size, 0.012 * size, 0.126 * size, 8),
+    fittings
+  );
+  handle.name = 'ShieldHandle';
+  handle.rotation.z = Math.PI / 2;
+  handle.position.z = -0.071 * size;
+  shield.add(handle);
+  for (const side of [-1, 1]) {
+    const bracket = new three.Mesh(
+      new three.BoxGeometry(0.018 * size, 0.026 * size, 0.058 * size),
+      fittings
+    );
+    bracket.position.set(side * 0.057 * size, 0, -0.041 * size);
+    shield.add(bracket);
+  }
+  return finishProp(shield, 'EquippedShield');
+}
+
+export function seatShieldOnHand(shield, front) {
+  const hand = shield.parent;
+  const grip = handGripFrame(hand, three);
+  const across = grip.across
+    .applyQuaternion(hand.getWorldQuaternion(new three.Quaternion()))
+    .projectOnPlane(front);
+  if (across.lengthSq() < 1e-8) across.set(0, 1, 0).cross(front);
+  across.normalize();
+  const reach =
+    -shield.getObjectByName('ShieldHandle').position.z *
+    (shield.scale.z * hand.getWorldScale(new three.Vector3()).z);
+  const center = hand.localToWorld(grip.position).addScaledVector(front, reach);
+  shield.position.copy(hand.worldToLocal(center));
+  setWorldRotation(
+    shield,
+    new three.Quaternion().setFromRotationMatrix(
+      new three.Matrix4().makeBasis(across, front.clone().cross(across), front)
+    ),
+    three
+  );
+}
+
+export function makeWard(size) {
+  const ward = new three.Group();
+  const field = new three.Mesh(
+    new three.CylinderGeometry(0.31 * size, 0.31 * size, 0.025 * size, 24),
+    new three.MeshBasicMaterial({
+      color: 0x6aacff,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    })
+  );
+  field.rotation.x = Math.PI / 2;
+  ward.add(field);
+  const rim = new three.Mesh(
+    new three.TorusGeometry(0.3 * size, 0.015 * size, 6, 24),
+    new three.MeshBasicMaterial({ color: 0xade5ff })
+  );
+  ward.add(rim);
+  ward.name = 'CombatWard';
+  ward.userData.__ttTokenDecoration = true;
+  return ward;
+}
+
+export function makeBow(size) {
+  const bow = new three.Group();
+  const points = [
+    new three.Vector3(0, -0.46, -0.11),
+    new three.Vector3(0, -0.29, -0.045),
+    new three.Vector3(0, 0, 0),
+    new three.Vector3(0, 0.29, -0.045),
+    new three.Vector3(0, 0.46, -0.11),
+  ].map((point) => point.multiplyScalar(size));
+  const string = new three.Line(
+    new three.BufferGeometry().setFromPoints([
+      points[0],
+      points[0].clone().lerp(points.at(-1), 0.5),
+      points.at(-1),
+    ]),
+    new three.LineBasicMaterial({ color: 0xe7dcbf })
+  );
+  string.name = 'BowString';
+  bow.add(
+    new three.Mesh(
+      new three.TubeGeometry(new three.CatmullRomCurve3(points), 16, 0.018 * size, 6),
+      new three.MeshStandardMaterial({ color: 0x9b622f, roughness: 0.72 })
+    ),
+    string
+  );
+  return finishProp(bow, 'EquippedWeapon');
+}
+
+export function positionBowString(bow, nock = null) {
+  const line = bow?.getObjectByName('BowString');
+  if (!line) return;
+  const vertices = line.geometry.getAttribute('position');
+  const center = new three.Vector3()
+    .fromBufferAttribute(vertices, 0)
+    .lerp(new three.Vector3().fromBufferAttribute(vertices, 2), 0.5);
+  if (nock) {
+    const pulled = bow.worldToLocal(nock.clone());
+    center.z = Math.min(center.z, Math.max(pulled.z, center.z - Math.abs(vertices.getY(2)) * 0.65));
+  }
+  vertices.setXYZ(1, center.x, center.y, center.z);
+  vertices.needsUpdate = true;
+}
+
+export function makeProjectile(kind, size) {
+  if (kind === 'bolt')
+    return new three.Mesh(
+      new three.SphereGeometry(size * 0.045, 10, 8),
+      new three.MeshBasicMaterial({ color: 0xa1cfff })
+    );
+  if (kind === 'thrown')
+    return new three.Mesh(
+      new three.IcosahedronGeometry(size * 0.055, 0),
+      new three.MeshStandardMaterial({ color: 0xaeb4be, metalness: 0.3 })
+    );
+  const arrow = new three.Group();
+  const shaft = new three.Mesh(
+    new three.CylinderGeometry(size * 0.007, size * 0.007, size * 0.35, 6),
+    new three.MeshStandardMaterial({ color: 0xa98b4d })
+  );
+  shaft.position.y = -size * 0.19;
+  const tip = new three.Mesh(
+    new three.ConeGeometry(size * 0.022, size * 0.052, 6),
+    new three.MeshStandardMaterial({ color: 0xc3ccd2, metalness: 0.25 })
+  );
+  tip.position.y = -size * 0.026;
+  arrow.add(shaft, tip);
+  return finishProp(arrow, 'CombatArrow');
+}
+
+export function releaseCombatProp(prop) {
+  if (!prop) return;
+  prop.removeFromParent();
+  prop.traverse((part) => {
+    part.geometry?.dispose();
+    const materials = Array.isArray(part.material) ? part.material : [part.material];
+    for (const material of materials) material?.dispose();
+  });
+}

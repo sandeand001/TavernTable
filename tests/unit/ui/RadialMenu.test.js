@@ -36,6 +36,8 @@ describe('Available token radial actions', () => {
     expect(buttons.map((button) => button.getAttribute('aria-label')).sort()).toEqual([
       'Actions',
       'Character Sheet',
+      'Combat poses',
+      'Combat practice',
       'Emotes',
     ]);
     expect(menu.root.querySelector('[data-action-id="rename"]')).toBeNull();
@@ -56,7 +58,16 @@ describe('Available token radial actions', () => {
       [...menu.root.querySelectorAll('path[data-action-id]')]
         .map((entry) => entry.getAttribute('aria-label'))
         .sort()
-    ).toEqual(['Actions', 'Character Sheet', 'Drop', 'Emotes', 'Lower', 'Raise']);
+    ).toEqual([
+      'Actions',
+      'Character Sheet',
+      'Combat poses',
+      'Combat practice',
+      'Drop',
+      'Emotes',
+      'Lower',
+      'Raise',
+    ]);
   });
 
   test('a flyer with hidden support reports that ground height is unavailable', () => {
@@ -127,37 +138,42 @@ describe('Available token radial actions', () => {
     }
   );
 
-  test('the expanded actions submenu keeps every target separated and keyboard accessible', () => {
-    menu.root
-      .querySelector('path[data-action-id="actions"]')
-      .dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+  test.each([
+    ['actions', 'action-sword-heavy'],
+    ['combat-practice', 'action-light-combo-preview'],
+    ['combat-poses', 'action-hold-cast-preview'],
+  ])(
+    'the %s submenu keeps every visible target separated and keyboard accessible',
+    (group, choice) => {
+      menu.root
+        .querySelector(`path[data-action-id="${group}"]`)
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+      const actions = MANUAL_ACTIONS.filter((entry) => entry.group === group && !entry.hidden);
+      expect(
+        [...menu.root.querySelectorAll('path[data-sub-action-id]')].map(
+          (entry) => entry.dataset.subActionId
+        )
+      ).toEqual(actions.map((entry) => entry.id));
+      const parentLabel = menu.root.querySelector(`.radial-sublabel[data-action-id="${group}"]`);
+      expect(parentLabel.style.visibility).toBe('hidden');
+      const angles = [...menu.root.querySelectorAll('.radial-submenu-icon')].map((icon) =>
+        Number.parseFloat(icon.style.getPropertyValue('--angle'))
       );
-    const actions = MANUAL_ACTIONS.filter((entry) => entry.group === 'actions');
-    expect(
-      [...menu.root.querySelectorAll('path[data-sub-action-id]')].map(
-        (entry) => entry.dataset.subActionId
-      )
-    ).toEqual(actions.map((entry) => entry.id));
-    const parentLabel = menu.root.querySelector('.radial-sublabel[data-action-id="actions"]');
-    expect(parentLabel.style.visibility).toBe('hidden');
-    const angles = [...menu.root.querySelectorAll('.radial-submenu-icon')].map((icon) =>
-      Number.parseFloat(icon.style.getPropertyValue('--angle'))
-    );
-    expect(angles).toHaveLength(actions.length);
-    for (let i = 1; i < angles.length; i++) {
-      expect(angles[i] - angles[i - 1]).toBeGreaterThanOrEqual(24 - 1e-8);
+      expect(angles).toHaveLength(actions.length);
+      for (let i = 1; i < angles.length; i++) {
+        expect(angles[i] - angles[i - 1]).toBeGreaterThanOrEqual(24 - 1e-8);
+      }
+      menu.root
+        .querySelector(`path[data-sub-action-id="${choice}"]`)
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+        );
+      expect(action).toHaveBeenCalledWith(expect.objectContaining({ actionId: choice }));
+      expect(parentLabel.style.visibility).toBe('');
     }
-    menu.root
-      .querySelector('path[data-sub-action-id="action-sword-heavy"]')
-      .dispatchEvent(
-        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-      );
-    expect(action).toHaveBeenCalledWith(
-      expect.objectContaining({ actionId: 'action-sword-heavy' })
-    );
-    expect(parentLabel.style.visibility).toBe('');
-  });
+  );
 
   test('an asynchronous result for a previous token cannot mark the current menu active', () => {
     const previous = { id: 'previous' };

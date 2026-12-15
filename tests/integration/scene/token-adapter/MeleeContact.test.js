@@ -40,7 +40,7 @@ function bladeVertices(weapon) {
       });
   });
   const bounds = new three.Box3().setFromPoints(points.map((point) => point.model));
-  const axe = ['axe', 'handaxe'].includes(weapon.userData.weaponVisual);
+  const axe = ['axe', 'handaxe', 'greataxe'].includes(weapon.userData.weaponVisual);
   const cutting = points.filter((point) =>
     axe
       ? point.model.x <= bounds.min.x + (bounds.max.x - bounds.min.x) * 0.05
@@ -205,6 +205,107 @@ function strikingSkin(root, limb) {
   return points;
 }
 
+test.each([
+  ['combat-blade-heavy-a', 'dodge', 'greatsword', 'knight'],
+  ['combat-blade-heavy-a', 'dodge', 'greatsword', 'female-archer'],
+  ['combat-blade-heavy-a', 'dodge', 'greataxe', 'mutant'],
+  ['combat-blade-heavy-a', 'whiff', 'greatsword', 'female-archer'],
+  ['combat-blade-heavy-a', 'whiff', 'greataxe', 'mutant'],
+  ['combat-blade-heavy-b', 'dodge', 'greataxe', 'knight'],
+  ['combat-blade-heavy-b', 'dodge', 'greataxe', 'mutant'],
+  ['combat-blade-heavy-b', 'dodge', 'greatsword', 'female-archer'],
+  ['combat-blade-heavy-c', 'dodge', 'greatsword', 'knight'],
+  ['combat-blade-heavy-c', 'dodge', 'greatsword', 'female-archer'],
+  ['combat-blade-heavy-c', 'dodge', 'greataxe', 'mutant'],
+  ['combat-unarmed-hook', 'dodge', null, 'knight'],
+  ['combat-unarmed-kick', 'dodge', 'sword', 'knight'],
+  ['combat-cast-touch', 'dodge', null, 'knight'],
+])(
+  '%s uses a checked stationary %s without a fake hit (%s, %s)',
+  async (id, response, style, type) => {
+    const f = await pair(type, style);
+    const command = getManualAction(id);
+    f.token.publicCombatStance = command.strike.weapons ? 'heavy' : style ? 'melee' : 'unarmed';
+    if (type !== 'knight') f.target.publicCombatStance = 'unarmed';
+    await f.adapter.syncCombatStances();
+    const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+    const placement = contact(f, style);
+    if (command.strike.limb) {
+      delete placement.weapon;
+      placement.limb = command.strike.limb;
+    }
+    const profile = response === 'whiff' ? 'whiff' : command.strike.evasion;
+    await f.adapter.playTokenAction(f.token, id, {
+      approved: true,
+      defence: {
+        ...placement,
+        result: 'miss',
+        actionId: command.strike.defence,
+        profile,
+      },
+    });
+    const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
+    expect(plan.defence.kind).toMatch(profile === 'whiff' ? /^whiff$/ : /^(hop|sway)/);
+    const action = f.data.actions[plan.key];
+    for (let frame = 0; plan.playing && frame < 360; frame++) {
+      stepHumanoid(f, 1 / 120);
+      if (id.startsWith('combat-blade-heavy-')) {
+        if (action.time === 0) expect(f.mesh.position.distanceTo(plan.position)).toBeLessThan(1e-6);
+        if (profile !== 'whiff')
+          expect(f.mesh.position.x).toBeGreaterThanOrEqual(plan.position.x - 1e-6);
+      }
+      expect(f.targetData.current).not.toMatch(/^combatHitReaction/);
+    }
+    expect(plan.playing).toBe(false);
+    expect(plan.impacted).toBe(true);
+    expect(f.token.world).toEqual(before.attacker);
+    expect(f.target.world).toEqual(before.target);
+  },
+  120000
+);
+
+test('a heavy cut faces a side target before the wind-up without turning the saved token', async () => {
+  const f = await pair('knight', 'greatsword');
+  f.token.publicCombatStance = 'heavy';
+  f.target.gridX = f.token.gridX;
+  f.target.gridY = f.token.gridY + 1;
+  f.target.world = { ...f.token.world, z: f.token.world.z + 1 };
+  f.target.facingAngle = -Math.PI / 2;
+  f.adapter._positionMesh(f.target.__threeMesh, f.target);
+  f.adapter.updateTokenOrientation(f.target, { record: false });
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+  const anchor = { ...f.token.world };
+  const facing = f.token.facingAngle;
+  await f.adapter.playTokenAction(f.token, 'combat-blade-heavy-b', {
+    approved: true,
+    contact: contact(f, 'greatsword'),
+  });
+  const state = f.adapter._getManualAnimationState(f.token);
+  while (state.preparation && state.preparation.elapsed + 1 / 120 < state.preparation.duration) {
+    stepHumanoid(f, 1 / 120);
+  }
+  const at = (name) =>
+    f.mesh.getObjectByName(`mixamorig${name}`).getWorldPosition(new three.Vector3());
+  const side = at('LeftArm').sub(at('RightArm')).normalize();
+  const front = side.cross(at('Spine2').sub(at('Spine')).normalize()).normalize();
+  expect(front.z).toBeGreaterThan(0.75);
+  const action = f.data.actions.combatBladeHeavyB;
+  const plan = state.combatPlacement;
+  expect(action.time).toBeCloseTo(0, 6);
+  let aimed;
+  for (let frame = 0; plan.playing && frame < 360; frame++) {
+    stepHumanoid(f);
+    if (action.time > 0 && action.time <= plan.recoveryStart) {
+      aimed ??= f.mesh.rotation.y;
+      expect(f.mesh.rotation.y).toBeCloseTo(aimed, 5);
+    }
+  }
+  expect(plan.impacted).toBe(true);
+  expect(f.token.world).toEqual(anchor);
+  expect(f.token.facingAngle).toBe(facing);
+}, 30000);
+
 test.each([-1, 1])('a high sway leans across the swing path (travel: %s)', async (travel) => {
   const f = await pair('knight', 'sword');
   const targetMesh = f.target.__threeMesh;
@@ -230,6 +331,125 @@ test.each([-1, 1])('a high sway leans across the swing path (travel: %s)', async
   const movement = bonePosition(sway.preview, 'Head').sub(start);
   expect(movement.z * travel).toBeGreaterThan(0.05);
   expect(movement.x).toBeGreaterThan(0);
+});
+
+test.each([
+  ['shield', 'sword', 'combat-blade-cycle-a'],
+  ['ward', 'sword', 'combat-blade-cycle-a'],
+  ['shield', 'greataxe', 'combat-blade-heavy-b'],
+])(
+  'a %s-attributed miss intercepts the %s edge instead of crossing skin',
+  async (profile, style, action) => {
+    const f = await pair('knight', style);
+    if (style === 'greataxe') f.token.publicCombatStance = 'heavy';
+    f.target.publicCombatStance = profile === 'shield' ? 'shield' : 'magic';
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 24; frame++) stepHumanoid(f, 1 / 60);
+    const vertices = bladeVertices(f.mesh.getObjectByName('EquippedWeapon'));
+    await f.adapter.playTokenAction(f.token, action, {
+      approved: true,
+      defence: {
+        ...contact(f, style),
+        result: 'miss',
+        actionId: 'combat-evasion',
+        profile,
+      },
+    });
+    const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
+    const before = { ...f.target.world };
+    for (let frame = 0; !plan.impacted && frame < 200; frame++) stepHumanoid(f, 1 / 120);
+    expect(plan.impacted).toBe(true);
+    const ward = profile === 'ward';
+    const shield = f.target.__threeMesh.getObjectByName(ward ? 'CombatWard' : 'EquippedShield');
+    expect(shield).toBeDefined();
+    const edgeOnPlate = vertices.some(({ mesh, local }) => {
+      const point = shield.worldToLocal(local.clone().applyMatrix4(mesh.matrixWorld));
+      return Math.hypot(point.x, point.y) < (ward ? 0.325 : 0.275) && Math.abs(point.z) < 0.035;
+    });
+    expect(edgeOnPlate).toBe(true);
+    if (!ward) {
+      const wrist = f.target.__threeMesh
+        .getObjectByName('mixamorigLeftHand')
+        .getWorldPosition(new three.Vector3());
+      const handle = shield.getObjectByName('ShieldHandle').getWorldPosition(new three.Vector3());
+      expect(shield.worldToLocal(wrist.clone()).z).toBeLessThan(-0.04);
+      expect(handle.distanceTo(wrist)).toBeLessThan(0.075);
+    }
+    expect(f.targetData.current).not.toMatch(/^combatHitReaction/);
+    expect(f.target.world).toEqual(before);
+    if (style === 'greataxe') {
+      for (let frame = 0; plan.playing && frame < 180; frame++) stepHumanoid(f, 1 / 120);
+      expect(plan.playing).toBe(false);
+      expect(f.data.current).toBe('combatHeavyIdle');
+      expect(f.target.world).toEqual(before);
+    } else {
+      f.adapter._cancelCombatContact(f.token);
+    }
+    if (ward) expect(f.target.__threeMesh.getObjectByName('CombatWard')).toBeUndefined();
+  },
+  120000
+);
+
+test.each([
+  ['combat-ranged-bow', 'bow', 'arrow', 'hit'],
+  ['combat-ranged-bow', 'bow', 'arrow', 'miss'],
+  ['combat-ranged-throw', 'dagger', 'thrown', 'hit'],
+  ['action-cast-quick', null, 'bolt', 'hit'],
+  ['combat-cast-double', null, 'bolt', 'miss'],
+])(
+  '%s with %s renders a %s for a finalized %s without moving either actor',
+  async (id, style, projectile, result) => {
+    const f = await pair('knight', style);
+    f.target.world.x = 8.5;
+    f.target.gridX = 8;
+    f.adapter._positionMesh(f.target.__threeMesh, f.target);
+    const start = { ...f.token.world };
+    const destination = { ...f.target.world };
+    const placement = {
+      targetId: f.target.id,
+      result,
+      origin: destination,
+      mapId: 'map-main',
+      facingAngle: f.target.facingAngle,
+      projectile,
+    };
+    await f.adapter.playTokenAction(f.token, id, {
+      approved: true,
+      ...(result === 'hit'
+        ? { contact: placement }
+        : { defence: { ...placement, actionId: 'combat-evasion', profile: 'upper' } }),
+    });
+    const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
+    const { prop } = plan.delivery;
+    let launched = false;
+    let reacted = false;
+    for (let frame = 0; plan.playing && frame < 480; frame++) {
+      stepHumanoid(f, 1 / 120);
+      launched ||= !!prop.parent && prop.position.x > start.x + 0.6;
+      reacted ||= f.targetData.current.startsWith('combatHitReaction');
+    }
+    expect(launched).toBe(true);
+    expect(plan.impacted).toBe(true);
+    expect(reacted).toBe(result === 'hit');
+    expect(prop.parent).toBeNull();
+    expect(f.token.world).toEqual(start);
+    expect(f.target.world).toEqual(destination);
+  },
+  120000
+);
+
+test('the shove attempt braces and recovers without moving or animating the target', async () => {
+  const f = await pair('knight', null);
+  const origin = { ...f.token.world };
+  const target = { ...f.target.world };
+  const previous = f.targetData.current;
+  await f.adapter.playTokenAction(f.token, 'action-shove-attempt', { approved: true });
+  expect(f.data.current).toBe('combatShoveAttempt');
+  for (let frame = 0; frame < 180; frame++) stepHumanoid(f, 1 / 60);
+  expect(f.data.current).toBe('idle');
+  expect(f.targetData.current).toBe(previous);
+  expect(f.token.world).toEqual(origin);
+  expect(f.target.world).toEqual(target);
 });
 
 test.each([
@@ -472,8 +692,68 @@ test('the standing cut clears the neutral caster on the real map facing the atta
   expect(f.target.world).toEqual(before.target);
 }, 120000);
 
+test.each(['a', 'b', 'c'])(
+  'light sword cut %s clears the facing caster and returns to guard without a hit reaction',
+  async (variant) => {
+    const f = await reviewPair(true, 'magic');
+    f.target.facingAngle = 0;
+    f.adapter.updateTokenOrientation(f.target, { record: false });
+    const before = { attacker: { ...f.token.world }, target: { ...f.target.world } };
+    const command = getManualAction(`combat-blade-light-${variant}`);
+    await f.adapter.playTokenAction(f.token, command.id, {
+      resolution: { targetId: f.target.id, result: 'miss' },
+      defence: {
+        ...contact(f, 'sword'),
+        result: 'miss',
+        actionId: command.strike.defence,
+        profile: command.strike.evasion,
+      },
+    });
+    const { combatPlacement: plan } = f.adapter._getManualAnimationState(f.token);
+    expect(plan.defence.kind).toMatch(/^(?:hop|sway)/);
+    const cutting = bladeVertices(f.mesh.getObjectByName('EquippedWeapon'));
+    const stride = Math.max(1, Math.ceil(cutting.length / 24));
+    const stencil = cutting.filter((_, index) => index % stride === 0);
+    const probes = [
+      0.08,
+      plan.prepareDuration,
+      plan.defence.peak - 1 / 60,
+      plan.defence.peak,
+      plan.defence.peak + 1 / 60,
+      plan.prepareDuration + plan.recoveryStart,
+    ].sort((a, b) => a - b);
+    let minimumGap = Infinity;
+    let probe = 0;
+    for (let frame = 0; plan.playing && frame < 360; frame++) {
+      stepHumanoid(f, 1 / 120);
+      expect(f.targetData.current).not.toMatch(/^combatHitReaction/);
+      const manual = f.adapter._getManualAnimationState(f.token);
+      const action = f.data.actions[plan.key];
+      const time = manual?.preparation?.elapsed ?? plan.prepareDuration + action.time;
+      if (time >= probes[probe]) {
+        probe++;
+        f.target.__threeMesh.updateMatrixWorld(true);
+        const points = stencil.map(({ local, mesh }) =>
+          local.clone().applyMatrix4(mesh.matrixWorld)
+        );
+        minimumGap = Math.min(minimumGap, measureBodyContact(points, f.target.__threeMesh).gap);
+      }
+    }
+    expect(probe).toBe(probes.length);
+    expect(minimumGap).toBeGreaterThan(0.02);
+    expect(plan.impacted).toBe(true);
+    expect(plan.playing).toBe(false);
+    expect(f.data.current).toBe('combatMeleeIdle');
+    expect(f.targetData.current).toBe('combatMagicIdle');
+    expect(f.targetData.mixer.timeScale).toBe(1);
+    expect(f.token.world).toEqual(before.attacker);
+    expect(f.target.world).toEqual(before.target);
+  },
+  120000
+);
+
 test.each(
-  ['cycle-a', 'cycle-b', 'b', 'c'].flatMap((variant) => [
+  ['cycle-a', 'cycle-b', 'b', 'c', 'light-a', 'light-b', 'light-c'].flatMap((variant) => [
     [variant, false],
     [variant, true],
   ])
@@ -575,12 +855,23 @@ test.each([
       .filter((variant) => style !== 'axe' || variant !== 'a')
       .map((variant) => [type, style, variant, 1 / 30, 'unarmed'])
   ),
+  ['knight', 'sword', 'light-a', 1 / 41, 'unarmed'],
+  ['mutant', 'sword', 'light-b', 0.047, 'unarmed'],
+  ['female-archer', 'sword', 'light-c', 0.071, 'unarmed'],
+  ['knight', 'greatsword', 'heavy-a', 1 / 41, 'unarmed'],
+  ['mutant', 'greataxe', 'heavy-a', 1 / 41, 'unarmed'],
+  ['mutant', 'greataxe', 'heavy-b', 0.047, 'unarmed'],
+  ['mutant', 'greataxe', 'heavy-c', 0.047, 'unarmed'],
+  ['female-archer', 'greatsword', 'heavy-b', 0.047, 'unarmed'],
+  ['female-archer', 'greatsword', 'heavy-c', 0.071, 'unarmed'],
+  ['knight', 'axe', 'heavy-b', 1 / 41, 'unarmed'],
 ])(
   '%s %s cut %s makes real blade/body contact with %s-second frames',
   async (type, style, variant, delta, defenderStance = null) => {
     const f = await pair(type, style);
+    const heavyGuard = variant.startsWith('heavy-') && style !== 'axe';
     if (defenderStance) {
-      f.token.publicCombatStance = 'melee';
+      f.token.publicCombatStance = heavyGuard ? 'heavy' : 'melee';
       f.target.publicCombatStance = defenderStance;
       await f.adapter.syncCombatStances();
       for (let frame = 0; frame < 30; frame++) {
@@ -634,7 +925,9 @@ test.each([
     expect(minimumGap).toBeLessThan(0.015);
     expect(penetrating).toBe(true);
     expect(reactionCount).toBe(1);
-    expect(f.data.current).toBe(defenderStance ? 'combatMeleeIdle' : 'idle');
+    expect(f.data.current).toBe(
+      heavyGuard ? 'combatHeavyIdle' : defenderStance ? 'combatMeleeIdle' : 'idle'
+    );
     expect(f.targetData.current).toBe(
       defenderStance === 'shield'
         ? 'combatShieldIdle'
@@ -658,6 +951,57 @@ function contact(f, style) {
     weapon: style,
   };
 }
+
+test.each([
+  ['female-archer', 'greatsword', 'a'],
+  ['mutant', 'greataxe', 'a'],
+  ['mutant', 'greataxe', 'b'],
+  ['knight', 'axe', 'c'],
+])('%s %s cut %s carries its edge through an unblocked hit', async (type, style, variant) => {
+  const f = await pair(type, style);
+  f.token.publicCombatStance = style === 'axe' ? 'melee' : 'heavy';
+  f.target.publicCombatStance = 'unarmed';
+  await f.adapter.syncCombatStances();
+  for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+  const weapon = f.mesh.getObjectByName('EquippedWeapon');
+  const command = getManualAction(`combat-blade-heavy-${variant}`);
+  const { impactTime, recoveryStart } = command.strike;
+  await f.adapter.playTokenAction(f.token, command.id, {
+    approved: true,
+    contact: contact(f, style),
+  });
+  const action = f.data.actions[command.animation.key];
+  const chest = f.mesh.getObjectByName('mixamorigSpine2');
+  const poseAt = (time) => {
+    for (let frame = 0; action.time < time - 1e-7 && frame < 300; frame++) stepHumanoid(f, 1 / 240);
+    expect(action.time).toBeGreaterThanOrEqual(time - 1e-7);
+    return {
+      edge: weapon.localToWorld(new three.Vector3(0, weapon.userData.bladeSpan, 0)),
+      shaft: new three.Vector3(0, 1, 0)
+        .transformDirection(weapon.matrixWorld)
+        .applyQuaternion(chest.getWorldQuaternion(new three.Quaternion()).invert()),
+    };
+  };
+  const incoming = poseAt(impactTime - 1 / 60);
+  const impact = poseAt(impactTime);
+  const immediate = poseAt(impactTime + 1 / 60);
+  const exit = [1 / 3, 2 / 3, 1].map((fraction) =>
+    poseAt(impactTime + (recoveryStart - impactTime) * fraction)
+  );
+  const followThrough = exit.at(-1);
+  const sweep = exit.reduce(
+    (distance, pose, index) =>
+      distance + pose.edge.distanceTo(index ? exit[index - 1].edge : impact.edge),
+    0
+  );
+  const travel = impact.edge.clone().sub(incoming.edge).normalize();
+  const projection = ({ edge }) => edge.clone().sub(impact.edge).dot(travel);
+  expect({
+    crossesImpact: projection(immediate) > 0.009,
+    continuesPastImpact: sweep > 0.15,
+    swingsRelativeToChest: impact.shaft.angleTo(followThrough.shaft) > Math.PI / 12,
+  }).toEqual({ crossesImpact: true, continuesPastImpact: true, swingsRelativeToChest: true });
+});
 
 test.each(['left', 'right'])(
   '%s misses keep the in-place cut without a fake approach or hit reaction',
@@ -708,10 +1052,19 @@ test('a dagger waits for the authored step instead of gliding through the plante
   expect(f.mesh.position.distanceTo(position)).toBeLessThan(1e-6);
 });
 
-test.each(['combat-blade-cycle-a', 'combat-unarmed-left', 'combat-unarmed-right'])(
+test.each([
+  ['combat-blade-cycle-a', 'dagger'],
+  ['combat-unarmed-left', 'dagger'],
+  ['combat-unarmed-right', null],
+])(
   '%s retreat retraces the authored approach instead of opposing its feet',
-  async (commandId) => {
-    const f = await pair('female-archer', commandId === 'combat-unarmed-right' ? null : 'dagger');
+  async (commandId, style) => {
+    const f = await pair('female-archer', style);
+    if (style === 'greatsword') {
+      f.token.publicCombatStance = 'heavy';
+      await f.adapter.syncCombatStances();
+      for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 60);
+    }
     const definition = getManualAction(commandId);
     const request = definition.strike.limb
       ? {
@@ -722,7 +1075,7 @@ test.each(['combat-blade-cycle-a', 'combat-unarmed-left', 'combat-unarmed-right'
           facingAngle: f.target.facingAngle,
           limb: definition.strike.limb,
         }
-      : contact(f, 'dagger');
+      : contact(f, style);
     await f.adapter.playTokenAction(f.token, commandId, {
       approved: true,
       contact: request,

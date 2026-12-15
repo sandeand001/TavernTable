@@ -6,11 +6,10 @@ import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
-import { getTokenCommand } from '../config/TokenCommandConfig.js';
 import { isAttackResponse, isCombatVisual } from '../entities/characters/combat/ActionVisuals.js';
 import { isWeaponVisual } from '../config/WeaponVisualCatalog.js';
 import { isDefenceRequest } from '../entities/characters/combat/DefensiveDecisions.js';
-import { COMBAT_STANCES } from '../config/HumanoidActionCatalog.js';
+import { COMBAT_STANCES, getManualAction } from '../config/HumanoidActionCatalog.js';
 import {
   CAVERN_SIDES,
   SHAPED_CAVERN_EXTERIOR_VERSION,
@@ -906,7 +905,7 @@ export function validatePlayerCommandResult(result, options = {}) {
 }
 
 export function validatePlayerVisual(entry, maps = null) {
-  const action = getTokenCommand(entry?.actionId);
+  const action = getManualAction(entry?.actionId);
   if (
     !only(entry, [
       'commandId',
@@ -927,10 +926,10 @@ export function validatePlayerVisual(entry, maps = null) {
     !/^[a-zA-Z0-9_-]{8,100}$/.test(entry.commandId) ||
     !id(entry.tokenId) ||
     !action ||
-    !['emotes', 'actions'].includes(action.group) ||
+    action.id !== entry.actionId ||
     (action.animation
       ? action.animation.key !== entry.animationKey
-      : !action.choices?.includes(entry.animationKey)) ||
+      : !('choices' in action && action.choices?.includes(entry.animationKey))) ||
     (entry.sceneRevision !== undefined && !revision(entry.sceneRevision)) ||
     (entry.charactersRevision !== undefined && !revision(entry.charactersRevision))
   )

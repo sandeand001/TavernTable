@@ -1696,16 +1696,23 @@ exchanges are not reversible with action Undo; manual DM corrections remain
 available afterward. Damage/HP and Shield's Magic Missile immunity remain manual.
 Removing a participant cancels the unplayed exchange explicitly in history,
 without inventing a hit/miss or leaving the decision window stuck.
-Broader attack families and matched shield/deflection choreography are still pending.
 For supported adjacent, standing, grounded hits, the displayed cutting edge or
 actual striking hand/foot skin is aligned to the target's posed skin using a bounded, clearance-checked visual
 lunge/turn. The authored impact pose is rendered even at uneven frame rates,
 then a trimmed hit reaction begins. Neither canonical placement/facing nor
 movement or Reaction resources change. Misses receive no paired hit reaction.
-The four reviewed automatic blade variants can pair a confirmed ordinary miss
-with stationary, height-matched evasion. The existing stat owner exposes AC
-contributions: avoidance is selected only below the known base/Dexterity threshold,
-not for a miss caused only by armor, a shield, magic or an unknown statblock AC.
+The reviewed blade and unarmed variants can pair a confirmed ordinary miss
+with stationary, height-matched evasion. Compatible one-handed sword attacks
+also draw from three light cuts with authored recoveries when the attacking
+weapon and displayed weapon are both swords. Greatswords, greataxes and the
+explicit two-handed battleaxe option use the authored one-handed heavy visuals
+for now. The full cuts and recoveries play before returning to guard; weapon
+grip requirements and damage are unchanged.
+Weaponless strikes can use a hook; armed unarmed strikes still use a kick.
+Avoidance is selected only below the known base/Dexterity threshold.
+When an equipped shield accounts for the miss, the blade stops against it
+and recoils. A miss caused by an active Shield spell can stop at a brief
+ward instead. Armor-only and unattributed misses use checked whiffs.
 Natural ones, incapacitated/prone/restrained/grappled defenders and zero walking
 speed never invent an active dodge; supported standing misses can instead use a
 checked attacker whiff while the target remains still. The stationary intent and
@@ -1715,7 +1722,7 @@ threat, with a small knee bend and planted feet, or an in-place hop for a
 lower sweep. Both are fitted to the actual weapon and defender proportions. The hop uses a
 whole-body takeoff, tuck and landing, temporarily leaving the entering guard
 before blending back to it.
-Both actors use one timeline; the actual metal sweep must clear the posed skin
+Both actors use one timeline; the actual weapon or striking-limb sweep must clear the posed skin
 by at least 0.02 tile throughout. Posed bounds filter out distant skin triangles
 before exact intersection tests. Misses aim close past the body rather than
 forcing a hit trajectory and then requiring a large escape. The defender's
@@ -1742,9 +1749,14 @@ the real limb extension, and the defender flinches at the exact contact frame.
 Unpaired misses keep the in-place strike and never borrow a hit lunge or hit reaction.
 Targeting rings/range outlines use depth-tested indicators beneath creature
 artwork, not foreground overlays; airborne/projection heights are retained.
-Damage/HP application remains manual. Other dodge directions, physical shield
-blocks, deflections, matched unarmed defences, unsupported natural attack families,
-ranged outcomes and spell-attack choreography remain future work.
+Supported single-target bow shots, throws and ranged spell attacks release
+a visible projectile on the authored action. A hit flinches when the
+projectile reaches the target; a miss goes clear or meets a shield/ward.
+Touch spell attacks use measured adjacent hand contact. Saving throws and
+multiple projectiles are not converted into a single attack result.
+Unsustained casters still return to their neutral combat idle. Shove shows
+the grounded attempt only; the contest/save and any push or prone result
+remain manual, as do damage and HP.
 AC-0 training targets still do not flinch on natural-1 misses; ordinary
 confirmed hits receive their hit reaction.
 Animations do not run for cancelled, failed or retried uses and are not yet

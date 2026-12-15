@@ -20,7 +20,12 @@ import {
   PRONE_TRANSITION_BLEND_SECONDS,
 } from '../../config/token-adapter/MannequinConfig.js';
 import { GameErrors } from '../../utils/error/ErrorHandler.js';
-import { COMBAT_STANCES, getManualAction } from '../../config/HumanoidActionCatalog.js';
+import {
+  COMBAT_STANCES,
+  getManualAction,
+  HEAVY_BLADE_ACTIONS,
+} from '../../config/HumanoidActionCatalog.js';
+import { prepareHeavyAttackBody } from './HeavyAttackBody.js';
 import {
   HUMANOID_HIPS,
   cloneHumanoidRig,
@@ -71,6 +76,7 @@ async function _setupAnimationSet(tokenEntry, container, config, templateBundle)
         }
       }
       adapter._applyWeaponGrip(tokenEntry);
+      adapter._applyShieldGrip(tokenEntry);
       return result;
     }
   }
@@ -662,6 +668,13 @@ async function _ensureTokenAnimation(tokenEntry, descriptor, { beforeApply } = {
     });
     clip.duration = 1;
   }
+  const heavy = HEAVY_BLADE_ACTIONS.find(({ animation }) => animation.key === descriptor.key);
+  if (heavy) {
+    const ready = await this._resolveAnimationClip(COMBAT_STANCES.heavy, null, data.clipOptions);
+    const model = await this._cloneTemplate(data.templateRoot);
+    if (!ready || !model) throw new Error('The heavy cut has no grounded body rig');
+    clip = prepareHeavyAttackBody(clip, ready, model, three, heavy.strike.entryDuration);
+  }
   if (descriptor.returnStep) clip = prepareReturnStep(clip, descriptor.returnStep, three);
   if (descriptor.stepApproach) {
     const step = await this._resolveAnimationClip(descriptor.stepApproach, null, data.clipOptions);
@@ -849,8 +862,46 @@ function _startPreparedTokenAction(
   return true;
 }
 
+function prepareBlockedStrike(adapter, data, definition, key, three) {
+  const marker = definition.strike.impactTime;
+  const source = data.actions[key].getClip();
+  const recoil = Math.max(0.28, marker * 0.65);
+  const alternate = data.current === `${key}Blocked0` ? 1 : 0;
+  const alias = `${key}Blocked${alternate}`;
+  const prior = data.actions[alias];
+  if (prior) {
+    prior.stop();
+    data.mixer.uncacheAction(prior.getClip());
+  }
+  const tracks = source.tracks.map((track) => {
+    const incoming = [
+      0,
+      ...Array.from(track.times).filter((time) => time > 0 && time < marker - 1e-6),
+    ];
+    const returning = [...incoming].reverse();
+    const sample = track.createInterpolant();
+    const result = track.clone();
+    const values = [...incoming, marker, ...returning].flatMap((time) =>
+      Array.from(sample.evaluate(time))
+    );
+    result.times = new Float32Array([
+      ...incoming,
+      marker,
+      ...returning.map((time) => marker + recoil * (1 - time / marker)),
+    ]);
+    result.values = new Float32Array(values);
+    return result;
+  });
+  const stopped = new three.AnimationClip(alias, marker + recoil, tracks);
+  const action = data.mixer.clipAction(stopped);
+  adapter._configureAction(action, definition.animation, three);
+  data.actions[alias] = action;
+  data.clips[alias] = stopped.duration;
+  return alias;
+}
+
 async function playTokenAction(tokenEntry, commandId, options = {}) {
-  const definition = getManualAction(commandId);
+  let definition = getManualAction(commandId);
   if (!definition) throw new Error(`Unknown manual action: ${commandId}`);
   if (this._getManualAnimationState(tokenEntry)?.furniturePlacement)
     throw new Error('Move the creature to stand up before playing a full-body action');
@@ -933,6 +984,33 @@ async function playTokenAction(tokenEntry, commandId, options = {}) {
     }
     if (definition.revertTo && !data.actions[definition.revertTo]) {
       throw new Error(`Manual action recovery is unavailable: ${definition.revertTo}`);
+    }
+    if (
+      definition.strike &&
+      paired &&
+      !paired.projectile &&
+      ['shield', 'ward'].includes(paired.profile)
+    ) {
+      playbackKey = prepareBlockedStrike(
+        this,
+        data,
+        definition,
+        playbackKey,
+        await this._getThree()
+      );
+      definition = {
+        ...definition,
+        strike: {
+          ...definition.strike,
+          recoveryStart: definition.strike.impactTime,
+          reverseStep: true,
+        },
+      };
+      requireGrounded();
+    }
+    if (HEAVY_BLADE_ACTIONS.some(({ id }) => id === commandId)) {
+      await this._prepareHeavyEdge(tokenEntry, playbackKey);
+      requireGrounded();
     }
     if (paired) {
       contact = await this._prepareCombatContact(tokenEntry, definition, playbackKey, paired);

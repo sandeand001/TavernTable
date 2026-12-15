@@ -31,7 +31,7 @@ import {
   campaignLandingForSupport,
   sceneActorPlacement,
 } from '../scene/token-adapter/SavedPlacements.js';
-import { getTokenCommand } from '../config/TokenCommandConfig.js';
+import { getManualAction } from '../config/HumanoidActionCatalog.js';
 import { nearbyDoors } from './CampaignDoors.js';
 import { findCoverWall, coverDestination } from './CampaignCover.js';
 import { COVER_POSES } from '../config/token-adapter/CoverMetrics.js';
@@ -1200,12 +1200,13 @@ export async function executePlayerCommand(
     };
   }
   if (command.kind === 'emote') {
-    const action = getTokenCommand(command.payload.actionId);
+    const { actionId } = command.payload;
+    const action = getManualAction(actionId);
     const saved = scene.creatures.find((entry) => entry.id === actor.id);
     const character = library.get(actor.characterSheetId);
     if (
       !action ||
-      !['emotes', 'actions'].includes(action.group) ||
+      action.id !== actionId ||
       !canPlayerEmote(saved, character, library, runtime.world)
     )
       throw gameplayError(
@@ -1213,7 +1214,8 @@ export async function executePlayerCommand(
         'emote-unavailable'
       );
     const animationKey =
-      action.animation?.key || action.choices?.find((key) => key === command.payload.animationKey);
+      action.animation?.key ||
+      ('choices' in action && action.choices?.find((key) => key === command.payload.animationKey));
     if (!animationKey || (action.animation && command.payload.animationKey !== undefined))
       throw gameplayError('Choose a canonical visual animation', 'invalid-emote');
     let next = scene;

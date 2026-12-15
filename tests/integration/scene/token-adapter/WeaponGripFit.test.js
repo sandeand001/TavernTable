@@ -2,6 +2,7 @@ import * as three from 'three';
 import {
   createHumanoidFixture,
   installHumanoidAssetFiles,
+  stepHumanoid,
 } from '../../../helpers/humanoid-fixture.js';
 
 let restoreFiles;
@@ -100,6 +101,7 @@ test.each([
   ['knight', 'sword'],
   ['mutant', 'axe'],
   ['female-archer', 'dagger'],
+  ['female-archer', 'greatsword'],
   ['mannequin', 'sword'],
   ['armored-knight', 'axe'],
   ['monk', 'dagger'],
@@ -188,3 +190,40 @@ test.each([
     )
   ).toBe(true);
 });
+
+test.each(['female-archer', 'mutant'])(
+  '%s holds a greatsword closer to the crossguard than the pommel without clipping the guard',
+  async (type) => {
+    const f = await createHumanoidFixture({ type, height: 0, animationKeys: ['idle'] });
+    fixtures.push(f);
+    f.token.publicWeaponVisual = 'greatsword';
+    f.token.publicCombatStance = 'heavy';
+    await f.adapter.refreshTokenWeapon(f.token);
+    await f.adapter.syncCombatStances();
+    for (let frame = 0; frame < 20; frame++) stepHumanoid(f, 1 / 30);
+
+    const weapon = f.mesh.getObjectByName('EquippedWeapon');
+    const vertices = [];
+    const inverse = weapon.matrixWorld.clone().invert();
+    weapon.traverse((part) => {
+      if (!part.isMesh) return;
+      const positions = part.geometry.getAttribute('position');
+      const transform = inverse.clone().multiply(part.matrixWorld);
+      for (let i = 0; i < positions.count; i++) {
+        vertices.push(
+          new three.Vector3().fromBufferAttribute(positions, i).applyMatrix4(transform)
+        );
+      }
+    });
+    const bounds = new three.Box3().setFromPoints(vertices);
+    const wing = (bounds.max.x - bounds.min.x) * 0.35;
+    const guard = Math.min(...vertices.filter(({ x }) => Math.abs(x) > wing).map(({ y }) => y));
+    const jointHeight = (part) =>
+      weapon.worldToLocal(
+        f.mesh.getObjectByName(`mixamorig${part}`).getWorldPosition(new three.Vector3())
+      ).y;
+
+    expect(guard).toBeLessThan(-bounds.min.y);
+    expect(jointHeight('RightHandIndex1')).toBeLessThan(guard);
+  }
+);

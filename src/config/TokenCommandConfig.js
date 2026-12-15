@@ -30,6 +30,22 @@ const DEFAULT_COMMANDS = [
     subActions: MANUAL_ACTIONS.filter((action) => action.group === 'actions' && !action.hidden),
   },
   {
+    id: 'combat-practice',
+    label: 'Combat practice',
+    description: 'Preview attack and equipment motions without resolving combat.',
+    icon: '\u2694\uFE0F',
+    accent: '#fdba74',
+    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'combat-practice'),
+  },
+  {
+    id: 'combat-poses',
+    label: 'Combat poses',
+    description: 'Preview reactions, ready poses, casts and recovery without applying conditions.',
+    icon: '\u26E8',
+    accent: '#a5b4fc',
+    subActions: MANUAL_ACTIONS.filter((action) => action.group === 'combat-poses'),
+  },
+  {
     id: 'take-flight',
     label: 'Take flight',
     description: 'Rise 5 feet, spending 5 feet of flying movement.',

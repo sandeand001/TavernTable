@@ -1,5 +1,9 @@
 import { characterActionOptions } from './actions.js';
-import { equippedWeaponVisual } from '../../../config/WeaponVisualCatalog.js';
+import {
+  combatStanceForCharacter,
+  equippedWeaponVisual,
+  isMeleeBladeVisual,
+} from '../../../config/WeaponVisualCatalog.js';
 import { copyRollSummary } from '../../../systems/dice/rollSummary.js';
 import { getManualAction } from '../../../config/HumanoidActionCatalog.js';
 
@@ -44,11 +48,18 @@ export function resolveMeleeAttack({
   visual = action.visual,
 }) {
   const selection = action.targetingSelection;
+  const definition = getManualAction(visual?.actionId);
+  const projectile = definition?.strike?.projectile;
   if (
     !action.roll?.attack ||
     !selection ||
     selection.manual ||
-    (selection.mode && selection.mode !== 'melee') ||
+    (!projectile &&
+      definition?.id !== 'combat-cast-touch' &&
+      selection.mode &&
+      selection.mode !== 'melee') ||
+    (projectile === 'bolt' &&
+      !/^\d+\s+(?:feet|foot)\b/i.test(library.catalog.get(action.spellEntryId)?.range ?? '')) ||
     selection.targets.length !== 1 ||
     selection.targets[0].count !== 1
   )
@@ -67,19 +78,30 @@ export function resolveMeleeAttack({
   const hit =
     summary.naturalD20 !== 1 && (summary.naturalD20 === 20 || summary.total >= armorClass);
   const result = { resolution: { targetId, result: hit ? 'hit' : 'miss' } };
-  const definition = getManualAction(visual?.actionId);
   let evasionProfile = definition?.strike?.evasion;
   if (!hit) {
     if (!definition?.strike?.defence) return result;
     const stats = library.stats(defender);
     const breakdown = stats.armorClassBreakdown;
-    if (
-      summary.naturalD20 === 1 ||
+    const unable =
+      library.rules.cannotTakeActions(defender) ||
+      defender.conditions.some((condition) => condition === 'restrained');
+    if (summary.naturalD20 === 1) evasionProfile = 'whiff';
+    else if (summary.total >= stats.armorClass && armorClass > stats.armorClass)
+      evasionProfile = 'ward';
+    else if (unable) evasionProfile = 'whiff';
+    else if (
+      breakdown.shield > 0 &&
+      summary.total >= stats.armorClass - breakdown.shield &&
+      summary.total < stats.armorClass &&
+      combatStanceForCharacter(defender, library) === 'shield'
+    )
+      evasionProfile = 'shield';
+    else if (
       breakdown.source === 'statblock' ||
       summary.total >= Math.min(stats.armorClass, 10 + breakdown.dexterity) ||
-      library.rules.cannotTakeActions(defender) ||
       !(stats.movementSpeeds.walk > 0) ||
-      defender.conditions.some((condition) => ['restrained', 'grappled'].includes(condition))
+      defender.conditions.includes('grappled')
     )
       evasionProfile = 'whiff';
   }
@@ -117,7 +139,9 @@ export function resolveMeleeAttack({
     defender.conditions.some((condition) =>
       ['prone', 'unconscious', 'petrified', 'paralyzed'].includes(condition)
     ) ||
-    (!limb && !['sword', 'axe', 'handaxe', 'dagger'].includes(weapon))
+    (!projectile && !limb && !isMeleeBladeVisual(weapon)) ||
+    (projectile === 'arrow' && weapon !== 'bow') ||
+    (definition?.strike?.weapons && !definition.strike.weapons.includes(weapon))
   )
     return result;
   if (!target.world || !['x', 'y', 'z'].every((axis) => Number.isFinite(target.world[axis])))
@@ -128,7 +152,7 @@ export function resolveMeleeAttack({
     origin: { ...target.world },
     mapId,
     facingAngle: target.facingAngle ?? 0,
-    ...(limb ? { limb } : { weapon }),
+    ...(projectile ? { projectile } : limb ? { limb } : { weapon }),
   };
   return {
     ...result,
