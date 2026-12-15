@@ -53,9 +53,7 @@ function run(action, ...args) {
     'gcloud',
     [
       'run',
-      'services',
-      action,
-      service,
+      ...(Array.isArray(action) ? action : ['services', action, service]),
       '--region=us-west1',
       `--project=${project}`,
       '--quiet',
@@ -152,6 +150,18 @@ function currentMain() {
   );
 }
 
+function stagedRevision({ status, spec }, image, previous) {
+  // At zero traffic latestReady can still point to the serving revision.
+  const candidate = status.latestCreatedRevisionName;
+  if (
+    !candidate?.startsWith(service + '-') ||
+    candidate === previous ||
+    spec.template.spec.containers[0].image !== image
+  )
+    throw new Error('Could not stage an isolated API revision');
+  return candidate;
+}
+
 async function publish(image) {
   if (
     !/^[a-f0-9]{40}$/.test(sha) ||
@@ -166,18 +176,23 @@ async function publish(image) {
   const version = await hosting();
   const previous = activeRevision();
   appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Before release: ${previous}, ${version}\n\n`);
-  const candidate = run(
-    'update',
-    `--image=${image}`,
-    '--no-traffic',
-    '--format=value(status.latestReadyRevisionName)'
+  run('update', `--image=${image}`, '--no-traffic');
+  const staged = JSON.parse(
+    run(
+      'describe',
+      '--format=json(status.latestCreatedRevisionName,spec.template.spec.containers[0].image)'
+    )
   );
-  if (
-    !candidate.startsWith(service + '-') ||
-    candidate === previous ||
-    activeRevision() !== previous
-  )
-    throw new Error('Could not stage an isolated API revision');
+  const candidate = stagedRevision(staged, image, previous);
+  const revision = JSON.parse(
+    run(
+      ['revisions', 'describe', candidate],
+      '--format=json(status.conditions[].type,status.conditions[].status)'
+    )
+  );
+  if (!revision.status.conditions.some((c) => c.type === 'Ready' && c.status === 'True'))
+    throw new Error('Staged revision is not ready');
+  if (activeRevision() !== previous) throw new Error('Unexpected traffic change during staging');
   if (!currentMain())
     return console.log('Superseded by newer main; leaving candidate at zero traffic');
   await promote({
@@ -218,4 +233,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { promote, verifySite };
+module.exports = { promote, verifySite, stagedRevision };

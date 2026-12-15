@@ -1,6 +1,19 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { promote } = require('../../tools/cloud/pilot-release.js');
+const { promote, stagedRevision } = require('../../tools/cloud/pilot-release.js');
+
+test('zero traffic keeps latestReady on the previous revision until promotion', () => {
+  const status = {
+    latestReadyRevisionName: 'taverntable-api-test-old',
+    latestCreatedRevisionName: 'taverntable-api-test-new',
+  };
+  const spec = { template: { spec: { containers: [{ image: 'tested' }] } } };
+  const previous = status.latestReadyRevisionName;
+  assert.equal(stagedRevision({ status, spec }, 'tested', previous), 'taverntable-api-test-new');
+  assert.throws(() => stagedRevision({ status, spec }, 'other', previous), /isolated/);
+  status.latestCreatedRevisionName = previous;
+  assert.throws(() => stagedRevision({ status, spec }, 'tested', previous), /isolated/);
+});
 
 function rollout(...failures) {
   const steps = [];
