@@ -290,7 +290,10 @@ test('a deterministic static-only package contains only reachable code, approved
   );
   const hosting = JSON.parse(await fs.readFile(path.join(f.out('first'), 'firebase.json'), 'utf8'));
   assert.equal(hosting.hosting.public, 'public');
-  assert.equal(hosting.hosting.rewrites, undefined);
+  const [fallback] = hosting.hosting.rewrites;
+  assert.equal(fallback.destination, '/current.html');
+  assert.match(`/releases/${first.release}/index.html`, new RegExp(fallback.regex));
+  assert.doesNotMatch(`/releases/${first.release}/src/main.js`, new RegExp(fallback.regex));
   assert.equal(hosting.firestore, undefined);
   assert.equal(hosting.storage, undefined);
   assert.equal(hosting.hosting.redirects[0].destination, `/releases/${first.release}/index.html`);
