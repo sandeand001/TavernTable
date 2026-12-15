@@ -411,6 +411,11 @@ export function mappedWindowView(world, passage, mapId) {
     ...(passage.window.maxCreatureSize ? { maxCreatureSize: passage.window.maxCreatureSize } : {}),
   };
   if (exterior) return view;
+  if (passage.building.castleRoom) {
+    const niche = world.getMapGeometry(mapId).getVolume(passage.building.nicheId);
+    if (!niche) throw new Error('The mapped castle window lost its room-side opening');
+    return { ...view, frameBoundsFeet: niche.bounds };
+  }
   const map = world.getMap(mapId);
   const angle = { north: 0, east: -Math.PI / 2, south: Math.PI, west: Math.PI / 2 }[end.side];
   const pane = map.terrain.placeables.find(
@@ -633,16 +638,17 @@ export function validateLogicalPassages(passages, maps, connections = []) {
     }
     if (buildingWindow) {
       const owner = byId.get(passage.building?.ownerMapId);
+      const castleRoom = passage.building?.castleRoom === true;
+      const inside = byId.get(passage.ends[1].mapId);
       const spec = owner?.terrain.geometry?.structures?.find(
         (entry) => entry.id === passage.building?.structureId
       );
       const aperture = owner?.terrain.geometry?.volumes?.find(
         (volume) => volume.id === passage.building?.apertureId
       );
-      const niche = owner?.terrain.geometry?.volumes?.find(
+      const niche = (castleRoom ? inside : owner)?.terrain.geometry?.volumes?.find(
         (volume) => volume.id === passage.building?.nicheId
       );
-      const inside = byId.get(passage.ends[1].mapId);
       const validPoint = (value, map) =>
         only(value, ['x', 'y', 'z']) &&
         ['x', 'y', 'z'].every((axis) => Number.isFinite(value[axis])) &&
@@ -651,13 +657,21 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         value.x < map.grid.cols * 5 &&
         value.z < map.grid.rows * 5;
       if (
-        !only(passage.building, ['ownerMapId', 'structureId', 'floor', 'apertureId', 'nicheId']) ||
+        !only(passage.building, [
+          'ownerMapId',
+          'structureId',
+          'floor',
+          'apertureId',
+          'nicheId',
+          'castleRoom',
+        ]) ||
         !identifier(passage.building.ownerMapId) ||
         !identifier(passage.building.structureId) ||
         !identifier(passage.building.apertureId) ||
         !identifier(passage.building.nicheId) ||
-        spec?.building?.interiorMode !== 'separate' ||
-        !buildingLevels(spec).some((level) => level.id === passage.building.floor) ||
+        (!castleRoom &&
+          (spec?.building?.interiorMode !== 'separate' ||
+            !buildingLevels(spec).some((level) => level.id === passage.building.floor))) ||
         passage.ends[0].mapId !== owner.id ||
         aperture?.operation !== 'subtract' ||
         niche?.operation !== 'subtract' ||
@@ -681,7 +695,31 @@ export function validateLogicalPassages(passages, maps, connections = []) {
         (passage.window.maxCreatureSize !== undefined &&
           !TARGET_CREATURE_SIZES.includes(passage.window.maxCreatureSize)) ||
         passage.window.sillFeet < 0 ||
-        passage.window.heightFeet <= 0 ||
+        passage.window.heightFeet <= 0
+      )
+        invalid();
+      if (castleRoom) {
+        const { structureId, apertureId, floor } = passage.building;
+        const { sillFeet, heightFeet, facade, quarterTurns, maxCreatureSize } = passage.window;
+        if (
+          !inside.castleRoom ||
+          floor !== 0 ||
+          quarterTurns !== 0 ||
+          !['medium', 'small'].includes(maxCreatureSize) ||
+          !structureId.startsWith(`${owner.id}:alder-exterior-solid:`) ||
+          apertureId !== `${structureId}:opening:0` ||
+          !owner.terrain.geometry.volumes.some(
+            ({ id, operation }) => id === structureId && operation === 'add'
+          ) ||
+          !niche.id.startsWith(`${inside.id}:`) ||
+          !niche.id.endsWith(':casement-opening') ||
+          !near(sillFeet, niche.bounds.min.y) ||
+          sillFeet + heightFeet > niche.bounds.max.y + 1e-5 ||
+          !near(facade.y + sillFeet, aperture.bounds.min.y) ||
+          !near(facade.y + sillFeet + heightFeet, aperture.bounds.max.y)
+        )
+          invalid();
+      } else if (
         passage.window.sillFeet + passage.window.heightFeet >
           (getHearthfoldVillageSupport(spec)?.interiorWallHeightFeet?.[passage.building.floor] ??
             buildingLevelHeight(spec, passage.building.floor)) ||
@@ -689,10 +727,10 @@ export function validateLogicalPassages(passages, maps, connections = []) {
           passage.window.facade.y -
             spec.baseFeet -
             buildingLevelElevation(spec, passage.building.floor)
-        ) > 1e-5
+        ) > 1e-5 ||
+        !validMappedWindowGeometry(passage, owner, inside, spec, aperture, niche)
       )
         invalid();
-      if (!validMappedWindowGeometry(passage, owner, inside, spec, aperture, niche)) invalid();
     }
     ids.add(passage.id);
     if (portal) for (const index of [0, 1]) ids.add(portalPassageId(passage.id, index));

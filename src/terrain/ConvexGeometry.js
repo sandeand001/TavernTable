@@ -73,7 +73,8 @@ function cleanPolygon(points) {
 function faceFromPoints(points, interior) {
   let vertices = cleanPolygon(points);
   if (vertices.length < 3) return null;
-  const edge = minus(vertices[1], vertices[0]);
+  // Test collinearity in feet, not in square feet, so small but valid faces survive reconstruction.
+  const edge = unit(minus(vertices[1], vertices[0]));
   let normal;
   for (let i = 2; i < vertices.length; i++) {
     const candidate = cross(edge, minus(vertices[i], vertices[0]));

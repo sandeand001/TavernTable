@@ -570,9 +570,12 @@ the approved well centres and check swept actor clearance across maps, not just
 landings. Test both directions again after loading the original furnishings.
 Click the stair tread or opening itself; do not add a visible spiral marker.
 The host validates travel without sending an unseen board to the player.
-The Alder 02 review uses its checksum-pinned source export. The v3 finish
-revision aligns high windows between piers and places banners and tapestries
-in clear bays; the v2 design remains intact. A closed cross-room doorway
+The Alder 02 review uses its checksum-pinned source export. The Great Hall
+uses matched arched windows and heraldic hangings in three equally spaced
+pairs between the piers, with paired hunting tapestries in the end bays.
+Two matching bays flank the recessed, fixed stained-glass rose on the throne
+axis. The rose is not a travel opening. The source packets remain intact.
+A closed cross-room doorway
 projects its own clickable opening, not the hidden destination map. Reuse
 the boundary-wall cutaway on the actual room footprint, including its piers,
 glazing and wall-mounted scenery, not the padded grid edge. Active room
@@ -582,10 +585,49 @@ The receiving-to-hall entrance uses the fitted native arched surround,
 heraldry, and two iron-banded leaves. Both leaves swing toward the hall on
 the same saved door state. Do not widen the connection or use this ceremonial
 treatment on the separate pantry door.
+For the native exterior, map the real unscaled thresholds to the enlarged
+rooms without projecting neighboring room geometry into the outer ward.
+Face curtain-turret doors into the courtyard, clear of the joined walls.
+Keep each native turret's silhouette and footprint. Alder uses its six
+turret guardrooms and interior stairs for all five curtain walks, with paired
+doors from both gate turrets onto the higher gate deck. There are no outside
+stair flights, contrasting approach pads, or ramps beside the main gate.
+Fit both the rendered masonry and collision to the actual door openings,
+connect each interior landing to the measured deck height, and preserve
+continuous support across native wall bays. Test with a sprite starting
+in the courtyard and returning through the working doors.
+Fit the turret's arched iron leaves to the round bases and the braced
+timber leaves into continuous stone reveals at the rectangular deck exits.
+Fit the timber header to the stone reveal separately from the walking opening
+so the gate-turret frame stays under the deck. Align the entrance knight
+statues to face the approach, using the model's actual visor and sword as
+the front reference rather than the source yaw.
+Hang both types to open away from the circular landing, leaving the full
+standing floor selectable around the guarded well. The original portcullis
+travels in the gate vault, not above the battlements; use the wall lever beside the courtyard arch to
+raise or lower it. Fit its lowered edge to the native road sill and its
+top beam past the arch crown; the raised grate must still clear a walking
+creature without projecting through the gate deck.
+Keep each open turret top on the same board as the ward. Use the exposed
+stone deck built into the battlements, without the coplanar timber floor.
+Extend the interior stairs to a fitted iron-banded hatch that opens clear of the
+landing, supports a creature when closed, and can be reached from below.
+Terminate the last handrail under the closed lid, with a supporting end post.
+Match the Great Hall's exterior rhythm to the three mirrored interior pairs:
+one upper sill line, matching arched surrounds, and two rear arches flanking
+the fixed rose. Retain the native buttresses and smaller adjoining roofs.
+Use the smaller usable opening to qualify travel: two Hall casements support
+Medium creatures, and the others have recessed lintels for Small and Tiny
+travel, as in the other stock arches. Use stone in exterior blind bays.
+The iron cellar lid uses the compact stair's real well, shares normal door
+controls, and supports a creature when closed.
 Run `npm run manual:design:browser -- --grep "Alder Court keeps the revised hall"`
 with the private asset configuration to verify native fixtures, host/player
 travel, the unseen-room check, wall restoration while orbiting, and durable
 reopening in a disposable campaign.
+Use `--grep "Alder native ward reaches"` for the turret route and gate deck.
+Use `--grep "Alder native ward renders"` for the native exterior, mapped
+entrances and the cellar lid.
 The approach grounds are not the finished native exterior. The open cellar
 stairwell is not a working hatch, and final lighting and visual review remain
 separate.

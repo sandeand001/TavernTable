@@ -44,6 +44,7 @@ import { GameErrors } from '../../utils/error/ErrorHandler.js';
 import { isHearthfoldBuilding } from '../../terrain/generation/HearthfoldCottage.js';
 import { isHearthfoldCityWall } from '../../terrain/HearthfoldCityWalls.js';
 import { hearthfoldBuildingInteriorSpec } from '../../campaigns/HearthfoldBuildingView.js';
+import { alderGateModels } from '../../campaigns/HearthfoldAlderFittings.js';
 import { buildConstructionDetails } from './ConstructionDetails.js';
 import { updateLogicalPassageMarkers } from './LogicalPassageMarkers.js';
 import {
@@ -319,14 +320,14 @@ export class TerrainRebuilder {
     for (const spec of specs)
       if (spec.id.includes(':shape:detail:') || spec.id.startsWith('exterior:wall:'))
         dungeonBoundary?.structureIds.add(spec.id);
+    const portcullises =
+      activeMap?.terrain.portcullises ?? alderGateModels(gm.campaignWorld, activeMap?.id);
     const assets = this._prepareConstructionAssets({
       scene,
       specs,
+      portcullises,
       three: threeNs,
-      worldUnitsPerFoot:
-        specs.length || activeMap?.terrain.portcullises?.length
-          ? gm.spatial.tileWorldSize / 5
-          : null,
+      worldUnitsPerFoot: specs.length || portcullises.length ? gm.spatial.tileWorldSize / 5 : null,
       visibleLayers: gm.terrainEngine?.visibleLayers ?? null,
       modelAssetCache: gm.modelAssetCache,
     });
@@ -350,6 +351,9 @@ export class TerrainRebuilder {
       publicNativeBuildingModelsReady(activeMap, gm.placeableMeshPool)
         ? new Set(activeMap?.terrain.nativeBuildingVolumeIds ?? [])
         : new Set();
+    const exteriorSolids = activeMap?.terrain.geometry?.volumes.some(({ id }) =>
+      id.startsWith(`${activeMap.id}:alder-exterior-solid:`)
+    );
     const caveClimbVertices = [];
     const nativeStairVertices = [];
     const smithyFixtureVertices = [];
@@ -372,10 +376,15 @@ export class TerrainRebuilder {
       nativeChapelFloorReady ||
       nativeVillageReady ||
       publicNativeVolumes.size ||
+      exteriorSolids ||
       stairOpenings.length ||
       footprint ||
       tileCoverage.size
         ? (source, points) => {
+            if (exteriorSolids && source?.id?.startsWith(`${activeMap.id}:alder-exterior-solid:`)) {
+              preservePicking(points, villagePickingVertices);
+              return [];
+            }
             if (publicNativeVolumes.has(source?.id)) {
               preservePicking(points, villagePickingVertices);
               return [];
@@ -914,14 +923,12 @@ export class TerrainRebuilder {
   _prepareConstructionAssets({
     scene,
     specs,
+    portcullises = [],
     three,
     worldUnitsPerFoot,
     visibleLayers,
     modelAssetCache,
   }) {
-    const gm = this.gameManager;
-    const portcullises =
-      gm.campaignWorld?.getMapSnapshot?.(gm.campaignMapId)?.terrain.portcullises || [];
     const candidates = specs.filter(
       (spec) =>
         isVillageExterior(spec) ||

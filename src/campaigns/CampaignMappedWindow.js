@@ -2,6 +2,7 @@ import { planConnection } from './CampaignConnections.js';
 import { mappedWindowConnection, mappedWindowView } from './CampaignLogicalPassages.js';
 import { openingSurfaceGrip } from './CampaignSurfaceClimb.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
+import { mapGeometryObstacles } from './PhysicalMapQueries.js';
 
 function rotate(point, turns) {
   switch (turns) {
@@ -27,7 +28,7 @@ function mappedWindowWorld(world, passage, options) {
     options.mapId === outsideId && options.geometry
       ? options.geometry
       : world.getMapGeometry(outsideId);
-  const snapshot = sourceGeometry.save();
+  const castleRoom = passage.building.castleRoom === true;
   const prefix = passage.building.structureId;
   const representations = new Set([
     `${prefix}-native-representation-block`,
@@ -35,20 +36,24 @@ function mappedWindowWorld(world, passage, options) {
     `${prefix}-native-tavern-representation-main`,
     `${prefix}-native-tavern-representation-wing`,
   ]);
-  const exteriorGeometry = new TerrainGeometry({
-    widthFeet: outside.grid.cols * 5,
-    depthFeet: outside.grid.rows * 5,
-    getTerrainHeightFeet: (x, z) =>
-      (outside.terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] *
-        outside.terrain.worldElevationUnit *
-        5) /
-      outside.grid.tileWorldSize,
-  });
-  // The exterior stand-in fills a different location, not the mapped interior.
-  exteriorGeometry.load({
-    ...snapshot,
-    volumes: snapshot.volumes.filter((volume) => !representations.has(volume.id)),
-  });
+  let exteriorGeometry = sourceGeometry;
+  if (!castleRoom) {
+    const snapshot = sourceGeometry.save();
+    exteriorGeometry = new TerrainGeometry({
+      widthFeet: outside.grid.cols * 5,
+      depthFeet: outside.grid.rows * 5,
+      getTerrainHeightFeet: (x, z) =>
+        (outside.terrain.heights[Math.floor(z / 5)][Math.floor(x / 5)] *
+          outside.terrain.worldElevationUnit *
+          5) /
+        outside.grid.tileWorldSize,
+    });
+    // The exterior stand-in fills a different location, not the mapped interior.
+    exteriorGeometry.load({
+      ...snapshot,
+      volumes: snapshot.volumes.filter((volume) => !representations.has(volume.id)),
+    });
+  }
   const local = (map, point) => {
     const unit = map.grid.tileWorldSize / 5;
     return { x: point.x * unit, y: point.y * unit, z: point.z * unit };
@@ -101,6 +106,7 @@ function mappedWindowWorld(world, passage, options) {
       : {}),
   });
   const proxy = Object.create(world);
+  const insideObstacles = new Map();
   proxy.toCampaignPosition = (mapId, point) =>
     mapId === insideId
       ? transform(world.toCampaignPosition(mapId, point))
@@ -123,10 +129,23 @@ function mappedWindowWorld(world, passage, options) {
       ...(options.mapId === id && options.geometry ? { geometry: options.geometry } : {}),
       ...(options.mapId === id && options.coverBounds ? { coverBounds: options.coverBounds } : {}),
     });
+    const active = live(insideId);
+    // Other enlarged castle rooms do not occupy space outside this casement.
+    const roomSolids = castleRoom
+      ? [
+          ...mapGeometryObstacles(
+            inside,
+            active.geometry ?? world.getMapGeometry(insideId),
+            insideObstacles
+          ),
+          ...(active.coverBounds ?? inside.terrain.coverBounds ?? []).map((cover) =>
+            world.toCampaignBounds(insideId, cover)
+          ),
+        ]
+      : world.getObstacles(active);
     return [
       ...world.getObstacles({ ...live(outsideId), geometry: exteriorGeometry }),
-      ...world
-        .getObstacles(live(insideId))
+      ...roomSolids
         // The real facade already supplies the mapped window's boundary collision.
         .filter((entry) => !entry.outsideInteriorFootprint && !entry.interiorBoundary)
         .map(solid),

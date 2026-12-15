@@ -386,6 +386,20 @@ export function buildSurfaceRange({
       }
       const standingHeight = Math.max(current.heightFeet, support.heightFeet);
       const radius = SURFACE_BODY_RADIUS_FEET;
+      const from = { x: currentX, y: standingHeight, z: currentZ };
+      const to = { x: targetX, y: standingHeight, z: targetZ };
+      const flatLanding =
+        distanceMetric === 'physical' &&
+        !curved &&
+        (current.layerId === 'stairs' || support.layerId === 'stairs') &&
+        Math.abs(current.heightFeet - support.heightFeet) < 1e-7;
+      // Fractional landing points must not be joined across an open well.
+      if (
+        flatLanding &&
+        !target.directGoal &&
+        !clearFloorSegment({ ...floorContext, distanceMetric }, from, to)
+      )
+        continue;
       const body = {
         min: {
           x: Math.min(currentX, targetX) - radius,
@@ -400,6 +414,7 @@ export function buildSurfaceRange({
       };
       const clear =
         target.directGoal ||
+        flatLanding ||
         (curved
           ? geometry.isGroundSpaceClear(body, standingHeight + MAX_STEP_HEIGHT_FEET)
           : geometry.isSpaceClear(body));
@@ -411,8 +426,8 @@ export function buildSurfaceRange({
               Math.abs(targetX - currentX) > 1e-7 &&
               Math.abs(targetZ - currentZ) > 1e-7)) &&
           geometry.isSweptSpaceClear?.(
-            { x: currentX, y: standingHeight, z: currentZ },
-            { x: targetX, y: standingHeight, z: targetZ },
+            from,
+            to,
             radius,
             standingHeight,
             standingHeight + bodyHeightFeet,
@@ -422,8 +437,8 @@ export function buildSurfaceRange({
         !(
           (current.layerId === 'stairs' || support.layerId === 'stairs') &&
           geometry.isSweptGroundSpaceClear?.(
-            { x: currentX, y: standingHeight, z: currentZ },
-            { x: targetX, y: standingHeight, z: targetZ },
+            from,
+            to,
             radius,
             standingHeight,
             standingHeight + bodyHeightFeet,

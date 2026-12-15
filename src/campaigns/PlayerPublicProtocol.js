@@ -5,6 +5,7 @@ import { COMPACT_STAIR_PROFILE } from './CampaignConnectionGeometry.js';
 import { validateSavedPlacement, samePlacement } from '../scene/token-adapter/SavedPlacements.js';
 import { PLAYER_COMMAND_KINDS } from './PlayerCommandProtocol.js';
 import { CONSTRUCTION_MATERIALS } from '../config/biome/ConstructionPalettes.js';
+import { ALDER_GRATE_FIT } from '../config/assets/HearthfoldAlderTurretAssets.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
 import { CAVERN_BIOME_KEYS, PLANNED_INTERIOR_BIOMES } from '../config/biome/BiomeConstants.js';
 import { getTokenCommand } from '../config/TokenCommandConfig.js';
@@ -207,18 +208,25 @@ export function validatePlayerAssets(assets) {
             'positionFeet',
             'angleRadians',
             'scaleFeet',
+            'heightScale',
             'dropFeet',
             'center',
           ]) ||
           !id(gate.id) ||
           gates.has(gate.id) ||
-          gate.modelKey !== 'hearthfold-defences-portcullis-large-01' ||
+          !['hearthfold-defences-portcullis-large-01', ALDER_GRATE_FIT.modelKey].includes(
+            gate.modelKey
+          ) ||
           !point(gate.positionFeet) ||
           !point(gate.center) ||
           !Number.isFinite(gate.angleRadians) ||
           !Number.isFinite(gate.scaleFeet) ||
           gate.scaleFeet <= 0 ||
           gate.scaleFeet > 1000000 ||
+          (gate.heightScale !== undefined &&
+            (!Number.isFinite(gate.heightScale) ||
+              gate.heightScale <= 0 ||
+              gate.heightScale > 2)) ||
           !Number.isFinite(gate.dropFeet) ||
           gate.dropFeet <= 0 ||
           gate.dropFeet > 1000000
@@ -399,7 +407,7 @@ export function validatePlayerAssets(assets) {
   }
   for (const door of assets.doorPanels || []) {
     if (
-      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor']) ||
+      !only(door, ['id', 'mapIds', 'cells', 'render', 'hallDoor', 'turretDoor', 'hatch']) ||
       (door.render !== undefined && typeof door.render !== 'boolean') ||
       !id(door.id) ||
       doorIds.has(door.id) ||
@@ -414,21 +422,48 @@ export function validatePlayerAssets(assets) {
     )
       invalid('The public door panel is invalid');
     const hallDoor = door.hallDoor;
+    const fittedDoor = hallDoor ?? door.turretDoor;
     if (
-      hallDoor !== undefined &&
-      (!only(hallDoor, ['pointFeet', 'angleRadians', 'widthFeet', 'heightFeet', 'open']) ||
-        door.mapIds.some((mapId) => !maps.get(mapId).castleRoom) ||
-        !point(hallDoor.pointFeet) ||
-        !Number.isFinite(hallDoor.angleRadians) ||
-        !Number.isFinite(hallDoor.widthFeet) ||
-        hallDoor.widthFeet <= 0 ||
-        hallDoor.widthFeet > 20 ||
-        !Number.isFinite(hallDoor.heightFeet) ||
-        hallDoor.heightFeet <= 0 ||
-        hallDoor.heightFeet > 20 ||
-        typeof hallDoor.open !== 'boolean')
+      fittedDoor !== undefined &&
+      (!only(fittedDoor, [
+        'pointFeet',
+        'angleRadians',
+        'widthFeet',
+        'heightFeet',
+        'open',
+        ...(hallDoor ? [] : ['style']),
+      ]) ||
+        (hallDoor
+          ? door.turretDoor !== undefined ||
+            door.mapIds.some((mapId) => !maps.get(mapId).castleRoom)
+          : !['arched', 'square'].includes(fittedDoor.style)) ||
+        !point(fittedDoor.pointFeet) ||
+        !Number.isFinite(fittedDoor.angleRadians) ||
+        !Number.isFinite(fittedDoor.widthFeet) ||
+        fittedDoor.widthFeet <= 0 ||
+        fittedDoor.widthFeet > 20 ||
+        !Number.isFinite(fittedDoor.heightFeet) ||
+        fittedDoor.heightFeet <= 0 ||
+        fittedDoor.heightFeet > 20 ||
+        typeof fittedDoor.open !== 'boolean')
     )
-      invalid('The public Great Hall door appearance is invalid');
+      invalid('The public fitted door appearance is invalid');
+    const hatch = door.hatch;
+    if (
+      hatch !== undefined &&
+      (fittedDoor !== undefined ||
+        !only(hatch, ['bounds', 'open', 'hingeAtMinZ']) ||
+        (hatch.hingeAtMinZ !== undefined && typeof hatch.hingeAtMinZ !== 'boolean') ||
+        !only(hatch.bounds, ['min', 'max']) ||
+        !point(hatch.bounds.min) ||
+        !point(hatch.bounds.max) ||
+        !['x', 'y', 'z'].every((axis) => hatch.bounds.max[axis] > hatch.bounds.min[axis]) ||
+        typeof hatch.open !== 'boolean' ||
+        door.mapIds.some(
+          (mapId) => !maps.get(mapId).castleRoom && !mapId.endsWith(':alder-exterior')
+        ))
+    )
+      invalid('The public castle hatch appearance is invalid');
     doorIds.add(door.id);
   }
   const obstacles = (assets.doorPanels || []).flatMap((door) => door.cells);

@@ -235,6 +235,19 @@ function supportedGroundApproach(gm, point) {
   return { ...point, y: support.heightWorld };
 }
 
+function onCompactFlight(gm, token, connection) {
+  if (connection.stairProfile !== COMPACT_STAIR_PROFILE || token.flightActive) return false;
+  const support = gm.campaignWorld.findLocalSupport(token.mapId, token.world, {
+    geometry: gm.terrainEngine.geometry,
+    clearanceFeet: 5,
+  });
+  return (
+    !!support &&
+    Math.abs(support.heightWorld - token.world.y) < 1e-5 &&
+    (support.id.startsWith(`${connection.id}:step-`) || support.id === `${connection.id}:landing`)
+  );
+}
+
 function logicalPassageOption(gm, token, passage, action) {
   const mapId = gm.campaignMapId;
   const portal = passage.kind === 'portal';
@@ -331,7 +344,7 @@ function logicalPassageOption(gm, token, passage, action) {
         (Math.max(...['x', 'y', 'z'].map((axis) => Math.abs(token.world[axis] - point[axis]))) *
           5) /
         map.grid.tileWorldSize;
-      if (distanceFeet > 5 + 1e-6)
+      if (distanceFeet > 5 + 1e-6 && !onCompactFlight(gm, token, passage))
         return {
           ...option,
           allowed: false,
@@ -691,6 +704,7 @@ export function getConnectionTravelOption(gm, token, id, { action = 'cross' } = 
     if (
       !token.openingHold &&
       !token.surfaceHold &&
+      !onCompactFlight(gm, token, connection) &&
       (connectionEntryDistance(gm.campaignWorld, connection, source.mapId, token.world, {
         travelMode: getTokenTravelMode(token),
         mapId: gm.campaignMapId,

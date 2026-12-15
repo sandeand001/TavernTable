@@ -2,34 +2,71 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { webcrypto } from 'node:crypto';
 import { TextDecoder } from 'node:util';
-import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
+import { Box3, Vector3 } from 'three';
 import CampaignWorld from '../../../src/campaigns/CampaignWorld.js';
 import { decodeScene, encodeScene } from '../../../src/campaigns/CampaignScene.js';
 import {
   campaignToMapFeet,
+  mapFeetToCampaign,
   mapFeetToLocalWorld,
 } from '../../../src/campaigns/CampaignCoordinates.js';
-import { prepareHearthfoldCastleLayout } from '../../../src/campaigns/HearthfoldCastleAssembly.js';
-import { loadRevisedAlderCourt } from '../../../src/campaigns/HearthfoldCastleSources.js';
+import {
+  attachAlderTurretRooms,
+  prepareHearthfoldCastleLayout,
+} from '../../../src/campaigns/HearthfoldCastleAssembly.js';
+import {
+  loadHearthfoldCastleSource,
+  loadRevisedAlderCourt,
+} from '../../../src/campaigns/HearthfoldCastleSources.js';
+import {
+  alderExteriorParts,
+  attachAlderExterior,
+  prepareAlderExteriorLayout,
+} from '../../../src/campaigns/HearthfoldAlderExterior.js';
+import { logicalPassageEndpoint } from '../../../src/campaigns/CampaignLogicalPassageTravel.js';
 import { playerRenderAssets } from '../../../src/campaigns/PlayerPresentation.js';
 import { validatePlayerAssets } from '../../../src/campaigns/PlayerPublicProtocol.js';
 import { TerrainEngine } from '../../../src/terrain/TerrainEngine.js';
-import { pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
+import { clipCell, createBoxCell, pointInsideSolid } from '../../../src/terrain/ConvexGeometry.js';
+import { MAX_STEP_HEIGHT_FEET } from '../../../src/config/TokenMovementConfig.js';
+import { planPhysicalSurfaceMovement } from '../../../src/entities/creatures/movement/PhysicalSurfaceMovement.js';
+import { samplePhysicalMovement } from '../../../src/entities/creatures/physicalMovementPath.js';
+import { navigationGeometry } from '../../../src/entities/creatures/movement/surfaceGeometry.js';
+import {
+  ALDER_GATE,
+  ALDER_TURRET_DOOR,
+  alderGateCells,
+  alderGateView,
+  alderTurretDoorView,
+} from '../../../src/campaigns/HearthfoldAlderFittings.js';
+import { hearthfoldGateControls } from '../../../src/campaigns/HearthfoldGatehouse.js';
+import { nearbyDoors } from '../../../src/campaigns/CampaignDoors.js';
+import { getConnectionTravelOption } from '../../../src/campaigns/CampaignTravel.js';
+import PublicPlayerLocation from '../../../src/campaigns/PublicPlayerLocation.js';
+import { castleRoomBoundaryWalls } from '../../../src/scene/terrain/BoundaryWallCutaway.js';
 import { doorLeafCells, physicalDoorCells } from '../../../src/campaigns/CampaignDoors.js';
 import { hearthfoldHallDoorView } from '../../../src/campaigns/HearthfoldHallDoor.js';
+import { installAlderCellarHatch } from '../../../src/campaigns/HearthfoldCellarHatch.js';
+import { alderCasementFlightPoint } from '../../../src/campaigns/HearthfoldAlderWindows.js';
+import { HEARTHFOLD_CHAPEL_KIT } from '../../../src/config/assets/HearthfoldAssets.js';
 import { fixture } from '../../helpers/buildingDesignFixtures.js';
 
 const root = path.resolve(__dirname, '..', '..', '..');
 let source;
+let nativeExterior;
 beforeAll(async () => {
   globalThis.TextDecoder ??= TextDecoder;
-  source = await loadRevisedAlderCourt({
+  const options = {
     crypto: webcrypto,
     fetchResource: async (url) => {
       const bytes = await fs.readFile(path.join(root, ...url.split('/')));
       return { ok: true, arrayBuffer: async () => Uint8Array.from(bytes).buffer };
     },
-  });
+  };
+  [source, nativeExterior] = await Promise.all([
+    loadRevisedAlderCourt(options),
+    loadHearthfoldCastleSource('court', options),
+  ]);
 });
 
 function assemble() {
@@ -75,49 +112,63 @@ test('Alder 02 has the enlarged, tall hall with native banquet groups, no upper 
   ).toEqual(['Receiving & waiting', 'Serving pantry']);
 });
 
-test('the hall side bays keep the mounted decoration and high glazing clear of the piers', () => {
-  const { scene } = assemble();
+test('the hall matches the high arched windows and livery across both sides and around the throne', () => {
+  const { scene, context } = assemble();
   const hall = scene.maps.find(({ name }) => name === 'Great Hall');
-  const firstRoom = source.rooms.find(({ id }) => id === 'hall');
-  const left = Math.min(...firstRoom.points.map(([x]) => x)) / 0.3;
-  const right = Math.max(...firstRoom.points.map(([x]) => x)) / 0.3;
-  const wallDressing = hall.terrain.geometry.volumes
-    .filter(({ id }) => /:pier:|:glazing$|:livery:\d+$/.test(id))
-    .map(({ id, bounds }) => ({ id, ...bounds }));
-  const fittings = source.parts.filter(
-    ({ room, name }) => room === 'hall' && name === 'HF_Cas_Tapestry_Hunt_01'
+  const world = CampaignWorld.fromScene(scene, context);
+  const { volumes } = hall.terrain.geometry;
+  const arches = volumes.filter(({ id }) => /:hall:window:\d+:surround$/.test(id));
+  const piers = volumes.filter(({ id }) => id.includes(':pier:'));
+  expect(arches).toHaveLength(8);
+  expect(volumes.some(({ id }) => /:livery:|:glazing$/.test(id))).toBe(false);
+  const meters = (point) => {
+    const { x, y, z } = mapFeetToCampaign(hall, point);
+    return new Vector3(x, y, z).multiplyScalar(0.3);
+  };
+  const boxAt = ({ bounds: { min, max } }) => new Box3(meters(min), meters(max));
+  const sizes = arches.map((item) => {
+    const box = boxAt(item);
+    for (const pier of piers) expect(box.intersectsBox(boxAt(pier))).toBe(false);
+    const { x, y, z } = box.getSize(new Vector3());
+    return [Math.max(x, z), y, box.min.y].map((n) => n.toFixed(5)).join(',');
+  });
+  expect(new Set(sizes).size).toBe(1);
+  const centers = arches.map((item) => boxAt(item).getCenter(new Vector3()));
+  const position = (entry) =>
+    meters({
+      x: (entry.gridX + entry.gridOffsetX + 0.5) * 5,
+      y: (entry.heightOffset * 5) / hall.grid.tileWorldSize,
+      z: (entry.gridY + entry.gridOffsetY + 0.5) * 5,
+    });
+  const heraldry = placeablesOn(world, hall, 'HF_Cas_Tapestry_Heraldic_01').map(position);
+  const hunts = placeablesOn(world, hall, 'HF_Cas_Tapestry_Hunt_01').map(position);
+  const sorted = (points, axis) =>
+    points.map((point) => +point[axis].toFixed(5)).sort((a, b) => a - b);
+  for (const side of [(p) => p.x < 1, (p) => p.x > 17]) {
+    expect(sorted(centers.filter(side), 'z')).toEqual([19.5, 25.5, 31.5]);
+    expect(sorted(heraldry.filter(side), 'z')).toEqual(sorted(centers.filter(side), 'z'));
+    expect(sorted(hunts.filter(side), 'z')).toEqual([13.5, 36.75]);
+  }
+  const rear = (point) => point.z > 38;
+  expect(sorted(centers.filter(rear), 'x')).toEqual([5, 13]);
+  expect(sorted(heraldry.filter(rear), 'x')).toEqual([5, 13]);
+  expect(new Set(sorted(heraldry, 'y')).size).toBe(1);
+
+  const roses = hall.terrain.placeables.filter(
+    ({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.roseWindow
   );
-  expect(fittings).toHaveLength(4);
-  for (const { position, quaternion, name } of fittings) {
-    const original = source.models.find(({ source: src }) => src === name);
-    const box = new Box3(new Vector3(...original.min), new Vector3(...original.max)).applyMatrix4(
-      new Matrix4().compose(
-        new Vector3(...position),
-        new Quaternion(...quaternion),
-        new Vector3(1, 1, 1)
-      )
-    );
-    const localFeet = (point) => campaignToMapFeet(hall, point.divideScalar(0.3));
-    wallDressing.push({ id: name, min: localFeet(box.min), max: localFeet(box.max) });
-  }
-  const wallX = (x) => campaignToMapFeet(hall, { x, y: 0, z: 0 }).x;
-  for (const side of [left, right].map(wallX)) {
-    const bayItems = wallDressing.filter(
-      ({ min, max }) => Math.abs((min.x + max.x) / 2 - side) < 2.5
-    );
-    expect(bayItems.some(({ id }) => id.endsWith(':glazing'))).toBe(true);
-    const conflicts = bayItems.flatMap((first, index) =>
-      bayItems
-        .slice(index + 1)
-        .filter((second) =>
-          ['y', 'z'].every(
-            (axis) => first.max[axis] >= second.min[axis] && second.max[axis] >= first.min[axis]
-          )
-        )
-        .map((second) => [first.id, second.id])
-    );
-    expect(conflicts).toEqual([]);
-  }
+  expect(roses).toHaveLength(1);
+  const center = position(roses[0]);
+  const [throne] = placeablesOn(world, hall, 'HF_Cas_Throne_Royal_01');
+  expect(center.x).toBeCloseTo(position(throne).x);
+  expect(Math.cos(roses[0].angleRadians)).toBeCloseTo(-1);
+  const walls = world.getMapGeometry(hall.id).getSolidCells();
+  const stoneAt = (z) => {
+    const point = campaignToMapFeet(hall, { x: center.x / 0.3, y: center.y / 0.3, z: z / 0.3 });
+    return walls.some(({ bounds, planes }) => pointInsideSolid(point, { ...bounds, planes }));
+  };
+  expect(stoneAt(38.91)).toBe(false);
+  expect(stoneAt(38.995)).toBe(true);
 });
 
 test('all reviewed doors and all three real stair flights cross between supported rooms in both directions', () => {
@@ -178,6 +229,59 @@ test('only the ceremonial entrance swings two leaves clear of the aisle while re
   const collision = physicalDoorCells(reopened, savedDoor);
   expect(occupied(collision, at(0, 5, 0))).toBe(false);
   expect(occupied(collision, at(view.widthFeet * 0.46, view.heightFeet * 0.95, 0))).toBe(true);
+});
+
+test('the cellar stair has a supported guard around its open upper well', () => {
+  const { scene, context } = assemble();
+  const world = CampaignWorld.fromScene(scene, context);
+  const stair = world.getConnections().find(({ id }) => id.endsWith(':cellar-stair'));
+  const upper = world.getMapGeometry(stair.ends[1].mapId);
+  const posts = upper.save().volumes.filter(({ id }) => id.includes(':well-guard:post-'));
+  expect(posts.length).toBeGreaterThan(2);
+  for (const {
+    bounds: { min, max },
+  } of posts)
+    expect(
+      upper
+        .getSolidSpansAt((min.x + max.x) / 2, (min.z + max.z) / 2)
+        .some(({ bottom, top }) => bottom < -0.05 && top >= 0)
+    ).toBe(true);
+  expect(stair.feature.volumeIds.some((id) => id.includes(':lower-guard:rail-'))).toBe(true);
+});
+
+test('the iron cellar hatch seals and supports the well until opened and preserves the stair connection', () => {
+  const { scene, context } = assemble();
+  const id = installAlderCellarHatch(scene);
+  const world = CampaignWorld.fromScene(scene, context);
+  const stair = world.getConnections().find(({ id }) => id.endsWith(':cellar-stair'));
+  const hatch = world.getInteriorHatches().find((entry) => entry.id === id);
+  const upper = world.getMapSnapshot(hatch.mapId);
+  const point = mapFeetToLocalWorld(upper, {
+    x: (hatch.bounds.min.x + hatch.bounds.max.x) / 2 + 1.5,
+    y: hatch.bounds.max.y,
+    z: (hatch.bounds.min.z + hatch.bounds.max.z) / 2,
+  });
+  expect(world.findLocalSupport(upper.id, point)?.id).toBe(`hatch:${id}`);
+  const route = (instance, index) => {
+    const end = stair.ends[index];
+    return instance.planConnection(
+      stair.id,
+      end.mapId,
+      mapFeetToLocalWorld(instance.getMapSnapshot(end.mapId), end.positionFeet)
+    );
+  };
+  expect(() => route(world, 1)).toThrow(/closed opening/i);
+  expect(
+    playerRenderAssets(world, upper.id).doorPanels.find((door) => door.id === id).hatch.open
+  ).toBe(false);
+  world.setDoorState(id, { open: true });
+  const reopened = CampaignWorld.fromScene(
+    decodeScene(encodeScene(world.save(), context), context),
+    context
+  );
+  expect(reopened.getInteriorHatches().find((entry) => entry.id === id).open).toBe(true);
+  expect(route(reopened, 0).targetMapId).toBe(stair.ends[1].mapId);
+  expect(route(reopened, 1).targetMapId).toBe(stair.ends[0].mapId);
 });
 
 test('the open library and intake share a board and retain the expanded 60 and 24 case collections', () => {
@@ -246,4 +350,680 @@ test('an authored or occupied map is not replaced when preparing the revised cas
   const before = JSON.stringify(scene);
   expect(() => prepareHearthfoldCastleLayout(scene, context, source)).toThrow(/blank/i);
   expect(JSON.stringify(scene)).toBe(before);
+});
+
+test('the native courtyard preserves garrison support and opens the actual gate and distinct intake postern', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const plan = prepareAlderExteriorLayout(scene, context, nativeExterior);
+  const [outside] = plan.maps;
+  const world = CampaignWorld.fromScene(plan, context);
+  const geometry = world.getMapGeometry(outside.id);
+  const clearanceAt = (x, z, maxFloorFeet = 0.65) => {
+    const point = campaignToMapFeet(outside, { x: x / 0.3, y: 0, z: z / 0.3 });
+    const floor = geometry.findSupport(point.x, point.z, {
+      belowFeet: maxFloorFeet,
+      clearanceFeet: 5,
+    });
+    if (!floor) return false;
+    return geometry.isGroundSpaceClear(
+      {
+        min: { x: point.x - 0.5, y: floor.heightFeet + 1e-5, z: point.z - 0.5 },
+        max: { x: point.x + 0.5, y: floor.heightFeet + 5, z: point.z + 0.5 },
+      },
+      floor.heightFeet + MAX_STEP_HEIGHT_FEET
+    );
+  };
+  const gate = [-17, -16, -15, -14, -13];
+  const postern = [13.5, 14.5, 15.5, 16, 16.5];
+  expect(gate.map((z) => [z, clearanceAt(10, z, MAX_STEP_HEIGHT_FEET)])).toEqual(
+    gate.map((z) => [z, true])
+  );
+  expect(postern.map((z) => [z, clearanceAt(-1.5, z)])).toEqual(postern.map((z) => [z, true]));
+  expect(clearanceAt(15, -15)).toBe(false);
+  const intake = alderExteriorParts(nativeExterior).find(
+    ({ position: [x, y, z] }) => x === -2 && y === 0 && z === 16
+  );
+  expect(intake.name).toBe('HF_Cas_Body_Postern_01');
+  expect(
+    nativeExterior.recipe.exterior.find(
+      ({ position: [x, y, z] }) => x === -2 && y === 0 && z === 16
+    ).name
+  ).toBe('HF_Cas_Body_Straight_01');
+});
+
+test('all six native turret base doors face the courtyard without moving the tower footprints', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const [outside] = prepareAlderExteriorLayout(scene, context, nativeExterior).maps;
+  const originals = new Map(
+    nativeExterior.models.map(({ source, modelKey }) => [source, modelKey])
+  );
+  const stacks = new Map();
+  const pieces = nativeExterior.recipe.exterior.filter(({ name }) =>
+    /^HF_Cas_Tower_Round_Base_/.test(name)
+  );
+  const near = (a, b) => Math.abs(a - b) < 1e-6;
+  for (const {
+    name,
+    position: [x, y, z],
+  } of pieces) {
+    const [placement] = outside.terrain.placeables.filter((entry) => {
+      if (entry.modelKey !== originals.get(name)) return false;
+      const position = mapFeetToCampaign(outside, {
+        x: (entry.gridX + 0.5 + entry.gridOffsetX) * 5,
+        y: (entry.heightOffset * 5) / outside.grid.tileWorldSize,
+        z: (entry.gridY + 0.5 + entry.gridOffsetY) * 5,
+      });
+      return near(position.x * 0.3, x) && near(position.y * 0.3, y) && near(position.z * 0.3, z);
+    });
+    expect(placement).toBeDefined();
+    const stack = `${x},${z}`;
+    stacks.set(stack, placement.angleRadians);
+  }
+  const [ward] = nativeExterior.recipe.site.wards;
+  const xs = ward.points.map(([x]) => x);
+  const zs = ward.points.map(([, z]) => z);
+  const blocked = [];
+  for (const [center, angle] of stacks) {
+    const [x, z] = center.split(',').map(Number);
+    // Both sides of the native south-facing door mouth must clear the 1.2 m curtain half-depth.
+    for (const offset of [-0.65, 0.65]) {
+      const px = x + offset * Math.cos(angle) - 2.68 * Math.sin(angle);
+      const pz = z - offset * Math.sin(angle) - 2.68 * Math.cos(angle);
+      if (
+        px <= Math.min(...xs) + 1.2 ||
+        px >= Math.max(...xs) - 1.2 ||
+        pz <= Math.min(...zs) + 1.2 ||
+        pz >= Math.max(...zs) - 1.2
+      )
+        blocked.push(center);
+    }
+  }
+  expect(stacks.size).toBe(6);
+  expect(blocked).toEqual([]);
+});
+
+test('the entrance knights face arrivals without shifting their original plinths', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const [outside] = prepareAlderExteriorLayout(scene, context, nativeExterior).maps;
+  const statues = outside.terrain.placeables.filter(({ modelKey }) =>
+    modelKey.includes('statue-knight')
+  );
+  const originals = nativeExterior.recipe.exterior.filter(
+    ({ name }) => name === 'HF_Cas_Statue_Knight_01'
+  );
+  expect(statues).toHaveLength(2);
+  for (const [index, statue] of statues.entries()) {
+    const position = mapFeetToCampaign(outside, {
+      x: (statue.gridX + 0.5 + statue.gridOffsetX) * 5,
+      y: (statue.heightOffset * 5) / outside.grid.tileWorldSize,
+      z: (statue.gridY + 0.5 + statue.gridOffsetY) * 5,
+    });
+    for (const [axis, coordinate] of ['x', 'y', 'z'].entries())
+      expect(position[coordinate] * 0.3).toBeCloseTo(originals[index].position[axis], 6);
+    expect(Math.sin(statue.angleRadians)).toBeCloseTo(0, 6);
+    expect(Math.cos(statue.angleRadians)).toBeCloseTo(-1, 6);
+  }
+});
+
+function nativeTurretWorld() {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const interiors = prepareHearthfoldCastleLayout(scene, context, source);
+  const exterior = prepareAlderExteriorLayout(scene, context, nativeExterior);
+  const plan = attachAlderExterior(interiors, exterior, nativeExterior, source, context);
+  attachAlderTurretRooms(plan, nativeExterior, context);
+  const world = CampaignWorld.fromScene(decodeScene(encodeScene(plan, context), context), context);
+  return { world, outside: world.getMapSnapshot(plan.view.mapId) };
+}
+
+test('all six stone turret roofs have a supporting iron hatch and a two-way stair beneath it', () => {
+  const { world, outside } = nativeTurretWorld();
+  expect(
+    outside.terrain.placeables.some(({ modelKey }) => modelKey.includes('tower-floor-round'))
+  ).toBe(false);
+  const roofs = world.getInteriorHatches().filter(({ mapId }) => mapId === outside.id);
+  expect(roofs).toHaveLength(6);
+  for (const hatch of roofs) {
+    const stair = world.getConnections(outside.id).find(({ id }) => `${id}:hatch` === hatch.id);
+    expect(stair.kind).toBe('stairs');
+    const [below, above] = stair.ends;
+    expect(above.mapId).toBe(outside.id);
+    const lower = world.getMapSnapshot(below.mapId);
+    const rail = lower.terrain.geometry.volumes.filter(({ id }) =>
+      id.startsWith(`${stair.id}:lower-guard:`)
+    );
+    expect(rail.length).toBeGreaterThan(1);
+    const lidUnderside = outside.originFeet.y + hatch.bounds.min.y;
+    for (const part of rail)
+      expect(lower.originFeet.y + part.bounds.max.y).toBeLessThan(lidUnderside);
+    const point = mapFeetToLocalWorld(outside, {
+      x: (hatch.bounds.min.x + hatch.bounds.max.x) / 2,
+      y: hatch.bounds.max.y,
+      z: (hatch.bounds.min.z + hatch.bounds.max.z) / 2,
+    });
+    expect(world.findLocalSupport(outside.id, point, { clearanceFeet: 5 })?.id).toBe(
+      `hatch:${hatch.id}`
+    );
+    expect(() =>
+      world.planConnection(stair.id, below.mapId, mapFeetToLocalWorld(lower, below.positionFeet))
+    ).toThrow();
+    world.setDoorState(hatch.id, { open: true });
+    expect(
+      world.findLocalSupport(outside.id, point, { surfaceId: `hatch:${hatch.id}` })
+    ).toBeNull();
+    assertCrossing(world, stair, below, above);
+    assertCrossing(world, stair, above, below);
+    world.setDoorState(hatch.id, { open: false });
+  }
+}, 60000);
+
+test('a sprite can walk up to and operate a closed turret hatch from the stair below', () => {
+  const { world, outside } = nativeTurretWorld();
+  const stair = world
+    .getConnections(outside.id)
+    .find(({ id }) => id.endsWith(':turret-front-west-roof'));
+  const [approach] = stair.ends;
+  const lower = world.getMapSnapshot(approach.mapId);
+  const hatch = world.getInteriorHatches().find(({ id }) => id === `${stair.id}:hatch`);
+  const reachable = stair.pathFeet.findLast(
+    ({ y }) => y < outside.originFeet.y + hatch.bounds.min.y - 6
+  );
+  const goal = campaignToMapFeet(lower, reachable);
+  const geometry = navigationGeometry({
+    campaignWorld: world,
+    campaignMapId: lower.id,
+    spatial: { tileWorldSize: lower.grid.tileWorldSize },
+    terrainEngine: { geometry: world.getMapGeometry(lower.id) },
+  });
+  const climb = planPhysicalSurfaceMovement({
+    geometry,
+    start: approach.positionFeet,
+    goal,
+    mapId: lower.id,
+    allowanceFeet: 30,
+  });
+  expect(climb.status).toBe('complete');
+  const spot = mapFeetToLocalWorld(lower, climb.endpoint);
+  expect(nearbyDoors(world, { mapId: lower.id, world: spot }).map(({ id }) => id)).toContain(
+    hatch.id
+  );
+  world.setDoorState(hatch.id, { open: true });
+  expect(world.planConnection(stair.id, lower.id, spot).targetMapId).toBe(outside.id);
+  const rider = { id: 'roof-visitor', type: 'knight', mapId: lower.id, world: spot };
+  const controls = {
+    campaignMapId: lower.id,
+    placedTokens: [rider],
+    characterServices: { combat: { active: false, moves: new Map() }, library: {} },
+    token3DAdapter: { isMovementInProgress: () => false },
+  };
+  expect(
+    getConnectionTravelOption(
+      {
+        ...controls,
+        campaignWorld: world,
+        terrainEngine: { geometry: world.getMapGeometry(lower.id) },
+      },
+      rider,
+      stair.id
+    ).allowed
+  ).toBe(true);
+  const publicWorld = new PublicPlayerLocation(playerRenderAssets(world, lower.id));
+  expect(
+    getConnectionTravelOption(
+      {
+        ...controls,
+        campaignWorld: publicWorld,
+        terrainEngine: { geometry: publicWorld.getMapGeometry(lower.id) },
+        playerInput: { commands: { availability: () => ({ allowed: true }) } },
+      },
+      rider,
+      stair.id
+    )
+  ).toMatchObject({ allowed: true, hostValidated: true });
+}, 30000);
+
+test('a sprite can walk around the open roof well and across it when the hatch shuts', () => {
+  const { world, outside } = nativeTurretWorld();
+  const stair = world
+    .getConnections(outside.id)
+    .find(({ id }) => id.endsWith(':turret-gate-west-roof'));
+  const hatch = world.getInteriorHatches().find(({ id }) => id === `${stair.id}:hatch`);
+  const center = {
+    x: (hatch.bounds.min.x + hatch.bounds.max.x) / 2,
+    y: hatch.bounds.max.y,
+    z: (hatch.bounds.min.z + hatch.bounds.max.z) / 2,
+  };
+  const farSide = { ...center, z: center.z - 5.9 };
+  const geometry = navigationGeometry({
+    campaignWorld: world,
+    campaignMapId: outside.id,
+    spatial: { tileWorldSize: outside.grid.tileWorldSize },
+    terrainEngine: { geometry: world.getMapGeometry(outside.id) },
+  });
+  const walk = (start, goal) =>
+    planPhysicalSurfaceMovement({
+      geometry,
+      start,
+      goal,
+      mapId: outside.id,
+      allowanceFeet: 30,
+    }).status;
+  world.setDoorState(hatch.id, { open: true });
+  const patrol = planPhysicalSurfaceMovement({
+    geometry,
+    start: stair.ends[1].positionFeet,
+    goal: farSide,
+    mapId: outside.id,
+    allowanceFeet: 30,
+    incomingDirection: { x: 1, z: 0 },
+  });
+  expect(patrol.status).toBe('complete');
+  let step = patrol.origin;
+  for (let distance = 0.1; distance < patrol.distanceFeet; distance += 0.1) {
+    const { world: next } = samplePhysicalMovement(patrol, distance);
+    const support = geometry.findSupport(next.x, next.z, {
+      belowFeet: next.y + 1e-6,
+      clearanceFeet: 5,
+    });
+    const clear = geometry.isSweptSpaceClear(
+      step,
+      next,
+      0.5,
+      next.y,
+      next.y + 5,
+      next.y + MAX_STEP_HEIGHT_FEET
+    );
+    if (!support || Math.abs(support.heightFeet - next.y) > 1e-5 || !clear)
+      throw new Error(`The approved roof walk loses support or clearance at ${next.x}, ${next.z}`);
+    step = next;
+  }
+  world.setDoorState(hatch.id, { open: false });
+  expect(walk(farSide, center)).toBe('complete');
+}, 30000);
+
+test('Alder has a lowerable gateway and fitted swinging turret leaves', () => {
+  const { world, outside } = nativeTurretWorld();
+  const doors = world.getConnections(outside.id).filter(({ kind }) => kind === 'door');
+  const gate = doors.find(({ doorProfile }) => doorProfile === ALDER_GATE);
+  expect(gate).toBeDefined();
+  expect(doors.filter(({ doorProfile }) => doorProfile === ALDER_TURRET_DOOR)).toHaveLength(18);
+  expect(hearthfoldGateControls(world, outside.id).map(({ door }) => door.id)).toContain(gate.id);
+  expect(gate.open).toBe(true);
+  const [approach] = gate.ends;
+  const point = mapFeetToLocalWorld(outside, approach.positionFeet);
+  expect(world.planConnection(gate.id, outside.id, point).targetMapId).toBe(outside.id);
+  world.setDoorState(gate.id, { open: false });
+  expect(() => world.planConnection(gate.id, outside.id, point)).toThrow(/closed/);
+});
+
+test('the main grate seats on the native sill, overlaps the arch crown and retracts below the deck', () => {
+  const { world, outside } = nativeTurretWorld();
+  const door = world
+    .getConnections(outside.id)
+    .find(({ doorProfile }) => doorProfile === ALDER_GATE);
+  const fit = alderGateView(world, door);
+  const road = world.getMapGeometry(outside.id).findSupport(fit.center.x, fit.center.z, {
+    belowFeet: 1,
+  });
+  const closed = alderGateCells(world, door, { open: false });
+  const raised = alderGateCells(world, door, { open: true });
+  expect(road.heightFeet * 0.3).toBeCloseTo(0.2, 5);
+  expect(Math.min(...closed.map(({ bounds }) => bounds.min.y))).toBeCloseTo(road.heightFeet, 5);
+  expect(Math.max(...closed.map(({ bounds }) => bounds.max.y)) * 0.3).toBeGreaterThan(4.589);
+  expect(Math.min(...raised.map(({ bounds }) => bounds.min.y)) - road.heightFeet).toBeGreaterThan(
+    5
+  );
+  expect(Math.max(...raised.map(({ bounds }) => bounds.max.y)) * 0.3).toBeLessThan(6.2);
+});
+
+test('upper turret hinges are seated in the inner masonry instead of floating halfway down the opening', () => {
+  const { world, outside } = nativeTurretWorld();
+  const doors = world
+    .getConnections(outside.id)
+    .filter(({ doorProfile, id }) => doorProfile === ALDER_TURRET_DOOR && !id.endsWith(':ward'));
+  expect(doors).toHaveLength(12);
+  for (const door of doors) {
+    const mounted = alderTurretDoorView(world, door);
+    const outer = door.ends.find(({ mapId }) => mapId === outside.id).positionFeet;
+    const recess = Math.hypot(mounted.pointFeet.x - outer.x, mounted.pointFeet.z - outer.z) * 0.3;
+    expect(recess).toBeGreaterThan(1.05);
+    expect(recess).toBeLessThan(1.2);
+  }
+});
+
+test('opening the fitted gate landing door leaves both halves walkable and the circular walls cut away', () => {
+  const { world } = nativeTurretWorld();
+  const { id } = world.listMaps().find(({ name }) => name === 'Gate west turret - gate landing');
+  const map = world.getMapSnapshot(id);
+  const door = world
+    .getConnections(id)
+    .find(({ doorProfile }) => doorProfile === ALDER_TURRET_DOOR);
+  const start = world
+    .getConnections(id)
+    .find(({ kind }) => kind === 'stairs')
+    .ends.find(({ mapId }) => mapId === id).positionFeet;
+  const physical = world.getMapGeometry(id);
+  const cutaway = castleRoomBoundaryWalls({ geometry: physical, ...map.grid });
+  expect(cutaway.floorSamples.some(Boolean)).toBe(true);
+  world.setDoorState(door.id, { open: true });
+  const geometry = navigationGeometry({
+    campaignWorld: world,
+    campaignMapId: id,
+    spatial: { tileWorldSize: map.grid.tileWorldSize },
+    terrainEngine: { geometry: physical },
+  });
+  const center = campaignToMapFeet(map, { x: 5.1 / 0.3, y: map.originFeet.y, z: -15 / 0.3 });
+  for (const degrees of [0, 45, 135, 180, 225, 270, 315]) {
+    const angle = (degrees * Math.PI) / 180;
+    const goal = {
+      x: center.x + 4.65 * Math.cos(angle),
+      y: 0,
+      z: center.z + 4.65 * Math.sin(angle),
+    };
+    expect(
+      planPhysicalSurfaceMovement({ geometry, start, goal, allowanceFeet: 30, mapId: id }).status
+    ).toBe('complete');
+  }
+  const approach = { x: center.x, y: 0, z: center.z - 4.65 };
+  const exit = {
+    x: center.x + 4.65 * Math.cos(Math.PI / 18),
+    y: 0,
+    z: center.z - 4.65 * Math.sin(Math.PI / 18),
+  };
+  const turn = planPhysicalSurfaceMovement({
+    geometry,
+    start: approach,
+    goal: exit,
+    allowanceFeet: 30,
+    mapId: id,
+    incomingDirection: { x: 1, z: 0 },
+  });
+  let previous = turn.origin;
+  for (let distance = 0.15; distance <= turn.distanceFeet; distance += 0.15) {
+    const { world } = samplePhysicalMovement(turn, distance);
+    expect(geometry.isSweptSpaceClear(previous, world, 0.5, 0, 5, MAX_STEP_HEIGHT_FEET)).toBe(true);
+    previous = world;
+  }
+}, 30000);
+
+function assertCrossing(world, connection, end, reverse) {
+  const map = world.getMapSnapshot(end.mapId);
+  try {
+    const move = world.planConnection(
+      connection.id,
+      map.id,
+      mapFeetToLocalWorld(map, end.positionFeet)
+    );
+    expect(move.targetMapId).toBe(reverse.mapId);
+    expect(move.routeFeet.length).toBeGreaterThan(1);
+  } catch (error) {
+    throw new Error(`${connection.name} from ${map.name}: ${error.message}`, { cause: error });
+  }
+}
+
+test('Alder turret doors give two-way access from the ward, each curtain walk and the gate deck', () => {
+  const { world, outside } = nativeTurretWorld();
+  const doors = world
+    .getConnections(outside.id)
+    .filter(({ doorProfile }) => doorProfile === ALDER_TURRET_DOOR);
+  const at = ({ ends }) => ends.find(({ mapId }) => mapId === outside.id).positionFeet.y;
+  expect(doors.filter((door) => at(door) < 1)).toHaveLength(6);
+  expect(doors.filter((door) => Math.abs(at(door) - 14) < 1e-6)).toHaveLength(10);
+  expect(doors.filter((door) => Math.abs(at(door) - 6.2 / 0.3) < 1e-6)).toHaveLength(2);
+  expect(
+    outside.terrain.placeables.some(({ modelKey }) => modelKey.includes('stairs-wall-walk'))
+  ).toBe(false);
+  expect(
+    outside.terrain.geometry.volumes.some(({ id }) =>
+      /:alder-gate-access:|:alder-exterior-stair-approach:/.test(id)
+    )
+  ).toBe(false);
+  const assets = playerRenderAssets(world, outside.id);
+  expect(assets.maps.map(({ id }) => id)).toEqual([outside.id]);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  for (const solid of world.getObstacles({ mapId: outside.id })) {
+    if (!solid.planes) continue;
+    const shape = solid.planes.reduce(
+      (cell, plane) => cell && clipCell(cell, plane),
+      createBoxCell(solid)
+    );
+    if (!shape)
+      throw new Error(
+        `The invited view cannot reconstruct a turret-area sight solid: ${JSON.stringify(solid)}`
+      );
+  }
+  for (const door of doors) {
+    const [a, b] = door.ends;
+    expect(() =>
+      world.planConnection(door.id, a.mapId, mapFeetToLocalWorld(outside, a.positionFeet))
+    ).toThrow(/closed/);
+    world.setDoorState(door.id, { open: true });
+    assertCrossing(world, door, a, b);
+    assertCrossing(world, door, b, a);
+    world.setDoorState(door.id, { open: false });
+  }
+}, 60000);
+
+test('the turret stairs reach the adjoining doorways and all six exterior decks remain continuous', () => {
+  const { world, outside } = nativeTurretWorld();
+  const doors = world
+    .getConnections(outside.id)
+    .filter(({ doorProfile }) => doorProfile === ALDER_TURRET_DOOR);
+  const stairs = world
+    .getConnections()
+    .filter(
+      ({ kind, feature, ends }) =>
+        kind === 'stairs' &&
+        world.sharesLocation(feature.mapId, outside.id) &&
+        !ends.some(({ mapId }) => mapId === outside.id)
+    );
+  expect(stairs).toHaveLength(8);
+  const walk = (map, start, goal) => {
+    const geometry = navigationGeometry({
+      campaignWorld: world,
+      campaignMapId: map.id,
+      spatial: { tileWorldSize: map.grid.tileWorldSize },
+      terrainEngine: { geometry: world.getMapGeometry(map.id) },
+    });
+    try {
+      expect(
+        planPhysicalSurfaceMovement({
+          geometry,
+          start,
+          goal,
+          allowanceFeet: 30,
+          mapId: map.id,
+        }).status
+      ).toBe('complete');
+    } catch (error) {
+      throw new Error(
+        `No walk in ${map.name} from ${JSON.stringify(start)} to ${JSON.stringify(goal)}: ${error.message}`,
+        { cause: error }
+      );
+    }
+  };
+  for (const stair of stairs) {
+    const [a, b] = stair.ends;
+    assertCrossing(world, stair, a, b);
+    assertCrossing(world, stair, b, a);
+    for (const { mapId, positionFeet } of stair.ends) {
+      const map = world.getMapSnapshot(mapId);
+      for (const next of [...doors, ...stairs]) {
+        if (next.id === stair.id) continue;
+        const approach = next.ends.find((end) => end.mapId === mapId);
+        if (approach) walk(map, positionFeet, approach.positionFeet);
+      }
+    }
+  }
+  const threshold = (site, exit) => {
+    return doors
+      .find(({ id }) => id.includes(`:turret-${site}-`) && id.endsWith(`:door:${exit}`))
+      .ends.find(({ mapId }) => mapId === outside.id).positionFeet;
+  };
+  for (const [a, exitA, b, exitB] of [
+    ['front-west', 'front', 'gate-west', 'front'],
+    ['gate-east', 'front', 'front-east', 'front'],
+    ['front-east', 'east', 'rear-east', 'east'],
+    ['rear-east', 'rear', 'rear-west', 'rear'],
+    ['rear-west', 'west', 'front-west', 'west'],
+    ['gate-west', 'gate', 'gate-east', 'gate'],
+  ]) {
+    const from = threshold(a, exitA);
+    const to = threshold(b, exitB);
+    const count = Math.ceil(Math.hypot(to.x - from.x, to.z - from.z) / 22);
+    let start = from;
+    for (let index = 1; index <= count; index++) {
+      const goal = {
+        x: from.x + ((to.x - from.x) * index) / count,
+        y: to.y,
+        z: from.z + ((to.z - from.z) * index) / count,
+      };
+      walk(outside, start, goal);
+      start = goal;
+    }
+  }
+}, 60000);
+
+test('real exterior doors reach the existing enlarged rooms without projecting their hidden maps', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const interiors = prepareHearthfoldCastleLayout(scene, context, source);
+  const exterior = prepareAlderExteriorLayout(scene, context, nativeExterior);
+  const linked = attachAlderExterior(interiors, exterior, nativeExterior, source, context);
+  const world = CampaignWorld.fromScene(
+    decodeScene(encodeScene(linked, context), context),
+    context
+  );
+  const outsideId = linked.view.mapId;
+  const doors = world.getLogicalPassages(outsideId).filter(({ kind }) => kind === 'door');
+  expect(doors).toHaveLength(4);
+  const assets = playerRenderAssets(world, outsideId);
+  expect(assets.maps.map(({ id }) => id)).toEqual([outsideId]);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
+  for (const { id, ends } of doors) {
+    expect(world.sharesLocation(ends[0].mapId, ends[1].mapId)).toBe(false);
+    world.setDoorState(id, { open: true });
+    for (const [index, end] of ends.entries()) {
+      const map = world.getMapSnapshot(end.mapId);
+      try {
+        expect(
+          world.planLogicalPassage(id, end.mapId, logicalPassageEndpoint(map, end).world)
+            .targetMapId
+        ).toBe(ends[1 - index].mapId);
+      } catch (error) {
+        throw new Error(`${id} from ${map.name}: ${error.message}`, { cause: error });
+      }
+    }
+  }
+});
+
+test('the native Great Hall facade mirrors three evenly spaced bays and a matching rear pair', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const plan = prepareAlderExteriorLayout(scene, context, nativeExterior);
+  const [outside] = plan.maps;
+  const parts = alderExteriorParts(nativeExterior);
+  const bays = parts.flatMap(({ casement, position }, index) => {
+    if (casement === undefined || casement >= 8) return [];
+    const opening = outside.terrain.geometry.volumes.find(
+      ({ id }) => id === `${outside.id}:alder-exterior-solid:${index}:opening:0`
+    );
+    const rim = outside.terrain.geometry.volumes.find(
+      ({ id }) => id === `${outside.id}:alder-hall-surround:${index}`
+    );
+    expect(rim?.shape.kind).toBe('polyhedron');
+    const { min, max } = opening.bounds;
+    const along = position[2] === 26 ? 'x' : 'z';
+    const center = mapFeetToCampaign(outside, {
+      x: (min.x + max.x) / 2,
+      y: min.y,
+      z: (min.z + max.z) / 2,
+    });
+    return [
+      {
+        position,
+        center: Number((center[along] * 0.3).toFixed(5)),
+        sill: +(min.y * 0.3).toFixed(5),
+        height: max.y - min.y,
+        width: max[along] - min[along],
+      },
+    ];
+  });
+  const takeSide = (side) =>
+    bays
+      .filter(({ position: [x, , z] }) => x === side && z !== 26)
+      .map(({ center, sill }) => [center, sill])
+      .sort(([a], [b]) => a - b);
+  const left = takeSide(0);
+  const right = takeSide(12);
+  expect(left).toHaveLength(3);
+  expect(right).toEqual(left);
+  expect(left[1][0] - left[0][0]).toBeCloseTo(left[2][0] - left[1][0]);
+  const rear = bays.filter(({ position: [, , z] }) => z === 26);
+  expect(rear).toHaveLength(2);
+  expect(rear[0].center + rear[1].center).toBeCloseTo(12);
+  expect(
+    new Set(
+      bays.map(({ sill, height, width }) => [sill, height.toFixed(5), width.toFixed(5)].join(':'))
+    ).size
+  ).toBe(1);
+  const roses = outside.terrain.placeables.filter(
+    ({ modelKey }) => modelKey === HEARTHFOLD_CHAPEL_KIT.roseWindow
+  );
+  expect(roses).toHaveLength(1);
+  const [rose] = roses;
+  expect(
+    mapFeetToCampaign(outside, {
+      x: (rose.gridX + rose.gridOffsetX + 0.5) * 5,
+      y: (rose.heightOffset * 5) / outside.grid.tileWorldSize,
+      z: (rose.gridY + rose.gridOffsetY + 0.5) * 5,
+    }).x * 0.3
+  ).toBeCloseTo(6);
+});
+
+test('selected Great Hall casements admit a Medium character while the stock arches remain Small', () => {
+  const { scene, context } = fixture();
+  scene.terrain.geometry = new TerrainEngine(25, 25).geometry.save();
+  const composite = attachAlderExterior(
+    prepareHearthfoldCastleLayout(scene, context, source),
+    prepareAlderExteriorLayout(scene, context, nativeExterior),
+    nativeExterior,
+    source,
+    context
+  );
+  const world = CampaignWorld.fromScene(composite, context);
+  const outside = world.getMapSnapshot(composite.view.mapId);
+  const windows = world.getLogicalPassages(outside.id).filter(({ kind }) => kind === 'window');
+  const tall = windows.filter(({ window }) => window.maxCreatureSize === 'medium');
+  expect(windows).toHaveLength(13);
+  expect(tall).toHaveLength(2);
+  const castThrough = (passage, index, creatureSize) => {
+    const map = world.getMapSnapshot(passage.ends[index].mapId);
+    const landing = alderCasementFlightPoint(passage, index);
+    return world.planLogicalPassage(passage.id, map.id, mapFeetToLocalWorld(map, landing), {
+      travelMode: 'fly',
+      creatureSize,
+    }).targetMapId;
+  };
+  const failures = [];
+  for (const window of windows)
+    for (const direction of [0, 1]) {
+      try {
+        expect(castThrough(window, direction, window.window.maxCreatureSize)).toBe(
+          window.ends[1 - direction].mapId
+        );
+      } catch (error) {
+        failures.push(`${window.id} direction ${direction}: ${error.message}`);
+      }
+    }
+  expect(failures).toEqual([]);
+  const stock = windows.find(({ window }) => window.maxCreatureSize === 'small');
+  expect(() => castThrough(stock, 0, 'medium')).toThrow(/too small/i);
+  expect(castThrough(stock, 0, 'small')).toBe(stock.ends[1].mapId);
+  const assets = playerRenderAssets(world, outside.id);
+  expect(assets.maps.map(({ id }) => id)).toEqual([outside.id]);
+  expect(() => validatePlayerAssets(assets)).not.toThrow();
 });

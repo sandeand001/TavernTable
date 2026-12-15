@@ -16,10 +16,19 @@ import { doorLeafCells } from '../../campaigns/CampaignDoors.js';
 import { hearthfoldPortcullisGroups } from '../../campaigns/HearthfoldGatehouse.js';
 import { hearthfoldHallDoorView } from '../../campaigns/HearthfoldHallDoor.js';
 import {
+  hearthfoldCastleHatch,
+  isHearthfoldCastleHatch,
+} from '../../campaigns/HearthfoldCellarHatch.js';
+import {
+  fitAlderTurretDoor,
+  fitHearthfoldCellarHatch,
   fitHearthfoldHallDoor,
+  loadHearthfoldCellarHatchModels,
   loadHearthfoldHallDoorModels,
+  loadAlderTurretDoorModels,
   releaseHearthfoldHallDoorModels,
 } from '../terrain/HearthfoldHallDoorView.js';
+import { ALDER_GATE, alderTurretDoorView } from '../../campaigns/HearthfoldAlderFittings.js';
 import {
   hearthfoldSmithyReady,
   hearthfoldTownhouseStairReady,
@@ -90,6 +99,8 @@ export default class MapProjectionTerrain {
     this.doorMeshes = new Map();
     this.doorEpoch = 0;
     this.hallDoorModels = null;
+    this.hatchModels = null;
+    this.turretDoorModels = null;
     this.floorMeshes = new Map();
     this.floorBatch = null;
     this.material = new this.three.MeshLambertMaterial({
@@ -140,6 +151,10 @@ export default class MapProjectionTerrain {
     this.doorEpoch++;
     releaseHearthfoldHallDoorModels(this.hallDoorModels);
     this.hallDoorModels = null;
+    releaseHearthfoldHallDoorModels(this.hatchModels);
+    this.hatchModels = null;
+    releaseHearthfoldHallDoorModels(this.turretDoorModels);
+    this.turretDoorModels = null;
     this.floorBatch?.geometry.dispose();
     this.floorBatch?.removeFromParent();
     this.floorBatch = null;
@@ -335,16 +350,31 @@ export default class MapProjectionTerrain {
             .filter(
               (connection) =>
                 connection.kind === 'door' &&
+                connection.doorProfile !== ALDER_GATE &&
                 this.world.sharesLocation(connection.feature.mapId, mapId)
             )
             .map((connection) => {
               const hallDoor = hearthfoldHallDoorView(this.world, connection, options);
+              const turretDoor = alderTurretDoorView(this.world, connection, options);
+              const hatch = isHearthfoldCastleHatch(connection)
+                ? hearthfoldCastleHatch(
+                    connection,
+                    mapId === connection.feature.mapId
+                      ? options.geometry
+                      : this.world.getMapGeometry(connection.feature.mapId)
+                  )
+                : null;
               return {
                 id: connection.id,
                 map: this.world.getMap(connection.feature.mapId),
                 local: connection.ends.some((end) => end.mapId === mapId),
                 hallDoor,
-                cells: hallDoor ? [] : doorLeafCells(this.world, connection, options),
+                turretDoor,
+                hatch,
+                cells:
+                  hallDoor || hatch || turretDoor
+                    ? []
+                    : doorLeafCells(this.world, connection, options),
               };
             });
     const nativeGates =
@@ -352,11 +382,26 @@ export default class MapProjectionTerrain {
         ? []
         : hearthfoldPortcullisGroups(this.world, mapId).filter((group) => group.render);
     const visible = [...groups, ...nativeGates].filter(
-      ({ local, hallDoor }) => local || (!localOnly && (!hallDoor || observer))
+      ({ local, hallDoor, hatch, turretDoor }) =>
+        local || (!localOnly && ((!hallDoor && !hatch && !turretDoor) || observer))
     );
-    if (visible.some(({ hallDoor }) => hallDoor) && !this.hallDoorModels) {
+    const modelsKey =
+      visible.some(({ hallDoor }) => hallDoor) && !this.hallDoorModels
+        ? 'hallDoorModels'
+        : visible.some(({ hatch }) => hatch) && !this.hatchModels
+          ? 'hatchModels'
+          : visible.some(({ turretDoor }) => turretDoor) && !this.turretDoorModels
+            ? 'turretDoorModels'
+            : null;
+    if (modelsKey) {
       const epoch = this.doorEpoch;
-      return loadHearthfoldHallDoorModels(this.three, this.gm.modelAssetCache).then((models) => {
+      const load =
+        modelsKey === 'hallDoorModels'
+          ? loadHearthfoldHallDoorModels
+          : modelsKey === 'hatchModels'
+            ? loadHearthfoldCellarHatchModels
+            : loadAlderTurretDoorModels;
+      return load(this.three, this.gm.modelAssetCache).then((models) => {
         if (
           epoch !== this.doorEpoch ||
           this.gm.campaignMapId !== mapId ||
@@ -365,7 +410,7 @@ export default class MapProjectionTerrain {
           releaseHearthfoldHallDoorModels(models);
           return;
         }
-        this.hallDoorModels = models;
+        this[modelsKey] = models;
         return this._updateDoors(observer, localOnly);
       });
     }
@@ -381,20 +426,24 @@ export default class MapProjectionTerrain {
           obstacles: this.gm.playerSightObstacles ?? this.world.getObstacles(options),
         })
       : null;
-    for (const { id, map, cells, local, hallDoor } of visible) {
+    for (const { id, map, cells, local, hallDoor, hatch, turretDoor } of visible) {
       const transform = this._transform(map, mapId);
       const parts = hallDoor
         ? fitHearthfoldHallDoor(this.hallDoorModels, hallDoor)
-        : [
-            {
-              geometry: new TerrainVolumeMeshBuilder().build({
-                geometry: { hasCurves: true, getSolidCells: () => cells },
-                three: this.three,
-                worldUnitsPerFoot: 1,
-              }),
-              material: this.material,
-            },
-          ];
+        : hatch
+          ? fitHearthfoldCellarHatch(this.hatchModels, hatch)
+          : turretDoor
+            ? fitAlderTurretDoor(this.three, this.turretDoorModels, turretDoor, this.material)
+            : [
+                {
+                  geometry: new TerrainVolumeMeshBuilder().build({
+                    geometry: { hasCurves: true, getSolidCells: () => cells },
+                    three: this.three,
+                    worldUnitsPerFoot: 1,
+                  }),
+                  material: this.material,
+                },
+              ];
       for (const { name, geometry: full, material } of parts) {
         const geometry =
           sight && !local

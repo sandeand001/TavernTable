@@ -247,7 +247,7 @@ function spiralTemplate(rise) {
   };
 }
 
-export function compactSpiralTemplate(rise) {
+export function compactSpiralTemplate(rise, entryLeadAngle = 0, railCeilingFeet = Infinity) {
   const radius = COMPACT_SPIRAL_STAIR.radiusFeet;
   const inner = 0.25;
   const thickness = 1 / 6;
@@ -277,11 +277,12 @@ export function compactSpiralTemplate(rise) {
   for (let index = 0; index < count; index++) {
     const a = index === count - 1 ? top - landingHalfAngle : start + index * sweep;
     const b = index === count - 1 ? top + landingHalfAngle : a + sweep;
-    const segments = index === count - 1 ? 4 : Math.ceil((b - a) / (Math.PI / 16));
+    const toe = index === 0 ? a - entryLeadAngle : a;
+    const segments = index === count - 1 ? 4 : Math.ceil((b - toe) / (Math.PI / 16));
     const points = [
-      point(inner, a),
+      point(inner, toe),
       ...Array.from({ length: segments + 1 }, (_, segment) =>
-        point(radius, a + ((b - a) * segment) / segments)
+        point(radius, toe + ((b - toe) * segment) / segments)
       ),
       point(inner, b),
     ];
@@ -310,24 +311,25 @@ export function compactSpiralTemplate(rise) {
       shape: { kind: 'cylinder', segments: 8 },
     };
   };
+  const railHalf = 0.045;
   const beam = (id, a, b) => {
     const length = Math.hypot(b.x - a.x, b.z - a.z);
     if (length < EPS) throw new Error('A compact stair rail needs distinct endpoints');
-    const x = ((b.z - a.z) * 0.045) / length;
-    const z = ((a.x - b.x) * 0.045) / length;
+    const x = ((b.z - a.z) * railHalf) / length;
+    const z = ((a.x - b.x) * railHalf) / length;
     const vertices = [
-      { x: a.x - x, y: a.y - 0.045, z: a.z - z },
-      { x: a.x + x, y: a.y - 0.045, z: a.z + z },
-      { x: b.x + x, y: b.y - 0.045, z: b.z + z },
-      { x: b.x - x, y: b.y - 0.045, z: b.z - z },
-      { x: a.x - x, y: a.y + 0.045, z: a.z - z },
-      { x: a.x + x, y: a.y + 0.045, z: a.z + z },
-      { x: b.x + x, y: b.y + 0.045, z: b.z + z },
-      { x: b.x - x, y: b.y + 0.045, z: b.z - z },
+      { x: a.x - x, y: a.y - railHalf, z: a.z - z },
+      { x: a.x + x, y: a.y - railHalf, z: a.z + z },
+      { x: b.x + x, y: b.y - railHalf, z: b.z + z },
+      { x: b.x - x, y: b.y - railHalf, z: b.z - z },
+      { x: a.x - x, y: a.y + railHalf, z: a.z - z },
+      { x: a.x + x, y: a.y + railHalf, z: a.z + z },
+      { x: b.x + x, y: b.y + railHalf, z: b.z + z },
+      { x: b.x - x, y: b.y + railHalf, z: b.z - z },
     ];
     return {
       id,
-      bounds: bounds(vertices, Math.min(a.y, b.y) - 0.045, Math.abs(b.y - a.y) + 0.09),
+      bounds: bounds(vertices, Math.min(a.y, b.y) - railHalf, Math.abs(b.y - a.y) + 2 * railHalf),
       shape: {
         kind: 'polyhedron',
         vertices,
@@ -353,18 +355,41 @@ export function compactSpiralTemplate(rise) {
       y: (rise * (2 + (count - 3) * ratio)) / count + 3,
     };
   });
-  for (let index = 1; index < railPoints.length; index++)
-    lowerGuards.push(beam(`rail-${index}`, railPoints[index - 1], railPoints[index]));
-  for (let index = 1; index < count - 1; index += 3)
+  let endAngle = last;
+  const railCenterCeiling = railCeilingFeet - railHalf;
+  for (let index = 1; index < railPoints.length; index++) {
+    const a = railPoints[index - 1];
+    const b = railPoints[index];
+    if (b.y <= railCenterCeiling) {
+      lowerGuards.push(beam(`rail-${index}`, a, b));
+      continue;
+    }
+    const fraction = Math.max(0, (railCenterCeiling - a.y) / (b.y - a.y));
+    endAngle = first + ((last - first) * (index - 1 + fraction)) / segments;
+    if (fraction > EPS)
+      lowerGuards.push(
+        beam(`rail-${index}`, a, {
+          x: a.x + (b.x - a.x) * fraction,
+          y: railCenterCeiling,
+          z: a.z + (b.z - a.z) * fraction,
+        })
+      );
+    break;
+  }
+  for (let index = 1; index < count - 1; index += 3) {
+    const angle = (angles[index][0] + angles[index][1]) / 2;
+    if (angle >= endAngle) break;
+    const bottom = steps[index].bounds.max.y;
     lowerGuards.push(
-      post(
-        `post-${index}`,
-        radius - 0.05,
-        (angles[index][0] + angles[index][1]) / 2,
-        steps[index].bounds.max.y,
-        3
-      )
+      post(`post-${index}`, radius - 0.05, angle, bottom, Math.min(3, railCeilingFeet - bottom))
     );
+  }
+  if (endAngle < last && lowerGuards.length) {
+    const tread = angles.findIndex(([a, b]) => endAngle >= a - EPS && endAngle <= b + EPS);
+    if (tread < 0) throw new Error('The fitted handrail must end on a tread');
+    const bottom = steps[tread].bounds.max.y;
+    lowerGuards.push(post('end-post', radius - 0.05, endAngle, bottom, railCenterCeiling - bottom));
+  }
   const upperGuards = [];
   const upperStart = top + landingHalfAngle;
   const upperEnd = top + Math.PI * 2 - landingHalfAngle;

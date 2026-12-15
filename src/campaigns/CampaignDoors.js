@@ -6,6 +6,18 @@ import { logicalPassageEndpoint, logicalPassageWallPlane } from './CampaignLogic
 import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldGateControls, hearthfoldPortcullis } from './HearthfoldGatehouse.js';
 import { hearthfoldHallDoorCells, hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
+import {
+  castleHatchPanel,
+  hearthfoldCastleHatch,
+  isHearthfoldCastleHatch,
+} from './HearthfoldCellarHatch.js';
+import {
+  ALDER_GATE,
+  alderGateCells,
+  alderTurretDoorCells,
+  alderTurretDoorView,
+  alderTurretRevealCells,
+} from './HearthfoldAlderFittings.js';
 
 const EPSILON = 1e-6;
 const AXES = ['x', 'y', 'z'];
@@ -32,6 +44,15 @@ function logicalDoorSurface(map, end, world, passage) {
 
 export function doorLeafCells(world, connection, options = {}) {
   if (connection.kind !== 'door') throw new Error('Choose a door to change its state');
+  if (connection.doorProfile === ALDER_GATE) return alderGateCells(world, connection, options);
+  const turret = alderTurretDoorView(world, connection, options);
+  if (turret) return [alderTurretDoorCells(turret).leaf];
+  if (isHearthfoldCastleHatch(connection)) {
+    const { mapId } = connection.feature;
+    const geometry = (options.mapId === mapId && options.geometry) || world.getMapGeometry(mapId);
+    const hatch = hearthfoldCastleHatch(connection, geometry);
+    return [castleHatchPanel({ ...hatch, open: options.open ?? hatch.open })];
+  }
   const hall = hearthfoldHallDoorView(world, connection, options);
   if (hall) return hearthfoldHallDoorCells(hall).leaves;
   const map = world.getMapSnapshot(connection.feature.mapId);
@@ -116,6 +137,11 @@ export function doorLeafCells(world, connection, options = {}) {
 }
 
 export function physicalDoorCells(world, connection, options = {}) {
+  const turret = alderTurretDoorView(world, connection, options);
+  if (turret) {
+    const { leaf, trim } = alderTurretDoorCells(turret);
+    return [leaf, ...trim, ...alderTurretRevealCells(turret)];
+  }
   const hall = hearthfoldHallDoorView(world, connection, options);
   if (!hall) return doorLeafCells(world, connection, options);
   const { leaves, trim } = hearthfoldHallDoorCells(hall);

@@ -85,8 +85,14 @@ function retainGroundComponent(geometry) {
 }
 
 function retainBoundedComponents(geometry, bounds) {
-  const { minX, maxX, minZ, maxZ } = bounds;
-  if (![minX, maxX, minZ, maxZ].every(Number.isFinite) || minX >= maxX || minZ >= maxZ)
+  const { minX, maxX, minY, maxY, minZ, maxZ } = bounds;
+  if (
+    ![minX, maxX, minZ, maxZ].every(Number.isFinite) ||
+    minX >= maxX ||
+    minZ >= maxZ ||
+    ((minY !== undefined || maxY !== undefined) &&
+      (!Number.isFinite(minY) || !Number.isFinite(maxY) || minY >= maxY))
+  )
     throw new Error('A modular model has invalid component bounds');
   const { components, vertexIndex } = connectedComponents(geometry);
   const retained = components.filter(
@@ -94,13 +100,14 @@ function retainBoundedComponents(geometry, bounds) {
       component.minX >= minX &&
       component.maxX <= maxX &&
       component.minZ >= minZ &&
-      component.maxZ <= maxZ
+      component.maxZ <= maxZ &&
+      (minY === undefined || (component.minY >= minY && component.maxY <= maxY))
   );
   if (!retained.length) throw new Error('A modular model has no components inside its bounds');
   return retainComponents(geometry, retained, vertexIndex);
 }
 
-export function excludeBoundedComponents(geometry, exclusions) {
+export function excludeBoundedComponents(geometry, exclusions, keepExcluded = false) {
   if (
     !Array.isArray(exclusions) ||
     !exclusions.length ||
@@ -117,7 +124,8 @@ export function excludeBoundedComponents(geometry, exclusions) {
   const { components, vertexIndex } = connectedComponents(geometry);
   const retained = components.filter(
     (component) =>
-      !exclusions.some((bounds) =>
+      keepExcluded ===
+      exclusions.some((bounds) =>
         ['X', 'Y', 'Z'].every(
           (axis) =>
             component[`min${axis}`] >= bounds[`min${axis}`] &&

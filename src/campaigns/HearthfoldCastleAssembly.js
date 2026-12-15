@@ -1,18 +1,52 @@
 import { getHearthfoldAsset } from '../config/assets/HearthfoldAssets.js';
 import { HEARTHFOLD_ALDER_COURT_REVISION } from '../config/assets/HearthfoldAlderCourtRevision.js';
 import { GRID_CONFIG } from '../config/GameConstants.js';
+import { COMPACT_SPIRAL_STAIR } from '../config/terrain/TerrainConstants.js';
+import { ALDER_TURRET_ROOF } from '../config/assets/HearthfoldAlderTurretAssets.js';
 import { TerrainGeometry } from '../terrain/TerrainGeometry.js';
 import { hearthfoldAuthoredPlacement } from '../terrain/generation/HearthfoldPlacements.js';
 import { prepareBiomePlacements } from '../scene/terrain/PrepareBiomePlacements.js';
 import { COMPACT_STAIR_PROFILE, ConnectionUnavailableError } from './CampaignConnectionGeometry.js';
-import { mapFeetToCampaign, mapFeetToLocalWorld } from './CampaignCoordinates.js';
+import { ALDER_TURRET_DOOR } from './HearthfoldAlderFittings.js';
+import {
+  campaignToMapFeet,
+  mapFeetToCampaign,
+  mapFeetToLocalWorld,
+} from './CampaignCoordinates.js';
 import { ensureCampaignLocations } from './CampaignLocations.js';
 import { validateScene } from './CampaignScene.js';
 import CampaignWorld from './CampaignWorld.js';
-import { loadRevisedAlderCourt } from './HearthfoldCastleSources.js';
+import { loadHearthfoldCastleSource, loadRevisedAlderCourt } from './HearthfoldCastleSources.js';
 import { blankPilot, nativePilotModelCache } from './HearthfoldCottagePilot.js';
 import { compactSpiralTemplate } from './InteriorStairGeometry.js';
 import { HEARTHFOLD_HALL_DOOR_MODELS, HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
+import { logicalPassageEndpoint } from './CampaignLogicalPassageTravel.js';
+import {
+  ALDER_HALL_WINDOW_BAYS,
+  alderCasementFlightPoint,
+  castleRoomFrame,
+  installAlderHallWindows,
+} from './HearthfoldAlderWindows.js';
+import {
+  HEARTHFOLD_CELLAR_HATCH_MODEL,
+  HEARTHFOLD_HATCH_THICKNESS_FEET,
+  installAlderCellarHatch,
+  installAlderRoofHatch,
+  isHearthfoldCastleHatch,
+} from './HearthfoldCellarHatch.js';
+import {
+  attachAlderExterior,
+  alderTurretCircle,
+  alderTurretDoorCutId,
+  alderTurretDoorFootprint,
+  alderTurretDoorPoint,
+  alderTurretReferenceMap,
+  alderTurretRoofWellId,
+  alderTurretSites,
+  ALDER_TURRET_INSIDE_RADIUS,
+  prepareAlderExteriorLayout,
+  stageAlderExteriorReview,
+} from './HearthfoldAlderExterior.js';
 
 const feet = (metres) => metres / 0.3;
 const EPS = 1e-7;
@@ -30,6 +64,10 @@ const FLOOR_COLORS = {
 };
 const OUTDOOR = new Set(['cloister', 'covered-service']);
 const SITE_APPROACHES = new Set(['arrival', 'service-yard', 'records-court']);
+const HALL_HERALDRY = 'HF_Cas_Tapestry_Heraldic_01';
+const HALL_HUNT = 'HF_Cas_Tapestry_Hunt_01';
+const HALL_CREST = 'HF_Cas_Heraldic_Crest_Wall_01';
+const HALL_WALL_ART = new Set([HALL_HERALDRY, HALL_HUNT, HALL_CREST]);
 const bounds = (points) => ({
   minX: Math.min(...points.map(([x]) => x)),
   maxX: Math.max(...points.map(([x]) => x)),
@@ -106,8 +144,7 @@ function volume(state, id, points, bottom, top, attributes = {}, cut = false) {
 
 function area(owner, id, name, elevation, points, castleRoom = true) {
   const { minX, maxX, minZ, maxZ } = bounds(points);
-  const x = Math.floor(feet(minX) / 5) * 5 - 10;
-  const z = Math.floor(feet(minZ) / 5) * 5 - 10;
+  const { x, z } = castleRoomFrame(minX, minZ);
   const cols = Math.max(GRID_CONFIG.MIN_COLS, Math.ceil((feet(maxX) - x) / 5) + 2);
   const rows = Math.max(GRID_CONFIG.MIN_ROWS, Math.ceil((feet(maxZ) - z) / 5) + 2);
   if (cols > GRID_CONFIG.MAX_COLS || rows > GRID_CONFIG.MAX_ROWS)
@@ -128,7 +165,7 @@ function area(owner, id, name, elevation, points, castleRoom = true) {
       elevationScale: owner.terrain.elevationScale,
       worldElevationUnit: owner.terrain.worldElevationUnit,
       treeDensity: 0,
-      richShading: {},
+      richShading: castleRoom ? { castleFixtureLighting: true } : {},
       placeables: [],
       coverBounds: [],
     },
@@ -200,7 +237,7 @@ function addRoom(state, room, source) {
   for (const [index, { a, b, aperture }] of room.walls.entries()) {
     const wall = wallRect(a, b, WALL_DEPTH / 2, room.points);
     const id = `${prefix}:wall:${index}`;
-    if (!aperture) {
+    if (!aperture || (room.id === 'hall' && aperture.bottom > 0)) {
       volume(state, id, wall, y, y + height, STONE);
       continue;
     }
@@ -216,7 +253,7 @@ function addRoom(state, room, source) {
 }
 
 function addHallArchitecture(state, hall, spec) {
-  const { minX, maxX } = bounds(hall.points);
+  const { minX, maxX, maxZ } = bounds(hall.points);
   const middle = (minX + maxX) / 2;
   for (const z of spec.trusses) {
     volume(
@@ -250,6 +287,37 @@ function addHallArchitecture(state, hall, spec) {
     ...TIMBER,
     layerId: 'roof',
   });
+  installAlderHallWindows(state, spec.dais[0], maxZ);
+}
+
+function dressHallWalls(state, hall, spec, models) {
+  const { minX, maxX, maxZ } = bounds(hall.points);
+  const facing = { west: Math.PI / 2, east: -Math.PI / 2, south: Math.PI };
+  const mount = (name, [x, z], side, center) => {
+    const model = models.get(name);
+    if (!model) throw new Error(`The Great Hall is missing its native wall art: ${name}`);
+    const yaw = facing[side];
+    const inset = WALL_DEPTH / 2 + 0.006 - model.min[2];
+    addFurnishing(
+      state,
+      {
+        name,
+        position: [
+          x + Math.sin(yaw) * inset,
+          center - (model.min[1] + model.max[1]) / 2,
+          z + Math.cos(yaw) * inset,
+        ],
+        quaternion: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)],
+      },
+      model
+    );
+  };
+  for (const { inner, side } of ALDER_HALL_WINDOW_BAYS) mount(HALL_HERALDRY, inner, side, 3.15);
+  for (const z of [(spec.trusses[0] + spec.trusses[1]) / 2, (spec.trusses.at(-1) + maxZ) / 2]) {
+    mount(HALL_HUNT, [minX, z], 'west', 3.15);
+    mount(HALL_HUNT, [maxX, z], 'east', 3.15);
+  }
+  mount(HALL_CREST, [spec.dais[0], maxZ], 'south', 4.18);
 }
 
 function addBanner(state, { position: [x, y, z], quaternion, width, height }, index) {
@@ -328,18 +396,70 @@ function stairPoint({ point, yaw }, x, z) {
   return [point[0] + 0.3 * (x * c + z * s), point[1] + 0.3 * (z * c - x * s)];
 }
 
+function addStairGuard(state, link, id, guard, horizontalScale = 1) {
+  const place = ({ x, y, z }) =>
+    stairOnMap(state, link, state.elevation, { x: x * horizontalScale, y, z: z * horizontalScale });
+  let shape;
+  let min;
+  let max;
+  if (guard.shape.kind === 'polyhedron') {
+    const vertices = guard.shape.vertices.map(place);
+    min = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, Math.min(...vertices.map((p) => p[axis]))])
+    );
+    max = Object.fromEntries(
+      ['x', 'y', 'z'].map((axis) => [axis, Math.max(...vertices.map((p) => p[axis]))])
+    );
+    shape = { ...guard.shape, vertices };
+  } else {
+    const source = guard.bounds;
+    const center = place({
+      x: (source.min.x + source.max.x) / 2,
+      y: source.min.y,
+      z: (source.min.z + source.max.z) / 2,
+    });
+    const radius = ((source.max.x - source.min.x) / 2) * horizontalScale;
+    min = { x: center.x - radius, y: center.y, z: center.z - radius };
+    max = { x: center.x + radius, y: center.y + source.max.y - source.min.y, z: center.z + radius };
+    shape = guard.shape;
+  }
+  state.geometry.addSolid({
+    id,
+    bounds: { min, max },
+    shape,
+    layerId: 'stairs',
+    materialColor: 0x514138,
+  });
+  return id;
+}
+
 function addStair(link, byRoom) {
   const { state: lower, room: lowerRoom } = byRoom.get(link.lower);
   const { state: upper, room: upperRoom } = byRoom.get(link.upper);
-  const rise = feet(upper.elevation - lower.elevation);
-  const template = compactSpiralTemplate(rise);
+  const top = upperRoom.deck ?? upper.elevation;
+  const rise = feet(top - lower.elevation);
+  // Seat the final roof tread below the lid; the last step is onto the stone deck.
+  const stairTop = link.roof ? top - 0.12 : top;
+  const treadTopFeet = feet(stairTop - lower.elevation);
+  const railCeiling = link.roof ? rise - HEARTHFOLD_HATCH_THICKNESS_FEET - 0.04 : Infinity;
+  const template = compactSpiralTemplate(rise, link.gateTurn ? Math.PI / 16 : 0, railCeiling);
   const id = `${lower.map.id}:stair:${link.id}`;
-  const route = template.path
-    .slice(1)
-    .map((point) => mapFeetToCampaign(lower.map, stairOnMap(lower, link, lower.elevation, point)));
+  const route = template.path.slice(1).map((point) =>
+    mapFeetToCampaign(
+      lower.map,
+      stairOnMap(lower, link, lower.elevation, {
+        ...point,
+        y: Math.min(point.y, treadTopFeet),
+      })
+    )
+  );
   const landing = (state, room, sign, y) => {
     for (const offset of [6.4, 5.2, 4.64, 4.15, 3.95]) {
-      const p = stairOnMap(state, link, lower.elevation, { x: offset * sign, y, z: 0 });
+      const p = stairOnMap(state, link, lower.elevation, {
+        x: offset * sign,
+        y,
+        z: sign < 0 && link.gateTurn ? 0.95 : 0,
+      });
       if (
         [-0.51, 0, 0.51].every((dx) =>
           [-0.51, 0, 0.51].every((dz) => {
@@ -362,33 +482,54 @@ function addStair(link, byRoom) {
   const ends = [landing(lower, lowerRoom, -1, 0), landing(upper, upperRoom, 1, rise)];
   const volumeIds = template.steps
     .filter((step) => step.shape.kind === 'prism')
-    .map((step) =>
-      volume(
+    .map((step) => {
+      const drop = Math.max(0, step.bounds.max.y - treadTopFeet);
+      return volume(
         lower,
         `${id}:${step.id}`,
         step.shape.points.map(({ x, z }) => stairPoint(link, x, z)),
-        lower.elevation + 0.3 * step.bounds.min.y,
-        lower.elevation + 0.3 * step.bounds.max.y,
-        TREAD
-      )
-    );
+        lower.elevation + 0.3 * (step.bounds.min.y - drop),
+        lower.elevation + 0.3 * (step.bounds.max.y - drop),
+        link.roof ? { ...TREAD, materialRole: 'paving' } : TREAD
+      );
+    });
   volumeIds.push(
     volume(
       lower,
       `${id}:landing`,
-      rect(2.42, -0.91, 4.0, 0.91).map(([x, z]) => stairPoint(link, x, z)),
-      upper.elevation - 0.12,
-      upper.elevation,
+      rect(2.42, -0.91, link.roof ? 4.9 : 4.0, 0.91).map(([x, z]) => stairPoint(link, x, z)),
+      stairTop - 0.12,
+      stairTop,
       TREAD
     )
   );
   const column = Array.from({ length: 12 }, (_, i) =>
     stairPoint(link, 0.25 * Math.cos((i * Math.PI) / 6), 0.25 * Math.sin((i * Math.PI) / 6))
   );
-  volume(lower, `${id}:column`, column, lower.elevation, upper.elevation, TIMBER);
+  volume(lower, `${id}:column`, column, lower.elevation, stairTop, TIMBER);
+  if (link.id === 'cellar-stair' || link.guarded) {
+    const well = upperRoom.holes.find((points) => contains(points, link.point));
+    if (!well && !link.roof) throw new Error(`The ${link.id} stair is missing its upper well`);
+    for (const guard of template.lowerGuards)
+      volumeIds.push(addStairGuard(lower, link, `${id}:lower-guard:${guard.id}`, guard));
+    const rim = well ? feet(Math.max(...well.map((point) => distance(point, link.point)))) : 0;
+    const rimScale = (rim + 0.12) / (template.hole.max.x + 0.08);
+    for (const guard of well ? template.upperGuards : []) {
+      if (guard.id === 'center-post') continue;
+      if (link.nextYaw !== undefined) {
+        const { min, max } = guard.bounds;
+        const [x, z] = stairPoint(link, (min.x + max.x) / 2, (min.z + max.z) / 2);
+        const dx = x - link.point[0],
+          dz = z - link.point[1];
+        const towardsNextFlight = -dx * Math.cos(link.nextYaw) + dz * Math.sin(link.nextYaw);
+        if (towardsNextFlight > Math.hypot(dx, dz) * Math.cos(Math.PI / 7)) continue;
+      }
+      addStairGuard(upper, link, `${id}:well-guard:${guard.id}`, guard, rimScale);
+    }
+  }
   return {
     id,
-    name: `${lowerRoom.name} stairs`,
+    name: link.roof ? `${upperRoom.name} stairs` : `${lowerRoom.name} stairs`,
     kind: 'stairs',
     stairProfile: COMPACT_STAIR_PROFILE,
     feature: { mapId: lower.map.id, volumeIds },
@@ -469,14 +610,16 @@ export function prepareHearthfoldCastleLayout(input, context, source) {
   const { state: hall, room: hallRoom } = byRoom.get('hall');
   addHallArchitecture(hall, hallRoom, source.hall);
   for (const [index, banner] of source.banners.entries())
-    addBanner(byRoom.get(banner.room).state, banner, index);
+    if (banner.room !== 'hall') addBanner(byRoom.get(banner.room).state, banner, index);
   const models = new Map(source.models.map((model) => [model.source, model]));
+  dressHallWalls(hall, hallRoom, source.hall, models);
   for (const part of source.parts)
-    addFurnishing(
-      part.room === 'courtyard' ? courtyard : byRoom.get(part.room).state,
-      part,
-      models.get(part.name)
-    );
+    if (part.room !== 'hall' || !HALL_WALL_ART.has(part.name))
+      addFurnishing(
+        part.room === 'courtyard' ? courtyard : byRoom.get(part.room).state,
+        part,
+        models.get(part.name)
+      );
   const connections = [
     ...floorConnections(source, byRoom, courtyard),
     ...source.stairs.map((link) => addStair(link, byRoom)),
@@ -494,11 +637,182 @@ export function prepareHearthfoldCastleLayout(input, context, source) {
   return validateScene(scene, context);
 }
 
-export async function prepareAlderCourtReview(input, context, gameManager) {
-  const source = await loadRevisedAlderCourt();
-  const scene = prepareHearthfoldCastleLayout(input, context, source);
-  const owner = scene.maps.find((map) => map.id === scene.view.mapId);
+export function attachAlderTurretRooms(scene, source, context, outsideId = scene.view.mapId) {
+  const outside = scene.maps.find(({ id }) => id === outsideId);
+  if (!outside || !outside.id.endsWith(':alder-exterior'))
+    throw new Error('Alder turret rooms need the native ward map');
+  const owner = alderTurretReferenceMap(outside, source);
+  const roofState = {
+    map: outside,
+    frame: campaignToMapFeet(owner, outside.originFeet),
+    elevation: 0,
+    geometry: CampaignWorld.fromScene(scene, context).getMapGeometry(outside.id),
+  };
+  for (const site of alderTurretSites(source)) {
+    const levels = [...new Set(site.doors.map(({ sill }) => sill))].sort((a, b) => a - b);
+    const rooms = levels.map((elevation, index) => {
+      const doors = site.doors.filter(({ sill }) => sill === elevation);
+      const level = index === 0 ? 'guardroom' : index === 1 ? 'wall landing' : 'gate landing';
+      const id = `turret-${site.id}-${index}`;
+      const name = `${site.name} - ${level}`;
+      const points = alderTurretCircle(site, ALDER_TURRET_INSIDE_RADIUS);
+      const inner = alderTurretCircle(site, COMPACT_SPIRAL_STAIR.radiusFeet * 0.3);
+      const holes = index ? [inner] : [];
+      const state = area(owner, id, name, elevation, points);
+      const { map } = state;
+      const prefix = `${map.id}:room`;
+      const thickness = index === 2 ? 0.12 : FLOOR_DEPTH;
+      const head = Math.min(elevation + 3.78, (levels[index + 1] ?? 8) - FLOOR_DEPTH);
+      if (!holes.length)
+        volume(state, `${prefix}:floor`, inner, elevation - FLOOR_DEPTH, elevation, STONE);
+      for (const [slot, point] of points.entries()) {
+        const next = (slot + 1) % points.length;
+        volume(
+          state,
+          `${prefix}:landing:${slot}:floor`,
+          [inner[slot], point, points[next], inner[next]],
+          elevation - thickness,
+          elevation,
+          { ...TREAD, materialRole: 'paving' }
+        );
+      }
+      volume(
+        state,
+        `${prefix}:wall:0`,
+        alderTurretCircle(site, ALDER_TURRET_INSIDE_RADIUS + 0.25),
+        elevation,
+        head,
+        STONE
+      );
+      volume(state, `${prefix}:interior`, points, elevation, head + 0.01, {}, true);
+      for (const door of doors) {
+        volume(
+          state,
+          `${prefix}:${door.id}`,
+          alderTurretDoorFootprint(site, door, 1.4, 2.2),
+          door.sill,
+          door.head,
+          {},
+          true
+        );
+        const cut = alderTurretDoorCutId(outside.id, site, door);
+        const end = (distance) => {
+          const [x, z] = alderTurretDoorPoint(site, door, distance);
+          return mapFeetToCampaign(owner, { x: feet(x), y: feet(door.sill), z: feet(z) });
+        };
+        scene.connections.push({
+          id: `${map.id}:door:${door.id}`,
+          name: `${site.name} ${door.kind === 'ward' ? 'courtyard' : door.kind === 'gate' ? 'gate deck' : `${door.id} wall`} door`,
+          kind: 'door',
+          doorProfile: ALDER_TURRET_DOOR,
+          open: false,
+          locked: false,
+          feature: { mapId: outside.id, volumeIds: [cut] },
+          ends: [
+            { mapId: outside.id, positionFeet: campaignToMapFeet(outside, end(door.approach)) },
+            { mapId: map.id, positionFeet: campaignToMapFeet(map, end(1.43)) },
+          ],
+          pathFeet: [],
+        });
+      }
+      scene.maps.push(map);
+      return { id, room: { id, name, points, holes }, state };
+    });
+    const byRoom = new Map(rooms.map((room) => [room.id, room]));
+    const walks = site.doors.filter(({ kind }) => kind === 'wall');
+    const yaw = Math.atan2(
+      -walks.reduce((sum, { dz }) => sum + dz, 0),
+      walks.reduce((sum, { dx }) => sum + dx, 0)
+    );
+    const gateYaw = Math.cos(yaw) * (Math.PI / 2);
+    const roofYaw = (rooms.length > 2 ? gateYaw : yaw) + Math.PI / 2;
+    for (let index = 1; index < rooms.length; index++)
+      scene.connections.push(
+        addStair(
+          {
+            id: `turret-${site.id}-${index}`,
+            lower: rooms[index - 1].id,
+            upper: rooms[index].id,
+            point: [site.x, site.z],
+            // The gate flight turns off the first landing, rather than starting over its exit.
+            yaw: index === 1 ? yaw : gateYaw,
+            nextYaw: index === 1 && rooms.length > 2 ? gateYaw : roofYaw,
+            guarded: true,
+            gateTurn: index > 1,
+          },
+          byRoom
+        )
+      );
+    const roofId = `turret-${site.id}-roof`;
+    const roofName = `${site.name} roof`;
+    byRoom.set(roofId, {
+      state: roofState,
+      room: {
+        name: roofName,
+        deck: ALDER_TURRET_ROOF.deck,
+        points: alderTurretCircle(site, ALDER_TURRET_ROOF.clearRadius),
+        holes: [],
+      },
+    });
+    const roofFlight = addStair(
+      {
+        id: roofId,
+        lower: rooms.at(-1).id,
+        upper: roofId,
+        point: [site.x, site.z],
+        yaw: roofYaw,
+        guarded: true,
+        gateTurn: true,
+        roof: true,
+      },
+      byRoom
+    );
+    scene.connections.push(roofFlight);
+    installAlderRoofHatch(
+      scene,
+      roofFlight,
+      alderTurretRoofWellId(outside.id, site),
+      `${roofName} hatch`
+    );
+    for (const { state } of rooms) state.map.terrain.geometry = state.geometry.save();
+  }
+  return validateScene(scene, context);
+}
+
+function qualifyPhysicalConnections(world, mapId) {
+  const connections = world
+    .getConnections()
+    .filter(
+      ({ feature, mappedWindow }) => world.sharesLocation(feature.mapId, mapId) && !mappedWindow
+    );
+  for (const connection of connections.filter(isHearthfoldCastleHatch))
+    world.setDoorState(connection.id, { open: true });
+  for (const connection of connections) {
+    if (isHearthfoldCastleHatch(connection)) continue;
+    if (connection.kind === 'door') world.setDoorState(connection.id, { open: true });
+    for (const end of connection.ends) {
+      const map = world.getMapSnapshot(end.mapId);
+      try {
+        world.planConnection(connection.id, map.id, mapFeetToLocalWorld(map, end.positionFeet));
+      } catch (error) {
+        if (!(error instanceof ConnectionUnavailableError)) throw error;
+        throw new Error(`${connection.name} could not be used from ${map.name}: ${error.message}`, {
+          cause: error,
+        });
+      }
+    }
+    if (connection.kind === 'door') world.setDoorState(connection.id, { open: false });
+  }
+}
+
+async function stageAlderRooms(scene, context, gameManager, ownerId) {
+  const owner = scene.maps.find((map) => map.id === ownerId);
   const cache = nativePilotModelCache(gameManager, owner);
+  if (
+    scene.connections.some(isHearthfoldCastleHatch) &&
+    !(await cache.getModel(HEARTHFOLD_CELLAR_HATCH_MODEL))
+  )
+    throw new Error('The original iron cellar hatch did not stage');
   for (const key of Object.values(HEARTHFOLD_HALL_DOOR_MODELS))
     if (!(await cache.getModel(key)))
       throw new Error(`The Great Hall door original is missing: ${key}`);
@@ -528,22 +842,54 @@ export async function prepareAlderCourtReview(input, context, gameManager) {
     });
   }
   const world = CampaignWorld.fromScene(scene, context);
-  for (const connection of world
-    .getConnections()
-    .filter(({ feature }) => world.sharesLocation(feature.mapId, owner.id))) {
-    if (connection.kind === 'door') world.setDoorState(connection.id, { open: true });
-    for (const end of connection.ends) {
+  qualifyPhysicalConnections(world, ownerId);
+  return scene;
+}
+
+export async function prepareAlderCourtReview(input, context, gameManager) {
+  const source = await loadRevisedAlderCourt();
+  const scene = prepareHearthfoldCastleLayout(input, context, source);
+  return stageAlderRooms(scene, context, gameManager, scene.view.mapId);
+}
+
+export async function prepareAlderNativeCastleReview(input, context, gameManager) {
+  const [rooms, native] = await Promise.all([
+    loadRevisedAlderCourt(),
+    loadHearthfoldCastleSource('court'),
+  ]);
+  const interior = prepareHearthfoldCastleLayout(input, context, rooms);
+  const ownerId = interior.view.mapId;
+  const exterior = prepareAlderExteriorLayout(input, context, native);
+  const scene = attachAlderExterior(interior, exterior, native, rooms, context);
+  attachAlderTurretRooms(scene, native, context);
+  installAlderCellarHatch(scene);
+  await stageAlderRooms(scene, context, gameManager, ownerId);
+  await stageAlderExteriorReview(scene, context, gameManager);
+  const world = CampaignWorld.fromScene(scene, context);
+  qualifyPhysicalConnections(world, scene.view.mapId);
+  for (const passage of world.getLogicalPassages(scene.view.mapId)) {
+    const door = passage.kind === 'door';
+    if (door) world.setDoorState(passage.id, { open: true });
+    for (const [index, end] of passage.ends.entries()) {
       const map = world.getMapSnapshot(end.mapId);
       try {
-        world.planConnection(connection.id, map.id, mapFeetToLocalWorld(map, end.positionFeet));
+        const start = door
+          ? logicalPassageEndpoint(map, end).world
+          : mapFeetToLocalWorld(map, alderCasementFlightPoint(passage, index));
+        world.planLogicalPassage(
+          passage.id,
+          map.id,
+          start,
+          door ? {} : { travelMode: 'fly', creatureSize: passage.window.maxCreatureSize }
+        );
       } catch (error) {
         if (!(error instanceof ConnectionUnavailableError)) throw error;
-        throw new Error(`${connection.name} could not be used from ${map.name}: ${error.message}`, {
+        throw new Error(`The native threshold to ${map.name} is not usable: ${error.message}`, {
           cause: error,
         });
       }
     }
-    if (connection.kind === 'door') world.setDoorState(connection.id, { open: false });
+    if (door) world.setDoorState(passage.id, { open: false });
   }
   return scene;
 }

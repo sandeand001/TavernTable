@@ -49,6 +49,38 @@ function deferred() {
 }
 
 describe('Asynchronous placeable group ownership', () => {
+  test('restoring saved scenery publishes the complete board, not updates for each instance', async () => {
+    const { pool, gameManager } = makePool();
+    const boards = [];
+    gameManager.sceneAutosave = { changed: () => boards.push(pool.getStats().instances) };
+    await pool.restorePlacements([1, 2, 3].map(makePlaceable));
+    expect(boards).toEqual([3]);
+    expect((await pool.snapshotPlacements()).map(({ gridX }) => gridX)).toEqual([1, 2, 3]);
+    pool.dispose();
+  });
+
+  test('a superseded scenery restore cannot delay publishing the current board', async () => {
+    const { pool, gameManager } = makePool();
+    const slowModel = deferred();
+    const started = deferred();
+    gameManager.modelAssetCache.getModel.mockImplementationOnce(() => {
+      started.resolve();
+      return slowModel.promise;
+    });
+    const notifications = [];
+    gameManager.sceneAutosave = { changed: () => notifications.push(pool.getStats().instances) };
+    const stale = expect(pool.restorePlacements([makePlaceable(1)])).rejects.toThrow(
+      /could not be restored/
+    );
+    await started.promise;
+    await pool.restorePlacements([2, 3].map(makePlaceable));
+    expect(notifications).toEqual([2]);
+    slowModel.resolve(makeModel());
+    await stale;
+    expect(notifications).toEqual([2]);
+    pool.dispose();
+  });
+
   test('growing an instance group keeps new placements at their actual positions', async () => {
     const { pool } = makePool(2);
     const handles = [];

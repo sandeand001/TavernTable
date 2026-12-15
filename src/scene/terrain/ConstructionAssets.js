@@ -663,8 +663,19 @@ export function advanceConstructionAnimations(group, timestamp, gameManager = nu
   for (const { mixer } of group?._constructionMotion ?? []) mixer.setTime(timestamp / 1000);
   updateOutdoorRoofCutaways(group, gameManager);
   if (group?._portcullisAssets?.length && gameManager?.campaignWorld) {
-    const doors = gameManager.campaignWorld.getLogicalPassages(gameManager.campaignMapId);
+    const world = gameManager.campaignWorld;
+    const mapId = gameManager.campaignMapId;
+    const doors = world.getLogicalPassages(mapId);
     for (const entry of group._portcullisAssets) {
+      if (entry.physical) {
+        if (entry.world !== world || entry.revision !== world.mapRevision) {
+          entry.world = world;
+          entry.revision = world.mapRevision;
+          entry.door = world.getConnections(mapId).find(({ id }) => id === entry.doorId);
+        }
+        if (entry.door) advancePortcullis(entry, entry.door.open, timestamp);
+        continue;
+      }
       const door = doors.find(
         (door) =>
           door.kind === 'door' &&
@@ -1225,10 +1236,18 @@ export async function buildConstructionAssets({
   if (missingNativeModels.length)
     throw new Error(`Missing construction models: ${missingNativeModels.join(', ')}`);
   for (const gate of publicGates) {
-    const model = nativeModels.get(gate.modelKey).clone(true);
+    const source = nativeModels.get(gate.modelKey);
+    let model;
+    if (getBiomeSceneryAsset(gate.modelKey)?.meshClipY) {
+      const { geometry, material } = createPlaceableModelGeometry(three, source, gate.modelKey);
+      model = new three.Mesh(geometry, material);
+      model.userData.ownedConstructionGeometry = true;
+      model.castShadow = model.receiveShadow = true;
+    } else model = source.clone(true);
     model.name = `ConstructionAsset:${gate.id}:${gate.modelKey}`;
     model.userData.animatedConstruction = true;
     model.scale.multiplyScalar(gate.scaleFeet * worldUnitsPerFoot);
+    model.scale.y *= gate.heightScale ?? 1;
     model.rotation.y = gate.angleRadians;
     model.position.set(
       gate.positionFeet.x * worldUnitsPerFoot,
@@ -1240,6 +1259,7 @@ export async function buildConstructionAssets({
       specId: gate.id,
       entryId: 'main',
       doorId: gate.id,
+      physical: gate.heightScale !== undefined,
       raisedY: model.position.y,
       drop: gate.dropFeet * worldUnitsPerFoot,
       center: gate.center,

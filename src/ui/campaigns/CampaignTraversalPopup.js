@@ -10,6 +10,7 @@ import { logger, LOG_CATEGORY } from '../../utils/logger/Logger.js';
 import { isFloorSurface } from '../../terrain/SurfaceNavigation.js';
 import { changeCampaignDoor } from '../../campaigns/CampaignDoorActions.js';
 import { hearthfoldPortcullis } from '../../campaigns/HearthfoldGatehouse.js';
+import { ALDER_GATE } from '../../campaigns/HearthfoldAlderFittings.js';
 import { movementMetricFor } from '../../entities/creatures/movement/movementRules.js';
 import { isLogicalStairSupport } from '../../campaigns/CampaignLogicalPassageTravel.js';
 
@@ -437,7 +438,12 @@ export default class CampaignTraversalPopup {
         ? [
             {
               kind: 'door',
-              name: this.controlOnly ? 'Gate capstan' : connection.name || 'Door',
+              name: this.controlOnly
+                ? connection?.doorProfile === ALDER_GATE ||
+                  connection?.id.endsWith(':alder-exterior:portcullis')
+                  ? 'Gate lever'
+                  : 'Gate capstan'
+                : connection.name || 'Door',
               actionLabel: '',
               allowed: true,
             },
@@ -555,13 +561,25 @@ export default class CampaignTraversalPopup {
     if (!nearby && !['door', 'trap-door'].includes(door?.kind)) return;
     const gate =
       this.controlOnly ||
+      door?.doorProfile === ALDER_GATE ||
       this._connection()?.door?.mechanism === 'portcullis' ||
       door?.control?.kind === 'portcullis' ||
       (!player && hearthfoldPortcullis(gm.campaignWorld, door));
+    const roofHatch = door.id.endsWith('-roof:hatch');
     const actions = [
       [
         door.open ? 'close' : 'open',
-        gate ? (door.open ? 'Lower gate' : 'Raise gate') : door.open ? 'Close door' : 'Open door',
+        gate
+          ? door.open
+            ? 'Lower gate'
+            : 'Raise gate'
+          : roofHatch
+            ? door.open
+              ? 'Close hatch'
+              : 'Open hatch'
+            : door.open
+              ? 'Close door'
+              : 'Open door',
       ],
       ...(!player
         ? [

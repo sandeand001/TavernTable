@@ -17,6 +17,12 @@ import { buildingLevels } from '../terrain/BuildingModel.js';
 import { facingAngleFromDirection } from '../entities/creatures/TokenMovement.js';
 import { campaignToMapFeet } from './CampaignCoordinates.js';
 import { HEARTHFOLD_HALL_DOOR_PROFILE } from './HearthfoldHallDoor.js';
+import {
+  HEARTHFOLD_CELLAR_HATCH,
+  HEARTHFOLD_ROOF_HATCH,
+  isHearthfoldCastleHatch,
+} from './HearthfoldCellarHatch.js';
+import { ALDER_GATE, ALDER_TURRET_DOOR } from './HearthfoldAlderFittings.js';
 
 export {
   ConnectionUnavailableError,
@@ -102,12 +108,33 @@ export function validateConnections(connections, maps) {
     if (
       !owner ||
       (connection.doorProfile !== undefined &&
-        (connection.doorProfile !== HEARTHFOLD_HALL_DOOR_PROFILE ||
+        (![
+          HEARTHFOLD_HALL_DOOR_PROFILE,
+          HEARTHFOLD_CELLAR_HATCH,
+          HEARTHFOLD_ROOF_HATCH,
+          ALDER_GATE,
+          ALDER_TURRET_DOOR,
+        ].includes(connection.doorProfile) ||
           connection.kind !== 'door' ||
-          sameMap ||
-          connection.ends.some(({ mapId }) => !byId.get(mapId).castleRoom) ||
+          sameMap !== (connection.doorProfile === ALDER_GATE) ||
+          (connection.doorProfile !== ALDER_GATE &&
+            (connection.doorProfile === ALDER_TURRET_DOOR
+              ? !connection.ends.some(({ mapId }) => byId.get(mapId).castleRoom)
+              : connection.ends.some(
+                  ({ mapId }) =>
+                    !byId.get(mapId).castleRoom &&
+                    !(
+                      connection.doorProfile === HEARTHFOLD_ROOF_HATCH &&
+                      mapId === feature.mapId &&
+                      mapId.endsWith(':alder-exterior')
+                    )
+                ))) ||
           !connection.ends.some(({ mapId }) => mapId === feature.mapId) ||
-          feature.volumeIds?.length !== 1)) ||
+          feature.volumeIds?.length !== 1 ||
+          (isHearthfoldCastleHatch(connection) &&
+            (feature.mapId !== connection.ends[1].mapId ||
+              byId.get(connection.ends[0].mapId).originFeet.y + connection.ends[0].positionFeet.y >=
+                owner.originFeet.y + connection.ends[1].positionFeet.y)))) ||
       (terrainFeature
         ? connection.kind !== 'opening' ||
           feature.volumeIds !== undefined ||
@@ -347,6 +374,7 @@ export function planConnection(world, connection, mapId, localWorld, options = {
       ? windowCreatureDimensions(options.creatureSize)
       : { height: 5, width: 1 };
   if (connection.enabled === false) unavailable('This connection is unavailable');
+  if (isHearthfoldCastleHatch(connection)) unavailable('Use the stairs to pass through the hatch');
   if (connection.kind === 'door' && connection.open !== true)
     unavailable(connection.locked ? 'This door is locked' : 'Open the closed door before crossing');
   const featureBounds = connectionFeatureBounds(world, connection, options);
@@ -480,6 +508,23 @@ export function planConnection(world, connection, mapId, localWorld, options = {
       },
     };
     let intersects = (bounds) => boundsIntersectSolid(body, bounds, 0);
+    if (
+      !flying &&
+      connection.kind === 'door' &&
+      Math.abs(previous.x - current.x) > EPSILON &&
+      Math.abs(previous.z - current.z) > EPSILON
+    ) {
+      // The unused corners of a diagonal doorway's box are not part of the walking path.
+      intersects = (solid) =>
+        sweptBodyIntersectsSolid(
+          previous,
+          current,
+          dimensions.width / 2,
+          bottom,
+          body.max.y,
+          solid
+        );
+    }
     if (compact) {
       const standing = Math.max(previous.y, current.y);
       const from = campaignToMapFeet(stairMap, { ...previous, y: standing });

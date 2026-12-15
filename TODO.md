@@ -1519,17 +1519,34 @@ props, not just the four initial shelf finishes.
         The ceremonial door from receiving now uses a fitted pair of working
         native leaves, a stone arch, and Alder heraldry. It retains the same
         opening, connection, and lock; the smaller pantry entrance stays plain.
+        The separate native working review lights existing candles and
+        chandeliers in the active room. Its cellar stair reuses the measured
+        compact handrail and supported upper guards. A fitted iron hatch
+        controls the opening and retains its state on reopen. The accepted
+        sprite checkpoint and its lighting are unchanged.
         In the tactical view, hide only the roof or foreground walls needed
         to see the active area. Check that the hall's height and hanging
         fixtures still read, and that stairs and doors remain recognizable in
         tighter rooms. Rendering changes must not affect collision, sight,
         or access to hidden rooms, floors and actors.
-        **Review scope**: the revised interior and the connected approach
-        grounds are playable. Exact native exterior/fortifications, final
-        window and light treatment, and the cellar hatch/rail interactions
-        remain separate. The original source exterior is a design reference,
-        not replaced by the grounds board. No existing campaign regeneration,
-        public generator or deployment is authorized.
+        **Native exterior working review**: retain the source curtain,
+        native gate and silhouette; use a real intake postern alongside the
+        library door, and put the hall exterior bays above the private-wing
+        roof. Four distinct outside thresholds map to real enlarged-room
+        entrances in separate physical locations. Thirteen fitted casements
+        provide two-way passage: two tall Great Hall openings fit Medium
+        creatures, and eleven smaller openings fit Small or Tiny creatures.
+        Blind mismatched bays keep their stone instead of showing inaccessible
+        panes. The six playable turret entrances face the ward. Inside stairs
+        and paired doors serve all five curtain walks; both gate turrets also
+        reach the higher gate deck. No external stairs or gate ramp interrupt
+        the courtyard or road. Fitted door leaves open clear of the turret
+        landings, and the courtyard lever raises the main grate into its
+        vault. Interior stairs and working iron-banded hatches reach all six native
+        stone battlement decks without duplicate timber floors. Saved scenery
+        placement updates are batched during map changes. The original source
+        packets and accepted campaign remain unchanged. No public generator or
+        deployment is authorized.
   - [ ] **Hearthfold-native architectural variation** - Consolidate the remaining
         settlement/castle design and approved-kit variation goals here. Create
         distinct layouts, silhouettes, rooflines, wall treatments, entrances,

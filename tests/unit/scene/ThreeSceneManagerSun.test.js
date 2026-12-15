@@ -114,6 +114,42 @@ describe('ThreeSceneManager sun controls', () => {
     }
   );
 
+  test('an opted-in castle chandelier lights from the ring rather than its ceiling mount', () => {
+    let map = { castleRoom: true, terrain: { richShading: { castleFixtureLighting: true } } };
+    const manager = new ThreeSceneManager({
+      cols: 20,
+      rows: 20,
+      spatial: { tileWorldSize: 1 },
+      campaignMapId: 'alder-hall',
+      campaignWorld: { getMap: () => map },
+    });
+    manager.scene = new three.Scene();
+    manager.three = three;
+    const modelKey = 'hearthfold-civic-chandelier-iron-ring-01';
+    const geometry = new three.BoxGeometry(1, 2, 1).translate(0, -1, 0);
+    const mesh = new three.InstancedMesh(geometry, new three.MeshBasicMaterial(), 1);
+    mesh.setMatrixAt(0, new three.Matrix4().makeTranslation(3, 6, 4));
+    const entries = new Map([[0, { source: { modelKey }, position: { x: 3, y: 6, z: 4 } }]]);
+    manager.registerPlaceablePool({
+      _revision: 0,
+      _metadata: new Map([[modelKey, entries]]),
+      _groups: new Map([[modelKey, { instancedMesh: mesh }]]),
+    });
+    manager.setSceneLightingBiome('castle');
+    manager.refreshLocalLighting();
+    const [light] = manager.scene.getObjectByName('CastleFixtureLights').children;
+    expect(light.position.x).toBe(3);
+    expect(light.position.z).toBe(4);
+    expect(light.position.y).toBeGreaterThan(4);
+    expect(light.position.y).toBeLessThan(4.6);
+    expect(light.castShadow).toBe(false);
+    map = { castleRoom: true, terrain: { richShading: {} } };
+    manager.setSceneLightingBiome('castle');
+    expect(manager.scene.getObjectByName('CastleFixtureLights')).toBeUndefined();
+    geometry.dispose();
+    mesh.material.dispose();
+  });
+
   test.each(['source-dungeon-torch', 'hearthfold-dungeon-torch'])(
     '%s local lights follow placements and disappear on an outdoor map',
     (modelKey) => {

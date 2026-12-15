@@ -571,12 +571,21 @@ export class TerrainGeometry {
     if (!this._navigationPoints) {
       const points = [];
       for (const volume of this._operations.values()) {
-        if (volume.operation !== 'add' || volume.layerId !== 'stairs' || volume.shape) continue;
-        const x = (volume.bounds.min.x + volume.bounds.max.x) / 2;
-        const z = (volume.bounds.min.z + volume.bounds.max.z) / 2;
+        if (volume.operation !== 'add' || volume.layerId !== 'stairs') continue;
+        const landing =
+          volume.shape?.kind === 'prism' && volume.materialRole === 'paving'
+            ? volume.shape.points
+            : null;
+        if (volume.shape && !landing) continue;
+        const centre = (axis) =>
+          landing
+            ? landing.reduce((sum, point) => sum + point[axis], 0) / landing.length
+            : (volume.bounds.min[axis] + volume.bounds.max[axis]) / 2;
+        const x = centre('x');
+        const z = centre('z');
         const support = this.findSupport(x, z, { belowFeet: volume.bounds.max.y + 1e-6 });
         if (support && Math.abs(support.heightFeet - volume.bounds.max.y) < 1e-6)
-          points.push({ x, y: support.heightFeet, z });
+          points.push({ x, y: support.heightFeet, z, ...(landing ? { clearance: true } : {}) });
       }
       const structures = [...this._structures.values()];
       const nativeLayouts = structures.some(isHearthfoldCityWall)

@@ -1,6 +1,7 @@
 import * as three from 'three';
 import { getBuildingFloorRenderContext } from '../scene/terrain/InteriorCutaway.js';
 import { HEARTHFOLD_INTERIOR_WALLS } from '../config/assets/HearthfoldAssets.js';
+import { ALDER_GATE, alderGateModels, alderTurretDoorView } from './HearthfoldAlderFittings.js';
 import { createInteriorStairReliefGeometry } from '../scene/terrain/InteriorStairPreview.js';
 import {
   COMPACT_STAIR_PROFILE,
@@ -9,6 +10,7 @@ import {
 } from './CampaignConnectionGeometry.js';
 import { physicalDoorCells } from './CampaignDoors.js';
 import { hearthfoldHallDoorView } from './HearthfoldHallDoor.js';
+import { hearthfoldCastleHatch, isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
 import { hearthfoldPortcullisGroups, publicHearthfoldPortcullis } from './HearthfoldGatehouse.js';
 import { campaignFeetBounds, campaignToMapFeet, mapFeetToCampaign } from './CampaignCoordinates.js';
 import { interiorStairTravelCost, MAX_STAIR_RELIEF_COORDINATES } from './InteriorStairGeometry.js';
@@ -224,7 +226,7 @@ export function playerRenderAssets(
       const nativeBuildings = nativeInterior
         ? [nativeInterior]
         : (map.terrain.geometry?.structures || []).filter(isHearthfoldBuilding);
-      const portcullises = [];
+      const portcullises = alderGateModels(world, id);
       for (const building of nativeBuildings) {
         const door = world
           .getLogicalPassages(id)
@@ -299,7 +301,12 @@ export function playerRenderAssets(
     .filter((entry) => entry.kind === 'door' && entry.ends.some((end) => ids.has(end.mapId)))
     .map((entry) => {
       const hallDoor = hearthfoldHallDoorView(world, entry);
-      const owner = hallDoor && world.getMap(entry.feature.mapId);
+      const turretDoor = alderTurretDoorView(world, entry);
+      const owner = (hallDoor || turretDoor) && world.getMap(entry.feature.mapId);
+      const fitting = hallDoor || turretDoor;
+      const hatch = isHearthfoldCastleHatch(entry)
+        ? hearthfoldCastleHatch(entry, world.getMapGeometry(entry.feature.mapId))
+        : null;
       return {
         id: entry.id,
         mapIds: [
@@ -308,12 +315,22 @@ export function playerRenderAssets(
         cells: physicalDoorCells(world, entry).map((cell) =>
           fields(world.toCampaignSolid(entry.feature.mapId, cell), ['min', 'max', 'planes'])
         ),
+        ...(entry.doorProfile === ALDER_GATE ? { render: false } : {}),
         ...(owner
           ? {
-              hallDoor: {
-                ...hallDoor,
-                pointFeet: mapFeetToCampaign(owner, hallDoor.pointFeet),
-                angleRadians: hallDoor.angleRadians - (owner.quarterTurns * Math.PI) / 2,
+              [hallDoor ? 'hallDoor' : 'turretDoor']: {
+                ...fitting,
+                pointFeet: mapFeetToCampaign(owner, fitting.pointFeet),
+                angleRadians: fitting.angleRadians - (owner.quarterTurns * Math.PI) / 2,
+              },
+            }
+          : {}),
+        ...(hatch
+          ? {
+              hatch: {
+                bounds: campaignFeetBounds(world.getMap(hatch.mapId), hatch.bounds),
+                open: hatch.open,
+                ...(hatch.hingeAtMinZ ? { hingeAtMinZ: true } : {}),
               },
             }
           : {}),
@@ -331,7 +348,7 @@ export function playerRenderAssets(
     });
   }
   for (const hatch of world.getInteriorHatches?.() || []) {
-    if (hatch.open || !ids.has(hatch.mapId)) continue;
+    if (hatch.nativeCastle || hatch.open || !ids.has(hatch.mapId)) continue;
     doorPanels.push({
       id: hatch.id,
       mapIds: [hatch.mapId],

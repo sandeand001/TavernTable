@@ -22,6 +22,7 @@ import { createInteriorExteriorWalls } from './InteriorExteriorWalls.js';
 
 import { DEFAULT_LOCATION_ID, mapLocationId } from './CampaignLocations.js';
 import { doorLeafCells, logicalDoorwayOccupied, physicalDoorCells } from './CampaignDoors.js';
+import { isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
 import { hearthfoldPortcullis, hearthfoldPortcullisGroups } from './HearthfoldGatehouse.js';
 import { outdoorWallAccesses, planOutdoorWallAccess } from './OutdoorWallAccess.js';
 import { logicalPassageElevationFeet, planLogicalPassage } from './CampaignLogicalPassageTravel.js';
@@ -526,11 +527,13 @@ export default class CampaignWorld {
     if (geometry && mapId === null) throw new Error('Live hatch geometry requires its owning map');
     if (this._hatchIndexScene !== this._scene) {
       this._hatchIndexScene = this._scene;
-      this._hasPhysicalHatches = (this._scene.interiorLayouts || []).some(
-        (layout) =>
-          layout.connectorFixtureVersion === 4 &&
-          layout.plan.connections.some((connection) => connection.kind === 'trap-door')
-      );
+      this._hasPhysicalHatches =
+        (this._scene.connections || []).some(isHearthfoldCastleHatch) ||
+        (this._scene.interiorLayouts || []).some(
+          (layout) =>
+            layout.connectorFixtureVersion === 4 &&
+            layout.plan.connections.some((connection) => connection.kind === 'trap-door')
+        );
     }
     if (!this._hasPhysicalHatches) return [];
     const mapIds =
@@ -576,7 +579,7 @@ export default class CampaignWorld {
     const locked = change.locked ?? connection.locked === true;
     if (open && locked) throw new Error('Unlock the locked door before opening it');
     const physicalHatch =
-      connection.kind === 'trap-door'
+      connection.kind === 'trap-door' || isHearthfoldCastleHatch(connection)
         ? this.getInteriorHatches().find((hatch) => hatch.id === id)
         : null;
     if (
@@ -780,7 +783,8 @@ export default class CampaignWorld {
       mapId: referenceMapId,
       geometry: mapId === referenceMapId ? activeGeometry : null,
     })) {
-      if (hatch.open || !this.sharesLocation(hatch.mapId, referenceMapId)) continue;
+      if (hatch.nativeCastle || hatch.open || !this.sharesLocation(hatch.mapId, referenceMapId))
+        continue;
       obstacles.push({
         ...campaignFeetBounds(this._map(hatch.mapId), hatch.bounds),
         layerId: 'ground',

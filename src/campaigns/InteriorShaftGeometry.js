@@ -1,5 +1,6 @@
 import { isAlignedShaftConnection } from './InteriorLayoutPlan.js';
 import { interiorAreaContains } from './InteriorAreaShape.js';
+import { hearthfoldCastleHatch, isHearthfoldCastleHatch } from './HearthfoldCellarHatch.js';
 
 export function interiorShaftOpening(plan, connection, areaId) {
   if (
@@ -81,11 +82,18 @@ export function validateShaftOpenings(plan) {
 }
 
 export function plannedInteriorHatches(scene, geometryForMap, { mapIds = null } = {}) {
+  const hatches = (scene.connections ?? [])
+    .filter(
+      (connection) =>
+        isHearthfoldCastleHatch(connection) && (!mapIds || mapIds.has(connection.feature.mapId))
+    )
+    .map((connection) =>
+      hearthfoldCastleHatch(connection, geometryForMap(connection.feature.mapId))
+    );
   if (!(scene.interiorLayouts || []).some((layout) => layout.connectorFixtureVersion === 4))
-    return [];
+    return hatches;
   const maps = new Map((scene.maps || []).map((map) => [map.id, map]));
   const passages = new Map((scene.logicalPassages || []).map((passage) => [passage.id, passage]));
-  const hatches = [];
   for (const layout of scene.interiorLayouts || []) {
     if (!layout.connectorFixtureVersion === 4) continue;
     const areaMaps = new Map(layout.areas.map(({ areaId, mapId }) => [areaId, mapId]));

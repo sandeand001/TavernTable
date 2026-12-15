@@ -4,6 +4,7 @@ import { logicalBuildingDoorView } from './CampaignLogicalPassages.js';
 import { hearthfoldBuildingModules } from '../terrain/generation/HearthfoldCottage.js';
 import { buildingLocalToFeet } from '../terrain/BuildingModel.js';
 import { getBiomeSceneryAsset } from '../config/assets/BiomeSceneryAssets.js';
+import { ALDER_GATE, ALDER_GATE_LEVER } from './HearthfoldAlderFittings.js';
 
 export function publicHearthfoldPortcullis(world, door) {
   const gate = hearthfoldPortcullis(world, door);
@@ -102,14 +103,39 @@ export function hearthfoldPortcullisGroups(world, mapId) {
 }
 
 export function hearthfoldGateControls(world, mapId) {
+  const controls = [];
+  if (mapId.endsWith(':alder-exterior')) {
+    const door = world.getConnections(mapId).find(({ doorProfile }) => doorProfile === ALDER_GATE);
+    if (door) {
+      const map = world.getMapSnapshot(mapId);
+      const placement = map.terrain.placeables.find(
+        ({ modelKey }) => modelKey === ALDER_GATE_LEVER
+      );
+      if (!placement) throw new Error('The Alder portcullis is missing its wall lever');
+      const x = (placement.gridX + 0.5 + placement.gridOffsetX) * 5;
+      const y = (placement.heightOffset * 5) / map.grid.tileWorldSize;
+      const z = (placement.gridY + 0.5 + placement.gridOffsetY) * 5;
+      controls.push({
+        door,
+        name: 'Gate lever',
+        control: {
+          kind: 'portcullis',
+          mapId,
+          bounds: {
+            min: { x: x - 0.31 / 0.3, y, z: z - 0.09 / 0.3 },
+            max: { x: x + 0.26 / 0.3, y: y + 0.67 / 0.3, z: z + 0.26 / 0.3 },
+          },
+        },
+      });
+    }
+  }
   const layout = world
     .getInteriorLayouts?.()
     .find((entry) => entry.areas.some((area) => area.mapId === mapId));
-  if (!layout) return [];
+  if (!layout) return controls;
   const map = world.getMap(mapId);
   const maps = new Set(layout.areas.map((area) => area.mapId));
   const unit = map.grid.tileWorldSize / 5;
-  const controls = [];
   for (const door of world.getLogicalPassages()) {
     const gate = hearthfoldPortcullis(world, door);
     if (!gate || !maps.has(door.ends[1].mapId)) continue;
