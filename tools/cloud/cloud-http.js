@@ -216,6 +216,7 @@ function createCloudHttpHandler({
       'create',
       'list',
       'listAccess',
+      'controlCampaignTrash',
       'getAccess',
       'getParticipantAccess',
       'readAssignedCharacters',
@@ -273,14 +274,15 @@ function createCloudHttpHandler({
     const account = url.pathname === '/api/cloud/account';
     const appearance = url.pathname === '/api/cloud/account/appearance';
     const redeem = url.pathname === '/api/cloud/account/invitations/redeem';
-    const directory = url.pathname === '/api/cloud/account/campaigns';
+    const includeTrash = url.pathname === '/api/cloud/account/campaigns/with-trash';
+    const directory = url.pathname === '/api/cloud/account/campaigns' || includeTrash;
     const collection = url.pathname === '/api/cloud/campaigns';
     const importStart = url.pathname === '/api/cloud/account/imports';
     const importAction = /^\/api\/cloud\/account\/imports\/([^/]+)\/(parts|finish)$/.exec(
       url.pathname
     );
     const campaign =
-      /^\/api\/cloud\/campaigns\/([^/]+)(?:\/(characters|assigned-characters|participant-state|participant-assets\/[a-f0-9]{64}|protected-asset-key|events|owner-events|owner-state|world-commands|scene|settings|live(?:\/(?:access|status|presence\/(?:ack|close)))?|backup|backups(?:\/(?:status|work|[a-f0-9-]{36}))?|assets(?:\/(?:[a-f0-9]{64}|manifest))?|access|participant-access|seats|invitations(?:\/revoke)?|members\/remove|assignments|arrivals))?$/.exec(
+      /^\/api\/cloud\/campaigns\/([^/]+)(?:\/(characters|assigned-characters|participant-state|participant-assets\/[a-f0-9]{64}|protected-asset-key|events|owner-events|owner-state|world-commands|scene|settings|trash|live(?:\/(?:access|status|presence\/(?:ack|close)))?|backup|backups(?:\/(?:status|work|[a-f0-9-]{36}))?|assets(?:\/(?:[a-f0-9]{64}|manifest))?|access|participant-access|seats|invitations(?:\/revoke)?|members\/remove|assignments|arrivals))?$/.exec(
         url.pathname
       );
     if (
@@ -325,6 +327,7 @@ function createCloudHttpHandler({
         'members/remove',
         'assignments',
         'arrivals',
+        'trash',
         'assets',
         'backups/work',
         'participant-state',
@@ -359,6 +362,7 @@ function createCloudHttpHandler({
     else if (snapshot === 'assignments') operation = 'campaign.character.assign';
     else if (snapshot === 'arrivals') operation = 'campaign.arrival';
     else if (snapshot === 'settings') operation = 'campaign.settings';
+    else if (snapshot === 'trash') operation = 'campaign.trash';
     else if (snapshot === 'participant-state') operation = 'campaign.participant.read';
     else if (snapshot === 'protected-asset-key') operation = 'campaign.protected-asset.key';
     else if (snapshot === 'events') operation = 'campaign.events';
@@ -511,7 +515,7 @@ function createCloudHttpHandler({
         } else if (redeem) {
           result = await store.redeemInvitation(principal, await requestJSON(request));
         } else if (directory) {
-          result = await store.listAccess(principal);
+          result = await store.listAccess(principal, { includeTrash });
         } else if (collection) {
           result =
             request.method === 'POST'
@@ -519,6 +523,12 @@ function createCloudHttpHandler({
               : await store.list(principal);
         } else if (snapshot === 'seats') {
           result = await store.listSeats(principal, campaign[1]);
+        } else if (snapshot === 'trash') {
+          result = await store.controlCampaignTrash(
+            principal,
+            campaign[1],
+            await requestJSON(request, 1024)
+          );
         } else if (snapshot === 'invitations') {
           result = await store.createInvitation(principal, campaign[1], await requestJSON(request));
         } else if (snapshot === 'invitations/revoke') {

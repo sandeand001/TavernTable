@@ -582,7 +582,17 @@ disabled accounts remain blocked. Do not enable public access before the
 separate production, security and cost controls are approved. Joined games
 remain in the user's list until access is removed. To revoke an accepted
 player, the DM uses **Remove player access**; revoking an unused invitation
-only invalidates the link. Campaign deletion is still a separate backlog item.
+only invalidates the link.
+
+To remove an owned cloud campaign, choose **Campaigns → Owned campaigns →
+Delete campaign** and confirm. This ends its live game and hides the campaign
+from the owner and invited players. **Trash → Restore** brings back the same
+campaign, saves, backups and player assignments for 30 days. It does not restart
+live play. The picker shows the restore deadline for each trashed campaign.
+After the deadline, cloud maintenance retires its data; retained campaigns and
+files still count toward account limits until cleanup confirms their removal.
+Export JSON beforehand if you want to keep an independent copy. Joined campaigns
+cannot be deleted by players.
 
 ## Initial local multiplayer sessions
 

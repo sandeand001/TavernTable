@@ -8,7 +8,7 @@ const { decodeScene, reuseSceneGeometry } = require('../../src/campaigns/Campaig
 const { default: CampaignWorld } = require('../../src/campaigns/CampaignWorld.js');
 const path = require('node:path');
 const { createHash, randomUUID, timingSafeEqual } = require('node:crypto');
-const { FieldPath, Timestamp } = require('firebase-admin/firestore');
+const { FieldPath, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const stableStringify = require('fast-json-stable-stringify');
 const { CloudError, metadataUnavailable } = require('./cloud-error.js');
 const { pilotAccountKey } = require('./account-access.js');
@@ -55,8 +55,11 @@ const {
   isCloudMemberRemoval,
   isCloudCharacterAssignment,
   isCloudCampaignSettings,
+  isCloudCampaignTrash,
+  isCloudCampaignTrashReceipt,
   isCloudAccessScope,
   CLOUD_INVITATION_TTL_MS,
+  CLOUD_CAMPAIGN_TRASH_TTL_MS,
   CLOUD_BACKUP_BYTE_LIMIT,
   CLOUD_IMPORT_CHUNK_BYTES,
   isCloudImportReceipt,
@@ -245,6 +248,8 @@ function validCommandResult(previous) {
     return isCloudPlacementReceipt(result) && result.campaignId === previous.campaignId;
   if (kind === 'campaign.settings')
     return isCloudCampaignSettings(result) && result.campaign.id === previous.campaignId;
+  if (kind === 'campaign.trash')
+    return isCloudCampaignTrashReceipt(result) && result.campaignId === previous.campaignId;
   if (kind === 'campaign.asset.upload') return isPrivateAssetReference(result, previous.campaignId);
   if (kind === 'campaign.backup') return isCloudBackupRecord(result);
   if (kind === 'campaign.live')
@@ -398,13 +403,14 @@ class CloudCampaignStore {
     });
   }
 
-  async _metadata(snapshot, uid) {
+  async _metadata(snapshot, uid, options) {
     if (!snapshot.exists) throw unavailableCampaign();
-    return this._headMetadata(snapshot.data(), snapshot.id, uid);
+    return this._headMetadata(snapshot.data(), snapshot.id, uid, options);
   }
 
-  async _headMetadata(head, id, uid) {
+  async _headMetadata(head, id, uid, { includeTrash = false } = {}) {
     if (head?.ownerUid !== uid) throw unavailableCampaign();
+    if (this._trash(head) !== null && !includeTrash) throw unavailableCampaign();
     if (
       ![1, 2].includes(head.version) ||
       !Number.isSafeInteger(head.generation) ||
@@ -446,6 +452,32 @@ class CloudCampaignStore {
     )
       freeRoamMoves(head);
     return head;
+  }
+
+  _trash(head) {
+    const trash = Object.hasOwn(head, 'trash') ? head.trash : null;
+    if (
+      (Object.hasOwn(head, 'trash') && !isCloudCampaignTrash(trash)) ||
+      (Object.hasOwn(head, 'trashPurgeStartedAt') &&
+        (!trash ||
+          !validMilliseconds(head.trashPurgeStartedAt) ||
+          head.trashPurgeStartedAt < Date.parse(trash.restoreUntil)))
+    )
+      throw new CloudError(
+        503,
+        'invalid-campaign-head',
+        'The cloud campaign Trash state is invalid'
+      );
+    return trash;
+  }
+
+  _trashExpired(head, now = this.now()) {
+    const trash = this._trash(head);
+    if (trash === null) return false;
+    if (head.trashPurgeStartedAt !== undefined) return true;
+    if (!validMilliseconds(now))
+      throw new CloudError(503, 'invalid-campaign-clock', 'The campaign clock is unavailable');
+    return now >= Date.parse(trash.restoreUntil);
   }
 
   async _previousCommand(transaction, { uid, reference, fingerprint, kind, campaignId = null }) {
@@ -500,6 +532,7 @@ class CloudCampaignStore {
         'campaign.character.assign',
         'campaign.arrival',
         'campaign.settings',
+        'campaign.trash',
         'campaign.asset.upload',
         'campaign.import',
         'campaign.backup',
@@ -511,6 +544,9 @@ class CloudCampaignStore {
       !validCommandResult(previous) ||
       (previous.kind === 'campaign.import' && previous.result.importId !== reference.id) ||
       (previous.kind === 'campaign.backup' && previous.result.name !== reference.id) ||
+      (previous.kind === 'campaign.trash' &&
+        previous.result.trash !== null &&
+        previous.result.trash.id !== reference.id) ||
       (previous.kind === 'world.command' && previous.result.commandId !== reference.id) ||
       (previous.kind === 'campaign.arrival' && previous.result.grant.id !== reference.id) ||
       typeof previous.fingerprint !== 'string' ||
@@ -556,7 +592,8 @@ class CloudCampaignStore {
     } else {
       await this._metadata(
         await transaction.get(this.firestore.collection('campaigns').doc(previous.campaignId)),
-        uid
+        uid,
+        { includeTrash: kind === 'campaign.trash' }
       );
     }
     return previous.result;
@@ -1938,7 +1975,7 @@ class CloudCampaignStore {
     const snapshot = rows.docs[0];
     const id =
       phase === 'campaign'
-        ? (await this._metadata(snapshot, uid)).campaign.id
+        ? (await this._metadata(snapshot, uid, { includeTrash: true })).campaign.id
         : this._importRecord(snapshot, uid, snapshot.id).campaignId;
     return { phase, cursor: snapshot.id, id };
   }
@@ -2074,7 +2111,11 @@ class CloudCampaignStore {
   async _maintenanceAuthority(transaction, uid, id) {
     if (!isCloudUUID(id)) throw unavailableCampaign();
     const snapshot = await transaction.get(this.firestore.collection('campaigns').doc(id));
-    if (snapshot.exists) return { head: await this._metadata(snapshot, uid), importing: null };
+    if (snapshot.exists)
+      return {
+        head: await this._metadata(snapshot, uid, { includeTrash: true }),
+        importing: null,
+      };
     const importing = await this._maintenanceImport(transaction, uid, id);
     if (importing === null) throw unavailableCampaign();
     if (importing.job.state === 'complete')
@@ -2096,7 +2137,8 @@ class CloudCampaignStore {
     );
     const head = authority.head;
     if (head === null) return { generation: null, paths: new Set() };
-    if (head.charactersRef === null) return { generation: head.generation, paths: new Set() };
+    if (head.charactersRef === null || head.trashPurgeStartedAt !== undefined)
+      return { generation: head.generation, paths: new Set() };
     const release = acquireLargeFileWork();
     try {
       const records = await this.objects.read(id, 'characters', head.charactersRef);
@@ -2115,6 +2157,7 @@ class CloudCampaignStore {
     const campaign = this.firestore.collection('campaigns').doc(id);
     const { head, importing } = await this._maintenanceAuthority(transaction, uid, id);
     if (head === null) return { head, paths: new Set(), pending: importing.active };
+    if (head.trashPurgeStartedAt !== undefined) return { head, paths: new Set(), pending: false };
     const state = this._backupState(await transaction.get(this._backupStateReference(id)), uid, id);
     if (state.lastGeneration > head.generation)
       throw new CloudError(
@@ -2343,13 +2386,16 @@ class CloudCampaignStore {
 
   async maintainObjects(principal, id) {
     const uid = principalUid(principal);
-    await this._transaction(
-      async (transaction) => {
-        await this.access.assertEligibility(uid, transaction);
-        return this._maintenanceAuthority(transaction, uid, id);
-      },
-      { readOnly: true }
-    );
+    const head = await this._transaction(async (transaction) => {
+      await this.access.assertEligibility(uid, transaction);
+      const { head } = await this._maintenanceAuthority(transaction, uid, id);
+      const now = this.now();
+      if (head === null || head.trashPurgeStartedAt !== undefined || !this._trashExpired(head, now))
+        return head;
+      const trashPurgeStartedAt = now;
+      transaction.update(this.firestore.collection('campaigns').doc(id), { trashPurgeStartedAt });
+      return { ...head, trashPurgeStartedAt };
+    });
     const bucket = this.objects?.bucket;
     if (typeof bucket?.getFiles !== 'function')
       throw new CloudError(
@@ -2428,6 +2474,17 @@ class CloudCampaignStore {
       releasedBytes,
       more: pending.size === 4 || releasedBytes > 0,
     };
+    if (
+      head !== null &&
+      head.trashPurgeStartedAt !== undefined &&
+      cursor === null &&
+      pending.empty &&
+      files.length === 0 &&
+      next?.pageToken == null
+    ) {
+      result.more = await this._retireExpiredCampaign(uid, id);
+      return result;
+    }
     for (const file of files) {
       const metadata = file.metadata;
       const path = metadata?.name;
@@ -2566,6 +2623,39 @@ class CloudCampaignStore {
       transaction.set(cursorReference, { version: 1, uid, campaignId: id, pageToken });
     });
     return result;
+  }
+
+  async _retireExpiredCampaign(uid, id) {
+    const campaign = this.firestore.collection('campaigns').doc(id);
+    const collections = await campaign.listCollections();
+    const invitations = this.firestore
+      .collection('campaignInvitations')
+      .where('campaignId', '==', id);
+    return this._transaction(async (transaction) => {
+      await this.access.assertEligibility(uid, transaction);
+      const head = await this._metadata(await transaction.get(campaign), uid, {
+        includeTrash: true,
+      });
+      if (head.trashPurgeStartedAt === undefined)
+        throw new CloudError(409, 'campaign-trash-changed', 'The campaign has not expired');
+      // Retire one bounded page only; the campaign head remains an access fence until the end.
+      for (const collection of [...collections, invitations]) {
+        const page = await transaction.get(collection.limit(16));
+        if (page.empty) continue;
+        if (collection.id === 'seats') {
+          for (const seat of page.docs) {
+            const player = this._seat(seat, id);
+            if (player.memberUid !== null)
+              transaction.delete(this._memberships(player.memberUid).doc(id));
+          }
+        }
+        for (const row of page.docs) transaction.delete(row.ref);
+        return true;
+      }
+      if (await this.usage.releaseCampaignIfStorageGone(transaction, uid, id))
+        transaction.delete(campaign);
+      return false;
+    });
   }
 
   _importRecord(snapshot, uid, importId) {
@@ -3505,12 +3595,95 @@ class CloudCampaignStore {
           this.firestore.collection('campaigns').where('ownerUid', '==', uid)
         );
         const campaigns = [];
-        for (const snapshot of snapshots.docs)
-          campaigns.push((await this._metadata(snapshot, uid)).campaign);
+        for (const snapshot of snapshots.docs) {
+          const head = await this._metadata(snapshot, uid, { includeTrash: true });
+          if (this._trash(head) === null) campaigns.push(head.campaign);
+        }
         return campaigns.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
       },
       { readOnly: true }
     );
+  }
+
+  async controlCampaignTrash(principal, id, command) {
+    const uid = principalUid(principal);
+    if (!isCloudUUID(id)) throw unavailableCampaign();
+    if (
+      !command ||
+      typeof command !== 'object' ||
+      Array.isArray(command) ||
+      Object.keys(command).length !== 3 ||
+      !isCloudUUID(command.commandId) ||
+      !(
+        (command.action === 'trash' && command.trashId === null) ||
+        (command.action === 'restore' && isCloudUUID(command.trashId))
+      )
+    )
+      throw new CloudError(400, 'invalid-campaign-trash', 'Choose a campaign and Trash action');
+    const { commandId, action, trashId } = command;
+    const kind = 'campaign.trash';
+    const fingerprint = createHash('sha256')
+      .update(stableStringify({ kind, campaignId: id, action, trashId }))
+      .digest('hex');
+    const reference = this.firestore
+      .collection('accountCommands')
+      .doc(pilotAccountKey(uid))
+      .collection('receipts')
+      .doc(commandId);
+    const campaign = this.firestore.collection('campaigns').doc(id);
+    const intent = { uid, reference, fingerprint, kind, campaignId: id };
+    return this._transaction(async (transaction) => {
+      await this.access.assertEligibility(uid, transaction);
+      const replay = await this._previousCommand(transaction, intent);
+      if (replay !== null) return replay;
+      const head = await this._metadata(await transaction.get(campaign), uid, {
+        includeTrash: true,
+      });
+      const currentTrash = this._trash(head);
+      const now = this.now();
+      if (!validMilliseconds(now) || !validMilliseconds(now + CLOUD_CAMPAIGN_TRASH_TTL_MS))
+        throw new CloudError(503, 'invalid-campaign-clock', 'The campaign clock is unavailable');
+      if (this._trashExpired(head, now))
+        throw new CloudError(
+          409,
+          'campaign-trash-expired',
+          'This campaign can no longer be restored'
+        );
+      if (action === 'trash' ? currentTrash !== null : currentTrash?.id !== trashId)
+        throw new CloudError(
+          409,
+          'campaign-trash-changed',
+          'Campaign Trash changed. Refresh the campaign list.'
+        );
+      let trash = null;
+      if (action === 'trash') {
+        const live = await this._liveSession(transaction, id);
+        if (live.state === 'live') {
+          const paused = {
+            ...live,
+            generation: live.generation + 1,
+            state: 'paused',
+            pausedAt: new Date(Math.max(now, Date.parse(live.lastMeaningfulAt))).toISOString(),
+            pauseReason: 'owner-end',
+          };
+          if (!isCloudLiveSession(paused))
+            throw new CloudError(503, 'invalid-live-session', 'The live game could not be paused');
+          await this._queueFinalBackup(transaction, id, paused, head);
+          transaction.set(this._liveSessionReference(id), paused);
+        }
+        trash = {
+          id: commandId,
+          trashedAt: new Date(now).toISOString(),
+          restoreUntil: new Date(now + CLOUD_CAMPAIGN_TRASH_TTL_MS).toISOString(),
+        };
+        transaction.update(campaign, { trash });
+      } else {
+        transaction.update(campaign, { trash: FieldValue.delete() });
+      }
+      const result = { version: 1, campaignId: id, trash };
+      transaction.create(reference, { version: 1, uid, kind, campaignId: id, fingerprint, result });
+      return result;
+    });
   }
 
   async createInvitation(principal, id, command) {
@@ -4455,7 +4628,7 @@ class CloudCampaignStore {
     return (await this._accessContext(transaction, uid, id, expected)).grant;
   }
 
-  async _accessContext(transaction, uid, id, expected = null) {
+  async _accessContext(transaction, uid, id, expected = null, omitTrashed = false) {
     if (!isCloudUUID(id)) throw unavailableCampaign();
     const reference = this.firestore.collection('campaigns').doc(id);
     const membershipReference = this._memberships(uid).doc(id);
@@ -4468,6 +4641,10 @@ class CloudCampaignStore {
         )
       : [await transaction.get(reference), null, null];
     if (!snapshot.exists) throw unavailableCampaign();
+    if (Object.hasOwn(snapshot.data(), 'trash')) {
+      if (omitTrashed && this._trash(snapshot.data()) !== null) return null;
+      throw unavailableCampaign();
+    }
     const ownerUid = snapshot.data()?.ownerUid;
     if (ownerUid === uid) {
       const head = await this._metadata(snapshot, uid);
@@ -4511,8 +4688,10 @@ class CloudCampaignStore {
     };
   }
 
-  async _accessSummary(transaction, uid, id) {
-    const grant = await this._accessGrant(transaction, uid, id);
+  async _accessSummary(transaction, uid, id, omitTrashed = false) {
+    const context = await this._accessContext(transaction, uid, id, null, omitTrashed);
+    if (context === null) return null;
+    const { grant } = context;
     return {
       version: 1,
       campaign: grant.campaign,
@@ -5212,7 +5391,7 @@ class CloudCampaignStore {
     return { reference: image.reference, bytes };
   }
 
-  async listAccess(principal) {
+  async listAccess(principal, { includeTrash = false } = {}) {
     const uid = principalUid(principal);
     return this._transaction(
       async (transaction) => {
@@ -5222,18 +5401,30 @@ class CloudCampaignStore {
           transaction.get(this._memberships(uid)),
         ]);
         const owned = [];
-        for (const snapshot of campaigns.docs)
-          owned.push(accessSummary(await this._metadata(snapshot, uid), 'owner'));
+        const trash = [];
+        for (const snapshot of campaigns.docs) {
+          const head = await this._metadata(snapshot, uid, { includeTrash: true });
+          const entry = accessSummary(head, 'owner');
+          const state = this._trash(head);
+          if (state === null) owned.push(entry);
+          else if (includeTrash && !this._trashExpired(head))
+            trash.push({ campaign: entry.campaign, trash: state });
+        }
         const joined = [];
         for (const membership of memberships.docs) {
-          const entry = await this._accessSummary(transaction, uid, membership.id);
+          const entry = await this._accessSummary(transaction, uid, membership.id, true);
+          if (entry === null) continue;
           if (entry.role !== 'member') throw invalidMembership();
           joined.push(entry);
         }
         const byName = (a, b) =>
           a.campaign.name.localeCompare(b.campaign.name) ||
           a.campaign.id.localeCompare(b.campaign.id);
-        return { owned: owned.sort(byName), joined: joined.sort(byName) };
+        return {
+          owned: owned.sort(byName),
+          joined: joined.sort(byName),
+          ...(includeTrash ? { trash: trash.sort(byName) } : {}),
+        };
       },
       { readOnly: true }
     );

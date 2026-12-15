@@ -3395,11 +3395,11 @@ and the Hearthfold cave cases in
       placement, transfer, menu cleanup and reopening. Contract type checks and
       layering pass. Native automatic building generation remains unavailable
       under the separate Hearthfold rollout.
-- [ ] **Delete campaigns from the campaign menu** - Let an authorized owner
-      delete a selected campaign from the user's campaign list, with an explicit
-      confirmation and clear consequences. Decide backup retention and recovery
-      behavior before implementation. Preserve all other campaigns and verify
-      cancellation, authorization, failures and the refreshed menu.
+- [x] **Delete campaigns from the campaign menu** - Owners can confirm moving a
+      cloud campaign to Trash and restore it for 30 days with its saves, backups,
+      and assignments intact. Live games end on deletion; joined players lose
+      access until restoration. Expired campaigns are retired through bounded
+      cloud maintenance without affecting other campaigns.
 - [x] **Move campaign/session controls into Settings** - Put the campaign name
       and ruleset, save status/retry, Campaigns, Players & sharing, Sign out and
       JSON backups under Settings instead of the floating center menu.
