@@ -512,6 +512,30 @@ The Web API key identifies the Firebase project and is not an administrator
 credential. Normal local play continues using its existing storage/login flow
 until the account integration is complete.
 
+### Automatic private pilot releases
+
+Share **https://taverntable-489d5.web.app/**. After the push CI workflow passes
+on the current `main` commit, [Release multiplayer pilot](./.github/workflows/pilot.yml)
+checks out that SHA, builds the static package against the pinned live browser
+configuration, checks the Linux container offline and stages a zero-traffic
+Cloud Run revision. It switches traffic, checks readiness, publishes Hosting
+only and opens the new sign-in page in Chrome. A stale versioned entry URL
+returns to the current release on reload; open games are not forcibly reloaded.
+Keep API changes compatible with already-open clients.
+
+The workflow uses GitHub OIDC restricted to this repository, release workflow
+and branch, not a downloaded service-account key. It does not deploy database
+rules, migrate campaigns, provision artwork keys or change signup policy.
+The private pilot is not production cutover approval.
+
+Check the Actions summary for the previous API revision and Hosting version.
+Failed promotion attempts restore the previous traffic target and, if publication
+started, the earlier Hosting version. If interrupted or rollback fails, verify
+both targets in the cloud consoles and restore those recorded versions before
+retrying. Re-run the failed release job for the current tested SHA; for a code
+regression revert via a new reviewed change to `main`. Disable the release
+workflow in Actions to suspend publication without stopping CI.
+
 ### Isolated cloud development checks
 
 Cloud migration development uses a synthetic `demo-taverntable` project and

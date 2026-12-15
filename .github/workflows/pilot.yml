@@ -1,0 +1,58 @@
+name: Release multiplayer pilot
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  release:
+    if: >-
+      github.repository == 'sandeand001/TavernTable' &&
+      github.event.workflow_run.workflow_id == 423390738 &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.id == github.event.repository.id &&
+      github.event.workflow_run.head_sha == github.sha
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: multiplayer-pilot
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: us-west1-docker.pkg.dev/taverntable-489d5/taverntable-test/api
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build verified static package and check the isolated runtime
+        run: |
+          node tools/cloud/pilot-release.js build
+          docker build -f tools/cloud/Dockerfile -t "$IMAGE:$GITHUB_SHA" .
+          node tools/cloud/check-container.js "$IMAGE:$GITHUB_SHA"
+          google-chrome --version
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: taverntable-489d5
+          workload_identity_provider: projects/664345097376/locations/global/workloadIdentityPools/github-pilot/providers/actions
+          service_account: pilot-publisher@taverntable-489d5.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3
+      - name: Stage immutable image and release the matched pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gcloud auth configure-docker us-west1-docker.pkg.dev --quiet
+          docker push "$IMAGE:$GITHUB_SHA"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$IMAGE:$GITHUB_SHA")
+          node tools/cloud/pilot-release.js publish "$digest"

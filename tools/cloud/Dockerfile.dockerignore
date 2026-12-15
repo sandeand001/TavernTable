@@ -13,6 +13,7 @@ tools/*
 !tools/scenery-models.js
 !tools/scenery-model-worker.js
 !tools/public-files.js
+!tools/browser-modules.js
 !tools/movement-presentations.js
 !tools/physical-dice.js
 !tools/player-undo-sessions.js

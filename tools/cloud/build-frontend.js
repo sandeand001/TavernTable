@@ -10,6 +10,9 @@ const { FIREBASE_BROWSER_VERSION } = require('../../src/campaigns/CloudAccount.j
 const { isProtectedAssetFile } = require('../public-files.js');
 
 const COMPATIBILITY = Object.freeze({ runtime: 1, participant: 1, privateCache: 1 });
+// Hosting only applies this rewrite when a bookmarked release no longer exists.
+const CURRENT_ENTRY =
+  '<!doctype html><title>TavernTable</title><script>location.replace("/"+location.search+location.hash)</script>';
 const GROUPS = [
   ['assets/protected', ['.ttasset']],
   ['assets/animated-sprites', ['.fbx', '.glb']],
@@ -468,6 +471,9 @@ async function verifyCloudFrontend(output) {
       dom.window.close();
     }
   }
+  if ((await fs.readFile(path.join(publicRoot, 'current.html'), 'utf8')) !== CURRENT_ENTRY)
+    throw invalid('The retired release redirect is invalid');
+  physicalNames.add('current.html');
   const actualNames = await allFiles(publicRoot);
   if (
     actualNames.length !== physicalNames.size + 1 ||
@@ -486,6 +492,7 @@ function hostingConfiguration(release) {
     hosting: {
       public: 'public',
       ignore: [],
+      rewrites: [{ regex: '^/releases/[a-f0-9]{64}/index\\.html$', destination: '/current.html' }],
       redirects: ['/', '/index.html'].map((source) => ({
         source,
         destination: `/releases/${release}/index.html`,
@@ -578,6 +585,8 @@ async function buildCloudFrontend({ root, output, runtime }) {
   try {
     const publicRoot = path.join(staging, 'public');
     const records = [];
+    await fs.mkdir(publicRoot);
+    await fs.writeFile(path.join(publicRoot, 'current.html'), CURRENT_ENTRY);
     for (const file of files) {
       const relative = `releases/${release}/${file.source}`;
       const target = diskPath(publicRoot, relative);
